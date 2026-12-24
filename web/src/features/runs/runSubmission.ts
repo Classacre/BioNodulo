@@ -461,7 +461,7 @@ async function describeRefusedFiles(missing: readonly CloudMissingFile[], workfl
  * failure, so nobody hunts a problem that does not exist or submits twice.
  */
 async function reportSubmissionError(
-  err: unknown, kind: RunKind, submitted: boolean, host: RunSubmissionHost, request: RunRequest,
+  err: unknown, kind: RunKind, submitted: boolean, host: RunSubmissionHost, request: RunRequest, press: Sending,
 ): Promise<void> {
   const { workflow } = request;
   let message = err instanceof Error ? err.message : String(err);
@@ -475,22 +475,27 @@ async function reportSubmissionError(
     )) return;
   }
   const outcomeUnknown = err instanceof CloudRunSubmissionError && err.outcomeUnknown;
-  if (err instanceof CloudRunSubmissionError) {
-    host.cloudRuns.reconcileSubmission(outcomeUnknown ? err.workflowId : undefined, outcomeUnknown ? workflow.id : undefined);
-  }
+  if (outcomeUnknown) {
+    host.cloudRuns.reconcileSubmission(err.workflowId, workflow.id, { sentAt: press.sentAt, stopped: press.stoppedSince });
+  } else if (err instanceof CloudRunSubmissionError) host.cloudRuns.reconcileSubmission(undefined, undefined);
   const failure = FAILURE[kind];
   const missingFiles = !submitted && err instanceof CloudRunSubmissionError ? err.missingFiles : undefined;
   const refused = missingFiles?.length ? await describeRefusedFiles(missingFiles, workflow, host) : null;
   let level: 'warn' | 'error' = 'warn';
   let line: string;
+  const stopped = outcomeUnknown && press.stoppedSince();
   // A sample sheet that stops part-way reports the sheet as failed: some of its rows did not run.
-  if (submitted && kind !== 'sampleSheet') {
+  if (submitted && kind !== 'sampleSheet' && !stopped) {
     line = i18n.t('console.actions.runSubmittedButFollowUpFailed', { message });
     toast.warning(i18n.t('console.actions.runQueued'), { message: line });
   } else if (outcomeUnknown) {
+    const title = i18n.t('console.actions.submissionUnknownTitle');
     const detail = i18n.t('console.actions.submissionUnknownMessage', { message });
-    toast.warning(i18n.t('console.actions.submissionUnknownTitle'), { message: detail });
-    line = `${i18n.t('console.actions.submissionUnknownTitle')}. ${detail}`;
+    const warn = () => { toast.warning(title, { message: detail }); };
+    // Not awaited: Stop waits until this press is over.
+    if (stopped) void import('../cloudRuns/lostRunNotices').then(notices => notices.lostAfterStop(workflow.name), warn);
+    else warn();
+    line = `${title}. ${detail}`;
   } else if (refused) {
     level = 'error';
     toast.error(refused.title, { message: refused.message });
@@ -519,9 +524,28 @@ interface Sending {
   stop: () => void;
   /** Settles when the press has sent everything it is going to send. */
   settled: Promise<void>;
+  /** When the last run was sent, by this computer's clock. */
+  sentAt: number;
+  /** The cloud run being sent; settles once it is in the run list, or its answer is known to be lost or a refusal. */
+  onItsWay: Promise<void> | null;
+  /** Whether a Stop of the workflow went ahead since the press began, also after it was over. */
+  stoppedSince: () => boolean;
 }
 
 let sending: Sending | null = null;
+
+/**
+ * How many Stops of each workflow went ahead. A Stop is for every press that
+ * began before it, also one that is over because its answer was lost: the run
+ * it may have started is then cancelled when it turns up.
+ */
+const stopCounts = new Map<string, number>();
+const stopsOf = (workflowId: string) => stopCounts.get(workflowId) ?? 0;
+
+/** Settles once the cloud run that a press on `workflowId` is sending is in the run list, or did not start; null when none is out. */
+export function cloudRunOnItsWay(workflowId: string | undefined): Promise<void> | null {
+  return sending && sending.workflowId === workflowId ? sending.onItsWay : null;
+}
 
 /** Runs of a press on `workflowId` that are still to be sent (the one on its way included); 0 when none is being sent. */
 export function runsLeftToSend(workflowId: string): number {
@@ -531,9 +555,10 @@ export function runsLeftToSend(workflowId: string): number {
 /**
  * Stops sending the runs of a press on `workflowId`. Resolves once the run on
  * its way, if any, has its answer and is in the run list; null when no press
- * on that workflow is sending.
+ * on that workflow is sending. Called only for a Stop that goes ahead.
  */
 export function haltSubmission(workflowId: string): Promise<void> | null {
+  stopCounts.set(workflowId, stopsOf(workflowId) + 1);
   if (sending?.workflowId !== workflowId) return null;
   sending.halted = true;
   sending.stop();
@@ -554,11 +579,15 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
   const seenAt = foreignContent.stamp();
   let settle = () => {};
   let stop = () => {};
+  const workflowId = workflow.id ?? '';
+  const stopsBefore = stopsOf(workflowId);
   const press: Sending = {
-    workflowId: workflow.id ?? '', left: 0, halted: false,
+    workflowId, left: 0, halted: false,
     stopped: new Promise<void>(resolve => { stop = resolve; }),
     stop: () => stop(),
     settled: new Promise<void>(resolve => { settle = resolve; }),
+    sentAt: 0, onItsWay: null,
+    stoppedSince: () => stopsOf(workflowId) !== stopsBefore,
   };
   sending = press;
   store.set(runSubmittingAtom, true);
@@ -574,6 +603,7 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
   }
   // Set once a run exists on the server: what fails after that did not fail the run.
   let submitted = false;
+  let arrived = () => {};
   try {
     if (request.samples
       ? !(await import('../issues/sheetGate')).passesSheetGate({ workflow, samples: request.samples }, host.objectInfo)
@@ -600,6 +630,8 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
     press.left = planned.length;
     for (const next of planned) {
       if (press.halted) return started;
+      if (request.mode === 'cloud') press.onItsWay = new Promise<void>(resolve => { arrived = resolve; });
+      press.sentAt = Date.now();
       const result = await host.submit(next.workflow, runOptions(request, kind, next, inputs));
       press.left -= 1;
       // Nothing is queued for a dry run, so a later failure is a failed request.
@@ -611,6 +643,7 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
       // Listed even when Stop came while it was on its way, so Stop can cancel it.
       const runId = registerSubmitted(result, next, request, host);
       if (runId) started.push(runId);
+      arrived();
     }
     if (press.halted) return started;
     if (dryRun) {
@@ -620,9 +653,10 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
     if (request.samples) toast.success(i18n.t('console.actions.sampleSheetRunsQueued', { count: request.samples.length }));
     revealRunsOnStart();
   } catch (err) {
-    await reportSubmissionError(err, kind, submitted, host, request);
+    await reportSubmissionError(err, kind, submitted, host, request, press);
   } finally {
     if (sending === press) sending = null;
+    arrived();
     if (request.trigger !== 'auto' && RUNS_WHOLE_TAB.has(kind) && started.length > 0 && workflow.id) {
       foreignContent.clear(workflow.id, seenAt, workflowDocuments.isConflicted(workflow.id));
     }

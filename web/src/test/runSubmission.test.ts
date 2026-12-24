@@ -6,6 +6,7 @@ import { runFeedback } from '../features/runFeedback/runFeedback';
 import { ownRunIdsAtom, isOwnRunId } from '../features/runs/runOwnership';
 import {
   claimRun,
+  haltSubmission,
   submitWorkflowRun,
   workflowExecutionPlan,
   type RunRequest,
@@ -404,7 +405,15 @@ describe('cloud runs', () => {
     await run({ mode: 'cloud' }, h);
 
     // Looked for by the cloud row it submitted, listed under the tab it was started from.
-    expect(h.cloudRuns.reconcileSubmission).toHaveBeenCalledExactlyOnceWith('cloud-row', 'wf-open');
+    expect(h.cloudRuns.reconcileSubmission).toHaveBeenCalledExactlyOnceWith(
+      'cloud-row', 'wf-open', { sentAt: expect.any(Number), stopped: expect.any(Function) });
+    const { stopped } = h.cloudRuns.reconcileSubmission.mock.calls[0][2];
+    expect(stopped()).toBe(false);
+    // The press is over, and a Stop is still for it; one of another workflow is not.
+    expect(haltSubmission('wf-other')).toBeNull();
+    expect(stopped()).toBe(false);
+    expect(haltSubmission('wf-open')).toBeNull();
+    expect(stopped()).toBe(true);
     expect(toasts()).toEqual([['warning', 'Run submission outcome unknown']]);
     expect(logLines().at(-1)).toMatchObject({ level: 'warn', run_id: 'cloud' });
   });

@@ -1641,6 +1641,12 @@ const es = {
     desktop: 'No se ha iniciado ni cobrado nada. {{files}}. Comprueba que el archivo sigue ahí, indica una dirección web en un paso de entrada o pulsa Ejecutar para ejecutarlo en este ordenador.',
     inText: 'Un archivo nombrado dentro de un texto más largo no se puede enviar a la nube. {{files}}. Ejecuta este flujo de trabajo en tu propio ordenador.',
   },
+  lostRun: {
+    mayStartTitle: 'Una ejecución detenida de "{{name}}" aún podría iniciarse',
+    mayStartMessage: 'Si lo hace, el editor la cancela y te avisa. Deja esta página abierta unos minutos y mira después Ejecuciones en el editor en la nube.',
+    cancelledTitle: 'Apareció una ejecución que habías detenido y se canceló',
+    cancelledMessage: 'Se perdió la respuesta sobre una ejecución de "{{name}}" y Detener no la alcanzó al principio. Ya está cancelada.',
+  },
   runRefusal: {
     contract: "'{{to}}' necesita {{what}} {{needs}} y '{{from}}' da {{gets}}",
   },
