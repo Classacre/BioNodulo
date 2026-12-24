@@ -261,6 +261,20 @@ describe('a token that has run out by its own time', () => {
     expect(shown()).toMatchObject({ id: 'user_ada', name: 'Ada' });
   });
 
+  it('is renewed also when it runs out while the request is on its way', async () => {
+    signIn();
+    const old = jwt('old', 1);
+    setToken(old);
+    website = async token => {
+      if (token !== old) return me();
+      await vi.advanceTimersByTimeAsync(2_000);
+      return unauthorized();
+    };
+    await expect(getCurrentUser()).resolves.toMatchObject({ id: 'db-ada' });
+    expect(renewals).toEqual(['refresh-0']);
+    expect(asked).toEqual([old, 'access-1']);
+  });
+
   it('is renewed also while refusals ask for no renewal', async () => {
     signIn();
     website = unauthorized;

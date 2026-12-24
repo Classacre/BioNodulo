@@ -142,7 +142,9 @@ export async function websiteRequest(path: string, init: RequestInit = {}): Prom
     const refused = credential.Authorization;
     let next = await session.authHeader();
     // Another request, or another window, may have renewed it since.
-    if (next.Authorization === refused && await renewAccountToken(true) === 'renewed') next = await session.authHeader();
+    const same = next.Authorization === refused;
+    // Without one it ran out on the way, which is no refusal of a good token.
+    if ((same || !next.Authorization) && await renewAccountToken(same) === 'renewed') next = await session.authHeader();
     // Nothing newer to try, or somebody else is signed in by now: not theirs to send.
     if (!next.Authorization || next.Authorization === refused || cloudAccount()?.id !== account) return null;
     credential = next;
