@@ -642,6 +642,18 @@ def test_pggb_build_preserves_the_distinct_multi_fasta_contract(tmp_path: Path) 
     ]
 
 
+def test_pggb_build_refuses_a_sequence_name_that_two_files_hold(tmp_path: Path) -> None:
+    first = tmp_path / "first.fa"
+    second = tmp_path / "second.fa"
+    first.write_text(">chr1 sample one\nACGT\n", encoding="ascii")
+    second.write_text(">chr2\nACGT\n>chr1 sample two\nTTTT\n", encoding="ascii")
+    inputs = {"input_fasta": [first, second], "threads": 1}
+    outputs = PGGBBuildNode.PLAN_OUTPUTS(inputs, tmp_path / "run")
+
+    with pytest.raises(ValueError, match="'chr1' is in .*first.fa and again in .*second.fa"):
+        PGGBBuildNode.PREPARE_EXECUTION(inputs, outputs)
+
+
 def test_pggb_build_rejects_single_or_legacy_ambiguous_inputs(tmp_path: Path) -> None:
     fasta = tmp_path / "haplotype.fa"
     fasta.write_text(">a\nACGT\n", encoding="utf-8")

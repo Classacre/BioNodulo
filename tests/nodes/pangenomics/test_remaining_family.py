@@ -115,7 +115,8 @@ def test_vg_construct_uses_one_vcf_flag_and_documented_options() -> None:
     command = VGConstructNode.render_command(
         {
             "reference": "ref.fa",
-            "vcf": "variants.vcf",
+            "vcf": "variants.vcf.gz",
+            "vcf_index": "variants.vcf.gz.tbi",
             "region": "chr1:1-1000",
             "max_node_size": 64,
             "threads": 3,
@@ -124,7 +125,7 @@ def test_vg_construct_uses_one_vcf_flag_and_documented_options() -> None:
         }
     )
     assert command == [
-        "vg", "construct", "-r", "ref.fa", "-v", "variants.vcf", "-a", "-f", "-S",
+        "vg", "construct", "-r", "ref.fa", "-v", "variants.vcf.gz", "-a", "-f", "-S",
         "-R", "chr1:1-1000", "-m", "64", "-t", "3", "-p", ">",
         "/tmp/vg_construct/vg_graph.vg",
     ]
@@ -313,13 +314,16 @@ def test_vcf_decompose_uses_vcfwave_or_the_named_legacy_operation() -> None:
     normalized = VCFDecomposeNode.render_command(
         {"vcf": "graph.vcf.gz", "mode": "normalize", "threads": 4, "max_length": 10000, "output": "/tmp/vcf"}
     )
-    assert normalized[:7] == [
-        "vcfwave", "--threads", "4", "--max-length", "10000", "graph.vcf.gz", "|",
+    assert normalized[:18] == [
+        "set", "-o", "pipefail", "&&", "bgzip", "-dc", "graph.vcf.gz", "|",
+        "vcfwave", "--threads", "4", "--max-length", "10000", "|", "bcftools", "sort", "-", "|",
     ]
     legacy = VCFDecomposeNode.render_command(
         {"vcf": "graph.vcf", "mode": "decompose", "threads": 1, "keep_info": True, "output": "/tmp/vcf"}
     )
-    assert legacy[:3] == ["vcfallelicprimitives", "--keep-info", "graph.vcf"]
+    assert legacy[:8] == [
+        "set", "-o", "pipefail", "&&", "vcfallelicprimitives", "--keep-info", "graph.vcf", "|",
+    ]
     assert [path.name for path in VCFDecomposeNode.PLAN_OUTPUTS({}, "/tmp/run")] == [
         "decomposed_vcf.vcf.gz", "decomposed_vcf.vcf.gz.tbi",
     ]
@@ -333,10 +337,11 @@ def test_pangenome_sv_deconstructs_a_real_xg_and_returns_the_tbi() -> None:
     command = PangenomeSVNode.render_command(
         {"graph_gfa": "pan.gfa", "ref_path": "GRCh38", "threads": 8, "min_sv_length": 50, "output": "/tmp/sv"}
     )
-    assert command[:9] == [
+    assert command[:4] == ["set", "-o", "pipefail", "&&"]
+    assert command[4:13] == [
         "vg", "convert", "-x", "pan.gfa", ">", "/tmp/sv/graph.xg", "&&", "vg", "deconstruct",
     ]
-    assert command[9:16] == ["-P", "GRCh38", "-a", "-t", "8", "/tmp/sv/graph.xg", "|"]
+    assert command[13:20] == ["-P", "GRCh38", "-a", "-t", "8", "/tmp/sv/graph.xg", "|"]
     assert "-e" not in command
     assert [path.name for path in PangenomeSVNode.PLAN_OUTPUTS({}, "/tmp/run")] == [
         "sv_vcf.vcf.gz", "sv_vcf.vcf.gz.tbi",
@@ -366,6 +371,11 @@ def test_panacus_contract_contains_only_033_histgrowth_options() -> None:
         "panacus", "histgrowth", "pan.gfa", "--count", "bp", "--coverage", "1,2", "--quorum",
         "0.1,0.9", "--groupby-sample", "--hist", "-t", "6", ">", "/tmp/stats/rarefaction.tsv",
     ]
+    without_hist = PangenomeStatsNode.render_command(
+        {"graph": "pan.gfa", "shell_threshold": 0.0, "output": "/tmp/stats"}
+    )
+    assert without_hist[without_hist.index(">") + 1] == "/tmp/stats/histgrowth.tsv"
+    assert without_hist[-4:] == ["--shell-threshold", "0.0", "--growth-table", "/tmp/stats/rarefaction.tsv"]
     assert "--gff" not in command
     assert "--html" not in command
     assert set(PangenomeStatsNode.INPUT_TYPES()["required"]) == {"graph"}
@@ -392,6 +402,9 @@ def test_panaroo_contract_uses_only_documented_inputs_and_outputs() -> None:
         "panaroo", "-i", "sample one.gff", "sample-two.gff", "-o", "/tmp/panaroo",
         "--clean-mode", "strict", "-t", "4", "--core_threshold", "0.95",
     ]
+    assert PangenomeGeneNode.render_command({"annotations": ["gff_paths.txt"], "output": "/tmp/panaroo"})[:3] == [
+        "panaroo", "-i", "gff_paths.txt",
+    ]
     assert "--remove-invalid-genes" in command
     assert "--merge_paralogs" in command
     assert "orthologs" not in PangenomeGeneNode.INPUT_TYPES()["required"]
@@ -409,6 +422,8 @@ def test_minigraph_modes_emit_gfa_or_gaf_with_named_sparse_outputs() -> None:
     assert MinigraphNode.render_command(construct_inputs)[:9] == [
         "minigraph", "-c", "-x", "ggs", "-t", "8", "ref.fa", "sample.fa", ">",
     ]
+    without_preset = MinigraphNode.render_command({**construct_inputs, "preset": ""})
+    assert without_preset == MinigraphNode.render_command(construct_inputs)
     align_inputs = {
         "mode": "align", "graph_gfa": "graph.gfa", "query_fasta": "query.fa", "preset": "asm", "threads": 4,
         "output": "/tmp/mg",
@@ -528,9 +543,29 @@ def test_minigraph_cactus_rejects_staging_name_collisions(tmp_path: Path) -> Non
         MinigraphCactusNode.PREPARE_EXECUTION(inputs, outputs)
 
 
+def test_minigraph_cactus_keeps_the_haplotypes_of_one_sample_apart(tmp_path: Path) -> None:
+    assemblies = []
+    for name in ("ref.fa", "paternal.fa", "maternal.fa"):
+        assemblies.append(tmp_path / name)
+        assemblies[-1].write_text(f">{name}\nACGT\n", encoding="ascii")
+    seq_file = tmp_path / "assemblies.seqfile"
+    seq_file.write_text("CHM13 ref.fa\nHG002.1 paternal.fa\nHG002.2 maternal.fa\n", encoding="utf-8")
+    inputs = {"seq_file": seq_file, "assemblies": assemblies, "reference": "CHM13"}
+
+    MinigraphCactusNode.PREPARE_EXECUTION(inputs, MinigraphCactusNode.PLAN_OUTPUTS(inputs, tmp_path / "run"))
+
+    rows = [row.split(maxsplit=1) for row in Path(inputs["seq_file"]).read_text(encoding="utf-8").splitlines()]
+    assert [label for label, _path in rows] == ["CHM13", "HG002.1", "HG002.2"]
+    assert [Path(path).name for _label, path in rows] == ["CHM13.fa", "HG002.1.fa", "HG002.2.fa"]
+    assert [Path(path).read_bytes() for _label, path in rows] == [path.read_bytes() for path in assemblies]
+
+
 def test_tools_iuc_cactus_contracts_keep_mode_specific_outputs_named() -> None:
     assert CactusGalaxyNode.RETURN_TYPES == ("HAL", "GFA")
-    assert CactusGalaxyNode.PACKAGE_CONSTRAINTS == ("cactus==2.9.9",)
+    assert CactusGalaxyNode.PACKAGE_CONSTRAINTS == (
+        "cactus==2.9.9", "vg==1.63.1", "hal2vg==1.1.8", "gfaffix>=0.2.1",
+    )
+    assert CactusGalaxyNode.REQUIRED_CONDA_PACKAGES == ["cactus", "vg", "hal2vg", "gfaffix"]
     intra = {
         "in_seqs": ["ref.fa", "sample.fa"],
         "labels": ["ref", "sample"],
@@ -541,7 +576,7 @@ def test_tools_iuc_cactus_contracts_keep_mode_specific_outputs_named() -> None:
     command = CactusGalaxyNode.render_command(intra)
     assert "cactus-pangenome" in command
     assert [path.name for path in CactusGalaxyNode.PLAN_OUTPUTS(intra, "/tmp/run")] == [
-        "alignment.full.hal", "alignment.gfa.gz",
+        "alignment.full.hal", "alignment.gfa",
     ]
     assert CactusGalaxyNode.VALIDATE_INPUTS({"in_seqs": ["a.fa"], "labels": ["bad label"]}) == (
         "labels may contain only letters, digits, and underscores"
