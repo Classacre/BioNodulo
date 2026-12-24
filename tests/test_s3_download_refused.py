@@ -89,7 +89,10 @@ def test_any_other_failure_is_told_as_before(
     with pytest.raises(RuntimeError, match="S3 Download anonymous HTTPS failed") as caught:
         _download(tmp_path, monkeypatch, answer, anonymous=anonymous)
 
-    assert caught.value.__cause__ is answer
+    # Before Python 3.13 a TimeoutError leaves the worker thread as a new object.
+    cause = caught.value.__cause__
+    assert type(cause) is type(answer)
+    assert str(cause) == str(answer)
     assert _leftovers(tmp_path) == []
 
 
