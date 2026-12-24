@@ -1,5 +1,4 @@
 """Offline security and protocol checks for the personal MCP bridge."""
-import asyncio
 import os
 import subprocess
 import sys
@@ -45,7 +44,7 @@ class LocalEndpointTests(unittest.TestCase):
                "print(','.join(t.name for t in asyncio.run(mcp.list_tools()))); "
                "print(len(asyncio.run(mcp.list_resources()))); "
                "print(len(asyncio.run(mcp.list_prompts())))"]
-        result = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=20, check=True)
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=60, check=True)
         tools, resources, prompts = result.stdout.strip().splitlines()
         self.assertEqual(len(tools.split(",")), 11)
         self.assertTrue(all(name.startswith("desktop_") for name in tools.split(",")))

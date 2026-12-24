@@ -113,7 +113,7 @@ jobs:
           python -m pip install -e ".[dev]" "$PYDANTIC_PIN"
 
       - name: Ruff lint
-        run: python -m ruff check bionodulo scripts tests server.py main.py
+        run: python -m ruff check bionodulo scripts tests mcp server.py main.py
 
       # Fail if the error count grows; lower the baseline when it improves.
       - name: Mypy ratchet
@@ -164,6 +164,10 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # Fail if the error count grows; lower the baseline when it improves.
+      - name: Type-check the tests
+        run: npm run typecheck:tests
+
       - name: Lint locale keys
         run: npm run lint:i18n
 
@@ -192,9 +196,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Two halves side by side: the whole suite in one job took up to 21 minutes
+  # (364 tests, December 2026), near the limit, and it grows. Playwright deals
+  # the tests out, so a new one needs nothing here.
   e2e:
-    name: Browser E2E
+    name: Browser E2E (${{ matrix.shard }} of 2)
     needs: frontend
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     # Named, not "latest": Playwright installs its browser only on releases it
     # knows, and the locked version does not know Ubuntu 26.04.
     runs-on: ubuntu-24.04
@@ -250,15 +261,17 @@ jobs:
         working-directory: web
         env:
           CI: "true"
-        run: npx playwright test --reporter=line
+        run: npx playwright test --reporter=line --shard=${{ matrix.shard }}/2
 
       - name: Download the production editor for the MCP host regression
+        if: matrix.shard == 1
         uses: actions/download-artifact@v4
         with:
           name: web-dist
           path: web/dist
 
       - name: Test production MCP workbench across host and asset origins
+        if: matrix.shard == 1
         working-directory: web
         env:
           CI: "true"
@@ -268,7 +281,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-results
+          name: playwright-results-${{ matrix.shard }}
           path: |
             web/test-results
             web/playwright-report
@@ -298,13 +311,15 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2026-12-10
-        with:
-          components: rustfmt
 
       - name: Check the formatting of the desktop code
-        run: cargo fmt --check --manifest-path desktop/src-tauri/Cargo.toml
+        # A named Rust version: a newer rustfmt may lay the same code out
+        # differently, and only a change here may turn this check red.
+        run: |
+          rustup toolchain install 1.93.1 --profile minimal --component rustfmt
+          cargo +1.93.1 fmt --check --manifest-path desktop/src-tauri/Cargo.toml
 
-      - uses: swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "desktop/src-tauri -> target"
 
@@ -365,7 +380,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2026-12-10
 
-      - uses: swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "desktop/src-tauri -> target"
 
@@ -443,37 +458,10 @@ jobs:
           # commit, so this is idempotent: re-runs, merges and force-pushes
           # cannot double-release, and a bump that landed while CI was red still
           # releases on the next green push instead of being skipped forever.
-          #
-          # A tag alone is not evidence of a release. tauri-action creates the
-          # tag before the per-OS builds finish, so a cancelled or failed build
-          # leaves a tagged release missing platforms -- which is how alpha.16
-          # shipped without a Windows installer and could never be retried.
-          # Every platform's installer must be present.
-          required=(
-            "_x64-setup.exe"     # Windows
-            "_amd64.deb"         # Linux
-            "_x64.dmg"           # macOS Intel
-            "_aarch64.dmg"       # macOS Apple silicon
-          )
+          # The script says what counts as published.
           assets="$(gh release view "${tag}" --json assets \
             --jq '.assets[].name' 2>/dev/null || true)"
-
-          missing=()
-          for want in "${required[@]}"; do
-            grep -q -- "${want}" <<<"${assets}" || missing+=("${want}")
-          done
-
-          if [ -z "${assets}" ]; then
-            echo "needed=true" >> "$GITHUB_OUTPUT"
-            echo "${tag} has no release yet."
-          elif [ ${#missing[@]} -gt 0 ]; then
-            echo "needed=true" >> "$GITHUB_OUTPUT"
-            echo "${tag} is published but incomplete; missing: ${missing[*]}"
-            echo "Re-running so the absent installers are uploaded."
-          else
-            echo "needed=false" >> "$GITHUB_OUTPUT"
-            echo "${tag} is released with every installer."
-          fi
+          node desktop/scripts/release-needed.mjs --tag "${tag}" <<<"${assets}"
 
   desktop-release:
     needs: [ci-gate, check-desktop-release]
