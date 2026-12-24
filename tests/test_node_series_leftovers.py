@@ -352,7 +352,7 @@ def test_the_older_interpreter_is_older_than_3_11() -> None:
 # "own folder": the script lies alone in a folder made for it). A new file that relies on the variable fails here
 # until it is added with its own form.
 PYTHONSAFEPATH_FILES = {
-    "_annotation_sequence_adapter.py": "first entry off",  # amrfinderplus
+    "_annotation_sequence_adapter.py": "first entry off",  # amrfinderplus, artic_minion
     "amas_family/adapter.py": "first entry off",  # amas_concat, amas_remove, amas_replicate, amas_split, amas_summary
     "anndata_family/anndata2ri.py": "own folder",
     "anndata_family/anndata_inspect.py": "own folder",

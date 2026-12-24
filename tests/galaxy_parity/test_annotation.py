@@ -1360,10 +1360,26 @@ def test_abritamr_renders_manifest_command_and_outputs(tmp_path: Path) -> None:
         tmp_path / "abritamr" / "summary_partials.txt",
         tmp_path / "abritamr" / "summary_virulence.txt",
     ]
+    # abriTAMR writes its summaries, the combined table and abritamr.log into the folder it runs in, which
+    # is the folder PLAN_OUTPUTS names; 'run' has no output-folder option in batch mode.
+    assert node_class.RUN_IN_NODE_OUTPUT_DIR is True
     assert node_class.VALIDATE_INPUTS({"contig": []}) == "at least one contig FASTA is required"
     assert node_class.VALIDATE_INPUTS({"contig": ["sample.fa"], "identity": -0.1}) == "identity must be between 0 and 1"
     assert node_class.VALIDATE_INPUTS({"contig": ["sample.fa"], "jobs": 0}) == "jobs must be >= 1"
     assert node_class.VALIDATE_INPUTS({"contig": ["sample.fa"], "identity": 0.9, "jobs": 1}) is True
+    assert node_class.VALIDATE_INPUTS(
+        {"contig": ["a/s.fa", "b/s.fa"], "contig_labels": ["s", "s"], "identity": 0.9}
+    ) == (
+        "contig_labels repeats 's': abriTAMR writes one folder per label, so rows that share one "
+        "report the same isolate"
+    )
+    assert node_class.VALIDATE_INPUTS({"contig": ["a/s.fa", "b/s.fa"], "contig_labels": ["s"], "identity": 0.9}) == (
+        "contig_labels holds 1 label(s) for 2 contig file(s): give one label per file or none at all"
+    )
+    # Two inputs with one file name get one row each, because each label becomes a folder of its own.
+    assert node_class.render_command({"contig": ["a/s.fa", "b/s.fa"], "output": "/work/abritamr"}).startswith(
+        "printf '%s\\t%s\\n' s.fa a/s.fa s.fa-2 b/s.fa > /work/abritamr/input.tsv && "
+    )
 
 
 def test_evidencemodeler_renders_gene_structure_command_outputs_and_validation(tmp_path: Path) -> None:

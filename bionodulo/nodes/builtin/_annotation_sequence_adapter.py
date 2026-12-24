@@ -1883,8 +1883,8 @@ class _ArticMinionContract(ToolsIUCCommandContract):
     RUN_IN_NODE_OUTPUT_DIR = True
 
     CSV_TO_TSV = (
-        "import csv, sys; "
-        "csv.writer(sys.stdout, delimiter='\\t', lineterminator='\\n').writerows(csv.reader(sys.stdin))"
+        "import csv, sys\n"
+        "csv.writer(sys.stdout, delimiter='\\t', lineterminator='\\n').writerows(csv.reader(sys.stdin))\n"
     )
     FETCH_OPTIONS = ["yes", "no"]
     MODEL_SOURCES = ["built-in", "datatable", "history"]
@@ -1982,7 +1982,20 @@ class _ArticMinionContract(ToolsIUCCommandContract):
         commands.append(_shell_join(cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}"))
         commands.append(_shell_join(["bgzip", "-f", f"{sample_name}.fail.vcf"]))
         report = f"{sample_name}.alignreport"
-        commands.append(_shell_join(["python", "-c", cls.CSV_TO_TSV, "<", f"{report}.csv", ">", f"{report}.tsv"]))
+        commands.append(
+            _shell_join([
+                # The step runs in its own folder, which artic minion fills with the primer scheme it
+                # fetches: "python -c" would put that folder first on the module path, so a file named
+                # csv.py there would be imported. PYTHONSAFEPATH=1 leaves it out from Python 3.11 on,
+                # python_code_start's code on every version.
+                "PYTHONSAFEPATH=1",
+                *python_code_start(cls.CSV_TO_TSV),
+                "<",
+                f"{report}.csv",
+                ">",
+                f"{report}.tsv",
+            ])
+        )
         return " && ".join(commands)
 
     @classmethod

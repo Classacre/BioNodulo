@@ -4,4 +4,4 @@
 
 - A case gives what a person fills in (`inputs`, small files in `make`) and what must follow: text the command holds (`has`) or does not hold (`lacks`), the names of the planned files (`files`), or the sentence of a refusal (`refuses`). `why` says what went wrong, `source` is the page that decides.
 - To add one: read the source at the version the node pins, add the case to the file of its group, run `pytest tests/test_node_docs.py -k <file name>` and see it fail, then repair the node.
-- What a command cannot show (a script written before the run, a parser of results, the port a file arrives on) gets an ordinary test beside the tests of its family. The ampvis2 scripts are tested in `tests/galaxy_parity/test_ampvis2.py` for that reason.
+- What a command cannot show (a script written before the run, a parser of results, the port a file arrives on, the folder a step runs in) gets an ordinary test beside the tests of its family. The ampvis2 scripts are tested in `tests/galaxy_parity/test_ampvis2.py` for that reason, and `RUN_IN_NODE_OUTPUT_DIR` of abriTAMR (N0058) in `tests/galaxy_parity/test_annotation.py`.
