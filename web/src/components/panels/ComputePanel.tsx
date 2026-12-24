@@ -2,19 +2,16 @@ import { useEffect, useMemo } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
-import { cloudAccountAtom, cloudConfigAtom, computeAutoAtom, computeSpecAtom } from '../../state/appAtoms';
+import { useComputeTerms } from '../../features/cloudRuns/computeRates';
+import { cloudConfigAtom, computeAutoAtom, computeSpecAtom } from '../../state/appAtoms';
 import {
-  GPU_MAX_COUNT,
-  capsForPlanName,
   clampGpuSpec,
   computeAutoNote,
   customComputeRate,
   gpuComputeRate,
-  isGpuSpec,
   MIN_GB_PER_VCPU,
   recommendComputeSpec,
   specCreditsPerHour,
-  specDims,
   specFromRecommendation,
   specGpuCount,
   specLabel,
@@ -39,37 +36,33 @@ interface ComputePanelProps {
  * no preset buttons: any combination maps onto a cloud shape via the dispatch
  * optimizer (OCI first, AWS fallback). While auto-size is on, the spec tracks
  * the workflow (threads demand per concurrent stage, GPU-requiring nodes) and
- * any manual edit turns auto off. Priced live by the same formula the server
- * bills at (utils/computeSpec — mirror of the website's resource-profiles).
+ * any manual edit turns auto off. Prices and limits are the website's
+ * (features/cloudRuns/computeRates).
  */
 export default function ComputePanel({ onClose, nodes, edges, objectInfo }: ComputePanelProps) {
   const { t } = useTranslation();
   const cloudConfig = useAtomValue(cloudConfigAtom);
-  const cloudAccount = useAtomValue(cloudAccountAtom);
   const [spec, setSpec] = useAtom(computeSpecAtom);
   const [auto, setAuto] = useAtom(computeAutoAtom);
-  // The team's plan from the billing API.
-  const plan = cloudAccount?.plan ?? null;
+  const { rates, caps, plan } = useComputeTerms();
   const accountUrl = cloudConfig?.accountUrl ?? null;
 
-  const caps = useMemo(() => capsForPlanName(plan), [plan]);
-  const creditsPerHour = specCreditsPerHour(spec);
-  const current = specDims(spec);
-  const isGpu = isGpuSpec(spec);
-  const gpuCount = specGpuCount(spec);
+  const creditsPerHour = specCreditsPerHour(spec, rates);
+  const isGpu = spec.kind === 'gpu';
+  const gpuCount = specGpuCount(spec, rates);
 
   const recommendation = useMemo(
-    () => recommendComputeSpec(nodes, edges, objectInfo),
-    [nodes, edges, objectInfo],
+    () => recommendComputeSpec(nodes, edges, objectInfo, rates),
+    [nodes, edges, objectInfo, rates],
   );
 
   // Auto-size: follow the workflow until the user takes manual control.
   useEffect(() => {
     if (!auto) return;
-    const next = specFromRecommendation(recommendation, caps);
+    const next = specFromRecommendation(recommendation, caps, rates);
     setSpec(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [auto, recommendation, caps.maxVcpu, caps.maxRamGb]);
+  }, [auto, recommendation, caps.maxVcpu, caps.maxRamGb, rates]);
 
   const upgradeUrl = accountUrl ? `${accountUrl.replace(/\/+$/, '')}/pricing` : null;
   const isFree = !plan || plan === 'free';
@@ -90,14 +83,9 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
   };
 
   const setGpu = (vcpu: number, ramGb: number, count: number) => {
-    const gpuMaxVcpu = Math.min(64, caps.maxVcpu);
-    const gpuMaxRam = Math.min(256, caps.maxRamGb);
-    const clamped = clampGpuSpec(
-      Math.min(gpuMaxVcpu, vcpu),
-      Math.min(gpuMaxRam, ramGb),
-      count,
-    );
-    applyManual({ kind: 'gpu', ...clamped });
+    applyManual({
+      kind: 'gpu', ...clampGpuSpec(Math.min(caps.maxVcpu, vcpu), Math.min(caps.maxRamGb, ramGb), count, rates),
+    });
   };
 
   /** GPU count drives the mode: 0 = CPU sliders, 1-4 = A10 worker sliders. */
@@ -105,14 +93,10 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
     if (count <= 0) {
       // Keep sensible CPU dims when dropping the GPU: same vCPU, RAM floored at
       // the CPU minimum ratio and the plan cap.
-      setCustom(current.vcpu, current.ramGb);
+      setCustom(spec.vcpu, spec.ramGb);
       return;
     }
-    setGpu(
-      Math.max(4, current.vcpu),
-      Math.max(16, current.ramGb),
-      count,
-    );
+    setGpu(spec.vcpu, spec.ramGb, count);
   };
 
   const sliderRow = (
@@ -181,7 +165,7 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
         }}>
           <div>
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('compute.selected')}</div>
-            <div style={{ fontWeight: 600 }}>{specLabel(spec)}</div>
+            <div style={{ fontWeight: 600 }}>{specLabel(spec, rates)}</div>
           </div>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontWeight: 600 }}>{creditsPerHour.toLocaleString()}</div>
@@ -195,7 +179,7 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
             t('compute.gpuCount'),
             gpuCount,
             0,
-            isFree ? 1 : GPU_MAX_COUNT,
+            isFree ? 1 : rates.gpu.maxGpuCount,
             1,
             setGpuCount,
             v => (v === 0 ? t('compute.none') : `×${v}`),
@@ -205,22 +189,22 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
             <>
               {sliderRow(
                 t('compute.vcpu'),
-                current.vcpu,
-                4,
-                Math.min(64, caps.maxVcpu),
+                spec.vcpu,
+                rates.gpu.minVcpu,
+                Math.min(rates.gpu.maxVcpu, caps.maxVcpu),
                 1,
-                v => setGpu(v, current.ramGb, gpuCount),
+                v => setGpu(v, spec.ramGb, gpuCount),
               )}
               {sliderRow(
                 t('compute.ram'),
-                current.ramGb,
-                Math.max(16, current.vcpu * MIN_GB_PER_VCPU),
-                Math.min(256, caps.maxRamGb),
+                spec.ramGb,
+                Math.max(rates.gpu.minRamGb, spec.vcpu * MIN_GB_PER_VCPU),
+                Math.min(rates.gpu.maxRamGb, caps.maxRamGb),
                 4,
-                v => setGpu(current.vcpu, v, gpuCount),
+                v => setGpu(spec.vcpu, v, gpuCount),
               )}
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                ≈ {Math.round(gpuComputeRate(current.vcpu, current.ramGb, gpuCount) * 3600).toLocaleString()} {t('compute.creditsPerHour')}
+                ≈ {Math.round(gpuComputeRate(spec.vcpu, spec.ramGb, gpuCount, rates) * 3600).toLocaleString()} {t('compute.creditsPerHour')}
                 {' · '}
                 {t('compute.gpuAutoMatch')}
               </div>
@@ -229,22 +213,22 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
             <>
               {sliderRow(
                 t('compute.vcpu'),
-                current.vcpu,
+                spec.vcpu,
                 1,
                 caps.maxVcpu,
                 1,
-                v => setCustom(v, current.ramGb),
+                v => setCustom(v, spec.ramGb),
               )}
               {sliderRow(
                 t('compute.ram'),
-                current.ramGb,
-                current.vcpu * MIN_GB_PER_VCPU,
+                spec.ramGb,
+                spec.vcpu * MIN_GB_PER_VCPU,
                 caps.maxRamGb,
                 4,
-                v => setCustom(current.vcpu, v),
+                v => setCustom(spec.vcpu, v),
               )}
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                ≈ {Math.round(customComputeRate(current.vcpu, current.ramGb) * 3600).toLocaleString()} {t('compute.creditsPerHour')}
+                ≈ {Math.round(customComputeRate(spec.vcpu, spec.ramGb, rates) * 3600).toLocaleString()} {t('compute.creditsPerHour')}
               </div>
             </>
           )}
@@ -255,7 +239,7 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
               border: '1px dashed var(--border, rgba(127,127,127,0.3))', borderRadius: 8, padding: 12,
               fontSize: 13, color: 'var(--muted)',
             }}>
-              {t('compute.freeCap')}
+              {t('compute.freeCap', { vcpu: caps.maxVcpu, ram: caps.maxRamGb })}
               {upgradeUrl && (
                 <div style={{ marginTop: 8 }}>
                   <a className="btn btn-sm btn-primary" href={upgradeUrl} target="_blank" rel="noopener noreferrer">

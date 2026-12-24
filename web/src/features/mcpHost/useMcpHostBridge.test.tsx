@@ -81,6 +81,8 @@ describe('a cloud run the MCP host asks to see', () => {
     await vi.waitFor(() => expect(props.pollCloudRun).toHaveBeenCalledOnce());
     expect(props.pollCloudRun).toHaveBeenCalledWith('run', { workflow_id: 'wf', workflow_name: 'Cloud graph' });
     expect(getRuns().map(run => [run.run_id, run.status, run.workflow_name])).toEqual([['run', 'running', 'Cloud graph']]);
+    // Its steps are the monitor's to read: the run is asked for without its log.
+    expect(website.getCloudRunForPolling).toHaveBeenCalledWith('run', expect.any(AbortSignal), 'none');
 
     await act(async () => { rerender({ ...props, activeWorkflow: { ...workflow('wf'), name: 'edited' } }); });
     expect(website.getCloudRunForPolling).toHaveBeenCalledOnce();

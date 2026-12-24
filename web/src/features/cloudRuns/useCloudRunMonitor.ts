@@ -1,10 +1,11 @@
 // Cloud runs execute on the website's workers, which report to the website's
-// database. The editor follows a cloud run by polling its snapshot
-// (features/runs/pollCloudRun.ts). This slice decides which runs are followed
-// for the open account and team: the runs this session submitted, the team's
-// recent runs restored after a reload, the newest finished run of the open
-// workflow (for its outputs), and the run of a submission whose answer was
-// lost. Everything it follows is dropped when the account or team changes.
+// database. The editor follows a cloud run by polling its state and its event
+// log (features/runs/pollCloudRun.ts, loaded with the first run that is
+// followed). This slice decides which runs are followed for the open account
+// and team: the runs this session submitted, the team's recent runs restored
+// after a reload, the newest finished run of the open workflow (for its
+// outputs), and the run of a submission whose answer was lost. Everything it
+// follows is dropped when the account or team changes.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useSetAtom } from 'jotai';
@@ -22,8 +23,9 @@ import { addRun, getRuns, setRuns, subscribeRuns, updateRun } from '../../state/
 import type { RunRecord, Workflow } from '../../types';
 import { deriveCloudNodeOutputs, latestCloudRunForWorkflow } from '../../utils/cloudPreview';
 import { cloudRunWorkflowKey, isTerminalCloudStatus, mapCloudRunStatus } from '../../utils/cloudRunStatus';
+import { CLOUD_RUN_POLL_VISIBLE_MS } from '../../utils/pollingPolicy';
 import { runFeedback } from '../runFeedback/runFeedback';
-import { createCloudRunPoller, type CloudRunPollContext } from '../runs/pollCloudRun';
+import type { CloudRunPollContext } from '../runs/pollCloudRun';
 import { revealRunsOnStart } from '../runs/runProgress';
 import { lostSubmissionRun, rememberOwnRun } from '../runs/runOwnership';
 import { claimRun } from '../runs/runSubmission';
@@ -32,7 +34,7 @@ import { claimRun } from '../runs/runSubmission';
 export const RECONCILE_DELAYS_MS = [0, 15_000, 60_000, 120_000] as const;
 
 export interface CloudRunMonitor {
-  /** Follow a cloud run: its status into the run list, its log into the console, until it ends. */
+  /** Follow a cloud run: its status and steps into the run list, its log into the console, until it ends. */
   poll: (runId: string, context?: CloudRunPollContext) => void;
   /**
    * The graph a run of this session was submitted from. The canvas paints a
@@ -116,9 +118,32 @@ export function useCloudRunMonitor({
     };
   }, [cloudLogsKey, editorMode]);
 
-  const poll = useMemo(() => createCloudRunPoller({
-    cloudRunPollers: pollers, cloudRunPollGeneration: generation, setLogs, updateRun, addLog: appendLog, t, teamId,
-  }), [t, teamId]);
+  const poll = useCallback((runId: string, context?: CloudRunPollContext) => {
+    if (!runId || pollers.current.has(runId)) return;
+    const startedIn = generation.current;
+    const start = () => {
+      // Holds the run's place while the poller loads, so that it is started once
+      // and a change of account or team ends its message like any other's.
+      pollers.current.set(runId, () => {});
+      import('../runs/pollCloudRun').then(({ createCloudRunPoller }) => {
+        if (startedIn !== generation.current) return;
+        pollers.current.delete(runId);
+        createCloudRunPoller({
+          cloudRunPollers: pollers, cloudRunPollGeneration: generation, setLogs, updateRun, addLog: appendLog, t, teamId,
+        })(runId, context);
+      }).catch((error: unknown) => {
+        logError('cloud.runs.poll', error);
+        if (startedIn !== generation.current) return;
+        // Without the network neither the poller nor the run's state can be had: try again, as a poll would.
+        updateRun(runId, { cloud_monitoring_warning: {
+          kind: 'updates-unavailable', message: t('console.actions.cloudStatusUnavailable'),
+        } });
+        const retry = setTimeout(start, CLOUD_RUN_POLL_VISIBLE_MS);
+        pollers.current.set(runId, () => clearTimeout(retry));
+      });
+    };
+    start();
+  }, [t, teamId]);
 
   const rememberSource = useCallback((runId: string, workflow: Workflow) => {
     canvasSources.current.set(runId, cloudRunWorkflowKey(workflow));
