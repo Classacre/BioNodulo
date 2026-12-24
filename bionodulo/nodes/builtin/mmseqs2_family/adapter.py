@@ -25,6 +25,34 @@ class MMseqs2ContractNode(ValidatedCommandContract):
     )
     EXIT_SEMANTICS = "MMseqs2 or wrapper validation failures must produce a non-zero command result."
 
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        declared = cls.INPUT_TYPES().get("optional", {})
+        for name, (low, high, use) in _PARSER_LIMITS.items():
+            value = inputs.get(name)
+            if name not in declared or value in (None, ""):
+                continue
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                continue
+            if not low <= number <= high:
+                return f"MMseqs2 does not accept {name} {value}; use {use}."
+        return super().VALIDATE_INPUTS(inputs)
+
+
+# The values MMseqs2's parser accepts where the node once allowed others.
+_PARSER_LIMITS: dict[str, tuple[float, float, str]] = {
+    "alignment_output_mode": (0, 1, "0 or 1"),
+    "chain_alignments": (0, 1, "0 or 1"),
+    "merge_query": (0, 1, "0 or 1"),
+    "mask_prob": (0, 1, "a value from 0 to 1"),
+    **dict.fromkeys(
+        ("max_seqs", "max_rejected", "max_accept", "max_iterations", "hash_shift", "min_length", "max_length"),
+        (1, float("inf"), "1 or more"),
+    ),
+}
+
 
 def _validate_target_source(inputs: dict[str, Any]) -> bool | str:
     source = str(inputs.get("target_source", "history") or "history")
@@ -338,19 +366,19 @@ class _MMseqs2EasyClusterContract(MMseqs2ContractNode):
                 "add_self_matches": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "kmer_length": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "mask": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
-                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "advanced": True}),
+                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "max": 1, "advanced": True}),
                 "mask_lower_case": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "mask_n_repeat": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "spaced_kmer_mode": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
                 "sensitivity": ("FLOAT", {"default": 5.7, "min": 1, "max": 7.5}),
-                "max_seqs": ("INT", {"default": 300, "min": 0, "advanced": True}),
+                "max_seqs": ("INT", {"default": 300, "min": 1, "advanced": True}),
                 "split": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "split_mode": ("STRING", {"default": "2", "options": ["0", "1", "2"], "advanced": True}),
                 "diag_score": ("INT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
                 "exact_kmer_matching": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_ungapped_score": ("INT", {"default": 15, "min": 0, "advanced": True}),
                 "convertalis": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"], "advanced": True}),
+                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "wrapped_scoring": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_aln_len": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "seq_id_mode": ("STRING", {"default": "0", "options": ["0", "1", "2"], "advanced": True}),
@@ -365,10 +393,10 @@ class _MMseqs2EasyClusterContract(MMseqs2ContractNode):
                 "min_seq_id": ("FLOAT", {"default": 0.3, "min": 0, "max": 1}),
                 "cov": ("FLOAT", {"default": 0.8, "min": 0, "max": 1}),
                 "cov_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"]}),
-                "max_rejected": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
-                "max_accept": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
+                "max_rejected": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
+                "max_accept": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
                 "cluster_mode": ("STRING", {"default": "0", "options": ["0", "1", "2"]}),
-                "max_iterations": ("INT", {"default": 1000, "min": 0, "advanced": True}),
+                "max_iterations": ("INT", {"default": 1000, "min": 1, "advanced": True}),
                 "similarity_type": ("STRING", {"default": "2", "options": ["1", "2"], "advanced": True}),
                 "rescore_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4"], "advanced": True}),
                 "shuffle": ("INT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
@@ -533,12 +561,12 @@ class _MMseqs2EasyLinclustContract(_MMseqs2EasyClusterContract):
                 "add_self_matches": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "kmer_length": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "mask": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
-                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "advanced": True}),
+                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "max": 1, "advanced": True}),
                 "mask_lower_case": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "mask_n_repeat": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "spaced_kmer_mode": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "convertalis": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"], "advanced": True}),
+                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "wrapped_scoring": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_aln_len": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "seq_id_mode": ("STRING", {"default": "0", "options": ["0", "1", "2"], "advanced": True}),
@@ -553,14 +581,14 @@ class _MMseqs2EasyLinclustContract(_MMseqs2EasyClusterContract):
                 "min_seq_id": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov": ("FLOAT", {"default": 0.8, "min": 0, "max": 1}),
                 "cov_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"]}),
-                "max_rejected": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
-                "max_accept": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
+                "max_rejected": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
+                "max_accept": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
                 "cluster_mode": ("STRING", {"default": "0", "options": ["0", "1", "2"]}),
-                "max_iterations": ("INT", {"default": 1000, "min": 0, "advanced": True}),
+                "max_iterations": ("INT", {"default": 1000, "min": 1, "advanced": True}),
                 "similarity_type": ("STRING", {"default": "2", "options": ["1", "2"], "advanced": True}),
                 "cluster_weight_threshold": ("FLOAT", {"default": 0.9, "min": 0, "advanced": True}),
                 "kmer_per_seq": ("INT", {"default": 21, "min": 1, "advanced": True}),
-                "hash_shift": ("INT", {"default": 67, "min": 0, "advanced": True}),
+                "hash_shift": ("INT", {"default": 67, "min": 1, "advanced": True}),
                 "include_only_extendable": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "ignore_multi_kmer": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "rescore_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4"], "advanced": True}),
@@ -824,11 +852,11 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
                 ),
                 "add_self_matches": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "mask": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
-                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "advanced": True}),
+                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "max": 1, "advanced": True}),
                 "mask_lower_case": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "mask_n_repeat": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "convertalis": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"], "advanced": True}),
+                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "wrapped_scoring": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_aln_len": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "seq_id_mode": ("STRING", {"default": "0", "options": ["0", "1", "2"], "advanced": True}),
@@ -843,8 +871,8 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
                 "min_seq_id": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"]}),
-                "max_rejected": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
-                "max_accept": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
+                "max_rejected": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
+                "max_accept": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
                 "kmer_per_seq": ("INT", {"default": 21, "min": 1, "advanced": True}),
                 "id_offset": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "format_fields": (
@@ -1114,19 +1142,19 @@ class _MMseqs2EasyRBHContract(MMseqs2ContractNode):
                 "add_self_matches": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "kmer_length": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "mask": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
-                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "advanced": True}),
+                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "max": 1, "advanced": True}),
                 "mask_lower_case": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "mask_n_repeat": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "spaced_kmer_mode": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
                 "sensitivity": ("FLOAT", {"default": 5.7, "min": 1, "max": 7.5}),
-                "max_seqs": ("INT", {"default": 300, "min": 0, "advanced": True}),
+                "max_seqs": ("INT", {"default": 300, "min": 1, "advanced": True}),
                 "split": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "split_mode": ("STRING", {"default": "2", "options": ["0", "1", "2"], "advanced": True}),
                 "diag_score": ("INT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
                 "exact_kmer_matching": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_ungapped_score": ("INT", {"default": 15, "min": 0, "advanced": True}),
                 "convertalis": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"], "advanced": True}),
+                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "wrapped_scoring": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_aln_len": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "seq_id_mode": ("STRING", {"default": "0", "options": ["0", "1", "2"], "advanced": True}),
@@ -1141,8 +1169,8 @@ class _MMseqs2EasyRBHContract(MMseqs2ContractNode):
                 "min_seq_id": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"]}),
-                "max_rejected": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
-                "max_accept": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
+                "max_rejected": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
+                "max_accept": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
                 "format_fields": _MMseqs2EasyLinsearchContract.INPUT_TYPES()["optional"]["format_fields"],
                 "format_mode": _MMseqs2EasyLinsearchContract.INPUT_TYPES()["optional"]["format_mode"],
                 "search_type": (
@@ -1157,8 +1185,8 @@ class _MMseqs2EasyRBHContract(MMseqs2ContractNode):
                 "max_seq_len": ("INT", {"default": 65535, "min": 1, "advanced": True}),
                 "filter_hits": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "sort_results": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
-                "chain_alignments": ("INT", {"default": 0, "min": 0, "advanced": True}),
-                "merge_query": ("INT", {"default": 1, "min": 0, "advanced": True}),
+                "chain_alignments": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
+                "merge_query": ("INT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
                 "strand": ("STRING", {"default": "1", "options": ["0", "1", "2"], "advanced": True}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -1377,19 +1405,19 @@ class _MMseqs2EasyTaxonomyContract(MMseqs2ContractNode):
                 "add_self_matches": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "kmer_length": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "mask": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
-                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "advanced": True}),
+                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "max": 1, "advanced": True}),
                 "mask_lower_case": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "mask_n_repeat": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "spaced_kmer_mode": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
                 "sensitivity": ("FLOAT", {"default": 5.7, "min": 1, "max": 7.5}),
-                "max_seqs": ("INT", {"default": 300, "min": 0, "advanced": True}),
+                "max_seqs": ("INT", {"default": 300, "min": 1, "advanced": True}),
                 "split": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "split_mode": ("STRING", {"default": "2", "options": ["0", "1", "2"], "advanced": True}),
                 "diag_score": ("INT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
                 "exact_kmer_matching": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_ungapped_score": ("INT", {"default": 15, "min": 0, "advanced": True}),
                 "convertalis": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"], "advanced": True}),
+                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "wrapped_scoring": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_aln_len": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "seq_id_mode": ("STRING", {"default": "0", "options": ["0", "1", "2"], "advanced": True}),
@@ -1404,8 +1432,8 @@ class _MMseqs2EasyTaxonomyContract(MMseqs2ContractNode):
                 "min_seq_id": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"]}),
-                "max_rejected": ("INT", {"default": 5, "min": 0, "advanced": True}),
-                "max_accept": ("INT", {"default": 30, "min": 0, "advanced": True}),
+                "max_rejected": ("INT", {"default": 5, "min": 1, "advanced": True}),
+                "max_accept": ("INT", {"default": 30, "min": 1, "advanced": True}),
                 "mask_profile": ("INT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
                 "e_profile": ("FLOAT", {"default": 0.001, "min": 0, "advanced": True}),
                 "wg": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
@@ -1439,8 +1467,8 @@ class _MMseqs2EasyTaxonomyContract(MMseqs2ContractNode):
                 "max_seq_len": ("INT", {"default": 65535, "min": 1, "advanced": True}),
                 "filter_hits": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "sort_results": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
-                "chain_alignments": ("INT", {"default": 0, "min": 0, "advanced": True}),
-                "merge_query": ("INT", {"default": 1, "min": 0, "advanced": True}),
+                "chain_alignments": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
+                "merge_query": ("INT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
                 "output_selection": (
                     "STRING",
                     {
@@ -1813,8 +1841,8 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
                     {"default": "0", "options": ["0", "1", "2", "3", "4"], "advanced": True},
                 ),
                 "allow_deletion": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "min_length": ("INT", {"default": 30, "min": 0, "advanced": True}),
-                "max_length": ("INT", {"default": 32734, "min": 0, "advanced": True}),
+                "min_length": ("INT", {"default": 30, "min": 1, "advanced": True}),
+                "max_length": ("INT", {"default": 32734, "min": 1, "advanced": True}),
                 "max_gaps": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
                 "contig_start_mode": (
                     "STRING",

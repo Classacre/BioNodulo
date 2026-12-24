@@ -1037,7 +1037,7 @@ def test_mmseqs2_easy_cluster_renders_cascaded_cluster_command_and_outputs(tmp_p
             "exact_kmer_matching": 1,
             "min_ungapped_score": 20,
             "convertalis": 1,
-            "alignment_output_mode": 3,
+            "alignment_output_mode": 1,
             "wrapped_scoring": 1,
             "min_aln_len": 40,
             "seq_id_mode": 1,
@@ -1072,7 +1072,7 @@ def test_mmseqs2_easy_cluster_renders_cascaded_cluster_command_and_outputs(tmp_p
         "--comp-bias-corr-scale 0.7 --dbtype 1 --add-self-matches 1 -k 6 --mask 0 "
         "--mask-prob 0.75 --mask-lower-case 1 --mask-n-repeat 3 --spaced-kmer-mode 0 "
         "-s 7.5 --max-seqs 500 --split 2 --split-mode 1 --diag-score 0 "
-        "--exact-kmer-matching 1 --min-ungapped-score 20 -a 1 --alignment-output-mode 3 "
+        "--exact-kmer-matching 1 --min-ungapped-score 20 -a 1 --alignment-output-mode 1 "
         "--wrapped-scoring 1 --min-aln-len 40 --seq-id-mode 1 --alt-ali 2 --score-bias 0.4 "
         "--realign 1 --realign-score-bias -0.1 --realign-max-seqs 5000 --corr-score-weight 0.2 "
         "--alignment-mode 3 -e 1e-06 --min-seq-id 0.55 -c 0.9 --cov-mode 2 --max-rejected 200 "
@@ -1137,7 +1137,7 @@ def test_mmseqs2_easy_linclust_renders_linear_cluster_command_and_outputs(tmp_pa
             "mask_n_repeat": 2,
             "spaced_kmer_mode": 1,
             "convertalis": 1,
-            "alignment_output_mode": 3,
+            "alignment_output_mode": 1,
             "wrapped_scoring": 1,
             "min_aln_len": 35,
             "seq_id_mode": 1,
@@ -1176,7 +1176,7 @@ def test_mmseqs2_easy_linclust_renders_linear_cluster_command_and_outputs(tmp_pa
         "mmseqs easy-linclust input.fasta /work/mmseqs_linclust/result /work/mmseqs_linclust/tmp "
         "--comp-bias-corr-scale 0.6 --kmer-per-seq-scale 0.15 --dbtype 1 --add-self-matches 1 "
         "-k 7 --mask 0 --mask-prob 0.7 --mask-lower-case 1 --mask-n-repeat 2 --spaced-kmer-mode 1 "
-        "-a 1 --alignment-output-mode 3 --wrapped-scoring 1 --min-aln-len 35 --seq-id-mode 1 "
+        "-a 1 --alignment-output-mode 1 --wrapped-scoring 1 --min-aln-len 35 --seq-id-mode 1 "
         "--alt-ali 2 --score-bias 0.3 --realign 1 --realign-score-bias -0.05 --realign-max-seqs 3000 "
         "--corr-score-weight 0.25 --alignment-mode 2 -e 1e-05 --min-seq-id 0.5 -c 0.85 --cov-mode 1 "
         "--max-rejected 100 --max-accept 80 --cluster-mode 2 --max-iterations 120 --similarity-type 1 "
@@ -1242,7 +1242,7 @@ def test_mmseqs2_easy_linsearch_renders_linear_search_command_and_output(tmp_pat
             "mask_lower_case": 1,
             "mask_n_repeat": 4,
             "convertalis": 1,
-            "alignment_output_mode": 3,
+            "alignment_output_mode": 1,
             "wrapped_scoring": 1,
             "min_aln_len": 25,
             "seq_id_mode": 1,
@@ -1272,7 +1272,7 @@ def test_mmseqs2_easy_linsearch_renders_linear_search_command_and_output(tmp_pat
         "ln -sf query.fastq.gz query.fastq.gz && ln -sf target.fasta target.fasta && "
         "mmseqs easy-linsearch query.fastq.gz target.fasta /work/mmseqs_linsearch/search_results /work/mmseqs_linsearch/tmp "
         "--comp-bias-corr-scale 0.6 --kmer-per-seq-scale 0.2 --dbtype 1 --add-self-matches 1 "
-        "--mask 0 --mask-prob 0.7 --mask-lower-case 1 --mask-n-repeat 4 -a 1 --alignment-output-mode 3 "
+        "--mask 0 --mask-prob 0.7 --mask-lower-case 1 --mask-n-repeat 4 -a 1 --alignment-output-mode 1 "
         "--wrapped-scoring 1 --min-aln-len 25 --seq-id-mode 1 --alt-ali 2 --score-bias 0.2 --realign 1 "
         "--realign-score-bias -0.05 --realign-max-seqs 4000 --corr-score-weight 0.3 --alignment-mode 2 "
         "-e 0.0001 --min-seq-id 0.75 -c 0.8 --cov-mode 1 --max-rejected 120 --max-accept 80 "
@@ -1359,7 +1359,7 @@ def test_mmseqs2_easy_rbh_renders_reciprocal_best_hit_command_and_output(tmp_pat
             "exact_kmer_matching": 1,
             "min_ungapped_score": 20,
             "convertalis": 1,
-            "alignment_output_mode": 3,
+            "alignment_output_mode": 1,
             "wrapped_scoring": 1,
             "min_aln_len": 25,
             "seq_id_mode": 1,
@@ -1394,7 +1394,7 @@ def test_mmseqs2_easy_rbh_renders_reciprocal_best_hit_command_and_output(tmp_pat
         "--comp-bias-corr-scale 0.7 --dbtype 1 --add-self-matches 1 -k 6 --mask 0 "
         "--mask-prob 0.7 --mask-lower-case 1 --mask-n-repeat 3 --spaced-kmer-mode 0 "
         "-s 7.5 --max-seqs 500 --split 2 --split-mode 1 --diag-score 0 --exact-kmer-matching 1 "
-        "--min-ungapped-score 20 -a 1 --alignment-output-mode 3 --wrapped-scoring 1 --min-aln-len 25 "
+        "--min-ungapped-score 20 -a 1 --alignment-output-mode 1 --wrapped-scoring 1 --min-aln-len 25 "
         "--seq-id-mode 1 --alt-ali 2 --score-bias 0.2 --realign 1 --realign-score-bias -0.05 "
         "--realign-max-seqs 4000 --corr-score-weight 0.3 --alignment-mode 2 -e 0.0001 --min-seq-id 0.8 "
         "-c 0.8 --cov-mode 1 --max-rejected 120 --max-accept 80 "
@@ -1481,7 +1481,7 @@ def test_mmseqs2_easy_taxonomy_renders_taxonomic_assignment_command_and_outputs(
             "exact_kmer_matching": 1,
             "min_ungapped_score": 20,
             "convertalis": 1,
-            "alignment_output_mode": 3,
+            "alignment_output_mode": 1,
             "wrapped_scoring": 1,
             "min_aln_len": 25,
             "seq_id_mode": 1,
@@ -1535,7 +1535,7 @@ def test_mmseqs2_easy_taxonomy_renders_taxonomic_assignment_command_and_outputs(
         "--comp-bias-corr-scale 0.7 --dbtype 1 --add-self-matches 1 -k 6 --mask 0 "
         "--mask-prob 0.7 --mask-lower-case 1 --mask-n-repeat 3 --spaced-kmer-mode 0 "
         "-s 7.5 --max-seqs 500 --split 2 --split-mode 1 --diag-score 0 --exact-kmer-matching 1 "
-        "--min-ungapped-score 20 -a 1 --alignment-output-mode 3 --wrapped-scoring 1 --min-aln-len 25 "
+        "--min-ungapped-score 20 -a 1 --alignment-output-mode 1 --wrapped-scoring 1 --min-aln-len 25 "
         "--seq-id-mode 1 --alt-ali 2 --score-bias 0.2 --realign 1 --realign-score-bias -0.05 "
         "--realign-max-seqs 4000 --corr-score-weight 0.3 --alignment-mode 2 -e 0.0001 --min-seq-id 0.8 "
         "-c 0.8 --cov-mode 1 --max-rejected 12 --max-accept 8 --mask-profile 0 --e-profile 0.002 "
@@ -1632,7 +1632,7 @@ def test_mmseqs2_taxonomy_assignment_renders_chained_taxonomy_pipeline_and_outpu
             "spaced_kmer_mode": 0,
             "convertalis": 1,
             "alignment_mode": 2,
-            "alignment_output_mode": 3,
+            "alignment_output_mode": 1,
             "wrapped_scoring": 1,
             "evalue": 1e-4,
             "min_seq_id": 0.8,
@@ -1714,7 +1714,7 @@ def test_mmseqs2_taxonomy_assignment_renders_chained_taxonomy_pipeline_and_outpu
         "--comp-bias-corr-scale 0.7 --add-self-matches 1 -s 5.7 -k 6 --target-search-mode 1 "
         "--max-seqs 500 --split 2 --split-mode 1 --diag-score 0 --exact-kmer-matching 1 --mask 0 "
         "--mask-prob 0.7 --mask-lower-case 1 --mask-n-repeat 3 --min-ungapped-score 20 --spaced-kmer-mode 0 "
-        "-a 1 --alignment-mode 2 --alignment-output-mode 3 --wrapped-scoring 1 -e 0.0001 --min-seq-id 0.8 "
+        "-a 1 --alignment-mode 2 --alignment-output-mode 1 --wrapped-scoring 1 -e 0.0001 --min-seq-id 0.8 "
         "--min-aln-len 25 --seq-id-mode 1 --alt-ali 2 -c 0.8 --cov-mode 1 --max-rejected 12 "
         "--max-accept 8 --score-bias 0.2 --realign 1 --realign-score-bias -0.05 --realign-max-seqs 4000 "
         "--corr-score-weight 0.3 --exhaustive-search-filter 1 --mask-profile 0 --e-profile 0.002 --wg 1 "
