@@ -217,9 +217,8 @@ elif tool == "cactus-pangenome":
     Path(args[0]).mkdir()
     touch(Path(args[0]) / "config.pickle")
 elif tool == "artic":
-    name = args[-1].strip("'")
-    touch(f"{name}.fail.vcf")
-    Path(f"{name}.consensus.fasta").write_text(f">'{name}'\nACGT\n", encoding="utf-8")
+    touch(f"{args[-1]}.fail.vcf")
+    touch(f"{args[-1]}.alignreport.csv")
 elif tool == "bgzip":
     Path(args[-1]).rename(args[-1] + ".gz")
 elif tool == "pbsv" and sub == "discover":
@@ -236,7 +235,7 @@ elif tool == "compleasm":
     touch(Path(value("-o")) / "summary.txt")
 '''
 TOOLS = ("seqkit", "taxonkit", "csvtk", "unikmer", "seqfu", "sort-bed", "vg", "cactus-pangenome", "artic", "bgzip",
-         "samtools", "pbsv", "java", "smoove", "mlst", "Rscript", "compleasm", "CAT", "run_clair3.sh")
+         "samtools", "pbsv", "java", "smoove", "mlst", "Rscript", "compleasm", "CAT", "run_clair3.sh", "python")
 
 
 def _install_standins(place: Place) -> None:

@@ -269,10 +269,7 @@ class _BctoolsExtractBarcodesContract(_BctoolsBaseContract):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        cmd = [cls._script(inputs), str(inputs.get("reads", ""))]
-        barcode_pattern = cls._barcode_pattern(inputs)
-        if barcode_pattern:
-            cmd.append(barcode_pattern)
+        cmd = [cls._script(inputs), str(inputs.get("reads", "")), cls._barcode_pattern(inputs)]
         cmd.extend(["--bcs", cls._extracted_barcodes_path(inputs), ">", cls._reads_cleaned_path(inputs)])
         return _shell_join(cmd)
 
@@ -287,6 +284,10 @@ class _BctoolsExtractBarcodesContract(_BctoolsBaseContract):
         barcode_pattern = cls._barcode_pattern(inputs)
         if any(char not in {"X", "N"} for char in barcode_pattern):
             return "barcode_pattern must contain only X and N"
+        if not barcode_pattern:
+            return "barcode_pattern is required, for example XXXNNXXX"
+        if "X" not in barcode_pattern:
+            return f"barcode_pattern must hold at least one X, the bases to extract: {barcode_pattern} has none"
         return True
 
     @classmethod
@@ -298,8 +299,8 @@ class _BctoolsExtractBarcodesContract(_BctoolsBaseContract):
                     "STRING",
                     {
                         "default": "",
-                        "pattern": "^[XN]*$",
-                        "description": "5-prime pattern where X bases are extracted and N bases are retained",
+                        "pattern": "^N*X[XN]*$",
+                        "description": "Required: 5-prime pattern where X bases are extracted and N bases are retained",
                     },
                 ),
                 "script_path": cls._script_input(),
@@ -324,6 +325,7 @@ class _BctoolsMergePcrDuplicatesContract(_BctoolsBaseContract):
     RETURN_TYPES = ("BED",)
     RETURN_NAMES = ("events",)
     REQUIRED_EXECUTABLES = ["merge_pcr_duplicates.py"]
+    CACHE_VERSION = "0.2.2-gzip"
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any]) -> str:
@@ -331,11 +333,19 @@ class _BctoolsMergePcrDuplicatesContract(_BctoolsBaseContract):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        library = str(inputs.get("barcode_library", ""))
+        unpack: list[str] = []
+        if library.lower().endswith(".gz"):
+            # The script reads the library as plain text and finds no barcode in a compressed one.
+            unpacked = cls._out_path(inputs, "barcode_library.fastq")
+            unpack = ["gzip", "-dc", library, ">", unpacked, "&&"]
+            library = unpacked
         return _shell_join(
             [
+                *unpack,
                 cls._script(inputs),
                 str(inputs.get("alignments_bed", "")),
-                str(inputs.get("barcode_library", "")),
+                library,
                 "--outfile",
                 cls._output_path(inputs),
             ]
@@ -380,6 +390,7 @@ class _BctoolsRemoveTailContract(_BctoolsBaseContract):
     RETURN_TYPES = ("FASTQ",)
     RETURN_NAMES = ("default",)
     REQUIRED_EXECUTABLES = ["remove_tail.py"]
+    CACHE_VERSION = "0.2.2-length"
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any]) -> str:
@@ -387,10 +398,7 @@ class _BctoolsRemoveTailContract(_BctoolsBaseContract):
 
     @classmethod
     def _length(cls, inputs: dict[str, Any]) -> int:
-        value = inputs.get("length", 0)
-        if value is None or value == "":
-            value = 0
-        return int(value)
+        return int(inputs["length"])
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -412,12 +420,14 @@ class _BctoolsRemoveTailContract(_BctoolsBaseContract):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("reads_fastq", "")).strip():
             return "reads_fastq is required"
+        if inputs.get("length") in (None, ""):
+            return "length is required: give the number of 3-prime bases to remove"
         try:
             length = cls._length(inputs)
         except (TypeError, ValueError):
             return "length must be an integer"
-        if length < 0:
-            return "length must be >= 0"
+        if length < 1:
+            return f"length must be >= 1, not {length}: remove_tail.py empties every read when the length is 0"
         return True
 
     @classmethod
@@ -425,7 +435,7 @@ class _BctoolsRemoveTailContract(_BctoolsBaseContract):
         return {
             "required": {"reads_fastq": ("FASTQ", {"description": "FASTQ reads"})},
             "optional": {
-                "length": ("INT", {"default": 0, "min": 0, "description": "Number of 3-prime bases to remove"}),
+                "length": ("INT", {"min": 1, "description": "Required: number of 3-prime bases to remove, 1 or more"}),
                 "script_path": cls._script_input(),
             },
             "hidden": {"output": ("STRING", {})},
@@ -488,6 +498,8 @@ class _BctoolsRemoveSpuriousEventsContract(_BctoolsBaseContract):
             return "threshold must be a number"
         if threshold < 0:
             return "threshold must be >= 0"
+        if threshold > 1:
+            return f"threshold must be <= 1, a fraction of the highest count: {threshold:g} is not"
         return True
 
     @classmethod
@@ -500,6 +512,7 @@ class _BctoolsRemoveSpuriousEventsContract(_BctoolsBaseContract):
                     {
                         "default": 0.1,
                         "min": 0,
+                        "max": 1,
                         "description": "Fraction of the maximum count used to remove low-support events",
                     },
                 ),

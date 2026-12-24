@@ -945,7 +945,7 @@ def test_art_454_exposes_galaxy_metadata_and_citation() -> None:
     assert node_info["input"]["required"]["input_seq_file"][0] == "FASTA"
     assert node_info["input"]["required"]["generate_choice"][1]["options"] == ["single_end", "paired_end"]
     assert node_info["input"]["optional"]["t"][1]["default"] is False
-    assert node_info["input"]["optional"]["c"][1]["default"] == 100
+    assert node_info["input"]["optional"]["c"][1].get("default") is None
     assert node_info["input"]["optional"]["rndSeed"][1]["default"] == -1
     assert node_info["output"] == ["FASTQ", "FASTQ", "FASTQ", "SAM", "TEXT", "TEXT", "TEXT"]
     assert node_info["output_name"] == [
@@ -995,7 +995,7 @@ def test_art_454_renders_single_end_command_outputs_and_validates(tmp_path: Path
             "rndSeed": -1,
             "output": "/work/art_454",
         }
-    ) == "art_454 -c 100 -A reference.fa /work/art_454/output 20 100"
+    ) == "art_454 -A reference.fa /work/art_454/output 100"
     assert node_class.PLAN_OUTPUTS(
         {"generate_choice": "single_end", "aln": True, "sam": True},
         tmp_path,
@@ -1015,7 +1015,7 @@ def test_art_454_renders_single_end_command_outputs_and_validates(tmp_path: Path
     )
     assert node_class.VALIDATE_INPUTS(
         {"input_seq_file": "ref.fa", "generate_choice": "single_end", "amplicon": True, "reads_per_amplicon": -1}
-    ) == "reads_per_amplicon must be >= 0"
+    ) == "reads_per_amplicon must be >= 1 when amplicon is on"
 
 
 def test_art_454_renders_paired_command_outputs_and_validates(tmp_path: Path) -> None:
@@ -1036,8 +1036,7 @@ def test_art_454_renders_paired_command_outputs_and_validates(tmp_path: Path) ->
             "output": "/work/art_454",
         }
     ) == (
-        "art_454 -a -s -r 99 -c 100 -B 'reference genome.fa' /work/art_454/output "
-        "30 350 25 75"
+        "art_454 -a -s -r 99 -B 'reference genome.fa' /work/art_454/output 75"
     )
     assert node_class.render_command(
         {
@@ -1051,24 +1050,23 @@ def test_art_454_renders_paired_command_outputs_and_validates(tmp_path: Path) ->
             "rndSeed": -1,
             "output": "/work/art_454",
         }
-    ) == "art_454 -c 100 reference.fa /work/art_454/output 20 500 0"
+    ) == "art_454 reference.fa /work/art_454/output 20 500 0"
     assert node_class.PLAN_OUTPUTS(
         {"generate_choice": "paired_end", "amplicon": True, "aln": True, "sam": True},
         tmp_path,
     ) == [
-        tmp_path / "art_454" / "output1.fq",
+        tmp_path / "art_454" / "output.fq",
         tmp_path / "art_454" / "output2.fq",
         tmp_path / "art_454" / "output.sam",
-        tmp_path / "art_454" / "output1.aln",
+        tmp_path / "art_454" / "output.aln",
         tmp_path / "art_454" / "output2.aln",
     ]
     assert node_class.PLAN_OUTPUTS(
         {"generate_choice": "paired_end", "amplicon": True, "aln": False, "sam": False},
         tmp_path,
     ) == [
-        tmp_path / "art_454" / "output1.fq",
+        tmp_path / "art_454" / "output.fq",
         tmp_path / "art_454" / "output2.fq",
-        tmp_path / "art_454" / "output2.aln",
     ]
     assert node_class.PLAN_OUTPUTS(
         {"generate_choice": "paired_end", "amplicon": False, "aln": False, "sam": False},
@@ -1082,7 +1080,7 @@ def test_art_454_renders_paired_command_outputs_and_validates(tmp_path: Path) ->
     )
     assert node_class.VALIDATE_INPUTS(
         {"input_seq_file": "ref.fa", "generate_choice": "paired_end", "fragment_size": 0}
-    ) == "fragment_size must be >= 1 for paired_end input"
+    ) == "fragment_size must be above 100 for paired_end input: art_454 refuses 0"
     assert node_class.VALIDATE_INPUTS(
         {"input_seq_file": "ref.fa", "generate_choice": "paired_end", "fragment_sd": -1}
     ) == "fragment_sd must be >= 0 for paired_end input"
@@ -1093,7 +1091,7 @@ def test_art_454_renders_paired_command_outputs_and_validates(tmp_path: Path) ->
             "amplicon": True,
             "read_pairs_per_amplicon": -1,
         }
-    ) == "read_pairs_per_amplicon must be >= 0"
+    ) == "read_pairs_per_amplicon must be >= 1 when amplicon is on"
     assert node_class.VALIDATE_INPUTS({"input_seq_file": "ref.fa", "generate_choice": "paired_end"}) is True
 
 
@@ -1109,9 +1107,9 @@ def test_art_solid_exposes_galaxy_metadata_and_citation() -> None:
         "paired_end",
         "mate_pair",
     ]
-    assert node_info["input"]["optional"]["LEN_READ"][1]["default"] == 100
-    assert node_info["input"]["optional"]["LEN_READ_F3"][1]["default"] == 100
-    assert node_info["input"]["optional"]["LEN_READ_F5"][1]["default"] == 100
+    assert node_info["input"]["optional"]["LEN_READ"][1]["default"] == 35
+    assert node_info["input"]["optional"]["LEN_READ_F3"][1]["default"] == 35
+    assert node_info["input"]["optional"]["LEN_READ_F5"][1]["default"] == 35
     assert node_info["input"]["optional"]["rndSeed"][1]["default"] == -1
     assert node_info["output"] == ["FASTQ", "FASTQ", "FASTQ", "FASTQ", "FASTQ", "SAM"]
     assert node_info["output_name"] == [
@@ -1151,14 +1149,14 @@ def test_art_solid_renders_single_end_command_outputs_and_validates(tmp_path: Pa
             "input_seq_file": "reference.fa",
             "fold_coverage": 20,
             "generate_choice": "single_end",
-            "LEN_READ": 100,
+            "LEN_READ": 35,
             "amplicon": True,
             "reads_per_amplicon": 80,
             "sam": False,
             "rndSeed": -1,
             "output": "/work/art_solid",
         }
-    ) == "art_SOLiD -A s reference.fa /work/art_solid/output 100 20 80"
+    ) == "art_SOLiD -A s reference.fa /work/art_solid/output 35 80"
     assert node_class.PLAN_OUTPUTS({"generate_choice": "single_end", "sam": True}, tmp_path) == [
         tmp_path / "art_solid" / "output.fq",
         tmp_path / "art_solid" / "output.sam",
@@ -1174,7 +1172,7 @@ def test_art_solid_renders_single_end_command_outputs_and_validates(tmp_path: Pa
     )
     assert node_class.VALIDATE_INPUTS(
         {"input_seq_file": "ref.fa", "generate_choice": "single_end", "amplicon": True, "reads_per_amplicon": -1}
-    ) == "reads_per_amplicon must be >= 0"
+    ) == "reads_per_amplicon must be >= 1 when amplicon is on"
 
 
 def test_art_solid_renders_paired_and_mate_commands_outputs_and_validates(tmp_path: Path) -> None:
@@ -1197,7 +1195,7 @@ def test_art_solid_renders_paired_and_mate_commands_outputs_and_validates(tmp_pa
         }
     ) == (
         "art_SOLiD -s -r 42 -A p 'reference genome.fa' /work/art_solid/output "
-        "50 45 20 75 10 120"
+        "50 45 120"
     )
     assert node_class.render_command(
         {
@@ -1213,7 +1211,7 @@ def test_art_solid_renders_paired_and_mate_commands_outputs_and_validates(tmp_pa
             "rndSeed": -1,
             "output": "/work/art_solid",
         }
-    ) == "art_SOLiD -A m reference.fa /work/art_solid/output 60 30 500 25 90"
+    ) == "art_SOLiD -A m reference.fa /work/art_solid/output 60 90"
     assert node_class.PLAN_OUTPUTS({"generate_choice": "paired_end", "sam": True}, tmp_path) == [
         tmp_path / "art_solid" / "output_F3.fq",
         tmp_path / "art_solid" / "output_F5.fq",
@@ -1245,5 +1243,5 @@ def test_art_solid_renders_paired_and_mate_commands_outputs_and_validates(tmp_pa
             "amplicon": True,
             "read_pairs_per_amplicon": -1,
         }
-    ) == "read_pairs_per_amplicon must be >= 0"
+    ) == "read_pairs_per_amplicon must be >= 1 when amplicon is on"
     assert node_class.VALIDATE_INPUTS({"input_seq_file": "ref.fa", "generate_choice": "mate_pair"}) is True

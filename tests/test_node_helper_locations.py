@@ -4,9 +4,10 @@ A converted Galaxy tool starts a helper script, a jar or an R script that lives 
 ships none of those helpers, so the node used to start whatever file of that name lay in its working folder, where
 an earlier step of the same workflow can write. The rule (``helper_script`` in ``bionodulo.core.paths``, the one
 CP-48 wrote): a helper is used only from an absolute file that exists outside the workspace and the run folders;
-otherwise the node stops before any command runs and says which helper it needs. For the 11 node types that start a
-program from the search path (bctools, CAT's ``tabpad.py``) the declared name stays a search-path command and any
-other value goes through the same rule (``helper_command``).
+otherwise the node stops before any command runs and says which helper it needs. For the 11 node types that take a
+command (bctools, CAT's ``tabpad.py``) any value but the declared name goes through the same rule
+(``helper_command``). The declared name stays a search-path command for bctools; no package installs ``tabpad.py``,
+so for it the CAT nodes run the padding the app carries.
 """
 
 from __future__ import annotations
@@ -200,10 +201,13 @@ def _relative_scripts(command: str) -> list[str]:
     return found
 
 
+# anndata2ri holds the conversion itself, so a helper is only for a person who wants another one.
+HELPER_NEEDED = sorted(set(SCRIPT_CASES) - {"anndata2ri"})
+
 # --- the rule ------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case_id", sorted(SCRIPT_CASES))
+@pytest.mark.parametrize("case_id", HELPER_NEEDED)
 def test_without_a_helper_the_node_stops_before_any_command_and_names_it(
     registry: NodeRegistry, tmp_path: Path, case_id: str,
 ) -> None:
@@ -220,7 +224,7 @@ def test_without_a_helper_the_node_stops_before_any_command_and_names_it(
 
 
 @pytest.mark.parametrize("value", ["", "   ", None, "DEFAULT"])
-@pytest.mark.parametrize("case_id", sorted(SCRIPT_CASES))
+@pytest.mark.parametrize("case_id", HELPER_NEEDED)
 def test_the_declared_default_name_and_an_empty_value_both_mean_no_helper(
     registry: NodeRegistry, tmp_path: Path, case_id: str, value: str | None,
 ) -> None:
@@ -322,7 +326,7 @@ class _RecordingContext:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case_id", ["anndata2ri", "bam_to_scidx", "cemitool", "gfa_to_fa", "bigwig_outlier_bed"])
+@pytest.mark.parametrize("case_id", ["bam_to_scidx", "cemitool", "gfa_to_fa", "bigwig_outlier_bed"])
 async def test_a_run_without_a_helper_starts_no_command(
     registry: NodeRegistry, tmp_path: Path, case_id: str,
 ) -> None:
@@ -393,7 +397,11 @@ def test_the_declared_name_stays_a_command_of_the_tools_environment(
 
     command, _ = render_command_for_run(node_class, given)
 
-    assert re.search(rf"(?:^|[ &|;(]){re.escape(case[3])} ", _text(command)), command
+    named = re.search(rf"(?:^|[ &|;(]){re.escape(case[3])} ", _text(command))
+    if case[3] == "tabpad.py":
+        assert not named and "python -I -c " in _text(command), command
+    else:
+        assert named, command
 
 
 COMMAND_REFUSED = [
@@ -547,7 +555,7 @@ def test_the_stand_in_interpreter_starts_a_planted_file_as_the_real_one_does(tmp
 
 
 @pytest.mark.skipif(BASH is None, reason="needs a POSIX shell")
-@pytest.mark.parametrize("case_id", sorted(SCRIPT_CASES))
+@pytest.mark.parametrize("case_id", HELPER_NEEDED)
 def test_a_file_planted_under_the_helper_name_is_never_started(
     registry: NodeRegistry, tmp_path: Path, case_id: str,
 ) -> None:
@@ -605,9 +613,13 @@ def test_the_declared_command_is_the_stand_in_on_the_path_not_a_file_in_the_work
     _with_input_files(step, given)
     command, _ = render_command_for_run(node_class, given)
 
-    lines = _in_a_shell(_text(command), step, _stand_ins(tmp_path, [case[3], "CAT"]), tmp_path / "log.txt")
+    builtin = case[3] == "tabpad.py"
+    program = "python" if builtin else case[3]
+    lines = _in_a_shell(_text(command), step, _stand_ins(tmp_path, [program, "CAT"]), tmp_path / "log.txt")
 
-    assert [line[0] for line in lines if line[0] == case[3]], lines
+    started = [line for line in lines if line[0] == program]
+    assert started, lines
+    assert not builtin or started[0][1:3] == ["-I", "-c"], lines
     assert _markers(tmp_path) == []
 
 

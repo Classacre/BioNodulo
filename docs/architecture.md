@@ -1214,12 +1214,13 @@ bare default (`script_path = "anndata2ri.py"`, `jar_path`, `charts_script`,
 `create_yaml_script`, and so on: AlphaGenome, augustus, BiaPy, BAMtoscIDX,
 CEMiTool, column tools, MetaPhlAn database tools, and the others the tests in
 `tests/test_node_helper_locations.py` list). The bare default means "not
-provided"; any other value must be an absolute file outside the workspace and
-the run folders. The eleven bctools and CAT types start a program of their
-tool's environment from the search path (`convert_bc_to_binary_RY.py`,
-`tabpad.py`): the declared name stays that program (`helper_command` in the
-same module), and any other value, a different bare name too, is a helper that
-follows the same rule. `bellavista_prepare` takes `bellavista.bash` by the
+provided" (`anndata2ri` then writes its own conversion script); any other value
+must be an absolute file outside the workspace and the run folders. The eleven
+bctools and CAT types take a program by its declared name (`helper_command` in
+the same module): the bctools types start it from the search path
+(`convert_bc_to_binary_RY.py`), the CAT types run the padding the app carries,
+because no package installs `tabpad.py`. Any other value, a different bare name
+too, is a helper that follows the same rule. `bellavista_prepare` takes `bellavista.bash` by the
 same rule and copies its inputs into `input/data` under names it chooses
 (`image_1.tif`, `transcripts.parquet`, ...), so no input lands where the
 helper runs. `hyphy_strike_ambigs` takes `strike-ambigs.bf` from its value

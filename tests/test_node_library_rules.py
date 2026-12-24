@@ -143,6 +143,13 @@ def shell_words(line: str) -> Iterator[tuple[str, list[str] | None]]:
         yield word, quoted
 
 
+def _is_the_file_found(words: list[tuple[str, list[str] | None]], position: int) -> bool:
+    """Whether the {} at *position* belongs to ``find ... -exec``: the text find replaces by the files it found."""
+    begin = max((number + 1 for number, (_text, quoted) in enumerate(words[:position]) if quoted is None), default=0)
+    command = [text for text, _quoted in words[begin:position]]
+    return command[:1] == ["find"] and "-exec" in command
+
+
 def faults(command: str | list[str]) -> Iterator[tuple[str, str]]:
     """The arguments without a value and the quoted shell variables: the option each belongs to, and what it is."""
     words = list(shell_words(command)) if isinstance(command, str) else [(word, [word]) for word in command]
@@ -154,8 +161,9 @@ def faults(command: str | list[str]) -> Iterator[tuple[str, str]]:
             yield from faults(word)
             continue
         option = before[-1] if before and before[-1].startswith("-") else "argument"
-        # Outside quotes {} is a node's own text for find or parallel: a value is quoted.
-        if word in _WITHOUT_A_VALUE and (quoted or word != "{}"):
+        # Outside quotes {} is a node's own text for find or parallel: a value is quoted. Behind find's -exec it
+        # stands for the files found, also in the quotes a command list gives it.
+        if word in _WITHOUT_A_VALUE and (word != "{}" or quoted and not _is_the_file_found(words, position)):
             yield option, f"{word!r}"
         for variable in filter(None, map(_SHELL_VARIABLE.search, quoted)):
             yield option, f"the text {variable[0]!r}"
@@ -503,6 +511,8 @@ def test_the_exceptions_only_become_fewer(rule: str) -> None:
          [("-t", "the text '${GALAXY_SLOTS:-1}'"), ("argument", "the text '$(('")]),
         ("mkdir a;tool -x None|sort>out", [("-x", "'None'")]),
         ("find a -exec mv {} b \\; && tool -x '{}'", [("-x", "'{}'")]),
+        ("find a -exec sh -c 'cp \"$@\" b' sh '{}' + && tool '{}'", [("argument", "'{}'")]),
+        ("find a -name '{}' && tool -exec '{}'", [("-name", "'{}'"), ("-exec", "'{}'")]),
         ("awk '{ print $1, ${x} }' a # it's ''\ntool ''", [("argument", "''")]),
         ("cat > a <<'PY' && python a\nprint('')\nPY\ntool -x ''", [("-x", "''")]),
         ("tool -a 'it'\"'\"'s' \\'", []),

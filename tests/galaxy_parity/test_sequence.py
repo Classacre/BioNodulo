@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
 
+from bionodulo.execution.posix_shell import posix_shell_program
 from tests.galaxy_parity._helpers import _galaxy_helper, _node_class
 from tests.support.builtin_registry import shared_builtin_registry
 
@@ -68,7 +70,8 @@ def test_fasta_regex_finder_renders_advanced_command_with_flags(tmp_path: Path) 
         }
     ) == (
         f"python {shlex.quote(str(helper))} --fasta test.fas --regex ACTG --matchcase --noreverse "
-        "--maxstr 3 --seqnames 'HJ24-Shp2_oncogenicProtein2 HJ24-Shp2_oncogenicProtein' "
+        "--maxstr 3 --seqnames HJ24-Shp2_oncogenicProtein2 HJ24-Shp2_oncogenicProtein "
+        "'HJ24-Shp2_oncogenicProtein2 HJ24-Shp2_oncogenicProtein' "
         "--quiet > /work/fasta_regex_finder/output.bed"
     )
 
@@ -97,7 +100,7 @@ def test_cd_hit_exposes_galaxy_metadata_inputs_outputs_and_dois() -> None:
     assert node_info["output_name"] == ["clusters_out", "fasta_out"]
     assert node_info["required_executables"] == ["cd-hit", "cd-hit-est", "cd-hit-2d", "cd-hit-est-2d"]
     assert node_info["required_conda_packages"] == ["cd-hit"]
-    assert node_info["documentation_url"] == "http://weizhongli-lab.org/cd-hit/"
+    assert node_info["documentation_url"] == "https://github.com/weizhongli/cdhit"
     assert node_info["citation_dois"] == ["10.1093/bioinformatics/btl158", "10.1093/bioinformatics/bts565"]
     assert node_info["citation_urls"] == [
         "https://doi.org/10.1093/bioinformatics/btl158",
@@ -127,7 +130,8 @@ def test_cd_hit_renders_default_protein_cluster_command_and_outputs(tmp_path: Pa
         }
     ) == (
         "cd-hit -i proteins.fasta -o /work/cd_hit/rep_seq -c 0.9 -n 5 -t 2 "
-        "-b 20 -l 10 -uL 1.0 -uS 1.0 -U 99999999 -g 0 -B 0 -sc 0 -sf 0 "
+        "-b 20 -l 10 -aL 0.0 -AL 99999999 -aS 0.0 -AS 99999999 -A 0 -s 0.0 -S 999999 "
+        "-uL 1.0 -uS 1.0 -U 99999999 -g 0 -B 0 -sc 0 -sf 0 -d 20 "
         "-M ${GALAXY_MEMORY_MB:-0} -T ${GALAXY_SLOTS:-1}"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -221,7 +225,7 @@ def test_extract_genomic_dna_exposes_galaxy_metadata_without_citation_doi() -> N
     assert info["input"]["required"]["genome"][0] == "STRING"
     assert info["input"]["required"]["reference_genome"][0] == "FILE"
     assert info["input"]["optional"]["input_format"][1]["options"] == ["interval", "gff"]
-    assert info["input"]["optional"]["columns"][1]["default"] == "1,2,3,6,4"
+    assert info["input"]["optional"]["columns"][1]["default"] == ""
     assert info["input"]["optional"]["interpret_features"][1]["options"] == ["yes", "no"]
     assert info["input"]["optional"]["reference_genome_source"][1]["options"] == ["cached", "history"]
     assert info["input"]["optional"]["output_format"][1]["options"] == ["fasta", "interval"]
@@ -265,6 +269,8 @@ def test_extract_genomic_dna_renders_default_interval_command_and_output(tmp_pat
         "--input targets.interval --genome mm9 --input_format interval --columns 1,2,3,6,4 "
         "--reference_genome_source cached --reference_genome /indexes/mm9.2bit --output_format fasta "
         "--fasta_header_type bedtools_getfasta_default --output '/work/Extract genomic DNA 1/output.fasta'"
+        f" && {{ [ -s '/work/Extract genomic DNA 1/output.fasta' ] || ! grep -qvE '^(#|[[:space:]]*$)' targets.interval || "
+        f"{{ echo {shlex.quote(node_class.NOTHING_EXTRACTED)} >&2; exit 1; }}; }}"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "Extract genomic DNA 1" / "output.fasta",
@@ -293,6 +299,8 @@ def test_extract_genomic_dna_renders_gff_history_reference_and_interval_output(t
         "--input_format gff --columns 1,4,5,7 --interpret_features yes --reference_genome_source history "
         "--reference_genome 'mm9 genome.fasta' --output_format interval "
         "--output '/work/Extract genomic DNA 1/output.interval'"
+        f" && {{ [ -s '/work/Extract genomic DNA 1/output.interval' ] || ! grep -qvE '^(#|[[:space:]]*$)' 'mm9 input.gff' || "
+        f"{{ echo {shlex.quote(node_class.NOTHING_EXTRACTED)} >&2; exit 1; }}; }}"
     )
     assert node_class.PLAN_OUTPUTS({"output_format": "interval"}, tmp_path) == [
         tmp_path / "Extract genomic DNA 1" / "output.interval",
@@ -323,6 +331,8 @@ def test_extract_genomic_dna_renders_char_delimited_fasta_header(tmp_path: Path)
         "--interpret_features no --reference_genome_source history --reference_genome mm9.fasta "
         "--output_format fasta --fasta_header_type char_delimited --fasta_header_delimiter tilde "
         "--output '/work/Extract genomic DNA 1/output.fasta'"
+        f" && {{ [ -s '/work/Extract genomic DNA 1/output.fasta' ] || ! grep -qvE '^(#|[[:space:]]*$)' mm9_input1.gff || "
+        f"{{ echo {shlex.quote(node_class.NOTHING_EXTRACTED)} >&2; exit 1; }}; }}"
     )
 
 
@@ -389,6 +399,37 @@ def test_extract_genomic_dna_validates_required_inputs_and_options() -> None:
     assert node_class.VALIDATE_INPUTS(
         {"input": "targets.interval", "genome": "mm9", "reference_genome": "mm9.2bit"}
     ) is True
+    # Only the strand column may be missing (0).
+    given = {"input": "targets.interval", "genome": "mm9", "reference_genome": "mm9.2bit"}
+    assert node_class.VALIDATE_INPUTS({**given, "columns": "1,2,3,0,1"}) is True
+    assert node_class.VALIDATE_INPUTS({**given, "columns": "1,2,3,6,0"}) == (
+        "columns must contain 5 comma-separated 1-based columns for interval input"
+    )
+
+
+@pytest.mark.parametrize(
+    ("lines", "written", "accepted"),
+    [("chr1\t1\t9\n", ">x\nACGT\n", True), ("chr1\t1\t9\n", "", False), ("#chrom\n\n", "", True), ("", "", True)],
+)
+def test_extract_genomic_dna_fails_when_every_line_was_skipped(
+    tmp_path: Path, lines: str, written: str, accepted: bool
+) -> None:
+    node_class = _node_class("Extract genomic DNA 1")
+    (tmp_path / "in.bed").write_text(lines, encoding="utf-8", newline="\n")
+    step = tmp_path / "workspace" / "runs" / "run-1" / "step_1" / node_class.NODE_ID
+    step.mkdir(parents=True)
+    (step / "output.fasta").write_text(written, encoding="utf-8", newline="\n")
+    helper = _galaxy_helper(tmp_path, "extract_genomic_dna.py") / "extract_genomic_dna.py"
+    command = node_class.render_command(
+        {"input": (tmp_path / "in.bed").as_posix(), "genome": "mm9", "reference_genome": "mm9.2bit",
+         "script_path": str(helper), "output": step.as_posix()}
+    )
+    check = command[command.index("{ [ -s "):]
+
+    ran = subprocess.run([posix_shell_program(), "-c", check], capture_output=True, text=True, timeout=60)
+
+    assert (ran.returncode == 0) is accepted
+    assert ("No sequence was extracted" in ran.stderr) is not accepted
 
 
 def test_barcode_splitter_exposes_galaxy_metadata_and_software_doi() -> None:
@@ -436,9 +477,10 @@ def test_barcode_splitter_renders_single_end_command_and_outputs(tmp_path: Path)
         }
     ) == (
         "mkdir -p /work/barcode_splitter/split && barcode_splitter --bcfile barcodes.tsv --mismatches 2 "
-        "--galaxy --prefix /work/barcode_splitter/split/ 'read 1.fastq' index1.fastq 'index two.fastq' "
+        "--galaxy --prefix split/ 'read 1.fastq' index1.fastq 'index two.fastq' "
         "--idxread 2 3 --format fastq --suffix .fastq --split_all > /work/barcode_splitter/summary.tsv"
     )
+    assert node_class.RUN_IN_NODE_OUTPUT_DIR is True
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "barcode_splitter" / "summary.tsv",
         tmp_path / "barcode_splitter" / "split",
@@ -461,7 +503,7 @@ def test_barcode_splitter_renders_paired_command_with_barcodes_at_end() -> None:
         }
     ) == (
         "mkdir -p /work/barcode_splitter/split && barcode_splitter --bcfile 'dual barcodes.tsv' --mismatches 0 "
-        "--galaxy --barcodes_at_end --prefix /work/barcode_splitter/split/ forward.fastq reverse.fastq i7.fastq "
+        "--galaxy --barcodes_at_end --prefix split/ forward.fastq reverse.fastq i7.fastq "
         "--idxread 3 --format fastq --suffix .fastq > /work/barcode_splitter/summary.tsv"
     )
 
@@ -485,7 +527,7 @@ def test_barcode_splitter_renders_flexible_command_and_auto_split_all() -> None:
         }
     ) == (
         "mkdir -p /work/barcode_splitter/split && barcode_splitter --bcfile dual.tsv --mismatches 2 "
-        "--galaxy --prefix /work/barcode_splitter/split/ read1.fastq read2.fastq index2.fastq "
+        "--galaxy --prefix split/ read1.fastq read2.fastq index2.fastq "
         "--idxread 2 3 --format fastqsanger --suffix .fastqsanger --split_all "
         "> /work/barcode_splitter/summary.tsv"
     )
@@ -577,9 +619,10 @@ def test_chopin2_renders_supervised_learning_command_outputs_and_validation(tmp_
         }
     ) == (
         "mkdir -p /work/chopin2 && cd /work/chopin2 && ln -s 'iris data.csv' iris.csv && "
+        "threads=${GALAXY_SLOTS:-8} && cores=$(getconf _NPROCESSORS_ONLN) && "
         "chopin2 --dataset iris.csv --fieldsep , --dimensionality 1000 --levels 100 --retrain 10 "
         "--stop --crossv_k 5 --select_features --group_min 2 --accuracy_threshold 70.5 "
-        "--accuracy_uncertainty_perc 4.5 --dump --cleanup --nproc ${GALAXY_SLOTS:-8} --verbose"
+        "--accuracy_uncertainty_perc 4.5 --dump --cleanup --nproc $((threads < cores ? threads : cores)) --verbose"
     )
     assert node_class.render_command(
         {
@@ -589,8 +632,9 @@ def test_chopin2_renders_supervised_learning_command_outputs_and_validation(tmp_
         }
     ) == (
         "mkdir -p /work/chopin2 && cd /work/chopin2 && ln -s iris.tsv iris.tsv && "
+        "threads=${GALAXY_SLOTS:-4} && cores=$(getconf _NPROCESSORS_ONLN) && "
         "chopin2 --dataset iris.tsv --fieldsep $'\\t' --dimensionality 10000 --levels 1000 --retrain 0 "
-        "--stop --crossv_k 2 --dump --cleanup --nproc ${GALAXY_SLOTS:-4} --verbose"
+        "--stop --crossv_k 2 --dump --cleanup --nproc $((threads < cores ? threads : cores)) --verbose"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "chopin2" / "summary.txt"]
     assert node_class.PLAN_OUTPUTS({"enable_fs": True}, tmp_path) == [

@@ -99,7 +99,10 @@ class IntersectGenesNode(BaseNode):
     NODE_ID = "intersect_genes"
     DISPLAY_NAME = "Intersect Genes"
     CATEGORY = "annotation"
-    DESCRIPTION = "Deterministic gene-set overlap without statistical enrichment claims."
+    DESCRIPTION = (
+        "Deterministic gene-set overlap without statistical enrichment claims. "
+        "The 'enrichment' output holds overlap counts only."
+    )
     SEARCH_ALIASES = ["gene set", "pathway overlap", "intersect", "genes", "BioNodulo builtin"]
     RETURN_TYPES = ("TSV", "JSON")
     RETURN_NAMES = ("overlap", "enrichment")
@@ -121,11 +124,20 @@ class IntersectGenesNode(BaseNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "input_genes": ("FILE", {"description": "Gene list or table"}),
+                "input_genes": (
+                    "FILE",
+                    {"description": "Gene list with one gene per line, or a table when input_column is set"},
+                ),
                 "database": ("FILE", {"description": "JSON or gene_set/gene table"}),
             },
             "optional": {
-                "input_column": ("STRING", {"default": ""}),
+                "input_column": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": "Column that holds the gene names; required when input_genes is a table",
+                    },
+                ),
                 "database_format": (
                     "STRING",
                     {"default": "auto", "options": ["auto", "json", "tsv", "csv"]},

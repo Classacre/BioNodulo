@@ -174,6 +174,8 @@ class _BarrnapContract(_MappedOutputContract):
             validation = cls._validate_float_range(inputs, key, default)
             if validation is not True:
                 return validation
+            if float(inputs.get(key, default)) == 0:
+                return f"{key} must be greater than 0 and at most 1; barrnap stops at 0"
         validation = cls._validate_float(inputs, "evalue", "1e-06")
         if validation is not True:
             return validation
@@ -200,7 +202,7 @@ class _BarrnapContract(_MappedOutputContract):
                         "default": 0.5,
                         "min": 0,
                         "max": 1,
-                        "description": "Proportional length threshold below which predictions are rejected",
+                        "description": "Proportional length threshold below which predictions are rejected; greater than 0",
                     },
                 ),
                 "lencutoff": (
@@ -209,7 +211,7 @@ class _BarrnapContract(_MappedOutputContract):
                         "default": 0.8,
                         "min": 0,
                         "max": 1,
-                        "description": "Proportional length threshold below which predictions are tagged as pseudo",
+                        "description": "Proportional length threshold below which predictions are tagged as pseudo; greater than 0",
                     },
                 ),
                 "evalue": ("FLOAT", {"default": 1e-6, "min": 0, "description": "Similarity e-value cutoff"}),
@@ -616,12 +618,14 @@ class _Chopin2Contract(_MappedOutputContract):
                     str(inputs.get("accuracy_uncertainty_perc", 5.0)),
                 ]
             )
-        threads = cls._threads(inputs)
-        cmd.extend(["--dump", "--cleanup", "--nproc", threads, "--verbose"])
-        command = _shell_join(cmd).replace(tab_token, "$'\\t'").replace(shlex.quote(threads), threads)
+        # chopin2 refuses more processes than the machine has cores.
+        processes = "$((threads < cores ? threads : cores))"
+        cmd.extend(["--dump", "--cleanup", "--nproc", processes, "--verbose"])
+        command = _shell_join(cmd).replace(tab_token, "$'\\t'").replace(shlex.quote(processes), processes)
         return (
             f"{_shell_join(['mkdir', '-p', out])} && cd {shlex.quote(out)} && "
-            f"{_shell_join(['ln', '-s', str(inputs.get('dataset', '')), dataset_identifier])} && {command}"
+            f"{_shell_join(['ln', '-s', str(inputs.get('dataset', '')), dataset_identifier])} && "
+            f"threads={cls._threads(inputs)} && cores=$(getconf _NPROCESSORS_ONLN) && {command}"
         )
 
     @classmethod
@@ -733,7 +737,10 @@ class _CiteSeqCountContract(_MappedOutputContract):
     ]
     ENVIRONMENT = {"type": "pixi", "name": "cite-seq-count"}
     CATEGORY = "single_cell"
-    DESCRIPTION = "Count CMO/HTO tags from raw CITE-seq or cell-hashing FASTQ reads."
+    DESCRIPTION = (
+        "Count CMO/HTO tags from raw CITE-seq or cell-hashing FASTQ reads. "
+        "The outputs named 'filtered' count UMIs and the others count reads, for the same cells."
+    )
     SEARCH_ALIASES = [
         BIONODULO_BUILTIN_ALIAS,
         "CITE-seq-Count",
@@ -747,7 +754,7 @@ class _CiteSeqCountContract(_MappedOutputContract):
         "UMI and read counts",
         "raw FASTQ CITE-seq",
     ]
-    RETURN_TYPES = ("YAML", "TSV", "TSV", "FILE", "TSV", "TSV", "FILE", "TSV")
+    RETURN_TYPES = ("YAML", "TSV", "TSV", "FILE", "TSV", "TSV", "FILE", "TSV", "CSV")
     RETURN_NAMES = (
         "report",
         "output_features",
@@ -757,6 +764,7 @@ class _CiteSeqCountContract(_MappedOutputContract):
         "output_barcodes_filtered",
         "output_matrix_filtered",
         "dense_output_matrix",
+        "unmapped_tags",
     )
     REQUIRED_EXECUTABLES = ["CITE-seq-Count", "gunzip"]
     DOCUMENTATION_URL = "https://hoohm.github.io/CITE-seq-Count/"
@@ -764,6 +772,7 @@ class _CiteSeqCountContract(_MappedOutputContract):
     CITATION_URLS = [f"{DOI_URL}{CITE_SEQ_COUNT_CITATION_DOI}"]
     CITATION_TEXT = CITE_SEQ_COUNT_CITATION_TEXT
     VERSION = "1.4.4+galaxy0"
+    CACHE_VERSION = "1.4.4-unmapped"
     SHELL = True
 
     INPUT_TYPES_OPTIONS = ["repeat", "list_paired"]
@@ -777,6 +786,18 @@ class _CiteSeqCountContract(_MappedOutputContract):
         ("Results/umi_count/barcodes.tsv", "umi_count_barcodes.tsv"),
         ("Results/umi_count/matrix.mtx", "umi_count_matrix.mtx"),
     ]
+
+    OUTPUT_NAME_BY_BASENAME = {
+        "run_report.yaml": "report",
+        "read_count_features.tsv": "output_features",
+        "read_count_barcodes.tsv": "output_barcodes",
+        "read_count_matrix.mtx": "output_matrix",
+        "umi_count_features.tsv": "output_features_filtered",
+        "umi_count_barcodes.tsv": "output_barcodes_filtered",
+        "umi_count_matrix.mtx": "output_matrix_filtered",
+        "dense_umis.tsv": "dense_output_matrix",
+        "unmapped.csv": "unmapped_tags",
+    }
 
     @staticmethod
     def _bool_flag(value: Any) -> bool:
@@ -893,6 +914,8 @@ class _CiteSeqCountContract(_MappedOutputContract):
         commands.extend(_shell_join(["mv", source, target]) for source, target in cls.OUTPUT_MOVES)
         if cls._bool_flag(inputs.get("dense", False)):
             commands.append(_shell_join(["mv", "Results/dense_umis.tsv", "dense_umis.tsv"]))
+        if cls._bool_flag(inputs.get("unknown_tags_output", False)):
+            commands.append(_shell_join(["mv", "Results/unmapped.csv", "unmapped.csv"]))
         return " && ".join(commands)
 
     @classmethod
@@ -902,6 +925,8 @@ class _CiteSeqCountContract(_MappedOutputContract):
         outputs = [out / target for _, target in cls.OUTPUT_MOVES]
         if cls._bool_flag(inputs.get("dense", False)):
             outputs.append(out / "dense_umis.tsv")
+        if cls._bool_flag(inputs.get("unknown_tags_output", False)):
+            outputs.append(out / "unmapped.csv")
         return outputs
 
     @classmethod
@@ -981,15 +1006,19 @@ class _CiteSeqCountContract(_MappedOutputContract):
             "optional": {
                 "input1": (
                     "FASTQ",
-                    {"default": [], "is_list": True, "description": "Barcode read 1 FASTQ files for repeat input"},
+                    {"default": [], "is_list": True, "description": "Barcode read 1 files for repeat input, gzip-compressed (.fastq.gz)"},
                 ),
                 "input2": (
                     "FASTQ",
-                    {"default": [], "is_list": True, "description": "HTO/CMO read 2 FASTQ files for repeat input"},
+                    {"default": [], "is_list": True, "description": "HTO/CMO read 2 files for repeat input, gzip-compressed (.fastq.gz)"},
                 ),
                 "input_collection": (
                     "JSON",
-                    {"default": {}, "description": "Paired collection with forward/read1 and reverse/read2 FASTQ entries"},
+                    {
+                        "default": {},
+                        "description": "Paired collection with forward/read1 and reverse/read2 entries, "
+                        "gzip-compressed (.fastq.gz)",
+                    },
                 ),
                 "chemistry": ("STRING", {"default": "v2", "options": cls.CHEMISTRY_OPTIONS}),
                 "cell_barcode_first_base": ("INT", {"default": 1, "min": 1, "advanced": True}),
@@ -1006,7 +1035,7 @@ class _CiteSeqCountContract(_MappedOutputContract):
                 "sliding_window": ("BOOLEAN", {"default": False}),
                 "dense": ("BOOLEAN", {"default": False, "description": "Also emit dense UMI-count TSV output"}),
                 "first_n": ("INT", {"default": 0, "min": 0}),
-                "unknown_tags_output": ("BOOLEAN", {"default": False, "description": "Write top unmapped tags"}),
+                "unknown_tags_output": ("BOOLEAN", {"default": False, "description": "Give out a table of the most frequent unmapped tags"}),
                 "unknown_top_tags": ("INT", {"default": 100, "min": 1}),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128, "display": "slider"}),
             },
@@ -2143,7 +2172,7 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
             "-r",
             str(inputs.get("ref", "")),
             "-m",
-            "./alignment",
+            "./alignment/tophat",
         ]
         if cls._bool_flag(inputs.get("remove_rRNA", False)):
             cmd.append("--remove-rRNA")
@@ -2205,7 +2234,7 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
         if mode == "align":
             outputs = [out / "alignment.tgz"]
             if cls._bool_flag(inputs.get("bw", False)):
-                outputs.append(out / "accepted_hits.bw")
+                outputs.append(out / "alignment" / "tophat" / "accepted_hits.bw")
             return outputs
         if mode == "parse":
             return [out / "back_spliced_junction.bed"]
@@ -2253,6 +2282,13 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
                     return result
             if not _as_list(inputs.get("fastq")):
                 return "at least one fastq value is required when mode is align"
+            if cls._bool_flag(inputs.get("skip_tophat", False)):
+                if cls._bool_flag(inputs.get("skip_tophat_fusion", False)):
+                    return "skip_tophat and skip_tophat_fusion cannot both be set: nothing would be left to map"
+                return (
+                    "skip_tophat cannot be used: CIRCexplorer2 2.3.8 garbles the FASTQ file names when TopHat "
+                    "is skipped, so set skip_tophat to false"
+                )
             return True
         if mode == "parse":
             aligner = str(inputs.get("aligner", "TopHat-Fusion") or "TopHat-Fusion")
@@ -2279,11 +2315,10 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
         if as_option not in {"disabled", "enabled"}:
             return "as_option must be one of: disabled, enabled"
         if as_option == "enabled":
-            if not str(inputs.get("tophat", "")).strip():
-                return "tophat is required when as_option is enabled"
-            type_mapping = str(inputs.get("type_mapping", "-m") or "-m")
-            if type_mapping not in cls.TYPE_MAPPINGS:
-                return f"type_mapping must be one of: {', '.join(cls.TYPE_MAPPINGS)}"
+            return (
+                "as_option cannot be enabled: CIRCexplorer2 needs both a p(A)+ and a p(A)- TopHat folder for "
+                "alternative splicing and this node takes one archive, so set as_option to disabled"
+            )
         return True
 
     @classmethod
@@ -2298,12 +2333,21 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
                 "fastq": ("FASTQ", {"default": [], "is_list": True, "description": "Single-read RNA-seq FASTQ files"}),
                 "bw": ("BOOLEAN", {"default": False, "description": "Create BigWig output in align mode"}),
                 "scale": ("BOOLEAN", {"default": False, "description": "Scale BigWig signal to HPB"}),
-                "skip_tophat": ("BOOLEAN", {"default": False}),
+                "skip_tophat": (
+                    "BOOLEAN",
+                    {"default": False, "description": "Cannot be used: CIRCexplorer2 2.3.8 fails when TopHat is skipped"},
+                ),
                 "skip_tophat_fusion": ("BOOLEAN", {"default": False}),
                 "aligner": ("STRING", {"default": "TopHat-Fusion", "options": cls.ALIGNERS}),
                 "fusion_file": ("FILE", {"default": "", "description": "Fusion junction file for parse mode"}),
                 "pe": ("BOOLEAN", {"default": False, "description": "Parse paired-end TopHat-Fusion alignments"}),
-                "f": ("BOOLEAN", {"default": False, "description": "Count fragments instead of reads in parse mode"}),
+                "f": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Count fragments instead of reads in parse mode; TopHat-Fusion only",
+                    },
+                ),
                 "ref": ("TXT", {"default": "", "description": "Gene annotation in GenePred/RefSeq format"}),
                 "bed": ("BED", {"default": "", "description": "Back-spliced junction BED file"}),
                 "no_fix": ("BOOLEAN", {"default": False}),
@@ -2312,8 +2356,22 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
                 "remove_rRNA": ("BOOLEAN", {"default": False}),
                 "assemble_file": ("TGZ", {"default": "", "description": "Assemble archive for denovo mode"}),
                 "abs": ("BOOLEAN", {"default": False, "description": "Detect alternative back-splicing"}),
-                "as_option": ("STRING", {"default": "disabled", "options": ["disabled", "enabled"]}),
-                "type_mapping": ("STRING", {"default": "-m", "options": cls.TYPE_MAPPINGS}),
+                "as_option": (
+                    "STRING",
+                    {
+                        "default": "disabled",
+                        "options": ["disabled", "enabled"],
+                        "description": "Alternative splicing; cannot be enabled, it needs two TopHat folders",
+                    },
+                ),
+                "type_mapping": (
+                    "STRING",
+                    {
+                        "default": "-m",
+                        "options": cls.TYPE_MAPPINGS,
+                        "description": "Has no effect: only used with as_option, which cannot be enabled",
+                    },
+                ),
                 "rpkm": ("BOOLEAN", {"default": False}),
                 "threads": ("INT", {"default": 10, "min": 1, "max": 128, "display": "slider"}),
             },

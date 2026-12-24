@@ -23,21 +23,43 @@ class GTDBTkClassifyWFNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1093/bioinformatics/btz848"]
     CITATION_TEXT = "GTDB-Tk: a toolkit to classify genomes with the Genome Taxonomy Database."
     VERSION = "2.7.2"
+    CACHE_VERSION = "2.7.2-batchfile"
     SHELL = True
+
+    @classmethod
+    def _genomes(cls, inputs: dict[str, Any]) -> list[tuple[str, str, str]]:
+        """Each input genome with the name it gets in the results and the name of its link."""
+        extension = str(inputs.get("extension", "")).lstrip(".")
+        named: list[tuple[str, str, str]] = []
+        taken: set[str] = set()
+        for genome in _as_list(inputs.get("input")):
+            name = _safe_name(genome)
+            if extension:
+                stem = name.removesuffix(f".{extension}")
+            else:
+                stem = Path(name).stem
+            genome_id, number = stem, 1
+            while genome_id in taken:
+                number += 1
+                genome_id = f"{stem}_{number}"
+            taken.add(genome_id)
+            # GTDB-Tk opens a file with gzip when, and only when, its name ends in .gz.
+            ending = ".fna.gz" if genome.lower().endswith(".gz") else ".fna"
+            named.append((genome, genome_id, f"{genome_id}{ending}"))
+        return named
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = _out(inputs)
         input_dir = f"{out}/input_dir"
         output_dir = f"{out}/output_dir"
+        batchfile = f"{out}/batchfile.tsv"
         cmd = ["mkdir", "-p", input_dir, output_dir]
-        genomes = _as_list(inputs.get("input"))
-        extension = str(inputs.get("extension", "")).lstrip(".")
-        for genome in genomes:
-            link_name = _safe_name(genome)
-            if extension and not link_name.endswith(f".{extension}"):
-                link_name = f"{link_name}.{extension}"
+        rows: list[str] = []
+        for genome, genome_id, link_name in cls._genomes(inputs):
             cmd.extend(["&&", "ln", "-sf", genome, f"{input_dir}/{link_name}"])
+            rows.extend([f"{input_dir}/{link_name}", genome_id])
+        cmd.extend(["&&", "printf", "%s\\t%s\\n", *rows, ">", batchfile])
 
         cmd.extend([
             "&&",
@@ -46,10 +68,8 @@ class GTDBTkClassifyWFNode(CommandNode):
             "&&",
             "gtdbtk",
             "classify_wf",
-            "--genome_dir",
-            input_dir,
-            "--extension",
-            extension,
+            "--batchfile",
+            batchfile,
             "--out_dir",
             output_dir,
             "--cpus",
@@ -59,11 +79,9 @@ class GTDBTkClassifyWFNode(CommandNode):
         ])
         if inputs.get("force"):
             cmd.append("--force")
-        cmd.extend(["--min_af", str(inputs.get("min_af", 0.65))])
+        cmd.extend(["--min_af", str(inputs.get("min_af", 0.5))])
         if inputs.get("full_tree"):
             cmd.append("--full_tree")
-        if inputs.get("skip_ani_screen", True):
-            cmd.append("--skip_ani_screen")
         if inputs.get("output_process_log"):
             cmd.extend([
                 "&&",
@@ -86,6 +104,11 @@ class GTDBTkClassifyWFNode(CommandNode):
         return outputs
 
     @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        # No align or identify folder is made when the ANI screen classifies every genome.
+        return [path for path in outputs if path.name not in {"align", "identify"}]
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
@@ -93,13 +116,26 @@ class GTDBTkClassifyWFNode(CommandNode):
                 "gtdbtk_data_path": ("DIRECTORY", {"description": "Local GTDB-Tk reference database path"}),
             },
             "optional": {
-                "extension": ("STRING", {"default": "fna.gz", "description": "Input genome extension visible to GTDB-Tk"}),
+                "extension": (
+                    "STRING",
+                    {"default": "fna.gz", "description": "Ending left off a file name to name the genome in the results"},
+                ),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 256, "display": "slider"}),
                 "min_perc_aa": ("INT", {"default": 10, "min": 0, "max": 100}),
                 "force": ("BOOLEAN", {"default": False, "advanced": True}),
-                "min_af": ("FLOAT", {"default": 0.65, "min": 0, "max": 1}),
+                "min_af": (
+                    "FLOAT",
+                    {"default": 0.5, "min": 0, "max": 1, "description": "Lowest alignment fraction to assign a species"},
+                ),
                 "full_tree": ("BOOLEAN", {"default": False, "advanced": True}),
-                "skip_ani_screen": ("BOOLEAN", {"default": True, "description": "Skip ANI screen when a Mash DB is unavailable", "advanced": True}),
+                "skip_ani_screen": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "No effect: GTDB-Tk 2.7.2 always runs the ANI screen and has no option to skip it",
+                        "advanced": True,
+                    },
+                ),
                 "output_process_log": ("BOOLEAN", {"default": False, "description": "Emit combined GTDB-Tk warnings and process log"}),
             },
             "hidden": {"output": ("STRING", {})},

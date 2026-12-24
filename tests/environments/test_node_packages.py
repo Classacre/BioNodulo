@@ -83,7 +83,8 @@ def _active_nodes(registry: NodeRegistry) -> Iterator[tuple[str, Any]]:
     ("raven", {"raven-assembler"}),
     ("beacon2_analyses", {"beacon2-import"}),
     ("gamma", {"gamma"}),
-    ("cat_contigs", {"cat"}),
+    # CAT pads its tables with code of the app, started by the environment's python (N1433).
+    ("cat_contigs", {"cat", "python"}),
     ("chewbbaca_allelecall", {"blast", "chewbbaca", "fasttree", "unzip", "zip"}),
     ("krona_build_taxonomy", {"krona", "perl"}),
 ])
@@ -95,6 +96,7 @@ def test_a_program_of_a_named_package_is_no_package_itself(
 
 @pytest.mark.parametrize("node_id, brings", [
     ("amrfinderplus", {"python"}),
+    ("cat_bins", {"python"}),
     ("cactus_export", {"hal2vg"}),
     ("emboss_emma", {"clustalw"}),
     ("emboss_eprimer3", {"primer3"}),

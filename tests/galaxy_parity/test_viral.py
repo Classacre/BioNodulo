@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import shlex
+import subprocess
+import sys
 from pathlib import Path
+from typing import Any
 
+from bionodulo.core.paths import PYTHON_WITHOUT_WORKING_FOLDER, python_code_start
 from bionodulo.nodes.command_node import render_command_for_run
 from bionodulo.nodes.scripts import script_path
 from tests.galaxy_parity._helpers import _node_class
@@ -19,6 +24,7 @@ def test_artic_guppyplex_exposes_galaxy_metadata_inputs_outputs_and_citation() -
     assert info["input"]["optional"]["structure"][1]["default"] == "one_to_one"
     assert info["input"]["optional"]["structure"][1]["options"] == ["one_to_one", "one_to_many"]
     assert info["input"]["optional"]["input_ext"][1]["options"] == [
+        "",
         "fastq",
         "fastq.gz",
         "fastqsanger",
@@ -134,13 +140,18 @@ def test_artic_minion_exposes_galaxy_metadata_inputs_outputs_and_citation() -> N
         "coverage_mask",
         "analysis_log",
     ]
-    assert info["required_executables"] == ["artic", "run_clair3.sh", "samtools", "bgzip", "sed", "tar"]
+    assert info["required_executables"] == ["artic", "run_clair3.sh", "samtools", "bgzip", "python", "tar"]
     assert info["required_conda_packages"] == ["artic"]
     assert info["documentation_url"] == "https://artic.readthedocs.io/en/latest/"
     assert info["citation_dois"] == []
     assert info["citation_urls"] == ["https://github.com/artic-network/fieldbioinformatics"]
     assert "ARTIC toolkit" in info["citation_text"]
     assert "Clair3" in info["search_aliases"]
+
+
+def _csv_to_tsv(node_class: Any) -> str:
+    """How artic_minion starts Python for the report conversion, with the step folder off the module path."""
+    return shlex.join(python_code_start(node_class.CSV_TO_TSV))
 
 
 def test_artic_minion_renders_commands_outputs_and_validates(tmp_path: Path) -> None:
@@ -171,12 +182,13 @@ def test_artic_minion_renders_commands_outputs_and_validates(tmp_path: Path) -> 
         "--scheme-name artic-inrb-mpox --scheme-version v1.0.0 --scheme-length 400 "
         "--model-dir . --model clair3_model --min-depth 10 --min-mapq 30 --primer-match-threshold 40 "
         "--align-consensus --linearise-fasta --allow-mismatched-primers --normalise 250 "
-        "\"'sample01'\" && bgzip -f sample01.fail.vcf && "
-        "sed -i \"1s/'sample01'/sample01/\" sample01.consensus.fasta"
+        "sample01 && bgzip -f sample01.fail.vcf && "
+        f"PYTHONSAFEPATH=1 {_csv_to_tsv(node_class)} < sample01.alignreport.csv > sample01.alignreport.tsv"
     )
+    assert node_class.RUN_IN_NODE_OUTPUT_DIR is True
     assert node_class.PLAN_OUTPUTS({"sample_name": "sample01"}, tmp_path) == [
         tmp_path / "artic_minion" / "sample01.primertrimmed.rg.sorted.bam",
-        tmp_path / "artic_minion" / "sample01.alignreport.txt",
+        tmp_path / "artic_minion" / "sample01.alignreport.tsv",
         tmp_path / "artic_minion" / "sample01.merged.vcf.gz",
         tmp_path / "artic_minion" / "sample01.fail.vcf.gz",
         tmp_path / "artic_minion" / "sample01.pass.vcf.gz",
@@ -205,8 +217,9 @@ def test_artic_minion_renders_commands_outputs_and_validates(tmp_path: Path) -> 
         "ln -s primers.bed primer.bed && ln -s reference.fasta reference.fasta && samtools faidx reference.fasta && "
         "artic minion --read-file 'reads sample.fastq.gz' --threads ${GALAXY_SLOTS:-1} "
         "--bed primer.bed --ref reference.fasta --model-dir . --model clair3_model "
-        "--min-depth 20 --min-mapq 20 --primer-match-threshold 35 \"'sample02'\" && "
-        "bgzip -f sample02.fail.vcf && sed -i \"1s/'sample02'/sample02/\" sample02.consensus.fasta"
+        "--min-depth 20 --min-mapq 20 --primer-match-threshold 35 --normalise 0 sample02 && "
+        "bgzip -f sample02.fail.vcf && "
+        f"PYTHONSAFEPATH=1 {_csv_to_tsv(node_class)} < sample02.alignreport.csv > sample02.alignreport.tsv"
     )
 
     assert node_class.VALIDATE_INPUTS({}) == "read_file is required"
@@ -251,6 +264,31 @@ def test_artic_minion_renders_commands_outputs_and_validates(tmp_path: Path) -> 
         )
         is True
     )
+
+
+def test_artic_minion_turns_the_comma_separated_report_into_a_table(tmp_path: Path) -> None:
+    report = 'chrom,QueryName,CoverageAmplicon\r\nMN908947.3,"read,1",2\r\n'
+    start = python_code_start(_node_class("artic_minion").CSV_TO_TSV)
+    assert start[3].startswith(PYTHON_WITHOUT_WORKING_FOLDER)
+    # artic minion fills the folder the step runs in, so a file named csv.py can lie beside the report.
+    (tmp_path / "csv.py").write_text("raise SystemExit('the planted module ran')\n", encoding="utf-8")
+
+    ran = subprocess.run(
+        [sys.executable, *start[1:]], cwd=tmp_path,
+        input=report.encode(), capture_output=True, timeout=60, check=True,
+    )
+
+    assert ran.stdout.decode().splitlines() == ["chrom\tQueryName\tCoverageAmplicon", "MN908947.3\tread,1\t2"]
+
+
+def test_artic_minion_without_the_guard_would_import_the_planted_module(tmp_path: Path) -> None:
+    """The control for the case above: the plain start imports csv.py from the folder it runs in."""
+    code = _node_class("artic_minion").CSV_TO_TSV
+    (tmp_path / "csv.py").write_text("raise SystemExit('the planted module ran')\n", encoding="utf-8")
+
+    ran = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, input=b"a,b\n", capture_output=True, timeout=60)
+
+    assert ran.returncode != 0 and b"the planted module ran" in ran.stderr
 
 
 def test_lofreq_call_renders_configured_variant_call_command_and_output(tmp_path: Path) -> None:

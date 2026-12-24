@@ -76,7 +76,7 @@ class BinetteNode(CommandNode):
                 "-o",
                 f"{output_dir}/",
                 "-w",
-                str(inputs.get("contamination_weight", 2)),
+                str(inputs.get("contamination_weight", 2.0)),
                 "--checkm2_db",
                 cls._checkm2_db(inputs, out),
             ]
@@ -116,8 +116,8 @@ class BinetteNode(CommandNode):
                     {"default": 40, "min": 0, "max": 100, "description": "Minimum completeness threshold for final bins"},
                 ),
                 "contamination_weight": (
-                    "INT",
-                    {"default": 2, "description": "Weight applied to contamination in the bin selection score"},
+                    "FLOAT",
+                    {"default": 2.0, "description": "Weight applied to contamination in the bin selection score"},
                 ),
                 "database_type": (
                     "STRING",
