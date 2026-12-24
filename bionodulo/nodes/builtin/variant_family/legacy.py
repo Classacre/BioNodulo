@@ -1187,11 +1187,35 @@ class _BcftoolsIndexContract(VariantEvidenceContract):
     VERSION = "1.20"
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        vcf = str(inputs.get("vcf", ""))
+        if inputs.get("tbi", True) and vcf.lower().endswith(".bcf"):
+            return f"A TBI index cannot be made for the BCF file '{vcf}'; turn tbi off to make a CSI index."
+        return True
+
+    @classmethod
+    def _index_name(cls, inputs: dict[str, Any]) -> str:
+        # Other nodes look for an index under the data file's full name.
+        name = Path(str(inputs.get("vcf", ""))).name or "index"
+        return f"{name}.{'tbi' if inputs.get('tbi', True) else 'csi'}"
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        node_out = Path(output_dir) / cls.NODE_ID
+        node_out.mkdir(parents=True, exist_ok=True)
+        return [node_out / cls._index_name(inputs)]
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         cmd = [
             "bcftools", "index",
             "--tbi" if inputs.get("tbi", True) else "--csi",
             "-f",
+            "-o",
+            f"{inputs.get('output', '.')}/{cls._index_name(inputs)}",
             str(inputs.get("vcf", "")),
         ]
         return cmd
@@ -1209,30 +1233,6 @@ class _BcftoolsIndexContract(VariantEvidenceContract):
                 "output": ("STRING", {}),
             },
         }
-
-    async def run(self, **kwargs):
-        import shutil
-        from pathlib import Path
-        result = await super().run(**kwargs)
-        vcf = kwargs.get("vcf", "")
-        output_dir = kwargs.get("output_dir") or (kwargs.get("context") and getattr(kwargs["context"], "node_dir", "."))
-        if vcf and output_dir:
-            vcf_path = Path(vcf)
-            tbi = vcf_path.with_suffix(vcf_path.suffix + ".tbi")
-            csi = vcf_path.with_suffix(vcf_path.suffix + ".csi")
-            index_file = tbi if tbi.exists() else csi
-            outputs = self.__class__.PLAN_OUTPUTS(kwargs, output_dir)
-            if index_file.exists() and outputs:
-                target = outputs[0]
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(str(index_file), str(target))
-        return result
-
-
-
-
-
-
 
 
 class _PlatypusContract(VariantEvidenceContract):
