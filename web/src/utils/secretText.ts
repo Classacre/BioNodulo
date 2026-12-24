@@ -337,7 +337,14 @@ function maskNamedLines(text: string): string {
       first ||= below;
       last = below;
     }
-    if (!first) return index + 1;
+    if (!first) {
+      // A value can also stand in the name's own column, which no indentation sets apart: "password:" with the
+      // password flush left on the next line. Only a line that is a value of its own counts.
+      if (block === undefined && below < lines.length && indentation(lines[below]) === column.length) {
+        maskLoneValue(below, name, false, true);
+      }
+      return index + 1;
+    }
     const line = lines[first];
     const start = indentation(line);
     const holdsOne = PASS_NAME.test(name) ? isPassword : isCredential;
@@ -352,9 +359,21 @@ function maskNamedLines(text: string): string {
     // Another line as deep as this one is a value of more than one line, or no value; and so is a list, an object, an
     // alias, a tag, a block or an option.
     const goesOn = below < lines.length && indentation(lines[below]) > column.length;
-    const lone = goesOn || /[#[{&*!|>-]/.test(line[start]) ? undefined : loneValue(line, start);
-    if (lone && !lone.value.endsWith(':') && !isNoSecret(`${name}: `, lone.value) && holdsOne(lone.value)) shown[first] = lone.masked;
+    maskLoneValue(first, name, goesOn, false);
     return index + 1;
+  };
+
+  /** Masks the one value on line `below`, which stands under the name on the line above it. */
+  const maskLoneValue = (below: number, name: string, goesOn: boolean, ownColumn: boolean) => {
+    const line = lines[below];
+    const start = indentation(line);
+    if (goesOn || /[#[{&*!|>-]/.test(line[start])) return;
+    const lone = loneValue(line, start);
+    if (!lone) return;
+    // In the name's own column a "name: value" line of its own is the next setting, not the value of the one above it.
+    if (ownColumn && (NAMED_LINE.test(line) || PAIR_LINE.test(line))) return;
+    const holdsOne = PASS_NAME.test(name) ? isPassword : isCredential;
+    if (!lone.value.endsWith(':') && !isNoSecret(`${name}: `, lone.value) && holdsOne(lone.value)) shown[below] = lone.masked;
   };
 
   /** Ends the runs that stand deeper than `column`: what follows does not belong to them. */

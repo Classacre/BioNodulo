@@ -2823,16 +2823,39 @@ def _collect_masked_strings(original: Any, redacted: Any, found: set[str]) -> No
             _collect_masked_strings(item, masked, found)
 
 
-def _collect_leaf_strings(value: Any, found: set[str]) -> None:
+#: Names under which a value in a secret-named group is an ordinary setting: the provider's region beside its key, the
+#: bucket an object stands in, the account a connection names. The written-down list is the whole rule, because
+#: loosening a mask on a guess is the wrong trade; a leaf under one of these is still gathered when the value rule reads
+#: its text as a credential, so an access key id stored under "user" is hidden wherever it stands.
+ORDINARY_GROUP_MEMBER_NAMES = frozenset({
+    "region", "zone", "profile", "bucket", "endpoint", "host", "port", "user", "username", "account", "project",
+    "database", "schema", "version", "format", "provider", "model",
+})
+
+
+def _collect_leaf_strings(value: Any, found: set[str], key: Any = None) -> None:
     if isinstance(value, str):
-        if value and value != REDACTED:
+        if value and value != REDACTED and not _is_an_ordinary_member(key, value):
             found.add(value)
     elif isinstance(value, dict):
-        for item in value.values():
-            _collect_leaf_strings(item, found)
+        for name, item in value.items():
+            _collect_leaf_strings(item, found, name)
     elif isinstance(value, (list, tuple)):
         for item in value:
-            _collect_leaf_strings(item, found)
+            _collect_leaf_strings(item, found, key)
+
+
+def _is_an_ordinary_member(key: Any, value: str) -> bool:
+    """Whether a leaf under a secret-named group is an ordinary setting, which only its own name tells.
+
+    Its own place stays masked with the group whatever this says; only the same
+    text elsewhere in the file is then readable again.
+    """
+    return (
+        isinstance(key, str)
+        and key.strip().lower() in ORDINARY_GROUP_MEMBER_NAMES
+        and redact_value_text(value) == value
+    )
 
 
 def _mask_strings(value: Any, secrets: set[str]) -> Any:

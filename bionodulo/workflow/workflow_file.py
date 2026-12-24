@@ -11,10 +11,17 @@ an empty list away again when it reads one.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
-from bionodulo.core.credentials import REDACTED, parse_json_container, redact_tree, same_value
+from bionodulo.core.credentials import (
+    REDACTED,
+    parse_json_container,
+    redact_tree,
+    redact_value_text,
+    same_value,
+)
 from bionodulo.workflow.graph import NODE_VALUE_KEYS, registry_class
 
 #: Inputs of builtin nodes whose name reads like a secret and whose value is none: a column, a field, an object in a
@@ -127,7 +134,33 @@ def _put_back_input(node_type: str, name: str, given: Any, masked: Any, default_
         return _put_back(given, masked, default_of)
     if name in ORDINARY_VALUES_UNDER_SECRET_NAMES.get(node_type, ()):
         return given
-    value = given.get("value") if isinstance(given, dict) and given.keys() <= {"type", "value"} else given
+    entry = given if isinstance(given, dict) and given.keys() <= {"type", "value"} else None
+    if entry is not None and "type" in entry and not _is_a_type_name(entry["type"]):
+        # An entry without a value describes the input's type; a credential
+        # written under that name is no description and stays hidden.
+        return masked
+    value = entry.get("value") if entry is not None else given
     if _is_empty(value) or same_value(value, default_of(node_type, name)):
         return given
     return masked
+
+
+#: A type name as the editor, the importers and the assistant write one: one name, several joined into a union, or "*"
+#: for anything. ``port_types`` reads "|" and "," as the union separators.
+_TYPE_NAME_RE = re.compile(r"\*|[A-Z][A-Z0-9_]*(?:[|,][A-Z][A-Z0-9_]*)*")
+#: Longer than the longest declared type by far; a credential of this length is no name.
+_TYPE_NAME_MAX_LENGTH = 32
+
+
+def _is_a_type_name(value: Any) -> bool:
+    """Whether what stands under ``type`` reads like a type and not like a credential written there.
+
+    The shape alone is not enough: an AWS access key id is upper case from end
+    to end, so the value rule has to leave the text as it is as well.
+    """
+    return (
+        isinstance(value, str)
+        and len(value) <= _TYPE_NAME_MAX_LENGTH
+        and _TYPE_NAME_RE.fullmatch(value) is not None
+        and redact_value_text(value) == value
+    )

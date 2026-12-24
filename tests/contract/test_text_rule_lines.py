@@ -23,6 +23,7 @@ from bionodulo.core.credentials import (
     read_every_member,
     read_view,
     redact_error_text,
+    redact_log_lines,
     redact_tree,
     redact_value_text,
     restore_masked,
@@ -81,6 +82,10 @@ LINES = (
     "curl -d 'pass=SECRET&user=a' https://x",
     "pwd=SECRET&user=a",
     "user=a&pass=SECRET",
+    # The value in the name's own column, which no indentation sets apart.
+    "password:\nSECRET\nuser: ada",
+    "api_key:\nSECRET",
+    "- password:\n  SECRET\n  user: ada",
 )
 # The credential of these stands in quotes, and may be two words.
 QUOTED = tuple(form for form in LINES if '"SECRET' in form or "'SECRET" in form)
@@ -148,6 +153,12 @@ STAY = (
     "#CHROM\tPOS\tFILTER\nchr1\t12\tPASS\nchr1\t15\tPASS",
     "gene\ttoken\tcount\nTP53\tATG\t12",
     '{"filter": "a", "filter": "b"}',
+    # In the name's own column: an ordinary name above a number, and the next
+    # setting of its own, which is no value of the name above it.
+    "port:\n8080",
+    "password:\nother: x",
+    "password:\nother:x",
+    "password:\nOTHER=x",
 )
 # A JSON text that names a member twice reads *** as a whole when any of its members holds a credential.
 TWICE = (
@@ -236,6 +247,26 @@ def test_every_member_is_read_with_the_name_that_makes_it_a_pair() -> None:
     pair = '{"value": "x", "name": "dbPassword", "value": "y"}'
     assert read_every_member(pair) == [
         {"name": "dbPassword", "value": "x"}, {"name": "dbPassword"}, {"name": "dbPassword", "value": "y"}]
+
+
+# A log line that is itself JSON: the joined text of a log is no JSON, so such
+# a line only says what it holds when it is read on its own.
+
+
+@pytest.mark.parametrize("before", [[], ["start"], ["start", "and on"]])
+def test_a_log_line_that_is_a_json_object_is_read_member_by_member(before: list[str]) -> None:
+    line = f'{{"name":"API_KEY","value":"{WORD}"}}'
+
+    shown = redact_log_lines([*before, line])
+
+    assert shown[: len(before)] == before
+    assert WORD not in shown[-1]
+    assert json.loads(shown[-1]) == {"name": "API_KEY", "value": REDACTED}
+
+
+@pytest.mark.parametrize("line", ['{"step":1,"name":"align"}', '[1, 2, 3]', '{"filter": "a", "filter": "b"}'])
+def test_a_json_log_line_with_nothing_to_hide_keeps_its_exact_text(line: str) -> None:
+    assert redact_log_lines(["start", line]) == ["start", line]
 
 
 # What a mask stands for

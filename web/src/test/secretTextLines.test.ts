@@ -50,6 +50,10 @@ const LINES = [
   "curl -d 'pass=SECRET&user=a' https://x",
   'pwd=SECRET&user=a',
   'user=a&pass=SECRET',
+  // The value in the name's own column, which no indentation sets apart.
+  'password:\nSECRET\nuser: ada',
+  'api_key:\nSECRET',
+  '- password:\n  SECRET\n  user: ada',
 ];
 // A text whose mask hides more than one word, as it is written and as it reads.
 const WHOLE: ReadonlyArray<readonly [string, string]> = [
@@ -113,6 +117,12 @@ const STAY = [
   '#CHROM\tPOS\tFILTER\nchr1\t12\tPASS\nchr1\t15\tPASS',
   'gene\ttoken\tcount\nTP53\tATG\t12',
   '{"filter": "a", "filter": "b"}',
+  // In the name's own column: an ordinary name above a number, and the next setting of its own, which is no
+  // value of the name above it.
+  'port:\n8080',
+  'password:\nother: x',
+  'password:\nother:x',
+  'password:\nOTHER=x',
 ];
 // A JSON text that names a member twice reads *** as a whole when any of its members holds a credential.
 const TWICE = [
