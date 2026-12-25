@@ -1418,7 +1418,7 @@ class _ArribaContract(ToolsIUCCommandContract):
                     "samtools",
                     "sort",
                     "-@",
-                    "${GALAXY_SLOTS:-1}",
+                    str(inputs.get("threads", 1)),
                     "-m",
                     "4G",
                     "-T",
@@ -1430,7 +1430,7 @@ class _ArribaContract(ToolsIUCCommandContract):
                     ">",
                     sorted_bam,
                 ]
-            ).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}")
+            )
             commands.append(sort_cmd)
             commands.append(_shell_join(["samtools", "index", sorted_bam]))
         if cls._bool_default_true(inputs, "output_fusions_vcf"):
@@ -1625,6 +1625,10 @@ class _ArribaContract(ToolsIUCCommandContract):
                 "fixed_scale": ("INT", {"default": "", "min": 0, "advanced": True}),
                 "plot_panels": ARRIBA_PLOT_PANELS_SPEC,
                 "panels": ARRIBA_PANELS_SPEC,
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "max": 128, "description": "Number of threads (CPU cores) samtools sort may use"},
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -1730,7 +1734,7 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
                             "view",
                             "-b",
                             "-@",
-                            "${GALAXY_SLOTS:-1}",
+                            str(inputs.get("threads", 1)),
                             "-t",
                             "genome.fa.fai",
                             alignments,
@@ -1740,14 +1744,13 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
                             "-O",
                             "bam",
                             "-@",
-                            "${GALAXY_SLOTS:-1}",
+                            str(inputs.get("threads", 1)),
                             "-T",
                             "${TMPDIR:-.}",
                             "-o",
                             cls._sorted_bam(inputs),
                         ]
                     )
-                    .replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}")
                     .replace("'${TMPDIR:-.}'", "${TMPDIR:-.}"),
                     _shell_join(["samtools", "index", cls._sorted_bam(inputs)]),
                 ]
@@ -1768,7 +1771,7 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
                     "-O",
                     "bam",
                     "-@",
-                    "${GALAXY_SLOTS:-1}",
+                    str(inputs.get("threads", 1)),
                     "-T",
                     "${TMPDIR:-.}",
                     "-o",
@@ -1778,9 +1781,7 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
             )
             commands.extend(
                 [
-                    sort_cmd.replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}").replace(
-                        "'${TMPDIR:-.}'", "${TMPDIR:-.}"
-                    ),
+                    sort_cmd.replace("'${TMPDIR:-.}'", "${TMPDIR:-.}"),
                     _shell_join(["samtools", "index", cls._sorted_bam(inputs)]),
                 ]
             )
@@ -1868,6 +1869,10 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
                 "fixed_scale": ("INT", {"default": "", "min": 0, "advanced": True}),
                 "plot_panels": ARRIBA_PLOT_PANELS_SPEC,
                 "panels": ARRIBA_PANELS_SPEC,
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "max": 128, "description": "Number of threads (CPU cores) samtools sort may use"},
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -2218,7 +2223,7 @@ class _ArticMinionContract(ToolsIUCCommandContract):
             "--read-file",
             str(inputs.get("read_file", "") or ""),
             "--threads",
-            "${GALAXY_SLOTS:-1}",
+            str(inputs.get("threads", 1)),
         ]
         if str(inputs.get("fetch", "yes") or "yes") == "no":
             cmd.extend(["--bed", "primer.bed", "--ref", "reference.fasta"])
@@ -2256,7 +2261,7 @@ class _ArticMinionContract(ToolsIUCCommandContract):
             cmd.append("--allow-mismatched-primers")
         sample_name = cls._checked_sample_name(inputs)
         cmd.extend(["--normalise", str(inputs.get("normalise", 100)), sample_name])
-        commands.append(_shell_join(cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}"))
+        commands.append(_shell_join(cmd))
         commands.append(_shell_join(["bgzip", "-f", f"{sample_name}.fail.vcf"]))
         report = f"{sample_name}.alignreport"
         commands.append(
@@ -2393,6 +2398,10 @@ class _ArticMinionContract(ToolsIUCCommandContract):
                 "align_consensus": ("BOOLEAN", {"default": False}),
                 "linearise_fasta": ("BOOLEAN", {"default": False}),
                 "allow_mismatched_primers": ("BOOLEAN", {"default": False}),
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "max": 128, "description": "Number of threads (CPU cores) artic minion may use"},
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -2765,7 +2774,7 @@ class _RoaryContract(ToolsIUCCommandContract):
             "-f",
             f"{_out(inputs)}/out",
             "-p",
-            "${GALAXY_SLOTS:-1}",
+            str(inputs.get("threads", 1)),
             "-e",
             "-z",
             "-n",
@@ -2785,7 +2794,7 @@ class _RoaryContract(ToolsIUCCommandContract):
             str(inputs.get("mcl", 1.5)),
             *staged_names,
         ])
-        commands.append(_shell_join(roary_cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}"))
+        commands.append(_shell_join(roary_cmd))
         return " && ".join(commands)
 
     @classmethod
@@ -2893,6 +2902,10 @@ class _RoaryContract(ToolsIUCCommandContract):
                     {"default": 11, "options": cls.TRANS_TAB_OPTIONS, "advanced": True},
                 ),
                 "mcl": ("FLOAT", {"default": 1.5, "min": 0, "advanced": True}),
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "max": 128, "description": "Number of threads (CPU cores) Roary may use"},
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

@@ -457,6 +457,22 @@ def generate(program_name: str, program: dict, existing: set[str],
     # passing unnoticed.
     correction = CORRECTIONS.get(node_id) or {}
     input_corrections: dict[str, dict] = correction.get("inputs") or {}
+    # A parameter the ACD declares as text although the program opens a file at
+    # it becomes a file port, so the engine resolves a workspace path for it as
+    # it does for every other file field. It keeps its own qualifier and value,
+    # so an absolute path renders the command it rendered before.
+    opened_as_files = {name for name, asked in input_corrections.items() if asked.get("reads_a_file")}
+    if opened_as_files:
+        moving = [param for _kind, param in tunables if param["name"] in opened_as_files]
+        missing = sorted(opened_as_files - {param["name"] for param in moving})
+        if missing:
+            raise SystemExit(f"emboss_corrections: {node_id}: {program_name} has no setting "
+                             f"{missing}, so it cannot be read as a file")
+        tunables = [(k, p) for k, p in tunables if p["name"] not in opened_as_files]
+        input_files = [*input_files, *moving]
+        # The manifest keeps saying what the ACD declares, and names the moved
+        # parameters beside it, so the contract test can hold both apart.
+        info["text_params_read_as_files"] = sorted(opened_as_files)
     declared_names = {p["name"] for p in input_files} | {p["name"] for _kind, p in tunables}
     # A program whose data folder the package does not fill (REBASE, PRINTS,
     # PROSITE) has nowhere in its ACD to take that file, so the correction may

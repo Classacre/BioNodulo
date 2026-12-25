@@ -33,10 +33,8 @@ def _plain_file_name(label: str) -> bool:
 
 
 def _amas_command(parts: list[str]) -> str:
-    """The AMAS call with its two shell variables left for the shell to expand."""
-    command = _shell_join(parts)
-    command = command.replace("'${IN_FORMAT}'", '"${IN_FORMAT}"')
-    return command.replace("'${GALAXY_SLOTS:-1}'", '"${GALAXY_SLOTS:-1}"')
+    """The AMAS call with its input format left for the shell to expand."""
+    return _shell_join(parts).replace("'${IN_FORMAT}'", '"${IN_FORMAT}"')
 
 
 class AMASSummaryNode(CommandNode):
@@ -174,7 +172,7 @@ class AMASSummaryNode(CommandNode):
                 "--data-type",
                 str(inputs.get("data_type", "aa")),
                 "--cores",
-                "${GALAXY_SLOTS:-1}",
+                str(inputs.get("threads", 1)),
             ]
         )
         if inputs.get("check_align"):
@@ -244,6 +242,10 @@ class AMASSummaryNode(CommandNode):
                         "description": "Optional Galaxy element identifiers used for safe symlink names",
                         "advanced": True,
                     },
+                ),
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "max": 128, "description": "Number of cores AMAS may use"},
                 ),
             },
             "hidden": {"output": ("STRING", {}), "tool_directory": ("STRING", {})},
@@ -322,7 +324,7 @@ class AMASConcatNode(AMASSummaryNode):
             "--data-type",
             str(inputs.get("data_type", "aa")),
             "--cores",
-            "${GALAXY_SLOTS:-1}",
+            str(inputs.get("threads", 1)),
         ]
         if inputs.get("check_align"):
             amas_parts.append("--check-align")
@@ -391,6 +393,10 @@ class AMASConcatNode(AMASSummaryNode):
                         "description": "Optional Galaxy element identifiers used for safe symlink names",
                         "advanced": True,
                     },
+                ),
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "max": 128, "description": "Number of cores AMAS may use"},
                 ),
             },
             "hidden": {"output": ("STRING", {}), "tool_directory": ("STRING", {})},
@@ -483,7 +489,7 @@ class AMASSplitNode(AMASSummaryNode):
                 "--data-type",
                 str(inputs.get("data_type", "aa")),
                 "--cores",
-                "${GALAXY_SLOTS:-1}",
+                str(inputs.get("threads", 1)),
             ]
         )
         if inputs.get("check_align"):
@@ -560,6 +566,10 @@ class AMASSplitNode(AMASSummaryNode):
                         "advanced": True,
                     },
                 ),
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "max": 128, "description": "Number of cores AMAS may use"},
+                ),
             },
             "hidden": {"output": ("STRING", {}), "tool_directory": ("STRING", {})},
         }
@@ -617,7 +627,7 @@ class AMASRemoveNode(AMASConcatNode):
             "--data-type",
             str(inputs.get("data_type", "aa")),
             "--cores",
-            "${GALAXY_SLOTS:-1}",
+            str(inputs.get("threads", 1)),
         ]
         if inputs.get("check_align"):
             amas_parts.append("--check-align")
@@ -689,6 +699,10 @@ class AMASRemoveNode(AMASConcatNode):
                         "advanced": True,
                     },
                 ),
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "max": 128, "description": "Number of cores AMAS may use"},
+                ),
             },
             "hidden": {"output": ("STRING", {}), "tool_directory": ("STRING", {})},
         }
@@ -740,7 +754,7 @@ class AMASReplicateNode(AMASConcatNode):
             "--data-type",
             str(inputs.get("data_type", "aa")),
             "--cores",
-            "${GALAXY_SLOTS:-1}",
+            str(inputs.get("threads", 1)),
         ]
         if inputs.get("check_align"):
             amas_parts.append("--check-align")
@@ -813,6 +827,10 @@ class AMASReplicateNode(AMASConcatNode):
                         "description": "Optional Galaxy element identifiers used for safe symlink names",
                         "advanced": True,
                     },
+                ),
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "max": 128, "description": "Number of cores AMAS may use"},
                 ),
             },
             "hidden": {"output": ("STRING", {}), "tool_directory": ("STRING", {})},

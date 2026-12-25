@@ -4334,6 +4334,9 @@
       },
       "source_sha256": "49322aca4df7e45b268a33e6870f7f30f41701c0d1d1e1a3ce5880be121c0ad3",
       "stdout_only": false,
+      "text_params_read_as_files": [
+        "features"
+      ],
       "status": "generated"
     },
     {
@@ -5051,6 +5054,9 @@
       },
       "source_sha256": "3b561fc711231cfd416ecbd369c14cc1b4cfaa2cebcd40024330272879a3f201",
       "stdout_only": false,
+      "text_params_read_as_files": [
+        "assembly"
+      ],
       "status": "generated"
     },
     {

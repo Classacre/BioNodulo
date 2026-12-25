@@ -192,7 +192,7 @@
   "mosdepth": {"alignment_index": "@input_alignment.bam.bai"},
   "mummer4_nucmer": {"query_sequence": ["@query.fasta"]},
   "nanoplot": {"fastq": "@"},
-  "nim_boltz2_predict": {"polymers": "{\"chain\": {\"type\": \"protein\", \"sequence\": \"MKV\"}}"},
+  "nim_boltz2_predict": {"polymers": "{\"A\": {\"type\": \"protein\", \"sequence\": \"MKV\"}}"},
   "nim_evo2_generate": {"sequence": "ACGT"},
   "nim_evo2_score": {"sequence": "ACGT"},
   "pdb_download": {"pdb_ids": "1ABC"},

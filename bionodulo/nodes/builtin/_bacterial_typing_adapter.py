@@ -564,7 +564,7 @@ class _StaramrSearchContract(StaramrContractNode):
             "-d",
             str(inputs.get("database", "")),
             "--nprocs",
-            "${GALAXY_SLOTS:-1}",
+            str(inputs.get("threads", 1)),
             "--genome-size-lower-bound",
             cls._integer_value(inputs, "genome_size_lower_bound"),
             "--genome-size-upper-bound",
@@ -636,7 +636,7 @@ class _StaramrSearchContract(StaramrContractNode):
         if pointfinder_organism != "disabled":
             cmd.extend(["--output-pointfinder", f"{out}/pointfinder.tsv", "--pointfinder-organism", pointfinder_organism])
         cmd.extend(linked_name for _, linked_name in linked_genomes)
-        commands.append(_shell_join(cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}"))
+        commands.append(_shell_join(cmd))
         return " && ".join(commands)
 
     @classmethod
@@ -799,6 +799,10 @@ class _StaramrSearchContract(StaramrContractNode):
                             "A repeated name gets a number that no other genome has, for example sample_1"
                         ),
                     },
+                ),
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "max": 128, "description": "Number of threads (CPU cores) starAMR may use"},
                 ),
             },
             "hidden": {"output": ("STRING", {})},

@@ -32,7 +32,9 @@ def test_all_acd_file_inputs_are_exposed_with_requiredness(record: dict) -> None
     node = node_class(record["node_id"])
     spec = node.INPUT_TYPES()
     exposed = set(spec["required"]) | set(spec["optional"])
-    source_inputs = set(record["input_files"])
+    # A parameter the ACD declares as text although the program opens a file at
+    # it is a file port of the node too (emboss_corrections: reads_a_file).
+    source_inputs = set(record["input_files"]) | set(record.get("text_params_read_as_files") or ())
     source_required = source_inputs & set(record["required_params"])
 
     assert set(node.PATH_INPUTS) == source_inputs
