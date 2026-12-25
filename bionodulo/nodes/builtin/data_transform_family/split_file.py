@@ -45,6 +45,8 @@ class _Source:
         """Whether *line*, the one at *number* from 0, begins a record. Raises where a FASTQ record is not four lines."""
         if self.records is None:
             return True
+        if number == 0:  # A byte order mark is no part of the first record.
+            line = line.removeprefix("\ufeff") if isinstance(line, str) else line.removeprefix(b"\xef\xbb\xbf")
         if self.records == "FASTA":
             return line[:1] in (">", b">")
         place = number % 4
@@ -212,7 +214,8 @@ class SplitFileNode(PythonDataTransformNode):
         That it holds sequences is said by output_type or by the ending of its
         name. Which of the two kinds they are, its first character tells: an
         ending and a choice can both be wrong about it, and a FASTQ quality
-        line may begin with '>'.
+        line may begin with '>'. A file that output_type calls a table is one,
+        whatever its ending, unless it begins like sequences do.
         """
         name = Path(path.stem) if path.suffix.lower() in _PACKED_ENDINGS else path
         said = output_type if output_type in {"FASTA", "FASTQ"} else _SEQUENCE_ENDINGS.get(name.suffix.lower())
@@ -230,7 +233,8 @@ class SplitFileNode(PythonDataTransformNode):
             return _Source(path, name, opener, None)
         with opener(path, "rb") as handle:
             first = handle.read(4096).lstrip(b"\xef\xbb\xbf \t\r\n")[:1]
-        return _Source(path, name, opener, {b">": "FASTA", b"@": "FASTQ"}.get(first, said))
+        otherwise = None if output_type in {"CSV", "TSV"} else said
+        return _Source(path, name, opener, {b">": "FASTA", b"@": "FASTQ"}.get(first, otherwise))
 
     @staticmethod
     def _output_format(output_type: str, name: Path) -> tuple[str, str]:

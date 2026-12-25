@@ -167,6 +167,25 @@ async def test_lines_before_the_first_record_and_blank_lines_after_the_last_star
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("records_per_chunk", [1, 2])
+@pytest.mark.parametrize("split_mode", BOTH_MODES)
+@pytest.mark.parametrize(("name", "text", "lines"), [("proteins.faa", FASTA, 3), ("reads.fastq", FASTQ, 4)])
+async def test_a_byte_order_mark_hides_no_record(
+    tmp_path: Path, name: str, text: str, lines: int, split_mode: str, records_per_chunk: int
+) -> None:
+    content = b"\xef\xbb\xbf" + text.encode()
+
+    chunks = await _chunks(tmp_path, name, content, split_mode=split_mode, records_per_chunk=records_per_chunk)
+
+    parts = [chunk.read_bytes() for chunk in chunks]
+    assert len(parts) > 2 and b"".join(parts) == content
+    assert all(part.startswith(text[0].encode()) for part in parts[1:])
+    assert all(part.count(b"\n") % lines == 0 for part in parts)
+    if split_mode == "by_record_count":
+        assert all(part.count(b"\n") == lines * records_per_chunk for part in parts[:-1])
+
+
+@pytest.mark.asyncio
 async def test_a_tab_in_a_header_survives_a_split_by_lines(tmp_path: Path) -> None:
     chunks = await _chunks(
         tmp_path, "proteins.faa", FASTA.encode(), split_mode="by_line_count", lines_per_chunk=3, has_header=False
@@ -178,3 +197,31 @@ async def test_a_tab_in_a_header_survives_a_split_by_lines(tmp_path: Path) -> No
 async def test_a_table_is_still_split_by_its_rows(tmp_path: Path) -> None:
     chunks = await _chunks(tmp_path, "samples.txt", b"a\tb\n1\t2\n3\t4\n5\t6\n", split_mode="by_record_count")
     assert [chunk.read_text(encoding="utf-8") for chunk in chunks] == ["a\tb\n1\t2\n3\t4\n", "a\tb\n5\t6\n"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("output_type", "separator"), [("TSV", "\t"), ("CSV", ",")])
+async def test_a_table_that_is_called_one_is_split_by_its_rows_whatever_its_ending(
+    tmp_path: Path, output_type: str, separator: str
+) -> None:
+    header, *rows = [f"{left}{separator}{right}\n" for left, right in [("name", "score"), *((f"S{n}", n) for n in range(30))]]
+    table = "".join([header, *rows]).encode()
+
+    by_count = await _chunks(tmp_path, "scores.pep", table, split_mode="by_record_count", output_type=output_type)
+    assert [chunk.read_text(encoding="utf-8") for chunk in by_count] == [header + "".join(rows[n : n + 2]) for n in range(0, 30, 2)]
+
+    (tmp_path / "by_size").mkdir()
+    by_size = await _chunks(tmp_path / "by_size", "scores.pep", table, split_mode="by_file_size", output_type=output_type)
+    parts = [chunk.read_bytes() for chunk in by_size]
+    assert len(parts) > 2 and b"".join(parts) == table
+    assert all(len(part) <= 40 and part.endswith(b"\n") for part in parts)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("split_mode", BOTH_MODES)
+@pytest.mark.parametrize("output_type", ["TSV", "CSV"])
+@pytest.mark.parametrize(("name", "text", "lines"), [("proteins.faa", FASTA, 3), ("reads.fastq", FASTQ, 4)])
+async def test_sequences_that_are_called_a_table_stay_whole(
+    tmp_path: Path, name: str, text: str, lines: int, output_type: str, split_mode: str
+) -> None:
+    _assert_whole(await _chunks(tmp_path, name, text.encode(), split_mode=split_mode, output_type=output_type), text, lines)
