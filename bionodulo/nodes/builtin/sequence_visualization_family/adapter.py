@@ -1365,7 +1365,10 @@ class _CIAlignContract(_MappedOutputContract):
         cls._add_bool(cmd, inputs, "pwm_output")
         _add_if_value(cmd, "--pwm_start", inputs.get("pwm_start"))
         _add_if_value(cmd, "--pwm_end", inputs.get("pwm_end"))
-        if cls._has_any(inputs, ["pwm_input", "pwm_output"]):
+        # With "all" CIAlign runs its matrix functions itself, so the settings of
+        # those matrices belong on the command there too; they carry CIAlign's own
+        # defaults, so a person who left them alone gets the command as before.
+        if cls._has_any(inputs, ["pwm_input", "pwm_output", "all"]):
             cmd.extend(
                 [
                     "--pwm_freqtype",
@@ -1623,7 +1626,7 @@ class _CIAlignContract(_MappedOutputContract):
             return "pwm_alphaval must be numeric"
         if alphaval < 0:
             return "pwm_alphaval must be greater than or equal to 0"
-        matrices_asked = cls._has_any(inputs, ["pwm_input", "pwm_output"])
+        matrices_asked = cls._has_any(inputs, ["pwm_input", "pwm_output", "all"])
         freqtype = str(inputs.get("pwm_freqtype", "equal") or "equal")
         if freqtype in cls.BROKEN_PWM_FREQTYPES:
             if matrices_asked:
