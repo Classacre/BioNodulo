@@ -912,7 +912,7 @@ def test_arriba_renders_commands_outputs_and_validates(tmp_path: Path) -> None:
         "-o /work/arriba/fusions.tsv -O /work/arriba/fusions.discarded.tsv "
         "-G 'gene_name=gene_name gene_id=gene_id' -s reverse -i 1,2,X,Y -v 'AC_*,NC_*' "
         "-E 0.2 -S 3 -u -X -I && "
-        "samtools sort -@ 1 -m 4G -T tmp -O bam 'Aligned sorted.out.bam' "
+        "samtools sort -@ 1 -m 4096M -T tmp -O bam 'Aligned sorted.out.bam' "
         "> /work/arriba/Aligned.sortedByCoord.out.bam && "
         "samtools index /work/arriba/Aligned.sortedByCoord.out.bam && "
         "convert_fusions_to_vcf.sh genome.fa /work/arriba/fusions.tsv /work/arriba/fusions.vcf && "

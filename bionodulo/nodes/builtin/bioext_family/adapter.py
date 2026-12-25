@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from bionodulo.core.paths import helper_script
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.command_node import NodeConfigError
 
@@ -267,7 +268,7 @@ class BioExtBealignNode(CommandNode):
             "set -o pipefail",
             cls._sanitize_command(str(inputs.get("input", "")), reads),
             cls._bealign_command(inputs, reads, raw_bam),
-            f"samtools sort -@${{GALAXY_SLOTS:-{threads}}} -T ${{TMPDIR:-.}} -O bam -o {shlex.quote(output)} {shlex.quote(raw_bam)}",
+            f"samtools sort -@${{GALAXY_SLOTS:-{sort_threads(threads)}}} -T ${{TMPDIR:-.}} -O bam -o {shlex.quote(output)} {shlex.quote(raw_bam)}",
         ]
 
         if cls._has_background(inputs):
@@ -279,7 +280,7 @@ class BioExtBealignNode(CommandNode):
                 [
                     cls._sanitize_command(background_source, background_fasta),
                     cls._bealign_command(inputs, background_fasta, background_bam, background=True),
-                    f"samtools sort -@${{GALAXY_SLOTS:-{threads}}} -T ${{TMPDIR:-.}} -O bam -o "
+                    f"samtools sort -@${{GALAXY_SLOTS:-{sort_threads(threads)}}} -T ${{TMPDIR:-.}} -O bam -o "
                     f"{shlex.quote(background_output)} {shlex.quote(background_bam)}",
                 ]
             )

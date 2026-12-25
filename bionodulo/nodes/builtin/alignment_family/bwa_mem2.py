@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
+
 from .adapter import stage_file
 from .bwa_mem2_adapter import (
     BWA_MEM2_PREFIX,
@@ -215,7 +217,7 @@ class BWAMem2Node(BwaMem2CommandNode):
                     "samtools",
                     "sort",
                     "-@",
-                    str(inputs.get("threads", 1)),
+                    sort_threads(inputs.get("threads", 1)),
                     "-O",
                     "bam",
                     "-o",
@@ -237,7 +239,7 @@ class BWAMem2Node(BwaMem2CommandNode):
                     "sort",
                     "-n",
                     "-@",
-                    str(inputs.get("threads", 1)),
+                    sort_threads(inputs.get("threads", 1)),
                     "-O",
                     "bam",
                     "-o",

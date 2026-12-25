@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_phylogeny_assembly_family.evidence import pin_contract
@@ -1388,7 +1389,7 @@ class BBToolsBBMapNode(CommandNode):
                 ]
             )
             return
-        slots = f"${{GALAXY_SLOTS:-{inputs.get('threads', 4)}}}"
+        slots = f"${{GALAXY_SLOTS:-{sort_threads(inputs.get('threads', 4))}}}"
         for source, target in (
             ("all_reads.bam", f"{out}/all_reads.bam"),
             ("unmapped_reads.bam", f"{out}/unmapped_reads.bam"),

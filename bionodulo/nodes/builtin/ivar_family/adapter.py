@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.scripts import script_path
 
@@ -254,7 +255,7 @@ class IVarTrimNode(CommandNode):
                 "samtools",
                 "sort",
                 "-@",
-                str(inputs.get("threads", 1)),
+                sort_threads(inputs.get("threads", 1)),
                 "-T",
                 f"{out}/sort",
                 "-o",
@@ -314,7 +315,7 @@ class IVarTrimNode(CommandNode):
                 ),
                 "threads": (
                     "INT",
-                    {"default": 1, "min": 1, "max": 128, "display": "slider", "description": "Threads for samtools sort"},
+                    {"default": 1, "min": 1, "max": 128, "display": "slider", "description": "Threads for samtools sort, which uses at most 16"},
                 ),
             },
             "optional": {

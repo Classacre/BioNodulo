@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
@@ -79,7 +80,7 @@ class BellerophonNode(CommandNode):
             "-o",
             f"{out}/merged.bam",
             "-@",
-            threads,
+            sort_threads(threads),
             f"{out}/merged_out.bam",
         ]
         return cmd
