@@ -2,6 +2,13 @@ import type * as Y from 'yjs';
 import { RoomDelivery } from './roomDelivery';
 import type { RoomSync } from './roomSync';
 
+/**
+ * Told what the room is known to hold of one workflow's document: whenever
+ * that changes, and once more when the document is thrown away (`dropped`),
+ * after which nothing more will ever reach the room.
+ */
+export type OnDelivery = (workflowId: string, delivery: RoomDelivery, dropped: boolean) => void;
+
 /** A room's document, what binds it to its tab, and what the room is known to hold of it. */
 export interface RoomDoc {
   doc: Y.Doc;
@@ -82,7 +89,7 @@ export class RoomDocs {
    * back after a reload still holds what its room held. The windows of one
    * person share them.
    */
-  constructor(private readonly remember = false) {}
+  constructor(private readonly remember = false, private readonly onDelivery?: OnDelivery) {}
 
   /** Whose documents these are. Another person starts with none, and with what this browser remembers for them. */
   setOwner(owner: string | null): void {
@@ -103,7 +110,9 @@ export class RoomDocs {
     let entry = this.docs.get(workflowId);
     if (!entry) {
       const doc = create();
-      entry = { doc, sync: null, delivery: new RoomDelivery(doc) };
+      const delivery = new RoomDelivery(doc);
+      delivery.onChange = () => this.onDelivery?.(workflowId, delivery, false);
+      entry = { doc, sync: null, delivery };
       this.docs.set(workflowId, entry);
     }
     return entry;
@@ -115,6 +124,10 @@ export class RoomDocs {
     this.docs.delete(workflowId);
     entry.sync?.stop();
     entry.doc.destroy();
+    // Said once, with the document already gone: nothing of it can reach the room any more.
+    entry.delivery.onChange = null;
+    entry.delivery.closed();
+    this.onDelivery?.(workflowId, entry.delivery, true);
   }
 
   dropAll(): void {

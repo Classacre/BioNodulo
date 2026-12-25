@@ -17,6 +17,10 @@ export default addSurfaceStrings({
       title: 'Part of that step was kept',
       message: 'Someone in the session changed it after you did, so it stays as they left it.',
     },
+    subgraphReplaced: {
+      title: 'Your last change inside "{{name}}" was replaced',
+      message: 'Someone else changed the inside of that subgraph at the same moment, and the session kept their version. Undo brings yours back, but that would replace theirs in turn.',
+    },
     firstSync: {
       title: 'Two versions of this workflow',
       savedMessage: '"{{name}}" was saved after its last shared session, and that session still holds changes nobody saved. Nobody is in it now. Keep mine keeps the saved version you see here and puts it into the session. Use the session\'s version replaces it here with the session\'s changes. Keep both keeps yours here and opens the session\'s version in a tab of its own.',

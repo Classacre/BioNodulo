@@ -20,6 +20,7 @@
   "amas_split": {"tool_directory": {"@amas/": ["check_interleaved.py"]}},
   "amas_summary": {"tool_directory": {"@amas/": ["check_interleaved.py"]}},
   "ampvis2_subset_taxa": {"taxonomy_list": "@", "tax_vector": ["p__Firmicutes"]},
+  "angsd": {"input_bams": ["@sample.bam"]},
   "angsd_contamination": {"icnts_file": "@icnts.gz", "hapmap_file": "@hapmap.gz"},
   "anndata2ri": {"script_path": "@anndata2ri.py"},
   "anndata_import": {"input": "@matrix.loom"},
@@ -38,8 +39,11 @@
   "baredsc_combine_2d": {"input": "@"},
   "baysor": {"scale": 6.5},
   "bbgtobigwig": {"input1": "@coverage.bed"},
-  "bbtools_bbduk": {"outputs_select": ["outu"]},
-  "bbtools_bbnorm": {"read2": "@"},
+  "bbtools_bbduk": {"read1": "@", "outputs_select": ["outu"]},
+  "bbtools_bbmap": {"read1": "@"},
+  "bbtools_bbmerge": {"read1": "@"},
+  "bbtools_bbnorm": {"read1": "@", "read2": "@"},
+  "bbtools_tadpole": {"read1": "@"},
   "bcftools_convert_to_vcf": {"reference": "@", "reference_index": "@reference.fasta.fai", "columns": "ID,CHROM,POS,AA"},
   "bcftools_merge": {"input_indexes": "@"},
   "bcftools_mpileup": {"reference": "@", "reference_index": "@reference.fasta.fai"},
@@ -150,6 +154,8 @@
   "fastspar_pvalues": {"correlation_file": "@"},
   "feature_counts": {"reference_gene_sets": "@"},
   "featurecounts": {"reference_gene_sets": "@"},
+  "filtlong": {"min_length": "1000"},
+  "flash": {"forward": "@", "reverse": "@"},
   "fragpipe": {"raw_files": ["@run.mzML"]},
   "gfa_to_fa": {"script_path": "@gfa_to_fa.py"},
   "heinz_scoring": {"input_bum": "@"},
@@ -248,6 +254,10 @@
  "more_choices": {
   "abyss-pe": [{"libraries": [{"type": "lib", "forward": "@reads_1.fastq.gz", "reverse": "@reads_2.fastq.gz"}, {"type": "pe", "forward": "@reads_1.fastq.gz", "reverse": "@reads_2.fastq.gz"}, {"type": "long", "reads": ["@long.fasta"]}]}],
   "abyss_pe": [{"libraries": [{"type": "lib", "forward": "@reads_1.fastq.gz", "reverse": "@reads_2.fastq.gz"}, {"type": "pe", "forward": "@reads_1.fastq.gz", "reverse": "@reads_2.fastq.gz"}, {"type": "long", "reads": ["@long.fasta"]}]}],
+  "adapter_removal": [
+   {"input_type": "pair", "read2": "@", "output_select": ["output_singleton"]},
+   {"input_type": "pair", "read2": "@", "interleaved_output": "yes"}
+  ],
   "aldex2": [
    {"analysis_type": "aldex_corr", "group_nums": [1], "num_cols_in_groups": [2]},
    {"analysis_type": "aldex_plot_feature", "feature_name": "g1"}
@@ -262,6 +272,7 @@
   "anndata_manipulate": [{"function": "split_on_obs", "key": "a"}],
   "art_454": [{"generate_choice": "paired_end", "aln": true}],
   "baysor": [{"z_col": "z"}],
+  "bbtools_bbduk": [{"input_type": "pair", "read2": "@", "outputs_select": ["outu", "outm"]}],
   "bbtools_tadpole": [{"input_type": "pair", "read2": "@", "mode": "correct"}],
   "bioext_bealign": [{"reference_type": "preset", "save_reference": true, "copy_reference_script": "@copy_reference.py"}],
   "breseq": [
@@ -276,6 +287,7 @@
   ],
   "cialign": [{"make_sequence_logo": true, "sequence_logo_type": "both"}],
   "circos": [{"reference_source": "history", "genome_fasta": "@"}],
+  "fastani": [{"query": ["@one_query.fasta"], "reference": ["@one_reference.fasta"], "visualize": true}],
   "gffcompare": [{"gffinputs": ["@one.gtf"], "annotation_selector": "yes", "reference_annotation": "@"}],
   "gffread": [
    {"reference_genome_source": "history", "genome_fasta": "@", "fa_outputs": ["exons", "cds", "pep"]},
@@ -321,7 +333,6 @@
     "amrfinderplus --nucleotide": "starts without an input this setting needs",
     "amrfinderplus --organism": "starts without an input this setting needs",
     "amrfinderplus --protein": "starts without an input this setting needs",
-    "arriba_draw_fusions -sf": "starts without an input this setting needs",
     "artic_minion -s": "starts without an input this setting needs",
     "artic_minion -tf": "starts without an input this setting needs",
     "artic_minion -xf": "starts without an input this setting needs",
@@ -351,6 +362,7 @@
     "baredsc_combine_2d --metadata3Values": "starts without an input this setting needs",
     "biapy --obj_slices": "passes an optional text on when it is empty",
     "charts -s": "passes an optional text on when it is empty",
+    "column_order_header_sort argument": "a real value of this option",
     "customize_metaphlan_database --gca": "a place argument of its own script",
     "freyja_aggregate_plot argument": "starts without an input this setting needs",
     "freyja_boot -sf": "starts without an input this setting needs",
@@ -370,20 +382,18 @@
    }
   },
   "each file stands under its output": {
-   "at_most": 6,
+   "at_most": 5,
    "nodes": {
     "art_solid output_F3.fq": "the mode decides which output this file is",
     "bcftools_consensus consensus.chain": "no output is declared for this file",
     "bmtagger out_pair": "one output holds several files",
-    "fastani fastani.tsv.visual": "still named by position, to be repaired with its node",
     "gffcompare refmap_output": "one output holds several files",
     "gffcompare tmap_output": "one output holds several files"
    }
   },
   "every output is made in some choice": {
-   "at_most": 14,
+   "at_most": 13,
    "nodes": {
-    "adapter_removal output_interleaved_truncated": "no choice makes this output, to be repaired with its node",
     "bbtools_bbnorm normalised_pair": "no choice makes this output, to be repaired with its node",
     "bg_diamond_view tax_output": "the tool cannot make this output, it stays for saved workflows",
     "cellranger_count possorted_bam_index": "only the run can know this output",
@@ -391,7 +401,7 @@
     "circexplorer2 denovo_a5ss": "no choice makes this output, to be repaired with its node",
     "circexplorer2 denovo_all_exon": "no choice makes this output, to be repaired with its node",
     "circexplorer2 denovo_all_intron": "no choice makes this output, to be repaired with its node",
-    "hybpiper dummy_output": "no choice makes this output, to be repaired with its node",
+    "shovill skesa_gfa": "the tool writes no file for this output, and it may not be removed",
     "seqkit_translate translated_fastq": "the tool cannot make this output, it stays for saved workflows",
     "snpeff_build data_dir": "no choice makes this output, to be repaired with its node",
     "snpeff_build genome": "no choice makes this output, to be repaired with its node",
@@ -434,13 +444,9 @@
    }
   },
   "no folder is made before the tool runs": {
-   "at_most": 53,
+   "at_most": 48,
    "nodes": {
     "BayeScan": "not checked against the tool yet",
-    "amas_remove": "not checked against the tool yet",
-    "amas_replicate": "not checked against the tool yet",
-    "amas_split": "not checked against the tool yet",
-    "amas_summary": "not checked against the tool yet",
     "ancombc": "not checked against the tool yet",
     "anndata_inspect": "not checked against the tool yet",
     "anndata_manipulate": "not checked against the tool yet",
@@ -468,7 +474,6 @@
     "checkm_qa": "CheckM 1.2.5 was read, it does not mind the folder",
     "checkm_taxonomy_wf": "CheckM 1.2.5 was read, it does not mind the folder",
     "checkm_tree": "CheckM 1.2.5 was read, it does not mind the folder",
-    "cherri_eval": "not checked against the tool yet",
     "cnvkit_batch": "not checked against the tool yet",
     "das_tool": "not checked against the tool yet",
     "fasplit": "not checked against the tool yet",

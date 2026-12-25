@@ -85,7 +85,12 @@ export interface RunProposal {
 }
 
 /** What the person did with a proposal, or that a newer proposal for the same workflow replaced it. */
-export type RunProposalOutcome = { choice: 'run'; runIds: string[] } | { choice: 'notNow' } | { choice: 'replaced' };
+export type RunProposalOutcome =
+  // `where` says whether the run was started in the cloud; a chat saved before
+  // this field was written holds none, which means "not known".
+  | { choice: 'run'; runIds: string[]; where?: 'local' | 'cloud' }
+  | { choice: 'notNow' }
+  | { choice: 'replaced' };
 
 const RUN_PROPOSAL_TOOLS = new Set(['run_workflow', 'retry_run']);
 

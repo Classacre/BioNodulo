@@ -89,7 +89,7 @@ NODE_EVIDENCE = {
         source_paths=("README.md", "src/CommandLineParser.cpp"),
         package_constraints=("raxml-ng==1.2.2",),
         caveats=(
-            "The retained tree_search=false renderer is compatibility-only; RAxML-NG --evaluate requires a --tree input that the stable node does not expose.",
+            "With tree_search off the node runs RAxML-NG --evaluate on the tree given in the input tree.",
         ),
     ),
     "modeltest_ng": PhylogenyEvidence(
@@ -103,7 +103,7 @@ NODE_EVIDENCE = {
         source_paths=("src/meta.cpp", "README.md"),
         package_constraints=("modeltest-ng==0.1.7",),
         caveats=(
-            "The stable boolean ascertainment_bias input cannot encode ModelTest-NG's required correction argument.",
+            "ModelTest-NG's --asc-bias needs a correction argument, so ascertainment_bias works together with ascertainment_algorithm.",
             "The source declares -m, -s, and -T mutually exclusive.",
         ),
     ),
@@ -144,7 +144,12 @@ NODE_EVIDENCE = {
         source_paths=("Bio/Phylo/__init__.py", "Bio/Phylo/NewickIO.py"),
         package_constraints=("biopython==1.87",),
         caveats=(
-            "This node selects identical canonical Newick strings by frequency; it does not compute a clade consensus tree.",
+            "consensus_method majority builds a majority-rule clade consensus in this node (cutoff 0.5), "
+            "counting each tree's clades by the names of the leaves below them; "
+            "Bio.Phylo.Consensus.majority_consensus is not used, because it reads every tree's clades "
+            "against the first tree's leaf order and so adds up trees whose files list their leaves "
+            "differently. Bio.Phylo reads and writes the trees. first returns the first tree. "
+            "support_count only counts identical trees.",
         ),
     ),
 }

@@ -29,17 +29,45 @@ class DSSDMRNode(EpigenomicsCommandNode):
             "required": {
                 "methylation_files": (
                     "STRING",
-                    {"description": "Comma/newline list of tables with chr, pos, N, and X columns"},
+                    {
+                        "description": (
+                            "Comma/newline list of tables with chr, pos, N, and X columns, in the order of the "
+                            "sample_info rows"
+                        )
+                    },
                 ),
-                "sample_info": ("FILE", {"description": "One metadata row per methylation table"}),
+                "sample_info": (
+                    "FILE",
+                    {
+                        "description": (
+                            "One metadata row per methylation table, in the same order: row 1 describes the first "
+                            "file, and names are not matched. The condition of row 1 is group 1; diff.Methy is "
+                            "group 1 minus group 2"
+                        )
+                    },
+                ),
                 "condition_column": ("STRING", {"default": "condition"}),
-                "sample_column": ("STRING", {"default": "sample"}),
+                "sample_column": (
+                    "STRING",
+                    {"default": "sample", "description": "Column with sample names; not used to match the files"},
+                ),
             },
             "optional": {
                 "threads": ("INT", {"default": 1, "min": 1, "max": 64}),
                 "smoothing": ("BOOLEAN", {"default": True}),
                 "delta": ("FLOAT", {"default": 0.1, "min": 0.0, "max": 1.0}),
-                "pvalue": ("FLOAT", {"default": 0.001, "min": 0.0, "max": 1.0}),
+                "pvalue": (
+                    "FLOAT",
+                    {
+                        "default": 0.001,
+                        "min": 0.0,
+                        "max": 1.0,
+                        "description": (
+                            "Cut-off for calling regions. With delta above 0 it applies to 1 minus the probability "
+                            "that the difference exceeds delta; with delta 0 it applies to the p-value"
+                        ),
+                    },
+                ),
                 "minlen": ("INT", {"default": 50, "min": 1}),
                 "mincg": ("INT", {"default": 3, "min": 1}),
                 "output_prefix": ("STRING", {"default": "dss_dmr"}),

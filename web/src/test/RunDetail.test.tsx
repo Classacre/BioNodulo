@@ -3,14 +3,14 @@ import { Provider, getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n, { setLanguage } from '../i18n';
 import RunDetail from '../components/layout/runs/RunDetail';
-import { clearRunDetailCache, consoleFocusAtom, parseRunDetail, runDetailNodes } from '../features/runs/runDetail';
+import { clearRunDetailCache, consoleFocusAtom, hasLoadedRunDetail, parseRunDetail, runDetailNodes } from '../features/runs/runDetail';
 import { consoleOpenAtom } from '../state/layoutAtoms';
 import { canvasRunScopeAtom } from '../state/runs';
 import type { ObjectInfo, RunRecord, Workflow } from '../types';
 import { installTestCommands, type TestCommands } from './helpers/commands';
 
 const apiMocks = vi.hoisted(() => ({ apiGet: vi.fn() }));
-vi.mock('../api/client', () => apiMocks);
+vi.mock('../api/client', async importOriginal => ({ ...await importOriginal<typeof import('../api/client')>(), ...apiMocks }));
 
 const catalog = {
   fastp: { display_name: 'Fastp' },
@@ -227,5 +227,18 @@ describe('RunDetail', () => {
     await act(async () => { fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })); });
     expect(apiMocks.apiGet).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  // The row reads the same answer, so it needs no request of its own afterwards.
+  it('puts what Retry read into the answer the row shares', async () => {
+    apiMocks.apiGet.mockRejectedValueOnce(new Error('offline'));
+    const failed = { ...failedRun, run_id: 'run-9' };
+    await renderDetail(failed);
+    expect(hasLoadedRunDetail(failed)).toBe(false);
+
+    apiMocks.apiGet.mockResolvedValue({ result: { metadata: { nodes: {} } } });
+    await act(async () => { fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })); });
+
+    expect(hasLoadedRunDetail(failed)).toBe(true);
   });
 });

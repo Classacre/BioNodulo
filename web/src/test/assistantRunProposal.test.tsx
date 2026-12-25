@@ -78,13 +78,16 @@ async function ask(text = 'Run it') {
 const card = () => screen.getByRole('region', { name: /Proposed (re-)?run: Shared analysis/ });
 
 /** The person's own Run: answers, with the ids of the runs it started, once the editor has submitted and listed the run. */
-function runCommandThatStarts(runId: string) {
+function runCommandThatStarts(runId: string, options?: { cloud: true }) {
   let release!: () => void;
   const released = new Promise<void>(resolve => { release = resolve; });
   const runWorkflow = vi.fn(async () => {
     await released;
     const { pendingRunRecord, registerRun } = await import('../features/runs/runSubmission');
-    registerRun(pendingRunRecord({ run_id: runId, workflow_id: 'wf-open', workflow_name: 'Shared analysis', execution_plan: ['cmd_1', 'up'] }));
+    registerRun(pendingRunRecord({
+      run_id: runId, workflow_id: 'wf-open', workflow_name: 'Shared analysis', execution_plan: ['cmd_1', 'up'],
+      ...(options ? { options } : {}),
+    }));
     return [runId];
   });
   return { runWorkflow, release: () => release() };
@@ -223,6 +226,25 @@ describe('a run the assistant proposed', () => {
     // A later press of anything on the card starts nothing more.
     fireEvent.click(within(settled).getByRole('button', { name: 'Show in Runs' }));
     expect(started.runWorkflow).toHaveBeenCalledOnce();
+  });
+
+  // The local engine knows nothing of a cloud run and answers 404 for it, so the
+  // card's own outcome says where the run was started and the panel reads it.
+  it.each([['cloud', { cloud: true } as const], ['local', undefined]])('says that the run was started in the %s', async (where, options) => {
+    const started = runCommandThatStarts(`r-${where}`, options);
+    const commands = installTestCommands({ services: { runWorkflow: started.runWorkflow } });
+    onTestFinished(commands.dispose);
+    replyWith(proposalStep());
+    await openChat();
+    await ask();
+
+    fireEvent.click(within(card()).getByRole('button', { name: 'Run' }));
+    await act(async () => { started.release(); await Promise.resolve(); });
+
+    const settled = screen.getByRole('group', { name: 'Proposed run: Shared analysis' });
+    fireEvent.click(within(settled).getByRole('button', { name: 'Show in Runs' }));
+    const { revealRunAtom } = await import('../features/runs/runDetail');
+    expect(getDefaultStore().get(revealRunAtom)).toMatchObject({ runId: `r-${where}`, where });
   });
 
   it('stays ready when the person\'s Run started nothing (a check failed, the parameters were cancelled)', async () => {

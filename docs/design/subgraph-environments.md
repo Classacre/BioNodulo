@@ -50,16 +50,26 @@ that one environment.
   that name the same environment share it. A declaration that cannot be read,
   on any level, fails the plan: the run stops before its first step with
   "Invalid environment declaration: ...", and Install refuses.
-- A package's version and build come from one table keyed by the package name
-  (`PACKAGE_MIN_VERSIONS`, `PACKAGE_BUILD_CONSTRAINTS` in
-  `bionodulo/environments/constants.py`). Neither a node nor a level can pin a
-  version of its own (the plan does not read a node class's
-  `CONDA_PACKAGE_CONSTRAINTS`), so two levels cannot ask for two versions of
-  one package: a package used on several levels is in the environment once,
-  with its one pin. There is no conflict check because no input can produce a
-  conflict. If a way to pin per node or per level is ever added, the plan must
-  refuse a disagreement with one error that names the package and both places;
-  it must never pick one of them silently.
+- A node also reaches a named environment through the version of its tool. The
+  version a node names for the package it lists first decides it
+  (`node_environment_name` in `bionodulo/environments/plan.py`): where that
+  version is the one the whole app shares, the node stays in the common
+  environment; where it is the version of an environment in
+  `bionodulo/environments/tool_versions.py`, the node runs in that environment,
+  on whatever level it sits.
+- A package's version and build still come from one table per environment
+  (`PACKAGE_MIN_VERSIONS` and `PACKAGE_BUILD_CONSTRAINTS` for the common one,
+  `ENVIRONMENT_PACKAGE_VERSIONS` for a named one, in
+  `bionodulo/environments/constants.py`). A node never carries a version into
+  an environment: it only selects which environment it belongs to, and inside
+  one environment every package has exactly one pin. So two nodes, and two
+  levels, can never ask for two versions of one package, and nothing is picked
+  silently — a node whose version no environment promises keeps the version the
+  whole app shares, and the test in
+  `tests/environments/test_node_versions.py` names every such node with its
+  reason.
+- A helper never moves a node. Only the package a node lists first counts, so a
+  step that needs mash 2.3 beside its own tool stays where its tool is.
 
 ## What changes for existing installs
 

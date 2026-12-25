@@ -27,8 +27,14 @@ function announcedState(data: unknown, yjs: StateVectors): Map<number, number> |
   return yjs.decodeStateVector(message.subarray(last + 1));
 }
 
-/** Calls `arrived` once for every connection of `provider`, when what the room held as it opened is in the document. */
-export function onRoomArrived(provider: WebsocketProvider, yjs: StateVectors, arrived: () => void): void {
+/**
+ * Calls `arrived` once for every connection of `provider`, when what the room
+ * held as it opened is in the document, and `heard` for every message of the
+ * open connection: a room that has said something has not gone silent.
+ */
+export function onRoomArrived(
+  provider: WebsocketProvider, yjs: StateVectors, arrived: () => void, heard?: () => void,
+): void {
   const listen = () => {
     const socket = provider.ws;
     let announced: Map<number, number> | null = null;
@@ -36,7 +42,9 @@ export function onRoomArrived(provider: WebsocketProvider, yjs: StateVectors, ar
     let done = false;
     // The provider's own handler ran before this one: the document has what the message brought.
     socket?.addEventListener('message', event => {
-      if (done || provider.ws !== socket) return;
+      if (provider.ws !== socket) return;
+      heard?.();
+      if (done) return;
       announced ??= announcedState(event.data, yjs);
       answered ||= isStateAnswer(event.data);
       if (!announced || !answered) return;

@@ -9,6 +9,8 @@ import pytest
 
 from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAGE_MIN_VERSIONS
 from bionodulo.environments.plan import workflow_to_environment_plan
+from bionodulo.execution.errors import NodeError
+from bionodulo.execution.subprocess_runner import CommandExecutionError
 from bionodulo.nodes.registry import NodeRegistry
 from tests.support.asyncio_helpers import assert_loop_not_blocked
 from tests.support.builtin_registry import builtin_node_class
@@ -559,3 +561,145 @@ def test_s3_download_offloads_blocking_fetch_from_event_loop(monkeypatch, tmp_pa
     out = asyncio.run(scenario())
     assert str(out["outputs"]["local_path"]).endswith("out.pod5")
     assert (tmp_path / "s3_download" / "out.pod5").read_bytes() == b"data"
+async def _download_without_aws_on_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    context: SimpleNamespace,
+    **inputs: Any,
+) -> tuple[dict[str, Any], list[str]]:
+    """Runs a download where the app's PATH has no aws; the metadata and the addresses fetched without credentials."""
+    from bionodulo.nodes.builtin.cloud_storage_family import s3_download
+
+    monkeypatch.setattr(s3_download.shutil, "which", lambda name: None)
+    fetched: list[str] = []
+
+    def fetch(url: str, transfer_path: Path) -> None:
+        fetched.append(url)
+        transfer_path.write_bytes(b"public")
+
+    node_class = builtin_node_class("s3_download")
+    monkeypatch.setattr(node_class, "_fetch_https_anonymous", staticmethod(fetch))
+    inputs = {"bucket": "open-data", "key": "a.txt", "local_path": "a.txt", **inputs}
+    result = await node_class().run(context=context, **inputs)
+    return json.loads(Path(result["outputs"]["metadata"]).read_text(encoding="utf-8")), fetched
+
+
+@pytest.mark.asyncio
+async def test_s3_download_without_aws_asks_for_the_object_the_key_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, fetched = await _download_without_aws_on_path(
+        tmp_path, monkeypatch, SimpleNamespace(node_dir=tmp_path), key="runs/a b#1?x=%41+~é.txt"
+    )
+
+    assert fetched == ["https://open-data.s3.amazonaws.com/runs/a%20b%231%3Fx%3D%2541%2B~%C3%A9.txt"]
+
+
+@pytest.mark.asyncio
+async def test_s3_download_uses_the_aws_cli_of_the_workflow_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commands: list[list[str]] = []
+
+    async def run_command(command: list[str], cwd: str) -> dict[str, Any]:
+        commands.append(command)
+        Path(command[4]).write_bytes(b"private")
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    context = SimpleNamespace(node_dir=tmp_path, run_command=run_command, env_prefix=["pixi", "run", "--"])
+    metadata, fetched = await _download_without_aws_on_path(
+        tmp_path, monkeypatch, context, profile="lab", region="us-west-2", extra_args="--request-payer requester"
+    )
+
+    assert fetched == []
+    assert metadata["transport"] == "aws-cli"
+    assert commands[0][5:] == ["--profile", "lab", "--region", "us-west-2", "--request-payer", "requester"]
+
+
+def _environment_without_credentials(tmp_path: Path) -> SimpleNamespace:
+    async def run_command(command: list[str], **_: Any) -> dict[str, Any]:
+        raise CommandExecutionError(
+            "aws s3 cp", 1, tmp_path / "out", tmp_path / "err", stderr_tail="fatal error: Unable to locate credentials"
+        )
+
+    return SimpleNamespace(node_dir=tmp_path, run_command=run_command, env_prefix=["pixi", "run", "--"])
+
+
+@pytest.mark.asyncio
+async def test_s3_download_still_fetches_a_public_object_when_the_environment_has_no_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    metadata, fetched = await _download_without_aws_on_path(
+        tmp_path, monkeypatch, _environment_without_credentials(tmp_path)
+    )
+
+    assert fetched == ["https://open-data.s3.amazonaws.com/a.txt"]
+    assert metadata["transport"] == "https-anonymous"
+
+
+@pytest.mark.parametrize("inputs", [{"profile": "lab"}, {"extra_args": "--request-payer requester"}])
+@pytest.mark.asyncio
+async def test_s3_download_keeps_the_credential_message_when_only_the_aws_cli_could_do_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inputs: dict[str, str]
+) -> None:
+    with pytest.raises(NodeError, match="No AWS credentials found"):
+        await _download_without_aws_on_path(
+            tmp_path, monkeypatch, _environment_without_credentials(tmp_path), **inputs
+        )
+
+
+@pytest.mark.parametrize(
+    ("inputs", "named"),
+    [
+        ({"profile": "lab"}, "'profile' 'lab'"),
+        ({"extra_args": "--request-payer requester"}, "'--request-payer'"),
+        ({"extra_args": "--sse-c-key=not-a-real-key"}, "'--sse-c-key' needs"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_s3_download_without_any_aws_cli_refuses_what_it_would_ignore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inputs: dict[str, str], named: str
+) -> None:
+    with pytest.raises(NodeError, match=named):
+        await _download_without_aws_on_path(tmp_path, monkeypatch, SimpleNamespace(node_dir=tmp_path), **inputs)
+
+    assert not (tmp_path / "s3_download" / "a.txt").exists()
+
+
+@pytest.mark.asyncio
+async def test_s3_download_without_any_aws_cli_leaves_out_what_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    metadata, _ = await _download_without_aws_on_path(
+        tmp_path,
+        monkeypatch,
+        SimpleNamespace(node_dir=tmp_path),
+        profile="lab",
+        anonymous=True,
+        region="us-west-2",
+        extra_args="--only-show-errors --no-progress",
+    )
+
+    assert metadata["transport"] == "https-anonymous"
+
+
+@pytest.mark.asyncio
+async def test_s3_upload_to_a_key_ending_in_a_slash_returns_the_object_it_stored(tmp_path: Path) -> None:
+    local_file = tmp_path / "summary.tsv"
+    local_file.write_text("x", encoding="utf-8")
+
+    async def run_command(command: list[str], cwd: str) -> dict[str, Any]:
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    result = await builtin_node_class("s3_upload")().run(
+        local_path=str(local_file),
+        bucket="analysis-bucket",
+        key="reports/",
+        context=SimpleNamespace(node_dir=tmp_path, run_command=run_command),
+    )
+
+    metadata = json.loads(Path(result["outputs"]["metadata"]).read_text(encoding="utf-8"))
+    assert result["outputs"]["s3_uri"] == "s3://analysis-bucket/reports/summary.tsv"
+    assert metadata["s3_uri"] == result["outputs"]["s3_uri"]
+    assert metadata["key"] == "reports/summary.tsv"
+    assert metadata["command"][4] == result["outputs"]["s3_uri"]

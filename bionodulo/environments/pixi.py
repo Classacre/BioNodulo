@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import threading
 from collections import deque
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -366,6 +367,19 @@ _PIXI_INSTALL_TIMEOUT = 3600
 _PIXI_KEPT_LINES = 2000
 _PIXI_LINE_MAX_CHARS = 8192
 
+_INCOMPATIBLE_HEADING = "The following packages are incompatible"
+# The box-drawing characters a line of pixi's failure tree begins with, once
+# the indentation in front of them has been stripped off.
+_TREE_CHARACTERS = "│├└╰╭─▶× "
+_TREE_LINE_START = "│├└╰╭─×"
+# A tool of the first level: its name, the version the manifest asks for, and
+# the verdict, with nothing between them. An entry deeper in the tree is a
+# dependency and reads "<name> <range>, which cannot be installed ..." or
+# "<name> <version> would require", so it never matches.
+_INCOMPATIBLE_TOOL_RE = re.compile(
+    r"(?P<name>[^\s,]+) (?P<version>[^\s,]+) (?:cannot be installed because|can be installed with any of)"
+)
+
 
 async def _read_stream(
     stream: asyncio.StreamReader,
@@ -404,6 +418,58 @@ def _pixi_failure_excerpt(stderr_lines: Iterable[str], stdout_lines: Iterable[st
     return "\n".join(lines)[-500:]
 
 
+def incompatible_tools(lines: Sequence[str]) -> list[str]:
+    """The tools pixi reports as impossible to install together, as ``<name> <version>``.
+
+    Only the entries of the first level under "The following packages are
+    incompatible" are tools of the workflow. Everything below them is a
+    dependency of one of those tools (perl-moo, libzlib), which tells a person
+    nothing they can act on.
+
+    The lines come as they were read: pixi breaks its text at about eighty
+    characters, so the tail of a line carries none of the tree it belongs to
+    and is joined back onto the entry above it.
+    """
+    entries: list[str] = []
+    for line in lines:
+        if entries and line[:1] not in _TREE_LINE_START:
+            entries[-1] = f"{entries[-1]} {line}"
+        else:
+            entries.append(line)
+    tools: list[str] = []
+    reached = False
+    for entry in entries:
+        if _INCOMPATIBLE_HEADING in entry:
+            reached = True
+            continue
+        if not reached:
+            continue
+        found = _INCOMPATIBLE_TOOL_RE.match(entry.lstrip(_TREE_CHARACTERS))
+        if found is None:
+            continue
+        tool = f"{found['name']} {found['version']}"
+        if tool not in tools:
+            tools.append(tool)
+    return tools
+
+
+def _explain_incompatible_tools(lines: Sequence[str]) -> str:
+    """One sentence naming the tools that exclude each other, or ``""``.
+
+    Below two names there is nothing to say: a single tool whose version has
+    left the channels reports that it "cannot be installed because there are
+    no viable options" about itself alone, and this sentence would be wrong
+    about it.
+    """
+    tools = incompatible_tools(lines)
+    if len(tools) < 2:
+        return ""
+    return (
+        f"These tools cannot be installed together: {', '.join(tools)}. "
+        "Put the steps that need them into separate workflows."
+    )
+
+
 async def _read_until_exit(
     proc: asyncio.subprocess.Process,
     stdout_lines: deque[str],
@@ -431,12 +497,17 @@ async def _run_pixi(
     emit: EmitCallback | None,
     job_id: str | None,
     done_message: str,
+    explain: Callable[[Sequence[str]], str] | None = None,
 ) -> tuple[bool, str]:
     """Run ``pixi <args>`` in *env_dir*, streaming its output to *emit*.
 
     Pixi gets the process's environment without its credentials, like a
     tool step: an install can run a package's build scripts, and a cloud
     worker holds its run token and storage keys in its environment.
+
+    *explain* reads the kept lines of a failure and may return one sentence to
+    put in front of pixi's own text; the excerpt quotes the end of the output
+    only, so a cause stated near the top of the tree would be lost to it.
 
     Returns (success, message).
     """
@@ -467,7 +538,10 @@ async def _run_pixi(
 
     if returncode == 0:
         return True, done_message
-    return False, f"pixi {command} failed: {_pixi_failure_excerpt(stderr_lines, stdout_lines)}"
+    excerpt = _pixi_failure_excerpt(stderr_lines, stdout_lines)
+    sentence = explain(list(stderr_lines) or list(stdout_lines)) if explain is not None else ""
+    reason = "\n".join((sentence, excerpt)) if sentence else excerpt
+    return False, f"pixi {command} failed: {reason}"
 
 
 async def run_pixi_lock(
@@ -481,6 +555,10 @@ async def run_pixi_lock(
     When *emit* is provided, stdout/stderr are streamed in real time via
     ``emit("install.log", {"job_id": ..., "stream": "stdout|stderr", "message": ...})``.
 
+    A failure because two of the workflow's tools exclude each other names
+    them in one sentence in front of pixi's own text
+    (:func:`incompatible_tools`).
+
     Returns (success, message).
     """
     env_dir = Path(env_dir)
@@ -493,6 +571,7 @@ async def run_pixi_lock(
     return await _run_pixi(
         pixi, env_dir, ["lock"], timeout=timeout, emit=emit, job_id=job_id,
         done_message="Lockfile updated",
+        explain=_explain_incompatible_tools,
     )
 
 

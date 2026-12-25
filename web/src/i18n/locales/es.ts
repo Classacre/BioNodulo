@@ -1635,6 +1635,7 @@ const es = {
       couldNotClearQueue: 'No se pudo limpiar la cola',
       couldNotClearHistory: 'No se pudo limpiar el historial',
       couldNotDeleteRun: 'No se pudo eliminar la ejecución',
+      runAlreadyGone: 'Esa ejecución ya no estaba; se ha quitado de la lista',
       cloudNotConfigured: 'BioNodulo Cloud no está configurado.',
       cloudRunAwaitingProgress: 'Ejecución en la nube aceptada. Esperando la primera actualización de progreso del worker; el arranque puede tardar varios minutos.',
       cloudRunAwaitingProgressWait: 'Esperando la primera actualización de progreso del worker en la nube… ({{elapsed}} transcurrido)',
@@ -1758,6 +1759,8 @@ const es = {
       failed: 'No se pudieron leer las ejecuciones anteriores. Inténtalo de nuevo.',
       filterNote: 'El filtro y la búsqueda solo abarcan las ejecuciones mostradas hasta ahora.',
       gone: 'Esta ejecución ya no está guardada.',
+      goneCloud: 'Esta ejecución se inició en la nube. Ábrela en el sitio web, en Ejecuciones.',
+      goneUnknown: 'Esta ejecución no está en la lista de este equipo. Si se inició en la nube, ábrela en el sitio web, en Ejecuciones.',
     },
   },
   runDetail: {
@@ -1806,6 +1809,7 @@ const es = {
     showInFolder: 'Mostrar la carpeta de salida en el explorador de archivos',
     showInFolderFailed: 'No se pudo mostrar la carpeta',
     loadFailed: 'No se pudieron cargar los detalles de esta ejecución.',
+    runIsGone: 'Esa ejecución ya no está guardada; se ha quitado de la lista',
   },
   outputDiff: {
     title: 'Comparar ejecuciones',
@@ -1945,6 +1949,8 @@ const es = {
     subgraphEnter: 'Entrar en el subgrafo',
     subgraphUnpack: 'Desempaquetar subgrafo',
     subgraphUnpacked: 'Subgrafo desempaquetado',
+    subgraphUnpackedPortWins_one: 'Se ha dejado fuera {{count}} conexión de dentro: la entrada del subgrafo alimentaba la misma entrada del paso, y ese era el valor que usaba una ejecución.',
+    subgraphUnpackedPortWins_other: 'Se han dejado fuera {{count}} conexiones de dentro: una entrada del subgrafo alimentaba la misma entrada del paso, y ese era el valor que usaba una ejecución.',
     subgraphConvertSelection: 'Convertir en subgrafo',
     subgraphInputsTitle: 'Entradas del subgrafo',
     subgraphOutputsTitle: 'Salidas del subgrafo',
@@ -1972,6 +1978,7 @@ const es = {
         sameDirection: 'Conecta una salida con una entrada.',
         self: 'Un nodo no puede alimentarse a sí mismo.',
         boundary: 'Conecta una entrada del subgrafo con un nodo dentro del subgrafo, no directamente con una salida del subgrafo.',
+        subgraphPort: '{{target}} ya recibe esta entrada de la entrada del subgrafo «{{port}}», que es la que usa una ejecución. Quita esa entrada del subgrafo, o lleva la conexión a otra entrada.',
       },
     },
     linksHidden: {
@@ -2109,6 +2116,10 @@ const es = {
     undoKept: {
       title: 'Una parte de ese paso se conservó',
       message: 'Alguien de la sesión la cambió después de ti, así que queda como la dejó.',
+    },
+    subgraphReplaced: {
+      title: 'Tu último cambio dentro de «{{name}}» se ha reemplazado',
+      message: 'Otra persona cambió el interior de ese subgrafo en el mismo momento, y la sesión se quedó con su versión. Deshacer recupera la tuya, pero eso reemplazaría la suya.',
     },
     firstSync: {
       title: 'Dos versiones de este flujo de trabajo',
@@ -2339,6 +2350,8 @@ const es = {
     inviteTitle: 'Invitar colaborador',
     joinedAsEditor: 'Te has unido: puedes editar y ejecutar este flujo de trabajo.',
     joinedAsViewer: 'Te has unido como lector (solo lectura).',
+    tabUnsent: 'Aún no está en la sesión compartida: este trabajo solo está en esta página. Se envía mientras estás en la sesión y con conexión.',
+    badgeOfflineHosted: 'Sin conexión: tus cambios se envían cuando vuelva la conexión. Mantén esta página abierta.',
   },
   resolveReport: {
     checkFailed: 'No se pudieron comprobar las dependencias del flujo de trabajo. Vuelve a intentarlo antes de ejecutar.',
@@ -2369,6 +2382,7 @@ const es = {
       s3Input: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso no puede descargarla: descarga http, https y ftp. Usa S3 Download en su lugar.',
       input: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso no puede descargarla: descarga http, https y ftp. Elige un archivo o indica una dirección https.',
       text: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso no puede descargarla: solo abre archivos. Indica archivos que pueda abrir.',
+      localSource: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso la lee como una ruta en el ordenador: su origen está puesto en un archivo de ahí. Cambia el origen a una dirección web, o elige un archivo.',
       tool: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y la mayoría de las herramientas no puede abrirla. Pon delante Input File, o el paso de entrada para este tipo de archivo, y enlaza los dos.',
       toolS3: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y la mayoría de las herramientas no puede abrirla. Pon delante S3 Download y enlaza los dos.',
     },

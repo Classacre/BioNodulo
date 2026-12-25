@@ -364,7 +364,8 @@
               "version": "2.0"
             },
             "id": "0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30",
-            "name": "Read quality"
+            "name": "Read quality",
+            "updatedAt": "2026-11-20T09:12:44.000Z"
           }
         }
       ],
@@ -457,7 +458,8 @@
       "examples": [
         {
           "invite": "bni_8c2d4e6f8a0b1c3d5e7f9a1b",
-          "name": "Ada"
+          "name": "Ada",
+          "protocol": 2
         }
       ],
       "properties": {
@@ -477,6 +479,19 @@
           "default": null,
           "description": "The name a guest wants to be shown as.",
           "title": "Name"
+        },
+        "protocol": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The room protocol of the editor that asks. Editors with different numbers get rooms of their own for the same workflow. Absent: 1, the editors from before the number existed.",
+          "title": "Protocol"
         }
       },
       "required": [
@@ -555,10 +570,24 @@
       "description": "Body of POST /api/collab/token. A guest may leave it out.",
       "examples": [
         {
+          "protocol": 2,
           "workflowId": "0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30"
         }
       ],
       "properties": {
+        "protocol": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The room protocol of the editor that asks. Editors with different numbers get rooms of their own for the same workflow. Absent: 1, the editors from before the number existed.",
+          "title": "Protocol"
+        },
         "workflowId": {
           "anyOf": [
             {
@@ -597,7 +626,8 @@
             "version": "2.0"
           },
           "id": "0b3c8f4e-6a2d-4f1b-9c7e-2d5a8e1f6b30",
-          "name": "Read quality"
+          "name": "Read quality",
+          "updatedAt": "2026-11-20T09:12:44.000Z"
         }
       ],
       "properties": {
@@ -611,6 +641,19 @@
         "name": {
           "title": "Name",
           "type": "string"
+        },
+        "updatedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The revision of the saved workflow this content is, as GET /api/workflows/{id} names it. Absent from a website that does not say.",
+          "title": "Updatedat"
         }
       },
       "required": [

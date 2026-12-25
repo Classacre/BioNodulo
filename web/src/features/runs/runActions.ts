@@ -6,7 +6,7 @@ import i18n from '../../i18n';
 import { confirmDialog, type DialogOptions } from '../../state/dialogs';
 import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
-import { getRuns, normalizeNodeStatuses } from '../../state/runs';
+import { getRuns, noteHistoryCleared, normalizeNodeStatuses, removeRun } from '../../state/runs';
 import type { RunRecord, Workflow } from '../../types';
 import { createWorkflowId, withWorkflowId } from '../../utils/workflowId';
 import { runFeedback } from '../runFeedback/runFeedback';
@@ -307,6 +307,7 @@ export function createClearHistoryHandler({ setRuns }: {
     if (!ok) return;
     try {
       await apiPost('/api/history/clear');
+      noteHistoryCleared();
       // The engine's history holds no cloud run: it is not in what was cleared.
       setRuns(prev => prev.filter(run => run.status === 'pending' || run.status === 'running' || run.options?.cloud === true));
       toast.success(i18n.t('console.actions.historyCleared'));
@@ -324,7 +325,15 @@ export function createDeleteHistoryEntryHandler({ setRuns }: {
     try {
       await apiDelete(`/api/history/${encodeURIComponent(run.run_id)}`);
       setRuns(prev => prev.filter(r => r.run_id !== run.run_id));
+      removeRun(run.run_id);
     } catch (err) {
+      // Deleted in another window, or taken by "Finished runs to keep": the
+      // row goes instead of staying in a list where nothing can be done with it.
+      if (err instanceof ApiError && err.status === 404) {
+        removeRun(run.run_id);
+        toast.info(i18n.t('console.actions.runAlreadyGone'));
+        return;
+      }
       logError('app.history.delete', err);
       const detail = err instanceof ApiError ? `${err.status} ${err.statusText}` : err instanceof Error ? err.message : String(err);
       toast.error(i18n.t('console.actions.couldNotDeleteRun'), { message: detail });

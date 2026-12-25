@@ -1116,7 +1116,13 @@ class RunQueue:
                 await asyncio.sleep(0)
 
     async def shutdown(self) -> None:
-        """Gracefully shut down the queue worker."""
+        """Gracefully shut down the queue worker.
+
+        The three parts stand on their own: a worker or a result cache that
+        raises on the way out must not keep the run history open, because on
+        Windows the file then stays locked for the next start. A shutdown that
+        is itself cancelled still raises, so ``CancelledError`` passes through.
+        """
         self._shutdown_event.set()
         self._wake.set()
         for req in self._running.values():
@@ -1132,10 +1138,17 @@ class RunQueue:
                     await self._worker_task
                 except asyncio.CancelledError:
                     pass
+                except Exception:
+                    logger.exception("The queue worker failed while it was stopped")
+            except Exception:
+                logger.exception("Failed to wait for the queue worker")
         cache = getattr(self.executor, "cache", None)
         close = getattr(cache, "close", None)
         if callable(close):
-            close()
+            try:
+                close()
+            except Exception:
+                logger.exception("Failed to close the result cache")
         if self._store is not None:
             try:
                 self._store.close()

@@ -394,15 +394,33 @@ export function docContentId(doc: Y.Doc, unknown: Pick<Workflow, 'name' | 'param
 }
 
 /**
- * What a team member wrote into the room after a save of theirs was
- * confirmed: the revision of the saved workflow and the id of its content.
- * The room is that revision or that revision plus later edits. Which of the
- * two the content tells: a room whose content has that id holds exactly that
- * revision; a room that holds anything else was edited since without a save.
+ * What was written into the room about the save it holds: the revision of the
+ * saved workflow and the id of its content. The room is that revision or that
+ * revision plus later edits. Which of the two the content tells: a room whose
+ * content has that id holds exactly that revision; a room that holds anything
+ * else was edited since without a save.
+ *
+ * A team member's bound tab writes it after a save of theirs was confirmed. A
+ * guest, who has no row to save to, writes what the invitation told them when
+ * they put their content into the room, or markRoomUnsaved below.
  */
 export interface RoomStamp {
   revision: string;
   content: string;
+}
+
+/**
+ * Says that nobody can name a saved revision this room holds: a guest filled
+ * it from a tab whose age nothing says.
+ *
+ * Not the absence of a stamp, which means something else: a room without one
+ * that nobody is in counts as abandoned, and the saved row replaces it without
+ * a question. This stamp is older than every row and names the content of
+ * none, so newestOf answers 'unknown' for it and whoever joins is asked
+ * instead.
+ */
+export function markRoomUnsaved(doc: Y.Doc): void {
+  writeRoomStamp(doc, { revision: new Date(0).toISOString(), content: 'unsaved' });
 }
 
 export function readRoomStamp(doc: Y.Doc): RoomStamp | null {

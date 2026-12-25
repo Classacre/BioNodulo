@@ -27,6 +27,7 @@ import type {
 } from '@bionodulo/contract';
 import type { Workflow } from '../types';
 import { cloudAccount, pauseAccountRenewal, renewAccountToken } from '../auth/authStorage';
+import { ROOM_PROTOCOL } from '../collab/config';
 import i18n from '../i18n';
 import { framesFromLegacyGroups } from '../features/workflow/legacyGroups';
 import { parseCloudRunContext } from '../utils/cloudRunStatus';
@@ -414,7 +415,7 @@ export function getCurrentUser(signal?: AbortSignal): Promise<Me> {
 export function getCollabClientToken(workflowId: string): Promise<CollabToken> {
   return call<CollabToken>('/collab/token', {
     method: 'POST',
-    body: JSON.stringify({ workflowId }),
+    body: JSON.stringify({ workflowId, protocol: ROOM_PROTOCOL }),
   });
 }
 

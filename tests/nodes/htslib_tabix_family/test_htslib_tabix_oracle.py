@@ -113,7 +113,8 @@ def test_node_contract_attributes_are_complete() -> None:
         assert cls.REQUIRED_EXECUTABLES == ["bgzip", "tabix"]
         assert cls.REQUIRED_CONDA_PACKAGES == ["tabix"]
         assert cls.VERSION == "0.2.5"
-        assert cls.DOCUMENTATION_URL.startswith("https://www.htslib.org/")
+        assert cls.GIT_URL == "https://github.com/samtools/tabix.git"
+        assert cls.DOCUMENTATION_URL.endswith(f"/{cls.GIT_COMMIT}/tabix.1")
         # render_command must lead with the tool and its operation flags
         inputs = {
             "output": "/out",

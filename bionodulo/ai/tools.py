@@ -1038,9 +1038,10 @@ def _frame_count(nodes: list[Any]) -> int:
 
 
 def _node_size(node: dict[str, Any]) -> tuple[float, float]:
-    ui = node.get("ui") if isinstance(node.get("ui"), dict) else {}
+    raw_ui = node.get("ui")
+    ui: dict[str, object] = raw_ui if isinstance(raw_ui, dict) else {}
     default_width = _NOTE_DEFAULT_WIDTH if node.get("type") == "note" else _NODE_DEFAULT_SIZE[0]
-    sizes = []
+    sizes: list[float] = []
     for key, default in (("width", default_width), ("height", _NODE_DEFAULT_SIZE[1])):
         value = ui.get(key)
         sizes.append(float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else default)

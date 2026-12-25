@@ -18,6 +18,13 @@ export interface CloudInviteSession {
   roomExpiresAt: number | null;
   /** Opaque redeemed-invite session: the credential a guest renews the room token with. */
   renewalToken: string | null;
+  /**
+   * The revision of the saved workflow the invitation handed over, as the
+   * website named it. Null from a website that does not say: the guest's tab
+   * then has no age to compare a room's stamp with, and takes every room that
+   * holds something.
+   */
+  rowRevision: string | null;
   name: string;
 }
 

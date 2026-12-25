@@ -27,8 +27,13 @@ import type { SaveStatus } from './documents';
  *   workflow; this tab has no change of its own, so nothing would be lost
  * - gone: the cloud row was deleted by someone else
  * - signedOut: a cloud editor without an account: kept in this browser only
+ * - unsent: a tab a share link let this person into whose work the shared
+ *   session does not hold. It is not 'pending': nothing starts by itself and
+ *   nothing can be saved, since the row belongs to another team. Only being in
+ *   the session, connected, sends it
  */
-export type TabSaveState = 'saved' | 'pending' | 'saving' | 'error' | 'conflict' | 'stale' | 'gone' | 'signedOut';
+export type TabSaveState =
+  'saved' | 'pending' | 'saving' | 'error' | 'conflict' | 'stale' | 'gone' | 'signedOut' | 'unsent';
 
 export interface TabSave {
   state: TabSaveState;
@@ -64,7 +69,7 @@ export function cloudSaveState(state: CloudSaveState | undefined, signedOut: boo
 
 /** The person has to act before this tab's work is safe: the orange mark, the question on close. */
 export function needsAttention(state: TabSaveState): boolean {
-  return state === 'error' || state === 'conflict' || state === 'gone' || state === 'signedOut';
+  return state === 'error' || state === 'conflict' || state === 'gone' || state === 'signedOut' || state === 'unsent';
 }
 
 /** Nothing of the tab's own would be lost: it is stored, or it only lags behind what another window stored. */
@@ -118,6 +123,8 @@ export function saveStateText(save: TabSave, t: TFunction, language: string, now
       return t('workflowTabs.save.gone');
     case 'signedOut':
       return t('workflowTabs.save.signedOut');
+    case 'unsent':
+      return t('collab.tabUnsent');
     default: {
       if (save.where === 'shared') return t('workflowTabs.save.savedShared');
       if (save.savedAt === undefined) {

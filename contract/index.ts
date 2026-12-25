@@ -1532,6 +1532,8 @@ export interface ComputeEstimate {
 /** Body of POST /api/collab/token. A guest may leave it out. */
 export interface CollabTokenRequest {
   workflowId?: string | null;
+  /** The room protocol of the editor that asks. Editors with different numbers get rooms of their own for the same workflow. Absent: 1, the editors from before the number existed. */
+  protocol?: number | null;
 }
 
 /**
@@ -1558,6 +1560,8 @@ export interface CollabJoinRequest {
   invite: string;
   /** The name a guest wants to be shown as. */
   name?: string | null;
+  /** The room protocol of the editor that asks. Editors with different numbers get rooms of their own for the same workflow. Absent: 1, the editors from before the number existed. */
+  protocol?: number | null;
 }
 
 /** How a guest appears to the other people in the room. */
@@ -1571,6 +1575,8 @@ export interface CollabWorkflow {
   id: string;
   name: string;
   definition: Workflow;
+  /** The revision of the saved workflow this content is, as GET /api/workflows/{id} names it. Absent from a website that does not say. */
+  updatedAt?: string | null;
 }
 
 /**

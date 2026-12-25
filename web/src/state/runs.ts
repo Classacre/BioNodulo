@@ -93,6 +93,27 @@ export function setRuns(update: SetStateAction<RunRecord[]>): void {
   store.set(runsAtom, update);
 }
 
+/** Takes a run out of every list: the engine answered that it no longer has it. */
+export function removeRun(runId: string): void {
+  setRuns(previous => previous.filter(run => run.run_id !== runId));
+  store.set(olderRunsAtom, previous => previous.filter(run => run.run_id !== runId));
+}
+
+// Clear history said it cleared. The older runs read this instead of taking a
+// list that went empty for a cleared history: deleting the only listed run
+// looked the same (features/runs/olderRuns.ts).
+let historyClears = 0;
+
+/** Counted up once per history the person cleared here. */
+export function noteHistoryCleared(): void {
+  historyClears += 1;
+}
+
+/** How often the history was cleared here; an answer read across a clear is dropped. */
+export function historyClearCount(): number {
+  return historyClears;
+}
+
 export function addRun(run: RunRecord): void {
   setRuns(previous => upsertRun(previous, run));
 }

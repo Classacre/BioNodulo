@@ -131,6 +131,91 @@ describe('what a room is known to hold', () => {
   });
 });
 
+// What a cloud room can say: it answers every socket in it, so an answer shows
+// nothing about one person's writes. Only two things are known there: the
+// room's content arrived after the last thing written here, and the room has
+// said something since.
+describe('what the room cannot be taken to hold', () => {
+  it('is nothing while nothing was written', () => {
+    const { delivery } = room();
+    expect(delivery.unsent).toBe(false);
+    expect(delivery.carried).toBe(true);
+  });
+
+  it('is what was written while no connection had the room\'s content', () => {
+    const { delivery, write } = room();
+    write();
+    expect(delivery.unsent).toBe(true);
+    expect(delivery.carried).toBe(false);
+  });
+
+  it('is nothing once the room\'s content arrived and the room has spoken since', () => {
+    const { delivery, write } = room();
+    write();
+    delivery.arrived();
+    // The reconnect carried it out, but nothing has been heard about it yet.
+    expect(delivery.unsent).toBe(false);
+    expect(delivery.carried).toBe(false);
+    delivery.heard();
+    expect(delivery.carried).toBe(true);
+  });
+
+  it('is what was written and not heard of again when the connection closed', () => {
+    const { delivery, write } = room();
+    delivery.arrived();
+    delivery.heard();
+    write();
+    delivery.closed();
+    expect(delivery.unsent).toBe(true);
+    expect(delivery.carried).toBe(false);
+  });
+
+  it('is nothing when the room spoke after the last write and the connection then closed', () => {
+    const { delivery, write } = room();
+    delivery.arrived();
+    write();
+    delivery.heard();
+    delivery.closed();
+    expect(delivery.unsent).toBe(false);
+    expect(delivery.carried).toBe(true);
+  });
+
+  // A line that dies right after a reconnect must not count what was only just sent.
+  it('is what was waiting when a connection closes straight after the room arrived', () => {
+    const { delivery, write } = room();
+    write();
+    delivery.arrived();
+    delivery.closed();
+    expect(delivery.unsent).toBe(true);
+    expect(delivery.carried).toBe(false);
+  });
+
+  it('does not count what the room sent', () => {
+    const { doc, delivery } = room();
+    const other = new Y.Doc();
+    other.getMap('nodes').set('theirs', { x: 1 });
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(other), 'provider');
+    expect(delivery.unsent).toBe(false);
+  });
+
+  it('is told whenever it changes, and not when it stays the same', () => {
+    const { delivery, write } = room();
+    const told: boolean[] = [];
+    delivery.onChange = () => told.push(delivery.unsent);
+    write();
+    write();
+    expect(told).toEqual([true]);
+    delivery.arrived();
+    delivery.heard();
+    expect(told).toEqual([true, false]);
+    delivery.closed();
+    expect(told).toEqual([true, false]);
+    write();
+    delivery.closed();
+    expect(told).toEqual([true, false, true]);
+  });
+});
+
 describe('the messages', () => {
   /** What y-websocket itself sends for this document when its socket opens: a state request first. */
   function providersOwnRequest(doc: Y.Doc): Uint8Array {

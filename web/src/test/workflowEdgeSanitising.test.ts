@@ -116,11 +116,23 @@ describe('the forms of a link the engine reads', () => {
     expect(workflow.edges).toEqual([]);
   });
 
-  it('leaves a link in the form of the editor alone, whatever else it holds', () => {
+  it('leaves a link in the form of the editor alone', () => {
+    const workflow = { name: 'w', nodes, edges: [
+      { id: 'e1', order: 1, from: { node: 'a', output: 'reads' }, to: { node: 'b', input: 'in' } },
+    ] } as unknown as Workflow;
+    expect(withReadableLinks(workflow).workflow).toBe(workflow);
+  });
+
+  // The other ends such a link names are dropped, so that what the editor
+  // saves names its ends once: src/test/linkShapeConflict.test.ts holds the
+  // reading itself against the engine's.
+  it('keeps the form of the editor and drops the other ends a link names beside it', () => {
     const workflow = { name: 'w', nodes, edges: [
       { id: 'e1', from: { node: 'a', output: 'reads' }, to: { node: 'b', input: 'in' }, source: 'b', target: 'a' },
     ] } as unknown as Workflow;
-    expect(withReadableLinks(workflow).workflow).toBe(workflow);
+    expect(withReadableLinks(workflow).workflow.edges).toEqual([
+      { id: 'e1', from: { node: 'a', output: 'reads' }, to: { node: 'b', input: 'in' } },
+    ]);
   });
 });
 

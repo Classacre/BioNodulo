@@ -2,13 +2,23 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
-from bionodulo.core.paths import helper_script
+from bionodulo.core.paths import python_code_start
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._assembly_typing_contracts import (
     TOOLS_IUC_GIT_COMMIT,
     ToolsIUCCommandContract,
 )
-from bionodulo.nodes.command_node import NodeConfigError
+
+
+# The converter of the Galaxy wrapper: the name of every S line and its sequence.
+GFA_TO_FASTA_CODE = """\
+import sys
+for line in sys.stdin:
+    if line.startswith("S"):
+        l, h, s = line.strip().split("\\t")[:3]
+        print(">" + h)
+        print(s)
+"""
 
 
 class GFAContractNode(ToolsIUCCommandContract):
@@ -22,7 +32,7 @@ class GFAContractNode(ToolsIUCCommandContract):
 
 
 class _GfaToFaContract(GFAContractNode):
-    """Convert GFA segment records to FASTA with Galaxy's helper script."""
+    """Convert GFA segment records to FASTA."""
 
     LEGACY_NODE_ID = "gfa_to_fa"
     DISPLAY_NAME = "GFA to FASTA"
@@ -54,20 +64,11 @@ class _GfaToFaContract(GFAContractNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        script = helper_script(
-            cls.NODE_ID,
-            "gfa_to_fa.py",
-            given=inputs.get("script_path"),
-            input_name="script_path",
-            output=inputs.get("output"),
-            error=NodeConfigError,
-        )
         cmd = [
             "cat",
             str(inputs.get("in_gfa", "")),
             "|",
-            "python",
-            str(script),
+            *python_code_start(GFA_TO_FASTA_CODE),
             ">",
             cls._output_path(inputs),
         ]
@@ -97,7 +98,7 @@ class _GfaToFaContract(GFAContractNode):
                     {
                         "default": "gfa_to_fa.py",
                         "advanced": True,
-                        "description": "Path to the Galaxy gfa_to_fa helper script",
+                        "description": "Has no effect: the conversion is built in, as in the Galaxy wrapper, which has no script file",
                     },
                 ),
             },

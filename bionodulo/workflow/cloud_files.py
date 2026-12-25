@@ -68,6 +68,9 @@ _UPLOADED = "uploaded://file"
 
 # An address has a scheme of two letters or more: C:// is a drive.
 _ADDRESS = re.compile(r"(?!file:)[a-z][a-z0-9+.-]+://", re.IGNORECASE)
+# file:// is its own case: the engine refuses the scheme outright, so the text
+# is an address that fails, not a file name the machine might have.
+_FILE_ADDRESS = re.compile(r"file://", re.IGNORECASE)
 # {{name}}, {name}, $NAME or ${NAME}: something still to be filled in.
 _PLACEHOLDER = re.compile(r"\{\s*[A-Za-z_][\w.-]*\s*\}|\$\{?[A-Za-z_]")
 # Folders of the machine itself: what they hold there is not known here.
@@ -140,6 +143,8 @@ class StepAddress(NamedTuple):
     """The step is an input step: it fetches addresses, but none of this scheme."""
     certain: bool
     """The step fails. Otherwise it is a tool, and a few of them open an address themselves."""
+    reads_locally: bool = False
+    """The step's own source is set to a file on the computer, so it reads the address as a path."""
 
 
 def unfetchable_addresses(
@@ -452,18 +457,30 @@ class _Step:
                 if not _is_held(text, fetches=bool(self.sources)):
                     yield _Missing(name, text, kind or "file", whole)
 
-    def addresses(self) -> Iterator[tuple[str, str, bool, bool]]:
-        """The addresses the step cannot fetch: input, scheme, whether it is an input step, whether it is sure to fail."""
+    def addresses(self) -> Iterator[tuple[str, str, bool, bool, bool]]:
+        """The addresses the step cannot fetch.
+
+        Per address: input, scheme, whether it is an input step, whether it is
+        sure to fail, and whether the step reads the text as a path on the
+        computer because its own source says so.
+        """
         for name, kind in self._file_inputs():
             for text, _whole in self._named_in(name, kind):
-                address = _ADDRESS.match(text.strip())
-                if address is None or text.strip().startswith(_UPLOADED):
+                stripped = text.strip()
+                address = _ADDRESS.match(stripped) or _FILE_ADDRESS.match(stripped)
+                if address is None or stripped.startswith(_UPLOADED):
                     continue
                 scheme = address.group().removesuffix("://").lower()
                 if self._may_fetch(scheme):
                     continue
                 fetches = bool(self.sources)
-                yield name, scheme, fetches, fetches or kind is None
+                yield name, scheme, fetches, fetches or kind is None, fetches and self._reads_locally
+
+    @cached_property
+    def _reads_locally(self) -> bool:
+        """Whether the step's own source is set to a file on the computer, so an address is read as a path."""
+        origin = self.value("source") if self.sources else _UNKNOWN
+        return origin is not _UNKNOWN and str(origin or "").strip().lower() == "local"
 
     def _may_fetch(self, scheme: str) -> bool:
         """Whether the step brings files into the run and may fetch an address of this scheme."""
@@ -471,10 +488,15 @@ class _Step:
             return str(getattr(self.node_class, "CATEGORY", "")).strip().lower() == "input"
         from bionodulo.nodes.builtin.input_family.adapter import URL_SCHEMES, CopyInputNode
 
-        built_in = str(getattr(self.node_class, "__module__", "")).startswith("bionodulo.nodes.builtin.")
-        resolves = getattr(getattr(self.node_class, "_resolve_source", None), "__func__", None)
-        shared = getattr(CopyInputNode._resolve_source, "__func__", None)
-        return scheme in URL_SCHEMES or not built_in or resolves is not shared
+        # The engine refuses any other scheme outright, and with the source set
+        # to a local file it never fetches at all: it opens the text as a path,
+        # which a cloud machine does not have.
+        if scheme not in URL_SCHEMES or self._reads_locally:
+            built_in = str(getattr(self.node_class, "__module__", "")).startswith("bionodulo.nodes.builtin.")
+            resolves = getattr(getattr(self.node_class, "_resolve_source", None), "__func__", None)
+            shared = getattr(CopyInputNode._resolve_source, "__func__", None)
+            return not built_in or resolves is not shared
+        return True
 
     def _file_inputs(self) -> Iterator[tuple[str, str | None]]:
         """The inputs that name files the step reads, each with the kind it takes; None for a text that lists files."""
@@ -589,7 +611,9 @@ def _is_held(value: str, *, fetches: bool) -> bool:
     text = value.strip()
     if not text or len(text) > _MAX_PATH_LENGTH or "\n" in text or "\r" in text:
         return True
-    if _PLACEHOLDER.search(text) or _ADDRESS.match(text) or _MACHINE_PLACE.match(text):
+    # An address is no file name: it is reported as an address, once, by
+    # :meth:`_Step.addresses`, and never also as a file that is missing.
+    if _PLACEHOLDER.search(text) or _ADDRESS.match(text) or _FILE_ADDRESS.match(text) or _MACHINE_PLACE.match(text):
         return True
     if text in (".", "..", "./", "../", "/") or (not fetches and "/" not in text and "\\" not in text):
         return True

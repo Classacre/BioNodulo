@@ -18,6 +18,7 @@ class _DatamashBaseNode(CommandNode):
     CITATION_URLS = [DATAMASH_CITATION_URL]
     CITATION_TEXT = DATAMASH_CITATION_TEXT
     VERSION = "1.9"
+    CACHE_VERSION = "1.9-tab-output"
     SHELL = True
 
     INPUT_EXT_OPTIONS = ["tabular", "tsv", "csv"]
@@ -32,7 +33,7 @@ class _DatamashBaseNode(CommandNode):
 
     @classmethod
     def _separator_args(cls, inputs: dict[str, Any]) -> list[str]:
-        return ["-t", ","] if cls._input_ext(inputs) == "csv" else []
+        return ["-t", ",", "--output-delimiter", "\t"] if cls._input_ext(inputs) == "csv" else []
 
     @classmethod
     def _redirect_stdin_stdout(cls, cmd: list[str], inputs: dict[str, Any]) -> str:
@@ -123,7 +124,7 @@ class DatamashOpsNode(_DatamashBaseNode):
     @classmethod
     def _operations(cls, inputs: dict[str, Any]) -> list[dict[str, Any]]:
         raw = inputs.get("operations")
-        if raw is None or raw == "":
+        if raw is None or raw == "" or raw == []:
             return [{"op_name": str(inputs.get("op_name", "count") or "count"), "op_column": inputs.get("op_column", 1)}]
         if isinstance(raw, list):
             return [op for op in raw if isinstance(op, dict)]
@@ -191,9 +192,9 @@ class DatamashOpsNode(_DatamashBaseNode):
                 "operations": (
                     "JSON",
                     {
-                        "default": [{"op_name": "count", "op_column": 1}],
+                        "default": [],
                         "is_list": True,
-                        "description": "Datamash operation objects with op_name and op_column",
+                        "description": "Datamash operation objects with op_name and op_column; when empty, op_name and op_column give a single operation",
                     },
                 ),
                 "op_name": (

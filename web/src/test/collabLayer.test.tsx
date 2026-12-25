@@ -20,7 +20,7 @@ import {
 } from '../state/collabSession';
 import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
 import type { Workflow, WorkflowNode } from '../types';
-import { roomAnswers } from './helpers/roomHost';
+import { roomCarried } from './helpers/roomHost';
 import '../i18n';
 
 // The room's connection, driven by the test: what useCollab reports.
@@ -55,7 +55,7 @@ vi.mock('../collab/useCollab', () => ({
 }));
 vi.mock('../hooks/collab/useCollabPolling', () => ({ useCollabPolling: () => undefined }));
 // The hosted editor's rooms: who is in one is known from the room itself.
-const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'cloud' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
+const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'cloud' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example', ROOM_PROTOCOL: 2 }));
 vi.mock('../collab/config', () => transport);
 vi.mock('../api/client', () => ({
   ApiError: class extends Error {},
@@ -178,7 +178,7 @@ describe('the room of the open tab', () => {
     expect(store.get(collabRoomIdAtom)).toBeNull();
   });
 
-  it('counts an edit written into a room whose tab comes back on screen as unsent until the room has confirmed it', () => {
+  it('counts an edit written into a room whose tab comes back on screen as unsent until the room has carried it', () => {
     const { tab, props } = shell();
     const other: Workflow = { ...tab.current, id: 'other', name: 'Other', nodes: [node('o')] };
     const tabs = () => ({ workflows: [tab.current, other], activeIndex: 0, unsaved: new Set<string>() });
@@ -188,7 +188,9 @@ describe('the room of the open tab', () => {
     act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
     const docs = connection.docs as RoomDocs;
     expect(docs.get('wf')?.sync?.bound).toBe(true);
-    roomAnswers(docs, 'wf');
+    // A cloud room confirms nothing; the most it says is that its content
+    // arrived after the last thing written here and it has spoken since.
+    roomCarried(docs, 'wf');
     act(() => docs.rememberAll());
     expect(docs.matchedContent('wf')).toBeDefined();
 
@@ -204,11 +206,11 @@ describe('the room of the open tab', () => {
     act(() => docs.rememberAll());
     expect(docs.matchedContent('wf')).toBeUndefined();
 
-    // Its own connection is back. That alone says nothing about the rename; the room's answer does.
+    // Its own connection is back. That alone says nothing about the rename; the room's next word does.
     act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
     act(() => docs.rememberAll());
     expect(docs.matchedContent('wf')).toBeUndefined();
-    roomAnswers(docs, 'wf');
+    roomCarried(docs, 'wf');
     act(() => docs.rememberAll());
     expect(docs.matchedContent('wf')).toBeDefined();
   });
@@ -359,7 +361,7 @@ describe('the name of a shared cloud workflow', () => {
 describe('whether this person may only view the session', () => {
   const invitedAs = (invited: { member: boolean; role: 'viewer' | 'editor' }) => ({
     ...invited, workflowId: 'wf', identity: { name: 'Ada', kind: 'guest' as const }, room: null, roomToken: null, roomHost: null,
-    roomExpiresAt: null, renewalToken: null, name: 'Ada',
+    roomExpiresAt: null, renewalToken: null, rowRevision: null, name: 'Ada',
   });
   /** The open room's answers with the shared tab on screen and with a tab of the person's own. */
   function answers() {

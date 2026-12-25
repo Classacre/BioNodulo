@@ -87,8 +87,11 @@ function answerApp(method: string, path: string, query: URLSearchParams, body: R
   }
   if (path === '/api/workspace/files') {
     const at = query.get('path') ?? '';
-    return at in workspace || folders.includes(at) ? Response.json({ path: at, entries: [] })
-      : Response.json({ detail: `Path not found: '${at}'` }, { status: 404 });
+    if (!(at in workspace || folders.includes(at))) return Response.json({ detail: `Path not found: '${at}'` }, { status: 404 });
+    const inside = [...Object.keys(workspace), ...folders]
+      .filter(name => name.startsWith(`${at}/`))
+      .map(name => name.slice(at.length + 1).split('/')[0]);
+    return Response.json({ path: at, entries: [...new Set(inside)].map(name => ({ name })) });
   }
   if (path === '/api/workflow/validate') return Response.json({ valid: true, errors: [], preflight: { cloud_missing_files: [] } });
   if (path === '/api/workspace/cloud-upload') return Response.json({ transfer_id: 'up', total: body.expected_size });
@@ -461,6 +464,22 @@ describe('a cloud file on the canvas', () => {
         expect(said().filter(([tone]) => tone === 'error').map(([, title]) => title)).toEqual(['This run needs a file that is in the cloud']);
       });
 
+    // A step can name a tool index by its prefix: no file or folder has that
+    // name, and the files beside it carry it (BMTagger's reference, Bowtie2).
+    it('runs with an index named by its prefix, and is refused when nothing beside it carries that name', async () => {
+      const INDEX = 'uploads/run1/x__idx';
+      folders = [INDEX];
+      workspace = { [`${INDEX}/genome.1.bt2`]: 5, [`${INDEX}/genome.2.bt2`]: 5 };
+      await open([input('a', `${INDEX}/genome`)]);
+      expect(await run()).toEqual(['local-1']);
+      expect(said().filter(([tone]) => tone === 'error')).toEqual([]);
+
+      workspace = {};
+      expect(await run()).toEqual([]);
+      expect(said().filter(([tone]) => tone === 'error').map(([, title]) => title))
+        .toEqual(['This run needs a file that is in the cloud']);
+    });
+
     it('leaves it to the engine when the listing refuses to say', async () => {
       answers['GET /api/workspace/files'] = () => Response.json({ detail: 'Permission denied' }, { status: 403 });
       await open([input('a', KEY)]);
@@ -669,7 +688,11 @@ describe('a run that does not start', () => {
     await fail('POST /api/runs', () => Promise.reject(new TypeError('Failed to fetch')));
     expect(said()[0].slice(0, 2)).toEqual(['warning', 'Run submission outcome unknown']);
     await until(() => getRuns().length > 0, 'the lost run');
-    expect(getRuns()[0]).toMatchObject({ run_id: RUN, workflow_id: editor.current.tabs.activeWorkflow.id });
+    // With the cloud row's id beside the tab's, so Open workflow still reaches
+    // the workflow once the tab it was started from is closed.
+    expect(getRuns()[0]).toMatchObject({
+      run_id: RUN, workflow_id: editor.current.tabs.activeWorkflow.id, options: { cloud: true, cloudWorkflowId: ROW },
+    });
     expect(askedFor('POST /api/runs')).toHaveLength(1);
   });
 

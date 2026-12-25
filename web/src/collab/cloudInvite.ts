@@ -14,6 +14,7 @@
 import type { CollabJoin, CollabToken } from '@bionodulo/contract';
 import { call } from '../api/website';
 import { storeGuestName, type CloudInviteSession } from '../auth/inviteSession';
+import { ROOM_PROTOCOL } from './config';
 
 /**
  * When a room token stops opening connections, in milliseconds. The website
@@ -38,7 +39,7 @@ export async function joinCloudInvite(
 ): Promise<{ session: CloudInviteSession; workflow: CollabJoin['workflow'] }> {
   const data = await call<CollabJoin>('/collab/join', {
     method: 'POST',
-    body: JSON.stringify({ invite: inviteToken, ...(name ? { name } : {}) }),
+    body: JSON.stringify({ invite: inviteToken, protocol: ROOM_PROTOCOL, ...(name ? { name } : {}) }),
   });
   const guestName = data.identity?.name ?? name ?? 'Guest';
   if (!data.member && data.identity?.name) storeGuestName(data.identity.name);
@@ -53,6 +54,7 @@ export async function joinCloudInvite(
       roomHost: data.member ? null : data.host,
       roomExpiresAt: data.member ? null : roomExpiryMs(data.expiresAt),
       renewalToken: renewalTokenOf(data),
+      rowRevision: data.workflow.updatedAt ?? null,
       name: guestName,
     },
     workflow: data.workflow,
@@ -82,13 +84,14 @@ export interface GuestRoomRenewal extends Pick<CollabToken, 'room' | 'token' | '
 /**
  * Renews a guest's room token with the session the invitation gave. The
  * website checks the invitation again, so a revoked one is refused (404); a
- * website without the route answers 401.
+ * website without the route answers 401. The protocol goes with it: a renewal
+ * has to name the room the guest sits in, or the renewed token would not open it.
  */
 export async function renewGuestRoom(session: CloudInviteSession): Promise<GuestRoomRenewal> {
   const renewed = await call<CollabToken>('/collab/token', {
     method: 'POST',
     headers: { Authorization: `Bearer ${session.renewalToken}` },
-    body: JSON.stringify({ workflowId: session.workflowId }),
+    body: JSON.stringify({ workflowId: session.workflowId, protocol: ROOM_PROTOCOL }),
   });
   return { ...renewed, renewalToken: renewalTokenOf(renewed) };
 }

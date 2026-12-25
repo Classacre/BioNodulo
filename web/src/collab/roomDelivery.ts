@@ -23,6 +23,12 @@ export const CONFIRM_EDIT_AFTER_MS = 250;
  * Counts what was written into one room document here, and how much of it the
  * room is known to hold. It lives as long as the document: through reconnects,
  * and while another tab is on screen.
+ *
+ * Two answers, because the two rooms can say different things. `settled` is the
+ * exact one, for the app's own backend, which answers only the one who asked.
+ * `carried` is what can be told of a cloud room, which answers every socket in
+ * it: the room's content arrived after the last thing written here, and the
+ * room has spoken since.
  */
 export class RoomDelivery {
   /** Local transactions so far, and how many of them, from the first, the room is known to hold. */
@@ -36,17 +42,81 @@ export class RoomDelivery {
    * false an answer confirms nothing. What was confirmed before stays so.
    */
   accepted = true;
+  /**
+   * Something was written here while no connection had the room's content, or
+   * was written on a connection that then closed without another word from the
+   * room: the room cannot be taken to hold it. It stays true until a
+   * connection brings the room's content again, which carries everything
+   * written here out with it.
+   */
+  unsent = false;
+  /** A connection has the room's content now. */
+  private up = false;
+  /** Local transactions since the room was last heard from on this connection. */
+  private sinceHeard = 0;
+  /** Told whenever `unsent` changes. */
+  onChange: (() => void) | null = null;
 
   constructor(doc: Y.Doc) {
     // What the room sent is applied by a transaction that is not local.
     doc.on('update', (_update, _origin, _doc, transaction) => {
-      if (transaction.local) this.written += 1;
+      if (!transaction.local) return;
+      this.written += 1;
+      if (this.up) this.sinceHeard += 1;
+      else this.note(() => { this.unsent = true; });
     });
   }
 
   /** The room is known to hold everything written here. */
   get settled(): boolean {
     return this.held === this.written;
+  }
+
+  /**
+   * Nothing written here is known to be only here: the room's content arrived
+   * after the last of it, and the room has said something since. Not a proof
+   * that the room holds it - no cloud room confirms anything - but the only
+   * thing that can be told there.
+   */
+  get carried(): boolean {
+    return !this.unsent && this.sinceHeard === 0;
+  }
+
+  /**
+   * The room's content arrived over a connection: the provider answered the
+   * room's own state request with everything written here before sending it,
+   * so what was waiting has gone out. The 1 is for what was waiting: a line
+   * that dies right after a reconnect must not count it as carried, and the
+   * room's next word clears it.
+   */
+  arrived(): void {
+    this.up = true;
+    this.sinceHeard = this.unsent ? 1 : 0;
+    this.note(() => { this.unsent = false; });
+  }
+
+  /** A message came from the room over the open connection. */
+  heard(): void {
+    this.sinceHeard = 0;
+  }
+
+  /**
+   * The connection closed, or the document is being put away. What was written
+   * since the room was last heard from went out over a socket nothing answered
+   * for: on a line that died silently it never arrived.
+   */
+  closed(): void {
+    this.note(() => {
+      if (this.sinceHeard > 0) this.unsent = true;
+    });
+    this.up = false;
+  }
+
+  /** Runs a change and says so when it moved `unsent`. */
+  private note(change: () => void): void {
+    const before = this.unsent;
+    change();
+    if (this.unsent !== before) this.onChange?.();
   }
 
   /**
