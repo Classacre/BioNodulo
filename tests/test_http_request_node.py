@@ -343,3 +343,31 @@ async def test_http_request_steps_share_the_rate_limit_of_a_host(monkeypatch: py
 
     assert limiters[0] is limiters[1]
     assert limiters[2] is not limiters[0]
+
+
+def test_http_request_keeps_the_limiters_of_the_hosts_called_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A loop over many addresses must not keep a limiter for each of them as long as the app runs."""
+    module = importlib.import_module(builtin_node_class("http_request").__module__)
+    monkeypatch.setattr(module, "HTTP_RATE_LIMITERS", type(module.HTTP_RATE_LIMITERS)())
+    room = module.MAX_HTTP_RATE_LIMITERS
+    assert 0 < room <= 10_000
+
+    def limiter(host: int) -> Any:
+        return module._rate_limiter(f"https://host-{host}.example.test/x", 2.0)
+
+    limiters = [limiter(host) for host in range(room)]
+    assert len(set(map(id, limiters))) == len(module.HTTP_RATE_LIMITERS) == room
+    # The first host is called again, so the second is now the one used longest ago.
+    assert limiter(0) is limiters[0]
+    newest = limiter(room)
+
+    assert len(module.HTTP_RATE_LIMITERS) == room
+    assert limiter(room) is newest
+    assert limiter(0) is limiters[0]
+    assert limiter(2) is limiters[2]
+    assert limiter(1) is not limiters[1]
+
+    for host in range(room, 3 * room):
+        limiter(host)
+        assert len(module.HTTP_RATE_LIMITERS) == room
+        assert limiter(0) is limiters[0]

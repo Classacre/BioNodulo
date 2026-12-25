@@ -47,6 +47,9 @@ except ModuleNotFoundError:  # ... or as ``python -m scripts.generate_emboss_nod
 
 EMBOSS_VERSION = "6.6.0"
 
+# What the text of a node or of one of its inputs may take.
+DESCRIPTION_ROOM = 300
+
 # ACD parameter types that consume a file path the caller must supply.
 # ``outfile`` deliberately does NOT appear here: it is an output kind, and
 # listing it as an input made needle, water and seqmatchall look output-less.
@@ -349,7 +352,34 @@ def value_sentence(param: dict, budget: int, how_many: int | None = None,
         if not named_values:
             return ""
         parts = [*named_values[:-1], "..."]
-    return written(parts)
+    # Nothing but "..." names no value at all.
+    return written(parts) if parts != ["..."] else ""
+
+
+def followed_by(text: str, more: str) -> str:
+    """*text* as a sentence with *more* after it; a list that breaks off keeps its three dots."""
+    return f"{text} {more}" if text.endswith("...") else f"{text.rstrip('.')}. {more}"
+
+
+def with_remarks(description: str, asked: dict) -> str:
+    """The text of an input followed by what its correction says about it."""
+    if asked.get("note"):
+        description = followed_by(description, asked["note"])
+    if asked.get("no_effect"):
+        description = followed_by(description, f"Has no effect: {asked['no_effect']}")
+    return description
+
+
+def whole_description(node_id: str, name: str, text: str) -> str:
+    """*text* as it goes into the node file, or a stop when it is too long.
+
+    Cutting it to length would leave half a word in front of the person reading
+    it, so a longer text has to be written shorter in the corrections.
+    """
+    if len(text) > DESCRIPTION_ROOM:
+        raise SystemExit(f"emboss_corrections: {node_id}: the text of {name} has {len(text)} characters "
+                         f"where {DESCRIPTION_ROOM} fit; write a shorter one in the corrections")
+    return text.replace('"', "'")
 
 
 def frontend_type(kind: str, param: dict) -> tuple[str, dict]:
@@ -528,8 +558,8 @@ def generate(program_name: str, program: dict, existing: set[str],
     executable = correction.get("program") or program_name
 
     class_name = "Emboss" + "".join(part.capitalize() for part in program_name.split("_")) + "Node"
-    doc = (correction.get("description")
-           or (program.get("documentation") or "")).replace('"', "'")[:300]
+    doc = whole_description(node_id, "the node", correction.get("description")
+                            or program.get("documentation") or "")
     tool_id = (f"https://bio.tools/{program_name}" if program_name in bio_accessions
                else "https://bio.tools/emboss")
     buckets = info["edam"]
@@ -630,25 +660,23 @@ def generate(program_name: str, program: dict, existing: set[str],
         # ACD of eprimer32 and pepdigest counts their value range as a number of
         # selections, which no reading of those programs supports.
         how_many = 1 if asked.get("options") else acd_how_many(param)
-        description = (asked.get("description")
-                       or param.get("information") or name).replace('"', "'")[:150]
+        description = asked.get("description") or param.get("information") or name
         if kind == "list" and not asked.get("description"):
             head = description.rstrip(".")
-            # The room left for the sentence is what the 300 characters of the
-            # finished description hold beside the text and its ". ".
-            values = value_sentence(param, 300 - len(description) - 20, how_many,
-                                    sentence_room=300 - len(head) - 2)
+            # The room left for the sentence is what the finished description
+            # holds beside the text, its ". " and the remarks that follow.
+            remarks = len(with_remarks(head, asked)) - len(head)
+            values = value_sentence(param, DESCRIPTION_ROOM - len(description) - 20, how_many,
+                                    sentence_room=DESCRIPTION_ROOM - len(head) - 2 - remarks)
             if values:
                 description = f"{head}. {values}"
         if kind == "list" and how_many > 1 and not asked.get("no_effect"):
             vocabulary = tuple(value for value, _label in acd_values(param))
             if vocabulary:
                 value_lists[node_name] = vocabulary
-        if asked.get("note"):
-            description = f"{description.rstrip('.')}. {asked['note']}"
+        description = with_remarks(description, asked)
         if asked.get("no_effect"):
             no_effect_names.append(name)
-            description = f"{description.rstrip('.')}. Has no effect: {asked['no_effect']}"
         for limit in ("options", "min", "max"):
             if limit in asked:
                 meta[limit] = asked[limit]
@@ -657,7 +685,7 @@ def generate(program_name: str, program: dict, existing: set[str],
             default = asked["default"]
         if default is not None:
             meta["default"] = default
-        meta["description"] = description.replace('"', "'")[:300]
+        meta["description"] = whole_description(node_id, name, description)
         line = f'                "{node_name}": ({declared!r}, {meta!r}),'
         if name in required_input_names or str(param.get("parameter", "")).upper() == "Y":
             req_lines.append(line)
@@ -701,21 +729,17 @@ def generate(program_name: str, program: dict, existing: set[str],
         declared_type = '(("FASTA", "FILE"))' if "seq" in kind else '"FILE"'
         description = (asked.get("description") or param.get("information") or
                        ("Primary input file" if name == primary_input else "Input file"))
-        if asked.get("note"):
-            description = f"{description.rstrip('.')}. {asked['note']}"
+        description = with_remarks(description, asked)
         if asked.get("no_effect"):
             no_effect_names.append(name)
-            description = f"{description.rstrip('.')}. Has no effect: {asked['no_effect']}"
         line = f'                {name!r}: ({declared_type}, {{"description": {description!r}}}),'
         (req_lines if name in required_input_names else opt_lines).append(line)
     # A port the ACD does not declare comes last, after everything it does, so
     # the editor shows the program's own inputs first.
     for name, asked in new_inputs.items():
-        description = asked.get("description") or name
-        if asked.get("note"):
-            description = f"{description.rstrip('.')}. {asked['note']}"
+        description = with_remarks(asked.get("description") or name, {"note": asked.get("note")})
         line = (f'                {name!r}: ({asked["type"]!r}, '
-                f'{{"description": {description.replace(chr(34), chr(39))[:300]!r}}}),')
+                f'{{"description": {whole_description(node_id, name, description)!r}}}),')
         (req_lines if name in required_input_names else opt_lines).append(line)
     required_block = "\n".join(req_lines)
     optional_block = "\n".join(opt_lines)
