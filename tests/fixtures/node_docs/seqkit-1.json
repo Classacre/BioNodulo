@@ -180,12 +180,13 @@
    "ref.fa": ">a\nACGT\n"
   },
   "has": [
-   "ln -sfn {tmp}/ref.fa ",
-   "seqkit faidx --update-faidx ",
+   "ln -sfn ",
+   "link\n{tmp}/ref.fa\n",
+   "seqkit\nfaidx\n--update-faidx\n",
    "/seqkit_faidx/ref.fa"
   ],
   "lacks": [
-   " -o "
+   "\n-o\n"
   ],
   "why": "without a region faidx only writes the index next to the file it reads; the -o file stayed empty",
   "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/faidx.go"
@@ -940,5 +941,23 @@
   ],
   "why": "with -m seqkit never writes the -o file the node returns",
   "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/rename.go"
+ },
+ {
+  "finding": "cp6-693",
+  "node": "seqkit_faidx",
+  "inputs": {
+   "sequence": "{tmp}/ref.fa",
+   "region_file": "{tmp}/r.txt"
+  },
+  "has": [
+   "ln -sfn ",
+   "link\n{tmp}/ref.fa\n./ref.fa\nseqkit\nfaidx\n--region-file\n{tmp}/r.txt\n-o\n",
+   "\n--update-faidx\n./ref.fa"
+  ],
+  "files": [
+   "seqkit_faidx.out"
+  ],
+  "why": "seqkit leaves its index beside the file it reads and uses it again after the file has changed: the bases came from the wrong places.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/faidx.go"
  }
 ]
