@@ -17,6 +17,7 @@ from .adapter import (
     validate_choice,
     write_table,
 )
+from .table_rows import table_mark
 
 
 AGGREGATIONS = ("count", "sum", "mean", "min", "max")
@@ -32,6 +33,7 @@ class AggregateByGroupNode(PythonDataTransformNode):
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("aggregated_table",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/functions.html"
+    CACHE_VERSION = "2.0.0-cells-as-they-are"
     UPSTREAM_SOURCE = "built-in len, sum, min, max; ordered dict insertion semantics"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
@@ -99,10 +101,11 @@ class AggregateByGroupNode(PythonDataTransformNode):
         output_rows: list[dict[str, Any]] = []
         for key, group_rows in groups.items():
             if operation == "count":
-                value: float | int = len(group_rows)
+                value: float | int | str = len(group_rows)
             else:
+                cells = [row.get(value_column, "") for row in group_rows]
                 try:
-                    values = [as_number(row.get(value_column, "")) for row in group_rows]
+                    values = [as_number(cell) for cell in cells]
                 except ValueError as exc:
                     raise ValueError(f"Group {key!r} contains an invalid numeric value") from exc
                 if operation == "sum":
@@ -110,11 +113,11 @@ class AggregateByGroupNode(PythonDataTransformNode):
                 elif operation == "mean":
                     value = sum(values) / len(values)
                 elif operation == "min":
-                    value = min(values)
+                    value = cells[values.index(min(values))]
                 else:
-                    value = max(values)
+                    value = cells[values.index(max(values))]
             output_rows.append({group_by: key, output_value_name: value})
 
         output_path = node_output_dir(self, context) / "aggregated.tsv"
-        write_table(output_path, [group_by, output_value_name], output_rows, "\t")
+        write_table(output_path, [group_by, output_value_name], output_rows, "\t", mark=table_mark(table))
         return (str(output_path),)

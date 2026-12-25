@@ -14,11 +14,10 @@ from .adapter import (
     node_output_dir,
     output_delimiter_and_extension,
     path_value,
-    read_table,
+    read_checked_table,
     split_fields,
     validate_choice,
     wrap_sequence,
-    write_table,
 )
 
 
@@ -43,6 +42,7 @@ class DeduplicateNode(PythonDataTransformNode):
     RETURN_TYPES = ("FILE", "FILE")
     RETURN_NAMES = ("deduplicated", "duplicates")
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/collections.html#collections.Counter"
+    CACHE_VERSION = "2.0.0-rows-as-they-are"
     UPSTREAM_SOURCE = "Lib/csv.py; collections.Counter; stable list ordering"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
@@ -89,30 +89,29 @@ class DeduplicateNode(PythonDataTransformNode):
         if self.is_fasta(input_path):
             return self.deduplicate_fasta(input_path, keep, context)
 
-        fieldnames, rows = read_table(
-            input_path,
-            delimiter_for(kwargs.get("delimiter", "auto"), input_path),
-        )
+        table = read_checked_table(input_path, delimiter_for(kwargs.get("delimiter", "auto"), input_path))
+        fieldnames = table.columns
         key_columns = split_fields(kwargs.get("subset_columns", "")) or list(fieldnames)
         missing = [name for name in key_columns if name not in fieldnames]
         if missing:
             raise ValueError(f"Column(s) not found: {', '.join(missing)}")
         if len(key_columns) != len(set(key_columns)):
             raise ValueError("subset_columns must be unique")
-        working_rows = list(rows)
+        places = [fieldnames.index(name) for name in key_columns]
+        working_rows = list(table.rows)
         if bool(kwargs.get("sort_before", False)):
-            working_rows.sort(key=lambda row: tuple(row[name] for name in fieldnames))
+            working_rows.sort(key=lambda row: row.cells)
         retained, duplicates = self.partition_records(
             working_rows,
             keep,
-            key=lambda row: tuple(row.get(name, "") for name in key_columns),
+            key=lambda row: tuple(row.cells[place] for place in places),
         )
         output_delimiter, extension = output_delimiter_and_extension(kwargs.get("output_type", "AUTO"), input_path)
         output_dir = node_output_dir(self, context)
         retained_path = output_dir / f"{input_path.stem}.deduplicated{extension}"
         duplicates_path = output_dir / f"{input_path.stem}.duplicates{extension}"
-        write_table(retained_path, fieldnames, retained, output_delimiter)
-        write_table(duplicates_path, fieldnames, duplicates, output_delimiter)
+        table.write(retained_path, retained, output_delimiter)
+        table.write(duplicates_path, duplicates, output_delimiter)
         return str(retained_path), str(duplicates_path)
 
     @staticmethod

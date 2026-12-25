@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +15,7 @@ from .adapter import (
     split_fields,
     validate_choice,
 )
+from .table_rows import Row, WholeTable, read_whole_table
 
 
 SORT_TYPES = ("auto", "string", "numeric")
@@ -32,6 +32,7 @@ class SortFileNode(PythonDataTransformNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("sorted_file",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/functions.html#sorted"
+    CACHE_VERSION = "2.0.0-rows-as-they-are"
     UPSTREAM_SOURCE = "built-in sorted stability; Lib/csv.py"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
@@ -43,7 +44,10 @@ class SortFileNode(PythonDataTransformNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "file": ("FILE", {"description": "Delimited text file"}),
+                "file": (
+                    "FILE",
+                    {"description": "Delimited text file; lines of comment above the table, which begin with #, stay there"},
+                ),
                 "sort_column": (
                     "STRING",
                     {"default": "", "description": "Column name or zero-based index; comma-separated"},
@@ -52,7 +56,10 @@ class SortFileNode(PythonDataTransformNode):
             "optional": {
                 "sort_type": (list(SORT_TYPES), {"default": "auto"}),
                 "ascending": ("BOOLEAN", {"default": True}),
-                "has_header": ("BOOLEAN", {"default": True}),
+                "has_header": (
+                    "BOOLEAN",
+                    {"default": True, "description": "Switch it off for a file without column names, such as GTF, GFF or BED"},
+                ),
                 "separator": (list(SEPARATORS), {"default": "auto"}),
                 "output_type": (list(OUTPUT_TYPES), {"default": "AUTO"}),
             },
@@ -81,25 +88,19 @@ class SortFileNode(PythonDataTransformNode):
             raise ValueError(str(validation))
         input_path = Path(path_value(kwargs["file"])).expanduser()
         separator = self.separator(str(kwargs.get("separator", "auto")), input_path)
-        rows = self.read_rows(input_path, separator)
-        has_header = bool(kwargs.get("has_header", True))
-        header = rows[0] if has_header else None
-        data_rows = rows[1:] if has_header else rows
-        width = len(header) if header is not None else len(data_rows[0])
+        table = self.read_rows(input_path, separator, has_header=bool(kwargs.get("has_header", True)))
+        header = table.header.cells if table.header is not None else None
+        width = len(header if header is not None else table.rows[0].cells)
         indexes = self.sort_indexes(str(kwargs.get("sort_column", "")), header, width)
         sort_type = str(kwargs.get("sort_type", "auto"))
         sorted_rows = sorted(
-            data_rows,
-            key=lambda row: self.sort_key(row, indexes, sort_type),
+            table.rows,
+            key=lambda row: self.sort_key(row.cells, indexes, sort_type),
             reverse=not bool(kwargs.get("ascending", True)),
         )
         output_separator, extension = output_delimiter_and_extension(kwargs.get("output_type", "AUTO"), input_path)
         output_path = node_output_dir(self, context) / f"{input_path.stem}.sorted{extension}"
-        with output_path.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.writer(handle, delimiter=output_separator, lineterminator="\n")
-            if header is not None:
-                writer.writerow(header)
-            writer.writerows(sorted_rows)
+        table.write(output_path, sorted_rows, output_separator)
         return (str(output_path),)
 
     @staticmethod
@@ -114,18 +115,16 @@ class SortFileNode(PythonDataTransformNode):
         return "," if path.suffix.lower() == ".csv" else "\t"
 
     @staticmethod
-    def read_rows(path: Path, separator: str) -> list[list[str]]:
-        with path.open(newline="", encoding="utf-8") as handle:
-            rows = [row for row in csv.reader(handle, delimiter=separator) if row]
+    def read_rows(path: Path, separator: str, *, has_header: bool) -> WholeTable:
+        table = read_whole_table(path, separator, has_header=has_header)
+        rows: list[Row] = ([table.header] if table.header is not None else []) + table.rows
         if not rows:
             raise ValueError(f"Delimited file is empty: {path}")
-        width = len(rows[0])
-        if width == 0:
-            raise ValueError(f"Delimited file has no columns: {path}")
-        for line_number, row in enumerate(rows[1:], start=2):
-            if len(row) != width:
-                raise ValueError(f"Delimited row {line_number} has {len(row)} fields; expected {width}")
-        return rows
+        width = len(rows[0].cells)
+        for row in rows:
+            if len(row.cells) != width:
+                raise ValueError(f"Delimited row {row.number} has {len(row.cells)} fields; expected {width}")
+        return table
 
     @staticmethod
     def sort_indexes(expression: str, header: list[str] | None, width: int) -> list[int]:
