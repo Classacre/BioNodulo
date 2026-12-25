@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -521,15 +522,22 @@ def test_minigraph_cactus_tracks_only_requested_primary_artifacts() -> None:
         "odgi": True,
         "output": "/tmp/cactus",
     }
-    command = posix(MinigraphCactusNode.render_command(inputs))
-    assert command == [
+    program = [
         "cactus-pangenome", "/tmp/cactus/work", "seqfile.txt", "--outDir", "/tmp/cactus",
         "--outName", "hprc", "--reference", "GRCh38", "--binariesMode", "local", "--maxCores",
-        "12", "--consCores", "4", "--gbz", "--vcf", "--gfa", "--odgi",
+        "12", "--consCores", "4", "--gbz", "--vcf",
     ]
+    # Cactus writes hprc.gfa.gz, and odgi build reads a GFA graph without unpacking it.
+    *start, script = MinigraphCactusNode.render_command(inputs)
+    assert start == ["bash", "-o", "pipefail", "-c"]
+    stop_at_a_failure, cactus, unpack = script.splitlines()
+    assert stop_at_a_failure == "set -euo pipefail"
+    assert posix(shlex.split(cactus)) == [*program, "--gfa", "--odgi"]
+    assert posix(shlex.split(unpack)) == ["gzip", "-dc", "/tmp/cactus/hprc.gfa.gz", ">", "/tmp/cactus/hprc.gfa"]
+    assert posix(MinigraphCactusNode.render_command({**inputs, "gfa": False})) == [*program, "--odgi"]
     outputs = MinigraphCactusNode.PLAN_OUTPUTS(inputs, "/tmp/run")
     assert [path.name for path in outputs] == [
-        "hprc.gbz", "hprc.vcf.gz", "hprc.vcf.gz.tbi", "hprc.gfa.gz", "hprc.full.og",
+        "hprc.gbz", "hprc.vcf.gz", "hprc.vcf.gz.tbi", "hprc.gfa", "hprc.full.og",
     ]
     assert set(MinigraphCactusNode.MAP_PLANNED_OUTPUTS(outputs)) == {
         "graph_gbz", "variants_vcf", "variants_vcf_index", "graph_gfa", "graph_odgi",

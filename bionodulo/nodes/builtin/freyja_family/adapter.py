@@ -2,7 +2,11 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+import csv
+from collections import defaultdict
+
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
 
@@ -162,7 +166,7 @@ class FreyjaDemixNode(CommandNode):
                 "depth_file": ("TSV", {"description": "Genome-wide sequencing depth table"}),
             },
             "optional": {
-                "sample_name_source": ("STRING", {"default": "auto", "options": ["auto", "manual"], "description": "Use input filename or explicit sample name"}),
+                "sample_name_source": ("STRING", {"default": "auto", "options": ["auto", "manual"], "description": "auto takes the file name of variants_in, which is variants.tsv for every sample after Freyja Variants and iVar Variants; for several samples choose manual and give each its own sample_name"}),
                 "sample_name": (
                     "STRING",
                     {
@@ -355,6 +359,33 @@ class FreyjaAggregatePlotNode(CommandNode):
         cmd.extend(["&&", "freyja", "aggregate", f"{demix_dir}/", "--output", f"{out}/aggregated.tsv"])
 
     @classmethod
+    def _samples_in(cls, table: str) -> list[str]:
+        """The samples of a demix table under the names freyja aggregate gives them: the column headers, each behind its last slash."""
+        try:
+            with open(table, encoding="utf-8-sig", errors="replace", newline="") as handle:
+                header = next(filter(None, csv.reader(handle, delimiter="\t", skipinitialspace=True)), [])
+        except (OSError, csv.Error):
+            return []  # Freyja names a table it cannot read.
+        return [name.split("/")[-1] for name in header[1:]]
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Stop when two tables carry the same sample name: freyja lists the tables in any order, so nobody could tell their rows apart."""
+        if str(inputs.get("aggregation_mode", "aggregate")) != "aggregate":
+            return
+        tables_of: dict[str, list[str]] = defaultdict(list)
+        for table in _as_list(inputs.get("demix_file")):
+            for sample in cls._samples_in(table):
+                tables_of[sample].append(table)
+        repeated = [f"{sample!r} in {', '.join(tables)}" for sample, tables in tables_of.items() if len(tables) > 1]
+        if repeated:
+            raise NodeConfigError(
+                f"Input 'demix_file': several tables carry the same sample name ({'; '.join(repeated)}), so their rows "
+                "could not be told apart. In each Freyja Demix step set sample_name_source to manual and give the sample "
+                "a sample_name of its own"
+            )
+
+    @classmethod
     def _add_dash_command(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
         out = _out(inputs)
         aggregated = cls._aggregated_input(inputs)
@@ -458,7 +489,7 @@ class FreyjaAggregatePlotNode(CommandNode):
                     "TSV_LIST",
                     {
                         "default": [],
-                        "description": "One or more Freyja demix abundance tables",
+                        "description": "One or more Freyja demix abundance tables, each with a sample name of its own",
                         "displayOptions": {"show": {"aggregation_mode": ["aggregate"]}},
                     },
                 ),

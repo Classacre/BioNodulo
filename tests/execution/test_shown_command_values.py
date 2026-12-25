@@ -17,6 +17,7 @@ import pytest
 from bionodulo.execution.engine.dry_run import redact_command
 from bionodulo.execution.executor import ExecutionContext
 from bionodulo.execution.subprocess_runner import CommandExecutionError, display_command
+from bionodulo.nodes.builtin.assembly_family.biscot import BiSCoTNode
 from bionodulo.nodes.command_node import CommandNode, render_command_for_run
 
 # Eight characters, so it is hidden wherever it stands.
@@ -98,6 +99,28 @@ async def test_a_secret_argument_of_a_shell_command_is_hidden_in_the_run_s_own_l
     assert "fetchtool *** --out table.tsv" in shown
     # The same places: the preview hides the same command line in the same way.
     assert preview == shown
+
+
+@pytest.mark.asyncio
+async def test_an_ordinary_value_under_a_secret_like_name_is_readable_in_both_lines(tmp_path: Path) -> None:
+    # The ``key`` of the BiSCoT step is a table that names its maps, no credential.
+    inputs = {"cmap_ref": "ref.cmap", "cmap_1": "one.cmap", "xmap_1": "one.xmap", "key": "maps_of_ada.tsv", "contigs": "c.fa"}
+
+    shown = await _shown_by_the_run(BiSCoTNode, tmp_path, **inputs)
+    command, _joined = render_command_for_run(BiSCoTNode, {**inputs, "output": "out", "output_dir": "out"})
+    preview = redact_command(command, inputs, BiSCoTNode.NODE_ID)
+
+    assert "--key maps_of_ada.tsv --contigs c.fa" in shown
+    assert isinstance(preview, str) and "--key maps_of_ada.tsv --contigs c.fa" in preview
+
+
+def test_the_same_name_is_a_credential_in_any_other_step() -> None:
+    command = ["fetchtool", SECRET]
+
+    assert redact_command(command, {"key": SECRET}, "a_step_somebody_added") == ["fetchtool", "***"]
+    assert redact_command(command, {"key": SECRET}) == ["fetchtool", "***"]
+    # And where another input of the step holds the same text as a credential.
+    assert redact_command(command, {"key": SECRET, "api_key": SECRET}, BiSCoTNode.NODE_ID) == ["fetchtool", "***"]
 
 
 @pytest.mark.asyncio

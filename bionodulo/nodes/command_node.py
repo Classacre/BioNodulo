@@ -23,6 +23,7 @@ from typing import Any, ClassVar, Optional, Union
 from bionodulo.core.credentials import redact_argument_list, redact_error_text, redact_known_values
 from bionodulo.execution.subprocess_runner import display_command, quote_shown_argument
 from bionodulo.nodes.base import BaseNode
+from bionodulo.workflow.workflow_file import ORDINARY_VALUES_UNDER_SECRET_NAMES
 
 logger = logging.getLogger(__name__)
 
@@ -875,7 +876,8 @@ class CommandNode(BaseNode):
             # values themselves tell, as in the dry run's preview. Masked
             # first, so what is shown, logged and quoted afterwards holds no
             # value of a secret parameter. The process gets ``cmd`` as it is.
-            known = redact_known_values(shown_cmd or cmd, kwargs)
+            ordinary = ORDINARY_VALUES_UNDER_SECRET_NAMES.get(self.__class__.NODE_ID, ())
+            known = redact_known_values(shown_cmd or cmd, kwargs, ordinary=ordinary)
             shown_line = known if isinstance(known, str) else display_command(known)
             # An argument list that runs inside an environment is shown with
             # that environment's prefix, which a line given here would replace:

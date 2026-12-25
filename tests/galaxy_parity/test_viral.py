@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import shlex
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from bionodulo.core.paths import PYTHON_WITHOUT_WORKING_FOLDER, python_code_start
-from bionodulo.nodes.command_node import render_command_for_run
+from bionodulo.nodes.command_node import NodeConfigError, render_command_for_run
 from bionodulo.nodes.scripts import script_path
 from tests.galaxy_parity._helpers import _node_class
 from tests.support.builtin_registry import shared_builtin_registry
@@ -1149,6 +1152,87 @@ def test_ivar_variants_renders_mpileup_pipeline_and_outputs(tmp_path: Path) -> N
     ]
 
 
+def _demix_table(path: Path, header: str) -> str:
+    """A table as freyja demix 2.0.1 writes it; the column header is the sample."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"\t{header}\nsummarized\t[('Omicron', 1.0)]\nresid\t10.0\ncoverage\t99.0\n", encoding="utf-8")
+    return path.as_posix()
+
+
+def _aggregated(tmp_path: Path, *headers: str, **settings: Any) -> list[Any]:
+    """The commands Freyja Aggregate starts for one demix table per header."""
+    tables = [_demix_table(tmp_path / f"demix_{number}" / "abundances.tsv", name) for number, name in enumerate(headers)]
+    context = _Starts(tmp_path / "step")
+    inputs = {"aggregation_mode": "aggregate", "plot_format": "none", "demix_file": tables, **settings}
+    asyncio.run(_node_class("freyja_aggregate_plot")().run(context=context, **inputs))
+    return context.commands
+
+
+class _Starts:
+    """The context of a step that notes each command and leaves the table freyja aggregate would write."""
+
+    def __init__(self, node_dir: Path) -> None:
+        self.node_dir, self.commands = node_dir, []
+
+    async def run_command(self, cmd: Any, **_kwargs: Any) -> dict[str, Any]:
+        self.commands.append(cmd)
+        (self.node_dir / "freyja_aggregate_plot" / "aggregated.tsv").write_text("made up\n", encoding="utf-8")
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+
+def test_freyja_aggregate_takes_samples_with_names_of_their_own(tmp_path: Path) -> None:
+    (command,) = _aggregated(tmp_path, "Site A", "Site B", "variants.tsv")
+    assert "freyja aggregate" in command
+
+
+@pytest.mark.parametrize(
+    ("headers", "repeated"),
+    [
+        (("variants.tsv", "Site B", "variants.tsv"), "'variants.tsv' in "),
+        # Freyja keeps what stands behind the last slash.
+        (("/runs/1/variants.tsv", "/runs/2/variants.tsv"), "'variants.tsv' in "),
+        (('"Site A"', "Site A"), "'Site A' in "),
+    ],
+)
+def test_freyja_aggregate_stops_before_the_call_when_two_tables_name_one_sample(
+    tmp_path: Path, headers: tuple[str, ...], repeated: str
+) -> None:
+    """Freyja reads the folder in any order and names a row after the column header, so nobody could tell the rows apart."""
+    with pytest.raises(NodeConfigError) as refused:
+        _aggregated(tmp_path, *headers)
+
+    message = str(refused.value)
+    first, last = (tmp_path / f"demix_{number}" / "abundances.tsv" for number in (0, len(headers) - 1))
+    assert f"{repeated}{first.as_posix()}, {last.as_posix()}" in message
+    assert "sample_name_source to manual" in message
+    assert not any(f"demix_{number}" in message for number in range(1, len(headers) - 1))
+    assert not (tmp_path / "step" / "freyja_aggregate_plot" / "aggregated.tsv").exists()
+
+
+def test_freyja_aggregate_leaves_a_table_it_cannot_read_to_freyja(tmp_path: Path) -> None:
+    missing = [(tmp_path / name).as_posix() for name in ("a.tsv", "b.tsv")]
+    empty = [_demix_table(tmp_path / name, "x") for name in ("c.tsv", "d.tsv")]
+    for path in empty:
+        Path(path).write_text("", encoding="utf-8")
+
+    assert len(_aggregated(tmp_path, demix_file=missing + empty)) == 1
+
+
+def test_a_provided_aggregate_table_is_not_checked_for_demix_tables(tmp_path: Path) -> None:
+    node_class = _node_class("freyja_aggregate_plot")
+    twice = [_demix_table(tmp_path / name, "variants.tsv") for name in ("a.tsv", "b.tsv")]
+
+    node_class.PREPARE_EXECUTION({"aggregation_mode": "provided", "demix_file": twice}, [])
+
+
+def test_freyja_demix_says_what_auto_gives_after_the_variant_callers(tmp_path: Path) -> None:
+    text = _node_class("freyja_demix").INPUT_TYPES()["optional"]["sample_name_source"][1]["description"]
+    assert "variants.tsv for every sample after Freyja Variants and iVar Variants" in text
+    for caller in ("freyja_variants", "ivar_variants"):
+        table = _node_class(caller).PLAN_OUTPUTS({}, tmp_path)[0]
+        assert _node_class("freyja_demix")._sample_name({"variants_in": str(table)}) == "variants.tsv"
+
+
 def test_ivar_consensus_renders_mpileup_pipeline_and_output(tmp_path: Path) -> None:
     node_class = _node_class("ivar_consensus")
     info = shared_builtin_registry().object_info()["ivar_consensus"]
@@ -1185,6 +1269,8 @@ def test_ivar_consensus_renders_mpileup_pipeline_and_output(tmp_path: Path) -> N
         "consensus",
         "-p",
         "/work/ivar_consensus/consensus",
+        "-i",
+        "sorted",
         "-q",
         "25",
         "-t",
@@ -1205,6 +1291,37 @@ def test_ivar_consensus_renders_mpileup_pipeline_and_output(tmp_path: Path) -> N
     )[-1] == "-k"
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "ivar_consensus" / "consensus.fa"]
+
+
+@pytest.mark.parametrize(
+    ("given", "header"),
+    [
+        ({"input_bam": "/runs/siteA.sorted.bam"}, "siteA.sorted"),
+        ({"input_bam": "/runs/site B (2).bam", "sample_name": ""}, "site_B__2_"),
+        ({"input_bam": "/runs/trimmed.sorted.bam", "sample_name": " Site C "}, "Site C"),
+        # One argument, whatever it looks like: no end of the command and no file.
+        ({"input_bam": "/runs/a.bam", "sample_name": ">x"}, ">x"),
+        ({"input_bam": "/runs/a.bam", "sample_name": "a;b"}, "a;b"),
+    ],
+)
+def test_ivar_consensus_names_the_sequence_after_the_sample(given: dict[str, Any], header: str) -> None:
+    """Without -i every sample gets the header Consensus_consensus_threshold_0_quality_20."""
+    node_class = _node_class("ivar_consensus")
+    inputs = {"min_qual": 20, "min_freq": 0.0, "min_indel_freq": 0.8, "min_depth": 10, "depth_action": "-n N", **given}
+
+    assert node_class.VALIDATE_INPUTS(inputs) is True
+    command = render_command_for_run(node_class, {**inputs, "output": "/work/ivar_consensus"})[0]
+
+    words = shlex.split(command)
+    assert words[words.index("-i") + 1] == header
+    assert words[-2:] == ["-n", "N"]
+
+
+def test_ivar_consensus_refuses_a_name_that_would_add_lines_to_the_fasta() -> None:
+    node_class = _node_class("ivar_consensus")
+    inputs = {"input_bam": "a.bam", "min_qual": 20, "min_freq": 0.0, "min_indel_freq": 0.8, "min_depth": 10}
+
+    assert "one line of text" in node_class.VALIDATE_INPUTS({**inputs, "sample_name": "a\nACGT"})
 
 
 def test_ivar_filtervariants_renders_replicate_filter_command_and_output(tmp_path: Path) -> None:

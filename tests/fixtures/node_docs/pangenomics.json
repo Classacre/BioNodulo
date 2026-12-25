@@ -148,13 +148,14 @@
       "out_name": "hprc.v1.1"
     },
     "has": [
-      "--outName\nhprc.v1.1\n"
+      "--outName hprc.v1.1 --reference r ",
+      "\ngzip -dc "
     ],
     "files": [
       "hprc.v1.1.gbz",
       "hprc.v1.1.vcf.gz",
       "hprc.v1.1.vcf.gz.tbi",
-      "hprc.v1.1.gfa.gz"
+      "hprc.v1.1.gfa"
     ],
     "why": "The part of the name behind the last dot was cut off.",
     "source": "https://github.com/ComparativeGenomicsToolkit/cactus/blob/3147387e9ca6ad9710b3cdebf029c5c2574e8367/src/cactus/refmap/cactus_pangenome.py"

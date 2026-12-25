@@ -10,5 +10,5 @@ class FreyjaAggregatePlotNode(_NodeContract):
         "abundances_dashboard.html": "abundances_dashboard",
         "abundances_plot.pdf": "abundances_plot",
     }
-    CACHE_VERSION = "outputs-by-name"
+    CACHE_VERSION = "distinct-sample-names"
     UPSTREAM_SYMBOL = "FreyjaAggregatePlotNode"
