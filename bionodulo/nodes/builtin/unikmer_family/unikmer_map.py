@@ -89,3 +89,5 @@ class UnikmerMapNode(UnikmerBase):
         command.extend(['--out-prefix', "-"])
         command.append(str(inputs.get('input', "")))
         return command
+
+    FILES_IN_TEXT = {"genome": "list"}

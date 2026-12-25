@@ -16,6 +16,9 @@ def _kmer_file(command: str) -> dict[str, Any]:
     return {"output": {"file": f"unikmer_{command}.unik"}, "cache": "0.20.0-unik"}
 
 
+# --genome takes several files with commas between them.
+_GENOMES = 'FILES_IN_TEXT = {"genome": "list"}'
+
 CORRECTIONS: dict[str, dict[str, Any]] = {
     "unikmer_common": {
         **_kmer_file("common"),
@@ -111,8 +114,10 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     },
     "unikmer_locate": {
         "inputs": {"input": _CANONICAL, "genome": {"required": True, "path": "file"}},
+        "members": _GENOMES,
     },
     "unikmer_map": {
+        "members": _GENOMES,
         "inputs": {
             "input": _CANONICAL,
             "genome": {"path": "file"},
@@ -166,6 +171,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         },
     },
     "unikmer_view": {
+        "members": _GENOMES,
         "inputs": {"input": _KMERS},
     },
 }

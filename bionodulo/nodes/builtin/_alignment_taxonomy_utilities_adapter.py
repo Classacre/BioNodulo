@@ -676,6 +676,7 @@ class _CollectionColumnJoinContract(ToolsIUCCommandContract):
         "list collection",
         "coreutils join",
     ]
+    FILES_IN_TEXT = {"input_tabular": "json"}
     RETURN_TYPES = ("TSV", "TXT")
     RETURN_NAMES = ("tabular_output", "script_output")
     REQUIRED_EXECUTABLES = ["sh", "awk", "sort", "join", "paste", "head", "tail"]
@@ -1673,6 +1674,7 @@ class _BarcodeSplitterContract(ToolsIUCCommandContract):
         "dual index",
         "split_all",
     ]
+    FILES_IN_TEXT = {"flexible_seqfiles": "json"}
     RETURN_TYPES = ("TSV", "DIRECTORY")
     RETURN_NAMES = ("summary", "split_output")
     REQUIRED_EXECUTABLES = ["barcode_splitter"]

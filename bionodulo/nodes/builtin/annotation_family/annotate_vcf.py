@@ -291,6 +291,7 @@ class AnnotateVCFNode(CommandNode):
         "bcftools annotate",
         "roadmap",
     ]
+    FILES_IN_TEXT = {"header_lines": "lines"}
     RETURN_TYPES = ("VCF_GZ", "VCF_INDEX")
     RETURN_NAMES = ("annotated_vcf", "annotated_vcf_index")
     REQUIRED_EXECUTABLES = ["vcfanno", "bcftools"]

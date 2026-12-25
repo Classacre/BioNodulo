@@ -21,6 +21,7 @@ class CoolerNode(SparseOutputEpigenomicsNode):
     DISPLAY_NAME = "Cooler Matrix"
     DESCRIPTION = "Create, sort/index, or balance Hi-C contact matrices with cooler."
     SEARCH_ALIASES = ["cooler", "hic", "contact matrix", "cool", "mcool", "ice normalization"]
+    FILES_IN_TEXT = {"input_data": "path::group"}
     RETURN_TYPES = ("FILE", "FILE", "FILE", "FILE", "FILE")
     RETURN_NAMES = ("base_cool", "mcool", "sorted_pairs", "sorted_pairs_index", "balanced_cooler")
     REQUIRED_EXECUTABLES = ["cooler"]

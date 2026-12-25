@@ -445,6 +445,7 @@ class SeqSero2Node(CommandNode):
         "allele micro-assembly",
         "k-mer serotyping",
     ]
+    FILES_IN_TEXT = {"input_collection": "json"}
     RETURN_TYPES = ("TSV", "TXT")
     RETURN_NAMES = ("results", "log")
     REQUIRED_EXECUTABLES = ["SeqSero2_package.py"]

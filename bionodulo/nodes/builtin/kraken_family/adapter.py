@@ -53,6 +53,8 @@ class _CentrifugeContract(CentrifugeContractNode):
         "read-based metagenomics",
         "FM index",
     ]
+    # An index is named by its folder or by what its files begin with.
+    FILES_BESIDE = {"db": (".1.cf", ".2.cf", ".3.cf", ".4.cf")}
     RETURN_TYPES = ("TSV", "SAM", "TSV")
     RETURN_NAMES = ("tabular_output", "sam_output", "report")
     REQUIRED_EXECUTABLES = ["centrifuge"]
