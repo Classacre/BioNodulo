@@ -5,7 +5,7 @@ import type { PanelId } from '../features/panels/panelRegistry';
 import type { ClosedTab } from '../features/workflow/closedTabs';
 import type { RecentWorkflow } from '../state/recentWorkflows';
 import type { WorkflowSnippet } from '../state/workflowSnippets';
-import type { NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
+import type { NodeMetadata, ObjectInfo, Workflow, WorkflowEdge, WorkflowNode } from '../types';
 import { isDrawingOnly } from '../utils/drawingOnly';
 
 /** Dialogs a command can open. The shell owns their state. */
@@ -92,9 +92,10 @@ export interface CommandServices {
   /**
    * The open workflow's nodes after an edit made from them as shown: what it
    * changed is applied as one undo step, also to the open room, and a node
-   * that changed meanwhile keeps its change.
+   * that changed meanwhile keeps its change. An edit inside a group hands over
+   * the links as well (writeLevelBack).
    */
-  editNodes(nodes: WorkflowNode[]): void;
+  editNodes(nodes: WorkflowNode[], edges?: WorkflowEdge[]): void;
   /** Puts this workflow into the open tab in place of what it holds (a restored version). */
   replaceOpenWorkflow(workflow: Workflow): void;
   /** Opens a cloud workflow of the account in a tab of its own (the hosted editor). */

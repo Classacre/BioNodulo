@@ -1,0 +1,183 @@
+// What a cell of a sample sheet is as a value of the input its column sets: the
+// input's declaration decides, never what the workflow holds there now. An empty
+// cell unsets the parameter, and a text that is no value stops the sheet.
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import BatchSampleSheetModal, { type SampleSheetRun } from '../components/modals/BatchSampleSheetModal';
+import { setLanguage } from '../i18n';
+import type { InputSpec, NodeMetadata, ObjectInfo, Workflow, WorkflowEdge, WorkflowNode, WorkflowParameter } from '../types';
+
+function type(id: string, required: Record<string, InputSpec>, optional: Record<string, InputSpec> = {}): NodeMetadata {
+  return { id, display_name: id, category: 'test', input_types: { required, optional } } as unknown as NodeMetadata;
+}
+
+const catalogue: ObjectInfo = {
+  align: type('align', {
+    threads: { type: 'INT', default: 4, min: 1, max: 64 },
+    seed: { type: 'INT' },
+  }, {
+    quality: { type: 'INT' },
+    ratio: { type: 'FLOAT', max: 1 },
+    strict: { type: 'BOOLEAN' },
+    mode: { type: 'STRING', default: 'fast', options: ['fast', 'exact'] },
+    label: { type: 'STRING' },
+    config: { type: 'JSON' },
+    groups: { type: 'STRING', multiple: true, default: ['a'] },
+  }),
+  tag: type('tag', {
+    label: { type: 'STRING' },
+    note: { type: 'STRING', default: '' },
+    separator: { type: 'STRING', options: ['', '_'] },
+  }),
+  trim: type('trim', { reads: { type: 'FILE' } }, {
+    source: { type: 'STRING', default: 'none', options: ['none', 'files', 'keywords'] },
+    reference: { type: 'STRING_LIST', default: [], options: ['adapters', 'phix'], options_when: { source: ['keywords'] } },
+  }),
+};
+
+const align = (params: Record<string, unknown>, id = 'a'): WorkflowNode => ({ id, type: 'align', position: [0, 0], params, ui: { title: 'Align' } });
+
+describe('a cell of a sample sheet', () => {
+  const onSubmit = vi.fn<(runs: SampleSheetRun[]) => Promise<readonly string[]>>();
+  const onClose = vi.fn();
+
+  beforeEach(async () => {
+    await setLanguage('en');
+    onSubmit.mockReset().mockResolvedValue(['r']);
+    onClose.mockReset();
+  });
+  afterEach(async () => { await setLanguage('en'); });
+
+  function open(sheet: string[], nodes: WorkflowNode[], more: { edges?: WorkflowEdge[]; parameters?: WorkflowParameter[] } = {}) {
+    const workflow: Workflow = {
+      id: 'wf', version: '2.0', app: 'bionodulo', name: 'W', description: '', outputs: {}, edges: [], nodes, ...more,
+    };
+    render(<BatchSampleSheetModal workflow={workflow} objectInfo={catalogue} onClose={onClose} onSubmit={onSubmit} />);
+    write(sheet);
+  }
+  const write = (sheet: string[]) => fireEvent.change(document.querySelector('textarea')!, { target: { value: sheet.join('\n') } });
+  const queue = () => fireEvent.click(screen.getByRole('button', { name: /^Queue/ }));
+  /** What each run that was sent holds for a parameter of its first step, as it is sent. */
+  async function sent(key: string) {
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const runs = JSON.parse(JSON.stringify(onSubmit.mock.calls[0][0])) as SampleSheetRun[];
+    return runs.map(run => run.workflow.nodes[0].params[key]);
+  }
+  /** Queues the sheet and returns why it was not sent. */
+  async function refused() {
+    queue();
+    const alert = await screen.findByRole('alert');
+    expect(onSubmit).not.toHaveBeenCalled();
+    return alert.textContent;
+  }
+
+  it('leaves a number unset where the cell is empty, and never runs that sample with 0', async () => {
+    open(['sample,threads,quality', 's1,8,20', 's2,,', 's3,16'], [align({ threads: 4, seed: 1, quality: 30 })]);
+    queue();
+    expect(await sent('threads')).toEqual([8, undefined, 16]);
+    expect(onSubmit.mock.calls[0][0].map(run => run.workflow.nodes[0].params.quality)).toEqual([20, undefined, undefined]);
+  });
+
+  it('names the empty cell of a number the step cannot do without', async () => {
+    open(['sample,seed', 's1,7', 's2,'], [align({ seed: 3 })]);
+    expect(await refused()).toBe('Row 2 (s2): column "seed" is empty, and Align needs it');
+  });
+
+  it('names the empty cell of a text the step cannot do without, also where the workflow holds one', async () => {
+    open(['sample,label', 's1,case', 's2,'], [{ ...align({ label: 'x', note: 'n', separator: '_' }), type: 'tag' }]);
+    expect(await refused()).toBe('Row 2 (s2): column "label" is empty, and Align needs it');
+  });
+
+  it('keeps an empty text that is the default or one of the choices', async () => {
+    open(['sample,label,note,separator', 's1,case,n,_', 's2,control,,'], [{ ...align({ label: 'x', note: 'n', separator: '_' }), type: 'tag' }]);
+    queue();
+    expect(await sent('note')).toEqual(['n', '']);
+    expect(onSubmit.mock.calls[0][0].map(run => run.workflow.nodes[0].params.separator)).toEqual(['_', '']);
+  });
+
+  it.each([
+    ['unset', {}],
+    ['null', { quality: null }],
+    ['text', { quality: '7' }],
+  ])('sends a number as a number when the workflow holds the field as: %s', async (_name, held) => {
+    open(['sample,quality', 's1,8', 's2,0'], [align({ seed: 1, ...held })]);
+    queue();
+    expect(await sent('quality')).toEqual([8, 0]);
+  });
+
+  it('stops at a text that is no value, and names the row, the column and the reason', async () => {
+    open(['sample,threads,ratio', 's1,8,0.5', 's2,many,2', 's3,100,NA'], [align({ threads: 4, seed: 1, ratio: 0.1 })]);
+    expect(await refused()).toBe([
+      'Row 2 (s2): column "threads" holds "many". Align: Enter a number, like 1500 or 0.5',
+      'Row 2 (s2): column "ratio" holds "2". Align: Must be at most 1',
+      'Row 3 (s3): column "threads" holds "100". Align: Must be at most 64',
+      'and 1 more',
+    ].join('\n'));
+    write(['sample,threads,ratio', 's1,8,0.5', 's2,2,1', 's3,64,"0,25"']);
+    queue();
+    expect(await sent('threads')).toEqual([8, 2, 64]);
+    expect(onSubmit.mock.calls[0][0].map(run => run.workflow.nodes[0].params.ratio)).toEqual([0.5, 1, 0.25]);
+  });
+
+  it('takes only the choices of a list, and yes and no for a yes/no field', async () => {
+    open(['sample,mode,strict', 's1,exact,yes', 's2,,No', 's3,slow,maybe'], [align({ seed: 1, mode: 'fast', strict: false })]);
+    expect(await refused()).toBe([
+      'Row 3 (s3): column "mode" holds "slow". Align: Enter one of: fast, exact',
+      'Row 3 (s3): column "strict" holds "maybe". Align: Enter true or false',
+    ].join('\n'));
+    write(['sample,mode,strict', 's1,exact,yes', 's2,,No', 's3,fast,']);
+    queue();
+    expect(await sent('mode')).toEqual(['exact', undefined, 'fast']);
+    expect(onSubmit.mock.calls[0][0].map(run => run.workflow.nodes[0].params.strict)).toEqual([true, false, undefined]);
+  });
+
+  it('reads JSON and lists as such, and leaves a text a text', async () => {
+    open(['sample\tconfig\tgroups\tlabel', 's1\t"{""a"": 1}"\t"[""x"", ""y""]"\t007', 's2\t\t\t'], [align({ seed: 1, config: '', groups: ['a'], label: '' })]);
+    queue();
+    expect(await sent('config')).toEqual([{ a: 1 }, undefined]);
+    const params = onSubmit.mock.calls[0][0].map(run => run.workflow.nodes[0].params);
+    expect(params.map(({ groups }) => groups)).toEqual([['x', 'y'], undefined]);
+    expect(params.map(({ label }) => label)).toEqual(['007', undefined]);
+  });
+
+  it('offers a field that is unset in the workflow, but takes the step that holds the name first', () => {
+    open(['sample,quality,seed', 's1,8,1'], [align({}), align({ quality: 3 }, 'b')]);
+    const chosen = Array.from(document.querySelectorAll('select')).map(select => select.value);
+    expect(chosen).toEqual(['__name__', 'b::quality', 'a::seed']);
+  });
+
+  it('does not offer an input that a link feeds: the run would use the link', () => {
+    open(['sample,reads', 's1,/data/1.fq'], [{ id: 't', type: 'trim', position: [0, 0], params: { reads: '' } }], {
+      edges: [{ id: 'e', from: { node: 'x', output: 'file' }, to: { node: 't', input: 'reads' } }],
+    });
+    expect(screen.queryByRole('option', { name: 't -> reads' })).not.toBeInTheDocument();
+    expect(Array.from(document.querySelectorAll('select')).map(select => select.value)).toEqual(['__name__', '__skip__']);
+  });
+
+  it('judges a choice by the other cells of its row', async () => {
+    const trim: WorkflowNode = { id: 't', type: 'trim', position: [0, 0], params: { reads: '/r.fq', source: 'none', reference: [] }, ui: { title: 'Trim' } };
+    open(['sample,source,reference', 's1,files,/ref/a.fa', 's2,keywords,phix', 's3,keywords,/ref/a.fa'], [trim]);
+    expect(await refused()).toBe('Row 3 (s3): column "reference" holds "/ref/a.fa". Trim: Enter one or more, separated by commas: adapters, phix');
+    write(['sample,source,reference', 's1,files,/ref/a.fa', 's2,keywords,phix', 's3,,']);
+    queue();
+    expect(await sent('reference')).toEqual([['/ref/a.fa'], ['phix'], undefined]);
+  });
+
+  it('names a wrong or missing value of a workflow parameter instead of failing', async () => {
+    const parameters: WorkflowParameter[] = [{ name: 'depth', type: 'INT', required: true, value: 5 }, { name: 'tag', type: 'STRING', required: false }];
+    open(['sample,depth,tag', 's1,deep,x', 's2,,'], [align({ seed: 1 })], { parameters });
+    expect(await refused()).toBe([
+      'Row 1 (s1): column "depth" holds "deep". Parameter \'depth\' requires an integer',
+      'Row 2 (s2): column "depth" is empty. Parameter \'depth\' requires an integer',
+    ].join('\n'));
+    write(['sample,depth,tag', 's1,30,x', 's2,5,']);
+    queue();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0].map(run => run.parameters)).toEqual([{ depth: 30, tag: 'x' }, { depth: 5 }]);
+  });
+
+  it('says what an empty cell means', () => {
+    open(['sample,quality', 's1,'], [align({ seed: 1 })]);
+    expect(screen.getByText(/^An empty cell clears the parameter in that row/)).toBeInTheDocument();
+  });
+});

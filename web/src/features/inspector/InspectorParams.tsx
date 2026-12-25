@@ -17,6 +17,7 @@ import ParamControl from '../../components/canvas/ParamControl';
 import Icon from '../../components/ui/Icon';
 import type { InputSpec, NodeMetadata } from '../../types';
 import { gathersLinks } from '../../utils/inputLinks';
+import { takesFreeText } from '../../utils/nodeInputVisibility';
 import { isInlineFileValueSpec, isInteractiveWidgetSpec } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
 import { isBlankValue } from '../../utils/paramValidation';
@@ -157,6 +158,7 @@ function ParamRow({ row, meta, params, link, kept, onParam, onShowOnNode }: Para
         spec={spec}
         value={params[key]}
         optional={section !== 'required'}
+        freeText={takesFreeText(spec, meta, params)}
         onCommit={value => onParam(key, value)}
       />
     );
