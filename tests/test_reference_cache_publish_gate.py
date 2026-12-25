@@ -79,7 +79,7 @@ class _CachedNode(CommandNode):
         return ["true"]
 
     @classmethod
-    def reference_cache_id(cls, inputs: dict[str, Any]) -> str:
+    def reference_cache_id(cls, inputs: dict[str, Any], tool_version: str | None) -> str:
         return "probe-ref-id"
 
 

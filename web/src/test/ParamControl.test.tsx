@@ -9,14 +9,14 @@ import { paramLabel } from '../utils/paramLabels';
 beforeAll(() => setLanguage('en'));
 afterEach(cleanup);
 
-function control(spec: InputSpec, { value, optional = false, variant = 'node', pKey = 'min_length' }: {
-  value?: unknown; optional?: boolean; variant?: ParamControlVariant; pKey?: string;
+function control(spec: InputSpec, { value, optional = false, freeText, variant = 'node', pKey = 'min_length' }: {
+  value?: unknown; optional?: boolean; freeText?: boolean; variant?: ParamControlVariant; pKey?: string;
 } = {}) {
   const onCommit = vi.fn();
   // A node body with a second field, which Enter must not go into.
   render(
     <div className="bio-node-widgets">
-      <ParamControl variant={variant} pKey={pKey} spec={spec} value={value} optional={optional} onCommit={onCommit} />
+      <ParamControl variant={variant} pKey={pKey} spec={spec} value={value} optional={optional} freeText={freeText} onCommit={onCommit} />
       <input aria-label="Next field" />
     </div>,
   );
@@ -188,5 +188,46 @@ describe('labels and choices', () => {
     fireEvent.blur(field);
     expect(field).toHaveAccessibleDescription('Enter valid JSON');
     expect(onCommit).not.toHaveBeenCalled();
+  });
+});
+
+describe('a field whose options do not always hold', () => {
+  const reference: InputSpec = { type: 'STRING_LIST', default: [], options: ['adapters', 'phix'], options_when: { source: ['keywords'] } };
+
+  it('is a text field while any text is a value, and stores each name of the text', () => {
+    const { onCommit, field } = control(reference, { value: ['/ref/a.fa'], optional: true, freeText: true, pKey: 'reference' });
+    expect(field).toHaveAttribute('type', 'text');
+    expect(field).toHaveValue('/ref/a.fa');
+    fireEvent.blur(field);
+    expect(onCommit).not.toHaveBeenCalled();
+    type(field, '/ref/a.fa, /ref/b.fa');
+    fireEvent.blur(field);
+    expect(onCommit).toHaveBeenLastCalledWith(['/ref/a.fa', '/ref/b.fa']);
+    type(field, ' ');
+    fireEvent.blur(field);
+    expect(onCommit).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it('is a choice while only the options count, and shows a text that was stored before', () => {
+    const { onCommit, field } = control(reference, { value: ['/ref/a.fa'], optional: true, pKey: 'reference' });
+    expect(field.tagName).toBe('SELECT');
+    expect(field).toHaveValue('/ref/a.fa');
+    fireEvent.change(field, { target: { value: 'phix' } });
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith('phix');
+    cleanup();
+    expect(Array.from(control(reference, { value: ['phix'], optional: true, pKey: 'reference' }).field.querySelectorAll('option')).map(option => option.value))
+      .toEqual(['', 'adapters', 'phix']);
+  });
+});
+
+describe('a slider', () => {
+  const ratio: InputSpec = { type: 'FLOAT', min: 0, max: 1, step: 0.1, display: 'slider' };
+
+  it('is drawn only for a number that always has a value; one that is open is typed', () => {
+    expect(control({ ...ratio, default: 0.5 }).field).toHaveAttribute('type', 'range');
+    cleanup();
+    const { field } = control(ratio);
+    expect(field).toHaveAttribute('type', 'text');
+    expect(field).toHaveAttribute('placeholder', 'Required');
   });
 });

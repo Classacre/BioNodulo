@@ -1,8 +1,9 @@
 // One parameter's control, chosen from its spec: a checkbox or a three-way
-// choice for booleans, a select for options, a slider or number field, a JSON
-// box, a colour swatch, a file path with Browse, a text field or a multiline
-// box. The node body and the inspector render the same control, so a value is
-// parsed and committed the same way wherever it is edited.
+// choice for booleans, a select for options (a text field where they do not
+// hold: options_when), a slider or number field, a JSON box, a colour swatch,
+// a file path with Browse, a text field or a multiline box. The node body and
+// the inspector render the same control, so a value is parsed and committed
+// the same way wherever it is edited.
 //
 // Typed values (text, numbers, sliders, colours, JSON) are edited as local
 // state and committed on blur, Enter or slider release, so a keystroke never
@@ -26,8 +27,9 @@ import '../../styles/ux/node-body.css';
 import { useId, type ChangeEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { InputSpec } from '../../types';
+import { gathersLinks } from '../../utils/inputLinks';
 import {
-  chosenValue, formatJsonWidgetValue, isColorParam, parseJsonWidgetValue, parseNumericWidgetValue, toHexColor,
+  chosenValue, formatJsonWidgetValue, isColorParam, namesIn, parseJsonWidgetValue, parseNumericWidgetValue, toHexColor,
 } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
 import { isBlankValue, requiredParamUnset, stepNumber, validateNumber } from '../../utils/paramValidation';
@@ -79,17 +81,20 @@ export interface ParamControlProps {
   value: unknown;
   /** The parameter may be left unset, so the tool uses its own default. */
   optional: boolean;
+  /** With the node's other values the options do not hold and any text is a value (takesFreeText). */
+  freeText?: boolean;
   onCommit: (value: unknown) => void;
   variant: ParamControlVariant;
 }
 
-export default function ParamControl({ pKey, spec, value, optional, onCommit, variant }: ParamControlProps) {
+export default function ParamControl({ pKey, spec, value, optional, freeText = false, onCommit, variant }: ParamControlProps) {
   const { t } = useTranslation();
   const look = LOOKS[variant];
   const label = paramLabel(pKey, spec);
   const errorId = useId();
   const external = value ?? spec.default;
-  const isNumberField = (spec.type === 'INT' || spec.type === 'FLOAT') && !(Array.isArray(spec.options) && spec.options.length > 0);
+  const choices = !freeText && Array.isArray(spec.options) ? spec.options : [];
+  const isNumberField = (spec.type === 'INT' || spec.type === 'FLOAT') && choices.length === 0;
   const {
     local, setLocal, error, settled, edited, pending, checkedField, change, commit, errorMessage, showError, onFocus, onEscape,
     onEnter, skipBlur,
@@ -141,7 +146,10 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
     );
   }
 
-  if (Array.isArray(spec.options) && spec.options.length > 0) {
+  if (choices.length > 0) {
+    // A text stored while any text was a value: shown, so the field does not look unset.
+    const other = spec.options_when && !isBlankValue(String(external ?? '')) && chosenValue(spec, String(external)) === undefined
+      ? String(external) : null;
     return field(
       <select
         className={look.control}
@@ -149,17 +157,19 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
         onKeyDown={leaveOnEscape}
         onChange={e => onCommit(chosenValue(spec, e.target.value))}
       >
-        {!spec.options.includes('') && (
+        {!choices.includes('') && (
           <option value="">{optional ? t('canvas.field.useToolDefault') : t('canvas.field.chooseValue')}</option>
         )}
-        {spec.options.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+        {other !== null && <option value={other}>{other}</option>}
+        {choices.map(opt => <option key={opt} value={opt}>{opt}</option>)}
       </select>,
     );
   }
 
   if (spec.type === 'INT' || spec.type === 'FLOAT') {
     const step = spec.step ?? (spec.type === 'INT' ? 1 : 0.1);
-    if (spec.display === 'slider' && (!optional || typeof spec.default === 'number') && typeof spec.min === 'number' && typeof spec.max === 'number') {
+    // A slider always stands at a value, so a number that can be unset is typed.
+    if (spec.display === 'slider' && typeof spec.default === 'number' && typeof spec.min === 'number' && typeof spec.max === 'number') {
       const num = local == null || local === '' ? NaN : Number(local);
       const shown = Number.isFinite(num) ? num : spec.min;
       const coerce = (v: string) => parseNumericWidgetValue(v, spec.type);
@@ -279,8 +289,11 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
 
   // Multiline strings need a textarea: text inputs strip line breaks even when
   // the user only focuses the field.
-  const textValue = (target: HTMLInputElement | HTMLTextAreaElement) =>
-    (optional && spec.default !== '' && target.value === '' ? undefined : target.value);
+  const textValue = (target: HTMLInputElement | HTMLTextAreaElement) => {
+    // Several names where the input takes them, as the bulk edit stores them.
+    if (freeText && gathersLinks(spec)) return isBlankValue(target.value) ? undefined : namesIn(target.value);
+    return optional && spec.default !== '' && target.value === '' ? undefined : target.value;
+  };
   const stringProps = {
     ...requiredProps,
     ...invalidProps,

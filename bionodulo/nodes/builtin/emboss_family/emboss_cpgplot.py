@@ -29,7 +29,7 @@ class EmbossCpgplotNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['cpgplot']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
-    CACHE_VERSION = '6.6.0-graph'
+    CACHE_VERSION = '6.6.0-limits-graph'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/cpgplot.html"
     PATH_INPUTS = ('sequence',)
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -50,8 +50,8 @@ class EmbossCpgplotNode(EmbossBase):
             "optional": {
                 "window": ('INT', {'min': 1, 'default': 100, 'description': 'Window size'}),
                 "minlen": ('INT', {'min': 1, 'default': 200, 'description': 'Minimum length of an island'}),
-                "minoe": ('FLOAT', {'default': 0.6, 'description': 'Minimum observed/expected'}),
-                "minpc": ('FLOAT', {'default': 50.0, 'description': 'Minimum percentage'}),
+                "minoe": ('FLOAT', {'min': 0.0, 'max': 10.0, 'default': 0.6, 'description': 'Minimum observed/expected'}),
+                "minpc": ('FLOAT', {'min': 0.0, 'max': 100.0, 'default': 50.0, 'description': 'Minimum percentage'}),
                 "plot": ('STRING', {'options': ['Y', 'N'], 'default': 'Y', 'description': 'Plot CpG island score'}),
                 "obsexp": ('BOOLEAN', {'default': True, 'description': 'Show observed/expected threshold line. Changes the plot only'}),
                 "cg": ('BOOLEAN', {'default': True, 'description': 'Show CpG rich regions. Changes the plot only'}),

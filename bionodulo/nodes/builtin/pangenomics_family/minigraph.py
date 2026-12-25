@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.graph_files import refuse_other_packing
+
 from .common import _path_value, _positive_int, _split_path_list
 from .evidence import PangenomicsCommandContract
 
@@ -77,6 +79,8 @@ class MinigraphNode(PangenomicsCommandContract):
             cmd = ["minigraph", "-c", "-x", "ggs", "-t", threads]
             cmd.extend(_split_path_list(inputs.get("assemblies")))
         else:
+            # minigraph unpacks a gzip file by itself, whatever its name.
+            refuse_other_packing(inputs.get("graph_gfa", ""))
             output = out_dir / "alignment_gaf.gaf"
             cmd = [
                 "minigraph",
@@ -111,7 +115,7 @@ class MinigraphNode(PangenomicsCommandContract):
                     "FASTA",
                     {"multiple": True, "description": "Reference first, followed by assembly FASTAs"},
                 ),
-                "graph_gfa": ("GFA", {"description": "Graph GFA (for align mode)"}),
+                "graph_gfa": ("GFA", {"description": "Graph GFA (for align mode), plain or packed with gzip"}),
                 "query_fasta": ("FASTA", {"description": "Query FASTA (for align mode)"}),
                 "preset": (
                     "STRING",

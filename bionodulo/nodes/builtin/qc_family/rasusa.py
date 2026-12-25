@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.builtin.annotation_family.staging import stage_file
 from bionodulo.nodes.command_node import CommandNode
 
@@ -401,7 +402,7 @@ class RasusaNode(CommandNode):
                 "sort",
                 "--no-PG",
                 "-@",
-                str(inputs.get("threads", 1)),
+                sort_threads(inputs.get("threads", 1)),
                 "-O",
                 "bam",
                 "-o",

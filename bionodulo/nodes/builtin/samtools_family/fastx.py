@@ -38,7 +38,7 @@ class SamtoolsFastxNode(SamtoolsCommandNode):
     CITATION_URLS = SAMTOOLS_GALAXY_CITATION_URLS
     CITATION_TEXT = SAMTOOLS_GALAXY_CITATION_TEXT
     VERSION = "1.23.1"
-    CACHE_VERSION = "1.23.1-pipeflags"
+    CACHE_VERSION = "1.23.1-chosen-outputs"
     SHELL = True
     OUTPUT_FILENAMES = (
         "reads.fasta",
@@ -49,7 +49,6 @@ class SamtoolsFastxNode(SamtoolsCommandNode):
         "index1.fasta",
         "index2.fasta",
     )
-    STDOUT_OUTPUT_INDEX = 0
     UPSTREAM_MANPAGE = "doc/samtools-fasta.1"
     UPSTREAM_SOURCE = "bam_fastq.c"
     UPSTREAM_COLLATE_MANPAGE = "doc/samtools-collate.1"
@@ -101,15 +100,10 @@ class SamtoolsFastxNode(SamtoolsCommandNode):
         if inputs.get("read_numbering"):
             cmd.append(str(inputs["read_numbering"]))
 
-        outputs = set(_as_list(inputs.get("outputs", ["other"])))
-        if "nonspecific" in outputs:
-            cmd.extend(["-0", str(output / f"nonspecific.{extension}")])
-        if "read1" in outputs:
-            cmd.extend(["-1", str(output / f"read1.{extension}")])
-        if "read2" in outputs:
-            cmd.extend(["-2", str(output / f"read2.{extension}")])
-        if "singletons" in outputs:
-            cmd.extend(["-s", str(output / f"singletons.{extension}")])
+        made = cls._outputs_made(inputs)
+        for flag, name in (("-0", "nonspecific"), ("-1", "read1"), ("-2", "read2"), ("-s", "singletons")):
+            if name in made:
+                cmd.extend([flag, str(output / f"{name}.{extension}")])
 
         required_flags = _flag_sum(inputs.get("required_flags"))
         include_any_flags = _flag_sum(inputs.get("include_any_flags"))
@@ -129,39 +123,44 @@ class SamtoolsFastxNode(SamtoolsCommandNode):
         index_options_active = bool(
             inputs.get("write_index_reads") or inputs.get("illumina_casava")
         )
-        if inputs.get("write_index_reads"):
-            if inputs.get("write_i1", True):
-                cmd.extend(["--i1", str(output / f"index1.{extension}")])
-            if inputs.get("write_i2", True):
-                cmd.extend(["--i2", str(output / f"index2.{extension}")])
+        for flag, name in (("--i1", "index1"), ("--i2", "index2")):
+            if name in made:
+                cmd.extend([flag, str(output / f"{name}.{extension}")])
         if index_options_active:
             _add_if_value(cmd, "--index-format", inputs.get("index_format"))
             _add_if_value(cmd, "--barcode-tag", inputs.get("barcode_tag"))
             _add_if_value(cmd, "--quality-tag", inputs.get("quality_tag"))
 
         cmd.append(fastx_input)
+        if "reads" in made:
+            cmd.extend([">", str(output / f"reads.{extension}")])
         return cmd
+
+    @classmethod
+    def _outputs_made(cls, inputs: dict[str, Any]) -> list[str]:
+        """The outputs these settings fill, in the order they are declared.
+
+        samtools writes to its standard output what no option takes: nothing
+        is left for it once both reads of a pair and the unmarked reads have
+        files of their own.
+        """
+        chosen = set(_as_list(inputs.get("outputs", ["other"]))) & {"read1", "read2", "singletons", "nonspecific"}
+        if not {"read1", "read2", "nonspecific"} <= chosen:
+            chosen.add("reads")
+        if inputs.get("write_index_reads"):
+            chosen |= {name for name, key in (("index1", "write_i1"), ("index2", "write_i2")) if inputs.get(key, True)}
+        return [name for name in cls.RETURN_NAMES if name in chosen]
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         node_out = Path(output_dir) / cls.NODE_ID
         node_out.mkdir(parents=True, exist_ok=True)
         extension = cls._output_extension(cls._output_format(inputs))
-        return [
-            node_out / f"reads.{extension}",
-            node_out / f"read1.{extension}",
-            node_out / f"read2.{extension}",
-            node_out / f"singletons.{extension}",
-            node_out / f"nonspecific.{extension}",
-            node_out / f"index1.{extension}",
-            node_out / f"index2.{extension}",
-        ]
+        return [node_out / f"{name}.{extension}" for name in cls._outputs_made(inputs)]
 
     @classmethod
-    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
-        for output in outputs:
-            output.parent.mkdir(parents=True, exist_ok=True)
-            output.touch()
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
+        return {path.stem: path for path in planned_paths}
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
@@ -238,9 +237,10 @@ class SamtoolsFastxNode(SamtoolsCommandNode):
                         "default": ["other"],
                         "options": ["other", "read1", "read2", "singletons", "nonspecific"],
                         "description": (
-                            "Read subsets to split into dedicated files. A subset that is not selected here "
-                            "leaves its output an empty file; the reads that are left always go to 'reads', "
-                            "whether or not 'other' is selected. Index reads need write_index_reads"
+                            "Read subsets to split into dedicated files. A subset that is not selected here is not "
+                            "made: its output hands on nothing. The reads that are left go to 'reads', whether or not "
+                            "'other' is selected; with read1, read2 and nonspecific selected none are left, and "
+                            "'reads' is not made. Index reads need write_index_reads"
                         ),
                     },
                 ),

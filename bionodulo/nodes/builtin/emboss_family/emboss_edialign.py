@@ -28,6 +28,7 @@ class EmbossEdialignNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['edialign']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/edialign.html"
     PATH_INPUTS = ('sequences',)
     REQUIRED_PATH_INPUTS = ('sequences',)
@@ -54,7 +55,7 @@ class EmbossEdialignNode(EmbossBase):
                 "fragmat": ('BOOLEAN', {'default': False, 'description': 'Consider only N-fragment pairs that start with two matches'}),
                 "fragsim": ('INT', {'min': 0, 'default': 4, 'description': 'Consider only P-fragment pairs if first amino acid or codon pair has similarity score of at least n'}),
                 "itscore": ('BOOLEAN', {'default': False, 'description': 'Use iterative score'}),
-                "threshold": ('FLOAT', {'default': 0.0, 'description': 'Threshold for considering diagonal for alignment'}),
+                "threshold": ('FLOAT', {'min': 0.0, 'default': 0.0, 'description': 'Threshold for considering diagonal for alignment'}),
                 "mask": ('BOOLEAN', {'default': False, 'description': "Replace unaligned characters by stars '*' rather then putting them in lowercase"}),
                 "dostars": ('BOOLEAN', {'default': False, 'description': 'Activate writing of stars instead of numbers'}),
                 "starnum": ('INT', {'min': 0, 'default': 4, 'description': "Put up to n stars '*' instead of digits 0-9 to indicate level of conservation"}),

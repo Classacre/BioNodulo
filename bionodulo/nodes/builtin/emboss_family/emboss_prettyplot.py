@@ -29,7 +29,7 @@ class EmbossPrettyplotNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['prettyplot']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
-    CACHE_VERSION = '6.6.0-pages'
+    CACHE_VERSION = '6.6.0-pages-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/prettyplot.html"
     PATH_INPUTS = ('sequences', 'matrixfile')
     REQUIRED_PATH_INPUTS = ('sequences',)
@@ -66,7 +66,7 @@ class EmbossPrettyplotNode(EmbossBase):
                 "maxnamelen": ('INT', {'default': 10, 'description': 'Margin size for the sequence name.'}),
                 "number": ('BOOLEAN', {'default': True, 'description': 'Display the residue number'}),
                 "listoptions": ('BOOLEAN', {'default': True, 'description': 'Display the date and options used'}),
-                "ratio": ('FLOAT', {'default': 0.5, 'description': 'Plurality ratio for a consensus match'}),
+                "ratio": ('FLOAT', {'min': 0.0, 'max': 1.0, 'default': 0.5, 'description': 'Plurality ratio for a consensus match'}),
                 "consensus": ('BOOLEAN', {'default': False, 'description': 'Display the consensus'}),
                 "collision": ('BOOLEAN', {'default': True, 'description': 'Allow collisions in calculating consensus'}),
                 "alternative": ('STRING', {'options': ['0', '1', '2', '3'], 'default': '0', 'description': 'Use alternative collisions routine. Values: 0 = Normal collision check. (default), 1 = Compares identical scores with the max score found. So if any other residue matches the identical score then a collision has occurred., ...'}),

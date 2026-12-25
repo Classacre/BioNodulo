@@ -285,6 +285,72 @@ def test_a_toggle_is_the_two_values_the_tool_takes() -> None:
         "STRING", {"options": ["Y", "N"]})
 
 
+@pytest.mark.parametrize(("kind", "written", "expected"), [
+    ("integer", {"minimum": "0", "maximum": "1000"}, ("INT", {"min": 0, "max": 1000})),
+    ("float", {"minimum": "0.0", "maximum": "100.0"}, ("FLOAT", {"min": 0.0, "max": 100.0})),
+    ("float", {"minimum": "1.", "maximum": ".99"}, ("FLOAT", {"min": 1.0, "max": 0.99})),
+    ("float", {"minimum": "-55.0", "maximum": "+55.0"}, ("FLOAT", {"min": -55.0, "max": 55.0})),
+    ("float", {"maximum": "9999.99"}, ("FLOAT", {"max": 9999.99})),
+    # EMBOSS works these out from other settings when the program starts.
+    ("float", {"minimum": "$(mintm)", "maximum": "@($(acdprotein)? 4 : 6)"}, ("FLOAT", {})),
+    ("float", {}, ("FLOAT", {})),
+])
+def test_the_limits_of_a_number_are_those_the_acd_states(
+    kind: str, written: dict[str, str], expected: tuple[str, dict[str, float]]
+) -> None:
+    declared, limits = _emboss().frontend_type(kind, {"_kind": kind, **written})  # type: ignore[attr-defined]
+
+    assert (declared, limits) == expected
+    assert all(type(value) is (int if kind == "integer" else float) for value in limits.values())
+
+
+def _with_number(kind: str, default: str) -> str:
+    """The node the generator writes for a program with one *kind* setting from 0 to 100."""
+    generator = _emboss()
+    program = generator.parse_acd("\n".join([  # type: ignore[attr-defined]
+        "application: bender [", '  documentation: "Plot bending"', "]",
+        "section: input [", '  type: "page"', "]",
+        "  seqall: sequence [", '    parameter: "Y"', "  ]",
+        f"  {kind}: bend [", '    minimum: "0"', '    maximum: "100"', f'    default: "{default}"', "  ]",
+        "endsection: input"]))
+    body, _info = generator.generate("bender", program, set(), set(), "0" * 64, "emboss 6.6.0")  # type: ignore[attr-defined]
+    return body
+
+
+@pytest.mark.parametrize("kind", ["integer", "float"])
+@pytest.mark.parametrize("default", ["-1", "101"])
+def test_a_default_outside_its_limits_stops_the_generator(kind: str, default: str) -> None:
+    with pytest.raises(SystemExit, match="emboss_bender: the default .* of bend lies outside its limits"):
+        _with_number(kind, default)
+
+
+def test_a_step_that_gained_decimal_limits_does_not_replay_an_older_result() -> None:
+    """EMBOSS went on with the limit, so what was stored for a value outside it belongs to another setting."""
+    assert "CACHE_VERSION = '6.6.0-limits'" in _with_number("float", "5.0")
+    assert "CACHE_VERSION" not in _with_number("integer", "5")
+
+
+def test_every_limit_an_acd_states_as_a_number_stands_on_its_node() -> None:
+    generator, checked = _emboss(), 0
+    with zipfile.ZipFile(INPUTS) as archive:
+        captures = {Path(name).stem: name for name in archive.namelist() if name.endswith(".acd")}
+        for program, name in sorted(captures.items()):
+            if not (BUILTIN / "emboss_family" / f"emboss_{program}.py").is_file():
+                continue
+            node = _node(f"emboss_{program}")
+            declared = {key: spec for group in ("required", "optional") for key, spec in node.INPUT_TYPES()[group].items()}  # type: ignore[attr-defined]
+            node_names = {option: key for key, option in getattr(node, "OPTION_NAMES", {}).items()}
+            for param in generator.parse_acd(archive.read(name).decode("latin-1"))["params"]:  # type: ignore[attr-defined]
+                if generator.classify(param) not in ("integer", "float"):  # type: ignore[attr-defined]
+                    continue
+                for limit, key in (("minimum", "min"), ("maximum", "max")):
+                    if re.fullmatch(r"[+-]?(\d+\.?\d*|\.\d+)", param.get(limit) or ""):
+                        setting = declared[node_names.get(param["name"], param["name"])]
+                        assert setting[1].get(key) == float(param[limit]), (program, param["name"], limit)
+                        checked += 1
+    assert checked > 250
+
+
 def test_a_choice_in_the_output_section_is_not_a_file() -> None:
     """cirdna and lindna declare a choice there; it was written as a file the program refuses."""
 

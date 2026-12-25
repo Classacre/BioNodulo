@@ -16,6 +16,8 @@ class STARIndexNode(STARCommandNode):
     RETURN_TYPES = ("INDEX_DIR",)
     RETURN_NAMES = ("index",)
     UPSTREAM_SOURCE = "source/Genome_genomeGenerate.cpp"
+    TOOL_VERSION_COMMAND = ("STAR", "--version")
+    TOOL_VERSION_PATTERN = r"^(\d+\.\S+)\s*$"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -95,18 +97,17 @@ class STARIndexNode(STARCommandNode):
                 raise RuntimeError(f"STAR index is incomplete; missing: {', '.join(missing)}")
 
     @classmethod
-    def reference_cache_id(cls, inputs: dict[str, Any]) -> Optional[str]:
+    def reference_cache_id(cls, inputs: dict[str, Any], tool_version: Optional[str]) -> Optional[str]:
         from bionodulo.execution import reference_cache as _rc
 
         return _rc.compute_ref_id(
             "star",
-            [
-                _rc.file_identity(inputs.get("reference", "")),
-                _rc.file_identity(inputs.get("gtf", "")),
-                f"STAR{cls.VERSION}",
-                f"sa{inputs.get('genome_sa_index_nbases', 14)}",
-                f"oh{inputs.get('sjdb_overhang', 100)}",
-            ],
+            files=[inputs.get("reference"), inputs.get("gtf")],
+            tool_version=tool_version,
+            settings={
+                "genome_sa_index_nbases": inputs.get("genome_sa_index_nbases", 14),
+                "sjdb_overhang": inputs.get("sjdb_overhang", 100),
+            },
         )
 
 

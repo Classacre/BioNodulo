@@ -169,6 +169,16 @@ describe('the uploads of a sheet', () => {
     expect(requests().map(({ inputs }) => inputs)).toEqual([{ artifacts: artifact(GENOME) }, { artifacts: artifact(index, 'directory') }]);
   });
 
+  it('saves each row for the cloud with the values of its cells, and without a parameter an empty cell unset', async () => {
+    const { press, persist } = hosted();
+
+    await press([8, undefined].map((count, index) => row(index, [step('words', 'text', { value: 'x', count })])));
+
+    const saved = persist.mock.calls.map(([wf]) => JSON.parse(JSON.stringify(wf.nodes[0].params)) as unknown);
+    expect(saved).toEqual([{ value: 'x', count: 8 }, { value: 'x' }]);
+    expect(website.submitCloudRun).toHaveBeenCalledTimes(2);
+  });
+
   it('asks nothing for a sheet whose workflow names no file', async () => {
     const { press } = hosted();
 

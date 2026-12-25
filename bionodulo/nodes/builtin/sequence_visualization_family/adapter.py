@@ -391,8 +391,9 @@ class _ChopperContract(_MappedOutputContract):
             "chopper",
             "--input",
             str(inputs.get("input", "")),
+            # With more threads it writes the reads in the order its workers finish, another one in every run.
             "--threads",
-            str(inputs.get("threads", 1)),
+            "1",
         ]
         _add_if_value(cmd, "--contam", inputs.get("contam"))
         cmd.extend(["--quality", str(inputs.get("quality", 0))])
@@ -541,10 +542,6 @@ class _ChopperContract(_MappedOutputContract):
                     },
                 ),
                 "inverse": ("BOOLEAN", {"default": False, "description": "Write reads that fail the normal filters"}),
-                "threads": (
-                    "INT",
-                    {"default": 1, "min": 1, "max": 128, "description": "Number of threads (CPU cores) chopper may use"},
-                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

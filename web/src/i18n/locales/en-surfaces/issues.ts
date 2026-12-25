@@ -48,6 +48,8 @@ export default addSurfaceStrings({
       sheetRows_other: 'Fix {{count}} rows of the sheet before running',
       sheetCell: 'Row {{row}} ({{name}}): column "{{column}}" is empty, and {{node}} needs it',
       sheetRow: 'Row {{row}} ({{name}}): {{node}}: {{problem}}',
+      sheetWrong: 'Row {{row}} ({{name}}): column "{{column}}" holds "{{text}}". {{reason}}',
+      sheetEmpty: 'Row {{row}} ({{name}}): column "{{column}}" is empty. {{reason}}',
       more_one: 'and {{count}} more',
       more_other: 'and {{count}} more',
     },

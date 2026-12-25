@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
+
 from .adapter import stage_file
 from .bowtie2_adapter import BOWTIE2_SUFFIX_FAMILIES, Bowtie2CommandNode, bowtie2_source_urls
 from .fm_index_bundle import find_index_bundle, planned_or_complete_prefix
@@ -266,7 +268,7 @@ class Bowtie2Node(Bowtie2CommandNode):
                     "samtools",
                     "sort",
                     "-@",
-                    str(inputs.get("threads", 1)),
+                    sort_threads(inputs.get("threads", 1)),
                     "-O",
                     "bam",
                     "-o",

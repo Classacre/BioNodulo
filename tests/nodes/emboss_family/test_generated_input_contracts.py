@@ -191,3 +191,21 @@ def test_pepinfo_does_not_demand_a_plot_it_was_told_not_to_draw(tmp_path: Path) 
     assert [path.name for path in planned] == ["outfile.out", "graph.1.png", "pages"]
     required = node.REQUIRED_OUTPUT_PATHS(dict(inputs), planned)
     assert [path.name for path in required] == ["outfile.out", "pages"]
+
+
+@pytest.mark.parametrize(("node_id", "inputs", "setting", "low", "high"), [
+    ("emboss_needle", {"asequence": "a.fa", "bsequence": "b.fa"}, "gapopen", 0.0, 100.0),
+    ("emboss_water", {"asequence": "a.fa", "bsequence": "b.fa"}, "gapextend", 0.0, 10.0),
+    ("emboss_epestfind", {"sequence": "a.fa"}, "threshold", -55.0, 55.0),
+])
+def test_a_decimal_outside_the_limits_of_the_program_is_refused(
+    node_id: str, inputs: dict[str, str], setting: str, low: float, high: float
+) -> None:
+    """EMBOSS goes on with the limit and only a warning, so the step would show another setting than it used."""
+    node = node_class(node_id)
+
+    for allowed in (low, high, 5, 5.5, None):
+        assert node.VALIDATE_INPUTS({**inputs, setting: allowed}) is True, allowed
+    for below in (low - 0.5, float("-inf"), float("nan")):
+        assert node.VALIDATE_INPUTS({**inputs, setting: below}) == f"{setting} must be at least {low}"
+    assert node.VALIDATE_INPUTS({**inputs, setting: high + 0.5}) == f"{setting} must be at most {high}"

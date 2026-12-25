@@ -39,6 +39,12 @@ export interface InputSpec {
   displayOptions?: {
     show?: Record<string, unknown | unknown[]>;
   };
+  /**
+   * `options` are all the input takes only while the inputs named here hold one
+   * of these values; with any other value it takes any text (takesFreeText in
+   * utils/nodeInputVisibility.ts).
+   */
+  options_when?: Record<string, unknown | unknown[]>;
   dynamic_outputs?: DynamicOutputSpec;
 }
 

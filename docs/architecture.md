@@ -190,6 +190,16 @@ rule: a foreach ends, or with `stop_on_error` off collects an error entry; a
 parallel_for counts a failed chunk; a while loop fails; a try/catch retries
 or runs its catch branch.
 
+A step that a retry policy runs again starts in the folder as its first
+attempt found it (`bionodulo/execution/engine/attempts.py`): what the failed
+attempt left is removed, and its `*.log` files move to `attempt-1`,
+`attempt-2` and so on in the step's folder. Of a subgraph that is tried again
+only the steps that did not finish are cleared. The result of a finished step
+is stored at once, so another step may be using its files by then, and the
+next attempt replays it. A finished step whose result is not stored (in a
+forced run, or in the body of a loop) runs again; its folder is emptied just
+before that, unless a result stored after it may lead to its files.
+
 A loop or try/catch node is skipped only when no node of its body would run
 (or, bypassed, pass anything on). A muted, bypassed or skipped step never
 keeps the steps beside or before it from running. When the body is skipped
@@ -421,6 +431,56 @@ result from the system PATH does not record which version was there. A step
 that names no package (Generic Command, and tools a person installs, such as
 Cell Ranger) keeps its key when the environment is installed: force it, or
 clear the cache, to run it again.
+
+### Indexes shared between cloud runs
+
+With `REFERENCE_CACHE_BUCKET` set, seven steps look in a bucket for a finished
+index before they build one, and store the one they built
+(`bionodulo/execution/reference_cache.py`; the run path is in
+`CommandNode.run`). All users share the bucket, and nobody looks at an index
+again before reads are aligned against it, so its id has to say exactly what it
+was made from. `compute_ref_id` makes it from the SHA-256 of every byte of
+every file, in the order the tool gets them, from the version of the tool and
+from each setting that changes the index. The masked version of a genome has
+the name and the size of the unmasked one, so neither counts, and a sampled
+hash as in `fast` above would not do either.
+
+| Step | Files | Settings in the id |
+|---|---|---|
+| `star_index` | `reference`, `gtf` | `genome_sa_index_nbases`, `sjdb_overhang` |
+| `hisat2_build`, `bowtie2_build` | `reference` | none |
+| `bwa_index` | `reference` | `algorithm` |
+| `salmon_index`, `kallisto_index` | every file of `transcripts` | `kmer` |
+| `cellranger_mkref` | `fasta`, `gtf` and their names, which the reference records | `genome_name`, `ref_version`, `memory` (it decides how much of the suffix array STAR leaves out) |
+
+`threads` is in none of them: it says how the work is divided, not what is
+made, and with it two machines would rarely share an index.
+
+The version is what the program answers when it is started the way the step
+starts it (`TOOL_VERSION_COMMAND` and `TOOL_VERSION_PATTERN` on the class), not
+`VERSION`, which is the release the step was written for. Without an answer,
+or when a file cannot be read, there is no id, and the step builds its index
+and leaves the store alone. The files are read a second time before an index is
+stored; when one changed during the build, it is not stored.
+
+An archive carries a list of what was packed and the id it was packed under. It
+is unpacked in a folder of its own, compared with that list and only then given
+its name, so a cut-off archive, one that belongs to another id or one with a
+link that leads out of the folder is a miss: the step builds the index and
+stores it again. The vendor programs of `external_binary.py` go through the
+same two functions.
+
+An id reads `<tool>-v2-<64 hex digits>`. Raise the number (`_ID_RULE`) when the
+rule changes. Entries of the first rule, which went by name and size, read
+`<tool>-<16 hex digits>.tar.zst` with one of the seven tool names in front
+(`star`, `hisat2`, `bowtie2`, `bwa`, `salmon`, `kallisto`, `cellranger`). They
+are never read again and can be deleted; `extbin-...` entries are vendor
+programs and stay in use.
+
+A step that is to share its result overrides `reference_cache_id` and names the
+two version attributes. `tests/execution/test_reference_cache_identity.py` holds
+one row for each such step and fails for an input that is neither in the id nor
+listed as one that does not change the index.
 
 ### Tool commands and the shell
 

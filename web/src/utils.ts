@@ -6,6 +6,12 @@ export function valuesFromUnknownRecord<T>(value: unknown): T[] {
   return [];
 }
 
+/**
+ * The values a new node starts with: the declared defaults, and for a required
+ * input without one an empty text, the first choice or "no". A required number
+ * without a default stays unset: any number stored for it would be a value
+ * nobody chose, and nothing would say that the field still has to be filled in.
+ */
 export function defaultsFor(meta: NodeMetadata): Record<string, unknown> {
   const defs: Record<string, unknown> = {};
   const inputs = meta.input_types;
@@ -13,10 +19,8 @@ export function defaultsFor(meta: NodeMetadata): Record<string, unknown> {
     if (!inputs?.[section]) continue;
     for (const [key, spec] of Object.entries(inputs[section])) {
       if (spec.default !== undefined) defs[key] = spec.default;
-      else if (section === 'optional') continue;
-      else if (spec.type === 'INT') defs[key] = spec.min ?? 0;
+      else if (section === 'optional' || spec.type === 'INT' || spec.type === 'FLOAT') continue;
       else if (spec.type === 'BOOLEAN') defs[key] = false;
-      else if (spec.type === 'FLOAT') defs[key] = spec.min ?? 0;
       else if (spec.options) defs[key] = spec.options[0];
       else defs[key] = '';
     }
