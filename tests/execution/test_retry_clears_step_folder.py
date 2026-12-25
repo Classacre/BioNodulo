@@ -364,6 +364,26 @@ def test_a_linked_input_loses_its_link_and_nothing_else(tmp_path: Path, depth: s
     assert (index / "build.log").read_text(encoding="utf-8") == "built"
 
 
+def test_a_kept_folder_stays_with_all_that_is_in_it_also_when_it_is_a_link(tmp_path: Path) -> None:
+    elsewhere, folder = tmp_path / "elsewhere", tmp_path / "group"
+    elsewhere.mkdir()
+    (elsewhere / "genome.idx").write_text("INDEX", encoding="utf-8")
+    (folder / "loop" / "0001" / "index").mkdir(parents=True)
+    (folder / "loop" / "0001" / "index" / "build.log").write_text("built", encoding="utf-8")
+    (folder / "loop" / "0001" / "align").mkdir()
+    (folder / "loop" / "0001" / "align" / "half.bam").write_bytes(b"half")
+    _link(elsewhere, folder / "linked")
+
+    kept = {folder / "loop" / "0001" / "index", folder / "linked"}
+    cleared = clear_attempt(folder, 1, kept=kept)
+
+    assert sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()) == [
+        "linked/genome.idx", "loop/0001/index/build.log",
+    ]
+    assert not (folder / "loop" / "0001" / "align").exists()
+    assert cleared.removed == 2 and cleared.log_folder is None
+
+
 def test_the_folder_of_the_logs_gets_a_name_nothing_else_has(tmp_path: Path) -> None:
     (tmp_path / "attempt-1").mkdir()
     (tmp_path / "attempt-1" / "old.log").write_text("old", encoding="utf-8")

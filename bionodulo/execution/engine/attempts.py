@@ -99,7 +99,8 @@ def clear_attempt(
     logs_kept = False
     removed = 0
     problems: list[OSError] = []
-    pending, seen = [folder], []
+    pending: list[Path] = [folder]
+    seen: list[Path] = []
 
     while pending:
         current = pending.pop()
@@ -114,29 +115,30 @@ def clear_attempt(
                 return Cleared(removed, log_folder if logs_kept else None)
             if current is folder and entry.name in staged:
                 continue
+            place = Path(entry.path)
+            if place in kept:
+                continue
             try:
-                link = leads_elsewhere(entry)
-                if not link and entry.is_dir(follow_symlinks=False):
-                    inner = Path(entry.path)
-                    if inner not in kept:
-                        pending.append(inner)
-                        seen.append(inner)
+                if leads_elsewhere(entry):
+                    os.unlink(place)
+                elif entry.is_dir(follow_symlinks=False):
+                    pending.append(place)
+                    seen.append(place)
                     continue
-                if not link and entry.name.lower().endswith(".log"):
-                    log = Path(entry.path)
-                    if _set_aside(log, folder / log_folder / log.relative_to(folder)):
-                        logs_kept = True
-                        continue
-                os.unlink(entry.path)
+                elif entry.name.lower().endswith(".log") and _set_aside(place, folder / log_folder / place.relative_to(folder)):
+                    logs_kept = True
+                    continue
+                else:
+                    os.unlink(place)
                 removed += 1
             except OSError as exc:
                 problems.append(exc)
 
-    for place in reversed(seen):  # A folder stands behind the one it lies in.
-        if place in on_the_way:
+    for emptied in reversed(seen):  # A folder stands behind the one it lies in.
+        if emptied in on_the_way:
             continue
         try:
-            place.rmdir()
+            emptied.rmdir()
             removed += 1
         except OSError as exc:
             problems.append(exc)
