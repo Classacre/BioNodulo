@@ -211,6 +211,12 @@ export class WorkflowYjsBridge {
         // sheet, hands every subgraph node up again) is not recorded, or a
         // colleague's LATER edit inside would be read as a loss of work this
         // tab never did.
+        // The mirror image of that is the price: the notice is best-effort,
+        // because the record is dropped again by this tab's next node edit (any
+        // edit hands every subgraph node up again, and its inside then equals
+        // what the room holds). A conflicting write that arrives after one is
+        // replaced silently, as it was before this package - a queued write
+        // from a tab that was disconnected is exactly that case.
         const inRoom = this._innerInRoom(yNodes, node.id);
         if (inRoom && stableJson(inRoom) === handed) this._innerHandedIn.delete(node.id);
         else this._innerHandedIn.set(node.id, handed);
@@ -311,6 +317,11 @@ export class WorkflowYjsBridge {
    * this tab put inside a subgraph later also fails the containment test and
    * produces the notice. Telling that apart from a concurrent loss needs Yjs's
    * own item order and is not done here.
+   *
+   * Known limit the other way: the notice is best-effort. The record is dropped
+   * again by this tab's next node edit (see `onNodesChanged`), so a conflicting
+   * write that arrives after one is replaced silently. Making it reliable needs
+   * the inside of a subgraph to be its own part of the room, entry by entry.
    */
   private _subgraphsReplaced(event: Y.YMapEvent<unknown>, yNodes: Y.Map<unknown>): string[] {
     if (this._isApplyingRemote || event.transaction.origin === 'local') return [];
