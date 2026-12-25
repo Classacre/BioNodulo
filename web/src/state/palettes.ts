@@ -188,6 +188,35 @@ export const BUILT_IN_PALETTES: ThemePalette[] = [
     },
   },
   {
+    // The ground and the four dyes of the website and the launch film: letters
+    // glowing on petrol. Status colours are the dyes a sequencer gives T, G, A and C.
+    id: 'fluorescence',
+    name: 'Fluorescence',
+    description: 'Glowing on dark petrol, like a stained slide.',
+    descriptionKey: 'palettes.descriptions.fluorescence',
+    mode: 'dark',
+    canvasPattern: 'dots',
+    preview: ['#7fe0d0', '#09201e', '#0f2d2a'],
+    light: {
+      canvas: '#09201e', surface: '#0f2d2a', 'surface-2': '#163a36', 'surface-3': '#1f4a45',
+      text: '#e6f3ee', 'text-2': '#b9d0c9',
+      border: '#25504a', 'border-2': '#376a62',
+      accent: '#7fe0d0', 'accent-light': '#14443f', 'accent-dark': '#a9ece0',
+      danger: '#ff8a6b', warning: '#ffc65c', success: '#66df9d', info: '#8fb2ff',
+      'text-inverse': '#09201e', 'code-bg': '#071917', 'tooltip-bg': '#061513',
+      'minimap-bg': 'rgba(9,32,30,0.9)',
+    },
+    dark: {
+      canvas: '#09201e', surface: '#0f2d2a', 'surface-2': '#163a36', 'surface-3': '#1f4a45',
+      text: '#e6f3ee', 'text-2': '#b9d0c9',
+      border: '#25504a', 'border-2': '#376a62',
+      accent: '#7fe0d0', 'accent-light': '#14443f', 'accent-dark': '#a9ece0',
+      danger: '#ff8a6b', warning: '#ffc65c', success: '#66df9d', info: '#8fb2ff',
+      'text-inverse': '#09201e', 'code-bg': '#071917', 'tooltip-bg': '#061513',
+      'minimap-bg': 'rgba(9,32,30,0.9)',
+    },
+  },
+  {
     id: 'bionodulo',
     name: 'BioNodulo',
     description: 'Default teal workbench theme.',

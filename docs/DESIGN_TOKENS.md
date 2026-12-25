@@ -130,6 +130,7 @@ Built-in mappings:
 |---|---|
 | Light (`light`) | `dots` |
 | Dark (`dark`) | `dots` |
+| Fluorescence (`fluorescence`) | `dots` |
 | BioNodulo (`bionodulo`) | `dots` |
 | Clinical (`clinical`) | `grid` |
 | Field Station (`field`) | `mesh` |
