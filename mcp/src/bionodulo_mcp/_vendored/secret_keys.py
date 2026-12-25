@@ -91,9 +91,8 @@ Three more rules read values, not names alone:
    (``redact_log_lines``, ``redactLogLines``) is masked as the one text its
    lines make, and a line that is itself a JSON object or list is read member
    by member on its own as well, because the joined text is no JSON. ``pass``
-   and ``pwd`` count beside a user name, as a quoted member (``{'pass': 'x'}``) or
-   ``pwd`` count beside a user name, as a quoted member (``{'pass': 'x'}``) or
-   in a form body (``user=a&pass=x``). In these forms a variable in the
+   and ``pwd`` count beside a user name, as a quoted member (``{'pass': 'x'}``)
+   or in a form body (``user=a&pass=x``). In these forms a variable in the
    credential's place stays (``-p"$DB_PASS"``). A JSON text that names a member
    twice is masked as a whole when it holds a credential, since a parser keeps
    only the last of the two. JSON texts inside each other are read 100 brackets
