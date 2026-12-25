@@ -9,6 +9,7 @@ import { getDefaultStore, useAtomValue } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { streamAIChat } from '../api/aiChat';
 import { RightDock, type RightDockProps } from '../components/layout/EditorShell';
+import TopBar from '../components/layout/TopBar';
 import {
   IDLE_ASSISTANT_REPLY,
   assistantKeptAtom,
@@ -40,6 +41,12 @@ import {
 import { hasOpenOverlay } from '../state/overlays';
 import type { Workflow } from '../types';
 import { installTestCommands, type TestCommands } from './helpers/commands';
+// The shell loads these when the right side first shows them, and the language on the first
+// switch to it. They are loaded here, where no case waits a limited time for them.
+import '../components/modals/AIWorkflowModal';
+import '../collab/CommentsPanel';
+import '../components/layout/RunsDrawer';
+import '../i18n/locales/es';
 
 vi.mock('../api/client', () => ({
   ApiError: class ApiError extends Error {},
@@ -255,7 +262,7 @@ describe('an assistant that something else replaced', () => {
     fireEvent.keyDown(box(), { key: 'Escape' });
     expect(store.get(rightDockAtom)).toBe('runs');
     // Escape in the Runs panel closes Runs only; the assistant stays kept.
-    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Filter runs' }), { key: 'Escape' });
+    fireEvent.keyDown(await screen.findByRole('textbox', { name: 'Filter runs' }), { key: 'Escape' });
     expect(store.get(rightDockAtom)).toBeNull();
     expect(store.get(assistantKeptAtom)).toBe(true);
     expect(box()).toHaveValue('UNSENT_MESSAGE');
@@ -285,7 +292,6 @@ describe('an assistant that something else replaced', () => {
 
 describe('the AI button', () => {
   it('says a reply is on its way, then that it arrived, until the assistant is shown', async () => {
-    const { default: TopBar } = await import('../components/layout/TopBar');
     render(<><TopBar /><Shell /></>);
     const button = () => document.querySelector<HTMLElement>('.topbar .btn-ai')!;
     const mark = () => button().querySelector('.btn-ai-mark');
@@ -333,12 +339,14 @@ describe('the AI button', () => {
 
 describe('a comment being typed', () => {
   const field = () => screen.getByPlaceholderText<HTMLTextAreaElement>('New comment... Use @name to mention');
+  /** The field once the comments, a lazily loaded part, are drawn for the first time. */
+  const firstField = () => screen.findByPlaceholderText<HTMLTextAreaElement>('New comment... Use @name to mention');
   const replyField = () => screen.getByPlaceholderText<HTMLTextAreaElement>('Write a reply...');
 
   it('is still there after Runs or the assistant replaced the comments', async () => {
     render(<Shell />);
     act(() => toggleComments());
-    fireEvent.change(field(), { target: { value: 'HALF_A_COMMENT' } });
+    fireEvent.change(await firstField(), { target: { value: 'HALF_A_COMMENT' } });
     fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
     fireEvent.change(replyField(), { target: { value: 'HALF_A_REPLY' } });
 
@@ -362,10 +370,10 @@ describe('a comment being typed', () => {
     expect(replyField()).toHaveValue('HALF_A_REPLY');
   });
 
-  it('keeps the panel open on Escape while the field holds text, and closes it once the field is empty', () => {
+  it('keeps the panel open on Escape while the field holds text, and closes it once the field is empty', async () => {
     render(<Shell />);
     act(() => toggleComments());
-    field().focus();
+    (await firstField()).focus();
     fireEvent.change(field(), { target: { value: 'HALF_A_COMMENT' } });
     fireEvent.keyDown(field(), { key: 'Escape' });
     expect(store.get(rightDockAtom)).toBe('comments');
