@@ -164,3 +164,26 @@ async def test_sample_subset_stratified_table_sampling_and_output_type(tmp_path:
     assert lines[0] == "sample,condition"
     assert sum(line.endswith(",case") for line in lines[1:]) == 2
     assert sum(line.endswith(",control") for line in lines[1:]) == 2
+
+
+@pytest.mark.asyncio
+async def test_sample_subset_takes_a_one_file_list_and_refuses_more_files(tmp_path: Path) -> None:
+    table = tmp_path / "samples.tsv"
+    table.write_text("sample\ns1\ns2\n", encoding="utf-8")
+    node_class = builtin_node_class("sample_subset")
+
+    result = await node_class().run(file=[str(table)], n=1, mode="first_n", context=_context(tmp_path, "one"))
+    assert _read_lines(result[0]) == ["sample", "s1"]
+    with pytest.raises(ValueError, match="takes one file, but 2 were given"):
+        await node_class().run(file=[str(table), str(table)], n=1, context=_context(tmp_path, "two"))
+
+
+@pytest.mark.asyncio
+async def test_sample_subset_refuses_stratified_for_sequence_files(tmp_path: Path) -> None:
+    fasta = tmp_path / "reads.fasta"
+    fasta.write_text(">a\nACGT\n>b\nTTTT\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="'stratified' works on CSV and TSV tables only"):
+        await builtin_node_class("sample_subset")().run(
+            file=str(fasta), n=1, mode="stratified", context=_context(tmp_path, "stratified")
+        )

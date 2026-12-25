@@ -57,7 +57,7 @@ class BismarkGenomePreparationNode(BismarkCommandNode):
                     {
                         "default": 1,
                         "min": 1,
-                        "description": "Threads per indexer; values above 1 run two indexers concurrently",
+                        "description": "Threads per indexer; the CT and GA indexers always run together, so twice this many cores are used",
                     },
                 ),
             },

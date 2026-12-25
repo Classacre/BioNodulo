@@ -45,15 +45,15 @@ class ExtractColumnsNode(PythonDataTransformNode):
                 "table": ("FILE", {"description": "CSV or TSV table with a header row"}),
                 "columns": (
                     "STRING",
-                    {"default": "", "description": "Comma-separated columns, '*', or ':N'"},
+                    {"default": "", "description": "Comma-separated columns, '*', or ':N'; ignored when column_indices is set"},
                 ),
             },
             "optional": {
                 "column_indices": (
                     "STRING",
-                    {"default": "", "description": "Comma-separated zero-based column indices"},
+                    {"default": "", "description": "Comma-separated zero-based column indices; when set, columns is ignored"},
                 ),
-                "rename_map": ("STRING", {"default": "", "description": "old:new pairs"}),
+                "rename_map": ("STRING", {"default": "", "description": "old:new pairs; ignored when rename_to is set"}),
                 "rename_to": ("STRING", {"default": "", "description": "Positional output names"}),
                 "drop_mode": ("BOOLEAN", {"default": False}),
                 "delimiter": (list(DELIMITER_MODES), {"default": "auto"}),

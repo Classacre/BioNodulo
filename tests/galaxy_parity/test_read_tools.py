@@ -358,10 +358,10 @@ def test_bbtools_bbmerge_renders_merge_command_and_outputs(tmp_path: Path) -> No
         'bbmerge.sh tmpdir="$TMPDIR" t="${GALAXY_SLOTS:-8}" '
         "in1=/work/bbmerge/forward.fastq.gz in2=/work/bbmerge/reverse.fastq.gz interleaved=f "
         "out=/work/bbmerge/merged.fastq outu=/work/bbmerge/unmerged.fastq "
-        "ihist=/work/bbmerge/ihist.tabular touppercase=t qtrim=lr trimq=12 minlength=75 usequality=f "
-        "usejni=f ecco=t trimnonoverlapping=t mininsert=40 minoverlap=14 minq=10 maxq=42 "
-        "entropy=f efilter=7 pfilter=0.001 kfilter=0 usequality=f adapter1=AAA adapter2=TTT "
-        "margin=4 mismatches=2 requireratiomatch=t loose=t"
+        "ihist=/work/bbmerge/ihist.tabular touppercase=t qtrim=lr trimq=12 minlength=75 "
+        "usejni=f nn=f ecco=t trimnonoverlapping=t mininsert=40 minoverlap=14 minq=10 maxq=42 "
+        "entropy=f efilter=7 pfilter=0.001 kfilter=0 usequality=f adapter=AAA,TTT "
+        "flatmode=t ratiomode=t margin=4 mismatches=2 requireratiomatch=t loose=t"
     )
     assert node_class.render_command(
         {
@@ -376,7 +376,7 @@ def test_bbtools_bbmerge_renders_merge_command_and_outputs(tmp_path: Path) -> No
         'bbmerge.sh tmpdir="$TMPDIR" t="${GALAXY_SLOTS:-2}" '
         "in=/work/bbmerge/forward.fastq interleaved=t out=/work/bbmerge/merged.fastq "
         "outu=/work/bbmerge/unmerged.fastq ihist=/work/bbmerge/ihist.tabular touppercase=t "
-        "qtrim=f trimq=6 minlength=60 usequality=t usejni=f ecco=f trimnonoverlapping=f "
+        "qtrim=f trimq=6 minlength=60 usejni=f nn=f ecco=f trimnonoverlapping=f "
         "mininsert=35 minoverlap=12 minq=9 maxq=41 entropy=t efilter=6 pfilter=0.00004 "
         "kfilter=41 usequality=t maxratio=0.09 ratiomargin=5.5 ratiooffset=0.55 "
         "maxmismatches=20 ratiominoverlapreduction=0 minsecondratio=0.1 default=t"
@@ -546,11 +546,11 @@ def test_bbtools_tadpole_exposes_galaxy_metadata_and_citation() -> None:
     assert node_info["display_name"] == "BBTools Tadpole"
     assert node_info["category"] == "assembly"
     assert node_info["description"].startswith("Assemble, extend, or correct reads")
-    assert node_info["output"] == ["FASTQ", "FASTQ", "FASTA"]
-    assert node_info["output_name"] == ["output", "reverse_output", "fastadump"]
+    assert node_info["output"] == ["FASTQ", "FASTQ", "FASTA", "FASTA"]
+    assert node_info["output_name"] == ["output", "reverse_output", "fastadump", "contigs"]
     assert node_info["required_executables"] == ["tadpole.sh"]
     assert node_info["required_conda_packages"] == ["bbmap", "samtools"]
-    assert node_info["documentation_url"] == "https://jgi.doe.gov/data-and-tools/software-tools/bbtools/bb-tools-user-guide/tadpole-guide/"
+    assert node_info["documentation_url"] == "https://bbmap.org/tools/tadpole"
     assert node_info["citation_dois"] == ["10.1371/journal.pone.0185056"]
     assert node_info["citation_urls"] == ["https://doi.org/10.1371/journal.pone.0185056"]
     assert "Accurate paired shotgun read merging via overlap" in node_info["citation_text"]
@@ -591,17 +591,23 @@ def test_bbtools_tadpole_renders_mode_command_and_outputs(tmp_path: Path) -> Non
     ) == (
         "ln -s reads.fastq /work/tadpole/forward.fastq && "
         "tadpole.sh in=/work/tadpole/forward.fastq fastadump=f mincounttodump=1 "
-        "out=/work/tadpole/output.fastq mode=contig threads=${GALAXY_SLOTS:-4} overwrite=true"
+        "out=/work/tadpole/contigs.fasta mode=contig threads=${GALAXY_SLOTS:-4} overwrite=true"
     )
     assert node_class.PLAN_OUTPUTS({"input_type": "pair", "mode": "correct", "fastadump": True}, tmp_path) == [
         tmp_path / "bbtools_tadpole" / "output.fastq",
         tmp_path / "bbtools_tadpole" / "reverse_output.fastq",
         tmp_path / "bbtools_tadpole" / "fastadump.fasta",
     ]
-    assert node_class.PLAN_OUTPUTS({"input_type": "pair", "mode": "contig", "fastadump": True}, tmp_path) == [
-        tmp_path / "bbtools_tadpole" / "output.fastq",
+    contig_paths = node_class.PLAN_OUTPUTS({"input_type": "pair", "mode": "contig", "fastadump": True}, tmp_path)
+    assert contig_paths == [
+        tmp_path / "bbtools_tadpole" / "contigs.fasta",
         tmp_path / "bbtools_tadpole" / "fastadump.fasta",
     ]
+    assert node_class.MAP_PLANNED_OUTPUTS(contig_paths) == {
+        "contigs": contig_paths[0],
+        "output": contig_paths[0],
+        "fastadump": contig_paths[1],
+    }
     assert node_class.VALIDATE_INPUTS({"input_type": "single", "read1": ""}) == "read1 FASTQ is required"
     assert node_class.VALIDATE_INPUTS({"input_type": "pair", "read1": "r1.fq", "read2": ""}) == (
         "read2 FASTQ is required for paired input"
@@ -625,7 +631,7 @@ def test_bbtools_callvariants_exposes_galaxy_metadata_and_citation() -> None:
     assert node_info["output_name"] == ["variants", "score_histogram", "zygosity_histogram", "quality_histogram"]
     assert node_info["required_executables"] == ["callvariants.sh"]
     assert node_info["required_conda_packages"] == ["bbmap", "samtools"]
-    assert node_info["documentation_url"] == "https://jgi.doe.gov/data-and-tools/software-tools/bbtools/bb-tools-user-guide/callvariants-guide/"
+    assert node_info["documentation_url"] == "https://bbmap.org/tools/callvariants"
     assert node_info["citation_dois"] == ["10.1371/journal.pone.0185056"]
     assert node_info["citation_urls"] == ["https://doi.org/10.1371/journal.pone.0185056"]
     assert "Accurate paired shotgun read merging via overlap" in node_info["citation_text"]
@@ -711,6 +717,14 @@ def test_bbtools_bbmap_exposes_galaxy_metadata_and_citation() -> None:
     assert "Accurate paired shotgun read merging via overlap" in node_info["citation_text"]
     assert "BioNodulo builtin" in node_info["search_aliases"]
     assert "short-read aligner" in node_info["search_aliases"]
+
+
+def test_bbtools_bbmap_idfilter_offers_every_percentage() -> None:
+    declared = _node_class("bbtools_bbmap").INPUT_TYPES()["optional"]["idfilter"]
+
+    # BBTools reads a value above 1 as percent; a maximum of 1 left only "off" and "identical".
+    assert declared[0] == "INT"
+    assert (declared[1]["min"], declared[1]["max"]) == (0, 100)
 
 
 def test_bbtools_bbmap_renders_alignment_command_and_outputs(tmp_path: Path) -> None:

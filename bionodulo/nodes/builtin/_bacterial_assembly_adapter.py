@@ -328,6 +328,20 @@ class _ShovillContract(ShovillContractNode):
     ASSEMBLERS = ["skesa", "megahit", "velvet", "spades"]
     NOCORR_OPTIONS = ["no_correction", "yes_correction"]
 
+    #: The graph each assembler leaves behind, by the name shovill gives it.
+    #: bin/shovill 1.4.2 lines 408-419 take the one file matching
+    #: ``$asmdir/*.{gfa,fastg,LastGraph}`` and move it to ``<assembler>.<ext>``:
+    #: spades writes assembly_graph_with_scaffolds.gfa, megahit contigs.fastg
+    #: (line 321) and velvet LastGraph. Line 419 says an assembler may write no
+    #: graph at all, and skesa (lines 296-309) is such an assembler, so a skesa
+    #: run leaves nothing for the ``skesa_gfa`` output of the Galaxy wrapper.
+    GRAPH_BY_ASSEMBLER: dict[str, str | None] = {
+        "spades": "spades.gfa",
+        "megahit": "megahit.fastg",
+        "velvet": "velvet.LastGraph",
+        "skesa": None,
+    }
+
     @classmethod
     def _format_value(cls, inputs: dict[str, Any], key: str, default: str) -> str:
         value = inputs.get(key, default)
@@ -457,10 +471,9 @@ class _ShovillContract(ShovillContractNode):
             outputs.append(out / "shovill.log")
         outputs.append(out / "contigs.fa")
         assembler = cls._format_value(inputs, "assembler", "spades")
-        if assembler == "skesa":
-            outputs.append(out / "skesa.gfa")
-        else:
-            outputs.append(out / "spades.gfa")
+        graph = cls.GRAPH_BY_ASSEMBLER.get(assembler, "spades.gfa")
+        if graph is not None:
+            outputs.append(out / graph)
         if cls._format_value(inputs, "nocorr", "no_correction") == "yes_correction" and inputs.get("keepfiles"):
             outputs.append(out / "shovill.bam")
         return outputs

@@ -34,15 +34,18 @@ class BerokkaNode(CommandNode):
     CITATION_URLS = [BEROKKA_CITATION_URL]
     CITATION_TEXT = BEROKKA_CITATION_TEXT
     VERSION = "0.2.3"
+    CACHE_VERSION = "0.2.3-fuzz0"
     SHELL = True
 
     @classmethod
     def _read_length(cls, inputs: dict[str, Any]) -> int:
-        return int(inputs.get("read_length", 60000) or 60000)
+        value = inputs.get("read_length")
+        return 60000 if value in (None, "") else int(value)
 
     @classmethod
     def _fuzz(cls, inputs: dict[str, Any]) -> int:
-        return int(inputs.get("fuzz", 5) or 5)
+        value = inputs.get("fuzz")
+        return 5 if value in (None, "") else int(value)
 
     @classmethod
     def _work_dir(cls, inputs: dict[str, Any]) -> str:

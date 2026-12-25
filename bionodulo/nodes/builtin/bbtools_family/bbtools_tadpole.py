@@ -5,9 +5,5 @@ from .adapter import BBToolsTadpoleNode as _NodeContract
 
 class BBToolsTadpoleNode(_NodeContract):
     NODE_ID = "bbtools_tadpole"
-    OUTPUT_NAME_BY_BASENAME = {
-        "output.fastq": "output",
-        "reverse_output.fastq": "reverse_output",
-        "fastadump.fasta": "fastadump",
-    }
-    CACHE_VERSION = "outputs-by-name"
+    # The file names depend on the mode, so MAP_PLANNED_OUTPUTS in the adapter names them.
+    CACHE_VERSION = "39.08+galaxy4-outputs-by-name-contigs-fasta"

@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -14,7 +15,9 @@ from bionodulo.core.paths import step_path, step_path_refusal
 from bionodulo.execution.errors import NodeError
 
 from .adapter import (
+    NO_CREDENTIALS_MESSAGE,
     S3BaseNode,
+    extra_args,
     node_output_dir,
     normalized_local_path,
     redacted_command,
@@ -29,6 +32,10 @@ from .adapter import (
 # ranged parallel streams restore line rate, matching aws-cli behaviour.
 PARALLEL_THRESHOLD_BYTES = 256 * 1024 * 1024
 PARALLEL_STREAMS = 8
+
+# These change only what the AWS CLI prints or whether it signs, so a download
+# without credentials may leave them out.
+HARMLESS_WITHOUT_CLI = {"--only-show-errors", "--no-progress", "--quiet", "--no-sign-request"}
 
 # Short, with what to do first: the editor cuts a failure message at 300
 # characters, and the engine puts the step's name in front.
@@ -47,6 +54,7 @@ class S3DownloadNode(S3BaseNode):
     SEARCH_ALIASES = [*S3BaseNode.SEARCH_ALIASES, "download", "fetch", "aws s3 cp"]
     RETURN_TYPES = ("FILE", "JSON")
     RETURN_NAMES = ("local_path", "metadata")
+    CACHE_VERSION = "2.36.2-quotedkey"
     UPSTREAM_SOURCE = "awscli/customizations/s3 cp command"
 
     @classmethod
@@ -55,7 +63,10 @@ class S3DownloadNode(S3BaseNode):
             "required": {
                 "bucket": ("STRING", {"description": "Bare S3 bucket name"}),
                 "key": ("STRING", {"description": "Source object key"}),
-                "local_path": ("STRING", {"description": "Local destination file path"}),
+                "local_path": (
+                    "STRING",
+                    {"description": "File name for the download inside the step folder, e.g. reads/sample.fq.gz"},
+                ),
             },
             "optional": cls.common_input_types(),
             "hidden": {},
@@ -87,6 +98,18 @@ class S3DownloadNode(S3BaseNode):
         ]
         return cls.append_common_args(command, inputs)
 
+    @classmethod
+    def _cli_only_refusal(cls, inputs: dict[str, Any]) -> str | None:
+        """Why a download without the AWS CLI would ignore something the step asks for, or None."""
+        profile = str(inputs.get("profile", "") or "").strip()
+        if profile and not cls._truthy(inputs.get("anonymous")):
+            return f"'profile' {profile!r} needs the AWS CLI, and there is none here. Empty it for a public object."
+        for argument in extra_args(inputs.get("extra_args", "")):
+            if argument not in HARMLESS_WITHOUT_CLI:
+                # The name only: a value written with "=" can be a key.
+                return f"'extra_args' {argument.split('=', 1)[0]!r} needs the AWS CLI, and there is none here. Remove it."
+        return None
+
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         context = kwargs.pop("context", None)
         output_dir = node_output_dir(self, context)
@@ -105,12 +128,47 @@ class S3DownloadNode(S3BaseNode):
             ) from exc
         run_inputs["local_path"] = str(local_path)
 
+        # A step that runs in the workflow's environment has the AWS CLI there,
+        # also when the app's own PATH has none.
+        on_path = shutil.which("aws") is not None
+        use_cli = on_path or bool(getattr(context, "env_prefix", None))
+        if not use_cli:
+            refusal = self._cli_only_refusal(run_inputs)
+            if refusal is not None:
+                raise NodeError(refusal)
+
         local_path.parent.mkdir(parents=True, exist_ok=True)
         transfer_path = local_path.with_name(f".{local_path.name}.bionodulo-part")
         transfer_path.unlink(missing_ok=True)
 
         transport = "aws-cli"
-        if shutil.which("aws") is None:
+        no_credentials: NodeError | None = None
+        if use_cli:
+            command = self.__class__.render_command({**run_inputs, "local_path": str(transfer_path)})
+            try:
+                result = await run_command(command, output_dir, context)
+            except NodeError as exc:
+                transfer_path.unlink(missing_ok=True)
+                # With no aws on the app's own PATH a public object is fetched
+                # without credentials; that stays so when the environment's AWS
+                # CLI finds none and nothing the step asks for needs it.
+                if (
+                    on_path
+                    or str(exc) != NO_CREDENTIALS_MESSAGE
+                    or self._cli_only_refusal(run_inputs) is not None
+                ):
+                    raise
+                no_credentials = exc
+            except Exception:
+                transfer_path.unlink(missing_ok=True)
+                raise
+            else:
+                returncode = require_returncode(result, self.DISPLAY_NAME)
+                if returncode != 0:
+                    transfer_path.unlink(missing_ok=True)
+                    stderr = str(result.get("stderr", ""))
+                    raise RuntimeError(f"S3 Download failed (exit {returncode}): {stderr[:500]}")
+        if not use_cli or no_credentials is not None:
             # Hosts without the AWS CLI (e.g. OCI workers downloading public
             # open-data buckets) still work: anonymous HTTPS against the
             # bucket's endpoint. Large objects fetch as parallel ranged
@@ -118,7 +176,8 @@ class S3DownloadNode(S3BaseNode):
             transport = "https-anonymous"
             bucket = str(run_inputs.get("bucket", "") or "").strip()
             key = str(run_inputs.get("key", "") or "").strip().lstrip("/")
-            url = f"https://{bucket}.s3.amazonaws.com/{key}"
+            # Quoted, or "#", "?" and "%" in a key would ask for another object.
+            url = f"https://{bucket}.s3.amazonaws.com/{urllib.parse.quote(key, safe='/~')}"
             try:
                 # The whole HTTP fetch (HEAD, ranged streams, reassembly) runs
                 # in a worker thread: this node's run() is async-declared, so
@@ -132,24 +191,12 @@ class S3DownloadNode(S3BaseNode):
                     part.unlink(missing_ok=True)
                 transfer_path.unlink(missing_ok=True)
                 refused = isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403)
+                if refused and no_credentials is not None:
+                    raise no_credentials from exc
                 if refused and not self._truthy(run_inputs.get("anonymous")):
                     raise NodeError(REFUSED_MESSAGE) from exc
-                raise RuntimeError(
-                    f"S3 Download anonymous HTTPS failed (aws CLI not installed "
-                    f"on this host): {exc}"
-                ) from exc
-        else:
-            command = self.__class__.render_command({**run_inputs, "local_path": str(transfer_path)})
-            try:
-                result = await run_command(command, output_dir, context)
-            except Exception:
-                transfer_path.unlink(missing_ok=True)
-                raise
-            returncode = require_returncode(result, self.DISPLAY_NAME)
-            if returncode != 0:
-                transfer_path.unlink(missing_ok=True)
-                stderr = str(result.get("stderr", ""))
-                raise RuntimeError(f"S3 Download failed (exit {returncode}): {stderr[:500]}")
+                why = "no AWS credentials" if no_credentials is not None else "aws CLI not installed on this host"
+                raise RuntimeError(f"S3 Download anonymous HTTPS failed ({why}): {exc}") from exc
         if not transfer_path.is_file():
             raise RuntimeError("S3 Download exited successfully but did not create the requested file")
         transfer_path.replace(local_path)

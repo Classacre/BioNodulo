@@ -251,7 +251,7 @@ class NCBIBLASTParseNode(BaseNode):
             "optional": {
                 "input_format": (list(BLAST_PARSE_INPUT_FORMATS), {"default": "auto"}),
                 "output_format": (list(BLAST_PARSE_OUTPUT_FORMATS), {"default": "TSV"}),
-                "max_hits": ("INT", {"default": 50, "min": 1}),
+                "max_hits": ("INT", {"default": 50, "min": 1, "description": "Most hit rows to write, counted over all queries together"}),
             },
             "hidden": {},
         }

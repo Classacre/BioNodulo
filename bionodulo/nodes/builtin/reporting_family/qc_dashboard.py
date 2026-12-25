@@ -191,7 +191,10 @@ class QCDashboardNode(ReportingNode):
                         "description": "Listed under Input Sources by name; no metric is read from it",
                     },
                 ),
-                "alignment_stats": ("FILE", {"default": "", "advanced": True}),
+                "alignment_stats": (
+                    "FILE",
+                    {"default": "", "advanced": True, "description": "Text report of samtools flagstat"},
+                ),
                 "insert_size": (
                     "FILE",
                     {
@@ -200,8 +203,18 @@ class QCDashboardNode(ReportingNode):
                         "description": "Listed under Input Sources by name; no metric is read from it",
                     },
                 ),
-                "variant_stats": ("FILE", {"default": "", "advanced": True}),
-                "coverage_stats": ("FILE", {"default": "", "advanced": True}),
+                "variant_stats": (
+                    "FILE",
+                    {
+                        "default": "",
+                        "advanced": True,
+                        "description": "JSON object with total_variants and titv_ratio; a bcftools stats report is not read",
+                    },
+                ),
+                "coverage_stats": (
+                    "FILE",
+                    {"default": "", "advanced": True, "description": "Table (CSV or TSV) with columns named depth and count"},
+                ),
                 "custom_metrics": ("STRING", {"default": "", "multiline": True, "advanced": True}),
                 "title": ("STRING", {"default": "QC Dashboard"}),
                 "theme": ("STRING", {"default": "light", "options": ["light", "dark"]}),

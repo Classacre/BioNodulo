@@ -177,7 +177,7 @@ CHERRI_CITATION_TEXT = (
     "interactions with a trained model."
 )
 
-CHIRA_DOCUMENTATION_URL = "https://github.com/BackofenLab/ChiRA"
+CHIRA_DOCUMENTATION_URL = "https://github.com/pavanvidem/chira"
 
 CHIRA_CITATION_DOI = "10.1093/gigascience/giaa158"
 
@@ -257,9 +257,7 @@ BAX2BAM_CITATION_URL = "https://bioconda.github.io/recipes/bax2bam/README.html"
 
 BAX2BAM_CITATION_TEXT = "bax2bam converts the legacy PacBio basecall format (bax.h5) into BAM."
 
-BAM_TO_SCIDX_CITATION_URL = (
-    "http://www.huck.psu.edu/content/research/independent-centers-excellence/center-for-eukaryotic-gene-regulation"
-)
+BAM_TO_SCIDX_CITATION_URL = "https://github.com/galaxyproject/tools-iuc/tree/main/tools/bam_to_scidx"
 
 BAM_TO_SCIDX_CITATION_TEXT = (
     "Convert BAM data to ScIdx, the Strand-specific coordinate count format used by ChIP-exo tools."

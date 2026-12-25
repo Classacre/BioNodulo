@@ -57,7 +57,14 @@ class RPlotNode(PreparedRScriptNode):
                 "y_axis": ("STRING", {"default": "y"}),
             },
             "optional": {
-                "color_column": ("STRING", {"default": "", "advanced": True}),
+                "color_column": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "advanced": True,
+                        "description": "Column that sets the colour. A heatmap needs it: it is the value in each tile",
+                    },
+                ),
                 "title": ("STRING", {"default": "", "advanced": True}),
                 "x_label": ("STRING", {"default": "", "advanced": True}),
                 "y_label": ("STRING", {"default": "", "advanced": True}),
@@ -93,6 +100,8 @@ class RPlotNode(PreparedRScriptNode):
                 return "Input 'x_axis' must be non-empty"
             if plot_type not in {"histogram", "density"} and not str(inputs.get("y_axis", "")).strip():
                 return f"Input 'y_axis' must be non-empty for plot_type '{plot_type}'"
+            if plot_type == "heatmap" and not str(inputs.get("color_column", "") or "").strip():
+                return "Input 'color_column' is required when plot_type is 'heatmap': it holds the value in each tile"
         for key, default in (("width", 800), ("height", 600)):
             validation = validate_int(inputs.get(key, default), key, minimum=200, maximum=4000)
             if validation is not True:

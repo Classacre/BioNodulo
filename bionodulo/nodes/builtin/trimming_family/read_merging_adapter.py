@@ -87,7 +87,8 @@ class FLASHNode(CommandNode):
         cmd.extend([forward, reverse, "-p", str(inputs.get("phred_offset", 33))])
         if inputs.get("gzip"):
             cmd.append("-z")
-        cmd.extend(["--output-prefix", f"{_out(inputs)}/out", "--output-suffix="])
+        # -o is only the start of each file name; the folder is -d.
+        cmd.extend(["-d", _out(inputs), "-o", "out"])
         if inputs.get("save_log"):
             _add_shell_redirect(cmd, f"{_out(inputs)}/flash.log")
         return cmd
@@ -124,6 +125,12 @@ class FLASHNode(CommandNode):
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation
+        if float(inputs.get("max_mismatch_density", 0.25)) > 1:
+            return "max_mismatch_density is a ratio; use a number from 0 to 1"
+        min_overlap = int(inputs.get("min_overlap", 10))
+        max_overlap = int(inputs.get("max_overlap", 65))
+        if max_overlap < min_overlap:
+            return f"max_overlap ({max_overlap}) is below min_overlap ({min_overlap}); raise it or lower min_overlap"
         return True
 
     @classmethod
@@ -138,16 +145,16 @@ class FLASHNode(CommandNode):
                         "description": "Use individual forward/reverse datasets or a paired collection",
                     },
                 ),
-                "forward": ("FASTQ", {"description": "Forward reads for individual dataset mode"}),
-                "reverse": ("FASTQ", {"description": "Reverse reads for individual dataset mode"}),
             },
             "optional": {
+                "forward": ("FASTQ", {"default": "", "description": "Forward reads for individual dataset mode"}),
+                "reverse": ("FASTQ", {"default": "", "description": "Reverse reads for individual dataset mode"}),
                 "reads": ("FASTQ_LIST", {"default": "", "description": "Paired collection [forward, reverse] or mapping"}),
                 "min_overlap": ("INT", {"default": 10, "min": 1, "description": "Minimum required overlap length"}),
                 "max_overlap": ("INT", {"default": 65, "min": 1, "description": "Maximum expected overlap length"}),
                 "max_mismatch_density": (
                     "FLOAT",
-                    {"default": 0.25, "min": 0, "description": "Maximum mismatch-to-overlap ratio"},
+                    {"default": 0.25, "min": 0, "max": 1, "description": "Maximum mismatch-to-overlap ratio"},
                 ),
                 "allow_outies": ("BOOLEAN", {"default": False, "description": "Try combining read pairs in both orientations"}),
                 "generate_histogram": ("BOOLEAN", {"default": False, "description": "Emit text histogram outputs"}),
@@ -198,6 +205,8 @@ class PEARNode(CommandNode):
         "unassembled_reverse": "pear.unassembled.reverse.fastq",
         "discarded": "pear.discarded.fastq",
     }
+    # PEAR compares the text of --p-value, not the number.
+    P_VALUES = {0.0001: "0.0001", 0.001: "0.001", 0.01: "0.01", 0.05: "0.05", 1.0: "1.0"}
     TEST_METHODS = ["1", "2"]
     SCORE_METHODS = ["1", "2", "3"]
 
@@ -230,7 +239,7 @@ class PEARNode(CommandNode):
             "--output",
             f"{_out(inputs)}/pear",
             "--p-value",
-            str(inputs.get("pvalue", 0.01)),
+            cls.P_VALUES.get(float(inputs.get("pvalue", 0.01)), str(inputs.get("pvalue", 0.01))),
             "--min-overlap",
             str(inputs.get("min_overlap", 10)),
         ]
@@ -297,6 +306,8 @@ class PEARNode(CommandNode):
                 return f"{name} must be a number"
             if value < 0 or value > 1:
                 return f"{name} must be between 0 and 1"
+            if name == "pvalue" and value not in cls.P_VALUES:
+                return f"PEAR does not accept pvalue {value:g}; use 0.0001, 0.001, 0.01, 0.05 or 1.0"
         for name, default in (
             ("min_overlap", 10),
             ("max_assembly_length", 0),
@@ -350,7 +361,10 @@ class PEARNode(CommandNode):
                         "default": 0.01,
                         "min": 0,
                         "max": 1,
-                        "description": "P-value threshold for accepting an assembly overlap",
+                        "description": (
+                            "P-value threshold for accepting an assembly overlap: 0.0001, 0.001, 0.01, 0.05, "
+                            "or 1.0 to switch the test off"
+                        ),
                     },
                 ),
                 "min_overlap": ("INT", {"default": 10, "min": 0, "description": "Minimum overlap size"}),
