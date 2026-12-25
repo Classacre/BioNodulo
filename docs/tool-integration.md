@@ -100,8 +100,9 @@ quotes, and written anew the attributes `gene_id "A";` of a GTF file become
   with `WholeTable.write`, which hands on the text and the line end of each row.
 - A step that puts rows together reads cells with `read_table` and writes them
   with `write_table`. A cell it only passes on keeps the text it had; never
-  turn it into a number and back.
-- Only for another table format are rows written anew.
+  turn it into a number and back. New rows end with a line feed.
+- Only for another table format is a cell written anew, with quotes around it
+  where it holds a quote, a line break or the character between two columns.
 - What would lose something, such as a repeated column name or a quote that is
   never closed, is an error with a sentence.
 

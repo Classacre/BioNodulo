@@ -45,7 +45,9 @@ class Cell:
 
 
 CELLS = {
-    "a GTF attribute": Cell('gene_id "A"; gene_name "B";', '"gene_id ""A""; gene_name ""B"";"'),
+    "a GTF attribute": Cell(
+        'gene_id "A"; gene_name "B";', '"gene_id ""A""; gene_name ""B"";"', new_tsv='"gene_id ""A""; gene_name ""B"";"'
+    ),
     "a comma": Cell("a,b", '"a,b"'),
     "a comma in quotes": Cell('"a,b"', '"a,b"', new_tsv="a,b"),
     "a tab in quotes": Cell('"a\tb"', '"a\tb"', new_csv="a\tb"),
@@ -53,7 +55,7 @@ CELLS = {
     "quotes nobody needs": Cell('"plain"', '"plain"', "plain", "plain"),
     "NA in quotes": Cell('"NA"', '"NA"', "NA", "NA"),
     "a quote at the start": Cell('"""A"" b"', '"""A"" b"'),
-    "a quote in the middle": Cell('5" pipe', '5" pipe', new_csv='"5"" pipe"'),
+    "a quote in the middle": Cell('5" pipe', '5" pipe', '"5"" pipe"', '"5"" pipe"'),
     **{
         text: Cell(text, text)
         for text in ("007", "1e5", "1.10", "0.1000", "12345678901234567890", "NA", "NaN", "None", "TRUE", "2024-03-01", "MARCH1", "1-Mar")
@@ -130,7 +132,6 @@ class Case:
 STRICT = frozenset({COMMENTS, TWICE, SHORT, LONG})
 FIRST_LINE = "Split File takes the first line of the file for the header line, also a comment"
 STRIPPED = "the step compares names of genes, which have no blanks around them"
-QUOTED = ("a GTF attribute", "a quote in the middle")
 OTHER_FAMILY = "it reads tables its own way and is not a part of this family"
 
 CASES = [
@@ -289,12 +290,7 @@ CASES = [
         form="tsv",
         anew=True,
         refuses=frozenset({COMMENTS, TWICE}),
-        changes={
-            "nothing": "an empty cell names no gene",
-            "blanks around it": STRIPPED,
-            **dict.fromkeys(QUOTED, "it writes its new table the CSV way, and no gene has a quote in its name"),
-            **dict.fromkeys((MARKED, WINDOWS, OPEN_END, SHORT, LONG), "the same: these files hold the GTF attribute"),
-        },
+        changes={"nothing": "an empty cell names no gene", "blanks around it": STRIPPED},
     ),
     Case(
         "csv_to_json",

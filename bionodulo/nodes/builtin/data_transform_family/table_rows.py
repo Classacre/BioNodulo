@@ -139,9 +139,7 @@ def _split_quoted(body: str, delimiter: str) -> list[str]:
 def _cell_text(value: str, delimiter: str) -> str:
     if isinstance(value, Cell) and value.delimiter == delimiter:
         return value.text
-    # Outside CSV files a quote only means something at the start of a cell, and many programs know no quotes at all.
-    special = value[:1] == '"' or delimiter == "," and '"' in value
-    if special or delimiter in value or "\n" in value or "\r" in value:
+    if '"' in value or delimiter in value or "\n" in value or "\r" in value:
         return '"' + value.replace('"', '""') + '"'
     return value
 

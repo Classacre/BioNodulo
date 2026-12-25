@@ -288,11 +288,11 @@ async def test_a_cell_that_becomes_a_column_name_keeps_its_text(tmp_path: Path) 
 
 @pytest.mark.asyncio
 async def test_set_fields_copies_a_cell_and_writes_a_number_as_it_was_typed(tmp_path: Path) -> None:
-    assignments = '{"copy": "{a}", "x": 1.10, "y": 1.0, "z": 12345678901234567890, "w": 1e5}'
+    assignments = '{"copy": "{a}", "part": "{a} b", "x": 1.10, "y": 1.0, "z": 12345678901234567890, "w": 1e5}'
 
     (got,) = await _run("set_fields", tmp_path, 'a\nid "A";\n', assignments=assignments)
 
-    assert got.decode() == 'a\tcopy\tx\ty\tz\tw\nid "A";\tid "A";\t1.10\t1.0\t12345678901234567890\t1e5\n'
+    assert got.decode() == 'a\tcopy\tpart\tx\ty\tz\tw\nid "A";\tid "A";\t"id ""A""; b"\t1.10\t1.0\t12345678901234567890\t1e5\n'
 
 
 @pytest.mark.asyncio
@@ -313,7 +313,7 @@ async def test_tables_join_on_the_value_of_a_key_and_keep_the_text_of_their_cell
 
     for step, keys in (("join_tables", {"join_keys": "id"}), ("merge_tables", {"join_key": "id"})):
         (got,) = await _run(step, tmp_path, 'id\t"v"\nr1\t"007"\n', table_b=str(other), **keys)
-        assert got.decode() == 'id\t"v"\tnote\nr1\t"007"\ta "b"\n'
+        assert got.decode() == 'id\t"v"\tnote\nr1\t"007"\t"a ""b"""\n'
 
 
 # --- Gene lists and typed tables ---------------------------------------------------------------------

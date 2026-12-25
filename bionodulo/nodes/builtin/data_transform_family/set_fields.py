@@ -138,7 +138,8 @@ class SetFieldsNode(PythonDataTransformNode):
             if field_name not in row:
                 raise ValueError(f"Unknown template field: {field_name}")
             parts.append(row[field_name])
-        return "".join(parts)
+        given = [part for part in parts if part]
+        return given[0] if len(given) == 1 else "".join(parts)  # A copy of a cell keeps the text of the cell.
 
     @staticmethod
     def output_fields(
