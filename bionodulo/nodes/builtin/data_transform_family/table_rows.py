@@ -14,10 +14,11 @@ import re
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import pairwise
 from pathlib import Path
 from typing import IO, NamedTuple
 
-_BYTE_ORDER_MARK = "\ufeff"
+BYTE_ORDER_MARK = "\ufeff"
 
 
 class Row(NamedTuple):
@@ -50,7 +51,7 @@ def line_end(text: str) -> str:
 def take_mark(lines: IO[str]) -> str:
     """Read past the byte order mark a file may begin with, and return it: it is no part of the first cell."""
     mark = lines.read(1)
-    if mark == _BYTE_ORDER_MARK:
+    if mark == BYTE_ORDER_MARK:
         return mark
     lines.seek(0)
     return ""
@@ -163,6 +164,8 @@ class WholeTable:
     top: str
     header: Row | None
     rows: list[Row]
+    # The '###' lines of a GFF3 file, each of which closes the features above it.
+    breaks: tuple[Row, ...] = ()
 
     @property
     def columns(self) -> list[str]:
@@ -175,7 +178,23 @@ class WholeTable:
             handle.write(self.top)
             if self.header is not None:
                 handle.write(self._line(self.header, delimiter))
-            handle.writelines(self._line(row, delimiter) for row in rows)
+            handle.writelines(self._line(row, delimiter) for row in self._with_breaks(list(rows)))
+
+    def _with_breaks(self, rows: list[Row]) -> list[Row]:
+        """*rows* with the '###' lines that still close some of them: where they stood, or one below rows in a new order."""
+        if not self.breaks or not rows:
+            return rows
+        if any(above.number > below.number for above, below in pairwise(rows)):
+            return [*rows, self.breaks[-1]]
+        places = {row.number for row in self.breaks}
+        written: list[Row] = []
+        for row in sorted([*rows, *self.breaks], key=lambda row: row.number):
+            if row.number in places:
+                before = written[-1].number if written else None
+                if before is None or before in places and before != row.number - 1:
+                    continue  # The rows it closed are not handed on.
+            written.append(row)
+        return written
 
     def _line(self, row: Row, delimiter: str) -> str:
         return row.text if delimiter == self.delimiter else row_text(row.cells, delimiter)
@@ -186,8 +205,8 @@ def _looks_like_comment(row: Row) -> bool:
     return row.text.startswith(("##", "#!", "# ")) or len(row.cells) == 1 and row.text.startswith("#")
 
 
-def read_whole_table(path: Path, delimiter: str, *, has_header: bool = True) -> WholeTable:
-    """The table in *path*, without its blank lines.
+def comments_above(rows: Sequence[Row]) -> int:
+    """How many of *rows*, the first ones of a table without its blank lines, are comments above it.
 
     Lines at the top that begin with '#' are comments as long as they have
     another number of cells than the first row that does not, and look like one
@@ -195,13 +214,25 @@ def read_whole_table(path: Path, delimiter: str, *, has_header: bool = True) -> 
     rows below such a header are longer, it stays the header, and the caller
     decides about the rows that do not fit it.
     """
-    with path.open(newline="", encoding="utf-8") as lines:
-        top = take_mark(lines)
-        rows = [row for row in read_rows(lines, delimiter) if row.cells]
     first = next((row for row in rows if not row.text.startswith("#")), rows[-1] if rows else None)
     comments = 0
     while first is not None and _looks_like_comment(rows[comments]) and len(rows[comments].cells) != len(first.cells):
-        top += rows[comments].text
         comments += 1
-    header = rows[comments] if has_header and len(rows) > comments else None
-    return WholeTable(delimiter, top, header, rows[comments + (header is not None) :])
+    return comments
+
+
+def read_whole_table(path: Path, delimiter: str, *, has_header: bool = True) -> WholeTable:
+    """The table in *path*, without its blank lines; see comments_above for what stands above it."""
+    with path.open(newline="", encoding="utf-8") as lines:
+        top = take_mark(lines)
+        rows = [row for row in read_rows(lines, delimiter) if row.cells]
+    comments = comments_above(rows)
+    top += "".join(row.text for row in rows[:comments])
+    rows = rows[comments:]
+    several = bool(rows) and len(rows[0].cells) > 1
+    breaks: list[Row] = []
+    kept: list[Row] = []
+    for row in rows:
+        (breaks if several and len(row.cells) == 1 and row.text.startswith("###") else kept).append(row)
+    header = kept.pop(0) if has_header and kept else None
+    return WholeTable(delimiter, top, header, kept, tuple(breaks))

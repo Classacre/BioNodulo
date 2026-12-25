@@ -5,13 +5,14 @@ import bz2
 import gzip
 import lzma
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from typing import IO, Any
 
-from .adapter import PythonDataTransformNode
-from .table_rows import read_rows, row_text, take_mark
+from .adapter import PythonDataTransformNode, as_number
+from .table_rows import Row, comments_above, read_rows, row_text, take_mark
 
 _SEQUENCE_ENDINGS = {
     **dict.fromkeys((".fa", ".fasta", ".fna", ".faa", ".ffn", ".frn", ".fas", ".fsa", ".pep"), "FASTA"),
@@ -19,6 +20,8 @@ _SEQUENCE_ENDINGS = {
 }
 # How a record begins that is not on the first line.
 _FIRST_RECORD = {"FASTA": b"\n>", "FASTQ": b"\n@"}
+# Formats without a line of column names.
+_NO_HEADER_ENDINGS = {".gtf", ".gff", ".gff3"}
 _PACKED_ENDINGS = {".gz", ".bgz", ".bz2", ".xz", ".zst", ".zip"}
 # How a packed file begins, and what opens it; None for what Python 3.12 cannot unpack as one file.
 _PACKED: tuple[tuple[bytes, str, Callable[..., IO[Any]] | None], ...] = (
@@ -97,7 +100,7 @@ class SplitFileNode(PythonDataTransformNode):
     RETURN_NAMES = ("chunks_dir",)
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "1.0.0"
-    CACHE_VERSION = "1.0.0-rows-and-line-ends-as-they-are"
+    CACHE_VERSION = "1.0.0-comments-and-header-in-every-chunk"
     PRODUCT_SOURCE_COMMIT = "45518cfd3754b40ae44304bd65bc17d5ee6e2816"
     PRODUCT_SOURCE_PATH = "bionodulo/nodes/builtin/data_transform_family/split_file.py"
     PRODUCT_SOURCE_SYMBOL = "SplitFileNode"
@@ -127,7 +130,15 @@ class SplitFileNode(PythonDataTransformNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "file": ("FILE", {"description": "Input file to split; a file packed with gzip, bzip2 or xz is unpacked"}),
+                "file": (
+                    "FILE",
+                    {
+                        "description": "Input file to split; a file packed with gzip, bzip2 or xz is unpacked. With "
+                        "has_header, lines of comment above a table, which begin with #, are repeated in every chunk "
+                        "like the header. A header that begins with # and a blank, over rows with another number of "
+                        "columns, is taken for a comment too: take the blank out"
+                    },
+                ),
                 "split_mode": (
                     "STRING",
                     {
@@ -151,7 +162,14 @@ class SplitFileNode(PythonDataTransformNode):
                     },
                 ),
                 "records_per_chunk": ("INT", {"default": 1000, "min": 1, "max": 10000000}),
-                "has_header": ("BOOLEAN", {"default": True}),
+                "has_header": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "description": "Repeat the row of column names in every chunk. A GTF or GFF file has none, and "
+                        "below lines of comment a row that holds a number is taken for data, as in a BED file",
+                    },
+                ),
                 "output_type": (
                     "STRING",
                     {
@@ -271,19 +289,75 @@ class SplitFileNode(PythonDataTransformNode):
         return "\t", suffix if suffix in _SEQUENCE_ENDINGS else ".tsv"
 
     @staticmethod
-    def _rows(lines: IO[str], separators: tuple[str, str], *, strict: bool = False) -> Iterator[tuple[list[str], str]]:
-        """Each row of a table: its cells, and the text it is written as.
+    def _table(
+        lines: IO[str], separators: tuple[str, str], *, strict: bool = False
+    ) -> tuple[list[str], Iterator[Row]]:
+        """The lines above a table, and its rows from the first one on, each with the text it is written as.
 
         That is the text it has in the file, unless another character has to
         divide its columns. A quote that is not closed is an error then, since
         other rows would become a part of the cell; with *strict* it always is.
         """
         separator, output_separator = separators
+        anew = separator != output_separator
         mark = take_mark(lines)
-        for row in read_rows(lines, separator, open_quotes=separator == output_separator and not strict):
-            text = row.text if separator == output_separator else row_text(row.cells, output_separator)
-            yield row.cells, mark + text
-            mark = ""
+        rows = read_rows(lines, separator, open_quotes=not anew and not strict)
+        first: list[Row] = []
+        for row in rows:
+            first.append(row)
+            if row.cells and not row.text.startswith("#"):
+                break
+        comments = comments_above([row for row in first if row.cells])
+        above: list[str] = []
+        while comments or above and not first[0].cells:  # A blank line below a comment goes with it.
+            comments -= bool(first[0].cells)
+            above.append(first.pop(0).text)
+        if above:
+            above[0] = mark + above[0]
+
+        def written() -> Iterator[Row]:
+            before = "" if above else mark
+            for row in chain(first, rows):
+                yield row._replace(text=before + (row_text(row.cells, output_separator) if anew else row.text))
+                before = ""
+
+        return above, written()
+
+    @classmethod
+    def _header_and_rows(
+        cls, lines: IO[str], separators: tuple[str, str], name: Path, has_header: bool
+    ) -> tuple[str, Iterator[str]]:
+        """What every chunk of a table begins with, and the text of each row that goes into one of them."""
+        above, table = cls._table(lines, separators)
+        if not has_header:
+            return "", chain(above, (row.text for row in table))
+        first = next(table, None)
+        rows: Iterable[Row] = table
+        header = "".join(above)
+        if first is not None and cls._names_the_columns(first, name, commented=bool(above)):
+            header += first.text
+        elif first is not None:
+            rows = chain([first], table)
+        return header, (row.text for row in rows)
+
+    @staticmethod
+    def _names_the_columns(row: Row, name: Path, *, commented: bool) -> bool:
+        """Whether *row*, the first one of a table, is its header.
+
+        A GTF, GFF or BED file has lines of comment and no header. Its first
+        feature must not come back in every chunk; that one holds numbers.
+        """
+        if not row.cells or row.cells[0].startswith("#"):
+            return True
+        if name.suffix.lower() in _NO_HEADER_ENDINGS:
+            return False
+        for cell in row.cells if commented else ():
+            try:
+                as_number(cell)
+            except ValueError:
+                continue
+            return False
+        return True
 
     def _split_by_line_count(
         self,
@@ -300,10 +374,10 @@ class SplitFileNode(PythonDataTransformNode):
         rows: Iterator[str]
         with source.open("rt", newline="", encoding="utf-8") as fh:
             if source.records is None:
-                rows = (text for _cells, text in self._rows(fh, separators))
+                header, rows = self._header_and_rows(fh, separators, source.name, has_header)
             else:  # A quality line may begin with a quote, which would make a cell of it and the lines after it.
                 rows = fh
-            header = next(rows, "") if has_header else ""
+                header = next(rows, "") if has_header else ""
             chunk: list[str] = []
             index = 1
             for row in rows:
@@ -330,18 +404,19 @@ class SplitFileNode(PythonDataTransformNode):
             raise ValueError("split_column is required for by_column_value")
 
         with source.open("rt", newline="", encoding="utf-8") as fh:
-            rows = self._rows(fh, separators, strict=True)
-            columns, header = next(rows, (None, ""))
-            if columns is None:
+            above, rows = self._table(fh, separators, strict=True)
+            names = next(rows, None)
+            if names is None:
                 raise ValueError(f"Table has no header row: {source.path}")
-            if split_column not in columns:
+            if split_column not in names.cells:
                 raise ValueError(f"Split column {split_column!r} not found")
 
-            place = columns.index(split_column)
+            header = "".join(above) + names.text
+            place = names.cells.index(split_column)
             groups: dict[str, list[str]] = {}
-            for cells, text in rows:
-                if cells:
-                    groups.setdefault(cells[place] if place < len(cells) else "", []).append(text)
+            for row in rows:
+                if row.cells:
+                    groups.setdefault(row.cells[place] if place < len(row.cells) else "", []).append(row.text)
 
         taken: set[str] = set()
         for value, texts in groups.items():
@@ -370,7 +445,7 @@ class SplitFileNode(PythonDataTransformNode):
         anew = source.records is None and separators[0] != separators[1]
         try:
             with source.open("rt", newline="", encoding="utf-8") if anew else source.open("rb") as handle:
-                lines = (text.encode() for _cells, text in self._rows(handle, separators)) if anew else handle
+                lines = map(str.encode, self._header_and_rows(handle, separators, source.name, False)[1]) if anew else handle
                 for number, line in enumerate(lines):
                     at_record_start = source.starts_record(number, line)
                     if out_fh is None or (at_record_start and current_size > 0 and current_size + len(line) > max_bytes):
