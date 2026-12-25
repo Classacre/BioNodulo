@@ -188,7 +188,7 @@ export default addSurfaceStrings({
       runRetentionDescription: 'How many finished runs stay in the history. 0 keeps all. Older ones leave it for good, their output folders stay on disk; the history is backed up before the first removal.',
       contentHashing: 'Cache fingerprint',
       contentHashingDescription: 'How a step notices that an input file has changed. Fast reads files up to 64 MiB whole, 1 GiB in all for one step. Of a larger file, and of the files in a folder, it reads the size and three samples, so it misses an edit between the samples that keeps the size. Strong reads every byte.',
-      contentHashingFast: 'Fast (whole files up to 64 MiB, samples above)',
+      contentHashingFast: 'Fast (whole up to 64 MiB)',
       contentHashingStrong: 'Strong (hash file contents)',
       contentHashingOff: 'Off (path only)',
       envIsolation: 'Environment isolation',

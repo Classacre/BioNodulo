@@ -585,8 +585,13 @@ def files_read_besides(node_class: Any, values: dict[str, Any]) -> list[str]:
     others = getattr(node_class, "OTHER_FILES_READ", None)
     if others is not None:
         found += map(str, others(dict(values)))
-    # A path that is a value is in the key already.
-    held = {item for value in values.values() for item in (value if isinstance(value, (list, tuple)) else (value,)) if isinstance(item, str)}
+    # A path that is a value is in the key already, also with a blank around it.
+    held = {
+        item.strip()
+        for value in values.values()
+        for item in (value if isinstance(value, (list, tuple)) else (value,))
+        if isinstance(item, str)
+    }
     return [path for path in dict.fromkeys(found) if path not in held]
 
 
