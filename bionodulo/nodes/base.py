@@ -95,7 +95,7 @@ class BaseNode(abc.ABC):
         return hashlib.sha256(serialized.encode()).hexdigest()[:16]
 
     @classmethod
-    def reference_cache_id(cls, inputs: dict[str, Any]) -> Optional[str]:
+    def reference_cache_id(cls, inputs: dict[str, Any], tool_version: Optional[str]) -> Optional[str]:
         """Opt-in shared reference-data cache (perf §15 #3).
 
         Override in nodes that BUILD a large reusable reference (STAR/kraken/
@@ -103,6 +103,12 @@ class BaseNode(abc.ABC):
         enabled (REFERENCE_CACHE_BUCKET set), CommandNode.run stages a pre-built
         artifact from the shared store instead of rebuilding, and publishes a
         freshly-built one for later runs. Default None = node builds normally.
+
+        Make the id with ``reference_cache.compute_ref_id`` from every file the
+        reference is made from, ``tool_version`` (what the tool that runs says
+        of itself, see ``CommandNode.TOOL_VERSION_COMMAND``; None when that is
+        not known) and every setting that changes the result. It reads the
+        files whole, so it is called in a worker thread.
         """
         return None
 
