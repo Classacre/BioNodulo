@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import copy
 import logging
 import os
 import re
@@ -21,6 +22,7 @@ from pathlib import Path, PurePath
 from typing import Any, ClassVar, Optional, Union
 
 from bionodulo.core.credentials import redact_argument_list, redact_error_text, redact_known_values
+from bionodulo.execution.errors import NodeExitCodeError
 from bionodulo.execution.subprocess_runner import display_command, quote_shown_argument
 from bionodulo.nodes.base import BaseNode
 from bionodulo.workflow.workflow_file import ORDINARY_VALUES_UNDER_SECRET_NAMES
@@ -550,6 +552,8 @@ def _stage_cached_reference(refcache: Any, ref_id: str, node_out: Path) -> list[
     """Copy a cached reference into ``node_out``; None on a cache miss.
 
     Returns the paths it created, so a rejected entry can be removed again.
+    What an interrupted attempt left in their place is replaced: it would
+    otherwise be handed on as the stored reference.
     """
     with _io_lock(f"reference:{ref_id}"):
         staged = refcache.stage(ref_id)
@@ -557,14 +561,18 @@ def _stage_cached_reference(refcache: Any, ref_id: str, node_out: Path) -> list[
         return None
     node_out.mkdir(parents=True, exist_ok=True)
     created: list[Path] = []
-    for item in Path(staged).iterdir():
-        dst = node_out / item.name
-        if not dst.exists():
+    try:
+        for item in Path(staged).iterdir():
+            dst = node_out / item.name
+            _remove_paths([dst])
+            created.append(dst)
             if item.is_dir():
                 shutil.copytree(item, dst)
             else:
                 shutil.copy2(item, dst)
-            created.append(dst)
+    except BaseException:
+        _remove_paths(created)
+        raise
     return created
 
 
@@ -582,6 +590,72 @@ def _remove_paths(paths: list[Path]) -> None:
                 path.unlink(missing_ok=True)
         except OSError:
             pass
+
+
+async def _running_tool_version(node_class: type[CommandNode], context: Any, cwd: Path) -> str | None:
+    """The version the step's tool gives itself, or None when it does not say.
+
+    ``VERSION`` is the release the step was written for. What runs is what the
+    workflow's environment or the PATH holds, so the program is asked, and it
+    is started the way the step starts it.
+    """
+    if not node_class.TOOL_VERSION_COMMAND:
+        return None
+    if context is not None and hasattr(context, "run_command"):
+        # Not in the log of the step: BWA has no option for this and answers
+        # with its usage and a failing exit code.
+        asking = copy.copy(context)
+        asking.emit = lambda *_event: None
+        start = asking.run_command
+    else:
+        from bionodulo.execution.subprocess_runner import run_subprocess
+
+        start = run_subprocess
+    try:
+        answer = await start(
+            list(node_class.TOOL_VERSION_COMMAND),
+            env=node_class.ENV_VARS or None,
+            cwd=cwd,
+            timeout=120,
+            stdout_path=os.devnull,
+            stderr_path=os.devnull,
+        )
+        said = f"{answer.get('stdout', '')}\n{answer.get('stderr', '')}"
+    except NodeExitCodeError as exc:
+        said = exc.stderr_tail
+    found = re.search(node_class.TOOL_VERSION_PATTERN, said, re.MULTILINE)
+    if found is None:
+        # Said aloud: the step would otherwise never share an index again and nobody would know why.
+        logger.warning(
+            "[%s] shared reference store not used: %s did not say its version",
+            node_class.NODE_ID, node_class.TOOL_VERSION_COMMAND[0],
+        )
+        return None
+    return found.group(1)
+
+
+async def _shared_reference_id(
+    node_class: type[CommandNode], inputs: dict[str, Any], context: Any, cwd: Path
+) -> tuple[str | None, str | None]:
+    """The id of the step's result in the shared reference store and the tool version in it.
+
+    No id where the step does not use the store, the store is not configured or
+    what the result is made from cannot be told: the step then neither reads
+    nor writes it. Never fails the step.
+    """
+    if next(owner for owner in node_class.__mro__ if "reference_cache_id" in vars(owner)) is BaseNode:
+        return None, None
+    try:
+        from bionodulo.execution import reference_cache
+
+        if not reference_cache.cache_enabled():
+            return None, None
+        tool_version = await _running_tool_version(node_class, context, cwd)
+        # Off the loop: it reads whole genomes.
+        return await asyncio.to_thread(node_class.reference_cache_id, inputs, tool_version), tool_version
+    except Exception as exc:  # noqa: BLE001 — a store nobody can use must not break a run
+        logger.info("[%s] shared reference store not used: %s", node_class.NODE_ID, exc)
+        return None, None
 
 
 class CommandNode(BaseNode):
@@ -609,6 +683,12 @@ class CommandNode(BaseNode):
     # Environment variable overrides
     ENV_VARS: ClassVar[dict[str, str]] = {}
     """Additional environment variables for the command."""
+
+    TOOL_VERSION_COMMAND: ClassVar[tuple[str, ...]] = ()
+    """Command that makes the tool say its version, for a node with a :meth:`reference_cache_id`."""
+
+    TOOL_VERSION_PATTERN: ClassVar[str] = ""
+    """Regular expression whose first group is the version in what that command prints."""
 
     STDOUT_OUTPUT_INDEX: ClassVar[int | None] = None
     """Optional planned-output index that receives the command's stdout."""
@@ -750,28 +830,25 @@ class CommandNode(BaseNode):
         # SKIP the (30+ min) build; on a miss we build normally then publish the
         # result for every later run (any user). No-op unless the cache is
         # configured (REFERENCE_CACHE_BUCKET) and the node opts in.
-        ref_id: str | None = None
         staged_from_cache = False
         staged_paths: list[Path] = []
-        try:
-            ref_id = self.__class__.reference_cache_id(kwargs)
-        except Exception:  # noqa: BLE001 — never let a cache-id error break a run
-            ref_id = None
+        ref_id, tool_version = await _shared_reference_id(
+            self.__class__, kwargs, context, Path(output_dir or ".")
+        )
         if ref_id:
             try:
                 from bionodulo.execution import reference_cache as _refcache
 
-                if _refcache.cache_enabled():
-                    # Download, unpack and copy of a multi-GB index: off the loop,
-                    # so concurrently running branches keep making progress.
-                    created = await asyncio.to_thread(_stage_cached_reference, _refcache, ref_id, node_out)
-                    if created is not None:
-                        staged_paths = created
-                        staged_from_cache = True
-                        logger.info(
-                            "[%s] reference cache HIT %s — skipping build",
-                            self.__class__.NODE_ID, ref_id,
-                        )
+                # Download, unpack and copy of a multi-GB index: off the loop,
+                # so concurrently running branches keep making progress.
+                created = await asyncio.to_thread(_stage_cached_reference, _refcache, ref_id, node_out)
+                if created is not None:
+                    staged_paths = created
+                    staged_from_cache = True
+                    logger.info(
+                        "[%s] reference cache HIT %s — skipping build",
+                        self.__class__.NODE_ID, ref_id,
+                    )
             except Exception as exc:  # noqa: BLE001 — miss/error → build normally
                 logger.info("[%s] reference cache stage skipped: %s",
                             self.__class__.NODE_ID, exc)
@@ -954,12 +1031,21 @@ class CommandNode(BaseNode):
             # ChIP-Seq's bowtie2 index broke: a build that returned 0 without
             # writing a complete index got cached, and every later run then failed
             # in ~3s with no bowtie2-build subprocess at all.
+            #
+            # The files are read once more first: the build took them after the id
+            # was made, and one that changed in between is not what the id says.
             if ref_id and not staged_from_cache:
                 try:
                     from bionodulo.execution import reference_cache as _refcache
 
-                    if _refcache.cache_enabled():
+                    built_from = await asyncio.to_thread(self.__class__.reference_cache_id, kwargs, tool_version)
+                    if built_from == ref_id:
                         await asyncio.to_thread(_publish_reference, _refcache, ref_id, node_out)
+                    else:
+                        logger.warning(
+                            "[%s] an input changed while the reference was built; it is not shared",
+                            self.__class__.NODE_ID,
+                        )
                 except Exception as exc:  # noqa: BLE001 — publish is best-effort
                     logger.info("[%s] reference cache publish skipped: %s",
                                 self.__class__.NODE_ID, exc)
