@@ -2808,23 +2808,28 @@ def _tagged_safe_loader() -> type:
     return TaggedSafeLoader
 
 
-def _collect_masked_strings(original: Any, redacted: Any, found: set[str]) -> None:
+def _collect_masked_strings(original: Any, redacted: Any, found: set[str], name: Any = None) -> None:
     """Gather the non-empty strings (the values, not the keys) held under a masked key.
 
     A plural name (``secrets``, ``credentials``) usually holds a mapping or a
     list, whose every leaf is masked with it, so every leaf is gathered.
+    ``name`` is the key they stand under.
     """
     if redacted == REDACTED and original != REDACTED:
-        _collect_leaf_strings(original, found)
+        _collect_leaf_strings(original, found, in_connection=_describes_a_connection(name))
     elif isinstance(original, dict) and isinstance(redacted, dict):
         for key, item in original.items():
-            _collect_masked_strings(item, redacted.get(key), found)
+            _collect_masked_strings(item, redacted.get(key), found, key)
     elif isinstance(original, list) and isinstance(redacted, list):
         for item, masked in zip(original, redacted):
-            _collect_masked_strings(item, masked, found)
+            _collect_masked_strings(item, masked, found, name)
 
 
-#: Names under which a value in a secret-named group is an ordinary setting: the provider's region beside its key, the
+#: The last word of a group's name that says it describes a connection: who signs in, where and with what. Under any
+#: other secret name (``passwords``, ``secrets``, ``api_keys``) a member's name says whose secret its value is.
+_CONNECTION_WORDS = frozenset({"auth", "authorization", "credential", "credentials", "dsn"})
+
+#: Names under which a value in such a group is an ordinary setting: the provider's region beside its key, the
 #: bucket an object stands in, the account a connection names. The written-down list is the whole rule, because
 #: loosening a mask on a guess is the wrong trade; a leaf under one of these is still gathered when the value rule reads
 #: its text as a credential, so an access key id stored under "user" is hidden wherever it stands.
@@ -2834,20 +2839,34 @@ ORDINARY_GROUP_MEMBER_NAMES = frozenset({
 })
 
 
-def _collect_leaf_strings(value: Any, found: set[str], key: Any = None) -> None:
+def _describes_a_connection(name: Any) -> bool:
+    return isinstance(name, str) and not _CONNECTION_WORDS.isdisjoint(_name_words(name)[-1:])
+
+
+def _holds_secrets_by_name(name: Any) -> bool:
+    """Whether a group is one of secrets, whose members' names say whose they are: ``passwords``, ``tokens``, ``keys``."""
+    if not isinstance(name, str) or _describes_a_connection(name):
+        return False
+    return is_secret_key(name) or _name_words(name)[-1:] in (["keys"], ["tokens"])
+
+
+def _collect_leaf_strings(value: Any, found: set[str], key: Any = None, *, in_connection: bool) -> None:
     if isinstance(value, str):
-        if value and value != REDACTED and not _is_an_ordinary_member(key, value):
+        if value and value != REDACTED and not (in_connection and _is_an_ordinary_member(key, value)):
             found.add(value)
     elif isinstance(value, dict):
         for name, item in value.items():
-            _collect_leaf_strings(item, found, name)
+            # A group of passwords inside one that describes a connection is none itself.
+            _collect_leaf_strings(item, found, name, in_connection=in_connection and not (
+                isinstance(item, (dict, list)) and _holds_secrets_by_name(name)
+            ))
     elif isinstance(value, (list, tuple)):
         for item in value:
-            _collect_leaf_strings(item, found, key)
+            _collect_leaf_strings(item, found, key, in_connection=in_connection)
 
 
 def _is_an_ordinary_member(key: Any, value: str) -> bool:
-    """Whether a leaf under a secret-named group is an ordinary setting, which only its own name tells.
+    """Whether a leaf under a group that describes a connection is an ordinary setting, which only its own name tells.
 
     Its own place stays masked with the group whatever this says; only the same
     text elsewhere in the file is then readable again.
