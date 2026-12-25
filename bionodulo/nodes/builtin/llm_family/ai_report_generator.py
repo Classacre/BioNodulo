@@ -37,7 +37,11 @@ class AIReportGeneratorNode(LiteLLMNode):
             "required": {
                 "analysis_data": (
                     "STRING",
-                    {"default": "", "multiline": True, "description": "Analysis results to interpret"},
+                    {
+                        "default": "",
+                        "multiline": True,
+                        "description": "Analysis results to interpret. Only the first 8000 characters are sent",
+                    },
                 ),
                 "report_title": ("STRING", {"default": "Bioinformatics Analysis Report"}),
             },
@@ -58,9 +62,25 @@ class AIReportGeneratorNode(LiteLLMNode):
                         ],
                     },
                 ),
-                "additional_files": ("STRING", {"default": "", "multiline": True}),
+                "additional_files": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "multiline": True,
+                        "description": (
+                            "Paths of text files to add, one per line or separated by commas (so a path cannot "
+                            "contain a comma). Only the first 5000 characters of each file are sent"
+                        ),
+                    },
+                ),
                 "output_format": ("STRING", {"default": "html", "options": ["html", "markdown", "both"]}),
-                "include_visualizations": ("BOOLEAN", {"default": True}),
+                "include_visualizations": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "description": "Asks the model to mention where plots or tables would help; no plots are drawn",
+                    },
+                ),
                 "include_methods": ("BOOLEAN", {"default": True}),
                 "author_name": ("STRING", {"default": ""}),
                 "provider": (["openai", "anthropic", "openrouter", "litellm", "custom"], {"default": "openai"}),

@@ -2,8 +2,9 @@
 
 Hosted biology NIMs live under ``https://health.api.nvidia.com/v1/biology`` and
 take plain JSON with untokenized sequences; self-hosted NIM containers serve
-the same paths at ``http://localhost:8000/v1/biology`` (set ``base_url`` or
-``BIONODULO_NIM_BASE_URL``). Like the LiteLLM lane, these are model endpoints,
+their routes under ``http://localhost:8000/biology`` (set ``base_url`` or
+``BIONODULO_NIM_BASE_URL``), with the model segment of the Evo 2 routes named
+``evo2`` instead of ``evo2-40b``. Like the LiteLLM lane, these are model endpoints,
 so the adapter talks to them with a direct ``httpx.AsyncClient`` and no netguard
 hop; a localhost NIM container must stay reachable.
 """
@@ -17,6 +18,7 @@ import os
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -75,6 +77,12 @@ def resolve_api_key(explicit: Any, context: Any) -> str:
 def resolve_base_url(explicit: Any) -> str:
     base = str(explicit or "").strip() or os.environ.get(NIM_BASE_URL_ENV_VAR, "") or NIM_DEFAULT_BASE_URL
     return base.rstrip("/")
+
+
+def is_hosted_base_url(base_url: str) -> bool:
+    """Whether ``base_url`` is NVIDIA's hosted API, whose routes name the model size (``evo2-40b``)."""
+    host = (urlparse(base_url).hostname or "").lower()
+    return host == "api.nvidia.com" or host.endswith(".api.nvidia.com")
 
 
 def resolve_status_url(explicit: Any, base_url: str) -> str:
@@ -409,6 +417,7 @@ __all__ = [
     "fixture_embedding",
     "fixture_seed_hex",
     "fixture_sequence",
+    "is_hosted_base_url",
     "load_npz_bytes",
     "mean_pool",
     "node_output_dir",

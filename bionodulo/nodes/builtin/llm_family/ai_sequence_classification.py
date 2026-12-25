@@ -147,7 +147,19 @@ class AISequenceClassificationNode(BaseNode):
                 ),
                 "batch_size": ("INT", {"default": 8, "min": 1, "max": 64}),
                 "max_length": ("INT", {"default": 1024, "min": 1, "max": 4096}),
-                "confidence_threshold": ("FLOAT", {"default": 0.5, "min": 0.0, "max": 1.0, "step": 0.05}),
+                "confidence_threshold": (
+                    "FLOAT",
+                    {
+                        "default": 0.5,
+                        "min": 0.0,
+                        "max": 1.0,
+                        "step": 0.05,
+                        "description": (
+                            "Drop predictions below this score. The fixture classifier spreads its score over four "
+                            "buckets, so its top score is often below 0.5: use a lower value with it"
+                        ),
+                    },
+                ),
                 "compute_device": ("STRING", {"default": "auto", "options": ["auto", "cpu", "cuda", "mps"]}),
                 "top_k": ("INT", {"default": 1, "min": 1, "max": 100}),
             },

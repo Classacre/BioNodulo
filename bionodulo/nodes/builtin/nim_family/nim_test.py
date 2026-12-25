@@ -19,7 +19,7 @@ from .adapter import (
     resolve_base_url,
     write_json,
 )
-from .nim_evo2_generate import EVO2_ENDPOINT, normalize_dna_sequence
+from .nim_evo2_generate import EVO2_ENDPOINT, evo2_endpoint, normalize_dna_sequence
 
 
 class NimTestNode(NimInferenceNode):
@@ -29,7 +29,9 @@ class NimTestNode(NimInferenceNode):
     DISPLAY_NAME = "NIM Test"
     DESCRIPTION = (
         "Verify NVIDIA NIM connectivity and credentials with a one-token Evo 2 generate call; "
-        "returns ok/fail plus latency. Useful for debugging API key and base_url environments. "
+        "returns ok/fail plus latency. Useful for debugging API key and base_url environments "
+        "(a self-hosted container is asked at <base_url>/arc/evo2/generate, so set base_url to "
+        "http://localhost:8000/biology). "
         "fixture_mode=True checks nothing and returns a synthetic ok."
     )
     SEARCH_ALIASES = ["nim", "nvidia", "health", "ping", "connectivity", "diagnostic", "test"]
@@ -82,18 +84,19 @@ class NimTestNode(NimInferenceNode):
                 ),
                 timeout=bounded_float(kwargs.get("timeout"), "timeout", 1.0, 3600.0, 60.0),
             )
+            endpoint = evo2_endpoint(base_url, "generate")
             prompt = normalize_dna_sequence("ACGT", "dna")
             started = time.monotonic()
             try:
                 body = await client.post_json_ok(
-                    EVO2_ENDPOINT,
+                    endpoint,
                     {"sequence": prompt, "num_tokens": 1, "temperature": 0.7, "top_k": 1},
                 )
             except Exception as exc:
                 payload = {
                     "fixture_mode": False,
                     "ok": False,
-                    "endpoint": EVO2_ENDPOINT,
+                    "endpoint": endpoint,
                     "base_url": base_url,
                     "error": str(redact_for_output(f"{type(exc).__name__}: {exc}")),
                 }
@@ -102,7 +105,7 @@ class NimTestNode(NimInferenceNode):
                 payload = {
                     "fixture_mode": False,
                     "ok": True,
-                    "endpoint": EVO2_ENDPOINT,
+                    "endpoint": endpoint,
                     "base_url": base_url,
                     "latency_ms": latency_ms,
                     "elapsed_ms": body.get("elapsed_ms"),

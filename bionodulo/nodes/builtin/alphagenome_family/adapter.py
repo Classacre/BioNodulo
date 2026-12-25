@@ -172,7 +172,10 @@ class AlphaGenomeIntervalPredictorNode(CommandNode):
                     {
                         "default": "1MB",
                         "options": cls.SEQUENCE_LENGTHS,
-                        "description": "Prediction window size around each interval",
+                        "description": (
+                            "Prediction window size around each interval. An interval longer than the window "
+                            "is scored only over the central window, though its row names the whole interval"
+                        ),
                     },
                 ),
                 "max_intervals": (
@@ -201,7 +204,10 @@ class AlphaGenomeIntervalPredictorNode(CommandNode):
                     {
                         "default": "alphagenome_interval_predictor.py",
                         "advanced": True,
-                        "description": "Path to the Galaxy AlphaGenome interval predictor wrapper script",
+                        "description": (
+                            "Absolute path of the Galaxy AlphaGenome interval predictor wrapper script, outside the workspace. "
+                            "Get it from galaxyproject/tools-iuc: tools/alphagenome/alphagenome_interval_predictor.py"
+                        ),
                     },
                 ),
                 "test_fixture": (
@@ -350,6 +356,8 @@ class AlphaGenomeISMScannerNode(CommandNode):
         organism = str(inputs.get("organism", "human") or "human")
         if organism not in cls.ORGANISMS:
             return f"organism must be one of: {', '.join(cls.ORGANISMS)}"
+        if organism == "mouse" and "POLYADENYLATION" in scorers:
+            return "scorer POLYADENYLATION supports human only; use organism human or leave POLYADENYLATION out"
         sequence_length = str(inputs.get("sequence_length", "1MB") or "1MB")
         if sequence_length not in cls.SEQUENCE_LENGTHS:
             return f"sequence_length must be one of: {', '.join(cls.SEQUENCE_LENGTHS)}"
@@ -419,7 +427,10 @@ class AlphaGenomeISMScannerNode(CommandNode):
                     {
                         "default": "alphagenome_ism_scanner.py",
                         "advanced": True,
-                        "description": "Path to the Galaxy AlphaGenome ISM scanner wrapper script",
+                        "description": (
+                            "Absolute path of the Galaxy AlphaGenome ISM scanner wrapper script, outside the workspace. "
+                            "Get it from galaxyproject/tools-iuc: tools/alphagenome/alphagenome_ism_scanner.py"
+                        ),
                     },
                 ),
                 "test_fixture": (
@@ -635,7 +646,10 @@ class AlphaGenomeSequencePredictorNode(CommandNode):
                     {
                         "default": "alphagenome_sequence_predictor.py",
                         "advanced": True,
-                        "description": "Path to the Galaxy AlphaGenome sequence predictor wrapper script",
+                        "description": (
+                            "Absolute path of the Galaxy AlphaGenome sequence predictor wrapper script, outside the workspace. "
+                            "Get it from galaxyproject/tools-iuc: tools/alphagenome/alphagenome_sequence_predictor.py"
+                        ),
                     },
                 ),
                 "test_fixture": (
@@ -782,7 +796,15 @@ class AlphaGenomeVariantEffectNode(CommandNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "input_vcf": ("VCF", {"description": "VCF containing variants to score with AlphaGenome predict_variant"}),
+                "input_vcf": (
+                    "VCF",
+                    {
+                        "description": (
+                            "VCF containing variants to score with AlphaGenome predict_variant. Only the first ALT "
+                            "allele of each record is scored, and records beyond max_variants are written unscored"
+                        )
+                    },
+                ),
             },
             "optional": {
                 "organism": (
@@ -822,7 +844,10 @@ class AlphaGenomeVariantEffectNode(CommandNode):
                     {
                         "default": "alphagenome_variant_effect.py",
                         "advanced": True,
-                        "description": "Path to the Galaxy AlphaGenome variant effect wrapper script",
+                        "description": (
+                            "Absolute path of the Galaxy AlphaGenome variant effect wrapper script, outside the workspace. "
+                            "Get it from galaxyproject/tools-iuc: tools/alphagenome/alphagenome_variant_effect.py"
+                        ),
                     },
                 ),
                 "test_fixture": (
@@ -964,6 +989,8 @@ class AlphaGenomeVariantScorerNode(CommandNode):
         organism = str(inputs.get("organism", "human") or "human")
         if organism not in cls.ORGANISMS:
             return f"organism must be one of: {', '.join(cls.ORGANISMS)}"
+        if organism == "mouse" and "POLYADENYLATION" in scorers:
+            return "scorer POLYADENYLATION supports human only; use organism human or leave POLYADENYLATION out"
         sequence_length = str(inputs.get("sequence_length", "1MB") or "1MB")
         if sequence_length not in cls.SEQUENCE_LENGTHS:
             return f"sequence_length must be one of: {', '.join(cls.SEQUENCE_LENGTHS)}"
@@ -976,7 +1003,15 @@ class AlphaGenomeVariantScorerNode(CommandNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "input_vcf": ("VCF", {"description": "VCF containing variants to score with AlphaGenome score_variant"}),
+                "input_vcf": (
+                    "VCF",
+                    {
+                        "description": (
+                            "VCF containing variants to score with AlphaGenome score_variant. Only the first ALT "
+                            "allele of each record is scored, and records beyond max_variants are left out"
+                        )
+                    },
+                ),
             },
             "optional": {
                 "organism": (
@@ -1009,7 +1044,10 @@ class AlphaGenomeVariantScorerNode(CommandNode):
                     {
                         "default": "alphagenome_variant_scorer.py",
                         "advanced": True,
-                        "description": "Path to the Galaxy AlphaGenome variant scorer wrapper script",
+                        "description": (
+                            "Absolute path of the Galaxy AlphaGenome variant scorer wrapper script, outside the workspace. "
+                            "Get it from galaxyproject/tools-iuc: tools/alphagenome/alphagenome_variant_scorer.py"
+                        ),
                     },
                 ),
                 "test_fixture": (

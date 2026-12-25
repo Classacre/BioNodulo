@@ -376,3 +376,19 @@ def test_proteinmpnn_environment_package_names_remain_canonical() -> None:
     registry = shared_builtin_registry()
     workflow = {"nodes": [{"id": "design", "type": "proteinmpnn_design"}]}
     assert list(workflow_to_environment_plan(workflow, registry).all_packages) == ["numpy", "python", "pytorch"]
+
+
+@pytest.mark.parametrize(
+    ("backbone", "stem"),
+    [("input_backbone.pdb", "input_backbone"), ("model.pdb1", "model."), ("backbone", "back"), ("a.cif", "a")],
+)
+def test_proteinmpnn_expects_the_file_name_upstream_gives_its_result(tmp_path: Path, backbone: str, stem: str) -> None:
+    node_class = _node_class("proteinmpnn_design")
+    outputs = node_class.PLAN_OUTPUTS({"pdb_path": f"/data/{backbone}"}, tmp_path)
+    assert outputs[1] == tmp_path / "proteinmpnn_design" / "seqs" / f"{stem}.fa"
+
+
+def test_proteinmpnn_chains_are_described_and_given_with_spaces() -> None:
+    node_class = _node_class("proteinmpnn_design")
+    description = node_class.INPUT_TYPES()["optional"]["pdb_path_chains"][1]["description"]
+    assert "separated by spaces" in description

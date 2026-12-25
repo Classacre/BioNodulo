@@ -20,7 +20,11 @@ class FineTuneLLMNode(BaseNode):
     NODE_ID = "fine_tune_llm"
     DISPLAY_NAME = "Fine-Tune LLM"
     CATEGORY = "ai"
-    DESCRIPTION = "Prepare LoRA fine-tuning artifacts for small local language models with an optional local backend."
+    DESCRIPTION = (
+        "Prepare LoRA fine-tuning artifacts for small local language models with an optional local backend. "
+        "Nothing is trained here: the trained adapter appears in model_path/adapter only after you run the "
+        "generated train_lora.py, and the estimated_steps in the metrics are a count, not a result."
+    )
     SEARCH_ALIASES = [
         "fine-tune",
         "finetune",
@@ -37,6 +41,7 @@ class FineTuneLLMNode(BaseNode):
     REQUIRED_CONDA_PACKAGES = ["torch", "transformers", "datasets", "peft", "accelerate"]
     EXPERIMENTAL = True
     VERSION = "0.18.0"
+    CACHE_VERSION = "0.18.0-nolossconfig"
     DOCUMENTATION_URL = "https://huggingface.co/docs/peft/v0.18.0/en/package_reference/lora"
     GIT_URL = "https://github.com/huggingface/peft"
     GIT_COMMIT = "77daa8d3b7decf2b40238ab47e2c1bd0f26c7749"
@@ -401,7 +406,7 @@ def _write_fine_tune_examples(path: Path, examples: list[dict[str, Any]]) -> Non
 def _fine_tune_adapter_config(config: dict[str, Any]) -> dict[str, Any]:
     lora = config["lora"]
     return {
-        "adapter_type": "lora",
+        "peft_type": "LORA",
         "base_model_name_or_path": config["base_model"],
         "bias": "none",
         "inference_mode": False,
@@ -452,7 +457,6 @@ def _fine_tune_metrics(
     validation_chars = sum(int(example.get("char_count", 0)) for example in validation_examples)
     steps_per_epoch = (len(train_examples) + config["batch_size"] - 1) // config["batch_size"]
     estimated_steps = steps_per_epoch * config["epochs"] if train_examples else 0
-    estimated_loss = _deterministic_fine_tune_loss(train_examples, config)
     metrics = {
         "backend": config["training_backend"],
         "base_model": config["base_model"],
@@ -465,7 +469,6 @@ def _fine_tune_metrics(
         "batch_size": config["batch_size"],
         "learning_rate": config["learning_rate"],
         "estimated_steps": estimated_steps,
-        "estimated_train_loss": estimated_loss,
         "device": "cpu" if config["compute_device"] == "auto" else config["compute_device"],
         "lora": config["lora"],
         "artifacts": {
@@ -483,19 +486,6 @@ def _fine_tune_metrics(
     if local_training is not None:
         metrics["local_training"] = local_training
     return metrics
-
-
-def _deterministic_fine_tune_loss(examples: list[dict[str, Any]], config: dict[str, Any]) -> float:
-    if not examples:
-        return 0.0
-    digest = hashlib.sha256()
-    digest.update(str(config["base_model"]).encode("utf-8"))
-    for example in examples:
-        digest.update(str(example.get("sha256", "")).encode("utf-8"))
-    seed = int(digest.hexdigest()[:8], 16)
-    size_factor = min(1.0, sum(int(example.get("char_count", 0)) for example in examples) / 10000.0)
-    base = 1.0 + (seed % 1000) / 1000.0
-    return round(max(0.05, base - (0.25 * size_factor)), 4)
 
 
 def _ensure_local_fine_tune_backend() -> None:
