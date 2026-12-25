@@ -278,6 +278,27 @@ def test_a_python_tool_alone_in_its_environment_keeps_the_apps_interpreter(
     assert identity["packages"]["python"] == "3.12.*"
 
 
+def test_the_vcf_decompose_step_keeps_a_version_that_can_be_installed(
+    builtin_registry: NodeRegistry,
+) -> None:
+    """It names vcflib 1.0.9, the vcflib family 1.0.15; only one of them may be in one environment.
+
+    So the step stays in the common environment with the version the whole app
+    shares, beside the pinned htslib, and the family gets its own.
+    """
+    decompose = _identity("vcf_decompose", builtin_registry)
+    assert decompose["name"] == "default"
+    assert (decompose["packages"]["vcflib"], decompose["packages"]["htslib"]) == ("1.0.9", "1.23.1")
+    assert _identity("vcflib_vcfwave", builtin_registry) == {
+        "name": "vcflib",
+        "packages": {"vcflib": "==1.0.15"},
+    }
+
+    found = json.loads(SOLVED_PACKAGES.read_text(encoding="utf-8"))["versions"]
+    assert {"1.0.9", "1.0.15"} <= set(found["vcflib"])
+    assert "1.23.1" in found["htslib"]
+
+
 def test_every_version_a_node_names_reaches_its_environment(builtin_registry: NodeRegistry) -> None:
     unmet: dict[tuple[str, str], str] = {}
     for node_id, node_class in _active_nodes(builtin_registry):
