@@ -143,3 +143,4 @@ class SeqkitBamNode(ExtraFiles, SeqkitBase):
         return command
 
     SHELL = True
+    FILES_IN_TEXT = {"tool": "words"}

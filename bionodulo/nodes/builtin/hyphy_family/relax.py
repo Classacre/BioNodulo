@@ -30,6 +30,7 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
         "synonymous rate variation",
         "phylogenetics",
     ]
+    FILES_IN_TEXT = {"input_data_and_tree": "json"}
     RETURN_TYPES = ("JSON", "TEXT")
     RETURN_NAMES = ("relax_output", "relax_md_report")
     REQUIRED_EXECUTABLES = ["hyphy"]

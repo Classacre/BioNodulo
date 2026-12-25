@@ -12,7 +12,7 @@ import json
 import os
 import stat
 from pathlib import Path
-from typing import Any, BinaryIO, Collection
+from typing import Any, BinaryIO, Collection, Sequence
 
 from diskcache import Cache as DiskCache
 
@@ -38,6 +38,18 @@ DIRECTORY_SAMPLED_FILES = 1_000
 DIRECTORY_SAMPLED_BYTES = 32 * 1024 * 1024
 
 _SAMPLE_BLOCK = 1024 * 1024
+# In fast mode a single input file is read whole up to this size, so that no
+# edit of a table is missed; a larger one is sampled. Measured on an NVMe disk
+# with a file that was not in memory: 0.02 s for 16 MiB, 0.08 s for 64 MiB,
+# 0.33 s for 256 MiB, and 0.007 s for the samples of a file of any size. A
+# network disk of 125 MB/s needs 0.5 s for 64 MiB and 2 s for 256 MiB. Every
+# step that reads the file pays that again on every run, a cached one too,
+# which is why the limit is not higher, and why the files of one step are read
+# whole up to WHOLE_FILES_LIMIT together: a list of 500 read files stays quick.
+WHOLE_FILE_LIMIT = 64 * 1024 * 1024
+WHOLE_FILES_LIMIT = 1024 * 1024 * 1024
+# The three samples of a file up to this size are all of it.
+_SAMPLES_ARE_ALL = 2 * _SAMPLE_BLOCK
 
 # Words in a parameter name that mark a directory the node writes to or
 # scratches in. Such a directory is not an input: its content changes with
@@ -172,11 +184,22 @@ def _named_place(value: str) -> str:
 
     The nodes that open a file in the app's own Python expand it, so a
     changed file under the home folder must change the key as well. A text
-    that only begins with ``~`` (a formula) is no path.
+    that only begins with ``~`` (a formula) is no path. Most nodes also strip
+    the blanks that came with a pasted path, so where nothing is called what
+    the text says, it names the path without them.
     """
+    bare = value.strip()
+    if bare != value and bare and not os.path.lexists(value):
+        value = bare
     if value.startswith("~") and ("/" in value or os.sep in value):
         return os.path.expanduser(value)
     return value
+
+
+class _Fingerprints(dict[str, str | None]):
+    """The fingerprint of each path a step's key asks about, and how many bytes of those files were read whole."""
+
+    read_whole = 0
 
 
 def _is_directory_input(value: str) -> bool:
@@ -351,6 +374,7 @@ class CacheStore:
         node_class: Any = None,
         read_params: dict[str, Any] | None = None,
         read_inputs: dict[str, Any] | None = None,
+        also_read: Sequence[str] = (),
     ) -> str:
         """Return the cache key for one node execution.
 
@@ -365,15 +389,18 @@ class CacheStore:
         written as the node will open it; the files are read from there. A
         value that names no file or folder stands in the key as *params* and
         *inputs* hold it. Without them each path is read as it is written.
+        *also_read* are the paths of files the node reads although no value is
+        the path of them; the content of those that exist is part of the key.
         """
         written, read = directory_input_roles(node_type, node_class)
-        seen: dict[str, str | None] = {}
+        seen = _Fingerprints()
         input_fingerprints = self.fingerprint_inputs(
             inputs if read_inputs is None else read_inputs, hash_mode, seen=seen, written=written, read=read
         )
         param_fingerprints = self.fingerprint_inputs(
             params if read_params is None else read_params, hash_mode, seen=seen, written=written, read=read
         )
+        other_fingerprints = self.fingerprint_inputs({"read": list(also_read)}, hash_mode, seen=seen)
         return self.cache_key_for_node(
             node_id="",
             node_type=node_type,
@@ -384,6 +411,7 @@ class CacheStore:
             input_fingerprints={
                 **{f"in:{k}": v for k, v in input_fingerprints.items()},
                 **{f"param:{k}": v for k, v in param_fingerprints.items()},
+                **{f"also:{k}": v for k, v in other_fingerprints.items()},
             },
             is_changed=is_changed,
         )
@@ -458,7 +486,7 @@ class CacheStore:
         values: dict[str, Any] | None,
         mode: str = "fast",
         *,
-        seen: dict[str, str | None] | None = None,
+        seen: _Fingerprints | None = None,
         written: Collection[str] = (),
         read: Collection[str] = (),
     ) -> dict[str, str]:
@@ -474,9 +502,11 @@ class CacheStore:
         :class:`_Content`).
 
         ``mode`` selects the trade-off for files:
-        - ``"fast"`` (default): sampled content hash (size + first/middle/last
-          1MB blocks) — content-addressed, path-independent, and fast for any
-          file size. Two files with identical content produce identical
+        - ``"fast"`` (default): a SHA-256 of the full contents up to
+          ``WHOLE_FILE_LIMIT`` (and ``WHOLE_FILES_LIMIT`` for all files of one
+          step), a sampled content hash (size + first/middle/last 1 MiB
+          blocks) above it — content-addressed, path-independent, and fast for
+          any file size. Two files with identical content produce identical
           fingerprints regardless of when they were created or where they live,
           so a rerun on a recovered worker hits the cache instead of
           recomputing everything from scratch.
@@ -494,13 +524,19 @@ class CacheStore:
             return {}
 
         result: dict[str, str] = {}
-        known: dict[str, str | None] = {} if seen is None else seen
+        known = _Fingerprints() if seen is None else seen
 
         def _fingerprint(path: str) -> str | None:
             try:
                 with open(path, "rb") as handle:
                     content = _Content(handle)
                     if mode == "strong":
+                        return f"sha256:{_sha256_content(content)}"
+                    if (
+                        _SAMPLES_ARE_ALL < content.size <= WHOLE_FILE_LIMIT
+                        and known.read_whole + content.size <= WHOLE_FILES_LIMIT
+                    ):
+                        known.read_whole += content.size
                         return f"sha256:{_sha256_content(content)}"
                     # Sampled content hash: fast for any file size (< 1s for a
                     # 467 GB POD5) and content-addressed, so recovery from a
@@ -544,7 +580,9 @@ class CacheStore:
         def _written(key: str) -> bool:
             return writes_to_directory(key, written, read)
 
-        for key, value in values.items():
+        # In the order of the names, so that which files are still read whole
+        # does not depend on the order a workflow file lists its values in.
+        for key, value in sorted(values.items(), key=lambda item: str(item[0])):
             _walk(str(key), value, not _written(str(key)))
         return result
 
@@ -560,8 +598,8 @@ class CacheStore:
 
         Cache keys must be path-independent so a rerun in a fresh run directory
         still hits entries written by an earlier run: two inputs with identical
-        file *contents* (in ``fast`` mode: the same size and the same sampled
-        blocks) key the same even when the producing run stored them at
+        file *contents* (in ``fast`` mode above the limit for whole files: the
+        same size and the same sampled blocks) key the same even when the producing run stored them at
         different absolute paths. Non-file values (sequences, JSON blobs,
         numbers) are copied unchanged. With ``mode == 'off'`` the input is
         returned as-is (legacy path-keyed behaviour). Pass *fingerprints* (the

@@ -28,6 +28,7 @@ class RPlotNode(PreparedRScriptNode):
     DISPLAY_NAME = "R Plot"
     DESCRIPTION = "Generate a source-pinned ggplot2 PNG from named CSV columns."
     SEARCH_ALIASES = ["BioNodulo builtin", "R", "ggplot2", "plot", "chart", "visualization"]
+    FILES_IN_TEXT = {"custom_script": "words"}
     RETURN_TYPES = ("IMAGE",)
     RETURN_NAMES = ("plot_png",)
     OUTPUT_NODE = True

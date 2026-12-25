@@ -449,6 +449,7 @@ class DataValidatorNode(WorkflowEnhancementContract):
     CATEGORY = "workflow"
     DESCRIPTION = "Validate data quality, file format, required fields, record counts, and checksums"
     SEARCH_ALIASES = ["validate", "validator", "qc", "check", "verify", "sanity", "format"]
+    FILES_IN_TEXT = {"input": "path"}
     RETURN_TYPES = ("ANY", "BOOLEAN", "JSON", "FILE", "FASTQ")
     RETURN_NAMES = ("passthrough", "passed", "validation_report", "report_file", "validated_fastq")
     REQUIRES_EXTERNAL_TOOLS = False
@@ -1261,6 +1262,7 @@ class CompareResultsNode(WorkflowEnhancementContract):
     CATEGORY = "workflow"
     DESCRIPTION = "Compare outputs from two branches. Diff, checksum, or statistical comparison. Generate comparison report."
     SEARCH_ALIASES = ["compare", "diff", "checksum", "validate", "benchmark", "test"]
+    FILES_IN_TEXT = {"result_a": "path", "result_b": "path"}
     RETURN_TYPES = ("JSON", "BOOLEAN", "FILE")
     RETURN_NAMES = ("comparison_report", "match", "diff_file")
     REQUIRES_EXTERNAL_TOOLS = False

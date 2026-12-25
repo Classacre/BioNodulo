@@ -4,7 +4,8 @@ Everything under a secret-named group is hidden in its own place, and the same
 text was hidden everywhere else in the file with it, so the assistant saw
 ``***`` for a region or a bucket it had every reason to read. Only a leaf whose
 own name says it is a setting, and whose text the value rule leaves alone, is
-no longer gathered as a copy of a secret.
+no longer gathered as a copy of a secret, and only in a group that describes a
+connection: under ``passwords`` the name of a member says whose password it is.
 """
 
 from __future__ import annotations
@@ -57,6 +58,34 @@ def test_a_credential_under_an_ordinary_name_is_hidden_wherever_it_stands(tmp_pa
 
     assert key_id not in json.dumps(content)
     assert content["note"] == {"user": REDACTED}
+
+
+@pytest.mark.parametrize("group", ["passwords", "secrets", "db_passwords", "clientSecrets", "api_tokens", "apiKeys"])
+@pytest.mark.parametrize("member", ["database", "user", "project", "host"])
+def test_in_a_group_of_secrets_a_member_s_name_says_whose_it_is(tmp_path: Path, group: str, member: str) -> None:
+    document = {group: {member: KEY, "nested": {"region": "Zq7-xKv9"}}, "steps": [KEY, "Zq7-xKv9", REGION]}
+
+    content = json.loads(_read(tmp_path, "config.json", json.dumps(document))["content"])
+
+    assert content == {group: REDACTED, "steps": [REDACTED, REDACTED, REGION]}
+
+
+@pytest.mark.parametrize("group", ["credentials", "aws_credentials", "dbCredentials", "auth", "basic-auth", "dsn"])
+def test_a_group_that_describes_a_connection_keeps_its_settings_readable(tmp_path: Path, group: str) -> None:
+    document = {group: {"region": REGION, "password": KEY, "main": {"user": "ada"}}, "steps": [KEY, REGION, "ada"]}
+
+    content = json.loads(_read(tmp_path, "config.json", json.dumps(document))["content"])
+
+    assert content == {group: REDACTED, "steps": [REDACTED, REGION, "ada"]}
+
+
+@pytest.mark.parametrize("inner", ["passwords", "tokens", "keys", "secrets"])
+def test_a_group_of_secrets_inside_a_connection_is_one_of_secrets(tmp_path: Path, inner: str) -> None:
+    document = {"credentials": {"region": REGION, inner: {"project": KEY}}, "steps": [KEY, REGION]}
+
+    content = json.loads(_read(tmp_path, "config.json", json.dumps(document))["content"])
+
+    assert content == {"credentials": REDACTED, "steps": [REDACTED, REGION]}
 
 
 def test_the_list_of_ordinary_names_holds_no_name_a_secret_goes_by() -> None:

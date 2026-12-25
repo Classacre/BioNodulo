@@ -59,6 +59,7 @@ class CampaignConfigBuilderNode(MLDesignNode):
         "design of experiments",
         "grid",
     ]
+    FILES_IN_TEXT = {"targets": "name path"}
     RETURN_TYPES = ("TSV", "JSONL", "JSONL", "JSON", "JSON", "JSONL")
     RETURN_NAMES = ("pairs", "pairs_jsonl", "targets_jsonl", "config", "weights", "ablations_jsonl")
 

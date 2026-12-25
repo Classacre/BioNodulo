@@ -89,3 +89,5 @@ class CsvtkSortNode(CsvtkBase):
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('table', "")))
         return command
+
+    FILES_IN_TEXT = {"levels": "name:path"}

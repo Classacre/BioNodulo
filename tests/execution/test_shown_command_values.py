@@ -18,6 +18,7 @@ from bionodulo.execution.engine.dry_run import redact_command
 from bionodulo.execution.executor import ExecutionContext
 from bionodulo.execution.subprocess_runner import CommandExecutionError, display_command
 from bionodulo.nodes.builtin.assembly_family.biscot import BiSCoTNode
+from bionodulo.nodes.builtin.csvtk_family.csvtk_gather import CsvtkGatherNode
 from bionodulo.nodes.command_node import CommandNode, render_command_for_run
 
 # Eight characters, so it is hidden wherever it stands.
@@ -66,14 +67,20 @@ def _context(tmp_path: Path, events: list[dict[str, Any]]) -> ExecutionContext:
     )
 
 
-async def _shown_by_the_run(node_class: type[CommandNode], tmp_path: Path, **inputs: Any) -> str:
-    """The command line the engine shows for a real run of *node_class*."""
+async def _line_and_error(node_class: type[CommandNode], tmp_path: Path, **inputs: Any) -> tuple[str, str]:
+    """The command line the engine shows for a real run of *node_class*, and the text of the error it ends in."""
     events: list[dict[str, Any]] = []
-    with pytest.raises(CommandExecutionError):
+    # Without a shell a tool that is not installed here is a file that is not found.
+    with pytest.raises((CommandExecutionError, FileNotFoundError)) as raised:
         await node_class().run(context=_context(tmp_path, events), output_dir=tmp_path, **inputs)
-    return next(
+    line = next(
         event["message"][len(STARTING) :] for event in events if event["message"].startswith(STARTING)
     )
+    return line, str(raised.value)
+
+
+async def _shown_by_the_run(node_class: type[CommandNode], tmp_path: Path, **inputs: Any) -> str:
+    return (await _line_and_error(node_class, tmp_path, **inputs))[0]
 
 
 @pytest.mark.asyncio
@@ -99,6 +106,40 @@ async def test_a_secret_argument_of_a_shell_command_is_hidden_in_the_run_s_own_l
     assert "fetchtool *** --out table.tsv" in shown
     # The same places: the preview hides the same command line in the same way.
     assert preview == shown
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("node_class", [PlainArgumentList, PlainArgumentShell])
+@pytest.mark.parametrize("secret", ["it's$mine99", "a'b\"c99xx", "O'Brien\\2024", "q9'`x`", "ab'$1", "two w'rds $9"])
+async def test_a_password_that_is_quoted_for_showing_is_hidden_in_the_line_and_in_the_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, node_class: type[CommandNode], secret: str
+) -> None:
+    # An argument with an apostrophe is shown in double quotes, where the shell's own characters are escaped: the value
+    # does not stand there as it is, so it has to be masked before.
+    with caplog.at_level("INFO"):
+        line, error = await _line_and_error(node_class, tmp_path, api_key=secret)
+
+    assert "fetchtool *** --out table.tsv" in line
+    assert "fetchtool *** --out table.tsv" in error
+    logged = [record.getMessage() for record in caplog.records if "fetchtool" in record.getMessage()]
+    assert logged and all("fetchtool *** --out table.tsv" in message for message in logged)
+
+
+@pytest.mark.asyncio
+async def test_a_column_name_is_readable_also_where_it_is_part_of_a_path(tmp_path: Path) -> None:
+    # The ``key`` of CSVTK Gather names a column. It is long enough to be hidden inside a longer text as well.
+    folder = tmp_path / "treatment"
+    folder.mkdir()
+    inputs = {"table": f"{folder.as_posix()}/in.tsv", "fields": "2-", "key": "treatment", "value": "count"}
+
+    shown = await _shown_by_the_run(CsvtkGatherNode, folder, **inputs)
+
+    assert "--key treatment --value count" in shown
+    assert f"{folder.as_posix()}/in.tsv" in shown
+    assert "***" not in shown
+    # A step that is not in the list keeps hiding it, in the path too.
+    hidden = redact_command(["tool", "--in", "/data/treatment/in.tsv", "treatment"], {"key": "treatment"}, "another_step")
+    assert hidden == ["tool", "--in", "/data/***/in.tsv", "***"]
 
 
 @pytest.mark.asyncio

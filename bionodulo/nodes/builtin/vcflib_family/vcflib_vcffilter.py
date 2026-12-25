@@ -95,3 +95,5 @@ class VcflibVcffilterNode(VcflibBase):
                 command.extend([token, str(value)])
         command.append(str(inputs.get('input', "")))
         return command
+
+    FILES_BESIDE = {"input": (".tbi",)}

@@ -122,7 +122,7 @@ export function isSecretKey(key: unknown): boolean {
     && endsLikeSecret(words.slice(0, index + 1).join('')));
 }
 
-function holdsMembers(key: unknown): boolean {
+export function holdsMembers(key: unknown): boolean {
   const words = nameWords(key);
   return MEMBER_LISTS.some(ending => ending.every((word, index) => words[words.length - ending.length + index] === word));
 }

@@ -897,7 +897,8 @@ async def desktop_get_run(run_id: str) -> Any:
 async def desktop_get_run_logs(run_id: str, offset: int = 0, limit: int = 200) -> Any:
     """Get per-node stdout/stderr logs for a local run.
 
-    Passwords, tokens and keys in the logs read ***.
+    Passwords, tokens and keys in the logs read ***. A line longer than about
+    65,000 characters is cut and ends in "[... N more characters]".
 
     Args:
         run_id: The local run id.
