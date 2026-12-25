@@ -1,0 +1,159 @@
+[
+  {
+    "finding": "N0973",
+    "node": "mashmap",
+    "why": "MashMap wrote its mappings to mashmap.out in the step folder and the node returned an empty capture of the terminal output",
+    "source": "https://raw.githubusercontent.com/marbl/MashMap/v3.1.3/src/map/include/parseCmdArgs.hpp",
+    "inputs": {"query": ["{tmp}/query.fa"], "reflist": ["{tmp}/ref.fa"]},
+    "has": [" -o ", "run/mashmap/mashmap.out"],
+    "lacks": [">"],
+    "files": ["mashmap.out"]
+  },
+  {
+    "finding": "N0974",
+    "node": "mash_paste",
+    "why": "Two sketches with the same file name were linked under one name, so the same sketch was pasted twice",
+    "source": "https://raw.githubusercontent.com/marbl/Mash/v2.3/src/mash/CommandPaste.cpp",
+    "inputs": {"msh_files": ["{tmp}/a/sketch.msh", "{tmp}/b/sketch.msh"]},
+    "make": {"a/sketch.msh": "a", "b/sketch.msh": "b"},
+    "has": [
+      "ln -sf {tmp}/a/sketch.msh 1_sketch.msh",
+      "ln -sf {tmp}/b/sketch.msh 2_sketch.msh",
+      " 1_sketch.msh 2_sketch.msh\n"
+    ]
+  },
+  {
+    "finding": "N0978",
+    "node": "mashmap",
+    "why": "MashMap stops below 50 percent identity",
+    "source": "https://raw.githubusercontent.com/marbl/MashMap/v3.1.3/src/map/include/parseCmdArgs.hpp",
+    "inputs": {"query": ["{tmp}/query.fa"], "reflist": ["{tmp}/ref.fa"], "perc_identity": 30},
+    "refuses": "perc_identity 30 is not possible: MashMap needs a value from 50 to 100"
+  },
+  {
+    "finding": "N0979",
+    "node": "mashmap",
+    "why": "MashMap stops when the segment length is below 100 bp",
+    "source": "https://raw.githubusercontent.com/marbl/MashMap/v3.1.3/src/map/include/parseCmdArgs.hpp",
+    "inputs": {"query": ["{tmp}/query.fa"], "reflist": ["{tmp}/ref.fa"], "seqLength": 50},
+    "refuses": "seqLength 50 is too short: MashMap needs at least 100"
+  },
+  {
+    "finding": "N0981",
+    "node": "mummer4_mummer",
+    "why": "mummer never reads -threads for the queries; without -qthreads it takes every core of the machine",
+    "source": "https://raw.githubusercontent.com/mummer4/mummer/v4.0.1/src/essaMEM/mummer.cpp",
+    "inputs": {"reference_sequence": "{tmp}/ref.fa", "query_sequence": ["{tmp}/query.fa"]},
+    "make": {"ref.fa": ">r\nACGT\n", "query.fa": ">q\nACGT\n"},
+    "has": ["-qthreads\n1\n"]
+  },
+  {
+    "finding": "N0981",
+    "node": "mummer4_mummer",
+    "why": "An explicit number of query threads still wins",
+    "source": "https://raw.githubusercontent.com/mummer4/mummer/v4.0.1/src/essaMEM/mummer.cpp",
+    "inputs": {"reference_sequence": "{tmp}/ref.fa", "query_sequence": ["{tmp}/query.fa"], "threads": 8, "query_threads": 2},
+    "make": {"ref.fa": ">r\nACGT\n", "query.fa": ">q\nACGT\n"},
+    "has": ["-qthreads\n2\n"],
+    "lacks": ["-qthreads\n8\n"]
+  },
+  {
+    "finding": "N0994",
+    "node": "allegro",
+    "why": "Allegro cannot simulate in a run that also analyses, and this node always analyses, so every simulation run stopped",
+    "source": "https://www.readkong.com/page/allegro-version-1-2-manual-3653961",
+    "inputs": {"inp_ped": "{tmp}/x.pre", "inp_dat": "{tmp}/x.dat", "simulate": true},
+    "refuses": "simulate is not available"
+  },
+  {
+    "finding": "N0997",
+    "node": "allegro",
+    "why": "The prior and posterior files of the pairwise analysis were written but not returned",
+    "source": "https://www.readkong.com/page/allegro-version-1-2-manual-3653961",
+    "inputs": {"inp_ped": "{tmp}/x.pre", "inp_dat": "{tmp}/x.dat", "pairwise": true, "linkage_mptspt": "spt"},
+    "files": ["linkage.fparam", "combined_scores.txt", "prior.spt", "posterior.spt"]
+  },
+  {
+    "finding": "N0999",
+    "node": "allegro",
+    "why": "MAXSTEPLENGTH takes any interval above 0; the manual's own example is below 1 cM",
+    "source": "https://www.readkong.com/page/allegro-version-1-2-manual-3653961",
+    "inputs": {"inp_ped": "{tmp}/x.pre", "inp_dat": "{tmp}/x.dat", "steps_type": "MAXSTEPLENGTH", "max_step_length": 0.6},
+    "files": ["linkage.fparam", "combined_scores.txt"]
+  },
+  {
+    "finding": "N1000",
+    "node": "allegro",
+    "why": "The placeholder p0/p1/p2 was passed to Allegro, which reads letters as 0 and computed a model without penetrance",
+    "source": "https://www.readkong.com/page/allegro-version-1-2-manual-3653961",
+    "inputs": {"inp_ped": "{tmp}/x.pre", "inp_dat": "{tmp}/x.dat", "linkage_type": "classical", "custom_freqs": true, "par_freq": 0.01, "par_pen": "p0/p1/p2"},
+    "refuses": "par_pen 'p0/p1/p2'"
+  },
+  {
+    "finding": "N1000",
+    "node": "allegro",
+    "why": "An allele frequency of 0 describes no disease model",
+    "source": "https://www.readkong.com/page/allegro-version-1-2-manual-3653961",
+    "inputs": {"inp_ped": "{tmp}/x.pre", "inp_dat": "{tmp}/x.dat", "linkage_type": "classical", "custom_freqs": true, "par_pen": "0.01/0.9/0.9"},
+    "refuses": "par_freq 0"
+  },
+  {
+    "finding": "N1000",
+    "node": "allegro",
+    "why": "An X-linked model takes five penetrances",
+    "source": "https://www.readkong.com/page/allegro-version-1-2-manual-3653961",
+    "inputs": {"inp_ped": "{tmp}/x.pre", "inp_dat": "{tmp}/x.dat", "linkage_type": "classical", "custom_freqs": true, "par_freq": 0.01, "par_pen": "0.01/0.9/0.9", "xlinked": "X"},
+    "refuses": "5 numbers"
+  },
+  {
+    "finding": "N1009",
+    "node": "allegro",
+    "why": "Without custom frequencies Allegro drops X without a word",
+    "source": "https://www.readkong.com/page/allegro-version-1-2-manual-3653961",
+    "inputs": {"inp_ped": "{tmp}/x.pre", "inp_dat": "{tmp}/x.dat", "xlinked": "X"},
+    "refuses": "xlinked 'X'"
+  },
+  {
+    "finding": "N1010",
+    "node": "allegro",
+    "why": "The letters mm/mf/ff were written into the model line; Allegro reads them as three zeros and every score was 0",
+    "source": "https://www.readkong.com/page/allegro-version-1-2-manual-3653961",
+    "inputs": {"inp_ped": "{tmp}/x.pre", "inp_dat": "{tmp}/x.dat", "linkage_type": "allele_sharing", "linkage_scoring": "ps:mm/mf/ff"},
+    "refuses": "ps_weights"
+  },
+  {
+    "finding": "N1001",
+    "node": "bax2bam",
+    "why": "Several pulse features are a comma list; the node took only one name",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/bax2bam/bax2bam.xml",
+    "inputs": {"files": ["{tmp}/a.bax.h5"], "pulsefeatures": "DeletionQV, IPD"},
+    "has": ["--pulsefeatures=DeletionQV,IPD"]
+  },
+  {
+    "finding": "N1004",
+    "node": "dorado_correct",
+    "why": "Dorado takes one of the letters K, M or G and stops on anything else",
+    "source": "https://raw.githubusercontent.com/nanoporetech/dorado/v0.9.6/dorado/utils/arg_parse_ext.h",
+    "inputs": {"reads": "{tmp}/reads.fastq", "model": "{tmp}/model", "index_size": "8GB"},
+    "make": {"reads.fastq": "@r\nACGT\n+\nIIII\n", "model/config.toml": "x"},
+    "refuses": "index_size '8GB'"
+  },
+  {
+    "finding": "N1005",
+    "node": "medaka",
+    "why": "Medaka 2.0.1 opens only .tar.gz and .hdf5 model files",
+    "source": "https://raw.githubusercontent.com/nanoporetech/medaka/v2.0.1/medaka/models.py",
+    "inputs": {"reads": "{tmp}/reads.fastq", "draft": "{tmp}/draft.fa", "model": "{tmp}/model.hdf"},
+    "make": {"reads.fastq": "@r\nACGT\n+\nIIII\n", "draft.fa": ">d\nACGT\n", "model.hdf": "x"},
+    "refuses": "Medaka 2.0.1 does not open .hdf files"
+  },
+  {
+    "finding": "N1006",
+    "node": "medaka_consensus",
+    "why": "Medaka 2.0.1 opens only .tar.gz and .hdf5 model files",
+    "source": "https://raw.githubusercontent.com/nanoporetech/medaka/v2.0.1/medaka/models.py",
+    "inputs": {"reads": "{tmp}/reads.fastq", "draft": "{tmp}/draft.fa", "model": "{tmp}/model.hdf"},
+    "make": {"reads.fastq": "@r\nACGT\n+\nIIII\n", "draft.fa": ">d\nACGT\n", "model.hdf": "x"},
+    "refuses": "Medaka 2.0.1 does not open .hdf files"
+  }
+]

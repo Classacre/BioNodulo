@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from bionodulo.execution.engine.inputs import list_input_ports
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import (
     AGGRESSIVE,
@@ -15,6 +16,8 @@ from bionodulo.nodes.builtin.comparative_genomics_family.contracts import (
     TOOLS_IUC_GIT_COMMIT,
 )
 from bionodulo.nodes.registry import NodeRegistry
+from bionodulo.workflow.validation import validate_workflow
+from tests.support.builtin_registry import shared_builtin_registry as _node_classes_registry
 
 
 HYPHY_IDS = (
@@ -118,6 +121,9 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
     overrides = {
         "hyphy_annotate": {"regexp": "sample.*"},
         "customize_metaphlan_database": {"operation": "keep_markers", "markers": "/inputs/markers.txt"},
+        # Which read inputs a mash step needs depends on the layout, so none of them is required.
+        "mash_screen": {"pool": "/inputs/pool.fastq"},
+        "mash_sketch": {"reads": "/inputs/reads.fastq"},
     }
     inputs.update(overrides.get(node_class.NODE_ID, {}))
     return inputs
@@ -266,7 +272,7 @@ def test_conditional_contracts_fail_closed(node_id: str, inputs: dict[str, Any],
         (
             "mashmap",
             {"query": ["/q.fa"], "reflist": ["/r.fa"], "output": "/work/mashmap"},
-            ("mashmap", "--perc_identity 85.0", "-r /r.fa", "-q /q.fa", "> /work/mashmap/mashmap.out"),
+            ("mashmap", "--perc_identity 85.0", "-r /r.fa", "-q /q.fa", "-o /work/mashmap/mashmap.out"),
         ),
         (
             "fastani",
@@ -283,3 +289,28 @@ def test_representative_argv_ordering(
     command = _command_text(_node_classes()[node_id].render_command(inputs))
     positions = [command.index(fragment) for fragment in ordered_fragments]
     assert positions == sorted(positions)
+
+
+def test_mash_paste_takes_every_sketch_linked_into_it() -> None:
+    registry = _node_classes_registry()
+
+    assert "msh_files" in list_input_ports(registry, {"type": "mash_paste"})
+
+
+@pytest.mark.parametrize(
+    ("node_id", "params"),
+    [
+        ("mash_sketch", {"reads": "/reads.fastq"}),
+        ("mash_sketch", {"reads_input_selector": "paired", "reads_1": "/r1.fastq", "reads_2": "/r2.fastq"}),
+        ("mash_sketch", {"reads_assembly_selector": "assembly", "assembly": "/contigs.fa"}),
+        ("mash_screen", {"queries": "/q.msh", "pool": "/reads.fastq"}),
+        ("mash_screen", {"queries": "/q.msh", "pool_input_selector": "paired", "pool_1": "/r1.fq", "pool_2": "/r2.fq"}),
+    ],
+)
+def test_a_mash_step_needs_only_the_inputs_of_its_read_layout(node_id: str, params: dict[str, Any]) -> None:
+    workflow = {"nodes": [{"id": "step", "type": node_id, "params": params}], "edges": []}
+
+    result = validate_workflow(workflow, _node_classes_registry())
+
+    assert result.errors == []
+    assert _node_classes_registry().get(node_id).VALIDATE_INPUTS(params) is True

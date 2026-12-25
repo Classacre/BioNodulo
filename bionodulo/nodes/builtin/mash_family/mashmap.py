@@ -42,6 +42,7 @@ class MashMapNode(ToolsIUCCommandContract):
         "A Fast Approximate Algorithm for Mapping Long Reads to Large Reference Databases."
     )
     VERSION = "3.1.3"
+    CACHE_VERSION = "3.1.3-outfile"
     SHELL = True
     FILTER_MODES = ("map", "one-to-one", "none")
 
@@ -110,7 +111,7 @@ class MashMapNode(ToolsIUCCommandContract):
             cmd.extend(["-q", query_files[0]])
         else:
             cmd.extend(["--ql", query_list])
-        _add_shell_redirect(cmd, f"{out}/mashmap.out")
+        cmd.extend(["-o", f"{out}/mashmap.out"])
         commands.append(_shell_join(cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}"))
         return " && ".join(commands)
 
@@ -127,11 +128,11 @@ class MashMapNode(ToolsIUCCommandContract):
         if not _as_list(inputs.get("reflist")):
             return "At least one reference sequence is required"
         perc_identity = float(inputs.get("perc_identity", 85.0))
-        if perc_identity < 0 or perc_identity > 100:
-            return "perc_identity must be between 0 and 100"
+        if not 50 <= perc_identity <= 100:
+            return f"perc_identity {perc_identity:g} is not possible: MashMap needs a value from 50 to 100"
         seq_length = int(inputs.get("seqLength", 5000))
-        if seq_length < 1:
-            return "seqLength must be at least 1"
+        if seq_length < 100:
+            return f"seqLength {seq_length} is too short: MashMap needs at least 100"
         sketch_size = int(inputs.get("sketchSize", 0) or 0)
         if sketch_size < 0:
             return "sketchSize must be at least 0"
@@ -164,11 +165,11 @@ class MashMapNode(ToolsIUCCommandContract):
             "optional": {
                 "perc_identity": (
                     "FLOAT",
-                    {"default": 85.0, "min": 0, "max": 100, "description": "Minimum identity threshold to report"},
+                    {"default": 85.0, "min": 50, "max": 100, "description": "Minimum identity to report, in percent (50 to 100)"},
                 ),
                 "seqLength": (
                     "INT",
-                    {"default": 5000, "min": 1, "description": "Minimum segment length in base pairs"},
+                    {"default": 5000, "min": 100, "description": "Minimum segment length in base pairs (at least 100)"},
                 ),
                 "sketchSize": (
                     "INT",
@@ -180,7 +181,14 @@ class MashMapNode(ToolsIUCCommandContract):
                 ),
                 "kmerThreshold": (
                     "FLOAT",
-                    {"default": "", "min": 0.0, "description": "Ignore the top fraction of most frequent k-mer windows"},
+                    {
+                        "default": "",
+                        "min": 0.0,
+                        "description": (
+                            "Ignore this percentage (0 to 100) of the most frequent k-mer windows; "
+                            "empty uses MashMap's 0.001 percent"
+                        ),
+                    },
                 ),
                 "kmerComplexity": (
                     "FLOAT",

@@ -65,9 +65,6 @@ class WorkflowTriggerRunner:
                     continue
                 if self._submission_acknowledges_trigger(submitted):
                     self._advance_file_watch_baseline_with_error_capture(trigger, errors)
-        else:
-            for trigger in due_file_watch_triggers:
-                self._advance_file_watch_baseline_with_error_capture(trigger, errors)
 
         return {
             "trigger_dir": str(self.trigger_dir),

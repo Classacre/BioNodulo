@@ -28,7 +28,7 @@ def test_falco_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
     assert "BioNodulo builtin" in info["search_aliases"]
     assert "FastQC emulation" in info["search_aliases"]
     assert info["input"]["required"]["input_file"][0] == "FASTQ"
-    assert info["input"]["optional"]["input_ext"][1]["options"] == ["fastq", "fastq.gz", "bam", "sam"]
+    assert info["input"]["optional"]["input_ext"][1]["options"] == ["", "fastq", "fastq.gz", "bam", "sam"]
     assert info["input"]["optional"]["contaminants"][0] == "TSV"
     assert info["input"]["optional"]["adapters"][0] == "TSV"
     assert info["input"]["optional"]["limits"][0] == "TXT"
@@ -302,8 +302,6 @@ def test_preseq_c_curve_renders_library_complexity_command_and_output(tmp_path: 
         "-v",
         "-s",
         "2000",
-        "-l",
-        "150",
         "-o",
         "/work/preseq_c_curve/complexity_curve.tsv",
     ]

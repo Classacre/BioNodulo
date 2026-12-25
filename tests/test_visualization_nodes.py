@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from bionodulo.execution.engine.inputs import with_defaults
 from bionodulo.nodes.node_info import node_info
 from bionodulo.nodes.registry import NodeRegistry
 from tests.support.builtin_registry import builtin_node_class
@@ -1634,6 +1636,310 @@ async def test_igv_snapshot_writes_interactive_html_with_tracks_and_preview(tmp_
     assert '"type": "scatter"' in document
     assert '"mode": "lines+markers"' in document
     assert previews == [(str(html_path), "IGV Snapshot")]
+
+
+async def _draw(node_id: str, folder: Path, **inputs: object) -> Path:
+    """Run a drawing node with its declared defaults, as a run does, and return the picture."""
+    folder.mkdir(parents=True, exist_ok=True)
+    node_class = builtin_node_class(node_id)
+    given = with_defaults({"params": {}}, dict(inputs), node_class)
+    result = await node_class().run(**{**given, **inputs}, context=SimpleNamespace(node_dir=folder))
+    return Path(next(iter(result["outputs"].values())))
+
+
+def _write(path: Path, text: str) -> str:
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return str(path)
+
+
+_VCF_HEADER = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+
+
+@pytest.mark.asyncio
+async def test_optional_tracks_may_be_left_empty(tmp_path: Path) -> None:
+    sizes = _write(tmp_path / "c.bed", "chr1\t0\t1000\n")
+    genes = _write(tmp_path / "g.bed", "chr1\t10\t200\tG1\n")
+
+    circos = await _draw("circos_plot", tmp_path / "circos", chromosome_sizes=sizes)
+    igv = await _draw("igv_snapshot", tmp_path / "igv", region="chr1:1-500", annotation_track=genes)
+
+    assert circos.is_file()
+    assert igv.is_file()
+
+
+@pytest.mark.asyncio
+async def test_circos_plot_reads_a_gzipped_vcf_track(tmp_path: Path) -> None:
+    sizes = _write(tmp_path / "c.bed", "chr1\t0\t1000\n")
+    variants = tmp_path / "v.vcf.gz"
+    with gzip.open(variants, "wt", encoding="utf-8") as handle:
+        handle.write(_VCF_HEADER + "chr1\t150\trs7\tA\tG\t50\tPASS\t.\n")
+
+    picture = await _draw("circos_plot", tmp_path, chromosome_sizes=sizes, variant_track=str(variants), format="svg")
+
+    assert 'data-id="rs7"' in picture.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_circos_plot_png_writes_its_title_and_legend_names_both_copy_number_colours(tmp_path: Path) -> None:
+    sizes = _write(tmp_path / "c.bed", "chr1\t0\t1000\n")
+
+    first = await _draw("circos_plot", tmp_path / "a", chromosome_sizes=sizes, title="Alpha")
+    second = await _draw("circos_plot", tmp_path / "b", chromosome_sizes=sizes, title="Omega")
+    svg = await _draw("circos_plot", tmp_path / "s", chromosome_sizes=sizes, format="svg")
+
+    assert first.read_bytes() != second.read_bytes()
+    text = svg.read_text(encoding="utf-8")
+    assert ">CNV gain<" in text and ">CNV loss<" in text
+    assert "#9333EA\" stroke-width=\"5\"" not in text
+
+
+@pytest.mark.asyncio
+async def test_forest_png_writes_the_study_names_and_the_title(tmp_path: Path) -> None:
+    header = "study\tlogFC\tci_lower\tci_upper\n"
+    one = _write(tmp_path / "one.tsv", header + "Alpha\t0.5\t0.1\t0.9\n")
+    other = _write(tmp_path / "other.tsv", header + "Omega\t0.5\t0.1\t0.9\n")
+
+    first = await _draw("forest_plot", tmp_path / "a", table=one)
+    second = await _draw("forest_plot", tmp_path / "b", table=other)
+    titled = await _draw("forest_plot", tmp_path / "c", table=one, title="Another")
+
+    assert first.read_bytes() != second.read_bytes()
+    assert first.read_bytes() != titled.read_bytes()
+
+
+# A and C follow one pattern, B and D the opposite one; every row mean is the same.
+_PATTERNS = "g\tc1\tc2\tc3\tc4\nA\t9\t8\t1\t2\nB\t1\t2\t9\t8\nC\t8\t9\t2\t1\nD\t2\t1\t8\t9\n"
+
+
+def _rows_of(svg: str) -> list[str]:
+    return list(dict.fromkeys(re.findall(r'data-row="([^"]+)"', svg)))
+
+
+@pytest.mark.asyncio
+async def test_heatmap_clustering_puts_rows_with_the_same_pattern_together(tmp_path: Path) -> None:
+    matrix = _write(tmp_path / "m.tsv", _PATTERNS)
+
+    clustered = await _draw("heatmap", tmp_path / "a", matrix=matrix, format="svg", scale="row")
+    as_given = await _draw("heatmap", tmp_path / "b", matrix=matrix, format="svg", cluster_rows=False)
+
+    order = _rows_of(clustered.read_text(encoding="utf-8"))
+    assert abs(order.index("A") - order.index("C")) == 1
+    assert abs(order.index("B") - order.index("D")) == 1
+    assert _rows_of(as_given.read_text(encoding="utf-8")) == ["A", "B", "C", "D"]
+
+
+@pytest.mark.asyncio
+async def test_heatmap_takes_zero_as_a_colour_limit(tmp_path: Path) -> None:
+    matrix = _write(tmp_path / "m.tsv", "g\tc1\tc2\nA\t5\t10\n")
+
+    async def fills(folder: str, **limits: object) -> list[str]:
+        picture = await _draw(
+            "heatmap", tmp_path / folder, matrix=matrix, format="svg", cluster_cols=False, **limits
+        )
+        return re.findall(r'class="heatmap-cell"[^>]*fill="(#[0-9A-F]+)"', picture.read_text(encoding="utf-8"))
+
+    from_zero = await fills("zero", vmin=0, vmax=10)
+    from_data = await fills("data", vmax=10)
+    assert from_zero != from_data
+    # 0 and 0, and a minimum above a maximum of 0, are what a node saved earlier holds for "not set".
+    assert await fills("old", vmin=0.0, vmax=0.0) == await fills("empty", vmin="", vmax="")
+    assert await fills("old-min", vmin=3.0, vmax=0.0) == await fills("min", vmin=3.0)
+
+
+@pytest.mark.asyncio
+async def test_heatmap_colormaps_are_the_ones_their_names_say(tmp_path: Path) -> None:
+    matrix = _write(tmp_path / "m.tsv", "g\tc1\tc2\nA\t0\t10\n")
+
+    async def ends(colormap: str) -> list[str]:
+        picture = await _draw(
+            "heatmap", tmp_path / colormap, matrix=matrix, format="svg", colormap=colormap, cluster_cols=False
+        )
+        return re.findall(r'class="heatmap-cell"[^>]*fill="(#[0-9A-F]+)"', picture.read_text(encoding="utf-8"))
+
+    assert await ends("magma") == ["#000004", "#FCFDBF"]
+    assert await ends("RdBu") == ["#67001F", "#053061"]
+    assert await ends("RdBu_r") == ["#053061", "#67001F"]
+    assert await ends("RdYlBu") == ["#A50026", "#313695"]
+    assert await ends("RdYlBu_r") == ["#313695", "#A50026"]
+    node_class = builtin_node_class("heatmap")
+    refusal = node_class.VALIDATE_INPUTS({"matrix": matrix, "colormap": "coolwarm"})
+    assert "coolwarm" in str(refusal) and "viridis" in str(refusal)
+
+
+@pytest.mark.asyncio
+async def test_heatmap_html_carries_the_colours_themselves(tmp_path: Path) -> None:
+    matrix = _write(tmp_path / "m.tsv", "g\tc1\tc2\nA\t0\t10\n")
+
+    picture = await _draw("heatmap", tmp_path / "h", matrix=matrix, format="html", colormap="magma")
+
+    document = picture.read_text(encoding="utf-8")
+    assert '"colorscale": [[0.0, "#000004"]' in document.replace('":[', '": [').replace(",[", ", [")
+
+
+@pytest.mark.asyncio
+async def test_heatmap_png_writes_names_and_title(tmp_path: Path) -> None:
+    one = _write(tmp_path / "one.tsv", "g\tc1\tc2\nAlpha\t1\t2\n")
+    other = _write(tmp_path / "other.tsv", "g\tc1\tc2\nOmega\t1\t2\n")
+
+    first = await _draw("heatmap", tmp_path / "a", matrix=one)
+    renamed = await _draw("heatmap", tmp_path / "b", matrix=other)
+    titled = await _draw("heatmap", tmp_path / "c", matrix=one, title="Another")
+    bare = await _draw("heatmap", tmp_path / "d", matrix=one, show_rownames=False, show_colnames=False)
+
+    assert first.read_bytes() != renamed.read_bytes()
+    assert first.read_bytes() != titled.read_bytes()
+    assert first.read_bytes() != bare.read_bytes()
+
+
+def _xs(svg: str, css_class: str) -> list[float]:
+    return [float(value) for value in re.findall(rf'class="{css_class}" x1?="([0-9.]+)"', svg)]
+
+
+@pytest.mark.asyncio
+async def test_igv_snapshot_reads_bed12_genes(tmp_path: Path) -> None:
+    genes = _write(
+        tmp_path / "g.bed",
+        "chr1\t100\t200\tTX1\t0\t+\t100\t200\t0\t2\t10,10\t0,90\n",
+    )
+
+    picture = await _draw("igv_snapshot", tmp_path, region="chr1:1-500", annotation_track=genes, format="svg")
+
+    assert 'data-gene="TX1"' in picture.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_igv_snapshot_reads_gzipped_tracks(tmp_path: Path) -> None:
+    variants, genes = tmp_path / "v.vcf.gz", tmp_path / "g.gtf.gz"
+    with gzip.open(variants, "wt", encoding="utf-8") as handle:
+        handle.write(_VCF_HEADER + "chr1\t150\trs7\tA\tG\t50\tPASS\t.\n")
+    with gzip.open(genes, "wt", encoding="utf-8") as handle:
+        handle.write('chr1\ts\tgene\t100\t220\t.\t+\t.\tgene_id "GENE1";\n')
+
+    picture = await _draw(
+        "igv_snapshot",
+        tmp_path / "run",
+        region="chr1:1-500",
+        variant_track=str(variants),
+        annotation_track=str(genes),
+        format="svg",
+    )
+
+    text = picture.read_text(encoding="utf-8")
+    assert 'data-id="rs7"' in text and 'data-gene="GENE1"' in text
+
+
+@pytest.mark.asyncio
+async def test_igv_snapshot_puts_one_base_of_every_track_in_one_place(tmp_path: Path) -> None:
+    """Base 101 of chr1: VCF and GTF write 101, BED and bedGraph write 100-101."""
+    variants = _write(tmp_path / "v.vcf", _VCF_HEADER + "chr1\t101\trs1\tA\tG\t50\tPASS\t.\n")
+    gtf = _write(tmp_path / "g.gtf", 'chr1\ts\tgene\t101\t101\t.\t+\t.\tgene_id "G";\n')
+    bed = _write(tmp_path / "g.bed", "chr1\t100\t101\tG\n")
+    signal = _write(tmp_path / "s.bedgraph", "chr1\t100\t101\t5\n")
+
+    pictures = []
+    for name, genes in (("gtf", gtf), ("bed", bed)):
+        picture = await _draw(
+            "igv_snapshot",
+            tmp_path / name,
+            region="chr1:101-110",
+            variant_track=variants,
+            annotation_track=genes,
+            bigwig_track=signal,
+            window=1,
+            format="svg",
+        )
+        pictures.append(picture.read_text(encoding="utf-8"))
+
+    for svg in pictures:
+        (left,), (gene,), (variant,) = _xs(svg, "igv-coverage-bin"), _xs(svg, "igv-gene"), _xs(svg, "igv-variant")
+        width = float(re.search(r'class="igv-gene"[^>]*width="([0-9.]+)"', svg)[1])
+        assert gene == left
+        assert variant == pytest.approx(left + width / 2, abs=0.01)
+
+
+@pytest.mark.asyncio
+async def test_igv_snapshot_gives_bam_and_bigwig_depth_their_own_tracks(tmp_path: Path) -> None:
+    low = _write(tmp_path / "bam.bedgraph", "chr1\t0\t100\t2\n")
+    high = _write(tmp_path / "signal.bedgraph", "chr1\t0\t100\t2000\n")
+
+    picture = await _draw(
+        "igv_snapshot", tmp_path / "run", region="chr1:1-100", bam_track=low, bigwig_track=high, format="svg"
+    )
+
+    text = picture.read_text(encoding="utf-8")
+    assert 'data-track="coverage"' in text and 'data-track="signal"' in text
+    heights = {float(value) for value in re.findall(r'class="igv-coverage-bin"[^>]*height="([0-9.]+)"', text)}
+    assert len(heights) == 1, "each track has its own scale, so both reach the top of their box"
+
+
+@pytest.mark.asyncio
+async def test_igv_snapshot_png_writes_its_title(tmp_path: Path) -> None:
+    genes = _write(tmp_path / "g.bed", "chr1\t10\t200\tG1\n")
+
+    first = await _draw("igv_snapshot", tmp_path / "a", region="chr1:1-500", annotation_track=genes, title="Alpha")
+    second = await _draw("igv_snapshot", tmp_path / "b", region="chr1:1-500", annotation_track=genes, title="Omega")
+
+    assert first.read_bytes() != second.read_bytes()
+
+
+@pytest.mark.asyncio
+async def test_line_chart_draws_the_chosen_style_and_marker(tmp_path: Path) -> None:
+    table = _write(tmp_path / "t.tsv", "x\ty\n1\t1\n2\t4\n3\t2\n")
+
+    async def picture(name: str, **inputs: object) -> bytes:
+        path = await _draw("line_chart", tmp_path / name, table=table, x_column="x", y_columns="y", **inputs)
+        return path.read_bytes()
+
+    styles = [await picture(style, line_style=style) for style in ("solid", "dashed", "dotted", "dashdot")]
+    markers = [await picture(f"m{index}", marker=marker) for index, marker in enumerate(["o", "s", "^", "D", "*"])]
+
+    assert len(set(styles)) == 4
+    assert len(set(markers)) == 5
+
+
+@pytest.mark.asyncio
+async def test_line_chart_svg_draws_diamonds_and_stars(tmp_path: Path) -> None:
+    table = _write(tmp_path / "t.tsv", "x\ty\n1\t1\n2\t4\n")
+
+    for name, marker in (("d", "D"), ("star", "*")):
+        path = await _draw(
+            "line_chart", tmp_path / name, table=table, x_column="x", y_columns="y", marker=marker, format="svg"
+        )
+        assert '<polygon class="line-marker"' in path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_manhattan_plot_keeps_p_values_of_zero_and_refuses_negative_ones(tmp_path: Path) -> None:
+    table = _write(tmp_path / "t.tsv", "CHR\tBP\tP\n1\t10\t0\n1\t20\t1e-20\n1\t30\t0.5\n")
+    negative = _write(tmp_path / "n.tsv", "CHR\tBP\tP\n1\t10\t-0.5\n")
+
+    picture = await _draw("manhattan_plot", tmp_path / "a", results_table=table, format="svg")
+
+    assert picture.read_text(encoding="utf-8").count("<circle") == 3
+
+    tiny = _write(tmp_path / "s.tsv", "CHR\tBP\tP\tSNP\n1\t10\t1e-305\ttiny\n1\t20\t0\tzero\n1\t30\t0.5\tweak\n")
+    picture = await _draw(
+        "manhattan_plot", tmp_path / "c", results_table=tiny, snp_column="SNP", label_top_n=1, format="svg"
+    )
+    drawn = picture.read_text(encoding="utf-8")
+    tiny_y, zero_y, weak_y = (float(y) for y in re.findall(r'<circle[^>]*\bcy="([^"]+)"', drawn))
+    assert zero_y < tiny_y < weak_y
+    assert ">zero</text>" in drawn and ">tiny</text>" not in drawn
+
+    with pytest.raises(ValueError, match="not negative"):
+        await _draw("manhattan_plot", tmp_path / "b", results_table=negative)
+
+
+@pytest.mark.asyncio
+async def test_manhattan_png_writes_its_title_and_the_top_snps(tmp_path: Path) -> None:
+    table = _write(tmp_path / "t.tsv", "CHR\tBP\tP\tSNP\n1\t10\t1e-9\trs1\n2\t20\t0.5\trs2\n")
+
+    async def picture(name: str, **inputs: object) -> bytes:
+        path = await _draw("manhattan_plot", tmp_path / name, results_table=table, snp_column="SNP", **inputs)
+        return path.read_bytes()
+
+    assert await picture("a", title="Alpha") != await picture("b", title="Omega")
+    assert await picture("c", label_top_n=1) != await picture("d", label_top_n=0)
 
 
 @pytest.mark.asyncio

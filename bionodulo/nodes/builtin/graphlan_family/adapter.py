@@ -130,8 +130,15 @@ class GraphlanNode(CommandNode):
             },
             "optional": {
                 "image_format": ("STRING", {"default": "png", "options": cls.OUTPUT_FORMATS, "description": "Output image format"}),
-                "size": ("INT", {"default": 7, "min": 1, "description": "Output figure size"}),
-                "pad": ("INT", {"default": "", "min": 0, "description": "Padding around the outermost graphical element"}),
+                "size": ("FLOAT", {"default": 7, "min": 1, "description": "Output figure size in inches"}),
+                "pad": (
+                    "FLOAT",
+                    {
+                        "default": "",
+                        "min": 0,
+                        "description": "Inches around the outermost graphical element (GraPhlAn: 0.5)",
+                    },
+                ),
                 "dpi": (
                     "INT",
                     {
@@ -157,10 +164,10 @@ class GraphlanNode(CommandNode):
             if raw is None or str(raw) == "":
                 continue
             try:
-                value = int(raw)
+                value = int(raw) if name == "dpi" else float(raw)
             except (TypeError, ValueError):
-                return f"{name} must be an integer"
-            if value < minimum:
+                return f"{name} must be {'an integer' if name == 'dpi' else 'a number'}"
+            if not value >= minimum:
                 return f"{name} must be >= {minimum}"
         return super().VALIDATE_INPUTS(inputs)
 

@@ -19,5 +19,5 @@ class GalaxyDiamondNode(_GalaxyDiamondContract):
         "aligned_queries.fastq": "aligned_queries",
         "diamond.log": "log_file",
     }
-    CACHE_VERSION = "outputs-by-name"
+    CACHE_VERSION = "2.2.2-alltargets"
     UPSTREAM_SYMBOL = "GalaxyDiamondNode"

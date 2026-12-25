@@ -3,6 +3,8 @@ from __future__ import annotations
 import shlex
 from pathlib import Path
 
+import pytest
+
 from bionodulo.nodes.types import file_extension_for
 from tests.galaxy_parity._helpers import _galaxy_helper, _node_class
 from tests.support.builtin_registry import shared_builtin_registry
@@ -708,67 +710,62 @@ def test_galaxy_diamond_makedb_renders_taxonomy_command_and_output(tmp_path: Pat
 def test_galaxy_diamond_align_renders_output_filters_and_optional_outputs(tmp_path: Path) -> None:
     node_class = _node_class("bg_diamond")
 
-    assert node_class.render_command(
-        {
-            "query": "reads.fasta",
-            "database": "nr.dmnd",
-            "method": "blastx",
-            "threads": 10,
-            "outfmt": "6",
-            "fields": [
-                "qseqid",
-                "sseqid",
-                "pident",
-                "length",
-                "mismatch",
-                "gapopen",
-                "qstart",
-                "qend",
-                "sstart",
-                "send",
-                "evalue",
-                "bitscore",
-            ],
-            "header": "verbose",
-            "sensitivity": "--very-sensitive",
-            "block_size": 0.4,
-            "filter_score_select": "min-score",
-            "min_score": 50,
-            "hit_filter_select": "top",
-            "top": 10,
-            "id": 95.0,
-            "approx_id": 90.0,
-            "query_cover": 80.0,
-            "subject_cover": 70.0,
-            "matrix": "BLOSUM62",
-            "gapopen": 11,
-            "gapextend": 1,
-            "masking": "tantan",
-            "query_gencode": 1,
-            "query_strand": "both",
-            "min_orf": 20,
-            "frameshift": 15,
-            "range_culling": True,
-            "tax_select": "list",
-            "taxonlist": "2,2759",
-            "tax_exclude_select": "list",
-            "taxon_exclude": "9606",
-            "seed_cut": 100.0,
-            "freq_masking": True,
-            "motif_masking": 0,
-            "soft_masking": "seg",
-            "iterate": True,
-            "swipe": True,
-            "algo": "1",
-            "global_ranking": 10,
-            "max_hsps": 5,
-            "index_chunks": 6,
-            "file_buffer_size": 33554432,
-            "output_unal": ["--un", "--al"],
-            "log": True,
-            "output": "/work/bg_diamond",
-        }
-    ) == [
+    inputs = {
+        "query": "reads.fasta",
+        "database": "nr.dmnd",
+        "method": "blastx",
+        "threads": 10,
+        "outfmt": "6",
+        "fields": [
+            "qseqid",
+            "sseqid",
+            "pident",
+            "length",
+            "mismatch",
+            "gapopen",
+            "qstart",
+            "qend",
+            "sstart",
+            "send",
+            "evalue",
+            "bitscore",
+        ],
+        "header": "verbose",
+        "sensitivity": "--very-sensitive",
+        "block_size": 0.4,
+        "filter_score_select": "min-score",
+        "min_score": 50,
+        "hit_filter_select": "top",
+        "top": 10,
+        "id": 95.0,
+        "query_cover": 80.0,
+        "subject_cover": 70.0,
+        "matrix": "BLOSUM62",
+        "gapopen": 11,
+        "gapextend": 1,
+        "masking": "tantan",
+        "query_gencode": 1,
+        "query_strand": "both",
+        "min_orf": 20,
+        "frameshift": 15,
+        "range_culling": True,
+        "tax_select": "list",
+        "taxonlist": "2,2759",
+        "seed_cut": 100.0,
+        "freq_masking": True,
+        "motif_masking": "0",
+        "soft_masking": "seg",
+        "iterate": True,
+        "swipe": True,
+        "algo": "1",
+        "global_ranking": 10,
+        "max_hsps": 5,
+        "index_chunks": 6,
+        "file_buffer_size": 33554432,
+        "output_unal": ["--un", "--al"],
+        "output": "/work/bg_diamond",
+    }
+    command = [
         "diamond",
         "blastx",
         "--threads",
@@ -823,8 +820,6 @@ def test_galaxy_diamond_align_renders_output_filters_and_optional_outputs(tmp_pa
         "50",
         "--id",
         "95.0",
-        "--approx-id",
-        "90.0",
         "--query-cover",
         "80.0",
         "--subject-cover",
@@ -843,8 +838,6 @@ def test_galaxy_diamond_align_renders_output_filters_and_optional_outputs(tmp_pa
         "5",
         "--taxonlist",
         "2,2759",
-        "--taxon_exclude",
-        "9606",
         "--seed-cut",
         "100.0",
         "--freq-masking",
@@ -862,8 +855,11 @@ def test_galaxy_diamond_align_renders_output_filters_and_optional_outputs(tmp_pa
         "6",
         "--file-buffer-size",
         "33554432",
-        "--log",
     ]
+    assert node_class.render_command(inputs) == command
+    assert node_class.render_command({**inputs, "log": True}) == (
+        f"set -o pipefail && {shlex.join([*command, '--log'])} 2>&1 | tee /work/bg_diamond/diamond.log >&2"
+    )
 
     assert node_class.PLAN_OUTPUTS(
         {"outfmt": "6", "output_unal": ["--un", "--al"], "log": True},
@@ -905,10 +901,6 @@ def test_galaxy_diamond_view_renders_format_and_hit_filter_command(tmp_path: Pat
             "outfmt": "101",
             "hit_filter_select": "top",
             "top": 1,
-            "id": 80.0,
-            "approx_id": 75.0,
-            "query_cover": 60.0,
-            "subject_cover": 55.0,
             "forwardonly": True,
             "output": "/work/bg_diamond_view",
         }
@@ -925,14 +917,6 @@ def test_galaxy_diamond_view_renders_format_and_hit_filter_command(tmp_path: Pat
         "/work/bg_diamond_view/output.sam",
         "--top",
         "1",
-        "--id",
-        "80.0",
-        "--approx-id",
-        "75.0",
-        "--query-cover",
-        "60.0",
-        "--subject-cover",
-        "55.0",
         "--forwardonly",
     ]
 
@@ -1875,3 +1859,13 @@ def test_bwa_mem2_index_type_has_a_file_extension() -> None:
 
 def test_bowtie2_index_type_has_a_file_extension() -> None:
     assert file_extension_for("BOWTIE2_INDEX") == ".bowtie2_index"
+
+
+def test_galaxy_diamond_takes_only_taxon_numbers_from_a_list_file(tmp_path: Path) -> None:
+    listed = tmp_path / "ids.txt"
+    inputs = {"query": "q.fa", "database": "nr.dmnd", "tax_select": "file", "taxonlist": str(listed), "output": "/work"}
+    with pytest.raises(ValueError, match="cannot be read"):
+        _node_class("bg_diamond").render_command(inputs)
+    listed.write_text("9606\nHomo sapiens\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="one taxon number on each line"):
+        _node_class("bg_diamond").render_command(inputs)

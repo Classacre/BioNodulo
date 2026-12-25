@@ -130,11 +130,11 @@ def test_aegean_gaeval_renders_commands_outputs_and_validates(tmp_path: Path) ->
         {"alignmentgff3": "align.gff3", "genesgff3": "genes.gff3", "alpha": 1.2}
     ) == "alpha must be between 0 and 1"
     assert node_class.VALIDATE_INPUTS(
-        {"alignmentgff3": "align.gff3", "genesgff3": "genes.gff3", "expcds": 1001}
-    ) == "expcds must be between 0 and 1000"
+        {"alignmentgff3": "align.gff3", "genesgff3": "genes.gff3", "expcds": 1500}
+    ) is True
     assert node_class.VALIDATE_INPUTS(
         {"alignmentgff3": "align.gff3", "genesgff3": "genes.gff3", "exp5putr": -1}
-    ) == "exp5putr must be between 0 and 1000"
+    ) == "exp5putr must be 0 or more"
     assert node_class.VALIDATE_INPUTS({"alignmentgff3": "align.gff3", "genesgff3": "genes.gff3"}) is True
 
 
@@ -185,7 +185,7 @@ def test_aegean_locuspocus_renders_commands_outputs_and_validates(tmp_path: Path
             "output": "/work/aegean_locuspocus",
         }
     ) == (
-        "locuspocus TAIR10_GFF3_genes.gff3 -l 400 --skipends --skipiiloci --cds -m 5 -f gene,intron "
+        "locuspocus TAIR10_GFF3_genes.gff3 -l 400 --skipends --skipiiloci --refine --cds -m 5 -f gene,intron "
         "-p mRNA:gene --pseudo --ilens /work/aegean_locuspocus/ilens.tsv "
         "--genemap /work/aegean_locuspocus/genemap.tsv --transmap /work/aegean_locuspocus/transmap.tsv "
         "-n test%lu --retainids -o /work/aegean_locuspocus/loci.gff3"
@@ -278,15 +278,14 @@ def test_aegean_parseval_renders_commands_outputs_and_validates(tmp_path: Path) 
         "mkdir -p /work/aegean_parseval/parseval_html.files && "
         "parseval 'reference genes.gff3' prediction.gff3 --delta 0 --maxtrans 32 -w "
         "-f html -o /work/aegean_parseval/parseval_html.files && "
-        "echo '</div> </body> </html>' >> /work/aegean_parseval/parseval_html.files/index.html && "
-        "cp /work/aegean_parseval/parseval_html.files/index.html /work/aegean_parseval/parseval.html"
+        "echo '</div> </body> </html>' >> /work/aegean_parseval/parseval_html.files/index.html"
     )
 
     assert node_class.PLAN_OUTPUTS({"output_type": "text"}, tmp_path) == [
         tmp_path / "aegean_parseval" / "parseval.txt",
     ]
     assert node_class.PLAN_OUTPUTS({"output_type": "html"}, tmp_path) == [
-        tmp_path / "aegean_parseval" / "parseval.html",
+        tmp_path / "aegean_parseval" / "parseval_html.files" / "index.html",
     ]
     assert node_class.VALIDATE_INPUTS({}) == "referencegff3 is required"
     assert node_class.VALIDATE_INPUTS({"referencegff3": "ref.gff3"}) == "predictiongff3 is required"
@@ -294,8 +293,8 @@ def test_aegean_parseval_renders_commands_outputs_and_validates(tmp_path: Path) 
         {"referencegff3": "ref.gff3", "predictiongff3": "pred.gff3", "delta": 21}
     ) == "delta must be between 0 and 20"
     assert node_class.VALIDATE_INPUTS(
-        {"referencegff3": "ref.gff3", "predictiongff3": "pred.gff3", "maxtrans": 0}
-    ) == "maxtrans must be between 1 and 50"
+        {"referencegff3": "ref.gff3", "predictiongff3": "pred.gff3", "maxtrans": -1}
+    ) == "maxtrans must be between 0 and 2147483647"
     assert node_class.VALIDATE_INPUTS(
         {"referencegff3": "ref.gff3", "predictiongff3": "pred.gff3", "output_type": "pdf"}
     ) == "output_type must be one of: text, html"
@@ -323,7 +322,7 @@ def test_augustus_exposes_galaxy_metadata_inputs_outputs_and_dois() -> None:
         "atleastone",
         "exactlyone",
     ]
-    assert info["input"]["optional"]["outputs"][1]["default"] == ["protein", "codingseq", "cds"]
+    assert info["input"]["optional"]["outputs"][1]["default"] == ["cds"]
     assert info["input"]["optional"]["outputs"][1]["multiple"] is True
     assert info["input"]["optional"]["output_format"][1]["options"] == ["gtf", "gff3"]
     assert info["output"] == ["GTF", "FASTA", "FASTA"]
@@ -365,13 +364,14 @@ def test_augustus_renders_builtin_history_commands_outputs_and_validates(tmp_pat
     with pytest.raises(ValueError, match="needs the helper script extract_features.py"):
         node_class.render_command(with_features)
     assert node_class.render_command({**with_features, "extract_features_path": str(helper)}) == (
-        "augustus --strand=both --noInFrameStop=false --gff3=on --uniqueGeneId=true "
+        "set -o pipefail && augustus --strand=both --noInFrameStop=false --gff3=on --uniqueGeneId=true "
         "--protein=on --codingseq=on --introns=on --start=on --stop=on --cds=on "
         "--singlestrand=false human_augustus.fa --UTR=on --genemodel=complete --softmasking=0 "
         f"--species=human | tee /work/augustus/augustus.gff3 | python {quoted} "
         "--protein /work/augustus/protein.fasta --codingseq /work/augustus/codingseq.fasta"
     )
-    assert node_class.PLAN_OUTPUTS({"output_format": "gff3"}, tmp_path) == [
+    assert node_class.PLAN_OUTPUTS({"output_format": "gff3"}, tmp_path) == [tmp_path / "augustus" / "augustus.gff3"]
+    assert node_class.PLAN_OUTPUTS({"output_format": "gff3", "outputs": ["protein", "codingseq"]}, tmp_path) == [
         tmp_path / "augustus" / "augustus.gff3",
         tmp_path / "augustus" / "protein.fasta",
         tmp_path / "augustus" / "codingseq.fasta",
@@ -394,10 +394,10 @@ def test_augustus_renders_builtin_history_commands_outputs_and_validates(tmp_pat
             "output": "/work/augustus",
         }
     ) == (
-        "augustus --strand=backward --noInFrameStop=true --gff3=off --uniqueGeneId=true "
+        "set -o pipefail && augustus --strand=backward --noInFrameStop=true --gff3=off --uniqueGeneId=true "
         "--protein=off --codingseq=off --introns=off --start=off --stop=off --cds=off "
         "--singlestrand=true 'chr2R truncated.fa' --UTR=off --genemodel=partial --softmasking=1 "
-        "--hintsfile 'hints adjusted.gff' --extrinsicCfgFile extrinsic.cfg "
+        "'--hintsfile=hints adjusted.gff' --extrinsicCfgFile=extrinsic.cfg "
         "--predictionStart=7000 --predictionEnd=9000 --species=fly | tee /work/augustus/augustus.gtf"
     )
     assert node_class.PLAN_OUTPUTS({"outputs": [], "output_format": "gtf"}, tmp_path) == [
@@ -418,7 +418,7 @@ def test_augustus_renders_builtin_history_commands_outputs_and_validates(tmp_pat
         "mkdir -p augustus_dir/species/ && "
         "tar -C augustus_dir/species/ -xzvf 'trained model.tar.gz' > /dev/null && "
         "export AUGUSTUS_CONFIG_PATH=./augustus_dir/ && "
-        "augustus --strand=both --noInFrameStop=false --gff3=off --uniqueGeneId=true "
+        "set -o pipefail && augustus --strand=both --noInFrameStop=false --gff3=off --uniqueGeneId=true "
         "--protein=off --codingseq=on --introns=off --start=off --stop=off --cds=off "
         "--singlestrand=false genome.fa --UTR=off --genemodel=partial --softmasking=1 "
         f"--species=local | tee /work/augustus/augustus.gtf | python {quoted} "

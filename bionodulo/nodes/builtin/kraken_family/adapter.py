@@ -51,7 +51,6 @@ class _CentrifugeContract(CentrifugeContractNode):
         "metagenomic classification",
         "taxonomic classification",
         "read-based metagenomics",
-        "SRA accession",
         "FM index",
     ]
     RETURN_TYPES = ("TSV", "SAM", "TSV")
@@ -62,6 +61,7 @@ class _CentrifugeContract(CentrifugeContractNode):
     CITATION_URLS = [f"{DOI_URL}10.1101/gr.210641.116"]
     CITATION_TEXT = "Centrifuge: rapid and sensitive classification of metagenomic sequences."
     VERSION = "1.0.4_beta"
+    CACHE_VERSION = "1.0.4_beta-samcolumns"
     SHELL = True
 
     _DEFAULT_TAB_COLUMNS = "readID,seqID,taxID,score,2ndBestScore,hitLength,queryLength,numMatches"
@@ -74,6 +74,30 @@ class _CentrifugeContract(CentrifugeContractNode):
         "hitLength",
         "queryLength",
         "numMatches",
+        "taxName",
+        "taxRank",
+        "taxLevel",
+        "readSeq",
+        "readQual",
+        "readSeq1",
+        "readSeq2",
+        "readQual1",
+        "readQual2",
+        "SEQ1",
+        "SEQ2",
+        "QUAL1",
+        "QUAL2",
+        "QNAME",
+        "FLAG",
+        "RNAME",
+        "POS",
+        "MAPQ",
+        "CIGAR",
+        "RNEXT",
+        "PNEXT",
+        "TLEN",
+        "SEQ",
+        "QUAL",
     }
 
     @classmethod
@@ -112,12 +136,30 @@ class _CentrifugeContract(CentrifugeContractNode):
     def _output_filename(cls, inputs: dict[str, Any]) -> str:
         return "centrifuge_output.sam" if str(inputs.get("out_fmt", "tab")) == "sam" else "centrifuge_output.tsv"
 
+    @staticmethod
+    def _folder_indexes(db: str) -> list[str] | None:
+        """The index names inside ``db``; None when ``db`` is to be passed as it is."""
+        if Path(f"{db}.1.cf").is_file() or not Path(db).is_dir():
+            return None
+        return sorted(path.name.removesuffix(".1.cf") for path in Path(db).glob("*.1.cf"))
+
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        if not str(inputs.get("db", "")).strip():
+        db = str(inputs.get("db", "")).strip()
+        if not db:
             return "Centrifuge database is required"
-        if not _as_list(inputs.get("unpaired_reads")) and not cls._paired_values(inputs) and not str(inputs.get("sra", "")).strip():
-            return "At least one unpaired read, paired read collection, or SRA accession is required"
+        indexes = cls._folder_indexes(db)
+        if indexes is not None and not indexes:
+            return f"db: the folder {db} holds no Centrifuge index (*.1.cf files), so give the folder or filename prefix of one"
+        if indexes is not None and len(indexes) > 1:
+            return f"db: the folder {db} holds several indexes ({', '.join(indexes)}), so give the filename prefix of one"
+        if str(inputs.get("sra", "") or "").strip():
+            return (
+                "sra cannot be used because the packaged Centrifuge is built without SRA access: "
+                "download the runs with SRA Download and connect the read files"
+            )
+        if not _as_list(inputs.get("unpaired_reads")) and not cls._paired_values(inputs):
+            return "At least one unpaired read or paired read collection is required"
         if inputs.get("norc", False) and inputs.get("nofw", False):
             return "Centrifuge cannot disable both forward and reverse-complement mapping"
         try:
@@ -126,6 +168,14 @@ class _CentrifugeContract(CentrifugeContractNode):
             return "Minimum hit length must be an integer"
         if min_hitlen < 16:
             return "Minimum hit length must be at least 16"
+        min_totallen = inputs.get("min_totallen")
+        if min_totallen is not None and str(min_totallen) != "":
+            try:
+                total = int(min_totallen)
+            except (TypeError, ValueError):
+                return "Minimum summed hit length must be an integer"
+            if total < 50:
+                return f"min_totallen {total} is below what the tool accepts: use 50 or more, or leave it empty"
 
         columns = str(inputs.get("tab_fmt_cols", cls._DEFAULT_TAB_COLUMNS))
         for column in columns.split(","):
@@ -135,15 +185,11 @@ class _CentrifugeContract(CentrifugeContractNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        cmd = [
-            "centrifuge",
-            "--out-fmt",
-            str(inputs.get("out_fmt", "tab")),
-            "--tab-fmt-cols",
-            str(inputs.get("tab_fmt_cols", cls._DEFAULT_TAB_COLUMNS)),
-            "--threads",
-            str(inputs.get("threads", 1)),
-        ]
+        cmd = ["centrifuge", "--out-fmt", str(inputs.get("out_fmt", "tab"))]
+        # A column list given after --out-fmt sam would replace the SAM columns.
+        if str(inputs.get("out_fmt", "tab")) != "sam":
+            cmd.extend(["--tab-fmt-cols", str(inputs.get("tab_fmt_cols", cls._DEFAULT_TAB_COLUMNS))])
+        cmd.extend(["--threads", str(inputs.get("threads", 1))])
 
         for key, flag in (
             ("skip", "--skip"),
@@ -167,13 +213,16 @@ class _CentrifugeContract(CentrifugeContractNode):
         _add_if_value(cmd, "--min-totallen", inputs.get("min_totallen"))
         _add_if_value(cmd, "--host-taxids", inputs.get("host_taxids"))
         _add_if_value(cmd, "--exclude-taxids", inputs.get("exclude_taxids"))
-        cmd.extend(["-x", str(inputs.get("db", ""))])
+        db = str(inputs.get("db", ""))
+        indexes = cls._folder_indexes(db)
+        if indexes:
+            db = db.rstrip("/\\") + "/" + indexes[0]
+        cmd.extend(["-x", db])
 
         for read_path in _as_list(inputs.get("unpaired_reads")):
             cmd.extend(["-U", read_path])
         for forward, reverse in cls._paired_values(inputs):
             cmd.extend(["-1", forward, "-2", reverse])
-        _add_if_value(cmd, "--sra-acc", inputs.get("sra"))
 
         cmd.extend(
             [
@@ -214,7 +263,13 @@ class _CentrifugeContract(CentrifugeContractNode):
                 ),
                 "sra": (
                     "STRING",
-                    {"default": "", "description": "Comma-separated SRA accessions, e.g. SRR353653,SRR353654"},
+                    {
+                        "default": "",
+                        "description": (
+                            "Has no effect: the packaged Centrifuge is built without SRA access, so a value is refused; "
+                            "use SRA Download for the reads"
+                        ),
+                    },
                 ),
                 "out_fmt": (
                     "STRING",
@@ -254,7 +309,7 @@ class _CentrifugeContract(CentrifugeContractNode):
                 ),
                 "min_totallen": (
                     "INT",
-                    {"default": "", "min": 0, "description": "Minimum summed length of partial hits per read"},
+                    {"default": "", "min": 50, "description": "Minimum summed length of partial hits per read, 50 or more"},
                 ),
                 "host_taxids": (
                     "STRING",
