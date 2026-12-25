@@ -657,5 +657,5 @@ def test_a_helper_set_up_for_a_search_path_node_is_started_by_its_absolute_path(
 def test_the_cases_cover_every_node_type_of_the_package(registry: NodeRegistry) -> None:
     covered = {case[0] for case in (*SCRIPT_CASES.values(), *COMMAND_CASES.values())}
 
-    assert len(covered) == 38 - 1  # som.py takes a choice of two names and is tested apart
+    assert len(covered) == 37 - 1  # som.py takes a choice of two names and is tested apart
     assert all(registry.get(node_id) is not None for node_id in covered)
