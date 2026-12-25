@@ -190,6 +190,16 @@ rule: a foreach ends, or with `stop_on_error` off collects an error entry; a
 parallel_for counts a failed chunk; a while loop fails; a try/catch retries
 or runs its catch branch.
 
+A step that a retry policy runs again starts in the folder as its first
+attempt found it (`bionodulo/execution/engine/attempts.py`): what the failed
+attempt left is removed, and its `*.log` files move to `attempt-1`,
+`attempt-2` and so on in the step's folder. Of a subgraph that is tried again
+only the steps that did not finish are cleared. The result of a finished step
+is stored at once, so another step may be using its files by then, and the
+next attempt replays it. A finished step whose result is not stored (in a
+forced run, or in the body of a loop) runs again; its folder is emptied just
+before that, unless a result stored after it may lead to its files.
+
 A loop or try/catch node is skipped only when no node of its body would run
 (or, bypassed, pass anything on). A muted, bypassed or skipped step never
 keeps the steps beside or before it from running. When the body is skipped
