@@ -17,6 +17,7 @@ from .adapter import (
     bounded_int,
     fixture_seed_hex,
     fixture_sequence,
+    is_hosted_base_url,
     node_output_dir,
     parse_bool,
     require_artifacts,
@@ -27,9 +28,30 @@ from .adapter import (
 
 
 EVO2_ENDPOINT = "arc/evo2-40b/generate"
+EVO2_MAX_TEMPERATURE = 1.3
 EVO2_DOCUMENTATION_URL = "https://docs.nvidia.com/nim/bionemo/evo2/latest/endpoints.html"
 EVO2_CITATION_DOI = "10.1038/s41586-026-10176-5"
 DNA_ALPHABET = "ACGT"
+
+
+def evo2_endpoint(base_url: str, action: str) -> str:
+    """The hosted API names the model size in the route; a container serves ``evo2``."""
+    return f"arc/evo2-40b/{action}" if is_hosted_base_url(base_url) else f"arc/evo2/{action}"
+
+
+def check_temperature(value: Any) -> float:
+    """The temperature as a number, or ValueError naming what the service takes (above 0 up to 1.3)."""
+    raw = 0.7 if value in (None, "") else value
+    try:
+        number = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("temperature must be a number") from exc
+    if number <= 0 or number > EVO2_MAX_TEMPERATURE:
+        raise ValueError(
+            f"temperature {number:g} is not accepted: the service takes a value above 0 and at most "
+            f"{EVO2_MAX_TEMPERATURE:g}; use {EVO2_MAX_TEMPERATURE:g} or less"
+        )
+    return number
 
 
 def normalize_dna_sequence(sequence: str, alphabet: str) -> str:
@@ -105,7 +127,7 @@ class NimEvo2GenerateNode(NimInferenceNode):
     DESCRIPTION = (
         "Generate nucleotides with Arc Institute Evo 2 (40B) via the NVIDIA biology NIM. "
         "One sequence per call; loop over inputs for batches. Self-hosted NIM containers: "
-        "set base_url to http://localhost:8000/v1/biology (no netguard hop, like the LLM lane)."
+        "set base_url to http://localhost:8000/biology (no netguard hop, like the LLM lane)."
     )
     SEARCH_ALIASES = ["nim", "nvidia", "evo2", "dna", "generation", "language model", "design"]
     RETURN_TYPES = ("JSON", "FASTA")
@@ -123,11 +145,11 @@ class NimEvo2GenerateNode(NimInferenceNode):
                 "num_tokens": ("INT", {"default": 100, "min": 1, "max": 100000}),
             },
             "optional": {
-                "temperature": ("FLOAT", {"default": 0.7, "min": 0.0, "max": 2.0, "step": 0.05}),
-                "top_k": ("INT", {"default": 3, "min": 1, "max": 6}),
+                "temperature": ("FLOAT", {"default": 0.7, "min": 0.01, "max": EVO2_MAX_TEMPERATURE, "step": 0.05}),
+                "top_k": ("INT", {"default": 3, "min": 0, "max": 6, "description": "Tokens to sample from; 0 means all"}),
                 "alphabet": ("STRING", {"default": "dna", "options": ["dna", "rna"]}),
                 "api_key": ("STRING", {"default": "", "advanced": True, "description": "NVIDIA NIM API key; defaults to nim_api_key secret or BIONODULO_NIM_API_KEY/NVIDIA_API_KEY"}),
-                "base_url": ("STRING", {"default": "", "advanced": True, "description": "Override NIM base URL (self-hosted container: http://localhost:8000/v1/biology)"}),
+                "base_url": ("STRING", {"default": "", "advanced": True, "description": "Override NIM base URL (self-hosted container: http://localhost:8000/biology)"}),
                 "requests_per_minute": ("FLOAT", {"default": NIM_DEFAULT_RPM, "min": 0, "max": NIM_HOSTED_RPM, "description": "Token-bucket rate limit; hosted NIM allows 40 RPM"}),
                 "timeout": ("FLOAT", {"default": NIM_REQUEST_TIMEOUT_S, "min": 1, "max": 3600}),
                 "fixture_mode": ("BOOLEAN", {"default": False, "description": "Return deterministic non-scientific fixture output without any network call"}),
@@ -150,7 +172,7 @@ class NimEvo2GenerateNode(NimInferenceNode):
             return str(exc)
         for field, minimum, maximum, default in (
             ("num_tokens", 1, 100000, 100),
-            ("top_k", 1, 6, 3),
+            ("top_k", 0, 6, 3),
         ):
             value = inputs.get(field, default)
             if value in (None, ""):
@@ -162,7 +184,7 @@ class NimEvo2GenerateNode(NimInferenceNode):
             if number < minimum or number > maximum:
                 return f"{field} must be between {minimum} and {maximum}"
         try:
-            bounded_float(inputs.get("temperature", 0.7), "temperature", 0.0, 2.0, 0.7)
+            check_temperature(inputs.get("temperature", 0.7))
         except ValueError as exc:
             return str(exc)
         return True
@@ -176,8 +198,8 @@ class NimEvo2GenerateNode(NimInferenceNode):
         alphabet = str(kwargs.get("alphabet", "dna") or "dna").lower()
         prompt = normalize_dna_sequence(sequence, alphabet)
         num_tokens = bounded_int(kwargs.get("num_tokens"), "num_tokens", 1, 100000, 100)
-        temperature = bounded_float(kwargs.get("temperature"), "temperature", 0.0, 2.0, 0.7)
-        top_k = bounded_int(kwargs.get("top_k"), "top_k", 1, 6, 3)
+        temperature = check_temperature(kwargs.get("temperature"))
+        top_k = bounded_int(kwargs.get("top_k"), "top_k", 0, 6, 3)
         fixture_mode = parse_bool(kwargs.get("fixture_mode", False), "fixture_mode")
 
         out_dir = node_output_dir(self, context)
@@ -205,8 +227,10 @@ class NimEvo2GenerateNode(NimInferenceNode):
             }
         else:
             api_key = resolve_api_key(kwargs.get("api_key", ""), context)
+            base_url = resolve_base_url(kwargs.get("base_url", ""))
+            endpoint = evo2_endpoint(base_url, "generate")
             client = NimClient(
-                base_url=resolve_base_url(kwargs.get("base_url", "")),
+                base_url=base_url,
                 api_key=api_key,
                 requests_per_minute=bounded_float(
                     kwargs.get("requests_per_minute"), "requests_per_minute", 0, NIM_HOSTED_RPM, NIM_DEFAULT_RPM
@@ -214,7 +238,7 @@ class NimEvo2GenerateNode(NimInferenceNode):
                 timeout=bounded_float(kwargs.get("timeout"), "timeout", 1.0, 3600.0, NIM_REQUEST_TIMEOUT_S),
             )
             body = await client.post_json_ok(
-                EVO2_ENDPOINT,
+                endpoint,
                 {
                     "sequence": prompt,
                     "num_tokens": num_tokens,
@@ -235,7 +259,7 @@ class NimEvo2GenerateNode(NimInferenceNode):
             payload = {
                 "fixture_mode": False,
                 "model": "arc/evo2-40b",
-                "endpoint": EVO2_ENDPOINT,
+                "endpoint": endpoint,
                 "prompt": prompt,
                 "generated_sequence": generated,
                 "full_sequence": full,
@@ -282,4 +306,12 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-__all__ = ["EVO2_CITATION_DOI", "EVO2_DOCUMENTATION_URL", "NimEvo2GenerateNode", "normalize_dna_sequence", "parse_sequence_input"]
+__all__ = [
+    "EVO2_CITATION_DOI",
+    "EVO2_DOCUMENTATION_URL",
+    "NimEvo2GenerateNode",
+    "check_temperature",
+    "evo2_endpoint",
+    "normalize_dna_sequence",
+    "parse_sequence_input",
+]

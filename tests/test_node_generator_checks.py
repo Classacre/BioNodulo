@@ -504,12 +504,21 @@ def test_an_input_named_after_the_engines_own_argument_stops_the_generator(
     assert says in str(refusal.value)
 
 
-@pytest.mark.parametrize(("correction", "says"), [
-    ({"rename": "show context"}, "a name a workflow can store"),
-    ({"rename": "show_context", "no_effect": "nothing reads it"}, "not for no_effect"),
+@pytest.mark.parametrize(("entry", "says"), [
+    ({"inputs": {"context": {"rename": "show context"}}}, "a name a workflow can store"),
+    ({"inputs": {"context": {"rename": "show_context", "no_effect": "nothing reads it"}}}, "not for no_effect"),
+    (
+        {"inputs": {"context": {"rename": "show_context"}}, "check": ('if inputs.get("context"):',)},
+        "would still name the old name",
+    ),
+    (
+        {"inputs": {"context": {"rename": "show_context"}}, "command": ('command.append("-auto")',)},
+        "would still name the old name",
+    ),
+    ({"inputs": {"features": {"reads_a_file": True, "no_effect": "nothing reads it"}}}, "not for no_effect"),
 ])
 def test_a_rename_is_only_for_a_setting_the_program_takes(
-    correction: dict[str, object], says: str
+    entry: dict[str, object], says: str
 ) -> None:
     sys.path.insert(0, str(SCRIPTS))
     try:
@@ -518,7 +527,7 @@ def test_a_rename_is_only_for_a_setting_the_program_takes(
         sys.path.remove(str(SCRIPTS))
 
     with pytest.raises(SystemExit) as refusal:
-        emboss_corrections._check_entry("emboss_sirna", {"inputs": {"context": correction}})  # type: ignore[attr-defined]
+        emboss_corrections._check_entry("emboss_sirna", entry)  # type: ignore[attr-defined]
 
     assert says in str(refusal.value)
 

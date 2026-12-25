@@ -11,5 +11,5 @@ class BioExtBealignNode(_NodeContract):
         "saved_reference.fasta": "saved_reference",
         "discarded_reads.fasta": "discarded_reads",
     }
-    CACHE_VERSION = "outputs-by-name"
+    CACHE_VERSION = "0.21.10-ports"
     UPSTREAM_SYMBOL = "BioExtBealignNode"

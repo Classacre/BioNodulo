@@ -40,7 +40,7 @@ def test_amas_summary_renders_checked_multi_alignment_command_and_outputs(tmp_pa
         "ln -sfn gene2.nex amas_inputs/gene2.nex && "
         f"{AMAS_START} summary --summary-out /work/amas_summary/summary.txt --by-taxon "
         "--in-files amas_inputs/gene_one.fas amas_inputs/gene2.nex "
-        '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
+        '--in-format "${IN_FORMAT}" --data-type dna --cores 1 --check-align && '
         "mkdir -p /work/amas_summary/taxon_summaries && "
         "find amas_inputs -maxdepth 1 -name '*-seq-summary.txt' -exec mv {} /work/amas_summary/taxon_summaries/ \\;"
     )
@@ -82,7 +82,7 @@ def test_amas_summary_renders_minimal_command_and_summary_output(
         "mkdir -p amas_inputs && "
         "ln -sfn gene1.fasta amas_inputs/gene1.fasta && "
         f"{AMAS_START} summary --summary-out /work/amas_summary/summary.txt --in-files amas_inputs/gene1.fasta "
-        '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}"'
+        '--in-format "${IN_FORMAT}" --data-type aa --cores 1'
     )
 
     assert node_class.PLAN_OUTPUTS({"by_taxon": False}, tmp_path) == [
@@ -123,7 +123,7 @@ def test_amas_concat_renders_partitioned_concat_command_and_outputs(tmp_path: Pa
         f"{AMAS_START} concat --concat-part /work/amas_concat/partitions.nex "
         "--concat-out /work/amas_concat/concatenated.phy "
         "--part-format nexus --out-format phylip --in-files amas_inputs/gene_A.fasta amas_inputs/geneB.fasta "
-        '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align'
+        '--in-format "${IN_FORMAT}" --data-type dna --cores 1 --check-align'
     )
 
     assert node_class.PLAN_OUTPUTS({"out_format": "phylip", "part_format": "nexus"}, tmp_path) == [
@@ -173,7 +173,7 @@ def test_amas_split_renders_checked_split_command_and_directory_output(tmp_path:
         "ln -sfn 'concat result.phy' amas_inputs/concat_result.phy && "
         f"{AMAS_START} split --split-by partitions.txt --remove-empty "
         "--out-format fasta --in-files amas_inputs/concat_result.phy "
-        '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
+        '--in-format "${IN_FORMAT}" --data-type dna --cores 1 --check-align && '
         "mkdir -p /work/amas_split/split_alignments && "
         "find amas_inputs -maxdepth 1 -name '*-out.*' -exec mv {} /work/amas_split/split_alignments/ \\;"
     )
@@ -215,7 +215,7 @@ def test_amas_split_renders_minimal_nexus_command(tmp_path: Path, monkeypatch: p
         "ln -sfn combined.nex amas_inputs/combined.nex && "
         f"{AMAS_START} split --split-by parts.txt --out-format nexus-int "
         "--in-files amas_inputs/combined.nex "
-        '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}" && '
+        '--in-format "${IN_FORMAT}" --data-type aa --cores 1 && '
         "mkdir -p /work/amas_split/split_alignments && "
         "find amas_inputs -maxdepth 1 -name '*-out.*' -exec mv {} /work/amas_split/split_alignments/ \\;"
     )
@@ -257,7 +257,7 @@ def test_amas_remove_renders_checked_multi_alignment_command_and_outputs(tmp_pat
         "ln -sfn gene2.nex amas_inputs/gene2.nex && "
         f"{AMAS_START} remove --taxa-to-remove OTU9 OTU10 Sample_A "
         "--out-format nexus-int --in-files amas_inputs/gene_one.fas amas_inputs/gene2.nex "
-        '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
+        '--in-format "${IN_FORMAT}" --data-type dna --cores 1 --check-align && '
         "mkdir -p /work/amas_remove/reduced_alignments && "
         "find . -maxdepth 1 -name '*-out.*' -exec mv {} /work/amas_remove/reduced_alignments/ \\;"
     )
@@ -299,7 +299,7 @@ def test_amas_remove_renders_minimal_command(tmp_path: Path, monkeypatch: pytest
         "ln -sfn gene1.fasta amas_inputs/gene1.fasta && "
         f"{AMAS_START} remove --taxa-to-remove BadTaxon --out-format fasta "
         "--in-files amas_inputs/gene1.fasta "
-        '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}" && '
+        '--in-format "${IN_FORMAT}" --data-type aa --cores 1 && '
         "mkdir -p /work/amas_remove/reduced_alignments && "
         "find . -maxdepth 1 -name '*-out.*' -exec mv {} /work/amas_remove/reduced_alignments/ \\;"
     )
@@ -342,7 +342,7 @@ def test_amas_replicate_renders_checked_multi_alignment_command_and_outputs(tmp_
         "ln -sfn locus2.nex amas_inputs/locus2.nex && "
         f"{AMAS_START} replicate --rep-aln 10 2 --out-format nexus "
         "--in-files amas_inputs/locus_one.fas amas_inputs/locus2.nex "
-        '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
+        '--in-format "${IN_FORMAT}" --data-type dna --cores 1 --check-align && '
         "mkdir -p /work/amas_replicate/replicate_alignments && "
         "find . -maxdepth 1 -name '*-out.*' -exec mv {} /work/amas_replicate/replicate_alignments/ \\;"
     )
@@ -386,7 +386,7 @@ def test_amas_replicate_renders_minimal_command(tmp_path: Path, monkeypatch: pyt
         "ln -sfn locus1.fasta amas_inputs/locus1.fasta && "
         f"{AMAS_START} replicate --rep-aln 2 1 --out-format fasta "
         "--in-files amas_inputs/locus1.fasta "
-        '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}" && '
+        '--in-format "${IN_FORMAT}" --data-type aa --cores 1 && '
         "mkdir -p /work/amas_replicate/replicate_alignments && "
         "find . -maxdepth 1 -name '*-out.*' -exec mv {} /work/amas_replicate/replicate_alignments/ \\;"
     )

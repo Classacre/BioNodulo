@@ -488,3 +488,15 @@ def test_cialign_keeps_a_stored_frequency_type_that_no_matrix_uses(builtin_regis
     node = builtin_registry.get("cialign")
 
     assert node.VALIDATE_INPUTS({"input": "a.fa", "pwm_freqtype": "calc2", "pwm_start": 3}) is True
+
+
+def test_cialign_with_all_on_passes_the_matrix_settings_and_refuses_a_broken_one(builtin_registry: Any) -> None:
+    """With "all" CIAlign makes the matrices itself, so the settings must reach it or be refused."""
+    node = builtin_registry.get("cialign")
+
+    command = node.render_command({"input": "a.fa", "all": True, "output": "/work/cialign"})
+
+    assert "--pwm_freqtype equal --pwm_alphatype calc --pwm_alphaval 1" in command
+    assert node.VALIDATE_INPUTS({"input": "a.fa", "all": True, "pwm_freqtype": "calc2"}) == (
+        "pwm_freqtype 'calc2' does not work in CIAlign 1.1.4; use 'equal' or 'calc'"
+    )

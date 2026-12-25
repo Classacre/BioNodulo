@@ -1039,16 +1039,15 @@ def _classify_points(
     logfc_threshold: float,
     pvalue_threshold: float,
 ) -> list[VolcanoPoint]:
+    # A p-value of 0 has underflowed: draw it one unit above the strongest point
+    # that did not, so that it stays the highest. A floor as a p-value cannot do
+    # that, because a value below it is drawn higher than the zero.
     positive_pvalues = [pvalue for _, _, pvalue in rows if pvalue > 0]
-    if positive_pvalues:
-        floor = max(min(positive_pvalues) * 0.1, 1e-300)
-    else:
-        floor = 1e-300
+    zero_height = 1 - math.log10(min(positive_pvalues)) if positive_pvalues else 300.0
 
     points: list[VolcanoPoint] = []
     for gene, logfc, pvalue in rows:
-        plot_pvalue = pvalue if pvalue > 0 else floor
-        neg_log_p = -math.log10(plot_pvalue)
+        neg_log_p = -math.log10(pvalue) if pvalue > 0 else zero_height
         if logfc > logfc_threshold and pvalue < pvalue_threshold:
             regulation = "Up"
         elif logfc < -logfc_threshold and pvalue < pvalue_threshold:

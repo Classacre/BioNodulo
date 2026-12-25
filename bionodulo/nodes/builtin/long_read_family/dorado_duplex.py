@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from bionodulo.execution.external_binary import env_with_binary
 
+import asyncio
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -201,11 +202,14 @@ class DoradoDuplexNode(DoradoCommandNode):
         with tempfile.TemporaryDirectory(prefix="dorado_duplex_native_", dir=node_out) as temp_dir:
             native_dir = Path(temp_dir)
             kwargs["native_output_dir"] = str(native_dir)
+            # Fetching the vendor tarball and putting it on PATH blocks, and this
+            # run() is awaited on the engine's own loop, so it waits in a thread.
+            env = await asyncio.to_thread(env_with_binary, self.__class__, self.__class__.ENV_VARS or None)
             result = await run_direct_argv(
                 self.__class__.render_command(kwargs),
                 context=context,
                 cwd=node_out,
-                env=env_with_binary(self.__class__, self.__class__.ENV_VARS or None),
+                env=env,
                 stdout_path=node_out / "dorado.stdout.log",
                 stderr_path=node_out / "dorado.stderr.log",
             )

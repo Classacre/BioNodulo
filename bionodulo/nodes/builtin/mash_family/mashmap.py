@@ -82,7 +82,7 @@ class MashMapNode(ToolsIUCCommandContract):
         cmd = [
             "mashmap",
             "--threads",
-            "${GALAXY_SLOTS:-1}",
+            str(inputs.get("threads", 1)),
             "--perc_identity",
             str(inputs.get("perc_identity", 85.0)),
             "--segLength",
@@ -112,7 +112,7 @@ class MashMapNode(ToolsIUCCommandContract):
         else:
             cmd.extend(["--ql", query_list])
         cmd.extend(["-o", f"{out}/mashmap.out"])
-        commands.append(_shell_join(cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}"))
+        commands.append(_shell_join(cmd))
         return " && ".join(commands)
 
     @classmethod
@@ -213,6 +213,10 @@ class MashMapNode(ToolsIUCCommandContract):
                 "noHgFilter": (
                     "BOOLEAN",
                     {"default": False, "description": "Use MashMap2-style first-pass filtering"},
+                ),
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "max": 128, "description": "Number of threads (CPU cores) MashMap may use"},
                 ),
             },
             "hidden": {"output": ("STRING", {})},

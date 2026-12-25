@@ -29,8 +29,8 @@ class EmbossFeatreportNode(EmbossBase):
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/featreport.html"
-    PATH_INPUTS = ('sequence',)
-    REQUIRED_PATH_INPUTS = ('sequence',)
+    PATH_INPUTS = ('sequence', 'features')
+    REQUIRED_PATH_INPUTS = ('sequence', 'features')
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/featreport',
@@ -43,8 +43,8 @@ class EmbossFeatreportNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "features": ('STRING', {'description': 'File with the feature table of the sequence (GFF, EMBL or GenBank features): type its full path'}),
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'features': ("FILE", {"description": 'File with the feature table of the sequence (GFF, EMBL or GenBank features)'}),
             },
             "optional": {
 
@@ -55,7 +55,7 @@ class EmbossFeatreportNode(EmbossBase):
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if inputs.get("features") is not None and not str(inputs["features"]).strip():
-            return "features is empty: type the full path of the feature table file"
+            return "features is empty: link the file with the feature table"
         return super().VALIDATE_INPUTS(inputs)
 
     @classmethod

@@ -178,7 +178,7 @@ def test_artic_minion_renders_commands_outputs_and_validates(tmp_path: Path) -> 
         }
     ) == (
         "ln -s $(dirname $(which run_clair3.sh))/models/r941_prom_hac_g360+g422 clair3_model && "
-        "artic minion --read-file reads.fastq.gz --threads ${GALAXY_SLOTS:-1} "
+        "artic minion --read-file reads.fastq.gz --threads 1 "
         "--scheme-name artic-inrb-mpox --scheme-version v1.0.0 --scheme-length 400 "
         "--model-dir . --model clair3_model --min-depth 10 --min-mapq 30 --primer-match-threshold 40 "
         "--align-consensus --linearise-fasta --allow-mismatched-primers --normalise 250 "
@@ -215,7 +215,7 @@ def test_artic_minion_renders_commands_outputs_and_validates(tmp_path: Path) -> 
         "OUTNAME=$(tar -tf 'clair3 model.tar.gz' | head -1 | cut -f1 -d/) && "
         "tar -xf 'clair3 model.tar.gz' && mv $OUTNAME clair3_model && "
         "ln -s primers.bed primer.bed && ln -s reference.fasta reference.fasta && samtools faidx reference.fasta && "
-        "artic minion --read-file 'reads sample.fastq.gz' --threads ${GALAXY_SLOTS:-1} "
+        "artic minion --read-file 'reads sample.fastq.gz' --threads 1 "
         "--bed primer.bed --ref reference.fasta --model-dir . --model clair3_model "
         "--min-depth 20 --min-mapq 20 --primer-match-threshold 35 --normalise 0 sample02 && "
         "bgzip -f sample02.fail.vcf && "

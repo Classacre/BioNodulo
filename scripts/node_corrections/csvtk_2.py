@@ -97,7 +97,8 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "inputs": {
             "fields": {
                 "note": "csvtk 0.31.0 writes 0 for an empty cell, '.', '-' or a number with commas such as 1,234: the "
-                        "step stops when a field to round holds one",
+                        "step stops when a field to round holds one. To find such a cell it reads the table and the "
+                        "result again after the run, which takes as long again as the rounding itself on a large table",
             },
         },
         "cache": "0.31.0-missing",

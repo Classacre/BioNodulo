@@ -50,7 +50,7 @@ def test_adapter_removal_renders_single_read_defaults_and_outputs(tmp_path: Path
         }
     ) == (
         "ln -sf reads1.fastq.gz read1fastqsanger.gz && "
-        "AdapterRemoval --file1 read1fastqsanger.gz --threads ${GALAXY_SLOTS:-8} "
+        "AdapterRemoval --file1 read1fastqsanger.gz --threads 8 "
         "--qualitybase 33 --qualitybase-output 33 --qualitymax 41 "
         "--adapter1 AGATCGGAAGAGCACACGTCTGAACTCCAGTCACNNNNNNATCTCGTATGCCGTCTTCTGCTTG "
         "--adapter2 AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGTAGATCTCGGTGGTCGCCGTATCATT "
@@ -98,7 +98,7 @@ def test_adapter_removal_renders_paired_interleaved_command_and_optional_outputs
         "ln -sf 'sample R2.fq.gz' read2fastqsanger.gz && "
         "AdapterRemoval --file1 read1fastqsanger.gz --file2 read2fastqsanger.gz "
         "--interleaved-output "
-        "--threads ${GALAXY_SLOTS:-8} --qualitybase 33 --qualitybase-output 33 --qualitymax 41 "
+        "--threads 8 --qualitybase 33 --qualitybase-output 33 --qualitymax 41 "
         "--convert-uracils --mask-degenerate-bases "
         "--adapter-list adapters.tsv --minadapteroverlap 0 --mm 3.0 --shift 2 "
         "--trim5p 2 3 --trim3p 4 5 --trimns --maxns 1000 --trimqualities "
@@ -298,7 +298,7 @@ def test_chopper_renders_default_filtering_command_and_output(tmp_path: Path) ->
             "output": "/work/chopper",
         }
     ) == (
-        "chopper --input reads.fastq --threads ${GALAXY_SLOTS:-1} "
+        "chopper --input reads.fastq --threads 1 "
         "--quality 0 --minlength 1 --mingc 0.0 --maxgc 1.0 "
         "> /work/chopper/fq_filt.fastq"
     )
@@ -325,7 +325,7 @@ def test_chopper_renders_contaminant_trim_split_inverse_and_gzip_output(tmp_path
             "output": "/work/chopper",
         }
     ) == (
-        "chopper --input 'reads with spaces.fastq.gz' --threads ${GALAXY_SLOTS:-1} "
+        "chopper --input 'reads with spaces.fastq.gz' --threads 1 "
         "--contam contaminants.fa --quality 8 --maxqual 55 --minlength 50 --maxlength 20000 "
         "--mingc 0.25 --maxgc 0.8 --trim-approach split-by-low-quality --cutoff 12 "
         "--split-window 3 --inverse | gzip > /work/chopper/fq_filt.fastq.gz"

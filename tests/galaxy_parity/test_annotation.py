@@ -572,7 +572,7 @@ def test_staramr_search_renders_default_command_and_outputs(tmp_path: Path) -> N
         "ln -sf SRR1952908.fasta SRR1952908.fasta && "
         "ln -sf 'sample 2.fasta' sample_2.fasta && "
         "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' && "
-        "staramr search -d /db/staramr/default --nprocs ${GALAXY_SLOTS:-1} "
+        "staramr search -d /db/staramr/default --nprocs 1 "
         "--genome-size-lower-bound 4000000 --genome-size-upper-bound 6000000 --minimum-N50-value 10000 "
         "--minimum-contig-length 300 --unacceptable-number-contigs 1000 --pid-threshold 98 "
         "--percent-length-overlap-resfinder 60 --percent-length-overlap-plasmidfinder 60 "
@@ -628,7 +628,7 @@ def test_staramr_search_renders_pointfinder_options_and_validates(tmp_path: Path
         "mkdir -p /work/staramr_search && "
         "ln -sf assembly.fa assembly.fasta && "
         "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' && "
-        "staramr search -d /db/staramr/custom --nprocs ${GALAXY_SLOTS:-1} "
+        "staramr search -d /db/staramr/custom --nprocs 1 "
         "--genome-size-lower-bound 3000000 --genome-size-upper-bound 7000000 --minimum-N50-value 20000 "
         "--minimum-contig-length 500 --unacceptable-number-contigs 800 --pid-threshold 99.5 "
         "--percent-length-overlap-resfinder 80 --percent-length-overlap-plasmidfinder 70 "
@@ -970,7 +970,7 @@ def test_barrnap_renders_default_gff_command_and_output(tmp_path: Path) -> None:
         }
     ) == (
         "ln -s contigs.fa /work/barrnap/query.fa && "
-        "barrnap --quiet --threads ${GALAXY_SLOTS:-1} --reject 0.5 "
+        "barrnap --quiet --threads 1 --reject 0.5 "
         "--lencutoff 0.8 --evalue 1e-06 --kingdom bac /work/barrnap/query.fa "
         "> /work/barrnap/rrna.gff3"
     )
@@ -993,7 +993,7 @@ def test_barrnap_renders_incseq_and_optional_fasta_output(tmp_path: Path) -> Non
         }
     ) == (
         "ln -s 'assembly with spaces.fasta' /work/barrnap/query.fa && "
-        "barrnap --quiet --threads ${GALAXY_SLOTS:-1} --reject 0.6 "
+        "barrnap --quiet --threads 1 --reject 0.6 "
         "--lencutoff 0.9 --evalue 1e-08 --incseq --outseq "
         "/work/barrnap/rrna_sequences.fasta --kingdom euk /work/barrnap/query.fa "
         "> /work/barrnap/rrna.gff3"

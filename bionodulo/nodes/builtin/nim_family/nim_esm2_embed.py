@@ -29,7 +29,7 @@ from .adapter import (
 
 
 ESM2_ENDPOINT = "meta/esm2-650m"
-ESM2_DOCUMENTATION_URL = "https://docs.api.nvidia.com/nim/reference/meta-esm2-650m-infer"
+ESM2_DOCUMENTATION_URL = "https://build.nvidia.com/meta/esm2-650m"
 ESM2_CITATION_DOI = "10.1126/science.ade2574"
 ESM2_MAX_SEQUENCE_LENGTH = 1024
 ESM2_MAX_SEQUENCES_PER_REQUEST = 32
@@ -130,7 +130,14 @@ class NimESM2EmbedNode(NimInferenceNode):
                 "sequences": ("STRING", {"default": "", "multiline": True, "description": "Protein sequences: one per line, FASTA text, or a FASTA file path"}),
             },
             "optional": {
-                "format": ("STRING", {"default": "npz", "options": ["npz", "json"]}),
+                "format": (
+                    "STRING",
+                    {
+                        "default": "npz",
+                        "options": ["npz"],
+                        "description": "Answer format. The service also offers h5, which this node cannot read",
+                    },
+                ),
                 "api_key": ("STRING", {"default": "", "advanced": True}),
                 "base_url": ("STRING", {"default": "", "advanced": True}),
                 "requests_per_minute": ("FLOAT", {"default": NIM_DEFAULT_RPM, "min": 0, "max": NIM_HOSTED_RPM}),
@@ -146,8 +153,8 @@ class NimESM2EmbedNode(NimInferenceNode):
         if not raw.strip():
             return "sequences must be a non-empty FASTA text, one-sequence-per-line text, or FASTA file path"
         fmt = str(inputs.get("format", "npz") or "npz").lower()
-        if fmt not in {"npz", "json"}:
-            return "format must be one of: npz, json"
+        if fmt != "npz":
+            return f"format {fmt!r} is not available: the service answers npz or h5 and this node reads npz; use npz"
         try:
             records = parse_protein_records(raw)
             for record in records:

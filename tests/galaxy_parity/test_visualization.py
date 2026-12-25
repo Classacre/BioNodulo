@@ -1521,7 +1521,9 @@ def test_biapy_renders_custom_config_command_outputs(tmp_path: Path) -> None:
         "mkdir -p /work/biapy/dataset/test/raw && ln -fs test-a.tif /work/biapy/dataset/test/raw/test-0.tif && "
         "biapy --config /work/biapy/config.yaml --result_dir /work/biapy/output --name my_experiment --run_id 1 "
         "--gpu ${GALAXY_BIAPY_GPU_STRING:-\"\"} && "
-        "mkdir -p /work/biapy/train_logs && mkdir -p /work/biapy/checkpoints"
+        "mkdir -p /work/biapy/train_logs && { if [ -d /work/biapy/output/my_experiment/train_logs ]; then "
+        "for f in /work/biapy/output/my_experiment/train_logs/*.txt; do "
+        'if [ -f "$f" ]; then cp "$f" /work/biapy/train_logs/; fi; done; fi; }'
     )
 
 

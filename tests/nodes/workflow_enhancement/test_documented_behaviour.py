@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import smtplib
 from pathlib import Path
@@ -593,6 +594,21 @@ async def test_fasta_with_comment_lines_and_a_byte_order_mark_passes(tmp_path: P
     assert report["checks"]["record_count"] == 2
 
 
+@pytest.mark.asyncio
+async def test_a_bgzipped_fasta_is_unpacked_like_a_gzipped_one(tmp_path: Path) -> None:
+    """The format is read off the ending under the .bgz, so the text has to be unpacked too."""
+    path = tmp_path / "x.fasta.bgz"
+    with gzip.open(path, "wt", encoding="utf-8", newline="\n") as handle:
+        handle.write(">a\nACGT\n")
+
+    _, _, report, _, _ = await _run("data_validator", input=str(path), fail_on_error=False)
+    answer = json.loads(report)
+
+    assert answer["checks"]["detected_format"] == "fasta"
+    assert answer["passed"] is True
+    assert answer["checks"]["record_count"] == 1
+
+
 # --- notification -------------------------------------------------------------
 
 
@@ -642,6 +658,30 @@ async def test_discord_colour_says_failed_only_when_a_step_failed(
 
     colours = [payload["embeds"][0]["color"] for payload in posted]
     assert colours == [0x6B7280, 0xEF4444, 0xEF4444]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel", ["webhook", "slack", "discord"])
+async def test_every_channel_gets_the_run_details_masked(
+    tmp_path: Path, posted: list[dict[str, Any]], channel: str
+) -> None:
+    """What leaves this machine carries no secret, whichever channel carries it."""
+    context = _context(
+        tmp_path,
+        run_metadata={"nodes": {"fetch": {"params": {"api_key": "sk-live-not-to-be-sent"}}}},
+    )
+
+    await _run(
+        "notification",
+        channel=channel,
+        webhook_url="https://hooks.example.test/x",
+        include_results=True,
+        context=context,
+    )
+
+    sent = json.dumps(posted[0])
+    assert "sk-live-not-to-be-sent" not in sent
+    assert "api_key" in sent
 
 
 @pytest.mark.asyncio

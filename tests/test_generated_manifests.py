@@ -87,9 +87,13 @@ def expected_parameters(record: dict) -> list[str] | None:
         # required_params. It also lists the file ports and the graph outputs
         # separately, so subtract them. Graph outputs are not tunable parameters:
         # the generated node drives them through its own -graph/-goutfile pair.
+        # A parameter the ACD declares as text although the program opens a file
+        # at it is a file port of the node (emboss_corrections: reads_a_file), so
+        # it is no longer one of the node's flag parameters either.
         ports = {str(p) for p in record.get("input_files", [])} | \
             {str(p) for p in record.get("output_files", [])} | \
-            {str(p) for p in record.get("graphs", [])}
+            {str(p) for p in record.get("graphs", [])} | \
+            {str(p) for p in record.get("text_params_read_as_files", [])}
         names = [str(name) for name in
                  list(record.get("tunable_params", [])) +
                  list(record.get("required_params", []))

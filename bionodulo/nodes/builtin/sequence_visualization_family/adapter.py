@@ -115,7 +115,7 @@ class _BarrnapContract(_MappedOutputContract):
             "barrnap",
             "--quiet",
             "--threads",
-            "${GALAXY_SLOTS:-1}",
+            str(inputs.get("threads", 1)),
             "--reject",
             str(inputs.get("reject", 0.5)),
             "--lencutoff",
@@ -128,7 +128,7 @@ class _BarrnapContract(_MappedOutputContract):
         if inputs.get("outseq"):
             cmd.extend(["--outseq", cls._fasta_out_path(inputs)])
         cmd.extend(["--kingdom", str(inputs.get("kingdom", "bac") or "bac"), cls._query_path(inputs)])
-        barrnap_cmd = _shell_join(cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}")
+        barrnap_cmd = _shell_join(cmd)
         return (
             f"ln -s {shlex.quote(str(inputs.get('fasta_file', '')))} {shlex.quote(cls._query_path(inputs))} && "
             f"{barrnap_cmd} > {shlex.quote(cls._gff_path(inputs))}"
@@ -217,6 +217,10 @@ class _BarrnapContract(_MappedOutputContract):
                 "evalue": ("FLOAT", {"default": 1e-6, "min": 0, "description": "Similarity e-value cutoff"}),
                 "incseq": ("BOOLEAN", {"default": False, "description": "Include original FASTA sequences after a #FASTA tag in the GFF3 output"}),
                 "outseq": ("BOOLEAN", {"default": False, "description": "Write predicted rRNA sequences to a FASTA output"}),
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "max": 128, "description": "Number of threads (CPU cores) barrnap may use"},
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -388,7 +392,7 @@ class _ChopperContract(_MappedOutputContract):
             "--input",
             str(inputs.get("input", "")),
             "--threads",
-            "${GALAXY_SLOTS:-1}",
+            str(inputs.get("threads", 1)),
         ]
         _add_if_value(cmd, "--contam", inputs.get("contam"))
         cmd.extend(["--quality", str(inputs.get("quality", 0))])
@@ -413,7 +417,7 @@ class _ChopperContract(_MappedOutputContract):
         if inputs.get("inverse"):
             cmd.append("--inverse")
 
-        chopper_cmd = _shell_join(cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}")
+        chopper_cmd = _shell_join(cmd)
         output_path = shlex.quote(cls._output_path(inputs))
         if cls._input_is_gzip(inputs):
             return f"{chopper_cmd} | gzip > {output_path}"
@@ -537,6 +541,10 @@ class _ChopperContract(_MappedOutputContract):
                     },
                 ),
                 "inverse": ("BOOLEAN", {"default": False, "description": "Write reads that fail the normal filters"}),
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "max": 128, "description": "Number of threads (CPU cores) chopper may use"},
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -1357,7 +1365,10 @@ class _CIAlignContract(_MappedOutputContract):
         cls._add_bool(cmd, inputs, "pwm_output")
         _add_if_value(cmd, "--pwm_start", inputs.get("pwm_start"))
         _add_if_value(cmd, "--pwm_end", inputs.get("pwm_end"))
-        if cls._has_any(inputs, ["pwm_input", "pwm_output"]):
+        # With "all" CIAlign runs its matrix functions itself, so the settings of
+        # those matrices belong on the command there too; they carry CIAlign's own
+        # defaults, so a person who left them alone gets the command as before.
+        if cls._has_any(inputs, ["pwm_input", "pwm_output", "all"]):
             cmd.extend(
                 [
                     "--pwm_freqtype",
@@ -1615,7 +1626,7 @@ class _CIAlignContract(_MappedOutputContract):
             return "pwm_alphaval must be numeric"
         if alphaval < 0:
             return "pwm_alphaval must be greater than or equal to 0"
-        matrices_asked = cls._has_any(inputs, ["pwm_input", "pwm_output"])
+        matrices_asked = cls._has_any(inputs, ["pwm_input", "pwm_output", "all"])
         freqtype = str(inputs.get("pwm_freqtype", "equal") or "equal")
         if freqtype in cls.BROKEN_PWM_FREQTYPES:
             if matrices_asked:

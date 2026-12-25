@@ -39,13 +39,14 @@ from .adapter import (
 from .nim_evo2_generate import (
     EVO2_CITATION_DOI,
     EVO2_DOCUMENTATION_URL,
+    EVO2_MAX_TEMPERATURE,
+    check_temperature,
+    evo2_endpoint,
     normalize_dna_sequence,
     parse_sequence_input,
 )
 
 
-EVO2_FORWARD_ENDPOINT = "arc/evo2-40b/forward"
-EVO2_GENERATE_ENDPOINT = "arc/evo2-40b/generate"
 DEFAULT_CONTINUATION_TOKENS = 10
 FIXTURE_EMBEDDING_DIM = 32
 
@@ -61,7 +62,7 @@ class NimEvo2ScoreNode(NimInferenceNode):
         "continuation score from /generate (num_tokens>=1 is required by the NIM, so "
         "prompt-only per-position logprobs are not available)."
     )
-    SEARCH_ALIASES = ["nim", "nvidia", "evo2", "score", "likelihood", "embedding", "variant effect"]
+    SEARCH_ALIASES = ["nim", "nvidia", "evo2", "score", "embedding"]
     RETURN_TYPES = ("JSON", "FILE")
     RETURN_NAMES = ("scores_json", "embedding_npz")
     CITATION_DOIS = [EVO2_CITATION_DOI]
@@ -79,7 +80,7 @@ class NimEvo2ScoreNode(NimInferenceNode):
             "optional": {
                 "alphabet": ("STRING", {"default": "dna", "options": ["dna", "rna"]}),
                 "continuation_tokens": ("INT", {"default": DEFAULT_CONTINUATION_TOKENS, "min": 1, "max": 256, "description": "Sampled continuation window used for the likelihood score"}),
-                "temperature": ("FLOAT", {"default": 0.7, "min": 0.0, "max": 2.0, "step": 0.05}),
+                "temperature": ("FLOAT", {"default": 0.7, "min": 0.01, "max": EVO2_MAX_TEMPERATURE, "step": 0.05}),
                 "output_layers": ("STRING", {"default": "[\"output_layer\"]", "multiline": True, "description": "JSON list of /forward layer names, e.g. output_layer, embedding, decoder.layers.N.mlp"}),
                 "api_key": ("STRING", {"default": "", "advanced": True}),
                 "base_url": ("STRING", {"default": "", "advanced": True}),
@@ -105,6 +106,10 @@ class NimEvo2ScoreNode(NimInferenceNode):
             normalize_dna_sequence(sequence, alphabet)
             layers = parse_json_list(inputs.get("output_layers") or '["output_layer"]', "output_layers")
         except (ValueError, OSError) as exc:
+            return str(exc)
+        try:
+            check_temperature(inputs.get("temperature", 0.7))
+        except ValueError as exc:
             return str(exc)
         if not layers or not all(isinstance(item, str) and item.strip() for item in layers):
             return "output_layers must be a non-empty JSON list of layer names"
@@ -133,7 +138,7 @@ class NimEvo2ScoreNode(NimInferenceNode):
         continuation_tokens = bounded_int(
             kwargs.get("continuation_tokens"), "continuation_tokens", 1, 256, DEFAULT_CONTINUATION_TOKENS
         )
-        temperature = bounded_float(kwargs.get("temperature"), "temperature", 0.0, 2.0, 0.7)
+        temperature = check_temperature(kwargs.get("temperature"))
         fixture_mode = parse_bool(kwargs.get("fixture_mode", False), "fixture_mode")
 
         out_dir = node_output_dir(self, context)
@@ -168,8 +173,9 @@ class NimEvo2ScoreNode(NimInferenceNode):
             if not layers:
                 raise ValueError("output_layers must be a non-empty JSON list of layer names")
             api_key = resolve_api_key(kwargs.get("api_key", ""), context)
+            base_url = resolve_base_url(kwargs.get("base_url", ""))
             client = NimClient(
-                base_url=resolve_base_url(kwargs.get("base_url", "")),
+                base_url=base_url,
                 api_key=api_key,
                 requests_per_minute=bounded_float(
                     kwargs.get("requests_per_minute"), "requests_per_minute", 0, NIM_HOSTED_RPM, NIM_DEFAULT_RPM
@@ -177,7 +183,7 @@ class NimEvo2ScoreNode(NimInferenceNode):
                 timeout=bounded_float(kwargs.get("timeout"), "timeout", 1.0, 3600.0, NIM_REQUEST_TIMEOUT_S),
             )
             generate_body = await client.post_json_ok(
-                EVO2_GENERATE_ENDPOINT,
+                evo2_endpoint(base_url, "generate"),
                 {
                     "sequence": sequence,
                     "num_tokens": continuation_tokens,
@@ -188,7 +194,7 @@ class NimEvo2ScoreNode(NimInferenceNode):
             )
             mean_log_prob = _mean_log_prob(generate_body.get("sampled_probs"))
             forward_body = await client.post_json_ok(
-                EVO2_FORWARD_ENDPOINT,
+                evo2_endpoint(base_url, "forward"),
                 {"sequence": sequence, "output_layers": layers},
             )
             arrays = decode_base64_npz(forward_body.get("data", ""))

@@ -182,3 +182,15 @@ def test_official_templates_keep_visualization_inputs_explicit() -> None:
     assert _has_edge(differential_expression, "deseq2_001", "results_csv", "volcano_001", "results_table")
     assert _has_edge(differential_expression, "deseq2_001", "results_csv", "ma_plot_001", "results_table")
     assert _has_edge(differential_expression, "deseq2_001", "pca_scores_csv", "pca_plot_001", "table")
+
+
+def test_a_p_value_of_zero_is_drawn_above_every_value_that_did_not_underflow() -> None:
+    """A zero has underflowed; a floor as a p-value drew it below a smaller one."""
+    rows = [("strong", 2.0, 0.0), ("subnormal", 1.5, 1e-320), ("ordinary", 1.0, 1e-5)]
+
+    points = {point.gene: point for point in adapter._classify_points(
+        rows, logfc_threshold=1.0, pvalue_threshold=0.05
+    )}
+
+    assert points["strong"].neg_log_p > points["subnormal"].neg_log_p
+    assert points["subnormal"].neg_log_p > points["ordinary"].neg_log_p

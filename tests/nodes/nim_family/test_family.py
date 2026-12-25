@@ -183,11 +183,11 @@ def test_base_url_override_targets_self_hosted_nim(tmp_path: Path, fake_http: ty
     await_result(
         nim_test.NimTestNode().run(
             api_key="nvapi-test",
-            base_url="http://localhost:8000/v1/biology/",
+            base_url="http://localhost:8000/biology/",
             context=context(tmp_path),
         )
     )
-    assert fake_http.calls[0]["url"] == "http://localhost:8000/v1/biology/arc/evo2-40b/generate"
+    assert fake_http.calls[0]["url"] == "http://localhost:8000/biology/arc/evo2/generate"
 
 
 @pytest.mark.parametrize(
@@ -360,11 +360,11 @@ def test_esm2_embed_handles_json_and_binary_npz_responses(tmp_path: Path, fake_h
         FakeResponse(200, {"embeddings": [[[1.0, 3.0], [2.0, 4.0]]]}, {"content-type": "application/json"}),
     ]
     result = await_result(
-        nim_esm2_embed.NimESM2EmbedNode().run(sequences=">a\nMV", api_key="nvapi-test", format="json", context=context(tmp_path))
+        nim_esm2_embed.NimESM2EmbedNode().run(sequences=">a\nMV", api_key="nvapi-test", format="npz", context=context(tmp_path))
     )
     payload = read_json(result["embeddings_json"])
     assert payload["embeddings"][0]["mean_pooled_embedding"] == pytest.approx([1.5, 3.5])
-    assert fake_http.calls[0]["json"] == {"sequences": ["MV"], "format": "json"}
+    assert fake_http.calls[0]["json"] == {"sequences": ["MV"], "format": "npz"}
 
     buffer = io.BytesIO()
     np.savez(buffer, embedding_0=np.ones((2, 3)))
@@ -418,7 +418,7 @@ def test_boltz2_immediate_200_returns_structure(tmp_path: Path, fake_http: type[
     assert payload["confidence_scores"] == [0.88]
     assert Path(result["structure_file"]).read_text(encoding="utf-8") == "data_boltz"
     body = fake_http.calls[0]["json"]
-    assert body["polymers"] == [{"id": "A", "molecule_type": "protein", "sequence": "MVL", "count": 1}]
+    assert body["polymers"] == [{"id": "A", "molecule_type": "protein", "sequence": "MVL"}]
     assert body["output_format"] == "mmcif"
     assert "ligands" not in body
 
@@ -446,7 +446,7 @@ def test_boltz2_202_polls_status_until_complete(tmp_path: Path, fake_http: type[
     result = await_result(
         nim_boltz2_predict.NimBoltz2PredictNode().run(
             polymers='{"A": {"type": "rna", "sequence": "GAGA"}}',
-            ligands='{"inhib": {"smiles": "CCO(=O)N"}}',
+            ligands='{"L": {"smiles": "CCO(=O)N"}}',
             api_key="nvapi-test",
             poll_seconds=10,
             context=context(tmp_path),
@@ -458,7 +458,7 @@ def test_boltz2_202_polls_status_until_complete(tmp_path: Path, fake_http: type[
     submit, first_poll, second_poll, last_poll = fake_http.calls
     assert submit["url"].endswith("/mit/boltz2/predict")
     assert submit["json"]["polymers"][0]["molecule_type"] == "rna"
-    assert submit["json"]["ligands"] == [{"id": "inhib", "ccd": "", "smiles": "CCO(=O)N", "count": 1}]
+    assert submit["json"]["ligands"] == [{"id": "L", "smiles": "CCO(=O)N"}]
     for poll in (first_poll, second_poll, last_poll):
         assert poll["method"] == "GET"
         assert poll["url"] == "https://health.api.nvidia.com/v1/status/req-42"
@@ -502,3 +502,118 @@ def test_nim_client_rate_limiter_defaults_and_caps(tmp_path: Path) -> None:
         client_loop(
             nim_test.NimTestNode().run(api_key="nvapi-test", requests_per_minute=100, context=context(tmp_path))
         )
+
+
+def test_boltz2_sends_only_documented_keys_and_expands_copies_into_chains(
+    tmp_path: Path, fake_http: type[FakeAsyncClient]
+) -> None:
+    fake_http.responses = [
+        FakeResponse(200, {"structures": [{"structure": "data_x", "format": "mmcif"}], "confidence_scores": [0.5]}),
+    ]
+    await_result(
+        nim_boltz2_predict.NimBoltz2PredictNode().run(
+            polymers='{"A": {"type": "protein", "sequence": "MVL", "count": 3}, "B": {"type": "dna", "sequence": "ACGT"}}',
+            ligands='{"L": {"ccd": "ATP", "count": 2}}',
+            api_key="nvapi-test",
+            context=context(tmp_path),
+        )
+    )
+    body = fake_http.calls[0]["json"]
+    polymers = body["polymers"]
+    ligands = body["ligands"]
+    assert [polymer["sequence"] for polymer in polymers] == ["MVL", "MVL", "MVL", "ACGT"]
+    ids = [item["id"] for item in polymers + ligands]
+    assert len(ids) == len(set(ids)) == 6
+    assert polymers[0]["id"] == "A" and polymers[3]["id"] == "B" and ligands[0]["id"] == "L"
+    assert all(set(item) <= {"id", "molecule_type", "sequence"} for item in polymers)
+    assert all(set(item) == {"id", "ccd"} for item in ligands)
+
+
+def test_boltz2_refuses_ids_and_letters_the_service_refuses() -> None:
+    validate = nim_boltz2_predict.NimBoltz2PredictNode.VALIDATE_INPUTS
+    assert "chain_A" in validate({"polymers": '{"chain_A": {"type": "protein", "sequence": "MVL"}}'})
+    assert "'inhib'" in validate({"polymers": '{"inhib": {"type": "protein", "sequence": "MVL"}}'})
+    assert (
+        validate({"polymers": '{"A": {"type": "protein", "sequence": "MVL"}}', "ligands": '{"inhib": {"smiles": "CCO"}}'})
+        is True
+    )
+    assert "'a ligand'" in validate(
+        {"polymers": '{"A": {"type": "protein", "sequence": "MVL"}}', "ligands": '{"a ligand": {"smiles": "CCO"}}'}
+    )
+    assert "invalid characters for dna: U" in validate({"polymers": '{"A": {"type": "dna", "sequence": "ACGU"}}'})
+    assert "invalid characters for rna: T" in validate({"polymers": '{"A": {"type": "rna", "sequence": "ACGT"}}'})
+    assert validate({"polymers": '{"A1": {"type": "rna", "sequence": "ACGU"}}'}) is True
+    too_many = '{"A": {"type": "protein", "sequence": "MVL", "count": 13}}'
+    assert "at most 12" in validate({"polymers": too_many})
+
+
+def test_container_base_url_is_given_without_the_v1_prefix() -> None:
+    for node_class in (
+        nim_boltz2_predict.NimBoltz2PredictNode,
+        nim_evo2_generate.NimEvo2GenerateNode,
+        nim_evo2_score.NimEvo2ScoreNode,
+        nim_test.NimTestNode,
+    ):
+        texts = [node_class.DESCRIPTION] + [
+            str(spec[1].get("description", ""))
+            for spec in node_class.INPUT_TYPES().get("optional", {}).values()
+            if len(spec) > 1 and isinstance(spec[1], dict)
+        ]
+        assert not any("localhost:8000/v1/biology" in text for text in texts), node_class.NODE_ID
+
+
+def test_esm2_format_offers_only_what_the_service_and_the_node_read() -> None:
+    node_class = nim_esm2_embed.NimESM2EmbedNode
+    assert node_class.INPUT_TYPES()["optional"]["format"][1]["options"] == ["npz"]
+    assert "use npz" in node_class.VALIDATE_INPUTS({"sequences": "MV", "format": "json"})
+    assert "'json'" in node_class.VALIDATE_INPUTS({"sequences": "MV", "format": "json"})
+    assert "use npz" in node_class.VALIDATE_INPUTS({"sequences": "MV", "format": "h5"})
+    assert node_class.VALIDATE_INPUTS({"sequences": "MV", "format": "npz"}) is True
+    assert node_class.DOCUMENTATION_URL == "https://build.nvidia.com/meta/esm2-650m"
+
+
+@pytest.mark.parametrize("node_class", [nim_evo2_generate.NimEvo2GenerateNode, nim_evo2_score.NimEvo2ScoreNode])
+def test_evo2_temperature_stays_within_what_the_service_takes(node_class: Any) -> None:
+    base = {"sequence": "ACGT"}
+    answer = node_class.VALIDATE_INPUTS({**base, "temperature": 1.5})
+    assert isinstance(answer, str) and "1.5" in answer and "1.3" in answer
+    assert isinstance(node_class.VALIDATE_INPUTS({**base, "temperature": 0}), str)
+    assert node_class.VALIDATE_INPUTS({**base, "temperature": 1.3}) is True
+    spec = node_class.INPUT_TYPES()["optional"]["temperature"][1]
+    assert spec["max"] == 1.3 and spec["min"] > 0
+
+
+def test_evo2_generate_takes_top_k_zero_for_all_tokens(tmp_path: Path, fake_http: type[FakeAsyncClient]) -> None:
+    node_class = nim_evo2_generate.NimEvo2GenerateNode
+    assert node_class.INPUT_TYPES()["optional"]["top_k"][1]["min"] == 0
+    assert node_class.VALIDATE_INPUTS({"sequence": "ACGT", "top_k": 0}) is True
+    assert "between 0 and 6" in node_class.VALIDATE_INPUTS({"sequence": "ACGT", "top_k": 7})
+    fake_http.responses = [FakeResponse(200, {"sequence": "ACGTA", "sampled_probs": [0.5]})]
+    await_result(node_class().run(sequence="ACGT", top_k=0, api_key="nvapi-test", context=context(tmp_path)))
+    assert fake_http.calls[0]["json"]["top_k"] == 0
+
+
+def test_container_routes_use_the_evo2_model_segment(tmp_path: Path, fake_http: type[FakeAsyncClient]) -> None:
+    import numpy as np
+
+    buffer = io.BytesIO()
+    np.savez(buffer, output_layer=np.ones((2, 2)))
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    fake_http.responses = [
+        FakeResponse(200, {"sequence": "ACGTT", "sampled_probs": [0.5]}),
+        FakeResponse(200, {"data": encoded}),
+    ]
+    await_result(
+        nim_evo2_score.NimEvo2ScoreNode().run(
+            sequence="ACGT", api_key="nvapi-test", base_url="http://localhost:8000/biology", context=context(tmp_path)
+        )
+    )
+    assert [call["url"] for call in fake_http.calls] == [
+        "http://localhost:8000/biology/arc/evo2/generate",
+        "http://localhost:8000/biology/arc/evo2/forward",
+    ]
+
+
+def test_evo2_score_is_not_found_by_the_names_of_other_uses() -> None:
+    aliases = nim_evo2_score.NimEvo2ScoreNode.SEARCH_ALIASES
+    assert "likelihood" not in aliases and "variant effect" not in aliases

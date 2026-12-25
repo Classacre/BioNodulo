@@ -21,7 +21,8 @@ class AIEmbeddingNode(BaseNode):
     CATEGORY = "ai"
     DESCRIPTION = (
         "Generate embedding vectors for biological sequences or text using transformer models "
-        "or a deterministic local fallback."
+        "or a deterministic local fallback. The ESM-2 models read protein sequences only and run from a "
+        "pinned checkpoint that must already be in the local Hugging Face cache: nothing downloads it."
     )
     SEARCH_ALIASES = ["embedding", "vector", "esm", "dnabert", "transformer", "representation", "encode", "features"]
     RETURN_TYPES = ("EMBEDDING", "JSON")
@@ -30,6 +31,7 @@ class AIEmbeddingNode(BaseNode):
     REQUIRED_CONDA_PACKAGES = ["numpy", "biopython", "torch", "transformers", "litellm"]
     EXPERIMENTAL = True
     VERSION = "4.57.1"
+    CACHE_VERSION = "4.57.1-protein"
     DOCUMENTATION_URL = "https://huggingface.co/docs/transformers/v4.57.1/en/model_doc/auto"
     GIT_URL = "https://github.com/huggingface/transformers"
     GIT_COMMIT = "8cb5963cc22174954e7dca2c0a3320b7dc2f4edc"
@@ -64,11 +66,32 @@ class AIEmbeddingNode(BaseNode):
                 ),
             },
             "optional": {
-                "molecule_type": ("STRING", {"default": "auto", "options": ["auto", "protein", "dna", "rna", "text"]}),
+                "molecule_type": (
+                    "STRING",
+                    {
+                        "default": "auto",
+                        "options": ["auto", "protein", "dna", "rna", "text"],
+                        "description": (
+                            "Only names the records. The ESM-2 models read protein sequences, "
+                            "so dna and rna are refused for them"
+                        ),
+                    },
+                ),
                 "batch_size": ("INT", {"default": 8, "min": 1, "max": 64}),
                 "max_length": ("INT", {"default": 512, "min": 1, "max": 4096}),
                 "pooling": ("STRING", {"default": "mean", "options": ["mean", "cls", "max"]}),
-                "layer": ("INT", {"default": -1, "min": -33, "max": 36}),
+                "layer": (
+                    "INT",
+                    {
+                        "default": -1,
+                        "min": -33,
+                        "max": 36,
+                        "description": (
+                            "Hidden layer to pool; -1 is the last. An ESM-2 model with N layers has layers "
+                            "-(N+1) to N (esm2_t6_8M 6, esm2_t12_35M 12, esm2_t30_150M 30, esm2_t33_650M 33)"
+                        ),
+                    },
+                ),
                 "normalize": ("BOOLEAN", {"default": True}),
                 "compute_device": ("STRING", {"default": "auto", "options": ["auto", "cpu", "cuda", "mps"]}),
                 "fallback_backend": (
@@ -131,6 +154,8 @@ class AIEmbeddingNode(BaseNode):
         )
         if fallback_backend == "api" and not api_key:
             raise ValueError("api_key is required for the API embedding backend")
+        if fallback_backend in {"auto", "local"} and embedding_model in _ESM2_LAYERS:
+            _check_protein_model_inputs(embedding_model, molecule_type, layer)
 
         records = _embedding_records(input_data, molecule_type=molecule_type, max_length=max_length)
         if not records:
@@ -213,9 +238,23 @@ _EMBEDDING_MODEL_REGISTRY: dict[str, dict[str, str]] = {
 }
 
 
+_ESM2_LAYERS = {"esm2_t6_8M": 6, "esm2_t12_35M": 12, "esm2_t30_150M": 30, "esm2_t33_650M": 33}
 _DETERMINISTIC_EMBEDDING_DIM = 32
 _FIXTURE_MODEL_ID = "product-native/non-scientific-sha256-fixture-v1"
 _FIXTURE_REVISION = "1"
+
+
+def _check_protein_model_inputs(embedding_model: str, molecule_type: str, layer: int) -> None:
+    if molecule_type in {"dna", "rna"}:
+        raise ValueError(
+            f"{embedding_model} is a protein language model and cannot embed {molecule_type}; "
+            "give protein sequences and set molecule_type to protein"
+        )
+    depth = _ESM2_LAYERS[embedding_model]
+    if not -(depth + 1) <= layer <= depth:
+        raise ValueError(
+            f"layer {layer} does not exist: {embedding_model} has {depth} layers; use a layer from {-(depth + 1)} to {depth}"
+        )
 
 
 def _numpy() -> Any:

@@ -47,7 +47,7 @@ def test_falco_renders_fastq_command_and_default_outputs(tmp_path: Path) -> None
         }
     ) == (
         "mkdir -p /work/falco && ln -sf reads.fastq.gz reads_fastq_gz && "
-        "falco --outdir /work/falco --threads ${GALAXY_SLOTS:-2} --quiet "
+        "falco --outdir /work/falco --threads 2 --quiet "
         "-f fastq.gz reads_fastq_gz -skip-summary"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -76,7 +76,7 @@ def test_falco_renders_optional_files_bam_flags_and_summary_output(tmp_path: Pat
     ) == (
         "mkdir -p /work/falco && ln -sf 'aligned reads.bam' aligned_reads_bam && "
         "falco --outdir /work/falco --contaminants contaminants.tsv --adapters 'adapter list.tsv' "
-        "--limits limits.txt --threads ${GALAXY_SLOTS:-2} --quiet --nogroup -f bam aligned_reads_bam "
+        "--limits limits.txt --threads 2 --quiet --nogroup -f bam aligned_reads_bam "
         "-subsample 10 -bisulfite -reverse-complement"
     )
     assert node_class.PLAN_OUTPUTS({"generate_summary": True}, tmp_path) == [

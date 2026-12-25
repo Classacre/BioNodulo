@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from tests.galaxy_parity._helpers import _galaxy_helper, _node_class
 from tests.support.builtin_registry import shared_builtin_registry
+from bionodulo.execution.posix_shell import posix_shell_program
 from tests.support.paths import posix
 
 
@@ -439,11 +441,11 @@ def test_bctools_convert_to_binary_barcode_exposes_galaxy_metadata_and_doi() -> 
     assert info["category"] == "sequence"
     assert info["description"] == "Convert FASTQ barcode reads from nucleotide bases into binary R/Y barcode codes."
     assert info["input"]["required"]["barcodes"][0] == "FASTQ"
-    assert info["input"]["optional"]["script_path"][1]["default"] == "convert_bc_to_binary_RY.py"
+    assert "Has no effect" in info["input"]["optional"]["script_path"][1]["description"]
     assert info["output"] == ["FASTQ"]
     assert info["output_name"] == ["barcodes_ry"]
-    assert info["required_executables"] == ["convert_bc_to_binary_RY.py"]
-    assert info["required_conda_packages"] == ["bctools"]
+    assert info["required_executables"] == ["awk"]
+    assert info["required_conda_packages"] == ["gawk"]
     assert info["documentation_url"] == "https://github.com/dmaticzka/bctools"
     assert info["citation_dois"] == ["10.1016/j.molcel.2013.07.001"]
     assert info["citation_urls"] == [
@@ -457,31 +459,76 @@ def test_bctools_convert_to_binary_barcode_exposes_galaxy_metadata_and_doi() -> 
 def test_bctools_convert_to_binary_barcode_renders_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("bctools_convert_to_binary_barcode")
 
-    assert node_class.render_command(
+    command = node_class.render_command(
         {
             "barcodes": "extracted_bcs.fastq",
             "output": "/work/bctools_convert_to_binary_barcode",
         }
-    ) == "convert_bc_to_binary_RY.py extracted_bcs.fastq > /work/bctools_convert_to_binary_barcode/barcodes_ry.fastq"
+    )
+
+    assert command.startswith("awk ")
+    assert command.endswith(
+        "extracted_bcs.fastq > /work/bctools_convert_to_binary_barcode/barcodes_ry.fastq"
+    )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "bctools_convert_to_binary_barcode" / "barcodes_ry.fastq",
     ]
 
 
-def test_bctools_convert_to_binary_barcode_quotes_paths_and_validates_required_input(tmp_path: Path) -> None:
-    node_class = _node_class("bctools_convert_to_binary_barcode")
-    helper = _galaxy_helper(tmp_path, "convert binary barcodes.py") / "convert binary barcodes.py"
+def _translate(tmp_path: Path, text: str) -> subprocess.CompletedProcess[str]:
+    """Run the step's own command on *text* and return what the shell made of it."""
+    reads = tmp_path / "extracted_bcs.fastq"
+    reads.write_text(text, encoding="ascii", newline="\n")
+    step = tmp_path / "step"
+    step.mkdir(exist_ok=True)
+    command = _node_class("bctools_convert_to_binary_barcode").render_command(
+        {"barcodes": reads.as_posix(), "output": step.as_posix()}
+    )
+    return subprocess.run(
+        [posix_shell_program(), "-c", command], capture_output=True, text=True, timeout=60
+    )
 
-    assert node_class.render_command(
+
+def test_bctools_binary_barcodes_are_translated_as_the_wrappers_script_translated_them(tmp_path: Path) -> None:
+    """A and G become R, C, T and U become Y; everything else, the quality line included, stays."""
+    ran = _translate(
+        tmp_path,
+        "@read1 first\nACGUTNacgt\n+\nIIIIIIIIII\n@read2\nGGCC\n+read2\n!!!!\n",
+    )
+
+    assert ran.returncode == 0, ran.stderr
+    assert (tmp_path / "step" / "barcodes_ry.fastq").read_text(encoding="ascii") == (
+        "@read1 first\nRYRYYNacgt\n+\nIIIIIIIIII\n@read2\nRRYY\n+read2\n!!!!\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "@read1\nACGT\n+\nIIII\n@read2\nACGT\n",
+        "@read1\nACGT\nnot a plus line\nIIII\n",
+        "read1 without an at sign\nACGT\n+\nIIII\n",
+    ],
+    ids=["half a record", "no plus line", "no at sign"],
+)
+def test_bctools_binary_barcodes_refuse_a_file_that_is_no_four_line_fastq(tmp_path: Path, text: str) -> None:
+    ran = _translate(tmp_path, text)
+
+    assert ran.returncode != 0
+    assert "barcodes" in ran.stderr
+
+
+def test_bctools_convert_to_binary_barcode_quotes_paths_and_validates_required_input() -> None:
+    node_class = _node_class("bctools_convert_to_binary_barcode")
+
+    command = node_class.render_command(
         {
             "barcodes": "barcode reads.fastq",
-            "script_path": str(helper),
             "output": "/work/bctools_convert_to_binary_barcode",
         }
-    ) == (
-        f"{shlex.quote(str(helper))} 'barcode reads.fastq' "
-        "> /work/bctools_convert_to_binary_barcode/barcodes_ry.fastq"
     )
+
+    assert f"{shlex.quote('barcode reads.fastq')} >" in command
     assert node_class.VALIDATE_INPUTS({}) == "barcodes is required"
     assert node_class.VALIDATE_INPUTS({"barcodes": "extracted_bcs.fastq"}) is True
 
@@ -865,7 +912,7 @@ def test_arriba_renders_commands_outputs_and_validates(tmp_path: Path) -> None:
         "-o /work/arriba/fusions.tsv -O /work/arriba/fusions.discarded.tsv "
         "-G 'gene_name=gene_name gene_id=gene_id' -s reverse -i 1,2,X,Y -v 'AC_*,NC_*' "
         "-E 0.2 -S 3 -u -X -I && "
-        "samtools sort -@ ${GALAXY_SLOTS:-1} -m 4G -T tmp -O bam 'Aligned sorted.out.bam' "
+        "samtools sort -@ 1 -m 4G -T tmp -O bam 'Aligned sorted.out.bam' "
         "> /work/arriba/Aligned.sortedByCoord.out.bam && "
         "samtools index /work/arriba/Aligned.sortedByCoord.out.bam && "
         "convert_fusions_to_vcf.sh genome.fa /work/arriba/fusions.tsv /work/arriba/fusions.vcf && "
@@ -956,8 +1003,8 @@ def test_arriba_draw_fusions_renders_commands_outputs_and_validates(tmp_path: Pa
     ) == (
         "ln -sf genome.fa genome.fa && "
         "samtools faidx genome.fa && "
-        "samtools view -b -@ ${GALAXY_SLOTS:-1} -t genome.fa.fai Aligned.out.sam | "
-        "samtools sort -O bam -@ ${GALAXY_SLOTS:-1} -T ${TMPDIR:-.} "
+        "samtools view -b -@ 1 -t genome.fa.fai Aligned.out.sam | "
+        "samtools sort -O bam -@ 1 -T ${TMPDIR:-.} "
         "-o /work/arriba_draw_fusions/Aligned.sortedByCoord.out.bam && "
         "samtools index /work/arriba_draw_fusions/Aligned.sortedByCoord.out.bam && "
         "draw_fusions.R --fusions=fusions.tsv "

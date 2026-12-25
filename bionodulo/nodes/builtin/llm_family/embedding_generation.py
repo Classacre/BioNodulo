@@ -10,7 +10,11 @@ class EmbeddingGenerationNode(AIEmbeddingNode):
 
     NODE_ID = "embedding_generation"
     DISPLAY_NAME = "Embedding Generation"
-    DESCRIPTION = "Generate embedding vectors for biological sequences or text."
+    DESCRIPTION = (
+        "Generate embedding vectors for biological sequences or text. The ESM-2 models read protein sequences "
+        "only and run from a pinned checkpoint that must already be in the local Hugging Face cache: "
+        "nothing downloads it."
+    )
     SEARCH_ALIASES = [
         "embedding generation",
         "embedding",

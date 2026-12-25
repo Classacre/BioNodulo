@@ -206,7 +206,7 @@ def test_roary_renders_default_command_and_outputs(tmp_path: Path) -> None:
 
     assert cmd == (
         "cp 'sample one.gff3' sample_one.gff && cp sample-two.gff sample-two.gff && "
-        "roary -f /work/roary/out -p ${GALAXY_SLOTS:-1} -e -z -n -i 95 -cd 99.0 "
+        "roary -f /work/roary/out -p 1 -e -z -n -i 95 -cd 99.0 "
         "-g 50000 -t 11 -iv 1.5 sample_one.gff sample-two.gff"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -234,7 +234,7 @@ def test_roary_renders_split_paralogs_and_optional_outputs(tmp_path: Path) -> No
 
     assert cmd == (
         "cp 'isolate 1.gff3' isolate_1.gff && cp isolate.2.gff3 isolate_2.gff && "
-        "roary -f /work/roary/out -p ${GALAXY_SLOTS:-1} -e -z -n -i 90 -cd 95.5 "
+        "roary -f /work/roary/out -p 1 -e -z -n -i 90 -cd 95.5 "
         "-g 1000 -s -t 4 -iv 2.0 isolate_1.gff isolate_2.gff"
     )
     assert node_class.PLAN_OUTPUTS(
@@ -530,7 +530,7 @@ def test_mashmap_renders_single_and_multi_input_commands_and_output(tmp_path: Pa
             "output": "/work/mashmap",
         }
     ) == (
-        "mashmap --threads ${GALAXY_SLOTS:-1} --perc_identity 85.0 --segLength 5000 "
+        "mashmap --threads 1 --perc_identity 85.0 --segLength 5000 "
         "--filter_mode map --dense -r ref.fasta -q query.fasta -o /work/mashmap/mashmap.out"
     )
 
@@ -553,7 +553,7 @@ def test_mashmap_renders_single_and_multi_input_commands_and_output(tmp_path: Pa
     ) == (
         "printf '%s\\n' r1.fa 'ref two.fa' > /work/mashmap/reflist && "
         "printf '%s\\n' q1.fa 'q two.fa' > /work/mashmap/query && "
-        "mashmap --threads ${GALAXY_SLOTS:-1} --perc_identity 92.5 --segLength 10000 "
+        "mashmap --threads 1 --perc_identity 92.5 --segLength 10000 "
         "--filter_mode one-to-one --reportPercentage --noMerge --noHgFilter "
         "--kmerThreshold 0.0 --kmerComplexity 0.7 -J 30000 "
         "--rl /work/mashmap/reflist --ql /work/mashmap/query -o /work/mashmap/mashmap.out"

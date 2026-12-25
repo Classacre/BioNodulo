@@ -127,7 +127,7 @@ def test_mlst_renders_simple_scan_command_and_outputs(tmp_path: Path) -> None:
     ) == (
         "ln -s 'MRSA 0252.fna' 'MRSA 0252.fna' && "
         "ln -s Acetobacter.fna Acetobacter.fna && "
-        "mlst --nopath --threads ${GALAXY_SLOTS:-1} 'MRSA 0252.fna' Acetobacter.fna > /work/mlst/report.tsv"
+        "mlst --nopath --threads 1 'MRSA 0252.fna' Acetobacter.fna > /work/mlst/report.tsv"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "mlst" / "report.tsv",
@@ -151,7 +151,7 @@ def test_mlst_renders_advanced_manual_scheme_and_validates(tmp_path: Path) -> No
         }
     ) == (
         "ln -s assembly.fa assembly.fa && "
-        "mlst --nopath --threads ${GALAXY_SLOTS:-1} --minid=99 --mincov=80 "
+        "mlst --nopath --threads 1 --minid=99 --mincov=80 "
         "--novel /work/mlst/novel_alleles.fasta --scheme=saureus --legacy assembly.fa > /work/mlst/report.tsv"
     )
     assert node_class.render_command(
@@ -165,7 +165,7 @@ def test_mlst_renders_advanced_manual_scheme_and_validates(tmp_path: Path) -> No
         }
     ) == (
         "ln -s assembly.fa assembly.fa && "
-        "mlst --nopath --threads ${GALAXY_SLOTS:-1} --minscore=70 "
+        "mlst --nopath --threads 1 --minscore=70 "
         "--exclude ecoli_2,abaumannii assembly.fa > /work/mlst/report.tsv"
     )
     assert node_class.PLAN_OUTPUTS({"advanced": "advanced", "novel": True}, tmp_path) == [

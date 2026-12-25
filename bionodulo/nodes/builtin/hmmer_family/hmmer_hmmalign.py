@@ -31,7 +31,15 @@ class HMMERHmmalignNode(HMMERContractNode):
         return {
             "required": {
                 "seq": ("FASTA", {"description": "Sequences to align against the profile"}),
-                "hmmfile": ("HMM", {"description": "A file containing one profile HMM"}),
+                "hmmfile": (
+                    "HMM",
+                    {
+                        "description": (
+                            "A file containing one profile HMM. The port is typed HMM, so the editor offers "
+                            "an output of that type; hmmalign reads a plain file of the same content too"
+                        )
+                    },
+                ),
                 "input_format_select": (
                     "STRING",
                     {
