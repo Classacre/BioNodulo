@@ -851,7 +851,11 @@ a mask may stand a line or two earlier than it was. A key that ends in lines
 whose beginning was cut off is hidden up to its end. A JSON object or list
 inside a line (`2026-01-01 INFO {"name": "API_KEY", "value": "x"}`) is read
 member by member with the name rule, also one that is cut off, and what stands
-around it stays as it is. This holds for what the
+around it stays as it is. The same goes for an object that a program prints in
+another way: as a Python dictionary (`{'name': 'API_KEY', 'value': 'x'}`), in
+escaped quotes (`msg="{\"name\":...}"`), over several lines, or with a raw tab
+in a string. There each value is masked in its place, and a value that goes
+over several lines leaves as many lines with `***`. This holds for what the
 assistant's model reads of a log and for what an MCP host reads of a run
 (`mask_run`, below); the person sees the lines as the tool printed them. Three
 limits: a value whose name stands on the page before is shown; so is a page
@@ -1013,7 +1017,12 @@ which hold for a shell string and for the text inside one argument:
   block, or a name/value pair in YAML text (`- name: DB_PASSWORD` with `value: x`
   below it);
 - a text whose line ends are written as `\n`, as Python prints a text inside an
-  error, is read as one line;
+  error, is read as one line, except for a JSON object in it;
+- a name/value pair is read out of JSON and of what Python prints as a dictionary,
+  not out of what JavaScript (`{ name: 'API_KEY', value: 'x' }`), Java
+  (`{name=API_KEY, value=x}`) or the class of a Python object
+  (`EnvVar(name='API_KEY', value='x')`) prints, nor out of an object that follows a
+  masked word without a blank (`Cookie: a=b{"name": ...}`);
 - a program is not found behind a logger's name or another word that is not
   listed (`INFO:root:mysql -px`, `Failed to run mysql -px`), nor behind a prompt
   whose folder holds a blank;
@@ -1521,6 +1530,13 @@ package for `desktop_get_run`, `desktop_get_run_logs`, `get_run_status` and
 `get_run_status`, `get_run_events` and the run of `open_bionodulo`.
 `get_run_outputs` keeps its download links whole, since a masked link does not
 open. The resource `bionodulo://runs` lists runs without their logs and inputs.
+Masking takes time with the length of a line, so no reader gets one without a
+limit: the assistant reads the last 256 kB of a run's files, the website keeps
+1 MiB of the log text of a run, and `desktop_get_run_logs`, whose page counts
+lines and not bytes, cuts a line at 65,536 characters and says how many are
+missing. It masks the page first and cuts then, since the end of a long line
+may say that the next lines hold a credential; the application reads at most
+2 MiB of a file.
 `desktop_submit_run` refuses a run parameter that holds only `***`, except in a
 dry run: the engine does not judge run parameters.
 
