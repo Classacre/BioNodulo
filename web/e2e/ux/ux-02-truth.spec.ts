@@ -299,7 +299,8 @@ test.describe('the editor does not lie or jump', () => {
       '/config': hostedEditorConfig,
       '/me': { id: 'u1', name: 'Cloud User', email: 'cloud@example.com', team: { id: 't1', name: 'Team' } },
       '/object_info': smallCatalog,
-      '/workflow_templates': templateList,
+      // Slower than a person types: the search and its Enter come before the list does.
+      '/workflow_templates': () => new Promise(resolve => { setTimeout(() => resolve(templateList), 2000); }),
       '/workflow_templates/fastq_qc_pipeline.json': fastqTemplate,
     });
     await editorHost.open();
@@ -313,6 +314,7 @@ test.describe('the editor does not lie or jump', () => {
     await expect(search).toBeFocused();
     await page.keyboard.type('fastq qc');
     await page.keyboard.press('Enter');
+    await expect(gallery.getByText('Loading templates')).toBeVisible();
 
     const confirm = replaceDialog(page);
     await expect(confirm).toBeVisible();
