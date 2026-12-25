@@ -131,11 +131,15 @@ export function updateRun(runId: string, patch: Partial<RunRecord>): void {
 export function forgetPreviews(runId: string, place: string): void {
   setRuns(previous => previous.map(run => {
     if (run.run_id !== runId) return run;
-    const kept = Object.entries(run.previews ?? {}).filter(([nodeId]) => {
+    const previews = { ...run.previews };
+    const retries = { ...run.preview_retries };
+    for (const nodeId of Object.keys(previews)) {
       const at = run.preview_places?.[nodeId] ?? nodeId;
-      return at !== place && !at.startsWith(`${place}/`);
-    });
-    return { ...run, previews: Object.fromEntries(kept) };
+      if (at !== place && !at.startsWith(`${place}/`)) continue;
+      delete previews[nodeId];
+      retries[nodeId] = (retries[nodeId] ?? 0) + 1;
+    }
+    return { ...run, previews, preview_retries: retries };
   }));
 }
 

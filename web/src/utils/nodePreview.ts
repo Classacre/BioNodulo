@@ -6,6 +6,7 @@
 // everything else shows a chip that opens the existing HTML preview modal.
 
 import type { RunRecord } from '../types';
+import { appPath } from './appBase';
 
 export type NodePreviewKind = 'image' | 'table' | 'other';
 
@@ -26,6 +27,23 @@ export interface NodePreviewRef {
   runId: string;
   nodeId: string;
   path: string;
+  /** How often the step took its preview back in this run, once it did. */
+  retry?: number;
+}
+
+/**
+ * Where the engine serves a preview. A step that is tried again writes its
+ * plot to the same path, and the browser keeps showing what it has once read
+ * from an address: the address of each attempt is another one.
+ */
+export function previewUrl({ runId, nodeId, path, retry }: NodePreviewRef): string {
+  return appPath(`/api/previews/${runId}/${nodeId}?path=${encodeURIComponent(path)}${retry ? `&retry=${retry}` : ''}`);
+}
+
+/** Whether two previews are the same file of the same attempt. */
+export function samePreview(a: NodePreviewRef | undefined, b: NodePreviewRef | undefined): boolean {
+  return a === b || (!!a && !!b
+    && a.runId === b.runId && a.nodeId === b.nodeId && a.path === b.path && a.retry === b.retry);
 }
 
 function runTime(run: RunRecord): number {
@@ -55,7 +73,8 @@ export function deriveLatestPreviews(runs: RunRecord[]): Record<string, NodePrev
       if (seen.has(nodeId)) continue;
       seen.add(nodeId);
       const path = previews[nodeId];
-      if (path) out[nodeId] = { runId: run.run_id, nodeId, path };
+      const retry = run.preview_retries?.[nodeId];
+      if (path) out[nodeId] = { runId: run.run_id, nodeId, path, ...(retry && { retry }) };
     }
   }
   return out;

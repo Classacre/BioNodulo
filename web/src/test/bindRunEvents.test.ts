@@ -8,8 +8,10 @@ import { ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
 import { followSnapshot } from '../features/runs/storedRun';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { getDefaultStore } from 'jotai';
-import { getRuns, setRuns } from '../state/runs';
+import { nodePreviewsAtom } from '../state/nodePreviews';
+import { getRuns, setRuns, updateRun } from '../state/runs';
 import type { RunRecord } from '../types';
+import { previewUrl } from '../utils/nodePreview';
 
 const mocks = vi.hoisted(() => ({ apiGet: vi.fn() }));
 vi.mock('../api/client', async importOriginal => ({
@@ -314,6 +316,25 @@ describe('previews of a step that is tried again', () => {
     show('plot', '/runs/r1/plot/b.png');
     expect(previews()).toEqual({ plot: '/runs/r1/plot/b.png', table: '/runs/r1/table/t.tsv' });
     expect(getRuns()[1].previews).toEqual({ plot: 'other.png' });
+  });
+
+  it('gives the next plot another address, because it has the path of the last one and the browser keeps that picture', () => {
+    const seen: string[] = [];
+    const stop = getDefaultStore().sub(nodePreviewsAtom, () => {
+      const shown = getDefaultStore().get(nodePreviewsAtom).plot;
+      seen.push(shown ? previewUrl(shown) : 'nothing');
+    });
+    getDefaultStore().get(nodePreviewsAtom);
+    setRuns([record({ run_id: 'r1' })]);
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      if (attempt > 1) retry('plot');
+      show('plot', '/runs/r1/plot/p.png');
+    }
+    // The end of the run brings the stored previews: the same file, so nothing is loaded again.
+    updateRun('r1', { status: 'completed', previews: { plot: '/runs/r1/plot/p.png' } });
+    stop();
+    const address = '/api/previews/r1/plot?path=%2Fruns%2Fr1%2Fplot%2Fp.png';
+    expect(seen.slice(-5)).toEqual([address, 'nothing', `${address}&retry=1`, 'nothing', `${address}&retry=2`]);
   });
 
   it('forgets what the steps inside a retried group showed, and nothing of a step beside it', () => {
