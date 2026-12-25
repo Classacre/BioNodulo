@@ -111,8 +111,20 @@ class FilterVCFNode(CommandNode):
                 "max_af": ("FLOAT", {"default": None, "min": 0.0, "max": 1.0}),
                 "pass_only": ("BOOLEAN", {"default": False}),
                 "biallelic_only": ("BOOLEAN", {"default": False}),
-                "snp_only": ("BOOLEAN", {"default": False}),
-                "indel_only": ("BOOLEAN", {"default": False}),
+                "snp_only": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Keep sites where any ALT allele is a SNP; biallelic_only drops mixed sites",
+                    },
+                ),
+                "indel_only": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Keep sites where any ALT allele is an indel; biallelic_only drops mixed sites",
+                    },
+                ),
                 "custom_filter": ("STRING", {"default": "", "description": "BCFtools include expression"}),
                 "samples": ("STRING", {"default": "", "description": "Comma-separated samples to retain"}),
                 "threads": ("INT", {"default": 0, "min": 0}),

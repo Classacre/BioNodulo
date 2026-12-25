@@ -32,6 +32,7 @@ class COPASISimulationNode(SyntheticBiologyCommandNode):
     # a .dmg, a .exe and a self-extracting .sh installer -- none of which yields
     # CopasiSE without running an installer. Verified against the live asset list.
     VERSION = "4.45.298"
+    CACHE_VERSION = "4.45.298-taskcheck"
     GIT_COMMIT = "d1ad0fd8b4f2246639b37c75c8e320c525426d7a"
     GIT_URL = "https://github.com/copasi/COPASI.git"
     SOURCE_URL = f"https://github.com/copasi/COPASI/tree/{GIT_COMMIT}"
@@ -62,9 +63,10 @@ class COPASISimulationNode(SyntheticBiologyCommandNode):
         "materialized when the CPS task or selected SED-ML task defines report output."
     )
     EXIT_SEMANTICS = (
-        "A non-zero CopasiSE exit is fatal. Build 298 catches some CCopasiException paths without "
-        "changing the return code, so BioNodulo additionally requires the configured report, saved "
-        "CPS, and captured log to exist."
+        "CopasiSE returns the result of saving the model whenever --save is given, which this node "
+        "always sends, so a task that fails still exits 0 and leaves behind the report file it had "
+        "already opened. BioNodulo therefore requires the configured report, saved CPS, and captured "
+        "log to exist, and reads the log for the failed-task block CopasiSE prints there."
     )
     # COPASI publishes no conda package, so CopasiSE comes from the vendor
     # release archive. executable_path is explicit because the AllSE tarball
@@ -139,6 +141,11 @@ class COPASISimulationNode(SyntheticBiologyCommandNode):
         sedml_task = str(inputs.get("sedml_task", "") or "").strip()
         if sedml_task and input_format not in {"sedml", "omex"}:
             return "Input 'sedml_task' requires input_format sedml or omex"
+        if input_format == "sbml" and not str(inputs.get("scheduled_task", "") or "").strip():
+            return (
+                "Input 'scheduled_task' is required for input_format sbml: an imported SBML model has "
+                "no task marked to run, so name the task, for example Time-Course or Steady-State"
+            )
         return True
 
     @classmethod
@@ -148,6 +155,21 @@ class COPASISimulationNode(SyntheticBiologyCommandNode):
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         return list(cls._output_paths(cls.node_output_dir(output_dir)))
+
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        # With --save the exit code is the result of saving the model, so a task
+        # that failed is only reported in the log, above the messages it wrote.
+        log = next((path for path in outputs if path.name == "copasi.log" and path.is_file()), None)
+        if log is None:
+            return None
+        named_file = False
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("File: "):
+                named_file = True
+            elif named_file and line.startswith("Task: "):
+                raise RuntimeError(f"CopasiSE could not run the task ({line.strip()}); see {log}")
+        return None
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

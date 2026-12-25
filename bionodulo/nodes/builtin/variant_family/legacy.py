@@ -6,7 +6,9 @@ and filtering with bcftools and VCFtools.
 # ruff: noqa: E402,F401
 from __future__ import annotations
 
+import gzip
 import shlex
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -76,7 +78,10 @@ class _Sniffles2Contract(VariantEvidenceContract):
             "optional": {
                 "tandem_repeats": ("BED", {"description": "Tandem repeat annotations", "advanced": True}),
                 "minsvlen": ("INT", {"default": 50, "min": 20, "label": "Min SV Length"}),
-                "minsupport": ("INT", {"default": 10, "min": 1, "label": "Min Supporting Reads"}),
+                "minsupport": ("INT", {
+                    "default": 0, "min": 0, "label": "Min Supporting Reads",
+                    "description": "0 = automatic, from coverage",
+                }),
                 "phase": ("BOOLEAN", {"default": False, "description": "Output phased SVs"}),
             },
             "hidden": {
@@ -230,6 +235,7 @@ class _SVStatsContract(VariantEvidenceContract):
     ENV_VARS = {"PYTHONSAFEPATH": "1"}
     DOCUMENTATION_URL = "https://pysam.readthedocs.io/en/latest/api.html#pysam.VariantFile"
     VERSION = "1.0"
+    CACHE_VERSION = "1.0-unknown-length"
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -256,6 +262,7 @@ sizes = []
 qualities = []
 total_records = 0
 passing_records = 0
+records_without_length = 0
 
 with pysam.VariantFile(sv_vcf) as vcf:
     for record in vcf:
@@ -268,18 +275,26 @@ with pysam.VariantFile(sv_vcf) as vcf:
         svlen = record.info.get('SVLEN')
         if isinstance(svlen, tuple):
             svlen = svlen[0] if svlen else None
-        if svlen is None and record.stop is not None:
+        if svlen is None and record.stop is not None and record.stop != record.pos:
             svlen = record.stop - record.pos
+        if svlen is None and record.alts and set(record.alts[0].upper()) <= set('ACGTN'):
+            svlen = len(record.alts[0]) - len(record.ref)
         try:
-            size = abs(int(svlen)) if svlen is not None else 0
+            size = abs(int(svlen)) if svlen is not None else None
         except (TypeError, ValueError):
-            size = 0
+            size = None
+        # A breakend has no length: the size limits cannot apply to it.
+        if svtype in ('BND', 'TRA'):
+            size = None
 
-        if size < min_size or (max_size > 0 and size > max_size):
+        if size is None:
+            records_without_length += 1
+        elif size < min_size or (max_size > 0 and size > max_size):
             continue
+        else:
+            sizes.append(size)
 
         counts[svtype] += 1
-        sizes.append(size)
         if record.qual is not None:
             qualities.append(float(record.qual))
         if not record.filter.keys() or set(record.filter.keys()) == {'PASS'}:
@@ -289,6 +304,7 @@ summary = {
     'reference': reference,
     'total_records': total_records,
     'records_in_size_range': sum(counts.values()),
+    'records_without_length': records_without_length,
     'passing_records': passing_records,
     'svtype_counts': dict(sorted(counts.items())),
     'size': {
@@ -350,7 +366,10 @@ plt.close(fig)
                 "reference": ("FASTA", {"description": "Reference FASTA used for the callset"}),
             },
             "optional": {
-                "min_size": ("INT", {"default": 50, "min": 0, "label": "Minimum SV Size"}),
+                "min_size": ("INT", {
+                    "default": 50, "min": 0, "label": "Minimum SV Size",
+                    "description": "Records without a length, such as breakends, are always counted",
+                }),
                 "max_size": ("INT", {"default": 0, "min": 0, "label": "Maximum SV Size", "description": "0 disables the upper size filter", "advanced": True}),
                 "plot_format": ("STRING", {"default": "png", "options": ["png", "svg"], "label": "Plot Format", "advanced": True}),
             },
@@ -365,7 +384,10 @@ class _VCFComparisonContract(VariantEvidenceContract):
     LEGACY_NODE_ID = "vcf_comparison"
     DISPLAY_NAME = "VCF Comparison"
     CATEGORY = "variant"
-    DESCRIPTION = "Compare variant callsets and report precision, recall, F1, and overlap metrics."
+    DESCRIPTION = (
+        "Compare variant callsets and report precision, recall, F1, and overlap metrics. "
+        "The venn_plot output is a bar chart of TP, FP and FN."
+    )
     SEARCH_ALIASES = [
         "vcf comparison",
         "benchmark",
@@ -379,6 +401,7 @@ class _VCFComparisonContract(VariantEvidenceContract):
     REQUIRED_CONDA_PACKAGES = ["rtg-tools", "matplotlib"]
     DOCUMENTATION_URL = "https://realtimegenomics.github.io/rtg-tools/rtg_command_reference.html#vcfeval"
     VERSION = "3.12.1"
+    CACHE_VERSION = "3.12.1-summary-table"
     SHELL = False
 
     @classmethod
@@ -387,7 +410,7 @@ class _VCFComparisonContract(VariantEvidenceContract):
         plot_format = str(inputs.get("plot_format", "png") or "png").lower()
         if plot_format not in {"png", "svg"}:
             plot_format = "png"
-        sample = shlex.quote(str(inputs.get("sample", "")).strip())
+        sample = str(inputs.get("sample", "") or "").strip()
         squash_ploidy = bool(inputs.get("squash_ploidy", False))
         reference = shlex.quote(str(inputs.get("reference", "")))
         vcf_a = shlex.quote(str(inputs.get("vcf_a", "")))
@@ -396,7 +419,7 @@ class _VCFComparisonContract(VariantEvidenceContract):
         comparison_json = shlex.quote(f"{output}/comparison.json")
         venn_plot = shlex.quote(f"{output}/venn_plot.{plot_format}")
 
-        sample_arg = f" --sample {sample}" if sample else ""
+        sample_arg = f" --sample {shlex.quote(sample)}" if sample else ""
         squash_arg = " --squash-ploidy" if squash_ploidy else ""
         script = f"""
 set -euo pipefail
@@ -404,10 +427,14 @@ mkdir -p {out_dir}
 if [ ! -d {out_dir}/reference.sdf ]; then
   rtg format -o {out_dir}/reference.sdf {reference}
 fi
-rtg vcfeval --baseline {vcf_a} --calls {vcf_b} --template {out_dir}/reference.sdf --output {out_dir}/vcfeval{sample_arg}{squash_arg}
+cp -f {vcf_a} {out_dir}/baseline.vcf.gz
+cp -f {vcf_b} {out_dir}/calls.vcf.gz
+rtg index -f vcf {out_dir}/baseline.vcf.gz
+rtg index -f vcf {out_dir}/calls.vcf.gz
+rtg vcfeval --baseline {out_dir}/baseline.vcf.gz --calls {out_dir}/calls.vcf.gz --template {out_dir}/reference.sdf --output {out_dir}/vcfeval{sample_arg}{squash_arg}
 PYTHONSAFEPATH=1 python -u - {out_dir}/vcfeval/summary.txt {comparison_json} {venn_plot} <<'PY'
-{PYTHON_WITHOUT_WORKING_FOLDER}import csv
-import json
+{PYTHON_WITHOUT_WORKING_FOLDER}import json
+import math
 import sys
 
 import matplotlib
@@ -415,24 +442,27 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 summary_path, comparison_json, venn_plot = sys.argv[1:4]
-metrics = {{}}
-try:
-    with open(summary_path, encoding='utf-8') as handle:
-        for row in csv.reader(handle, delimiter='\\t'):
-            if len(row) >= 2:
-                key = row[0].strip().lower().replace(' ', '_')
-                value = row[1].strip()
-                if key:
-                    metrics[key] = value
-except FileNotFoundError:
-    pass
+with open(summary_path, encoding='utf-8') as handle:
+    rows = [line.split() for line in handle if line.strip()]
+header = rows[0] if rows else []
+# The row "None" counts all calls; the other row keeps only those above the best score threshold.
+total = next((row for row in rows[1:] if row[0] == 'None' and len(row) == len(header)), None)
+if total is None:
+    sys.exit('vcfeval gave no summary statistics: ' + ' '.join(word for row in rows for word in row))
+metrics = {{name.lower().replace('-', '_'): value for name, value in zip(header, total)}}
 
-true_positive = int(float(metrics.get('true_positives_baseline', metrics.get('tp_baseline', 0)) or 0))
-false_positive = int(float(metrics.get('false_positives', metrics.get('fp', 0)) or 0))
-false_negative = int(float(metrics.get('false_negatives', metrics.get('fn', 0)) or 0))
-precision = true_positive / (true_positive + false_positive) if true_positive + false_positive else 0
-recall = true_positive / (true_positive + false_negative) if true_positive + false_negative else 0
-f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0
+
+def ratio(name):
+    value = float(metrics[name])
+    return value if math.isfinite(value) else 0
+
+
+true_positive = int(metrics['true_pos_baseline'])
+false_positive = int(metrics['false_pos'])
+false_negative = int(metrics['false_neg'])
+precision = ratio('precision')
+recall = ratio('sensitivity')
+f1 = ratio('f_measure')
 
 summary = {{
     'metrics': metrics,
@@ -474,19 +504,40 @@ PY
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "vcf_a": ("VCF_GZ", {"description": "Baseline/truth VCF.GZ"}),
-                "vcf_b": ("VCF_GZ", {"description": "Calls VCF.GZ to evaluate"}),
+                "vcf_a": ("VCF_GZ", {"description": "Baseline/truth VCF, bgzip-compressed. The step indexes it"}),
+                "vcf_b": ("VCF_GZ", {"description": "Calls VCF to evaluate, bgzip-compressed. The step indexes it"}),
                 "reference": ("FASTA", {"description": "Reference FASTA used by both callsets"}),
             },
             "optional": {
                 "sample": ("STRING", {"default": "", "description": "Optional sample name to compare", "advanced": True}),
-                "squash_ploidy": ("BOOLEAN", {"default": False, "description": "Ignore genotype ploidy differences", "advanced": True}),
+                "squash_ploidy": ("BOOLEAN", {"default": False, "description": "Ignore zygosity differences (het and hom ALT count as a match)", "advanced": True}),
                 "plot_format": ("STRING", {"default": "png", "options": ["png", "svg"], "label": "Plot Format", "advanced": True}),
             },
             "hidden": {
                 "output": ("STRING", {}),
             },
         }
+
+
+# Python 2.7, the only Python that Strelka 2.9.10 runs with.
+_STRELKA_SPLIT = PYTHON_WITHOUT_WORKING_FOLDER + """import gzip
+import sys
+
+calls, snv_vcf, indel_vcf = sys.argv[1:]
+with gzip.open(calls, 'rb') as source, open(snv_vcf, 'wb') as snvs, open(indel_vcf, 'wb') as indels:
+    for line in source:
+        if line.startswith(b'#'):
+            snvs.write(line)
+            indels.write(line)
+            continue
+        ref, alts = line.split(b'\\t', 5)[3:5]
+        # '.', '*' and names such as <DEL> are no sequence, so they have no length to compare.
+        same_length = [len(alt) == len(ref) for alt in alts.split(b',') if not alt.startswith((b'.', b'*', b'<'))]
+        if True in same_length:
+            snvs.write(line)
+        if False in same_length:
+            indels.write(line)
+"""
 
 
 class _Strelka2Contract(VariantEvidenceContract):
@@ -502,6 +553,16 @@ class _Strelka2Contract(VariantEvidenceContract):
     REQUIRED_CONDA_PACKAGES = ["strelka"]
     DOCUMENTATION_URL = "https://github.com/Illumina/strelka"
     VERSION = "2.9.10"
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        somatic = str(inputs.get("mode", "") or "").lower() == "somatic"
+        if somatic and not str(inputs.get("normal_bam", "") or "").strip():
+            return "Somatic mode needs a matched normal BAM: connect normal_bam or set mode to germline"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -523,8 +584,6 @@ class _Strelka2Contract(VariantEvidenceContract):
                 "--referenceFasta", reference,
                 "--runDir", run_dir_q,
             ]
-            snv_source = f"{run_dir}/results/variants/somatic.snvs.vcf.gz"
-            indel_source = f"{run_dir}/results/variants/somatic.indels.vcf.gz"
         else:
             configure = [
                 "configureStrelkaGermlineWorkflow.py",
@@ -532,18 +591,31 @@ class _Strelka2Contract(VariantEvidenceContract):
                 "--referenceFasta", reference,
                 "--runDir", run_dir_q,
             ]
-            snv_source = f"{run_dir}/results/variants/variants.vcf.gz"
-            indel_source = f"{run_dir}/results/variants/indels.vcf.gz"
 
         if inputs.get("exome"):
             configure.append("--exome")
         if inputs.get("call_regions"):
             configure.extend(["--callRegions", shlex.quote(str(inputs["call_regions"]))])
 
-        script = " ".join(configure)
+        script = "set -euo pipefail\n" + " ".join(configure)
         script += f"\n{shlex.quote(run_dir)}/runWorkflow.py -m local -j {threads}"
-        script += f"\ncp {shlex.quote(snv_source)} {output_q}/snv_vcf.vcf.gz"
-        script += f"\ncp {shlex.quote(indel_source)} {output_q}/indel_vcf.vcf.gz"
+        if mode == "somatic":
+            for kind in ("snv", "indel"):
+                source = shlex.quote(f"{run_dir}/results/variants/somatic.{kind}s.vcf.gz")
+                script += f"\ncp {source} {output_q}/{kind}_vcf.vcf.gz"
+        else:
+            # The germline workflow writes one file with every type of variant. It is split with the Python
+            # and the bgzip of the Strelka package: no current bcftools installs beside Python 2.7.
+            script += (
+                '\nstrelka_bin=$(dirname "$(readlink -f "$(command -v configureStrelkaGermlineWorkflow.py)")")'
+                f"\npython2 -u - {run_dir_q}/results/variants/variants.vcf.gz {run_dir_q}/snv.vcf {run_dir_q}/indel.vcf"
+                f" <<'PY'\n{_STRELKA_SPLIT}PY"
+            )
+            for kind in ("snv", "indel"):
+                script += (
+                    f'\n"$strelka_bin/../libexec/bgzip" -c {run_dir_q}/{kind}.vcf > {output_q}/{kind}_vcf.vcf.gz'
+                )
+            script += f"\nrm {run_dir_q}/snv.vcf {run_dir_q}/indel.vcf"
         return ["bash", "-c", script]
 
     @classmethod
@@ -606,6 +678,10 @@ class _GRIDSSContract(VariantEvidenceContract):
             return "Input 'reference' must not be empty"
         if int(inputs.get("threads", 0) or 0) < 1:
             return "Input 'threads' must be at least 1"
+        steps = str(inputs.get("steps") or "all")
+        chosen = {step.strip() for step in steps.split(",")}
+        if "all" not in chosen and not {"preprocess", "assemble", "call"} <= chosen:
+            return f"GRIDSS steps '{steps}' does not write both the VCF and the assembly BAM: set steps to 'all'"
         labels = cls._label_inputs(inputs.get("labels"))
         if labels and len(labels) != len(bams):
             return "Number of GRIDSS labels must match number of BAM inputs"
@@ -648,14 +724,23 @@ class _GRIDSSContract(VariantEvidenceContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "bams": ("BAM", {"description": "One or more sorted, indexed BAM files"}),
+                "bams": ("BAM", {
+                    "multiple": True,
+                    "description": (
+                        "One or more sorted, indexed BAM files, called together. "
+                        "To connect several, join them with a Merge node first"
+                    ),
+                }),
                 "reference": ("FASTA", {"description": "Reference FASTA"}),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128, "display": "slider"}),
             },
             "optional": {
                 "blacklist": ("BED", {"description": "Regions to exclude from calling", "advanced": True}),
                 "labels": ("STRING", {"default": "", "description": "Comma-separated sample labels", "advanced": True}),
-                "steps": ("STRING", {"default": "all", "options": ["all", "setupreference", "preprocess", "assemble", "call"]}),
+                "steps": ("STRING", {
+                    "default": "all", "options": ["all"],
+                    "description": "Only a run of all steps writes both outputs",
+                }),
                 "gridss_jar": ("FILE", {"description": "Optional GRIDSS jar override", "advanced": True}),
                 "jvm_heap": ("STRING", {"default": "", "description": "Optional JVM heap setting such as 31g", "advanced": True}),
             },
@@ -703,6 +788,7 @@ class _MELTMobileElementsContract(VariantEvidenceContract):
     REQUIRED_CONDA_PACKAGES = ["bowtie2"]
     DOCUMENTATION_URL = "https://melt.igs.umaryland.edu/"
     VERSION = "2"
+    CACHE_VERSION = "2-exome-flag"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -747,8 +833,7 @@ class _MELTMobileElementsContract(VariantEvidenceContract):
             str(inputs.get("coverage", 30)),
             "-w",
             str(out_dir),
-            "-exome",
-            "true" if inputs.get("exome", False) else "false",
+            *(["-exome"] if inputs.get("exome", False) else []),
         ]
 
     @classmethod
@@ -800,15 +885,35 @@ class _SURVIVORMergeContract(VariantEvidenceContract):
     VERSION = "1.0.7"
 
     @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> list[str]:
-        out_dir = Path(str(inputs.get("output", ".")))
-        out_dir.mkdir(parents=True, exist_ok=True)
+    def _listed_files(cls, inputs: dict[str, Any], out_dir: Path) -> list[tuple[str, str]]:
+        """Each callset with the path SURVIVOR gets: it reads plain text only, so a .gz is listed unpacked."""
         vcf_files = inputs.get("vcf_files", [])
         if isinstance(vcf_files, str):
             vcf_files = [vcf_files]
+        listed = []
+        for number, vcf in enumerate(str(item) for item in vcf_files):
+            packed = vcf.lower().endswith(".gz")
+            listed.append((vcf, str(out_dir / "unpacked" / f"{number}_{Path(vcf).name[:-3]}") if packed else vcf))
+        return listed
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        out_dir = Path(str(inputs.get("output") or outputs[0].parent))
+        for source, listed in cls._listed_files(inputs, out_dir):
+            if listed != source:
+                Path(listed).parent.mkdir(parents=True, exist_ok=True)
+                with gzip.open(source, "rb") as packed, open(listed, "wb") as plain:
+                    shutil.copyfileobj(packed, plain)
+
+    @classmethod
+    def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        out_dir = Path(str(inputs.get("output", ".")))
+        out_dir.mkdir(parents=True, exist_ok=True)
 
         sample_list = out_dir / "sample_files.txt"
-        sample_list.write_text("".join(f"{vcf}\n" for vcf in vcf_files), encoding="utf-8")
+        sample_list.write_text(
+            "".join(f"{listed}\n" for _, listed in cls._listed_files(inputs, out_dir)), encoding="utf-8"
+        )
 
         return [
             "SURVIVOR",
@@ -818,6 +923,8 @@ class _SURVIVORMergeContract(VariantEvidenceContract):
             str(inputs.get("min_callers", 1)),
             str(inputs.get("use_type", 1)),
             str(inputs.get("use_strand", 1)),
+            # "Estimate distance from the SV size": SURVIVOR 1.0.7 needs the value but always reads it as off.
+            "0",
             str(inputs.get("min_sv_size", 30)),
             str(out_dir / "merged_sv.vcf"),
         ]
@@ -826,7 +933,10 @@ class _SURVIVORMergeContract(VariantEvidenceContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "vcf_files": ("VCF_GZ", {"description": "List of VCF files to merge"}),
+                "vcf_files": (("VCF_GZ", "VCF"), {
+                    "multiple": True,
+                    "description": "VCF files to merge. To connect several callsets, join them with a Merge node first",
+                }),
                 "max_distance": ("INT", {"default": 1000, "min": 0, "label": "Max Breakpoint Distance (bp)"}),
                 "min_callers": ("INT", {"default": 1, "min": 1, "label": "Min Supporting Callers"}),
             },
@@ -898,9 +1008,9 @@ class _CuteSVContract(VariantEvidenceContract):
                 "threads": ("INT", {"default": 4, "min": 1, "max": 64, "display": "slider"}),
             },
             "optional": {
-                "max_cluster_bias_ins": ("INT", {"default": 1000, "min": 50, "label": "Max Cluster Bias INS"}),
+                "max_cluster_bias_ins": ("INT", {"default": 1000, "min": 50, "label": "Max Cluster Bias INS", "description": "cuteSV suggests 1000 for PacBio HiFi and 100 for ONT and PacBio CLR; its own default is 100."}),
                 "min_size": ("INT", {"default": 30, "min": 10, "label": "Min SV Size"}),
-                "max_size": ("INT", {"default": 100000, "min": 1000, "label": "Max SV Size"}),
+                "max_size": ("INT", {"default": 100000, "min": -1, "label": "Max SV Size", "description": "Largest SV to report; -1 reports every size."}),
             },
             "hidden": {
                 "output": ("STRING", {}),
@@ -913,7 +1023,7 @@ class _SVIMContract(VariantEvidenceContract):
     LEGACY_NODE_ID = "svim"
     DISPLAY_NAME = "SVIM SV Caller"
     CATEGORY = "variant"
-    DESCRIPTION = "Long-read SV caller optimized for Oxford Nanopore data."
+    DESCRIPTION = "Long-read SV caller for PacBio and Oxford Nanopore reads."
     SEARCH_ALIASES = ["svim", "long-read sv", "nanopore sv", "structural variant"]
     RETURN_TYPES = ("VCF",)
     RETURN_NAMES = ("sv_vcf",)
@@ -935,9 +1045,8 @@ class _SVIMContract(VariantEvidenceContract):
             cmd.extend(["--min_sv_size", str(inputs["min_sv_size"])])
         if inputs.get("max_sv_size"):
             cmd.extend(["--max_sv_size", str(inputs["max_sv_size"])])
-        if inputs.get("sequence_alleles"):
-            cmd.append("--sequence_alleles")
-        if inputs.get("symbolic_alleles"):
+        # Sequence alleles are SVIM's normal output: there is only the flag that turns them off.
+        if inputs.get("symbolic_alleles") or inputs.get("sequence_alleles") is False:
             cmd.append("--symbolic_alleles")
         cmd.extend([
             "--interspersed_duplications_as_insertions",
@@ -949,6 +1058,12 @@ class _SVIMContract(VariantEvidenceContract):
         return cmd
 
     @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        node_out = Path(output_dir) / cls.NODE_ID
+        node_out.mkdir(parents=True, exist_ok=True)
+        return [node_out / "variants.vcf"]
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
@@ -957,9 +1072,17 @@ class _SVIMContract(VariantEvidenceContract):
                 "sample_name": ("STRING", {"default": "sample"}),
             },
             "optional": {
-                "min_sv_size": ("INT", {"default": 50, "min": 20}),
-                "max_sv_size": ("INT", {"default": 50000, "min": 1000}),
-                "sequence_alleles": ("BOOLEAN", {"default": True}),
+                "min_sv_size": ("INT", {"default": 50, "min": 20, "description": "SVIM's own default is 40"}),
+                "max_sv_size": ("INT", {
+                    "default": 50000, "min": 1000,
+                    "description": (
+                        "Longer deletions and inversions are called as translocations. SVIM's own default is 100000"
+                    ),
+                }),
+                "sequence_alleles": ("BOOLEAN", {
+                    "default": True,
+                    "description": "Turn off to write symbolic alleles such as <DEL>, as symbolic_alleles does",
+                }),
                 "symbolic_alleles": ("BOOLEAN", {"default": False}),
             },
             "hidden": {
@@ -992,11 +1115,24 @@ class _SmooveContract(VariantEvidenceContract):
         return file_name_refusal("sample_name", str(inputs.get("sample_name", "sample"))) or True
 
     @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+    def _checked_sample_name(cls, inputs: dict[str, Any]) -> str:
         sample_name = str(inputs.get("sample_name", "sample"))
         refusal = file_name_refusal("sample_name", sample_name)
         if refusal is not None:
             raise NodeConfigError(refusal)
+        return sample_name
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        suffix = "genotyped.vcf.gz" if inputs.get("genotype") else "vcf.gz"
+        name = f"{cls._checked_sample_name(inputs)}-smoove.{suffix}"
+        node_out = Path(output_dir) / cls.NODE_ID
+        node_out.mkdir(parents=True, exist_ok=True)
+        return [node_out / name]
+
+    @classmethod
+    def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        sample_name = cls._checked_sample_name(inputs)
         cmd = [
             "smoove",
             "call",
@@ -1073,11 +1209,22 @@ class _CNVnatorContract(VariantEvidenceContract):
         bin_size = str(inputs.get("bin_size", 100))
         root_file = f"{out_dir}/cnvnator.root"
         bam = str(inputs.get("bam", ""))
-        chrom_dir = str(inputs.get("chrom_dir", ""))
-        cmd = ["cnvnator", "-root", root_file, "-tree", bam, "&&"]
+        chrom_dir = str(inputs.get("chrom_dir", "") or "")
+        fasta = f"{out_dir}/reference.fa"
+        cmd: list[str] = []
+        if not chrom_dir:
+            # CNVnator ends a chromosome name at the first space, so each header line gets one.
+            cmd.extend([
+                "set", "-o", "pipefail", "&&",
+                "gzip", "-cdf", str(inputs.get("reference", "")), "|",
+                "sed", r"s/^>\([^[:space:]]*\).*/>\1 /", ">", fasta, "&&",
+            ])
+        cmd.extend(["cnvnator", "-root", root_file, "-tree", bam, "&&"])
         cmd.extend(["cnvnator", "-root", root_file, "-his", bin_size])
         if chrom_dir:
             cmd.extend(["-d", chrom_dir])
+        else:
+            cmd.extend(["-fasta", fasta, "&&", "rm", fasta])
         cmd.extend(["&&", "cnvnator", "-root", root_file, "-stat", bin_size, "&&"])
         cmd.extend(["cnvnator", "-root", root_file, "-partition", bin_size, "&&"])
         cmd.extend([
@@ -1092,15 +1239,22 @@ class _CNVnatorContract(VariantEvidenceContract):
         return cmd
 
     @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        node_out = Path(output_dir) / cls.NODE_ID
+        node_out.mkdir(parents=True, exist_ok=True)
+        return [node_out / "cnv_calls.txt", node_out / "cnvnator.root"]
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
                 "bam": ("BAM", {"description": "Input sorted, indexed BAM"}),
-                "reference": ("FASTA", {"description": "Reference FASTA"}),
-                "chrom_dir": ("DIRECTORY", {"description": "Directory with per-chromosome FASTA files"}),
+                "reference": ("FASTA", {"description": "Reference FASTA, plain or gzipped; used when chrom_dir is empty"}),
                 "bin_size": ("INT", {"default": 100, "min": 10}),
             },
-            "optional": {},
+            "optional": {
+                "chrom_dir": ("DIRECTORY", {"description": "Folder with one FASTA file per chromosome; empty to use the reference FASTA"}),
+            },
             "hidden": {
                 "output": ("STRING", {}),
             },
@@ -1113,8 +1267,9 @@ class _ControlFREECContract(VariantEvidenceContract):
     DISPLAY_NAME = "Control-FREEC"
     CATEGORY = "variant"
     DESCRIPTION = (
-        "CNV caller with tumor purity and ploidy estimation. "
-        "Supports WGS/WES with or without matched normal."
+        "Read-depth CNV caller for whole-genome data at a given ploidy, with or without a matched normal. "
+        "It does not estimate tumor purity or ploidy and has no exome mode. The baf_profile output gets no "
+        "file: that needs a SNP list, which this node does not take."
     )
     SEARCH_ALIASES = ["control-freec", "freec", "cnv", "copy number", "allelic imbalance"]
     RETURN_TYPES = ("FILE", "FILE")
@@ -1154,6 +1309,19 @@ class _ControlFREECContract(VariantEvidenceContract):
         return ["freec", "-conf", str(config_file)]
 
     @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        node_out = Path(output_dir) / cls.NODE_ID
+        node_out.mkdir(parents=True, exist_ok=True)
+        # FREEC names its files after the sample's mateFile.
+        sample = Path(str(inputs.get("tumor_bam", ""))).name or "sample"
+        return [node_out / f"{sample}_CNVs", node_out / f"{sample}_BAF.txt"]
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        # The config has no [BAF] section, so FREEC writes no BAF file.
+        return outputs[:1]
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
@@ -1188,11 +1356,35 @@ class _BcftoolsIndexContract(VariantEvidenceContract):
     VERSION = "1.20"
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        vcf = str(inputs.get("vcf", ""))
+        if inputs.get("tbi", True) and vcf.lower().endswith(".bcf"):
+            return f"A TBI index cannot be made for the BCF file '{vcf}'; turn tbi off to make a CSI index."
+        return True
+
+    @classmethod
+    def _index_name(cls, inputs: dict[str, Any]) -> str:
+        # Other nodes look for an index under the data file's full name.
+        name = Path(str(inputs.get("vcf", ""))).name or "index"
+        return f"{name}.{'tbi' if inputs.get('tbi', True) else 'csi'}"
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        node_out = Path(output_dir) / cls.NODE_ID
+        node_out.mkdir(parents=True, exist_ok=True)
+        return [node_out / cls._index_name(inputs)]
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         cmd = [
             "bcftools", "index",
             "--tbi" if inputs.get("tbi", True) else "--csi",
             "-f",
+            "-o",
+            f"{inputs.get('output', '.')}/{cls._index_name(inputs)}",
             str(inputs.get("vcf", "")),
         ]
         return cmd
@@ -1210,30 +1402,6 @@ class _BcftoolsIndexContract(VariantEvidenceContract):
                 "output": ("STRING", {}),
             },
         }
-
-    async def run(self, **kwargs):
-        import shutil
-        from pathlib import Path
-        result = await super().run(**kwargs)
-        vcf = kwargs.get("vcf", "")
-        output_dir = kwargs.get("output_dir") or (kwargs.get("context") and getattr(kwargs["context"], "node_dir", "."))
-        if vcf and output_dir:
-            vcf_path = Path(vcf)
-            tbi = vcf_path.with_suffix(vcf_path.suffix + ".tbi")
-            csi = vcf_path.with_suffix(vcf_path.suffix + ".csi")
-            index_file = tbi if tbi.exists() else csi
-            outputs = self.__class__.PLAN_OUTPUTS(kwargs, output_dir)
-            if index_file.exists() and outputs:
-                target = outputs[0]
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(str(index_file), str(target))
-        return result
-
-
-
-
-
-
 
 
 class _PlatypusContract(VariantEvidenceContract):
@@ -1379,6 +1547,7 @@ class _Clair3Contract(VariantEvidenceContract):
     REQUIRED_CONDA_PACKAGES = ["clair3"]
     DOCUMENTATION_URL = "https://github.com/HKU-BAL/Clair3"
     VERSION = "2.0.1"
+    CACHE_VERSION = "2.0.1-phased"
 
     _PLATFORMS = {"ont", "hifi", "ilmn"}
 
@@ -1437,7 +1606,28 @@ class _Clair3Contract(VariantEvidenceContract):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         node_out = Path(output_dir) / cls.NODE_ID
         node_out.mkdir(parents=True, exist_ok=True)
+        if inputs.get("pileup_only"):
+            return [node_out / "pileup.vcf.gz"]
+        if inputs.get("enable_phasing"):
+            return [node_out / "phased_merge_output.vcf.gz"]
         return [node_out / "merge_output.vcf.gz"]
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        # With no calls to phase, Clair3 ends without a phased file; the empty call set stands for it.
+        import gzip
+        import shutil
+
+        phased = outputs[0]
+        merged = phased.with_name("merge_output.vcf.gz")
+        if phased.name.startswith("phased_") and not phased.exists() and merged.is_file():
+            with gzip.open(merged, "rt", encoding="utf-8", errors="replace") as handle:
+                no_calls = all(line.startswith("#") for line in handle)
+            if no_calls:
+                shutil.copyfile(merged, phased)
+                if Path(f"{merged}.tbi").is_file():
+                    shutil.copyfile(f"{merged}.tbi", f"{phased}.tbi")
+        return outputs
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1457,8 +1647,8 @@ class _Clair3Contract(VariantEvidenceContract):
                 "qual": ("INT", {"default": 2, "min": 0, "advanced": True}),
                 "chunk_size": ("INT", {"default": 5000000, "min": 1, "advanced": True}),
                 "include_all_ctgs": ("BOOLEAN", {"default": False, "advanced": True}),
-                "pileup_only": ("BOOLEAN", {"default": False, "advanced": True}),
-                "enable_phasing": ("BOOLEAN", {"default": False, "advanced": True}),
+                "pileup_only": ("BOOLEAN", {"default": False, "description": "Stop after the pileup model and return its calls", "advanced": True}),
+                "enable_phasing": ("BOOLEAN", {"default": False, "description": "Phase the calls with WhatsHap and return the phased VCF; no effect with pileup_only", "advanced": True}),
                 "haploid_precise": ("BOOLEAN", {"default": False, "advanced": True}),
                 "haploid_sensitive": ("BOOLEAN", {"default": False, "advanced": True}),
                 "enable_dwell_time": ("BOOLEAN", {"default": False, "advanced": True}),

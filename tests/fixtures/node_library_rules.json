@@ -88,7 +88,7 @@
   "bwa_index_dir": {"index_dir": {"@bwa_index/": ["g.fa.amb", "g.fa.ann", "g.fa.bwt", "g.fa.pac", "g.fa.sa"]}},
   "bwa_mem": {"reference": {"@bwa_index/": ["g.fa.amb", "g.fa.ann", "g.fa.bwt", "g.fa.pac", "g.fa.sa"]}},
   "bwa_mem2": {"fastq_input1": "@reads_1.fastq.gz", "fastq_input2": "@reads_2.fastq.gz"},
-  "bwameth": {"reference": "@"},
+  "bwameth": {"reference": "@", "input_singles": "@"},
   "cactus_cactus": {"labels": ["one", "two"], "in_tree": "@"},
   "cactus_export": {"ref_level": "one"},
   "calculate_contrast_threshold": {"script_path": "@calculate_contrast_threshold.py"},
@@ -136,7 +136,7 @@
   "delly_call": {"bam_index": "@bam.bam.bai"},
   "dorado_demux": {"kit_name": "SQK-NBD114-24"},
   "dss_dmr": {"methylation_files": ["@one.tsv", "@two.tsv"]},
-  "exonerate": {"gff3_converter": "@exonerategff_to_gff3.py"},
+  "exonerate": {"gff3_converter": "@my_exonerate_gff3.py"},
   "extract_metaphlan_database": {"customizemetadata_script": "@customizemetadata.py"},
   "fargene": {"R1": "@", "R2": "@"},
   "fasta-stats": {"script_path": "@fasta-stats.py"},
@@ -272,6 +272,7 @@
    {"reference_genome_source": "history", "genome_fasta": "@", "fa_outputs": ["exons", "cds", "pep"]},
    {"merge_sel": "merge", "merge_options": ["dupinfo"]}
   ],
+  "gtftobed12": [{"advanced_options_selector": "advanced", "infoOut": true}],
   "hybpiper": [{
    "hybpiper_job": "stats", "hybpiper_results": ["@results.tar"], "sample_names": ["a"], "heatmap": true,
    "sequence_type_select": ["dna", "aa", "intron", "supercontig"]
@@ -285,6 +286,7 @@
    {"input_selector": "aligned", "aligned_input": "@a.bam", "aligned_input_index": "@a.bam.bai", "subsample_type": "coverage", "coverage": 10}
   ],
   "seqkit_split2": [{"input_type": "paired_collection", "input_1": "@reads_1.fastq", "input_2": "@reads_2.fastq"}],
+  "star_align": [{"chim_segment_min": 15}],
   "taxpasta": [{"output_format": "BIOM", "action": "merge", "infile": ["@one.tsv", "@two.tsv"]}]
  },
  "helper_folders": {
@@ -313,7 +315,7 @@
    }
   },
   "no argument without a value": {
-   "at_most": 55,
+   "at_most": 52,
    "nodes": {
     "Add_a_column1 --non-computable-default": "a real value of this option",
     "amrfinderplus --gff": "starts without an input this setting needs",
@@ -366,10 +368,7 @@
     "sbol_design_import argument": "a place argument of its own script",
     "seqkit_split2 -sf": "starts without an input this setting needs",
     "starsolo_count --outSAMtype": "a real value of this option",
-    "starsolo_count --soloCBwhitelist": "a real value of this option",
-    "starsolo_count --soloCellFilter": "a real value of this option",
-    "strelka2 --normalBam": "starts without an input this setting needs",
-    "vcf_comparison --sample": "passes an optional text on when it is empty"
+    "starsolo_count --soloCBwhitelist": "a real value of this option"
    }
   },
   "each file stands under its output": {
@@ -402,7 +401,7 @@
    }
   },
   "the run hands on what is planned": {
-   "at_most": 27,
+   "at_most": 28,
    "nodes": {
     "bismark_genome_preparation": "needs real file content",
     "bwa_mem2_idx": "needs real file content",
@@ -420,6 +419,7 @@
     "minigraph_cactus": "needs real file content",
     "msdial_processing": "needs real file content",
     "mzmine_batch_processing": "needs real file content",
+    "pggb_build": "needs real file content",
     "qualimap": "needs real file content",
     "qualimap_bamqc": "needs real file content",
     "rnaeval_energy": "needs real file content",

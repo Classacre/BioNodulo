@@ -67,7 +67,7 @@ def test_source_ignored_or_overridden_settings_fail_closed() -> None:
         (_inputs(mode="bayesian", use_qual=True), "use_qual"),
         (_inputs(mode="bayesian", consensus_fraction=0.9), "consensus_fraction"),
         (_inputs(mode="bayesian_116", config="hifi"), "force Samtools into bayesian"),
-        (_inputs(mode="bayesian", config="hifi", p_het=0.01), "overridden"),
+        (_inputs(mode="bayesian", config="hifi", low_mq=3), "overridden"),
         (_inputs(mode="bayesian", use_mq=False, low_mq=0), "no effect"),
         (_inputs(mode="bayesian", use_mq=False, homopoly_fix=True), "no effect"),
         (_inputs(format="pileup", mark_insertions=True), "FASTA or FASTQ"),

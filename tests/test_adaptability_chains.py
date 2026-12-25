@@ -172,7 +172,7 @@ def test_alternative_chain_contracts_use_real_registered_ports() -> None:
     # Keep the test-only STAR contract tied to the real adapter's output.
     # This inspects the command; it does not execute STAR.
     star_cls = _node_class("star_align")
-    assert star_cls.RETURN_TYPES == ("BAM",)
+    assert star_cls.RETURN_TYPES == ("BAM", "TSV")
     command = star_cls.render_command({"reads": ["reads.fastq"], "index": "index"})
     output_type = command.index("--outSAMtype")
     assert command[output_type + 1 : output_type + 3] == ["BAM", "SortedByCoordinate"]

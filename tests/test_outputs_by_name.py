@@ -135,6 +135,23 @@ def helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         ),
         ("eukrep", {"seq_names": True, "prokarya": True}, {"eukaryote_names": "eukaryote_names.txt", "prokaryote_names": "prokaryote_names.txt"}),
         ("eukrep", {"prokarya": True}, {"eukaryote_sequences": "output.fa", "prokaryote_sequences": "output_prokarya.fa"}),
+        # breseq writes its HTML report as report/index.html, so the table is keyed by that basename.
+        ("breseq", {"formats": ["html"]}, {"report": "index.html"}),
+        (
+            "breseq",
+            {"formats": ["html", "gd", "zip", "log"]},
+            {"report": "index.html", "output": "output.gd", "zip_output": "results.tar.gz", "log": "log.txt"},
+        ),
+        # MMseqs2 easy-taxonomy writes its report files without an extension.
+        ("mmseqs2_easy_taxonomy", {}, {"lca_results": "result_lca.tsv", "kraken_report": "result_report"}),
+        (
+            "mmseqs2_easy_taxonomy",
+            {"output_selection": ["report", "tophit_aln", "tophit_report"]},
+            {
+                "lca_results": "result_lca.tsv", "kraken_report": "result_report",
+                "top_hit_alignments": "result_tophit_aln", "top_hit_report": "result_tophit_report",
+            },
+        ),
         (
             "celltypist",
             {"dotplot_generate": "yes", "dotplot_format": "pdf", "majority_voting": True},

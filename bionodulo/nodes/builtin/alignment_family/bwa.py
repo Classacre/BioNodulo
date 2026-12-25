@@ -72,7 +72,8 @@ class BWANode(BwaCommandNode):
     def _reads(cls, inputs: dict[str, Any]) -> list[str]:
         mode = str(inputs.get("input_type_selector", "paired") or "paired")
         if mode == "paired":
-            return path_list([inputs.get("fastq_input1"), inputs.get("fastq_input2")])
+            # Each side on its own: Input FASTQ hands a list on even for one file.
+            return [*path_list(inputs.get("fastq_input1")), *path_list(inputs.get("fastq_input2"))]
         if mode == "paired_collection":
             return path_list(inputs.get("fastq_input1"), mapping_keys=("forward", "reverse"))
         if mode in {"single_bam", "paired_bam"}:
@@ -92,6 +93,14 @@ class BWANode(BwaCommandNode):
         mode = str(inputs.get("input_type_selector", "paired") or "paired")
         if mode not in cls.INPUT_MODES:
             return f"input_type_selector must be one of: {', '.join(cls.INPUT_MODES)}"
+        if mode == "paired":
+            for name in ("fastq_input1", "fastq_input2"):
+                given = path_list(inputs.get(name))
+                if len(given) > 1:
+                    return (
+                        f"{name} holds {len(given)} read files, and paired mode aligns one pair: "
+                        "give one file on each side, or use paired_collection"
+                    )
         reads = cls._reads(inputs)
         expected = 2 if mode in {"paired", "paired_collection"} else 1
         if len(reads) != expected:
@@ -104,6 +113,11 @@ class BWANode(BwaCommandNode):
                 find_index_prefix(str(inputs["ref_file"]), require_reference=False)
             except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
                 return str(exc)
+        elif Path(str(inputs["ref_file"])).is_dir():
+            return (
+                f"ref_file {inputs['ref_file']} is a folder; "
+                "for a ready BWA index set reference_source_selector to cached"
+            )
         algorithm = str(inputs.get("index_a", "auto") or "auto")
         if algorithm not in cls.INDEX_ALGORITHMS:
             return f"index_a must be one of: {', '.join(cls.INDEX_ALGORITHMS)}"

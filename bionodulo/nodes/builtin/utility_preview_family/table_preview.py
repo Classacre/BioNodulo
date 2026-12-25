@@ -34,6 +34,21 @@ TABLE_EXTENSIONS = frozenset(
 DELIMITERS = ("auto", ",", "\t", ";", "|", " ")
 
 _FIXED_HEADERS = {
+    # BED has no header line and between 3 and 12 of these columns.
+    ".bed": (
+        "chrom",
+        "start",
+        "end",
+        "name",
+        "score",
+        "strand",
+        "thick_start",
+        "thick_end",
+        "item_rgb",
+        "block_count",
+        "block_sizes",
+        "block_starts",
+    ),
     ".gff": ("seqid", "source", "type", "start", "end", "score", "strand", "phase", "attributes"),
     ".kreport": ("percentage", "clade_reads", "taxon_reads", "rank_code", "ncbi_taxid", "name"),
     ".narrowpeak": (
@@ -50,7 +65,7 @@ _FIXED_HEADERS = {
     ),
 }
 _HEADERLESS_EXTENSIONS = frozenset({".bedgraph", *_FIXED_HEADERS})
-_TAB_EXTENSIONS = frozenset({".bedgraph", ".gff", ".kreport", ".narrowpeak", ".sf"})
+_TAB_EXTENSIONS = frozenset({".bed", ".bedgraph", ".gff", ".kreport", ".narrowpeak", ".sf"})
 
 
 def _delimiter(path: Path, handle: Any, choice: str) -> str:
@@ -77,7 +92,7 @@ def _is_metadata_row(row: list[str], suffix: str) -> bool:
     marker = row[0].lstrip()
     if suffix == ".gff":
         return marker.startswith("#")
-    if suffix in {".bedgraph", ".narrowpeak"}:
+    if suffix in {".bed", ".bedgraph", ".narrowpeak"}:
         lowered = marker.casefold()
         return lowered.startswith(("#", "browser ", "track "))
     return False
@@ -86,7 +101,7 @@ def _is_metadata_row(row: list[str], suffix: str) -> bool:
 def _format_header(suffix: str, width: int) -> list[str]:
     fixed = _FIXED_HEADERS.get(suffix)
     if fixed is not None:
-        return list(fixed)
+        return list(fixed[:width]) if suffix == ".bed" and width else list(fixed)
     base = ["chrom", "start", "end", "value"]
     if width <= len(base):
         return base[:width]
@@ -114,6 +129,7 @@ class TablePreviewNode(PythonUtilityNode):
     """Render a bounded, format-aware tabular prefix without reading the full file."""
 
     NODE_ID = "table_preview"
+    CACHE_VERSION = "1.0.0-bed"
     DISPLAY_NAME = "Table Preview"
     DESCRIPTION = (
         "Preview BED, bedGraph, GFF, narrowPeak, Kraken report, Salmon quant, "

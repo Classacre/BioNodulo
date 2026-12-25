@@ -547,7 +547,7 @@ def test_index_directory_socket_type_is_preserved_for_frontend_metadata() -> Non
     assert spec[0] == "INDEX_DIR"
 
 
-def test_legacy_bowtie2_preserves_reference_union_and_lz4_artifact_flags(tmp_path: Path) -> None:
+def test_legacy_bowtie2_preserves_reference_union_and_compressed_artifact_flags(tmp_path: Path) -> None:
     index_dir = _bundle(tmp_path / "index", BOWTIE2_SMALL_SUFFIXES).parent
     read1 = _read(tmp_path / "r1.fastq")
     read2 = _read(tmp_path / "r2.fastq")
@@ -556,7 +556,7 @@ def test_legacy_bowtie2_preserves_reference_union_and_lz4_artifact_flags(tmp_pat
         "input_1": [read1, read2],
         "library_type": "paired_collection",
         "threads": 2,
-        "reads_compression": "lz4",
+        "reads_compression": "bz2",
         "unaligned_file": True,
         "aligned_file": True,
         "sam_output_format": "sam",
@@ -566,6 +566,12 @@ def test_legacy_bowtie2_preserves_reference_union_and_lz4_artifact_flags(tmp_pat
     assert Bowtie2Node.INPUT_TYPES()["required"]["ref_file"][0] == ("FASTA", "INDEX_DIR")
     assert Bowtie2Node.VALIDATE_INPUTS(inputs) is True
     command = Bowtie2Node.render_command(inputs)
-    assert "--un-conc-lz4" in command
-    assert "--al-conc-lz4" in command
-    assert any("unaligned_reads.%" in value and value.endswith(".fastq.lz4") for value in command)
+    assert "--un-conc-bz2" in command
+    assert "--al-conc-bz2" in command
+    assert any("unaligned_reads.%" in value and value.endswith(".fastq.bz2") for value in command)
+
+    # lz4 files need a program bowtie2 does not bring; a stored value without read files has no effect.
+    assert "lz4" not in Bowtie2Node.INPUT_TYPES()["optional"]["reads_compression"][1]["options"]
+    assert "use gz or bz2" in str(Bowtie2Node.VALIDATE_INPUTS({**inputs, "reads_compression": "lz4"}))
+    unused = {**inputs, "reads_compression": "lz4", "unaligned_file": False, "aligned_file": False}
+    assert Bowtie2Node.VALIDATE_INPUTS(unused) is True
