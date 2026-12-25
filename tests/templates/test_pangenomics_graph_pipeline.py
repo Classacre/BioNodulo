@@ -1,15 +1,24 @@
-"""The pangenomics pipeline: a PGGB graph of HLA haplotypes, its statistics and picture."""
+"""The pangenomics pipeline: a PGGB graph of HLA haplotypes, its statistics and picture.
+
+With BIONODULO_DOWNLOAD_EXAMPLES=1 the real haplotype file is downloaded as
+well, and checked by its checksum.
+"""
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import io
+import os
 import tomllib
+import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
 
+from bionodulo.manager import example_data
 from bionodulo.manager.example_data import EXAMPLE_DATA_MANIFEST
 from bionodulo.nodes.builtin.input_family.fasta import InputFASTANode
 from bionodulo.nodes.registry import NodeRegistry
@@ -106,8 +115,25 @@ def test_pggb_environment_resolves_the_portable_wfa_build_and_invalidates_unsafe
     assert materialize_committed_environment(tmp_path / "unsafe", plan) is None
 
 
+async def _import_example_haplotypes(tmp_path: Path) -> Path:
+    """The file the FASTA input step hands on for the example path the manifest lists."""
+    context = SimpleNamespace(
+        workspace_dir=tmp_path,
+        node_dir=tmp_path / "input_fasta",
+        register_preview=lambda path, label=None: None,
+    )
+    result = await InputFASTANode().run(
+        reference="examples/data/pangenomics/haplotypes.fa",
+        output_dir=tmp_path / "node-output",
+        context=context,
+    )
+    return Path(result["outputs"]["reference"])
+
+
 @pytest.mark.asyncio
-async def test_pangenomics_example_haplotypes_are_materialized_from_manifest(tmp_path: Path) -> None:
+async def test_pangenomics_example_haplotypes_are_materialized_from_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     fixture = next(
         spec for spec in EXAMPLE_DATA_MANIFEST if spec.category == "pangenomics" and spec.filename == "haplotypes.fa"
     )
@@ -117,23 +143,30 @@ async def test_pangenomics_example_haplotypes_are_materialized_from_manifest(tmp
     )
     assert fixture.gunzip is True
 
-    node = InputFASTANode()
-    previews: list[tuple[str, str]] = []
-    context = SimpleNamespace(
-        workspace_dir=tmp_path,
-        node_dir=tmp_path / "input_fasta",
-        register_preview=lambda path, label=None: previews.append((str(path), str(label))),
-    )
+    haplotypes = b"".join(b">haplotype_%d\nACGTACGT\n" % number for number in range(12))
+    requested: list[str] = []
 
-    result = await node.run(
-        reference="examples/data/pangenomics/haplotypes.fa",
-        output_dir=tmp_path / "node-output",
-        context=context,
-    )
+    def serve(request: urllib.request.Request, **_kwargs: object) -> io.BytesIO:
+        requested.append(request.full_url)
+        return io.BytesIO(gzip.compress(haplotypes))
 
-    fasta_path = Path(result["outputs"]["reference"])
+    # In place of GitHub's file server, which may be down.
+    monkeypatch.setattr(example_data.urllib.request, "urlopen", serve)
+
+    fasta_path = await _import_example_haplotypes(tmp_path)
+
+    assert requested == [fixture.url]
     assert fasta_path.exists()
     assert fasta_path.name == "haplotypes.fa"
+    assert fasta_path.read_bytes() == haplotypes
+
+
+@pytest.mark.optin
+@pytest.mark.skipif(not os.environ.get("BIONODULO_DOWNLOAD_EXAMPLES"), reason="downloads the real example file")
+@pytest.mark.asyncio
+async def test_the_real_example_file_holds_the_twelve_haplotypes(tmp_path: Path) -> None:
+    fasta_path = await _import_example_haplotypes(tmp_path)
+
     assert sum(line.startswith(">") for line in fasta_path.read_text(encoding="utf-8").splitlines()) == 12
     assert hashlib.sha256(fasta_path.read_bytes()).hexdigest() == (
         "ec471ac09235e0f9214eb46ebf2c0108cecdea52eca609de9e52ad51a6bf7a91"
