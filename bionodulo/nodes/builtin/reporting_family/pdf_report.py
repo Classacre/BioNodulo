@@ -13,6 +13,43 @@ from .html_report import _input_files, _refusal, _shorten, _shown_path
 
 
 PDF_REFERENCE_URL = "https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/pdfreference1.4.pdf"
+FONT_SIZE = 11
+MAX_TABLE_ROWS = 50
+# Adobe's Helvetica.afm: the width, in thousandths of the font size, of every
+# character of WinAnsiEncoding that is not 556 wide, as "?" and the digits are.
+_HELVETICA_WIDTHS = {
+    char: width
+    for width, chars in (
+        (191, "'"),
+        (222, "ijl\u201a\u2018\u2019"),
+        (260, "|\xa6"),
+        (278, " !,./:;I[\\]ft\xa0\xb7\xcc\xcd\xce\xcf\xec\xed\xee\xef"),
+        (333, "()-`r\u201e\u02c6\u2039\u201c\u201d\u02dc\u203a\xa1\xa8\xad\xaf\xb2\xb3\xb4\xb8\xb9"),
+        (334, "{}"),
+        (350, "\u2022"),
+        (355, '"'),
+        (365, "\xba"),
+        (370, "\xaa"),
+        (389, "*"),
+        (400, "\xb0"),
+        (469, "^"),
+        (500, "Jcksvxyz\u0161\u017e\xe7\xfd\xff"),
+        (537, "\xb6"),
+        (584, "+<=>~\xac\xb1\xd7\xf7"),
+        (611, "FTZ\u017d\xbf\xdf\xf8"),
+        (667, "&ABEKPSVXY\u0160\u0178\xc0\xc1\xc2\xc3\xc4\xc5\xc8\xc9\xca\xcb\xdd\xde"),
+        (722, "CDHNRUw\xc7\xd0\xd1\xd9\xda\xdb\xdc"),
+        (737, "\xa9\xae"),
+        (778, "GOQ\xd2\xd3\xd4\xd5\xd6\xd8"),
+        (833, "Mm"),
+        (834, "\xbc\xbd\xbe"),
+        (889, "%\xe6"),
+        (944, "W\u0153"),
+        (1000, "\u2026\u2030\u0152\u2014\u2122\xc6"),
+        (1015, "@"),
+    )
+    for char in chars
+}
 
 
 def _pdf_escape(value: Any) -> str:
@@ -26,35 +63,46 @@ def _pdf_escape(value: Any) -> str:
     )
 
 
-def _wrapped_lines(lines: list[str], *, max_chars: int) -> list[str]:
+def _line_width(line: str) -> float:
+    """The points *line* takes on the page."""
+    return sum(_HELVETICA_WIDTHS.get(char, 556) for char in line.rstrip()) * FONT_SIZE / 1000
+
+
+def _wrapped_lines(lines: list[str], *, max_chars: int, max_width: float) -> list[str]:
     wrapped: list[str] = []
     for line in lines:
         expanded = str(line).expandtabs(4)
         if not expanded:
             wrapped.append("")
             continue
-        wrapped.extend(
-            textwrap.wrap(
+        chars = max_chars
+        while True:
+            pieces = textwrap.wrap(
                 expanded,
-                width=max_chars,
+                width=chars,
                 replace_whitespace=False,
                 drop_whitespace=False,
                 break_long_words=True,
                 break_on_hyphens=False,
-            )
-            or [""]
-        )
+            ) or [""]
+            widest = max(map(_line_width, pieces))
+            if widest <= max_width or chars == 1:
+                break
+            # Capitals and sequences are wider than the character count assumes.
+            chars = max(1, min(chars - 1, int(chars * max_width / widest)))
+        wrapped.extend(pieces)
     return wrapped
 
 
 def _page_stream(lines: list[str], *, page_height: int, margin: int = 56) -> bytes:
-    parts = ["BT", "/F1 11 Tf", "14 TL", f"1 0 0 1 {margin} {page_height - margin} Tm"]
+    parts = ["BT", f"/F1 {FONT_SIZE} Tf", "14 TL", f"1 0 0 1 {margin} {page_height - margin} Tm"]
     for index, line in enumerate(lines):
         if index:
             parts.append("T*")
         parts.append(f"({_pdf_escape(line)}) Tj")
     parts.append("ET")
-    return ("\n".join(parts) + "\n").encode("latin-1", errors="replace")
+    # cp1252 is the byte for byte counterpart of the font's WinAnsiEncoding.
+    return ("\n".join(parts) + "\n").encode("cp1252", errors="replace")
 
 
 def write_pdf14(
@@ -78,7 +126,7 @@ def write_pdf14(
     margin = 56
     max_chars = max(20, int((width - 2 * margin) / 6.1))
     lines_per_page = max(1, int((height - 2 * margin) / 14))
-    wrapped = _wrapped_lines(lines, max_chars=max_chars)
+    wrapped = _wrapped_lines(lines, max_chars=max_chars, max_width=width - 2 * margin)
     pages = [wrapped[index : index + lines_per_page] for index in range(0, len(wrapped), lines_per_page)]
     if not pages:
         pages = [[]]
@@ -90,7 +138,7 @@ def write_pdf14(
     objects[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
     kids = " ".join(f"{page_id} 0 R" for page_id in page_ids)
     objects[2] = f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>".encode("ascii")
-    objects[3] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+    objects[3] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
     for page_id, content_id, page_lines in zip(page_ids, content_ids, pages, strict=True):
         objects[page_id] = (
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] "
@@ -132,7 +180,7 @@ def _own_name(name: str) -> str:
 def _named(path: Path, context: Any) -> tuple[str, str]:
     """How the report names *path*, and the heading its section gets when the person gave none.
 
-    The dots of a name that is cut are written as three: the page's font has no ellipsis.
+    The dots of a name that is cut are written as three.
     """
     name = _own_name(path.name)
     own = path if name == path.name else path.with_name(name)
@@ -152,10 +200,12 @@ def _table_lines(path: Path, shown: str) -> list[str]:
     if refusal is not None:
         return [f"{shown} {refusal}"]
     try:
-        header, body = read_table_rows(path, max_body_rows=50)
+        header, body = read_table_rows(path, max_body_rows=MAX_TABLE_ROWS + 1)
     except csv.Error:
         return [f"{shown} could not be read as a table. Open it from the step that wrote it."]
-    return [*(" | ".join(row) for row in ([header] if header else []) + body), f"File: {shown}"]
+    rows = ([header] if header else []) + body[:MAX_TABLE_ROWS]
+    cut = [f"Only the first {MAX_TABLE_ROWS} rows are shown."] if len(body) > MAX_TABLE_ROWS else []
+    return [*(" | ".join(row) for row in rows), *cut, f"File: {shown}"]
 
 
 class PDFReportNode(ReportingNode):
@@ -169,6 +219,7 @@ class PDFReportNode(ReportingNode):
     RETURN_NAMES = ("pdf_report",)
     OUTPUT_NODE = True
     VERSION = "1.4"
+    CACHE_VERSION = "1.4-winansi"
     DOCUMENTATION_URL = PDF_REFERENCE_URL
     UPSTREAM_SOURCE = "PDF Reference, Third Edition, version 1.4; BioNodulo native reporting baseline"
     PDF_SPEC_VERSION = "1.4"
@@ -191,7 +242,10 @@ class PDFReportNode(ReportingNode):
                     {
                         "default": "",
                         "multiple": True,
-                        "description": "CSV/TSV tables to include, from one or more links or as comma-separated text",
+                        "description": (
+                            "CSV/TSV tables to include, from one or more links or as comma-separated text. "
+                            f"Each table shows its first {MAX_TABLE_ROWS} rows."
+                        ),
                     },
                 ),
                 "text": ("STRING", {"default": "", "multiline": True}),

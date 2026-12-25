@@ -186,7 +186,7 @@ def test_column_remove_by_header_renders_remove_keep_commands_outputs_and_valida
         node_class.render_command(inputs)
     assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
         f"python {quoted} -i 'input table.tsv' "
-        "-o /work/column_remove_by_header/output_tabular.tsv -d '\\t' -s '#' --unicode-escaped-cols "
+        "-o /work/column_remove_by_header/output_tabular.tsv -d '\t' -s '#' --unicode-escaped-cols "
         "--columns a '\\xf6'"
     )
 
@@ -263,7 +263,7 @@ def test_column_order_header_sort_renders_commands_outputs_and_validation(tmp_pa
         node_class.render_command(inputs)
     assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
         f"python {quoted} 'input table.tsv' "
-        "/work/column_order_header_sort/output_tabular.tsv '\\t' 1"
+        "/work/column_order_header_sort/output_tabular.tsv '\t' 1"
     )
 
     assert node_class.render_command(
@@ -274,7 +274,7 @@ def test_column_order_header_sort_renders_commands_outputs_and_validation(tmp_pa
             "script_path": str(helper),
             "output": "/work/column_order_header_sort",
         }
-    ) == f"python {quoted} input.csv /work/column_order_header_sort/output_tabular.tsv , 0"
+    ) == f"python {quoted} input.csv /work/column_order_header_sort/output_tabular.tsv , None"
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "column_order_header_sort" / "output_tabular.tsv",
@@ -357,7 +357,7 @@ def test_datamash_ops_renders_grouped_operations_csv_and_outputs(tmp_path: Path)
             "output": "/work/datamash_ops",
         }
     ) == (
-        "datamash --header-in --header-out --sort --full --ignore-case --narm -t , "
+        "datamash --header-in --header-out --sort --full --ignore-case --narm -t , --output-delimiter '\t' "
         "--group 2 sum 3 mean 3 < scores.csv > /work/datamash_ops/out_file.tsv"
     )
     assert node_class.render_command(
@@ -371,7 +371,7 @@ def test_datamash_transpose_and_reverse_render_commands_and_outputs(tmp_path: Pa
     reverse = _node_class("datamash_reverse")
 
     assert transpose.render_command({"in_file": "matrix.csv", "input_ext": "csv", "output": "/work/datamash_transpose"}) == (
-        "datamash transpose -t , < matrix.csv > /work/datamash_transpose/out_file.tsv"
+        "datamash transpose -t , --output-delimiter '\t' < matrix.csv > /work/datamash_transpose/out_file.tsv"
     )
     assert transpose.render_command(
         {"in_file": "large matrix.tsv", "large_file_mode": True, "chunk_count": 4, "output": "/work/datamash_transpose"}
@@ -384,7 +384,7 @@ def test_datamash_transpose_and_reverse_render_commands_and_outputs(tmp_path: Pa
         "datamash reverse < matrix.tsv > /work/datamash_reverse/out_file.tsv"
     )
     assert reverse.render_command({"in_file": "matrix.csv", "input_ext": "csv", "output": "/work/datamash_reverse"}) == (
-        "datamash reverse -t , < matrix.csv > /work/datamash_reverse/out_file.tsv"
+        "datamash reverse -t , --output-delimiter '\t' < matrix.csv > /work/datamash_reverse/out_file.tsv"
     )
     assert transpose.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "datamash_transpose" / "out_file.tsv"]
     assert reverse.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "datamash_reverse" / "out_file.tsv"]
@@ -396,7 +396,8 @@ def test_datamash_nodes_validate_inputs_operations_and_ranges() -> None:
     reverse = _node_class("datamash_reverse")
 
     assert ops.VALIDATE_INPUTS({}) == "in_file is required"
-    assert ops.VALIDATE_INPUTS({"in_file": "scores.tsv", "operations": []}) == "at least one operation is required"
+    assert ops.VALIDATE_INPUTS({"in_file": "scores.tsv", "operations": ["count"]}) == "at least one operation is required"
+    assert ops.VALIDATE_INPUTS({"in_file": "scores.tsv", "operations": []}) is True
     assert ops.VALIDATE_INPUTS({"in_file": "scores.tsv", "grouping": "1,a"}) == (
         "grouping must be a comma-separated list of integer fields"
     )
@@ -442,7 +443,7 @@ def test_column_maker_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
     assert info["output_name"] == ["out_file1"]
     assert info["required_executables"] == ["python"]
     assert info["required_conda_packages"] == ["python", "numpy"]
-    assert info["documentation_url"] == "https://doi.org/10.1093/nar/gkae410"
+    assert info["documentation_url"] == "https://github.com/galaxyproject/tools-iuc/tree/main/tools/column_maker"
     assert info["citation_dois"] == ["10.1093/nar/gkae410"]
     assert info["citation_urls"] == ["https://doi.org/10.1093/nar/gkae410"]
     assert "Galaxy platform for accessible" in info["citation_text"]
@@ -673,6 +674,34 @@ def test_compose_text_param_validates_components_and_parameter_types() -> None:
         "float component_value must be numeric"
     )
     assert node_class.VALIDATE_INPUTS({"components": [{"select_param_type": "text", "component_value": "ok"}]}) is True
+
+
+def test_compose_text_param_single_component_is_used_when_components_is_empty() -> None:
+    node_class = _node_class("compose_text_param")
+
+    assert node_class.VALIDATE_INPUTS({"components": [], "select_param_type": "text", "component_value": "abc"}) is True
+    assert asyncio.run(node_class().run(components=[], select_param_type="text", component_value="abc")) == ("abc",)
+    assert asyncio.run(node_class().run(components=[], select_param_type="integer", component_value="7")) == ("7",)
+    assert asyncio.run(
+        node_class().run(
+            components=[{"select_param_type": "text", "component_value": "x"}], component_value="ignored"
+        )
+    ) == ("x",)
+    assert node_class.VALIDATE_INPUTS({"components": [], "select_param_type": "integer", "component_value": "1.5"}) == (
+        "integer component_value must be an integer"
+    )
+    assert node_class.VALIDATE_INPUTS({"components": [], "component_value": ""}) == "at least one component is required"
+
+
+def test_calculate_numeric_param_single_value_inputs_do_not_replace_components() -> None:
+    node_class = _node_class("calculate_numeric_param")
+    inputs = node_class.INPUT_TYPES()["optional"]
+
+    assert "no effect" in inputs["component_value"][1]["description"]
+    assert "no effect" in inputs["arith"][1]["description"]
+    assert node_class.VALIDATE_INPUTS({"components": [], "component_value": 5, "arith": "+"}) == (
+        "at least two components are required"
+    )
 
 
 def test_compress_file_exposes_galaxy_metadata_without_citations() -> None:

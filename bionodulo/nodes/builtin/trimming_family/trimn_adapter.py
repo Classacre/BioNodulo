@@ -31,7 +31,7 @@ class TrimNNode(CommandNode):
         "trim_Ns_DNAnexus.py",
         "clip_regions_DNAnexus.py",
     ]
-    DOCUMENTATION_URL = "https://github.com/VGP/vgp-assembly/tree/master/pipeline/trim"
+    DOCUMENTATION_URL = "https://github.com/VGP/vgp-assembly/tree/master/pipeline/bionano/trimNs"
     CITATION_DOIS = TRIMN_CITATION_DOIS
     CITATION_URLS = [f"{DOI_URL}{doi}" for doi in TRIMN_CITATION_DOIS]
     CITATION_TEXT = TRIMN_CITATION_TEXT

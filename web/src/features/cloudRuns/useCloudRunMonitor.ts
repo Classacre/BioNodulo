@@ -87,15 +87,22 @@ export interface CloudRunMonitorOptions {
   t: TFunction;
 }
 
-/** `documentId`: the tab the run was started from, when that is known. */
-function restoredRecord(summary: RunSummary, documentId?: string): RunRecord {
+/**
+ * `documentId`: the tab the run was started from, when that is known. On the
+ * desktop that tab is not the cloud row, so the row's id is kept beside it, as
+ * a submission from here keeps it (registerSubmitted in runSubmission.ts):
+ * without it "Open workflow" on a run found again cannot reach the workflow
+ * once its tab is closed.
+ */
+function restoredRecord(summary: RunSummary, documentId?: string, editorMode = false): RunRecord {
+  const cloudWorkflowId = !editorMode && summary.workflowId ? { cloudWorkflowId: summary.workflowId } : {};
   return {
     run_id: summary.id, workflow_id: documentId || summary.workflowId || undefined,
     // An empty name keeps a name already captured, or gives a legacy run a
     // stable "Cloud run <id>" label.
     workflow_name: summary.workflowName || '',
     status: mapCloudRunStatus(summary.status), execution_plan: [], node_statuses: [],
-    node_outputs: {}, previews: {}, artifacts: {}, options: { cloud: true },
+    node_outputs: {}, previews: {}, artifacts: {}, options: { cloud: true, ...cloudWorkflowId },
     start_time: summary.startedAt || summary.createdAt || undefined,
     end_time: summary.completedAt || undefined,
     credits_used: summary.creditsUsed ?? undefined, duration_ms: summary.durationMs ?? undefined,
@@ -220,7 +227,7 @@ export function useCloudRunMonitor({
     for (const summary of [...summaries].reverse()) {
       if (beingCancelled.current.has(summary.id)) continue;
       const followed = follow?.has(summary.id) === true;
-      const restored = restoredRecord(summary, follow?.get(summary.id));
+      const restored = restoredRecord(summary, follow?.get(summary.id), editorMode);
       const going = !isTerminalCloudStatus(summary.status);
       // A run this person submitted is theirs here too (after a reload, from
       // another device): Stop reaches it and the poller tells how it ends. One
@@ -234,7 +241,7 @@ export function useCloudRunMonitor({
         });
       }
     }
-  }, [poll]);
+  }, [poll, editorMode]);
 
   // A stopped run is found, and its end or a refusal tells the rest: the message
   // that it may still start goes, unless another stopped run is looked for.
@@ -247,7 +254,7 @@ export function useCloudRunMonitor({
   // The run of a stopped press has turned up: the request Stop would have sent.
   const cancelLate = useCallback(async (summary: RunSummary, documentId: string | undefined) => {
     const startedIn = generation.current;
-    const record = restoredRecord(summary, documentId);
+    const record = restoredRecord(summary, documentId, editorMode);
     beingCancelled.current.add(record.run_id);
     const cancelled = await requestCancel(record, {
       updateRun: (_runId, patch) => { if (startedIn === generation.current) addRun({ ...record, ...patch }); },
@@ -265,7 +272,7 @@ export function useCloudRunMonitor({
     forgetLostNotice();
     claimRun(record.run_id, summary.workflowName || '');
     registerSummaries([summary], new Map([[record.run_id, documentId]]));
-  }, [forgetLostNotice, registerSummaries]);
+  }, [editorMode, forgetLostNotice, registerSummaries]);
 
   /**
    * Looks for the run of every lost press in one reading of the team's runs.

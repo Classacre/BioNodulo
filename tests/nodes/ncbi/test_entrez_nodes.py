@@ -347,3 +347,10 @@ async def test_geo_uses_gds_esearch_then_esummary(
     table = Path(result["outputs"]["sample_table"]).read_text(encoding="utf-8")
     assert metadata["record_count"] == 1
     assert "GSE123\tSynthetic GEO series" in table
+
+
+def test_older_dataset_type_input_is_used_while_query_type_is_left_at_series() -> None:
+    assert GEOQueryNode._query_type({"query_type": "series", "dataset_type": "platform"}) == "platform"
+    assert GEOQueryNode._query_type({"query_type": "sample", "dataset_type": "platform"}) == "sample"
+    assert GEOQueryNode._query_type({"query_type": "series"}) == "series"
+    assert GEOQueryNode._query_type({}) == "series"

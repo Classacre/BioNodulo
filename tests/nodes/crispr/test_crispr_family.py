@@ -487,3 +487,7 @@ async def test_external_nodes_fail_closed_on_nonzero_exit(
         inputs["count_table"] = str(counts)
     with pytest.raises(RuntimeError, match=r"exit 23.*synthetic tool failure"):
         await node.run(context=_FailingContext(tmp_path), **inputs)
+
+
+def test_cas_offinder_default_pam_is_the_spcas9_pam() -> None:
+    assert CasOffinderNode.INPUT_TYPES()["optional"]["pam_sequence"][1]["default"] == "NGG"

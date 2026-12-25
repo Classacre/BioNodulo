@@ -687,6 +687,7 @@ const en = {
       couldNotClearQueue: 'Could not clear queue',
       couldNotClearHistory: 'Could not clear history',
       couldNotDeleteRun: 'Could not delete run',
+      runAlreadyGone: 'That run was already gone; it has been taken off the list',
       cloudNotConfigured: 'BioNodulo Cloud is not configured.',
       cloudRunFailed: 'Cloud run failed',
       cloudRunSubmitted: 'Run submitted to the cloud — streaming progress below.',
@@ -705,6 +706,7 @@ const en = {
   runDetail: {
     copied: 'Copied to the clipboard',
     copyFailed: 'Could not copy to the clipboard',
+    runIsGone: 'That run is no longer stored; it has been taken off the list',
     state: {
       pending: 'Waiting',
       running: 'Running',
@@ -829,6 +831,8 @@ const en = {
     subgraphEnter: 'Enter subgraph',
     subgraphUnpack: 'Unpack subgraph',
     subgraphUnpacked: 'Subgraph unpacked',
+    subgraphUnpackedPortWins_one: '{{count}} link inside it was left out: the subgraph input fed the same step input, and that is the value a run used.',
+    subgraphUnpackedPortWins_other: '{{count}} links inside it were left out: a subgraph input fed the same step input, and that is the value a run used.',
     subgraphConvertSelection: 'Convert to subgraph',
     subgraphInputsTitle: 'Subgraph inputs',
     subgraphOutputsTitle: 'Subgraph outputs',
@@ -856,6 +860,7 @@ const en = {
         sameDirection: 'Connect an output to an input.',
         self: 'A node cannot feed itself.',
         boundary: 'Connect a subgraph input to a node inside the subgraph, not straight to a subgraph output.',
+        subgraphPort: '{{target}} already takes this input from the subgraph input ‘{{port}}’, which a run uses. Remove that port, or draw the link into another input.',
       },
     },
     linksHidden: {

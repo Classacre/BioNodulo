@@ -286,6 +286,17 @@ function CollabLayer({
         noteBound();
       },
       onRoomSeen: () => roomSeen.current(id),
+      // No action and no automatic restore: the person's own Undo still holds
+      // their version, and using it would replace the colleague's in turn.
+      onSubgraphReplaced: nodeId => {
+        const step = tabOf(id)?.nodes.find(node => node.id === nodeId);
+        const name = step?.ui?.title || step?.node_info?.display_name || i18n.t('canvas.subgraphFallbackName');
+        toast.warning(i18n.t('collab.subgraphReplaced.title', { name }), {
+          id: `collab-subgraph-replaced:${id}:${nodeId}`,
+          message: i18n.t('collab.subgraphReplaced.message'),
+          duration: null,
+        });
+      },
     };
   });
   roleOf.current = id => hostOf(id).role();

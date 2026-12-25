@@ -268,6 +268,14 @@ describe('drags that are no file from the desktop', () => {
     drag('drop', screen.getByLabelText('File'), row);
     expect(onCommit).toHaveBeenCalledExactlyOnceWith('uploads/reads.fastq');
     expect(added()).toHaveLength(2);
+
+    // A file of the team's cloud storage: the step is named by the file, not
+    // by the random id the key carries; the field keeps the whole key.
+    const key = 'uploads/t1/32__reads.csv';
+    drag('drop', canvas, { types: [WORKSPACE_FILE_DRAG], data: { [WORKSPACE_FILE_DRAG]: key } });
+    await waitFor(() => expect(added()).toHaveLength(3));
+    const [cloudStep] = commitHistoryPatch.mock.calls[2][0].nodes!;
+    expect([cloudStep.ui?.title, cloudStep.params.file]).toEqual(['reads.csv', key]);
   });
 });
 

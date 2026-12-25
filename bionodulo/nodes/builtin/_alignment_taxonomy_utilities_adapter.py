@@ -106,7 +106,7 @@ class _ColumnMakerContract(ToolsIUCCommandContract):
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("out_file1",)
     REQUIRED_EXECUTABLES = ["python"]
-    DOCUMENTATION_URL = f"{DOI_URL}{COLUMN_MAKER_CITATION_DOI}"
+    DOCUMENTATION_URL = "https://github.com/galaxyproject/tools-iuc/tree/main/tools/column_maker"
     CITATION_DOIS = [COLUMN_MAKER_CITATION_DOI]
     CITATION_URLS = [f"{DOI_URL}{COLUMN_MAKER_CITATION_DOI}"]
     CITATION_TEXT = COLUMN_MAKER_CITATION_TEXT
@@ -157,15 +157,16 @@ class _ColumnMakerContract(ToolsIUCCommandContract):
         ]
 
     @classmethod
-    def _action_spec(cls, item: dict[str, Any]) -> str:
+    def _action_spec(cls, item: dict[str, Any], blank_name: str = "") -> str:
         mode = str(item.get("mode", item.get("add_column_mode", "")) or "")
         pos = str(item.get("pos", "") or "")
         col_add_spec = "" if mode == "" else f"{pos}{mode}"
-        return f"{item.get('cond', '')};{col_add_spec};{item.get('new_column_name', '')}"
+        return f"{item.get('cond', '')};{col_add_spec};{item.get('new_column_name', '') or blank_name}"
 
     @classmethod
     def _action_specs(cls, inputs: dict[str, Any]) -> list[str]:
-        return [cls._action_spec(item) for item in cls._expression_items(inputs)]
+        blank_name = "New Column" if cls._header_lines_select(inputs) == "yes" else ""
+        return [cls._action_spec(item, blank_name) for item in cls._expression_items(inputs)]
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -276,7 +277,7 @@ class _ColumnMakerContract(ToolsIUCCommandContract):
                 "pos": ("INT", {"default": 1, "min": 1, "description": "1-based insert/replace column position"}),
                 "new_column_name": (
                     "STRING",
-                    {"default": "", "description": "Header name for the computed column when header mode is enabled"},
+                    {"default": "", "description": "Header name for the computed column when header mode is enabled; blank means New Column in header mode"},
                 ),
                 "header_lines_select": (
                     "STRING",
@@ -436,18 +437,27 @@ class _CalculateNumericParamContract(ToolsIUCBaseContract):
                     "JSON",
                     {
                         "is_list": True,
-                        "description": "Galaxy repeat components with component_value and arithmetic operator",
+                        "description": (
+                            "Galaxy repeat components with component_value and arithmetic operator; "
+                            "% follows Python, so -7 % 3 is 2 where Galaxy gives -1"
+                        ),
                     },
                 ),
             },
             "optional": {
-                "component_value": ("FLOAT", {"default": 1.0, "description": "Single numeric component value"}),
+                "component_value": (
+                    "FLOAT",
+                    {
+                        "default": 1.0,
+                        "description": "Has no effect: the tool needs at least two components, so give every value inside components",
+                    },
+                ),
                 "arith": (
                     "STRING",
                     {
                         "default": "+",
                         "options": cls.ARITHMETIC_OPERATORS,
-                        "description": "Arithmetic operator for the single component fallback",
+                        "description": "Has no effect: the tool needs at least two components, so give every operator inside components",
                     },
                 ),
                 "output_type": (
@@ -504,7 +514,11 @@ class _ComposeTextParamContract(ToolsIUCBaseContract):
     def _component_items(cls, inputs: dict[str, Any]) -> list[dict[str, Any]]:
         components = inputs.get("components")
         if isinstance(components, (list, tuple)):
-            return [dict(item) for item in components if isinstance(item, dict)]
+            items = [dict(item) for item in components if isinstance(item, dict)]
+            if items:
+                return items
+        if inputs.get("component_value") not in (None, ""):
+            return [{"select_param_type": inputs.get("select_param_type", "text"), "component_value": inputs["component_value"]}]
         return []
 
     @classmethod
@@ -571,7 +585,7 @@ class _ComposeTextParamContract(ToolsIUCBaseContract):
                         "description": "Parameter type for a single component fallback",
                     },
                 ),
-                "component_value": ("STRING", {"default": "", "description": "Single component value"}),
+                "component_value": ("STRING", {"default": "", "description": "Value of a single component, used when components is empty"}),
             },
             "hidden": {},
         }

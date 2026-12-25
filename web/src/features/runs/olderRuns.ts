@@ -9,7 +9,7 @@ import { getDefaultStore } from 'jotai';
 import { ApiError, apiGet } from '../../api/client';
 import i18n from '../../i18n';
 import { logError } from '../../state/logging';
-import { getRuns, isActiveRun, olderRunsAtom } from '../../state/runs';
+import { getRuns, historyClearCount, isActiveRun, olderRunsAtom } from '../../state/runs';
 import type { RunRecord } from '../../types';
 import { runRecordsFromQueueAndHistory } from './runActions';
 
@@ -39,13 +39,6 @@ export function isFinishedLocalRun(run: RunRecord): boolean {
 
 function finishedIds(): Set<string> {
   return new Set(listedRuns().filter(isFinishedLocalRun).map(run => run.run_id));
-}
-
-/** Whether every run of `finished` left the list since: the history was cleared while an answer was on its way. */
-function wasCleared(finished: ReadonlySet<string>): boolean {
-  if (finished.size === 0) return false;
-  const listed = listedIds();
-  return ![...finished].some(id => listed.has(id));
 }
 
 function rowId(row: unknown): string | undefined {
@@ -97,6 +90,7 @@ export async function readOlderRuns(seen: Set<string>): Promise<{ added: number;
   let startedOver = false;
   for (;;) {
     const listedBefore = listedIds();
+    const clearsBefore = historyClearCount();
     const finished = finishedIds();
     // Rows read and still listed. A run that finished since only moves rows
     // into view again, and one deleted here is no longer counted.
@@ -106,7 +100,10 @@ export async function readOlderRuns(seen: Set<string>): Promise<{ added: number;
     const anchor = offset > 0 ? 1 : 0;
     const page = await readPage(Math.min(MAX_LIMIT, finished.size - offset + PAGE_RUNS + anchor), offset - anchor);
     if (!page) throw new Error('The engine answered no list of runs');
-    if (wasCleared(finished)) return null;
+    // Clear history says that it cleared. A list that went empty says nothing:
+    // deleting the only listed run looked exactly the same, and the press then
+    // added nothing and said nothing.
+    if (historyClearCount() !== clearsBefore) return null;
     if (anchor && !startedOver && !seen.has(rowId(page.rows[0]) ?? '')) {
       seen.clear();
       startedOver = true;
@@ -131,11 +128,11 @@ export async function readOlderRuns(seen: Set<string>): Promise<{ added: number;
  * paging still finds the runs around it. 'gone' when the engine no longer has it.
  */
 export async function readRunById(runId: string): Promise<'shown' | 'gone' | 'failed'> {
-  const finished = finishedIds();
+  const clearsBefore = historyClearCount();
   try {
     const [run] = recordsOf([await apiGet<unknown>(`/api/runs/${encodeURIComponent(runId)}`)]);
     if (!run) return 'failed';
-    if (wasCleared(finished)) return 'gone';
+    if (historyClearCount() !== clearsBefore) return 'gone';
     // Like a row of a page: its steps and outputs are read when it is opened.
     append([{ ...run, node_statuses: [], execution_plan: [], previews: {}, artifacts: {} }], new Set());
     return 'shown';

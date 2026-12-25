@@ -365,7 +365,12 @@ class PythonCodeNode(BaseNode):
                 "code": ("STRING", {
                     "default": 'output = {"received": inputs}',
                     "multiline": True,
-                    "description": "Python code. Read JSON data from inputs and assign JSON-serializable output.",
+                    "description": (
+                        "Python code. Read JSON data from inputs and assign JSON-serializable output. "
+                        "Only a small set of built-in functions is available (for example no KeyError, getattr or next), "
+                        "and only these modules can be imported: collections, csv, functools, itertools, json, math, "
+                        "numpy, operator, pandas, re, statistics."
+                    ),
                 }),
             },
             "optional": {

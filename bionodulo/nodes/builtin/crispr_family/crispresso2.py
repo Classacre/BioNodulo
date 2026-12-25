@@ -32,7 +32,7 @@ class CRISPRESSO2Node(CrisprCommandNode):
     VERSION = "2.3.4"
     GIT_URL = "https://github.com/pinellolab/CRISPResso2.git"
     GIT_COMMIT = CRISPRESSO2_COMMIT
-    DOCUMENTATION_URL = "https://docs.crispresso.com/suite/core.html"
+    DOCUMENTATION_URL = "https://docs.crispresso.com/latest/core/tool.html"
     CITATION_DOIS = ["10.1038/s41587-019-0032-3"]
     CITATION_URLS = ["https://doi.org/10.1038/s41587-019-0032-3"]
     CITATION_TEXT = "CRISPResso2 provides accurate and rapid genome editing sequence analysis."

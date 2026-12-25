@@ -1,0 +1,956 @@
+[
+ {
+  "finding": "N1471",
+  "node": "flash",
+  "why": "-o is a name prefix only; an absolute path there points at a folder that does not exist",
+  "source": "https://raw.githubusercontent.com/ebiggers/flash/v1.2.11/flash.c",
+  "inputs": {
+   "forward": "{tmp}/r1.fastq",
+   "reverse": "{tmp}/r2.fastq"
+  },
+  "has": [
+   "-d ",
+   "/run/flash",
+   "-o out"
+  ],
+  "lacks": [
+   "--output-prefix"
+  ]
+ },
+ {
+  "finding": "N1472",
+  "node": "flash",
+  "why": "an empty --output-suffix takes the .gz away again that -z had set",
+  "source": "https://raw.githubusercontent.com/ebiggers/flash/v1.2.11/flash.c",
+  "inputs": {
+   "forward": "{tmp}/r1.fastq",
+   "reverse": "{tmp}/r2.fastq",
+   "gzip": true
+  },
+  "has": [
+   " -z "
+  ],
+  "lacks": [
+   "--output-suffix"
+  ]
+ },
+ {
+  "finding": "N1480",
+  "node": "flash",
+  "why": "a paired collection needs no forward and reverse",
+  "source": "https://raw.githubusercontent.com/ebiggers/flash/v1.2.11/flash.c",
+  "inputs": {
+   "layout": "collection",
+   "reads": [
+    "{tmp}/r1.fastq",
+    "{tmp}/r2.fastq"
+   ]
+  },
+  "has": [
+   "{tmp}/r1.fastq {tmp}/r2.fastq"
+  ]
+ },
+ {
+  "finding": "N1495",
+  "node": "flash",
+  "why": "-x must lie in [0,1]",
+  "source": "https://raw.githubusercontent.com/ebiggers/flash/v1.2.11/flash.c",
+  "inputs": {
+   "forward": "{tmp}/r1.fastq",
+   "reverse": "{tmp}/r2.fastq",
+   "max_mismatch_density": 1.5
+  },
+  "refuses": "max_mismatch_density"
+ },
+ {
+  "finding": "N1495",
+  "node": "flash",
+  "why": "the maximum overlap may not be below the minimum",
+  "source": "https://raw.githubusercontent.com/ebiggers/flash/v1.2.11/flash.c",
+  "inputs": {
+   "forward": "{tmp}/r1.fastq",
+   "reverse": "{tmp}/r2.fastq",
+   "min_overlap": 20,
+   "max_overlap": 10
+  },
+  "refuses": "max_overlap (10)"
+ },
+ {
+  "finding": "N1473",
+  "node": "adapter_removal",
+  "why": "--interleaved-output takes no file; --output1 names it",
+  "source": "https://raw.githubusercontent.com/MikkelSchubert/adapterremoval/v2.3.4/src/userconfig.cpp",
+  "inputs": {
+   "input_type": "interleaved",
+   "read1": "{tmp}/r1.fastq",
+   "interleaved_output": "yes"
+  },
+  "has": [
+   "--interleaved-input --interleaved-output --threads",
+   "--output1 ",
+   "/run/adapter_removal/output_interleaved_truncated.fastq"
+  ],
+  "lacks": [
+   "--interleaved --"
+  ],
+  "files": [
+   "output_settings.txt",
+   "output_interleaved_truncated.fastq"
+  ]
+ },
+ {
+  "finding": "N1474",
+  "node": "adapter_removal",
+  "why": "--interleaved also turns on interleaved output, and no file for it was named or returned",
+  "source": "https://raw.githubusercontent.com/MikkelSchubert/adapterremoval/v2.3.4/src/userconfig.cpp",
+  "inputs": {
+   "input_type": "interleaved",
+   "read1": "{tmp}/r1.fastq"
+  },
+  "has": [
+   "--interleaved-input --threads",
+   "--output1 ",
+   "/run/adapter_removal/output_forward_truncated.fastq",
+   "--output2 ",
+   "/run/adapter_removal/output_reverse_truncated.fastq"
+  ],
+  "lacks": [
+   "--interleaved --",
+   "--interleaved-output"
+  ],
+  "files": [
+   "output_settings.txt",
+   "output_forward_truncated.fastq",
+   "output_reverse_truncated.fastq"
+  ]
+ },
+ {
+  "finding": "N1475",
+  "node": "adapter_removal",
+  "why": "--adapter-list is refused together with --adapter1/--adapter2",
+  "source": "https://raw.githubusercontent.com/MikkelSchubert/adapterremoval/v2.3.4/src/userconfig.cpp",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "adapter_list": "{tmp}/adapters.tsv"
+  },
+  "has": [
+   "--adapter-list {tmp}/adapters.tsv"
+  ],
+  "lacks": [
+   "--adapter1",
+   "--adapter2"
+  ]
+ },
+ {
+  "finding": "N1475",
+  "node": "adapter_removal",
+  "why": "a list and an own adapter exclude each other",
+  "source": "https://raw.githubusercontent.com/MikkelSchubert/adapterremoval/v2.3.4/src/userconfig.cpp",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "adapter_list": "{tmp}/adapters.tsv",
+   "adapter1": "ACGTACGT"
+  },
+  "refuses": "adapter_list"
+ },
+ {
+  "finding": "N1476",
+  "node": "adapter_removal",
+  "why": "--identify-adapters only prints the adapters and writes no file",
+  "source": "https://raw.githubusercontent.com/MikkelSchubert/adapterremoval/v2.3.4/src/main_adapter_id.cpp",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "identify_adapters": true
+  },
+  "has": [
+   "--identify-adapters",
+   " > ",
+   "/run/adapter_removal/output_settings.txt"
+  ],
+  "lacks": [
+   "--output1",
+   "--settings"
+  ],
+  "files": [
+   "output_settings.txt"
+  ]
+ },
+ {
+  "finding": "N1483",
+  "node": "adapter_removal",
+  "why": "merged reads went to a default file that no output returned",
+  "source": "https://raw.githubusercontent.com/MikkelSchubert/adapterremoval/v2.3.4/src/main_adapter_rm.cpp",
+  "inputs": {
+   "input_type": "single",
+   "read1": "{tmp}/r1.fastq",
+   "collapse": true
+  },
+  "has": [
+   "--outputcollapsed ",
+   "/run/adapter_removal/output_collapsed.fastq",
+   "--outputcollapsedtruncated ",
+   "/run/adapter_removal/output_collapsed_truncated.fastq"
+  ],
+  "files": [
+   "output_settings.txt",
+   "output_truncated.fastq",
+   "output_collapsed.fastq",
+   "output_collapsed_truncated.fastq"
+  ]
+ },
+ {
+  "finding": "N1483",
+  "node": "adapter_removal",
+  "why": "with --preserve5p no truncated merged file is written",
+  "source": "https://raw.githubusercontent.com/MikkelSchubert/adapterremoval/v2.3.4/src/main_adapter_rm.cpp",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "collapse_deterministic": true,
+   "preserve5p": true
+  },
+  "lacks": [
+   "--outputcollapsedtruncated"
+  ],
+  "files": [
+   "output_settings.txt",
+   "output_forward_truncated.fastq",
+   "output_reverse_truncated.fastq",
+   "output_collapsed.fastq"
+  ]
+ },
+ {
+  "finding": "N1482",
+  "node": "adapter_removal",
+  "why": "a single-end run without collapsing writes no such file",
+  "source": "https://raw.githubusercontent.com/MikkelSchubert/adapterremoval/v2.3.4/src/main_adapter_rm.cpp",
+  "inputs": {
+   "input_type": "single",
+   "read1": "{tmp}/r1.fastq",
+   "output_select": "output_singleton"
+  },
+  "refuses": "output_singleton"
+ },
+ {
+  "finding": "N1482",
+  "node": "adapter_removal",
+  "why": "a single-end run without collapsing writes no such file",
+  "source": "https://raw.githubusercontent.com/MikkelSchubert/adapterremoval/v2.3.4/src/main_adapter_rm.cpp",
+  "inputs": {
+   "input_type": "single",
+   "read1": "{tmp}/r1.fastq",
+   "output_select": "output_collapsed"
+  },
+  "refuses": "output_collapsed"
+ },
+ {
+  "finding": "N1482",
+  "node": "adapter_removal",
+  "why": "--combined-output writes no discarded file",
+  "source": "https://raw.githubusercontent.com/MikkelSchubert/adapterremoval/v2.3.4/src/main_adapter_rm.cpp",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "combined_output": true,
+   "output_select": "output_discarded"
+  },
+  "refuses": "combined_output"
+ },
+ {
+  "finding": "N1482",
+  "node": "adapter_removal",
+  "why": "--preserve5p writes no truncated merged file",
+  "source": "https://raw.githubusercontent.com/MikkelSchubert/adapterremoval/v2.3.4/src/main_adapter_rm.cpp",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "collapse": true,
+   "preserve5p": true,
+   "output_select": "output_collapsed_truncated"
+  },
+  "refuses": "preserve5p"
+ },
+ {
+  "finding": "N1477",
+  "node": "bbtools_bbmerge",
+  "why": "flat scoring runs only with flatmode=t",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBMerge.java",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "merge_mode": "Flat mode"
+  },
+  "has": [
+   "flatmode=t",
+   "ratiomode=f"
+  ]
+ },
+ {
+  "finding": "N1477",
+  "node": "bbtools_bbmerge",
+  "why": "requiring a ratio match needs both modes",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBMerge.java",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "merge_mode": "Flat mode",
+   "requireratiomatch": true
+  },
+  "has": [
+   "flatmode=t",
+   "ratiomode=t",
+   "requireratiomatch=t"
+  ]
+ },
+ {
+  "finding": "N1477",
+  "node": "bbtools_bbmerge",
+  "why": "a preset that requires a ratio match needs ratio mode, or nothing merges",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBMerge.java",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "merge_mode": "Flat mode",
+   "strictness": "xstrict"
+  },
+  "has": [
+   "flatmode=t",
+   "ratiomode=t",
+   "xstrict=t"
+  ],
+  "lacks": [
+   "requireratiomatch=",
+   "margin=",
+   "mismatches="
+  ]
+ },
+ {
+  "finding": "N1478",
+  "node": "bbtools_bbmerge",
+  "why": "later arguments beat the preset, so defaults cancelled it",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBMerge.java",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "strictness": "xstrict"
+  },
+  "has": [
+   "xstrict=t",
+   "mininsert=35"
+  ],
+  "lacks": [
+   "maxratio=",
+   "ratiomargin=",
+   "ratiooffset=",
+   "minsecondratio=",
+   "ratiominoverlapreduction=",
+   "efilter=",
+   "pfilter=",
+   "minoverlap=",
+   "minq="
+  ]
+ },
+ {
+  "finding": "N1478",
+  "node": "bbtools_bbmerge",
+  "why": "a value the person set still counts beside a preset",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBMerge.java",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "strictness": "loose",
+   "maxratio": 0.2
+  },
+  "has": [
+   "loose=t",
+   "maxratio=0.2",
+   "minq=9"
+  ],
+  "lacks": [
+   "minoverlap=",
+   "ratiomargin=",
+   "minsecondratio=",
+   "efilter=",
+   "pfilter="
+  ]
+ },
+ {
+  "finding": "N1478",
+  "node": "bbtools_bbmerge",
+  "why": "fast sets only some of the values",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBMerge.java",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "strictness": "fast"
+  },
+  "has": [
+   "minoverlap=12",
+   "ratiooffset=0.55",
+   "maxmismatches=20"
+  ],
+  "lacks": [
+   "maxratio=",
+   "ratiomargin=",
+   "efilter=",
+   "pfilter="
+  ]
+ },
+ {
+  "finding": "N1485",
+  "node": "bbtools_bbmerge",
+  "why": "BBMerge has one usequality switch and the last one wins",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBMerge.java",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "qt_usequality": false
+  },
+  "has": [
+   "usequality=t"
+  ],
+  "lacks": [
+   "usequality=f"
+  ]
+ },
+ {
+  "finding": "N1486",
+  "node": "bbtools_bbmerge",
+  "why": "an empty adapter2= wiped the first adapter",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBMerge.java",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "adapter1": "ACGTACGTAC"
+  },
+  "has": [
+   "adapter=ACGTACGTAC"
+  ],
+  "lacks": [
+   "adapter1=",
+   "adapter2="
+  ]
+ },
+ {
+  "finding": "N1486",
+  "node": "bbtools_bbmerge",
+  "why": "only the second adapter was used, for both reads",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBMerge.java",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "adapter1": "ACGTACGTAC",
+   "adapter2": "TTGGCCAATT"
+  },
+  "has": [
+   "adapter=ACGTACGTAC,TTGGCCAATT"
+  ]
+ },
+ {
+  "finding": "N1511",
+  "node": "bbtools_bbmerge",
+  "why": "without a k-mer table the neural scoring runs and ignores the node's filters",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBMerge.java",
+  "inputs": {
+   "input_type": "pair",
+   "read1": "{tmp}/r1.fastq",
+   "read2": "{tmp}/r2.fastq",
+   "kfilter": 0
+  },
+  "has": [
+   "nn=f"
+  ]
+ },
+ {
+  "finding": "N1487",
+  "node": "bbtools_bbmap",
+  "why": "a paired collection needs no read1",
+  "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/bbtools/macros.xml",
+  "inputs": {
+   "input_type": "paired",
+   "reads_collection": [
+    "{tmp}/r1.fastq",
+    "{tmp}/r2.fastq"
+   ],
+   "reference": "{tmp}/ref.fasta"
+  },
+  "has": [
+   "{tmp}/r2.fastq"
+  ]
+ },
+ {
+  "finding": "N1487",
+  "node": "bbtools_bbduk",
+  "why": "a paired collection needs no read1",
+  "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/bbtools/macros.xml",
+  "inputs": {
+   "input_type": "paired",
+   "reads_collection": [
+    "{tmp}/r1.fastq",
+    "{tmp}/r2.fastq"
+   ],
+   "outputs_select": [
+    "outu"
+   ]
+  },
+  "has": [
+   "{tmp}/r2.fastq"
+  ]
+ },
+ {
+  "finding": "N1487",
+  "node": "bbtools_bbmerge",
+  "why": "a paired collection needs no read1",
+  "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/bbtools/macros.xml",
+  "inputs": {
+   "input_type": "paired",
+   "reads_collection": [
+    "{tmp}/r1.fastq",
+    "{tmp}/r2.fastq"
+   ]
+  },
+  "has": [
+   "{tmp}/r2.fastq"
+  ]
+ },
+ {
+  "finding": "N1487",
+  "node": "bbtools_bbnorm",
+  "why": "a paired collection needs no read1",
+  "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/bbtools/macros.xml",
+  "inputs": {
+   "input_type": "paired",
+   "reads_collection": [
+    "{tmp}/r1.fastq",
+    "{tmp}/r2.fastq"
+   ]
+  },
+  "has": [
+   "{tmp}/r2.fastq"
+  ]
+ },
+ {
+  "finding": "N1487",
+  "node": "bbtools_tadpole",
+  "why": "a paired collection needs no read1",
+  "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/bbtools/macros.xml",
+  "inputs": {
+   "input_type": "paired",
+   "reads_collection": [
+    "{tmp}/r1.fastq",
+    "{tmp}/r2.fastq"
+   ]
+  },
+  "has": [
+   "{tmp}/r2.fastq"
+  ]
+ },
+ {
+  "finding": "N1488",
+  "node": "bbtools_bbmap",
+  "why": "above 100 percent is refused by BBTools",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/shared/Parser.java",
+  "inputs": {
+   "input_type": "single",
+   "read1": "{tmp}/r1.fastq",
+   "reference": "{tmp}/ref.fasta",
+   "idfilter": 101
+  },
+  "refuses": "idfilter"
+ },
+ {
+  "finding": "N1490",
+  "node": "bbtools_bbduk",
+  "why": "a reference was silently left out",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBDuk.java",
+  "inputs": {
+   "input_type": "single",
+   "read1": "{tmp}/r1.fastq",
+   "outputs_select": [
+    "outu"
+   ],
+   "reference": [
+    "phix"
+   ]
+  },
+  "refuses": "reference_type"
+ },
+ {
+  "finding": "N1498",
+  "node": "bbtools_bbduk",
+  "why": "BBDuk asserts this limit",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBDuk.java",
+  "inputs": {
+   "input_type": "single",
+   "read1": "{tmp}/r1.fastq",
+   "outputs_select": [
+    "outu"
+   ],
+   "hammingdistance": 4
+  },
+  "refuses": "hammingdistance"
+ },
+ {
+  "finding": "N1498",
+  "node": "bbtools_bbduk",
+  "why": "BBDuk asserts this limit",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBDuk.java",
+  "inputs": {
+   "input_type": "single",
+   "read1": "{tmp}/r1.fastq",
+   "outputs_select": [
+    "outu"
+   ],
+   "qhdist": 4
+  },
+  "refuses": "qhdist"
+ },
+ {
+  "finding": "N1498",
+  "node": "bbtools_bbduk",
+  "why": "BBDuk asserts this limit",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBDuk.java",
+  "inputs": {
+   "input_type": "single",
+   "read1": "{tmp}/r1.fastq",
+   "outputs_select": [
+    "outu"
+   ],
+   "editdistance": 3
+  },
+  "refuses": "editdistance"
+ },
+ {
+  "finding": "N1498",
+  "node": "bbtools_bbduk",
+  "why": "BBDuk asserts this limit",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBDuk.java",
+  "inputs": {
+   "input_type": "single",
+   "read1": "{tmp}/r1.fastq",
+   "outputs_select": [
+    "outu"
+   ],
+   "minkmerfraction": 1.5
+  },
+  "refuses": "minkmerfraction"
+ },
+ {
+  "finding": "N1498",
+  "node": "bbtools_bbduk",
+  "why": "BBDuk asserts this limit",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/BBDuk.java",
+  "inputs": {
+   "input_type": "single",
+   "read1": "{tmp}/r1.fastq",
+   "outputs_select": [
+    "outu"
+   ],
+   "mincovfraction": 1.5
+  },
+  "refuses": "mincovfraction"
+ },
+ {
+  "finding": "N1499",
+  "node": "bbtools_bbnorm",
+  "why": "BBNorm takes 1 to 4 passes",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/KmerNormalize.java",
+  "inputs": {
+   "input_type": "single_end",
+   "read1": "{tmp}/r1.fastq",
+   "passes": 5
+  },
+  "refuses": "passes"
+ },
+ {
+  "finding": "N1499",
+  "node": "bbtools_bbnorm",
+  "why": "minprob must be below 1",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/jgi/KmerNormalize.java",
+  "inputs": {
+   "input_type": "single_end",
+   "read1": "{tmp}/r1.fastq",
+   "minprob": 1
+  },
+  "refuses": "minprob"
+ },
+ {
+  "finding": "N1491",
+  "node": "bbtools_tadpole",
+  "why": "Tadpole writes contigs as FASTA whatever the file is called",
+  "source": "https://salsa.debian.org/med-team/bbmap/-/raw/upstream/39.08%2Bdfsg/current/assemble/Tadpole.java",
+  "inputs": {
+   "input_type": "single",
+   "read1": "{tmp}/r1.fastq"
+  },
+  "has": [
+   "/run/bbtools_tadpole/contigs.fasta"
+  ],
+  "lacks": [
+   "output.fastq"
+  ],
+  "files": [
+   "contigs.fasta",
+   "fastadump.fasta"
+  ]
+ },
+ {
+  "finding": "N1492",
+  "node": "iuc_pear",
+  "why": "PEAR takes five p-values only",
+  "source": "https://raw.githubusercontent.com/tseemann/PEAR/5413b9014c294caaf563359ddfa71221a5fbf6e1/src/args.c",
+  "inputs": {
+   "library_type": "paired",
+   "forward": "{tmp}/r1.fastq",
+   "reverse": "{tmp}/r2.fastq",
+   "pvalue": 0.02
+  },
+  "refuses": "pvalue 0.02"
+ },
+ {
+  "finding": "N1492",
+  "node": "iuc_pear",
+  "why": "PEAR compares the text, and 1 is not 1.0",
+  "source": "https://raw.githubusercontent.com/tseemann/PEAR/5413b9014c294caaf563359ddfa71221a5fbf6e1/src/args.c",
+  "inputs": {
+   "library_type": "paired",
+   "forward": "{tmp}/r1.fastq",
+   "reverse": "{tmp}/r2.fastq",
+   "pvalue": 1
+  },
+  "has": [
+   "--p-value 1.0"
+  ]
+ },
+ {
+  "finding": "N1493",
+  "node": "prinseq",
+  "why": "the paired switch never acted because input_mode was filled in",
+  "source": "https://raw.githubusercontent.com/uwb-linux/prinseq/master/prinseq-lite.pl",
+  "inputs": {
+   "paired": true,
+   "input_mate1": "{tmp}/r1.fastq",
+   "input_mate2": "{tmp}/r2.fastq"
+  },
+  "has": [
+   "-fastq2 rev.fastq"
+  ]
+ },
+ {
+  "finding": "N1503",
+  "node": "prinseq",
+  "why": "PRINSEQ stops on a method without a threshold",
+  "source": "https://raw.githubusercontent.com/uwb-linux/prinseq/master/prinseq-lite.pl",
+  "inputs": {
+   "input_mode": "single",
+   "input_singles": "{tmp}/r1.fastq",
+   "lc_method": "dust"
+  },
+  "refuses": "lc_threshold"
+ },
+ {
+  "finding": "N1503",
+  "node": "prinseq",
+  "why": "PRINSEQ stops on a threshold without a method",
+  "source": "https://raw.githubusercontent.com/uwb-linux/prinseq/master/prinseq-lite.pl",
+  "inputs": {
+   "input_mode": "single",
+   "input_singles": "{tmp}/r1.fastq",
+   "lc_threshold": 7
+  },
+  "refuses": "lc_method"
+ },
+ {
+  "finding": "N1504",
+  "node": "prinseq",
+  "why": "a step of 0 never ends",
+  "source": "https://raw.githubusercontent.com/uwb-linux/prinseq/master/prinseq-lite.pl",
+  "inputs": {
+   "input_mode": "single",
+   "input_singles": "{tmp}/r1.fastq",
+   "trim_qual_step": 0
+  },
+  "refuses": "trim_qual_step"
+ },
+ {
+  "finding": "N1504",
+  "node": "prinseq",
+  "why": "a window of 0 trims every read away",
+  "source": "https://raw.githubusercontent.com/uwb-linux/prinseq/master/prinseq-lite.pl",
+  "inputs": {
+   "input_mode": "single",
+   "input_singles": "{tmp}/r1.fastq",
+   "trim_qual_window": 0
+  },
+  "refuses": "trim_qual_window"
+ },
+ {
+  "finding": "N1494",
+  "node": "filtlong",
+  "why": "Filtlong stops when no threshold is set",
+  "source": "https://raw.githubusercontent.com/rrwick/Filtlong/v0.3.1/src/arguments.cpp",
+  "inputs": {
+   "input_file": "{tmp}/r1.fastq"
+  },
+  "refuses": "min_length"
+ },
+ {
+  "finding": "N1506",
+  "node": "filtlong",
+  "why": "keep_percent must be below 100",
+  "source": "https://raw.githubusercontent.com/rrwick/Filtlong/v0.3.1/src/arguments.cpp",
+  "inputs": {
+   "input_file": "{tmp}/r1.fastq",
+   "keep_percent": 100
+  },
+  "refuses": "keep_percent"
+ },
+ {
+  "finding": "N1506",
+  "node": "filtlong",
+  "why": "keep_percent must be above 0",
+  "source": "https://raw.githubusercontent.com/rrwick/Filtlong/v0.3.1/src/arguments.cpp",
+  "inputs": {
+   "input_file": "{tmp}/r1.fastq",
+   "keep_percent": 0
+  },
+  "refuses": "keep_percent"
+ },
+ {
+  "finding": "N1506",
+  "node": "filtlong",
+  "why": "the threshold must be above 0",
+  "source": "https://raw.githubusercontent.com/rrwick/Filtlong/v0.3.1/src/arguments.cpp",
+  "inputs": {
+   "input_file": "{tmp}/r1.fastq",
+   "min_mean_q": 0
+  },
+  "refuses": "min_mean_q"
+ },
+ {
+  "finding": "N1506",
+  "node": "filtlong",
+  "why": "window_size must be positive",
+  "source": "https://raw.githubusercontent.com/rrwick/Filtlong/v0.3.1/src/arguments.cpp",
+  "inputs": {
+   "input_file": "{tmp}/r1.fastq",
+   "min_length": "1000",
+   "window_size": 0
+  },
+  "refuses": "window_size"
+ },
+ {
+  "finding": "N1506",
+  "node": "filtlong",
+  "why": "a length of 0 is refused",
+  "source": "https://raw.githubusercontent.com/rrwick/Filtlong/v0.3.1/src/arguments.cpp",
+  "inputs": {
+   "input_file": "{tmp}/r1.fastq",
+   "min_length": "0"
+  },
+  "refuses": "min_length"
+ },
+ {
+  "finding": "N1506",
+  "node": "filtlong",
+  "why": "--trim needs a reference",
+  "source": "https://raw.githubusercontent.com/rrwick/Filtlong/v0.3.1/src/arguments.cpp",
+  "inputs": {
+   "input_file": "{tmp}/r1.fastq",
+   "trim": true
+  },
+  "refuses": "assembly"
+ },
+ {
+  "finding": "N1506",
+  "node": "filtlong",
+  "why": "--split needs a reference",
+  "source": "https://raw.githubusercontent.com/rrwick/Filtlong/v0.3.1/src/arguments.cpp",
+  "inputs": {
+   "input_file": "{tmp}/r1.fastq",
+   "split": "500"
+  },
+  "refuses": "assembly"
+ },
+ {
+  "finding": "N1506",
+  "node": "filtlong",
+  "why": "suffixed values may be decimal",
+  "source": "https://raw.githubusercontent.com/rrwick/Filtlong/v0.3.1/src/arguments.cpp",
+  "inputs": {
+   "input_file": "{tmp}/r1.fastq",
+   "target_bases": "1.5g"
+  },
+  "has": [
+   "--target_bases 1.5g"
+  ]
+ },
+ {
+  "finding": "N1505",
+  "node": "filtlong",
+  "why": "the thresholds are percent identity",
+  "source": "https://raw.githubusercontent.com/rrwick/Filtlong/v0.3.1/README.md",
+  "inputs": {
+   "input_file": "{tmp}/r1.fastq",
+   "min_window_q": 101
+  },
+  "refuses": "min_window_q"
+ },
+ {
+  "finding": "N1510",
+  "node": "chopper",
+  "why": "an upper quality limit of 60 was always set; the tool has none by default",
+  "source": "https://raw.githubusercontent.com/wdecoster/chopper/v0.13.0/src/main.rs",
+  "inputs": {
+   "input": "{tmp}/r1.fastq"
+  },
+  "lacks": [
+   "--maxqual"
+  ]
+ },
+ {
+  "finding": "N1510",
+  "node": "chopper",
+  "why": "reads can average above Q60",
+  "source": "https://raw.githubusercontent.com/wdecoster/chopper/v0.13.0/src/main.rs",
+  "inputs": {
+   "input": "{tmp}/r1.fastq",
+   "maxqual": 93
+  },
+  "has": [
+   "--maxqual 93"
+  ]
+ },
+ {
+  "finding": "N1507",
+  "node": "cutadapt",
+  "why": "two lengths are only for paired reads",
+  "source": "https://raw.githubusercontent.com/marcelm/cutadapt/ef852629f667637439f28761499bb56126e390a1/src/cutadapt/cli.py",
+  "inputs": {
+   "reads": [
+    "{tmp}/r1.fastq"
+   ],
+   "adapter_r1": "ACGT",
+   "minimum_length": "20:20"
+  },
+  "refuses": "minimum_length"
+ }
+]

@@ -208,13 +208,18 @@ def validate_workflow(
 
 
 def _with_semantics(
-    report: _Report, graph: WorkflowGraph | None, sorted_order: list[str], workflow: dict[str, Any], registry: Any,
+    report: _Report,
+    graph: WorkflowGraph | None,
+    sorted_order: list[str],
+    workflow: dict[str, Any],
+    registry: Any,
+    fed_inputs: frozenset[tuple[str, str]] | None = None,
 ) -> ValidationResult:
     if graph is None:
         return report.result([], {})
     from bionodulo.workflow.semantic_checks import check_workflow_semantics
 
-    semantics = check_workflow_semantics(workflow, registry=registry, graph=graph)
+    semantics = check_workflow_semantics(workflow, registry=registry, graph=graph, fed_inputs=fed_inputs)
     for violation in semantics.violations:
         if violation.consumer_node in graph.nodes:
             report.node(violation.consumer_node, "semantic_violation", violation.explanation())
@@ -283,7 +288,9 @@ def _check_level(
             continue
         if node_type == SUBGRAPH_NODE_TYPE:
             given: set[str] | None = None
-            if fed_inputs is not None and not _does_not_run(node):
+            if fed_inputs is not None and not _does_not_run(node) and not _held_by_a_part_that_does_not_run(
+                graph, node_id
+            ):
                 given = {str(link.ref.target_port) for link in graph.incoming.get(node_id, ())}
                 given |= graph.literal_input_names(node_id) | set(graph.values(node_id))
                 given |= {name for inner_id, name in fed_inputs if inner_id == node_id}
@@ -455,10 +462,15 @@ def _check_level(
             continue
         if fed_inputs is not None:
             _report_masks(graph, node_id, fed_inputs, report)
+            _warn_of_values_without_a_shape(graph, node_id, fed_inputs, report)
         required = (graph.input_types(node_id) or {}).get("required", {})
         if not isinstance(required, dict) or not required:
             continue
         connected = {link.ref.target_port for link in graph.incoming.get(node_id, ())}
+        # Whether a NAME has a value at all, which is not the same question as
+        # which value the run uses (graph.run_values): a required input whose
+        # only entry is null or a bare type description is still missing, and
+        # the person is stopped here instead of on a paid machine.
         values = graph.values(node_id)
         literal = graph.literal_inputs(node_id)
         for in_name, spec in required.items():
@@ -490,6 +502,28 @@ def _check_level(
 def _does_not_run(node: dict[str, Any]) -> bool:
     """Whether the engine skips the node: a muted node does not run and a bypassed one hands its inputs on."""
     return any(bool(node.get(flag)) or node_flag(node, flag) for flag in ("muted", "bypassed"))
+
+
+def _held_by_a_part_that_does_not_run(graph: WorkflowGraph, node_id: str) -> bool:
+    """Whether a loop or try/catch node that does not run has *node_id* in its body, at any depth.
+
+    Read from the bodies the plan and Validate share (``graph.control``). A
+    subgraph in such a body is treated like a muted subgraph node: its inside
+    is still listed under Issues, as it is for a muted one, but no value a
+    port would have filled is judged and no mask error is raised for those
+    inputs. Silencing the whole inside of a part that will not run is a
+    decision of its own and is not made here.
+    """
+    owner_of = graph.control.owner_of
+    seen: set[str] = set()
+    owner = owner_of.get(node_id)
+    while owner is not None and owner not in seen:
+        seen.add(owner)
+        host = graph.nodes.get(owner)
+        if host is not None and _does_not_run(host):
+            return True
+        owner = owner_of.get(owner)
+    return False
 
 
 def _report_masks(
@@ -526,6 +560,49 @@ def _report_masks(
         )
 
 
+def _warn_of_values_without_a_shape(
+    graph: WorkflowGraph, node_id: str, fed_inputs: frozenset[tuple[str, str]], report: _Report,
+) -> None:
+    """A warning for each input the run hands something no field of it can hold.
+
+    ``null`` and a bare type description (``{"type": "FILE"}``, which the
+    Galaxy importer writes) are values the step receives, so the checks read
+    them (``graph.run_values``) and then judge nothing about them: their shape
+    is not the input's. The person is told once per input, and no workflow is
+    refused for it - a required input that holds only such an entry is already
+    refused above, by name.
+    """
+    if graph.is_ui_only(node_id):
+        return
+    declared = graph.declared_input_names(node_id) or None
+    linked = {link.ref.target_port for link in graph.incoming.get(node_id, ())}
+    types = graph.input_types(node_id) or {}
+    specs = {
+        str(name): spec
+        for section in ("required", "optional", "hidden") if isinstance(types.get(section), dict)
+        for name, spec in types[section].items()
+    }
+    for name, value in graph.run_values(node_id).items():
+        if name in linked or (node_id, name) in fed_inputs or (declared is not None and name not in declared):
+            continue
+        if value is None:
+            held = "nothing"
+        elif isinstance(value, dict) and not _takes_an_object(specs.get(name)):
+            held = "a description of a value, not a value"
+        else:
+            continue
+        report.warnings.append(
+            f"Node '{node_id}' ({graph.node_type(node_id)}): '{name}' holds {held}, so the run hands the step "
+            "that entry as it stands and the checks judge nothing about it. Enter a value for this input."
+        )
+
+
+def _takes_an_object(spec: Any) -> bool:
+    """Whether an input declares a type that an object is a value of (JSON, or anything)."""
+    kinds = port_types(spec[0] if isinstance(spec, (list, tuple)) and spec else spec)
+    return not kinds or bool({kind.removesuffix("_LIST") for kind in kinds} & {"JSON", "ANY"})
+
+
 def _report_addresses(
     report: _Report,
     workflow: dict[str, Any],
@@ -553,6 +630,13 @@ def _report_addresses(
         if not address.certain:
             source = "S3 Download" if from_s3 else "Input File, or the input step for this kind of file,"
             outcome = f"which most tools cannot open. Put {source} in front of it and link the two."
+        elif address.reads_locally:
+            # Saying that the step fetches http, https and ftp would be untrue:
+            # with its source set to a local file it fetches nothing at all.
+            outcome = (
+                "which this step reads as a path on the computer: its source is set to a file there. "
+                "Set the source to a web address, or choose a file."
+            )
         elif not address.fetches:
             outcome = "which this step cannot fetch: it opens files only. Name files it can open."
         else:
@@ -865,11 +949,14 @@ def _validate_subgraph_node(
         _validate_subgraph_port_lists(node_id, params, set(), report)
         return []
 
+    # The inner inputs a port of this subgraph fills: the structural checks and
+    # the data check read the same set, so neither judges the value a field
+    # inside still holds where the run replaces it.
+    fed_inputs = None if given_ports is None else _inputs_fed_through_ports(params.get("input_ports"), given_ports)
     inner_report, inner_graph, inner_order = _check_level(
-        inner_workflow, registry, SUBGRAPH_IMPLICIT_PARAMETERS, depth=depth + 1,
-        fed_inputs=None if given_ports is None else _inputs_fed_through_ports(params.get("input_ports"), given_ports),
+        inner_workflow, registry, SUBGRAPH_IMPLICIT_PARAMETERS, depth=depth + 1, fed_inputs=fed_inputs,
     )
-    inner = _with_semantics(inner_report, inner_graph, inner_order, inner_workflow, registry)
+    inner = _with_semantics(inner_report, inner_graph, inner_order, inner_workflow, registry, fed_inputs)
     for issue in inner_report.issues:
         report.node(
             node_id,

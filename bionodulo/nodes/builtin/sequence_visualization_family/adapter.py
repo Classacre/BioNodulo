@@ -367,6 +367,7 @@ class _ChopperContract(_MappedOutputContract):
     CITATION_URLS = [f"{DOI_URL}{CHOPPER_CITATION_DOI}"]
     CITATION_TEXT = CHOPPER_CITATION_TEXT
     VERSION = "0.13.0"
+    CACHE_VERSION = "0.13.0-no-upper-quality-limit"
     SHELL = True
 
     TRIM_APPROACHES = ["", "fixed-crop", "trim-by-quality", "best-read-segment", "split-by-low-quality"]
@@ -391,7 +392,7 @@ class _ChopperContract(_MappedOutputContract):
         ]
         _add_if_value(cmd, "--contam", inputs.get("contam"))
         cmd.extend(["--quality", str(inputs.get("quality", 0))])
-        cmd.extend(["--maxqual", str(inputs.get("maxqual", 60))])
+        _add_if_value(cmd, "--maxqual", inputs.get("maxqual"))
         cmd.extend(["--minlength", str(inputs.get("minlength", 1))])
         _add_if_value(cmd, "--maxlength", inputs.get("maxlength"))
         cmd.extend(["--mingc", str(inputs.get("mingc", 0.0))])
@@ -466,8 +467,12 @@ class _ChopperContract(_MappedOutputContract):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("input", "")).strip():
             return "input is required"
-        for key, default in (("quality", 0), ("maxqual", 60), ("cutoff", 10)):
+        for key, default in (("quality", 0), ("cutoff", 10)):
             validation = cls._validate_int_range(inputs, key, default, 0, 60)
+            if validation is not True:
+                return validation
+        if inputs.get("maxqual") not in (None, ""):
+            validation = cls._validate_int_range(inputs, "maxqual", 93, 0, 93)
             if validation is not True:
                 return validation
         for key, default in (("minlength", 1), ("maxlength", "")):
@@ -504,7 +509,10 @@ class _ChopperContract(_MappedOutputContract):
                     {"default": "", "description": "Optional contaminant reference FASTA for NanoLyse-style filtering"},
                 ),
                 "quality": ("INT", {"default": 0, "min": 0, "max": 60, "description": "Minimum average Phred quality"}),
-                "maxqual": ("INT", {"default": 60, "min": 0, "max": 60, "description": "Maximum average Phred quality"}),
+                "maxqual": (
+                    "INT",
+                    {"default": "", "min": 0, "max": 93, "description": "Maximum average Phred quality; empty sets no limit"},
+                ),
                 "minlength": ("INT", {"default": 1, "min": 1, "description": "Minimum read length to keep"}),
                 "maxlength": ("INT", {"default": "", "min": 1, "description": "Maximum read length to keep"}),
                 "mingc": ("FLOAT", {"default": 0.0, "min": 0, "max": 1, "description": "Minimum read GC fraction"}),
@@ -3833,7 +3841,11 @@ class _FiltlongContract(_MappedOutputContract):
     VERSION = "0.3.1"
     SHELL = True
 
-    LENGTH_PATTERN = re.compile(r"^[0-9]+(?:[KMG](?:B)?)?$", re.IGNORECASE)
+    LENGTH_PATTERN = re.compile(r"^([0-9]+(?:\.[0-9]*)?|\.[0-9]+)([KMG]?)B?$", re.IGNORECASE)
+    LENGTH_UNITS = {"": 1, "k": 1_000, "m": 1_000_000, "g": 1_000_000_000}
+    THRESHOLDS = (
+        "target_bases", "keep_percent", "min_length", "max_length", "min_mean_q", "min_window_q", "trim", "split"
+    )
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any]) -> str:
@@ -3900,8 +3912,14 @@ class _FiltlongContract(_MappedOutputContract):
         value = inputs.get(key)
         if value is None or str(value) == "":
             return True
-        if not cls.LENGTH_PATTERN.fullmatch(str(value)):
-            return f"{key} must be a positive integer with optional k/kb/m/mb/g/gb suffix"
+        match = cls.LENGTH_PATTERN.fullmatch(str(value))
+        # A lone "b" is no unit. Filtlong cuts the product to a whole number.
+        if (
+            not match
+            or (not match[2] and str(value)[-1] in "bB")
+            or int(float(match[1]) * cls.LENGTH_UNITS[match[2].lower()]) < 1
+        ):
+            return f"{key} must be a positive number with optional k/kb/m/mb/g/gb suffix"
         return True
 
     @classmethod
@@ -3925,16 +3943,33 @@ class _FiltlongContract(_MappedOutputContract):
             validation = cls._validate_length_value(inputs, key)
             if validation is not True:
                 return validation
-        validation = cls._validate_float_range(inputs, "keep_percent", "", 0, 100)
-        if validation is not True:
-            return validation
-        for key in ("min_mean_q", "min_window_q", "length_weight", "mean_q_weight", "window_q_weight"):
-            validation = cls._validate_float_min(inputs, key, 1 if key.endswith("_weight") else "", 0)
+        for key, limit, rule in (
+            ("keep_percent", 100, "above 0 and below 100"),
+            ("min_mean_q", 100, "above 0 and at most 100 (a percent identity, not a Phred score)"),
+            ("min_window_q", 100, "above 0 and at most 100 (a percent identity, not a Phred score)"),
+        ):
+            value = inputs.get(key)
+            if value is None or str(value) == "":
+                continue
+            try:
+                parsed = float(value)
+            except (TypeError, ValueError):
+                return f"{key} must be a number"
+            if not 0 < parsed <= limit or (key == "keep_percent" and parsed == limit):
+                return f"{key} must be {rule}"
+        for key in ("length_weight", "mean_q_weight", "window_q_weight"):
+            validation = cls._validate_float_min(inputs, key, 1, 0)
             if validation is not True:
                 return validation
-        validation = cls._validate_int_min(inputs, "window_size", 250, 0)
+        validation = cls._validate_int_min(inputs, "window_size", 250, 1)
         if validation is not True:
             return validation
+        chosen = [key for key in cls.THRESHOLDS if inputs.get(key) not in (None, "", False)]
+        referenced = any(inputs.get(key) for key in ("assembly", "short_1", "short_2"))
+        if not referenced and ("trim" in chosen or "split" in chosen):
+            return "trim and split need a reference; connect assembly, short_1 or short_2"
+        if not chosen:
+            return f"Filtlong needs at least one of {', '.join(cls.THRESHOLDS)}"
         return True
 
     @classmethod
@@ -3960,8 +3995,24 @@ class _FiltlongContract(_MappedOutputContract):
                     "STRING",
                     {"default": "", "description": "Maximum read length, with optional k/kb/m/mb/g/gb suffix"},
                 ),
-                "min_mean_q": ("FLOAT", {"default": "", "min": 0, "description": "Minimum mean read quality"}),
-                "min_window_q": ("FLOAT", {"default": "", "min": 0, "description": "Minimum sliding-window quality"}),
+                "min_mean_q": (
+                    "FLOAT",
+                    {
+                        "default": "",
+                        "min": 0,
+                        "max": 100,
+                        "description": "Minimum mean read quality as percent identity, not a Phred score (Q10 is 90)",
+                    },
+                ),
+                "min_window_q": (
+                    "FLOAT",
+                    {
+                        "default": "",
+                        "min": 0,
+                        "max": 100,
+                        "description": "Minimum sliding-window quality as percent identity, not a Phred score (Q10 is 90)",
+                    },
+                ),
                 "assembly": (
                     "FASTA",
                     {"default": "", "description": "Optional reference assembly for identity-based scoring"},
@@ -3985,7 +4036,7 @@ class _FiltlongContract(_MappedOutputContract):
                         "description": "Split reads at this many consecutive non-k-mer-matching bases",
                     },
                 ),
-                "window_size": ("INT", {"default": 250, "min": 0, "description": "Sliding window size"}),
+                "window_size": ("INT", {"default": 250, "min": 1, "description": "Sliding window size"}),
             },
             "hidden": {"output": ("STRING", {})},
         }

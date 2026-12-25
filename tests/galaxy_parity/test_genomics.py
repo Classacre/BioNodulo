@@ -20,13 +20,9 @@ def test_bam_to_scidx_exposes_galaxy_metadata_inputs_outputs_and_citation() -> N
     assert node_info["output_name"] == ["output"]
     assert node_info["required_executables"] == ["java"]
     assert node_info["required_conda_packages"] == ["openjdk"]
-    assert node_info["documentation_url"] == (
-        "http://www.huck.psu.edu/content/research/independent-centers-excellence/center-for-eukaryotic-gene-regulation"
-    )
+    assert node_info["documentation_url"] == "https://github.com/galaxyproject/tools-iuc/tree/main/tools/bam_to_scidx"
     assert node_info["citation_dois"] == []
-    assert node_info["citation_urls"] == [
-        "http://www.huck.psu.edu/content/research/independent-centers-excellence/center-for-eukaryotic-gene-regulation"
-    ]
+    assert node_info["citation_urls"] == ["https://github.com/galaxyproject/tools-iuc/tree/main/tools/bam_to_scidx"]
     assert "Strand-specific coordinate count" in node_info["citation_text"]
     assert "BioNodulo builtin" in node_info["search_aliases"]
     assert "ScIdx" in node_info["search_aliases"]
@@ -670,17 +666,17 @@ def test_fastani_run_writes_many_to_many_list_files(tmp_path: Path) -> None:
             reference=["r1.fna", "r2.fna"],
             threads=2,
             matrix=True,
-            visualize=True,
             context=context,
             output_dir=tmp_path,
         )
     )
 
-    assert result == (
-        str(tmp_path / "fastani" / "fastani.tsv"),
-        str(tmp_path / "fastani" / "fastani.tsv.matrix"),
-        str(tmp_path / "fastani" / "fastani.tsv.visual"),
-    )
+    assert result == {
+        "outputs": {
+            "ani_table": str(tmp_path / "fastani" / "fastani.tsv"),
+            "ani_matrix": str(tmp_path / "fastani" / "fastani.tsv.matrix"),
+        }
+    }
     assert (tmp_path / "fastani" / "query.lst").read_text(encoding="utf-8") == "q1.fna\nq2.fna\n"
     assert (tmp_path / "fastani" / "ref.lst").read_text(encoding="utf-8") == "r1.fna\nr2.fna\n"
     assert context.commands
@@ -700,11 +696,27 @@ def test_fastani_run_writes_single_file_lists_for_planned_outputs(tmp_path: Path
         )
     )
 
-    assert result == (
-        str(tmp_path / "fastani" / "fastani.tsv"),
-    )
+    assert result == {"outputs": {"ani_table": str(tmp_path / "fastani" / "fastani.tsv")}}
     assert (tmp_path / "fastani" / "query.lst").read_text(encoding="utf-8") == "q1.fna\n"
     assert (tmp_path / "fastani" / "ref.lst").read_text(encoding="utf-8") == "r1.fna\n"
+
+
+def test_fastani_sends_each_planned_file_to_its_own_output(tmp_path: Path) -> None:
+    node_class = _node_class("fastani")
+    assert node_class.CACHE_VERSION == "1.3-ports"
+    # The step's own folder, not a made-up absolute path: PLAN_OUTPUTS makes it.
+    base = tmp_path / "fastani"
+
+    assert node_class.MAP_PLANNED_OUTPUTS(
+        node_class.PLAN_OUTPUTS({"visualize": True}, base.parent)
+    ) == {
+        "ani_table": str(base / "fastani.tsv"),
+        "visual_mappings": str(base / "fastani.tsv.visual"),
+    }
+    assert node_class.VALIDATE_INPUTS({"query": ["a.fna"], "reference": ["b.fna"], "visualize": True}) is True
+    assert "one query and one reference" in node_class.VALIDATE_INPUTS(
+        {"query": ["a.fna", "c.fna"], "reference": ["b.fna"], "visualize": True}
+    )
 
 
 def test_chromeister_renders_pairwise_genome_comparison_command_outputs(tmp_path: Path) -> None:
@@ -825,11 +837,9 @@ def test_bigwig_outlier_bed_renders_conditional_bed_and_table_outputs(tmp_path: 
         str(helper),
         "--bigwig",
         "coverage A.bw",
-        "--bigwig",
         "coverage B.bw",
         "--bigwiglabels",
         "sample A",
-        "--bigwiglabels",
         "sample B",
         "--outbeds",
         "outlohi",

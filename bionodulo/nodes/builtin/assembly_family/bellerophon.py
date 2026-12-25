@@ -27,10 +27,10 @@ class BellerophonNode(CommandNode):
     RETURN_TYPES = ("BAM",)
     RETURN_NAMES = ("merged_bam",)
     REQUIRED_EXECUTABLES = ["bellerophon", "samtools"]
-    DOCUMENTATION_URL = "https://github.com/ArimaGenomics/bellerophon"
+    DOCUMENTATION_URL = "https://github.com/davebx/bellerophon"
     CITATION_DOIS = ["10.1038/s41586-021-03451-0"]
     CITATION_URLS = [f"{DOI_URL}10.1038/s41586-021-03451-0"]
-    CITATION_TEXT = "Semi-automated assembly of high-quality diploid human reference genomes."
+    CITATION_TEXT = "Towards complete and error-free genome assemblies of all vertebrate species."
     VERSION = "1.0"
     SHELL = True
 

@@ -42,8 +42,14 @@ export const FOREIGN_CONTENT_KEY = 'bionodulo.runs.foreignContent.v1';
 /** Marks kept in this browser; the oldest is forgotten first. */
 export const FOREIGN_CONTENT_LIMIT = 500;
 
+/**
+ * The two ends of each link of a level. A link that comes from outside can be
+ * damaged (no `from`, no `to`), and this is read while a room's content
+ * arrives, where a throw would lose the whole change: such a link is read as
+ * what it holds, so it still counts in the key and never goes unnoticed.
+ */
 function linksOf(edges: readonly WorkflowEdge[]): unknown[] {
-  return edges.map(edge => [edge.from.node, edge.from.output, edge.to.node, edge.to.input]);
+  return edges.map(edge => [edge?.from?.node, edge?.from?.output, edge?.to?.node, edge?.to?.input]);
 }
 
 /**

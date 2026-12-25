@@ -394,7 +394,7 @@ def test_cooler_cload_uses_zoomify_balancing_and_exact_outputs() -> None:
         "8",
         "--balance",
         "--balance-args",
-        "--nproc 8 --convergence-policy error",
+        "--nproc 8 --convergence-policy error --cis-only",
         "--out",
         "/tmp/run/cooler/mcool.mcool",
         "/tmp/run/cooler/matrix.cool",
@@ -590,3 +590,18 @@ def test_methyldackel_repoints_sidecars_to_the_staged_copies(tmp_path: Path) -> 
 
     # The colocation contract must now hold against the staged paths.
     assert node.VALIDATE_INPUTS(inputs) is True
+
+
+def test_cooler_cload_balances_genome_wide_when_cis_only_is_off() -> None:
+    node_class = builtin_node_class("cooler")
+    cmd = node_class.render_command(
+        {
+            "input_data": "p.pairs.gz",
+            "mode": "cload",
+            "chrom_sizes": "sizes.txt",
+            "cis_only": False,
+            "output": "/tmp/run/cooler",
+        }
+    )
+
+    assert "--cis-only" not in " ".join(cmd)

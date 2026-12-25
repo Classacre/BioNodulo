@@ -205,10 +205,7 @@ async function run(seed: number): Promise<string[]> {
     const tab = nodesOf(c.tab);
     if (!c.connection.synced) problems.push(`${c.key} is not in sync at the end (${show(c.connection)})`);
     if (c.waits.length) problems.push(`${c.key} still waits for an answer`);
-    // A viewer who arrived before the room was filled goes on showing what the
-    // invitation brought beside what the room holds: wrong on that one screen, and not repaired yet.
-    const onlyExtra = c.kind === 'viewer' && Object.keys(room).every(id => tab[id] === room[id]);
-    if (show(tab) !== show(room)) problems.push(`${onlyExtra ? 'note: ' : ''}${c.key} differs from the room: tab ${show(tab)} room ${show(room)}`);
+    if (show(tab) !== show(room)) problems.push(`${c.key} differs from the room: tab ${show(tab)} room ${show(room)}`);
     if (new Set(c.tab!.nodes.map(n => n.id)).size !== c.tab!.nodes.length) problems.push(`${c.key} holds a node twice`);
     if (c.kind === 'member' && c.save) problems.push(`${c.key} save state ${show(c.save.phase)} conflict=${show(c.save.conflict)}`);
     if (c.tab!.name !== people[0].tab!.name) problems.push(`${c.key} name ${c.tab!.name} vs ${people[0].tab!.name}`);

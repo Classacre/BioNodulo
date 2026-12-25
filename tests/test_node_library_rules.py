@@ -80,6 +80,7 @@ REASONS = {
     # every output is made in some choice
     "only the run can know this output",
     "no choice makes this output, to be repaired with its node",
+    "the tool writes no file for this output, and it may not be removed",
     "the tool cannot make this output, it stays for saved workflows",
     # no folder is made before the tool runs
     "FastQC requires --outdir to exist before the process starts",

@@ -338,6 +338,24 @@ def test_adapter_removal_modes_publish_only_the_outputs_the_command_writes(tmp_p
             {"input_type": "interleaved", "read1": "reads.fq", "interleaved_output": True},
             ("output_settings", "output_interleaved_truncated"),
         ),
+        (
+            {"input_type": "interleaved", "read1": "reads.fq"},
+            ("output_settings", "output_forward_truncated", "output_reverse_truncated"),
+        ),
+        (
+            {"input_type": "pair", "read1": "r1.fq", "read2": "r2.fq", "collapse_conservatively": True},
+            (
+                "output_settings",
+                "output_forward_truncated",
+                "output_reverse_truncated",
+                "output_collapsed",
+                "output_collapsed_truncated",
+            ),
+        ),
+        (
+            {"input_type": "pair", "read1": "r1.fq", "read2": "r2.fq", "collapse": True, "combined_output": True},
+            ("output_settings", "output_forward_truncated", "output_reverse_truncated"),
+        ),
     ]
     for inputs, expected in cases:
         assert family.AdapterRemovalNode.VALIDATE_INPUTS(inputs) is True

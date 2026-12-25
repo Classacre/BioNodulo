@@ -3,11 +3,11 @@ import { Provider } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n, { setLanguage } from '../i18n';
 import RunRow, { type RunRowActions } from '../components/layout/runs/RunRow';
-import { clearRunDetailCache } from '../features/runs/runDetail';
+import { clearRunDetailCache, retryRunDetail } from '../features/runs/runDetail';
 import type { ObjectInfo, RunRecord } from '../types';
 
 const apiMocks = vi.hoisted(() => ({ apiGet: vi.fn() }));
-vi.mock('../api/client', () => apiMocks);
+vi.mock('../api/client', async importOriginal => ({ ...await importOriginal<typeof import('../api/client')>(), ...apiMocks }));
 
 function run(status: RunRecord['status'], partial: Partial<RunRecord> = {}): RunRecord {
   return {
@@ -86,6 +86,28 @@ describe('RunRow', () => {
     view.rerender(row(false));
     await vi.waitFor(() => expect(view.container.querySelector('.run-row-failure')).toHaveTextContent('Sample sheet: No such file'));
     expect(apiMocks.apiGet).toHaveBeenCalledOnce();
+  });
+
+  // The row and the opened detail share one answer, so Retry inside the detail
+  // makes the row ask again instead of waiting for the run to be opened anew.
+  it('asks again when the shared answer is thrown away', async () => {
+    const failed = run('error', {
+      execution_plan: ['input_0a1b2c3d'],
+      node_statuses: [{ node_id: 'input_0a1b2c3d', status: 'error', type: 'input_file', error: 'No such file' }],
+    });
+    apiMocks.apiGet.mockRejectedValueOnce(new Error('offline'));
+    const view = render(
+      <Provider>
+        <RunRow run={failed} expanded onToggle={vi.fn()} actions={{}} objectInfo={catalog} outputFolder t={i18n.t} locale="en" />
+      </Provider>,
+    );
+    await vi.waitFor(() => expect(apiMocks.apiGet).toHaveBeenCalledOnce());
+
+    apiMocks.apiGet.mockResolvedValue({ workflow: { nodes: [{ id: 'input_0a1b2c3d', type: 'sample_sheet', ui: { title: 'Sample sheet' } }] } });
+    await act(async () => { retryRunDetail(failed.run_id); });
+
+    await vi.waitFor(() => expect(view.container.querySelector('.run-row-failure')).toHaveTextContent('Sample sheet: No such file'));
+    expect(apiMocks.apiGet).toHaveBeenCalledTimes(2);
   });
 
   it('shows the run error when no node failed', () => {

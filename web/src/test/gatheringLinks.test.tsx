@@ -63,7 +63,7 @@ function useBench() {
     edit: partial => editor.editWorkflow(editor.activeIndex, partial),
   });
   const { nodes, edges, workflowId, onNodesChange, onEdgesChange, onPushHistory } = canvasProps;
-  const view = useSubgraphView({ nodes, edges, workflowId, onNodesChange, onEdgesChange, onPushHistory });
+  const view = useSubgraphView({ nodes, edges, workflowId, objectInfo: catalogue, onNodesChange, onEdgesChange, onPushHistory });
   const types = useMemo(() => {
     const outputs = new Map<string, string>();
     const inputs = new Map<string, string>();

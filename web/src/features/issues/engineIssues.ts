@@ -29,11 +29,13 @@ const NODE_PREFIX = /^Node '[^']*'(?: \([^)]*\))?:? /;
 
 /** An address its step cannot fetch, as the engine words it (_report_addresses in bionodulo/workflow/validation.py). */
 const ADDRESS = new RegExp("^((?:Subgraph '[^']*': )*)Node '([^']*)' \\([^)]*\\): '([^']*)' holds an address that begins with ([a-z][a-z0-9+.-]*://), "
-  + 'which (this step cannot fetch: it opens files only|this step cannot fetch: it fetches [^.]*\\. (?:Use S3 Download|Choose a file)|most tools cannot open\\. Put (?:S3 Download|Input File))');
+  + 'which (this step cannot fetch: it opens files only|this step reads as a path on the computer'
+  + '|this step cannot fetch: it fetches [^.]*\\. (?:Use S3 Download|Choose a file)|most tools cannot open\\. Put (?:S3 Download|Input File))');
 
 /** What the row of such a sentence says, by how the sentence goes on. */
 function addressTextKey(outcome: string): string {
   if (outcome.endsWith('files only')) return 'issues.address.text';
+  if (outcome.endsWith('on the computer')) return 'issues.address.localSource';
   const fromS3 = outcome.endsWith('S3 Download');
   if (outcome.startsWith('most tools')) return fromS3 ? 'issues.address.toolS3' : 'issues.address.tool';
   return fromS3 ? 'issues.address.s3Input' : 'issues.address.input';
