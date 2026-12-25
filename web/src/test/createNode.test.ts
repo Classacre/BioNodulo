@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   addNodesToActiveWorkflow, createNodeFromMeta, requestNodeSelection, useNodeSelectionRequest,
 } from '../features/canvasInput/createNode';
+import { checkGraph } from '../features/issues/graphChecks';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 import { setCanvasPlacementReader, type CanvasPlacementReader } from '../state/canvasViewport';
 import { enterSubgraphAtom, resetSubgraphNavAtom } from '../state/subgraphNav';
@@ -47,6 +48,25 @@ describe('createNodeFromMeta', () => {
     expect(node.id).toMatch(/^trim_[0-9a-z]{8}$/);
     expect(createNodeFromMeta(trim).id).not.toBe(createNodeFromMeta(trim).id);
     expect(createNodeFromMeta(trim).ui).toEqual({ title: 'Trim' });
+  });
+
+  it('leaves a required number without a default open, so that the check names it', () => {
+    const search = {
+      id: 'search', display_name: 'Search', category: 'proteomics',
+      input_types: {
+        required: {
+          tolerance: { type: 'FLOAT', min: 0 }, length: { type: 'INT', min: 1 }, missed: { type: 'INT', default: 0 }, name: { type: 'STRING' },
+        },
+        optional: { charge: { type: 'INT' } },
+      },
+    } as unknown as NodeMetadata;
+    const node = createNodeFromMeta(search);
+    expect(node.params).toEqual({ missed: 0, name: '' });
+    const named = (params: Record<string, unknown>) => (
+      checkGraph({ nodes: [{ ...node, params }], edges: [] }, { search }).map(({ input, severity }) => [input, severity]));
+    expect(named(node.params)).toEqual([['tolerance', 'blocker'], ['length', 'blocker']]);
+    // A 0 somebody typed is a value.
+    expect(named({ ...node.params, tolerance: 0, length: 5 })).toEqual([]);
   });
 
   it('puts a node asked for nowhere in particular in the middle of the visible canvas', () => {
