@@ -3,6 +3,9 @@
 from typing import Any
 
 _PHASED_VCF = "Input VCF file, phased and bgzipped, with its .tbi index beside it"
+# src/phase.cpp appends both alleles of a genotype to the first haplotype. The packages of 1.0.9 and 1.0.10, which fill
+# both, start only on a processor with AVX-512.
+LOST_HAPLOTYPE = "cannot give a right result: vcflib 1.0.13 to 1.0.15 lose the second haplotype of every sample, so it"
 
 
 def _table_by_f(description: str) -> dict[str, Any]:
@@ -43,16 +46,32 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "inputs": {"ancestral": {"switch": True}},
         "cache": "1.0.15-switch",
     },
+    "vcflib_haplrt": {
+        "description": "HapLRT is a likelihood ratio test for haplotype lengths. The lengths are modeled with an exponential "
+                       "distribution. Does not work in vcflib 1.0.15.",
+        "refused": f"hapLrt {LOST_HAPLOTYPE} never ends or writes a table without p-values.",
+        "cache": "1.0.15-refused",
+    },
     "vcflib_ihs": {
+        "description": "iHS calculates the integrated ratio of haplotype decay between the reference and non-reference "
+                       "allele. Does not work in vcflib 1.0.15.",
         "inputs": {"input": {"description": _PHASED_VCF}},
+        "refused": f"iHS {LOST_HAPLOTYPE} crashes.",
+        "cache": "1.0.15-refused",
     },
     "vcflib_meltehh": {
         "description": "meltEHH provides the data to plot extended haplotype homozygosity (EHH) curves around one variant. "
-                       "The columns of its table are position, EHH, allele (0 is the reference) and direction.",
+                       "The columns of its table are position, EHH, allele (0 is the reference) and direction. Does not work "
+                       "in vcflib 1.0.15.",
         "inputs": {"input": {"description": _PHASED_VCF}, "position": {"flag": "--pos"}},
-        "cache": "1.0.15-position",
+        "refused": f"meltEHH {LOST_HAPLOTYPE} crashes or writes a wrong table.",
+        "cache": "1.0.15-refused",
     },
-    "vcflib_normalize_ihs": _table_by_f("Output of iHS or XP-EHH"),
+    "vcflib_normalize_ihs": {
+        **_table_by_f("Output of iHS or XP-EHH"),
+        "description": "normalizes iHS or XP-EHH scores. BioNodulo has no step that makes them: iHS of vcflib 1.0.15 does not "
+                       "work, so the table has to come from elsewhere.",
+    },
     "vcflib_permutegpat": {
         "inputs": {
             "input": {"flag": "-f", "description": "Output of wcFst"},
@@ -89,7 +108,15 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     "vcflib_segmentfst": _table_by_f("Output of wcFst"),
     "vcflib_segmentihs": {
         **_table_by_f("Output of normalize-iHS"),
-        "description": "Creates genomic segments (bed file) for regions with high normalized iHS scores",
+        "description": "Creates genomic segments (bed file) for regions with high normalized iHS scores. BioNodulo has no "
+                       "step that makes the scores: iHS of vcflib 1.0.15 does not work, so they have to come from elsewhere.",
+    },
+    "vcflib_sequencediversity": {
+        "description": "The sequenceDiversity program calculates two popular metrics of haplotype diversity: pi and extended "
+                       "haplotype homozygosity (eHH). Pi is calculated using the Nei and Li 1979 formulation. Does not work "
+                       "in vcflib 1.0.15.",
+        "refused": f"sequenceDiversity {LOST_HAPLOTYPE} crashes.",
+        "cache": "1.0.15-refused",
     },
     "vcflib_smoother": {
         "inputs": {
@@ -119,8 +146,15 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     "vcflib_vcfallelicprimitives": {
         "description": "Realign reference and alternate alleles with SW or WF, parsing out the primitive alleles into "
                        "multiple VCF records. New records have IDs that reference the source record ID.  Genotypes are "
-                       "handled. Deletion alleles will result in haploid (missing allele) genotypes. The authors keep this "
-                       "tool for older workflows only and recommend vcfwave instead.",
+                       "handled. Deletion alleles will result in haploid (missing allele) genotypes. All "
+                       "substitutions up to the next insertion or deletion stay together in one record. The authors keep this "
+                       "tool for older workflows only: use vcfwave, which writes every substitution as a record of its own.",
+        "inputs": {
+            "use_mnps": {"no_effect": "it is always on, because without it vcfallelicprimitives 1.0.15 leaves out every "
+                                      "substitution of the records it splits"},
+        },
+        "fixed": ("--use-mnps",),
+        "cache": "1.0.15-substitutions",
     },
     "vcflib_vcfannotate": {
         "inputs": {

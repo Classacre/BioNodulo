@@ -19,7 +19,7 @@ class VcflibVcfwaveNode(VcflibBase):
 
     NODE_ID = 'vcflib_vcfwave'
     DISPLAY_NAME = 'vcfwave'
-    DESCRIPTION = "Realign reference and alternate alleles with WFA, parsing out the 'primitive' alleles into multiple VCF records. New records have IDs that reference the source record ID.  Genotypes/samples are handled correctly. Deletions generate haploid/missing genotypes at overlapping sites."
+    DESCRIPTION = "Realign reference and alternate alleles with WFA, parsing out the 'primitive' alleles into multiple VCF records. New records have IDs that reference the source record ID. Split records with several ALT alleles first, with BCFtools Norm and multiallelics -any. From such a record vcfwave 1.0.15 can write a wrong genotype: .|. for a sample with the change on one haplotype and a deletion on the other, and 0|0 for a sample that has the change when two ALT alleles share it."
     SEARCH_ALIASES = ['vcfwave']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

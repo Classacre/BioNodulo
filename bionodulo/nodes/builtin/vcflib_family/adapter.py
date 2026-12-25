@@ -34,10 +34,11 @@ not measured.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, ClassVar
 
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.command_node import CommandNode, NodeConfigError
 
 VCFLIB_VERSION = "1.0.15"
 VCFLIB_DOCUMENTATION_URL = "https://github.com/vcflib/vcflib"
@@ -91,6 +92,8 @@ class VcflibBase(CommandNode):
     SHELL = False
 
     OUTPUT_FILENAMES: ClassVar[tuple[str, ...]] = ()
+    # Set by the scripts that join one file per region: how the names of those files end.
+    REGION_FILE_ENDING: ClassVar[str] = ""
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -99,3 +102,21 @@ class VcflibBase(CommandNode):
         if not cls.OUTPUT_FILENAMES:
             return [node_out]
         return [node_out / filename for filename in cls.OUTPUT_FILENAMES]
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        super().PREPARE_EXECUTION(inputs, outputs)
+        if not cls.REGION_FILE_ENDING:
+            return
+        # The scripts take the header from the file of the first line and the records from the file of each word, and
+        # go on without a file that is not there. A Windows line end is part of the name for them.
+        folder = Path(str(inputs["directory"]))
+        text = Path(str(inputs["input"])).read_bytes().decode("utf-8", "surrogateescape")
+        regions = [text.split("\n")[0], *(name for name in re.split(r"[ \t\n]", text) if name)]
+        missing = [name for name in dict.fromkeys(regions) if not Path(f"{folder}/{name}{cls.REGION_FILE_ENDING}").is_file()]
+        if missing:
+            raise NodeConfigError(
+                f"The folder {folder.name} has no file [region]{cls.REGION_FILE_ENDING} for these names in the region file: "
+                f"{', '.join(map(repr, missing))}. Each line of the region file holds one name, without blanks, and ends "
+                "with a Unix line end"
+            )
