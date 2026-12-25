@@ -7,7 +7,9 @@ a step that is tried again starts from what was there before its first attempt.
 The steps of a subgraph work in folders below the subgraph's own. What one of
 them finished is not the subgraph's to delete when it is tried again: the
 result is stored, so another step of the run may be reading its files, and the
-next attempt replays it.
+next attempt replays it. Nor is it the step's own to write over: when it has to
+run again, with another key or without one, it works in a new folder beside the
+old one, unless no stored result can lead to the old files.
 """
 
 from __future__ import annotations
@@ -27,9 +29,13 @@ class FinishedSteps:
     """The folders of the steps that finished below one outermost subgraph, over all its attempts.
 
     Its inner runs, loop passes and try/catch branches share the one record.
+    *stored_before* are the folders that results stored before this run began
+    lead into (:meth:`~bionodulo.execution.cache.CacheStore.folders_in_use`):
+    a run whose machine was reclaimed starts again among its own files.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, stored_before: frozenset[Path] = frozenset()) -> None:
+        self._stored_before = stored_before
         self._finished: dict[Path, int] = {}
         self._count = 0
         self._last_stored = 0
@@ -50,9 +56,19 @@ class FinishedSteps:
 
         Only stored results get out of a subgraph that failed, and one can
         name or link to no file that was made after it. A step whose own
-        result was not stored runs again in the next attempt.
+        result was not stored runs again in the next attempt. (What a Memoize
+        or Cache Control step stores is left out: neither ever hands on a file
+        that its own input does not name.)
         """
         return self._finished.get(folder, 0) > self._last_stored
+
+    def is_free(self, folder: Path) -> bool:
+        """Whether a step may write in *folder* without changing a file a stored result may lead to."""
+        if folder in self._stored_before:
+            return False
+        if folder not in self._finished or self.nobody_holds(folder):
+            return True
+        return not folder_entries(folder)  # The step made no file, so there is none to change.
 
 
 @dataclass(frozen=True)

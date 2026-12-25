@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from bionodulo.execution.cache import CacheStore
+from bionodulo.execution.engine.artifacts import folder_name
 from bionodulo.execution.engine.attempts import FinishedSteps
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.dry_run import preview_run
@@ -65,6 +66,8 @@ class WorkflowExecutor:
         self.settings = settings
         self.hpc_backend = hpc_backend
         self.run_store = run_store
+        # The run folders this executor has given out, with the last number of each run id.
+        self._run_folders: dict[str, int] = {}
 
     # ------------------------------------------------------------------
     # Public API
@@ -107,6 +110,21 @@ class WorkflowExecutor:
             },
             registry=self.registry,
         )
+
+    def _run_folder(self, run_id: str) -> Path:
+        """``runs/<run_id>``, or a new folder beside it (``<run_id>-run2``) when a run of this id has started here before.
+
+        A Sub-Workflow step starts one for each item of the loop it stands
+        in, also side by side: what one of them made, for a stored result or
+        for the loop to collect, is not the next one's to write over.
+        """
+        name, number = run_id, self._run_folders.get(run_id.casefold(), 0) + 1
+        if number > 1:
+            while (name := folder_name(run_id, number)).casefold() in self._run_folders:
+                number += 1
+            self._run_folders[name.casefold()] = 1
+        self._run_folders[run_id.casefold()] = number
+        return self.workspace_dir / "runs" / name
 
     @input_types_once_per_run
     async def execute(
@@ -159,7 +177,6 @@ class WorkflowExecutor:
             ``metadata``, and ``node_results``.
         """
         options = options or {}
-        run_root = Path(_run_dir) if _run_dir is not None else self.workspace_dir / "runs" / run_id
 
         def refuse(error: str, announced: str | None = None, **details: Any) -> dict[str, Any]:
             if emit is not None:
@@ -191,6 +208,13 @@ class WorkflowExecutor:
         def discard(event: str, data: dict[str, Any]) -> None:
             pass
 
+        run_root = Path(_run_dir) if _run_dir is not None else self._run_folder(run_id)
+        stored_before: frozenset[Path] = frozenset()
+        if _run_dir is None and run_root.exists():
+            # The run starts again among its own files, on the machine that
+            # took the place of a reclaimed one.
+            stored_before = await asyncio.to_thread(self.cache.folders_in_use, run_root)
+
         cancel_event = cancel_event or asyncio.Event()
         state = start_run(
             self,
@@ -208,6 +232,7 @@ class WorkflowExecutor:
             subgraph_path=_subgraph_path,
             scoped_prefix=_scoped_prefix,
             finished_steps=_finished_steps,
+            stored_before=stored_before,
         )
         await drive_node_scheduler(
             execution_order=plan.order,

@@ -16,7 +16,7 @@ from bionodulo.api.app_state import AppState
 from bionodulo.api.deps import State
 from bionodulo.api.routes.previews import SANDBOX_POLICY
 from bionodulo.core.config import Settings
-from bionodulo.core.paths import safe_run_dir
+from bionodulo.core.paths import plain_name_problem, safe_run_dir
 from bionodulo.execution.events import NODE_START, NODE_TERMINAL_EVENTS, QUEUE_FINISH, QUEUE_START
 from bionodulo.execution.queue import node_failure_reason
 from bionodulo.execution.run_store import RUN_EVENT_RETENTION
@@ -288,7 +288,9 @@ async def get_run_logs(
         if not isinstance(node_info, dict):
             continue
         node_id = str(raw_node_id)
-        node_dir = run_dir / node_id
+        # Named by the engine when it is not the step's id: the older folder holds a stored result.
+        folder = str(node_info.get("folder") or node_id)
+        node_dir = run_dir / (folder if plain_name_problem(folder) is None else node_id)
         error = node_info.get("error")
         # A node that failed before its directory existed (an input it could
         # not resolve) still has a reason to show.

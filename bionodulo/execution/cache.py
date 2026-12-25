@@ -637,6 +637,43 @@ class CacheStore:
             return None
         return marker
 
+    def folders_in_use(self, root: Path) -> frozenset[Path]:
+        """The folders below *root* that the outputs of a stored result lead into, with the outputs themselves.
+
+        Both the path an output has and the place a link there leads to count.
+        A result whose files are gone counts too: a file written again under
+        its name would make it a usable result again, of something else.
+        Every stored result is read, so callers run this in a worker thread.
+        """
+        roots = {Path(os.path.abspath(root)), Path(os.path.realpath(root))}
+        found: set[Path] = set()
+
+        def _note(value: Any) -> None:
+            if isinstance(value, dict):
+                value = list(value.values())
+            if isinstance(value, (list, tuple)):
+                for item in value:
+                    _note(item)
+                return
+            # A bare word is a value; read as a path it would lie in the folder the app was started in.
+            if not isinstance(value, (str, Path)) or len(str(value)) >= 4096 or Path(value).name == str(value):
+                return
+            try:
+                places = {Path(os.path.abspath(value)), Path(os.path.realpath(value))}
+            except (OSError, ValueError):  # A text that is no path at all.
+                return
+            for place in places:
+                for base in roots:
+                    if place.is_relative_to(base):
+                        inside = place.relative_to(base)
+                        found.update(root / folder for folder in (inside, *inside.parents) if folder.name)
+
+        for cache_key in self._metadata.iterkeys():
+            marker = self._metadata.get(cache_key, default=None)
+            if isinstance(marker, dict):
+                _note(marker.get("outputs"))
+        return frozenset(found)
+
     def write_marker(
         self,
         cache_key: str,

@@ -17,7 +17,6 @@ from bionodulo.core.credentials import (
 from bionodulo.core.paths import lies_in_run, plain_name_problem, printable_name
 from bionodulo.execution import head_preview as head_preview_mod
 from bionodulo.execution.engine.context import ExecutionContext
-from bionodulo.execution.events import PREVIEW
 
 logger = logging.getLogger(__name__)
 
@@ -87,8 +86,13 @@ def output_summary(outputs: Any) -> dict[str, Any]:
     return redacted
 
 
-def step_folder(root: Path, node_id: str) -> Path:
-    """``root / node_id``, the folder a step works in, or ValueError when it would not be a folder of its own in *root*.
+def folder_name(node_id: str, number: int = 1) -> str:
+    """The name of a step's folder, and of the second, third and so on where the ones before it may not be written to."""
+    return node_id if number == 1 else f"{node_id}-run{number}"
+
+
+def step_folder(root: Path, node_id: str, number: int = 1) -> Path:
+    """The folder in *root* a step works in (:func:`folder_name`), or ValueError when it would not be one of its own.
 
     A workflow whose node ids are not plain names is refused before it
     runs (:func:`bionodulo.workflow.validation.node_id_errors`). This is
@@ -100,7 +104,7 @@ def step_folder(root: Path, node_id: str) -> Path:
         raise ValueError(
             f"Node '{printable_name(node_id)}' has an id that cannot be the name of its folder: {problem}"
         )
-    folder = root / node_id
+    folder = root / folder_name(node_id, number)
     resolved_root = root.resolve()
     resolved = folder.resolve()
     if resolved == resolved_root or not resolved.is_relative_to(resolved_root):
@@ -119,14 +123,14 @@ def _on_windows() -> bool:
     return os.name == "nt"
 
 
-def make_step_folder(root: Path, node_id: str) -> Path:
+def make_step_folder(root: Path, node_id: str, number: int = 1) -> Path:
     """Create the folder :func:`step_folder` names and return it, or raise ValueError that says why it cannot be.
 
     On Windows without long paths a workspace path plus a long node id can
     pass the limit for a folder; the system then answers with an error that
     names neither the node nor the limit.
     """
-    folder = step_folder(root, node_id)
+    folder = step_folder(root, node_id, number)
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -205,19 +209,23 @@ def replayed_previews(ctx: ExecutionContext, marker: dict[str, Any], node_class:
     and the previews the node registered when it did run: a plot or report
     it names itself is not one of its outputs, and without this a replayed
     node shows nothing. A registered preview whose file is gone is left out;
-    the others are announced like the node announced them.
+    the others are announced like the node announced them, also one that is an
+    output as well: the editor forgot it when a subgraph around the node was
+    tried again.
     """
     previews = output_previews(ctx.node_id, marker.get("outputs", {}), node_class)
-    listed = {preview["path"] for preview in previews}
+    outputs = {preview["path"] for preview in previews}
+    announced: set[str] = set()
     stored = marker.get("previews")
     for entry in stored if isinstance(stored, list) else ():
         path = entry.get("path") if isinstance(entry, dict) else None
-        if not isinstance(path, str) or path in listed or not path_exists(Path(path)):
+        if not isinstance(path, str) or path in announced or not path_exists(Path(path)):
             continue
-        listed.add(path)
+        announced.add(path)
         preview = {"path": path, "label": str(entry.get("label") or Path(path).name), "node_id": ctx.node_id}
-        previews.append(preview)
-        ctx.emit(PREVIEW, preview)
+        if path not in outputs:
+            previews.append(preview)
+        ctx.announce_preview(preview)
     return previews
 
 

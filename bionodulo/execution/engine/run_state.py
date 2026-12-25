@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from bionodulo.core.paths import own_run_file
 from bionodulo.execution.engine.artifacts import (
     collect_artifacts,
+    folder_name,
     output_summary,
     record_run_event,
     tag_subgraph_path,
@@ -60,7 +61,10 @@ class RunState:
     this state run and are put on their events; *hidden_inputs* holds what a
     loop hands the body nodes that declare it; *node_records* is where the
     nodes' outcomes are kept, ``run_metadata["nodes"]`` for the run itself.
-    *finished_steps* is set inside a subgraph, which may be tried again.
+    *finished_steps* is set inside a subgraph, which may be tried again;
+    *stored_before* is what a record begun in this state starts from.
+    *folder_numbers* names the steps that do not work in the folder with their
+    own id, because a stored result leads to the files there.
     """
 
     executor: WorkflowExecutor
@@ -92,11 +96,17 @@ class RunState:
     hidden_inputs: dict[str, Any] = field(default_factory=dict)
     node_records: dict[str, Any] = field(default_factory=dict)
     finished_steps: FinishedSteps | None = None
+    stored_before: frozenset[Path] = frozenset()
+    folder_numbers: dict[str, int] = field(default_factory=dict)
 
     @property
     def in_body(self) -> bool:
         """Whether this is a pass through the body of a loop or try/catch node."""
         return self.scope not in (SCOPE_OUTER, SCOPE_SUBGRAPH)
+
+    def folder_of(self, node_id: str) -> Path:
+        """The folder *node_id* works in."""
+        return self.run_root / folder_name(node_id, self.folder_numbers.get(node_id, 1))
 
     def scope_tags(self, node_id: str) -> dict[str, Any]:
         """Where *node_id* runs, as each of its events says it."""
@@ -139,14 +149,16 @@ class RunState:
         if node_id in self.node_withheld_outputs:
             result["withheld_outputs"] = self.node_withheld_outputs[node_id]
         self.node_results[node_id] = result
-        if self.finished_steps is not None and result["status"] in ("completed", "cached"):
-            self.finished_steps.add(self.run_root / node_id, stored=cache_key is not None)
+        if self.finished_steps is not None and result["status"] == "completed":
+            self.finished_steps.add(self.folder_of(node_id), stored=cache_key is not None)
         entry: dict[str, Any] = {
             "type": self.plan.nodes.get(node_id, {}).get("type", "unknown"),
             "status": result["status"],
             "cache_key": cache_key,
             **details,
         }
+        if node_id in self.folder_numbers:
+            entry["folder"] = self.folder_of(node_id).name
         if started_at is not None:
             entry["started_at"] = started_at
             entry["finished_at"] = time.time()
@@ -213,6 +225,7 @@ def start_run(
     subgraph_path: str,
     scoped_prefix: str = "",
     finished_steps: FinishedSteps | None = None,
+    stored_before: frozenset[Path] = frozenset(),
 ) -> RunState:
     """Build the state of a planned run and announce its start.
 
@@ -258,6 +271,8 @@ def start_run(
     }
     if subgraph_path:
         run_metadata["subgraph_path"] = subgraph_path
+    elif run_root.name != run_id:
+        run_metadata["run_folder"] = run_root.name
     if input_overrides:
         run_metadata["input_overrides"] = input_overrides
     if plan.resume is not None:
@@ -285,6 +300,7 @@ def start_run(
         scoped_prefix=scoped_prefix,
         node_records=run_metadata["nodes"],
         finished_steps=finished_steps,
+        stored_before=stored_before,
     )
     state.emit(RUN_START, {"run_id": run_id, "total_nodes": len(plan.order)})
     return state
@@ -345,7 +361,7 @@ def _files_nobody_read(state: RunState, artifacts: list[dict[str, Any]]) -> list
         for artifact in artifacts
         if artifact["node_id"] not in read
         and not runs_others(artifact["node_id"])
-        and own_run_file(artifact["path"], state.run_root / artifact["node_id"]) is not None
+        and own_run_file(artifact["path"], state.folder_of(artifact["node_id"])) is not None
     ]
 
 
