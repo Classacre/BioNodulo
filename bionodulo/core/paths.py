@@ -377,7 +377,7 @@ def _resolved_app_file_check(
 _JUNCTION_TAG = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)
 
 
-def _leads_elsewhere(entry: os.DirEntry[str]) -> bool:
+def leads_elsewhere(entry: os.DirEntry[str]) -> bool:
     """Whether a folder entry is a symbolic link or a junction: what it holds lies in another place."""
     if entry.is_symlink():
         return True
@@ -454,7 +454,7 @@ def app_file_holder_check(
             with entries:
                 for entry in entries:
                     try:
-                        link = _leads_elsewhere(entry)
+                        link = leads_elsewhere(entry)
                         if not link and entry.is_dir(follow_symlinks=False):
                             pending.append(entry.path)
                             continue

@@ -29,7 +29,7 @@ class EmbossEpestfindNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['epestfind']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
-    CACHE_VERSION = '6.6.0-graph'
+    CACHE_VERSION = '6.6.0-limits-graph'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/epestfind.html"
     PATH_INPUTS = ('sequence', 'mwdata')
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -50,7 +50,7 @@ class EmbossEpestfindNode(EmbossBase):
             "optional": {
                 "window": ('INT', {'min': 2, 'default': 10, 'description': 'Window length'}),
                 "order": ('STRING', {'options': ['length', 'position', 'score'], 'default': 'score', 'description': 'Sort order of results'}),
-                "threshold": ('FLOAT', {'default': 5.0, 'description': 'Threshold score'}),
+                "threshold": ('FLOAT', {'min': -55.0, 'max': 55.0, 'default': 5.0, 'description': 'Threshold score'}),
                 "mono": ('BOOLEAN', {'default': False, 'description': 'Use monoisotopic weights'}),
                 "potential": ('BOOLEAN', {'default': True, 'description': 'Display potential PEST motifs'}),
                 "poor": ('BOOLEAN', {'default': True, 'description': 'Display poor PEST motifs'}),

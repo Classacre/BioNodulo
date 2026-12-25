@@ -16,8 +16,6 @@ import dis
 import enum
 import json
 import logging
-import os
-import shutil
 import threading
 import time
 import traceback
@@ -36,6 +34,7 @@ from bionodulo.execution.engine.artifacts import (
     replayed_previews,
     tag_subgraph_path,
 )
+from bionodulo.execution.engine.attempts import FinishedSteps, clear_attempt, folder_entries
 from bionodulo.execution.engine.context import ExecutionContext, api_secrets_for_options
 from bionodulo.execution.engine.env_prefix import env_prefix_for_node, result_cache_key
 from bionodulo.execution.engine.inputs import (
@@ -70,6 +69,7 @@ from bionodulo.execution.engine.node_policy import (
     upstream_node_ids,
     without_run_plumbing,
 )
+from bionodulo.execution.engine.plan import workflow_nodes
 from bionodulo.execution.engine.run_state import RunState
 from bionodulo.execution.engine.subgraph import execute_subgraph_node, is_subgraph_node
 from bionodulo.execution.errors import NodeCancelledError, NodeMemoryError
@@ -253,7 +253,11 @@ async def run_one_node(
     max_retries = max(0, int(policy.get("max_retries", 0) or 0)) if policy else 0
     max_attempts = max_retries + 1
     attempts = 0
-    staged = step_folder_entries(ctx.node_dir) if max_attempts > 1 else frozenset()
+    if ctx.finished_steps.nobody_holds(ctx.node_dir) and not is_subgraph_node(node):
+        # The subgraph around this step is tried again. The step finished in
+        # an earlier attempt of it, and nothing can replay that result.
+        await _start_clean(ctx, node, 1, frozenset())
+    staged = folder_entries(ctx.node_dir) if max_attempts > 1 else frozenset()
 
     while True:
         attempts += 1
@@ -294,45 +298,48 @@ async def run_one_node(
             )
             if isinstance(exc, NodeMemoryError):
                 apply_memory_escalation(executor.run_store, ctx, policy, next_attempt)
-            clear_step_folder(ctx, staged)
+            staged = await _start_clean(ctx, node, attempts, staged)
             delay = retry_delay(policy, attempts)
-            if delay > 0:
+            if delay > 0 and not ctx.cancel_event.is_set():
                 await asyncio.sleep(delay)
+            if ctx.cancel_event.is_set():
+                raise NodeCancelledError(f"Node '{ctx.node_id}' was cancelled before attempt {next_attempt}") from exc
 
 
-def step_folder_entries(node_dir: Path) -> frozenset[str]:
-    """The top-level names in a step's folder, or nothing where it cannot be read."""
-    try:
-        with os.scandir(node_dir) as entries:
-            return frozenset(entry.name for entry in entries)
-    except OSError:
-        return frozenset()
+async def _start_clean(
+    ctx: ExecutionContext, node: dict[str, Any], attempt: int, staged: frozenset[str]
+) -> frozenset[str]:
+    """Clear a step's folder of its last *attempt* before the next one starts.
 
-
-def clear_step_folder(ctx: ExecutionContext, staged: frozenset[str]) -> None:
-    """Leave a step's folder as the failed attempt found it, keeping its logs.
-
-    A tool that refuses to write into a folder it did not make itself fails every
-    further attempt for a reason that has nothing to do with the first failure, so
-    a second attempt starts from what was there before the first one. The *.log
-    files of the failed attempt stay, because they are what says why it failed.
+    What a subgraph's inner steps finished stays: another step may be using
+    those files, and the next attempt replays them. The deleting is done in a
+    worker thread, because it can take many seconds; it stops when the run is
+    cancelled. Returns *staged*, the names that are not the attempts' own,
+    with the folder the logs went to.
     """
-    removed = 0
-    for name in step_folder_entries(ctx.node_dir) - staged:
-        if name.endswith(".log"):
-            continue
-        entry = ctx.node_dir / name
-        try:
-            if entry.is_dir() and not entry.is_symlink():
-                shutil.rmtree(entry)
-            else:
-                entry.unlink()
-        except OSError as exc:
-            logger.warning("Node '%s': could not remove %s before the next attempt: %s", ctx.node_id, entry, exc)
-            continue
-        removed += 1
-    if removed:
-        ctx.log("info", f"Removed {removed} item(s) the failed attempt left, so the next one starts clean")
+    params = node.get("params")
+    inner = params.get("workflow") if is_subgraph_node(node) and isinstance(params, dict) else None
+    inner_steps = workflow_nodes(inner) if isinstance(inner, dict) else []
+    abandoned = threading.Event()
+    try:
+        cleared = await asyncio.to_thread(
+            clear_attempt,
+            ctx.node_dir,
+            attempt,
+            staged=staged,
+            kept=ctx.finished_steps.below(ctx.node_dir),
+            taken=[str(step.get("id", "")) for step in inner_steps if isinstance(step, dict)],
+            stop=lambda: ctx.cancel_event.is_set() or abandoned.is_set(),
+        )
+    except asyncio.CancelledError:
+        abandoned.set()
+        raise
+    if cleared.removed:
+        ctx.log("info", f"Removed {cleared.removed} item(s) an earlier attempt left, so the next one starts clean")
+    if cleared.log_folder is None:
+        return staged
+    ctx.log("info", f"The logs of the earlier attempt are in {cleared.log_folder}")
+    return staged | {cleared.log_folder}
 
 
 def apply_memory_escalation(
@@ -739,6 +746,8 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
         hpc_backend=executor.hpc_backend,
         workflow_env=plan.workflow_env,
         scope_tags=state.scope_tags(node_id),
+        # A step of the run's own graph starts a record; one inside a subgraph adds to that subgraph's.
+        finished_steps=state.finished_steps if state.finished_steps is not None else FinishedSteps(),
     )
     return None
 

@@ -28,6 +28,7 @@ class EmbossNewcpgreportNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['newcpgreport']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/newcpgreport.html"
     PATH_INPUTS = ('sequence',)
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -49,8 +50,8 @@ class EmbossNewcpgreportNode(EmbossBase):
                 "window": ('INT', {'min': 1, 'default': 100, 'description': 'Window size'}),
                 "shift": ('INT', {'min': 1, 'default': 1, 'description': 'Shift increment'}),
                 "minlen": ('INT', {'min': 1, 'default': 200, 'description': 'Minimum Length'}),
-                "minoe": ('FLOAT', {'default': 0.6, 'description': 'Minimum observed/expected'}),
-                "minpc": ('FLOAT', {'default': 50.0, 'description': 'Minimum percentage'}),
+                "minoe": ('FLOAT', {'min': 0.0, 'max': 10.0, 'default': 0.6, 'description': 'Minimum observed/expected'}),
+                "minpc": ('FLOAT', {'min': 0.0, 'max': 100.0, 'default': 50.0, 'description': 'Minimum percentage'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

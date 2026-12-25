@@ -28,6 +28,7 @@ class EmbossShowalignNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['showalign']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/showalign.html"
     PATH_INPUTS = ('sequence', 'matrix')
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -59,9 +60,9 @@ class EmbossShowalignNode(EmbossBase):
                 "margin": ('INT', {'min': -1, 'default': -1, 'description': 'Length of margin for sequence names'}),
                 "html": ('BOOLEAN', {'default': False, 'description': 'Use HTML formatting'}),
                 "highlight": ('STRING', {'description': 'Regions to colour in HTML (eg: 4-57 red 78-94 green)'}),
-                "plurality": ('FLOAT', {'default': 50.0, 'description': 'Plurality check % for consensus'}),
+                "plurality": ('FLOAT', {'min': 0.0, 'max': 100.0, 'default': 50.0, 'description': 'Plurality check % for consensus'}),
                 "setcase": ('FLOAT', {'description': 'Threshold above which the consensus is given in uppercase'}),
-                "identity": ('FLOAT', {'default': 0.0, 'description': 'Required % of identities at a position for consensus'}),
+                "identity": ('FLOAT', {'min': 0.0, 'max': 100.0, 'default': 0.0, 'description': 'Required % of identities at a position for consensus'}),
                 "gaps": ('BOOLEAN', {'default': True, 'description': 'Use gap characters in consensus'}),
                 'matrix': ("FILE", {"description": 'Similarity scoring Matrix file'}),
             },
