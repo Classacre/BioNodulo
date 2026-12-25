@@ -34,7 +34,7 @@ class CsvtkUniqNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
 
             },
             "optional": {
@@ -50,6 +50,7 @@ class CsvtkUniqNode(CsvtkBase):
                 "fuzzy_fields": ('BOOLEAN', {'description': 'using fuzzy fields, e.g., -F -f "*name" or -F -f "id123*"', 'default': False}),
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case', 'default': False}),
                 "keep_n": ('INT', {'description': 'keep at most N records for a key', 'default': 1}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

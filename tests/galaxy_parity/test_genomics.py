@@ -20,13 +20,9 @@ def test_bam_to_scidx_exposes_galaxy_metadata_inputs_outputs_and_citation() -> N
     assert node_info["output_name"] == ["output"]
     assert node_info["required_executables"] == ["java"]
     assert node_info["required_conda_packages"] == ["openjdk"]
-    assert node_info["documentation_url"] == (
-        "http://www.huck.psu.edu/content/research/independent-centers-excellence/center-for-eukaryotic-gene-regulation"
-    )
+    assert node_info["documentation_url"] == "https://github.com/galaxyproject/tools-iuc/tree/main/tools/bam_to_scidx"
     assert node_info["citation_dois"] == []
-    assert node_info["citation_urls"] == [
-        "http://www.huck.psu.edu/content/research/independent-centers-excellence/center-for-eukaryotic-gene-regulation"
-    ]
+    assert node_info["citation_urls"] == ["https://github.com/galaxyproject/tools-iuc/tree/main/tools/bam_to_scidx"]
     assert "Strand-specific coordinate count" in node_info["citation_text"]
     assert "BioNodulo builtin" in node_info["search_aliases"]
     assert "ScIdx" in node_info["search_aliases"]
@@ -429,9 +425,9 @@ def test_mash_paste_renders_merge_command_and_output(tmp_path: Path) -> None:
             "output": "/work/mash_paste",
         }
     ) == (
-        "ln -sf 'alpha sketch.msh' alpha_sketch.msh && "
-        "ln -sf beta.msh beta.msh && "
-        "mash paste /work/mash_paste/sketch alpha_sketch.msh beta.msh"
+        "ln -sf 'alpha sketch.msh' 1_alpha_sketch.msh && "
+        "ln -sf beta.msh 2_beta.msh && "
+        "mash paste /work/mash_paste/sketch 1_alpha_sketch.msh 2_beta.msh"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "mash_paste" / "sketch.msh"]
 
@@ -535,7 +531,7 @@ def test_mashmap_renders_single_and_multi_input_commands_and_output(tmp_path: Pa
         }
     ) == (
         "mashmap --threads ${GALAXY_SLOTS:-1} --perc_identity 85.0 --segLength 5000 "
-        "--filter_mode map --dense -r ref.fasta -q query.fasta > /work/mashmap/mashmap.out"
+        "--filter_mode map --dense -r ref.fasta -q query.fasta -o /work/mashmap/mashmap.out"
     )
 
     assert node_class.render_command(
@@ -560,15 +556,22 @@ def test_mashmap_renders_single_and_multi_input_commands_and_output(tmp_path: Pa
         "mashmap --threads ${GALAXY_SLOTS:-1} --perc_identity 92.5 --segLength 10000 "
         "--filter_mode one-to-one --reportPercentage --noMerge --noHgFilter "
         "--kmerThreshold 0.0 --kmerComplexity 0.7 -J 30000 "
-        "--rl /work/mashmap/reflist --ql /work/mashmap/query > /work/mashmap/mashmap.out"
+        "--rl /work/mashmap/reflist --ql /work/mashmap/query -o /work/mashmap/mashmap.out"
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "mashmap" / "mashmap.out"]
 
 
 def test_mashmap_run_writes_list_files_for_multi_inputs(tmp_path: Path) -> None:
+    class _MashMapContext(_RecordingCommandContext):
+        async def run_command(self, cmd: str, **_: object) -> dict[str, object]:
+            self.commands.append(cmd)
+            words = shlex.split(cmd)
+            Path(words[words.index("-o") + 1]).write_text("q1\t4\t0\t4\t+\tr1\n", encoding="utf-8")
+            return {"returncode": 0, "stdout": "", "stderr": ""}
+
     node_class = _node_class("mashmap")
-    context = _RecordingCommandContext(tmp_path / "mashmap")
+    context = _MashMapContext(tmp_path / "mashmap")
 
     result = asyncio.run(
         node_class().run(
@@ -591,10 +594,10 @@ def test_mashmap_validates_required_inputs_ranges_and_modes() -> None:
     assert node_class.VALIDATE_INPUTS({}) == "At least one query sequence is required"
     assert node_class.VALIDATE_INPUTS({"query": ["query.fa"]}) == "At least one reference sequence is required"
     assert node_class.VALIDATE_INPUTS({"query": ["query.fa"], "reflist": ["ref.fa"], "perc_identity": -1}) == (
-        "perc_identity must be between 0 and 100"
+        "perc_identity -1 is not possible: MashMap needs a value from 50 to 100"
     )
     assert node_class.VALIDATE_INPUTS({"query": ["query.fa"], "reflist": ["ref.fa"], "seqLength": 0}) == (
-        "seqLength must be at least 1"
+        "seqLength 0 is too short: MashMap needs at least 100"
     )
     assert node_class.VALIDATE_INPUTS({"query": ["query.fa"], "reflist": ["ref.fa"], "sketchSize": -1}) == (
         "sketchSize must be at least 0"
@@ -663,17 +666,17 @@ def test_fastani_run_writes_many_to_many_list_files(tmp_path: Path) -> None:
             reference=["r1.fna", "r2.fna"],
             threads=2,
             matrix=True,
-            visualize=True,
             context=context,
             output_dir=tmp_path,
         )
     )
 
-    assert result == (
-        str(tmp_path / "fastani" / "fastani.tsv"),
-        str(tmp_path / "fastani" / "fastani.tsv.matrix"),
-        str(tmp_path / "fastani" / "fastani.tsv.visual"),
-    )
+    assert result == {
+        "outputs": {
+            "ani_table": str(tmp_path / "fastani" / "fastani.tsv"),
+            "ani_matrix": str(tmp_path / "fastani" / "fastani.tsv.matrix"),
+        }
+    }
     assert (tmp_path / "fastani" / "query.lst").read_text(encoding="utf-8") == "q1.fna\nq2.fna\n"
     assert (tmp_path / "fastani" / "ref.lst").read_text(encoding="utf-8") == "r1.fna\nr2.fna\n"
     assert context.commands
@@ -693,11 +696,27 @@ def test_fastani_run_writes_single_file_lists_for_planned_outputs(tmp_path: Path
         )
     )
 
-    assert result == (
-        str(tmp_path / "fastani" / "fastani.tsv"),
-    )
+    assert result == {"outputs": {"ani_table": str(tmp_path / "fastani" / "fastani.tsv")}}
     assert (tmp_path / "fastani" / "query.lst").read_text(encoding="utf-8") == "q1.fna\n"
     assert (tmp_path / "fastani" / "ref.lst").read_text(encoding="utf-8") == "r1.fna\n"
+
+
+def test_fastani_sends_each_planned_file_to_its_own_output(tmp_path: Path) -> None:
+    node_class = _node_class("fastani")
+    assert node_class.CACHE_VERSION == "1.3-ports"
+    # The step's own folder, not a made-up absolute path: PLAN_OUTPUTS makes it.
+    base = tmp_path / "fastani"
+
+    assert node_class.MAP_PLANNED_OUTPUTS(
+        node_class.PLAN_OUTPUTS({"visualize": True}, base.parent)
+    ) == {
+        "ani_table": str(base / "fastani.tsv"),
+        "visual_mappings": str(base / "fastani.tsv.visual"),
+    }
+    assert node_class.VALIDATE_INPUTS({"query": ["a.fna"], "reference": ["b.fna"], "visualize": True}) is True
+    assert "one query and one reference" in node_class.VALIDATE_INPUTS(
+        {"query": ["a.fna", "c.fna"], "reference": ["b.fna"], "visualize": True}
+    )
 
 
 def test_chromeister_renders_pairwise_genome_comparison_command_outputs(tmp_path: Path) -> None:
@@ -818,11 +837,9 @@ def test_bigwig_outlier_bed_renders_conditional_bed_and_table_outputs(tmp_path: 
         str(helper),
         "--bigwig",
         "coverage A.bw",
-        "--bigwig",
         "coverage B.bw",
         "--bigwiglabels",
         "sample A",
-        "--bigwiglabels",
         "sample B",
         "--outbeds",
         "outlohi",

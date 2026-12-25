@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import io
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +15,8 @@ _PRODUCT_SOURCE_PATH = "bionodulo/nodes/builtin/r_family/dataframe_builder.py"
 
 
 def _csv_values(value: Any) -> list[str]:
-    rows = list(csv.reader([str(value)]))
-    return [item.strip() for item in rows[0]] if rows else []
+    rows = csv.reader(io.StringIO(str(value), newline=""))
+    return [item.strip() for row in rows for item in row]
 
 
 class DataFrameBuilderNode(BaseNode):
@@ -60,13 +61,27 @@ class DataFrameBuilderNode(BaseNode):
         return {
             "required": {
                 "x_column": ("STRING", {"default": "x"}),
-                "x_values": ("STRING", {"default": "1,2,3,4,5", "multiline": True}),
+                "x_values": (
+                    "STRING",
+                    {"default": "1,2,3,4,5", "multiline": True, "description": "Separated by commas or new lines"},
+                ),
                 "y_column": ("STRING", {"default": "y"}),
-                "y_values": ("STRING", {"default": "2,4,6,8,10", "multiline": True}),
+                "y_values": (
+                    "STRING",
+                    {"default": "2,4,6,8,10", "multiline": True, "description": "Separated by commas or new lines"},
+                ),
             },
             "optional": {
                 "group_column": ("STRING", {"default": "", "advanced": True}),
-                "group_values": ("STRING", {"default": "", "multiline": True, "advanced": True}),
+                "group_values": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "multiline": True,
+                        "advanced": True,
+                        "description": "One per row, separated by commas or new lines",
+                    },
+                ),
             },
         }
 

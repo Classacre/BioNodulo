@@ -74,7 +74,8 @@ class QQManhattanNode(CommandNode):
             "--name",
             cls._param(inputs, "name"),
         ]
-        return f"{_shell_join(cmd)} && {_shell_join(['mv', 'manhattan.pdf', cls._output_path(inputs)])}"
+        # The script writes manhattan.pdf into the working folder, which is the step folder.
+        return _shell_join(cmd)
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:

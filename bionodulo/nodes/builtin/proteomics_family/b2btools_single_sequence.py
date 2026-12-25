@@ -135,10 +135,23 @@ class B2BToolsSingleSequenceNode(CommandNode):
                 "agmata": ("BOOLEAN", {"default": True, "description": "Predict beta-aggregation-prone regions"}),
                 "plot": ("BOOLEAN", {"default": False, "description": "Plot predicted values for each sequence"}),
                 "plot_all": ("BOOLEAN", {"default": False, "description": "Plot all sequences together for each predicted value"}),
-                "highlight": ("BOOLEAN", {"default": False, "description": "Highlight known biophysical regions on plots"}),
+                "highlight": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Has no effect: the 3.0.5 script always draws the known regions on its plots",
+                    },
+                ),
                 "script_path": (
                     "FILE",
-                    {"default": "script.py", "advanced": True, "description": "Path to the Galaxy b2bTools helper script"},
+                    {
+                        "default": "script.py",
+                        "advanced": True,
+                        "description": (
+                            "Path to the Galaxy b2bTools helper script of wrapper 3.0.5+galaxy0 "
+                            "(tools-iuc commit 8eb66da1); newer scripts do not accept --dynamine"
+                        ),
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},

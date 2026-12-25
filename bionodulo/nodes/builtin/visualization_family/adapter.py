@@ -11,9 +11,10 @@ import json
 import math
 import struct
 import zlib
+from array import array
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.builtin._sidecar_staging import stage_reference_bundle
@@ -135,7 +136,7 @@ class VisualizationNode(BaseNode):
                             return f"Input '{name}' must be a number"
                         if not math.isfinite(value):
                             return f"Input '{name}' must be finite"
-                    elif type_spec in {"FILE", "BAI"} and not str(value).strip():
+                    elif section == "required" and type_spec in {"FILE", "BAI"} and not str(value).strip():
                         return f"Input '{name}' must be a non-empty path"
                     elif type_spec == "STRING" and not isinstance(value, str):
                         return f"Input '{name}' must be a string"
@@ -282,6 +283,7 @@ class VCFRecord:
     quality: float | None
     depth: float | None
     svtype: str | None
+    identifier: str = "."
 
 
 @dataclass(frozen=True)
@@ -932,32 +934,39 @@ def _read_manhattan_points(
         pos_index = column_index[pos_column]
         pvalue_index = column_index[pvalue_column]
         snp_index = column_index.get(snp_column) if snp_column else None
-        points: list[ManhattanPoint] = []
+        found: list[tuple[str, float, float, str]] = []
 
         for row_number, row in enumerate(reader, start=2):
             if not row or all(not cell.strip() for cell in row):
                 continue
             position = _parse_float(row[pos_index] if pos_index < len(row) else None)
             pvalue = _parse_float(row[pvalue_index] if pvalue_index < len(row) else None)
-            if position is None or pvalue is None or pvalue <= 0:
+            if position is None or pvalue is None:
                 continue
+            if pvalue < 0:
+                raise ValueError(f"Row {row_number} of '{pvalue_column}' holds {pvalue:g}: a p-value is not negative")
             chromosome = _normalise_chromosome(row[chr_index] if chr_index < len(row) else "")
             snp = ""
             if snp_index is not None and snp_index < len(row):
                 snp = row[snp_index].strip()
-            points.append(
-                ManhattanPoint(
-                    chromosome=chromosome,
-                    position=position,
-                    pvalue=pvalue,
-                    neg_log_p=-math.log10(pvalue),
-                    snp=snp or f"row_{row_number}",
-                )
-            )
+            found.append((chromosome, position, pvalue, snp or f"row_{row_number}"))
 
-    if not points:
-        raise ValueError(f"No numeric positive rows found for columns '{pos_column}' and '{pvalue_column}'")
-    return points
+    if not found:
+        raise ValueError(f"No numeric rows found for columns '{pos_column}' and '{pvalue_column}'")
+    # A p-value of 0 has underflowed: draw it one unit above the strongest point
+    # that did not, so that it stays the highest.
+    positive = [pvalue for _, _, pvalue, _ in found if pvalue > 0]
+    zero_height = 1 - math.log10(min(positive)) if positive else 300.0
+    return [
+        ManhattanPoint(
+            chromosome=chromosome,
+            position=position,
+            pvalue=pvalue,
+            neg_log_p=-math.log10(pvalue) if pvalue > 0 else zero_height,
+            snp=snp,
+        )
+        for chromosome, position, pvalue, snp in found
+    ]
 
 
 def _read_ma_rows(
@@ -1505,25 +1514,99 @@ def _scale_heatmap_matrix(matrix: HeatmapMatrix, scale: str) -> HeatmapMatrix:
     raise ValueError(f"Unsupported heatmap scale: {scale}")
 
 
+#: Rows or columns a heatmap clusters; the distances between them are all held at once.
+HEATMAP_CLUSTER_LIMIT = 4000
+
+
+def _heatmap_distances(vectors: list[tuple[float | None, ...]]) -> list[array]:
+    """Euclidean distances; a pair with gaps is compared on the values both have, scaled to all."""
+    count = len(vectors)
+    distances = [array("d", [math.inf]) * count for _ in range(count)]
+    gaps = any(value is None for vector in vectors for value in vector)
+    # Without a gap no value is None, so the vectors are distances in full.
+    exact = cast("list[tuple[float, ...]]", vectors)
+    largest = 0.0
+    unrelated: list[tuple[int, int]] = []
+    for first in range(count):
+        for second in range(first + 1, count):
+            if gaps:
+                shared = [
+                    (x, y) for x, y in zip(vectors[first], vectors[second]) if x is not None and y is not None
+                ]
+                if not shared:
+                    unrelated.append((first, second))
+                    continue
+                squares = sum((x - y) ** 2 for x, y in shared)
+                distance = math.sqrt(squares * len(vectors[first]) / len(shared))
+            else:
+                distance = math.dist(exact[first], exact[second])
+            distances[first][second] = distances[second][first] = distance
+            largest = max(largest, distance)
+    for first, second in unrelated:
+        distances[first][second] = distances[second][first] = largest + 1.0
+    return distances
+
+
+def _cluster_order(vectors: list[tuple[float | None, ...]], labels: tuple[str, ...]) -> list[int]:
+    """Leaf order of an average-linkage clustering, the branch with the lower mean first."""
+    count = len(vectors)
+    if count < 3:
+        return sorted(range(count), key=lambda index: (_mean(vectors[index]), labels[index]))
+    distances = _heatmap_distances(vectors)
+    leaves = [[index] for index in range(count)]
+    keys = [(_mean(vectors[index]), labels[index]) for index in range(count)]
+    alive = set(range(count))
+    chain: list[int] = []
+    while len(alive) > 1:
+        if not chain:
+            chain.append(min(alive))
+        # Follow nearest neighbours until two clusters are each other's nearest.
+        while True:
+            row = distances[chain[-1]]
+            nearest = min(row)
+            if len(chain) > 1 and row[chain[-2]] <= nearest:
+                break
+            chain.append(row.index(nearest))
+        first, second = chain.pop(), chain.pop()
+        size_first, size_second = len(leaves[first]), len(leaves[second])
+        total = size_first + size_second
+        alive.remove(second)
+        for other in alive:
+            if other != first:
+                distance = (size_first * distances[first][other] + size_second * distances[second][other]) / total
+                distances[first][other] = distances[other][first] = distance
+            distances[other][second] = math.inf
+        low, high = sorted((first, second), key=lambda index: keys[index])
+        merged = leaves[low] + leaves[high]
+        keys[first] = (
+            (keys[first][0] * size_first + keys[second][0] * size_second) / total,
+            keys[low][1],
+        )
+        leaves[first] = merged
+    return leaves[alive.pop()]
+
+
+def _mean(values: tuple[float | None, ...]) -> float:
+    present = [value for value in values if value is not None]
+    return sum(present) / max(1, len(present))
+
+
 def _heatmap_order(matrix: HeatmapMatrix, *, cluster_rows: bool, cluster_cols: bool) -> tuple[list[int], list[int]]:
     row_order = list(range(len(matrix.row_labels)))
     col_order = list(range(len(matrix.column_labels)))
+    for wanted, name, count in (
+        (cluster_rows, "cluster_rows", len(row_order)),
+        (cluster_cols, "cluster_cols", len(col_order)),
+    ):
+        if wanted and count > HEATMAP_CLUSTER_LIMIT:
+            raise ValueError(
+                f"Heatmap clusters at most {HEATMAP_CLUSTER_LIMIT} rows or columns and this matrix has {count}: "
+                f"switch {name} off"
+            )
     if cluster_rows:
-        row_order.sort(
-            key=lambda index: (
-                sum(value for value in matrix.values[index] if value is not None)
-                / max(1, sum(1 for value in matrix.values[index] if value is not None)),
-                matrix.row_labels[index],
-            )
-        )
+        row_order = _cluster_order(list(matrix.values), matrix.row_labels)
     if cluster_cols:
-        col_order.sort(
-            key=lambda index: (
-                sum(row[index] for row in matrix.values if row[index] is not None)
-                / max(1, sum(1 for row in matrix.values if row[index] is not None)),
-                matrix.column_labels[index],
-            )
-        )
+        col_order = _cluster_order(list(zip(*matrix.values)), matrix.column_labels)
     return row_order, col_order
 
 
@@ -1544,19 +1627,48 @@ def _rgb_to_hex(colour: tuple[int, int, int]) -> str:
     return f"#{colour[0]:02X}{colour[1]:02X}{colour[2]:02X}"
 
 
+#: Colour stops from the lowest value to the highest; a name with ``_r`` more or
+#: less than these runs the other way.
+HEATMAP_COLOUR_STOPS: dict[str, list[tuple[int, int, int]]] = {
+    "viridis": [(68, 1, 84), (59, 82, 139), (33, 145, 140), (94, 201, 98), (253, 231, 37)],
+    "magma": [(0, 0, 4), (81, 18, 124), (183, 55, 121), (252, 137, 97), (252, 253, 191)],
+    "blues": [(239, 246, 255), (147, 197, 253), (37, 99, 235), (30, 64, 175)],
+    "rdylbu_r": [(49, 54, 149), (116, 173, 209), (255, 255, 191), (244, 109, 67), (165, 0, 38)],
+    "rdbu": [
+        (103, 0, 31),
+        (178, 24, 43),
+        (214, 96, 77),
+        (244, 165, 130),
+        (253, 219, 199),
+        (247, 247, 247),
+        (209, 229, 240),
+        (146, 197, 222),
+        (67, 147, 195),
+        (33, 102, 172),
+        (5, 48, 97),
+    ],
+}
+HEATMAP_COLOUR_ALIASES = {"blue": "blues", "redblue": "rdbu_r"}
+
+
+def _heatmap_stops(colormap: str) -> list[tuple[int, int, int]] | None:
+    name = str(colormap or "RdYlBu_r").strip().lower()
+    name = HEATMAP_COLOUR_ALIASES.get(name, name)
+    if name in HEATMAP_COLOUR_STOPS:
+        return HEATMAP_COLOUR_STOPS[name]
+    other_way = name[:-2] if name.endswith("_r") else f"{name}_r"
+    if other_way in HEATMAP_COLOUR_STOPS:
+        return HEATMAP_COLOUR_STOPS[other_way][::-1]
+    return None
+
+
 def _heatmap_cell_colour(value: float | None, *, low: float, high: float, colormap: str) -> str:
     if value is None:
         return "#E5E7EB"
     ratio = 0.5 if math.isclose(low, high) else (value - low) / (high - low)
-    palette = str(colormap or "RdYlBu_r").strip().lower()
-    if palette in {"viridis", "magma"}:
-        stops = [(68, 1, 84), (59, 82, 139), (33, 145, 140), (94, 201, 98), (253, 231, 37)]
-    elif palette in {"blues", "blue"}:
-        stops = [(239, 246, 255), (147, 197, 253), (37, 99, 235), (30, 64, 175)]
-    elif palette in {"redblue", "rdbu", "rdylbu_r", "rdbu_r"}:
-        stops = [(49, 54, 149), (116, 173, 209), (255, 255, 191), (244, 109, 67), (165, 0, 38)]
-    else:
-        stops = [(49, 54, 149), (116, 173, 209), (255, 255, 191), (244, 109, 67), (165, 0, 38)]
+    stops = _heatmap_stops(colormap)
+    if stops is None:
+        raise ValueError(f"Unsupported heatmap colormap: {colormap}")
     scaled = _clamp(ratio, 0.0, 1.0) * (len(stops) - 1)
     start_index = min(int(math.floor(scaled)), len(stops) - 2)
     local_ratio = scaled - start_index
@@ -2197,6 +2309,7 @@ def _read_vcf_records(path: Path) -> list[VCFRecord]:
                     quality=quality,
                     depth=depth,
                     svtype=_vcf_info_value(fields[7], "SVTYPE"),
+                    identifier=fields[2],
                 )
             )
 
@@ -2414,21 +2527,14 @@ def _read_circos_variants(path_value: Any) -> list[CircosVariant]:
     path_text = str(path_value or "").strip()
     if not path_text:
         return []
-    path = Path(path_text)
-    records = _read_vcf_records(path)
-    variants: list[CircosVariant] = []
-    with path.open("r", encoding="utf-8-sig") as handle:
-        record_index = 0
-        for raw_line in handle:
-            line = raw_line.strip()
-            if not line or line.startswith("#"):
-                continue
-            fields = line.split("\t")
-            record = records[record_index]
-            record_index += 1
-            identifier = fields[2] if len(fields) > 2 and fields[2] != "." else f"{record.chromosome}:{record.position}"
-            variants.append(CircosVariant(record.chromosome, record.position, identifier))
-    return variants
+    return [
+        CircosVariant(
+            record.chromosome,
+            record.position,
+            record.identifier if record.identifier != "." else f"{record.chromosome}:{record.position}",
+        )
+        for record in _read_vcf_records(Path(path_text))
+    ]
 
 
 def _circos_sector_angles(
@@ -2480,13 +2586,19 @@ def _require_track_file(path_value: Any) -> Path:
     return path
 
 
+def _open_igv_track(path: Path) -> io.TextIOBase:
+    if path.suffix.lower() in {".gz", ".bgz"}:
+        return gzip.open(path, "rt", encoding="utf-8-sig")
+    return path.open("r", encoding="utf-8-sig")
+
+
 def _read_igv_variants(path_value: Any, *, region: tuple[str, int, int]) -> list[IGVVariant]:
     if not str(path_value or "").strip():
         return []
     path = _require_track_file(path_value)
     chromosome, start, end = region
     variants: list[IGVVariant] = []
-    with path.open("r", encoding="utf-8-sig") as handle:
+    with _open_igv_track(path) as handle:
         for raw_line in handle:
             line = raw_line.strip()
             if not line or line.startswith("#"):
@@ -2520,13 +2632,16 @@ def _read_igv_annotations(path_value: Any, *, region: tuple[str, int, int]) -> l
     path = _require_track_file(path_value)
     chromosome, region_start, region_end = region
     annotations: list[IGVAnnotation] = []
-    with path.open("r", encoding="utf-8-sig") as handle:
+    with _open_igv_track(path) as handle:
         for line_number, raw_line in enumerate(handle, start=1):
             line = raw_line.strip()
             if not line or line.startswith("#"):
                 continue
             fields = line.split("\t")
-            if len(fields) >= 9:
+            # A BED9 or BED12 line has as many columns as GTF and GFF, but holds
+            # its start in column 2.
+            is_gff = len(fields) >= 9 and fields[3].isdigit() and fields[4].isdigit() and not fields[1].isdigit()
+            if is_gff:
                 chrom = fields[0]
                 feature_type = fields[2]
                 start_text = fields[3]
@@ -2547,9 +2662,10 @@ def _read_igv_annotations(path_value: Any, *, region: tuple[str, int, int]) -> l
             end_value = _parse_float(end_text)
             if start_value is None or end_value is None:
                 continue
-            feature_start = int(start_value)
+            # BED counts from 0; positions here count from 1 with both ends included.
+            feature_start = int(start_value) + (0 if is_gff else 1)
             feature_end = int(end_value)
-            if feature_end < region_start or feature_start > region_end:
+            if max(feature_start, feature_end) < region_start or feature_start > region_end:
                 continue
             annotations.append(
                 IGVAnnotation(
@@ -3854,6 +3970,31 @@ if (window.Plotly) {{
     path.write_text(document, encoding="utf-8")
 
 
+#: Lengths in pixels of the dashes and gaps of a line, as the SVG draws them.
+LINE_DASHES: dict[str, tuple[int, ...]] = {
+    "dashed": (8, 5),
+    "dotted": (2, 5),
+    "dashdot": (8, 4, 2, 4),
+}
+
+
+def _marker_outline(marker: str, x: float, y: float) -> list[tuple[float, float]]:
+    """The corners of a square, triangle, diamond or five-point star around (x, y)."""
+    if marker == "s":
+        return [(x - 3.5, y - 3.5), (x + 3.5, y - 3.5), (x + 3.5, y + 3.5), (x - 3.5, y + 3.5)]
+    if marker == "^":
+        return [(x, y - 4.5), (x - 4.5, y + 4.0), (x + 4.5, y + 4.0)]
+    if marker == "D":
+        return [(x, y - 5.0), (x + 5.0, y), (x, y + 5.0), (x - 5.0, y)]
+    return [
+        (
+            x + math.cos(-math.pi / 2 + index * math.pi / 5) * (6.0 if index % 2 == 0 else 2.5),
+            y + math.sin(-math.pi / 2 + index * math.pi / 5) * (6.0 if index % 2 == 0 else 2.5),
+        )
+        for index in range(10)
+    ]
+
+
 def _render_line_svg(
     path: Path,
     *,
@@ -3922,7 +4063,7 @@ def _render_line_svg(
         ]
     )
 
-    marker_name = str(marker or "none").strip().lower()
+    marker_name = str(marker or "none").strip()
     for series_index, item in enumerate(series):
         colour = _line_colour(palette, series_index)
         ordered_points = sorted(item.points, key=lambda point: point[0])
@@ -3940,7 +4081,13 @@ def _render_line_svg(
             for x, y in ordered_points:
                 px = _project_xy_x(x, bounds, layout)
                 py = _project_xy_y(y, bounds, layout)
-                if marker_name == "s":
+                if marker_name in {"D", "*"}:
+                    corners = " ".join(f"{cx:.2f},{cy:.2f}" for cx, cy in _marker_outline(marker_name, px, py))
+                    parts.append(
+                        f'<polygon class="line-marker" data-series="{series_attr}" points="{corners}" '
+                        f'fill="{colour}" stroke="#ffffff" stroke-width="0.8"/>'
+                    )
+                elif marker_name == "s":
                     parts.append(
                         f'<rect class="line-marker" data-series="{series_attr}" x="{px - 3.5:.2f}" '
                         f'y="{py - 3.5:.2f}" width="7" height="7" fill="{colour}" '
@@ -3986,12 +4133,14 @@ def _render_line_png(
     title: str = "",
     x_label: str = "",
     y_label: str = "",
+    line_style: str = "solid",
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
     background = (248, 250, 252)
     axis = (17, 24, 39)
     frame = (203, 213, 225)
     grid = (226, 232, 240)
+    dashes = LINE_DASHES.get(line_style, ())
 
     x0 = layout.left
     x1 = layout.width - layout.right
@@ -4013,7 +4162,8 @@ def _render_line_png(
             _draw_line(pixels, layout.width, layout.height, x, y0, x, y1, grid)
             _draw_line(pixels, layout.width, layout.height, x0, y, x1, y, grid)
 
-    marker_name = str(marker or "none").strip().lower()
+    marker_name = str(marker or "none").strip()
+    drawn: list[tuple[int, int]] = []
     for series_index, item in enumerate(series):
         colour = _hex_to_rgb(_line_colour(palette, series_index))
         ordered_points = sorted(item.points, key=lambda point: point[0])
@@ -4024,13 +4174,11 @@ def _render_line_png(
             )
             for x, y in ordered_points
         ]
-        for point_index in range(1, len(projected)):
-            x_start, y_start = projected[point_index - 1]
-            x_end, y_end = projected[point_index]
-            _draw_line(pixels, layout.width, layout.height, x_start, y_start, x_end, y_end, colour)
+        drawn.extend(projected)
+        _draw_dashed_path(pixels, layout, projected, dashes, colour)
         if marker_name != "none":
             for x, y in projected:
-                _draw_circle(pixels, layout.width, layout.height, x, y, 4, colour)
+                _draw_marker(pixels, layout, marker_name, x, y, colour)
 
     _draw_xy_labels(
         pixels,
@@ -4043,8 +4191,90 @@ def _render_line_png(
         x_label=x_label,
         y_label=y_label,
     )
+    _draw_line_legend(pixels, layout, series, palette, dashes, marker_name, drawn)
 
     _write_png(path, layout.width, layout.height, pixels)
+
+
+def _draw_dashed_path(
+    pixels: bytearray,
+    layout: PlotLayout,
+    points: list[tuple[int, int]],
+    dashes: tuple[int, ...],
+    colour: tuple[int, int, int],
+) -> None:
+    """Join the points, leaving the gaps of ``dashes``; the pattern runs on from one piece to the next."""
+    if not dashes:
+        for (x0, y0), (x1, y1) in zip(points, points[1:]):
+            _draw_line(pixels, layout.width, layout.height, x0, y0, x1, y1, colour)
+        return
+    ends = [sum(dashes[: index + 1]) for index in range(len(dashes))]
+    travelled = 0.0
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        length = math.hypot(x1 - x0, y1 - y0)
+        steps = max(1, int(math.ceil(length)))
+        for step in range(steps + 1):
+            along = (travelled + length * step / steps) % ends[-1]
+            piece = next(index for index, end in enumerate(ends) if along < end)
+            if piece % 2 == 0:
+                x = int(round(x0 + (x1 - x0) * step / steps))
+                y = int(round(y0 + (y1 - y0) * step / steps))
+                _set_pixel(pixels, layout.width, layout.height, x, y, colour)
+        travelled += length
+
+
+def _draw_marker(
+    pixels: bytearray,
+    layout: PlotLayout,
+    marker: str,
+    x: int,
+    y: int,
+    colour: tuple[int, int, int],
+) -> None:
+    if marker == "o":
+        _draw_circle(pixels, layout.width, layout.height, x, y, 4, colour)
+        return
+    corners = _marker_outline(marker, x, y)
+    edges = list(zip(corners, corners[1:] + corners[:1]))
+    for row in range(y - 6, y + 7):
+        crossings = sorted(
+            ax + (row - ay) * (bx - ax) / (by - ay) for (ax, ay), (bx, by) in edges if (ay <= row) != (by <= row)
+        )
+        for left, right in zip(crossings[::2], crossings[1::2]):
+            for column in range(int(math.ceil(left)), int(math.floor(right)) + 1):
+                _set_pixel(pixels, layout.width, layout.height, column, row, colour)
+
+
+def _draw_line_legend(
+    pixels: bytearray,
+    layout: PlotLayout,
+    series: list[LineSeries],
+    palette: str,
+    dashes: tuple[int, ...],
+    marker: str,
+    points: list[tuple[int, int]],
+) -> None:
+    """Name the first eight series beside a piece of their line, in the emptier top corner."""
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
+    names = [_cut(item.name, 24) for item in series[:8]]
+    if not names:
+        return
+    wide = max(font.text_width(name, 1) for name in names) + 40
+    low = layout.top + 12 + len(names) * 15
+
+    def covered(left: int) -> int:
+        return sum(left - 6 <= x <= left + wide and y <= low for x, y in points)
+
+    # On a tie the right corner, where the SVG has it.
+    left = min(layout.width - layout.right - wide, layout.left + 10, key=covered)
+    for index, name in enumerate(names):
+        colour = _hex_to_rgb(_line_colour(palette, index))
+        y = layout.top + 12 + index * 15
+        _draw_dashed_path(pixels, layout, [(left, y), (left + 28, y)], dashes, colour)
+        if marker != "none":
+            _draw_marker(pixels, layout, marker, left + 14, y, colour)
+        font.draw_text(pixels, layout.width, layout.height, left + 34, y - 3, name, (51, 65, 85), 1)
 
 
 def _draw_xy_labels(
@@ -4336,10 +4566,25 @@ def _render_heatmap_png(
     vmax: float | None,
     cluster_rows: bool,
     cluster_cols: bool,
+    title: str = "",
+    show_rownames: bool = False,
+    show_colnames: bool = False,
 ) -> None:
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
     background = (248, 250, 252)
     frame = (203, 213, 225)
+    # Make room for the names, up to three tenths of the picture.
+    if show_rownames:
+        longest = max((len(label) for label in matrix.row_labels), default=0)
+        layout = replace(layout, left=max(layout.left, min(int(layout.width * 0.3), font.char_width(1) * longest + 12)))
+    if show_colnames:
+        longest = max((len(label) for label in matrix.column_labels), default=0)
+        layout = replace(
+            layout,
+            bottom=max(layout.bottom, min(int(layout.height * 0.3), font.char_width(1) * longest + 16)),
+        )
     row_order, col_order = _heatmap_order(
         matrix,
         cluster_rows=cluster_rows,
@@ -4375,22 +4620,110 @@ def _render_heatmap_png(
     _draw_line(pixels, layout.width, layout.height, x1, y0, x1, y1, frame)
     _draw_line(pixels, layout.width, layout.height, x1, y1, x0, y1, frame)
     _draw_line(pixels, layout.width, layout.height, x0, y1, x0, y0, frame)
+
+    ink = (17, 24, 39)
+    grey = (71, 85, 105)
+    if title:
+        scale = font.fit_scale(title, max(40, layout.plot_width), preferred=2)
+        font.draw_text_centered(pixels, layout.width, layout.height, layout.width // 2, 6, title, ink, scale)
+
+    # The colour key, above the top right corner.
+    key_width = 120
+    key_x = max(x0, x1 - key_width)
+    key_y = max(24, y0 - 24)
+    for step in range(key_width):
+        value = low + (high - low) * step / (key_width - 1)
+        colour = _hex_to_rgb(_heatmap_cell_colour(value, low=low, high=high, colormap=colormap))
+        for y in range(key_y, key_y + 8):
+            _set_pixel(pixels, layout.width, layout.height, key_x + step, y, colour)
+    font.draw_text(pixels, layout.width, layout.height, key_x, key_y + 11, f"{low:.3g}", grey, 1)
+    high_text = f"{high:.3g}"
+    font.draw_text(
+        pixels,
+        layout.width,
+        layout.height,
+        key_x + key_width - font.text_width(high_text, 1),
+        key_y + 11,
+        high_text,
+        grey,
+        1,
+    )
+
+    if show_rownames:
+        room = max(1, (x0 - 8) // font.char_width(1))
+        every = max(1, math.ceil((font.GLYPH_H + 2) / cell_height))
+        for display_row, row_index in enumerate(row_order):
+            if display_row % every:
+                continue
+            label = _cut(matrix.row_labels[row_index], room)
+            centre = int(round(y0 + (display_row + 0.5) * cell_height))
+            font.draw_text(
+                pixels,
+                layout.width,
+                layout.height,
+                x0 - 4 - font.text_width(label, 1),
+                centre - font.GLYPH_H // 2,
+                label,
+                grey,
+                1,
+            )
+
+    if show_colnames:
+        labels = [matrix.column_labels[index] for index in col_order]
+        upright = any(font.text_width(label, 1) > cell_width - 2 for label in labels)
+        room = max(1, ((layout.height - y1 - 10) if upright else int(cell_width)) // font.char_width(1))
+        every = max(1, math.ceil((font.GLYPH_H + 2) / cell_width))
+        for display_col, label in enumerate(labels):
+            if display_col % every:
+                continue
+            centre = int(round(x0 + (display_col + 0.5) * cell_width))
+            if upright:
+                _draw_text_upwards(
+                    pixels, layout, centre - font.GLYPH_H // 2, y1 + 6, _cut(label, room), grey
+                )
+            else:
+                font.draw_text_centered(
+                    pixels, layout.width, layout.height, centre, y1 + 6, _cut(label, room), grey, 1
+                )
+
     _write_png(path, layout.width, layout.height, pixels)
 
 
-def _plotly_heatmap_colorscale(colormap: str) -> str:
-    palette = str(colormap or "RdYlBu_r").strip().lower()
-    if palette in {"viridis"}:
+def _cut(text: str, room: int) -> str:
+    """``text`` shortened to ``room`` characters, ending in a dot when cut."""
+    return text if len(text) <= room else text[: max(0, room - 1)] + "."
+
+
+def _draw_text_upwards(
+    pixels: bytearray,
+    layout: PlotLayout,
+    x: int,
+    y: int,
+    text: str,
+    colour: tuple[int, int, int],
+) -> None:
+    """Write ``text`` reading from bottom to top, its last letter at the top (x, y)."""
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
+    width, height = font.text_width(text, 1), font.GLYPH_H
+    flat = bytearray(width * height * 3)
+    font.draw_text(flat, width, height, 0, 0, text, (255, 255, 255), 1)
+    for row in range(height):
+        for column in range(width):
+            if flat[(row * width + column) * 3]:
+                _set_pixel(pixels, layout.width, layout.height, x + row, y + width - 1 - column, colour)
+
+
+def _plotly_heatmap_colorscale(colormap: str) -> str | list[list[Any]]:
+    """The colours of the drawn formats.
+
+    Of these names Plotly has only Viridis as they draw it: it has no RdYlBu and
+    no Magma, and its Blues and RdBu run the other way.
+    """
+    if str(colormap or "").strip().lower() == "viridis":
         return "Viridis"
-    if palette in {"magma"}:
-        return "Magma"
-    if palette in {"blues", "blue"}:
-        return "Blues"
-    if palette in {"redblue", "rdbu", "rdbu_r"}:
-        return "RdBu"
-    if palette in {"rdylbu_r"}:
-        return "RdYlBu"
-    return "RdYlBu"
+    stops = _heatmap_stops(colormap) or HEATMAP_COLOUR_STOPS["rdylbu_r"]
+    return [[index / (len(stops) - 1), _rgb_to_hex(stop)] for index, stop in enumerate(stops)]
 
 
 def _render_heatmap_html(
@@ -5915,6 +6248,15 @@ def _draw_panel_histogram_png(
     )
 
 
+#: The tracks of the circos plot and their colours.
+CIRCOS_PLOT_LEGEND = (
+    ("Genes", "#16A34A"),
+    ("Variants", "#DC2626"),
+    ("CNV gain", "#DC2626"),
+    ("CNV loss", "#2563EB"),
+)
+
+
 def _render_circos_svg(
     path: Path,
     *,
@@ -6011,9 +6353,7 @@ def _render_circos_svg(
 
     legend_x = layout.left
     legend_y = layout.height - layout.bottom + 24
-    for index, (label, colour) in enumerate(
-        [("Genes", "#16A34A"), ("Variants", "#DC2626"), ("CNV gain/loss", "#9333EA")]
-    ):
+    for index, (label, colour) in enumerate(CIRCOS_PLOT_LEGEND):
         x = legend_x + index * 120
         parts.append(
             f'<line x1="{x}" y1="{legend_y}" x2="{x + 20}" y2="{legend_y}" '
@@ -6266,7 +6606,10 @@ def _render_circos_png(
     cnvs: list[CircosInterval],
     outer_gap: float,
     layout: PlotLayout,
+    title: str = "",
 ) -> None:
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
     cx = layout.width / 2
     cy = layout.height / 2 + 12
@@ -6343,6 +6686,24 @@ def _render_circos_png(
             colour,
         )
 
+    ink = (17, 24, 39)
+    grey = (51, 65, 85)
+    if title:
+        scale = font.fit_scale(title, max(40, layout.width - 8), preferred=2)
+        font.draw_text_centered(pixels, layout.width, layout.height, layout.width // 2, 6, title, ink, scale)
+    for chromosome in chromosomes:
+        start_angle, end_angle = sectors[chromosome.name]
+        x, y = _circos_point(cx, cy, outer_radius + 24, (start_angle + end_angle) / 2)
+        font.draw_text_centered(
+            pixels, layout.width, layout.height, int(round(x)), int(round(y)) - 3, chromosome.name, grey, 1
+        )
+    legend_y = layout.height - layout.bottom + 24
+    for index, (label, hex_colour) in enumerate(CIRCOS_PLOT_LEGEND):
+        x = layout.left + index * 90
+        for row in range(legend_y - 2, legend_y + 3):
+            _draw_line(pixels, layout.width, layout.height, x, row, x + 18, row, _hex_to_rgb(hex_colour))
+        font.draw_text(pixels, layout.width, layout.height, x + 24, legend_y - 3, label, grey, 1)
+
     _write_png(path, layout.width, layout.height, pixels)
 
 
@@ -6364,9 +6725,20 @@ def _draw_arc_pixels(
         _draw_circle(pixels, layout.width, layout.height, int(round(x)), int(round(y)), thickness, colour)
 
 
-def _igv_project_x(position: int, region: tuple[str, int, int], layout: PlotLayout) -> float:
+def _igv_project_x(position: float, region: tuple[str, int, int], layout: PlotLayout) -> float:
+    """The left edge of a base; the region includes both of its ends."""
     _, start, end = region
-    return layout.left + ((position - start) / max(1, end - start)) * layout.plot_width
+    return layout.left + ((position - start) / max(1, end + 1 - start)) * layout.plot_width
+
+
+def _igv_depth_tracks(
+    coverage: list[CoverageBin], signal: list[CoverageBin]
+) -> list[tuple[str, str, str, list[CoverageBin]]]:
+    """Key, name, colour and bins of each depth track: the BAM and the BigWig input each get their own."""
+    if coverage and signal:
+        return [("coverage", "BAM coverage", "#475569", coverage), ("signal", "Signal", "#0891B2", signal)]
+    bins = coverage or signal
+    return [("coverage", "Coverage", "#475569", bins)] if bins else []
 
 
 def _igv_track_layout(layout: PlotLayout, track_count: int) -> list[tuple[float, float, float, float]]:
@@ -6388,10 +6760,10 @@ def _render_igv_svg(
     annotations: list[IGVAnnotation],
     title: str,
     layout: PlotLayout,
+    signal: list[CoverageBin] | None = None,
 ) -> None:
-    tracks: list[tuple[str, str]] = []
-    if coverage:
-        tracks.append(("coverage", "Coverage"))
+    depth = {key: (colour, bins) for key, _, colour, bins in _igv_depth_tracks(coverage, signal or [])}
+    tracks = [(key, label) for key, label, _, _ in _igv_depth_tracks(coverage, signal or [])]
     if variants:
         tracks.append(("variants", "Variants"))
     if annotations:
@@ -6422,8 +6794,9 @@ def _render_igv_svg(
             'font-family="Arial, sans-serif" font-size="11" fill="#334155">'
             f"{html.escape(track_label)}</text>"
         )
-        if track_key == "coverage":
-            _append_igv_coverage_svg(parts, coverage, region, layout, y, height)
+        if track_key in depth:
+            colour, bins = depth[track_key]
+            _append_igv_coverage_svg(parts, bins, region, layout, y, height, colour)
         elif track_key == "variants":
             _append_igv_variants_svg(parts, variants, region, layout, y, height)
         elif track_key == "annotations":
@@ -6449,6 +6822,7 @@ def _append_igv_coverage_svg(
     layout: PlotLayout,
     y: float,
     height: float,
+    colour: str,
 ) -> None:
     max_cov = max([item.coverage for item in coverage] + [1.0])
     baseline = y + height - 8
@@ -6458,7 +6832,7 @@ def _append_igv_coverage_svg(
         bar_height = (item.coverage / max_cov) * max(1.0, height - 18)
         parts.append(
             f'<rect class="igv-coverage-bin" x="{x0:.2f}" y="{baseline - bar_height:.2f}" '
-            f'width="{max(1.0, x1 - x0):.2f}" height="{bar_height:.2f}" fill="#475569" '
+            f'width="{max(1.0, x1 - x0):.2f}" height="{bar_height:.2f}" fill="{colour}" '
             f'data-coverage="{item.coverage:.6g}"/>'
         )
 
@@ -6472,7 +6846,7 @@ def _append_igv_variants_svg(
     height: float,
 ) -> None:
     for variant in variants:
-        x = _igv_project_x(variant.position, region, layout)
+        x = _igv_project_x(variant.position + 0.5, region, layout)
         parts.append(
             f'<line class="igv-variant" x1="{x:.2f}" y1="{y + 8:.2f}" x2="{x:.2f}" y2="{y + height - 8:.2f}" '
             'stroke="#DC2626" stroke-width="2" stroke-linecap="round" '
@@ -6493,7 +6867,7 @@ def _append_igv_annotations_svg(
     baseline = y + height / 2
     for annotation in annotations:
         x0 = _igv_project_x(annotation.start, region, layout)
-        x1 = _igv_project_x(annotation.end, region, layout)
+        x1 = _igv_project_x(annotation.end + 1, region, layout)
         colour = "#2563EB" if annotation.strand != "-" else "#16A34A"
         parts.append(
             f'<rect class="igv-gene" x="{x0:.2f}" y="{baseline - 8:.2f}" '
@@ -6524,10 +6898,10 @@ def _render_igv_html(
     annotations: list[IGVAnnotation],
     title: str,
     layout: PlotLayout,
+    signal: list[CoverageBin] | None = None,
 ) -> None:
-    tracks: list[tuple[str, str]] = []
-    if coverage:
-        tracks.append(("coverage", "Coverage"))
+    depth = {key: (colour, bins) for key, _, colour, bins in _igv_depth_tracks(coverage, signal or [])}
+    tracks = [(key, label) for key, label, _, _ in _igv_depth_tracks(coverage, signal or [])]
     if variants:
         tracks.append(("variants", "Variants"))
     if annotations:
@@ -6563,7 +6937,7 @@ def _render_igv_html(
         yaxis_layout_name = "yaxis" if index == 1 else f"yaxis{index}"
         plot_layout[xaxis_layout_name] = {
             "title": "Position" if index == len(tracks) else "",
-            "range": [start, end],
+            "range": [start, end + 1],
             "domain": [0, 1],
             "anchor": yaxis_name,
             "showgrid": True,
@@ -6578,21 +6952,22 @@ def _render_igv_html(
             "zeroline": False,
         }
 
-        if track_key == "coverage":
-            max_cov = max([item.coverage for item in coverage] + [1.0])
+        if track_key in depth:
+            colour, bins = depth[track_key]
+            max_cov = max([item.coverage for item in bins] + [1.0])
             traces.append(
                 {
                     "type": "bar",
-                    "name": "Coverage",
-                    "x": [(item.start + item.end) / 2 for item in coverage],
-                    "y": [item.coverage for item in coverage],
-                    "width": [max(1, item.end - item.start) for item in coverage],
-                    "customdata": [[item.chromosome, item.start, item.end, item.coverage] for item in coverage],
+                    "name": track_label,
+                    "x": [(item.start + item.end) / 2 for item in bins],
+                    "y": [item.coverage for item in bins],
+                    "width": [max(1, item.end - item.start) for item in bins],
+                    "customdata": [[item.chromosome, item.start, item.end - 1, item.coverage] for item in bins],
                     "hovertemplate": (
                         "%{customdata[0]}:%{customdata[1]}-%{customdata[2]}<br>"
-                        "coverage: %{customdata[3]}<extra>Coverage</extra>"
+                        f"coverage: %{{customdata[3]}}<extra>{track_label}</extra>"
                     ),
-                    "marker": {"color": "#475569", "opacity": 0.82},
+                    "marker": {"color": colour, "opacity": 0.82},
                     "xaxis": xaxis_name,
                     "yaxis": yaxis_name,
                 }
@@ -6604,7 +6979,11 @@ def _render_igv_html(
                     "type": "scatter",
                     "mode": "lines+markers",
                     "name": "Variants",
-                    "x": [position for variant in variants for position in (variant.position, variant.position, None)],
+                    "x": [
+                        position
+                        for variant in variants
+                        for position in (variant.position + 0.5, variant.position + 0.5, None)
+                    ],
                     "y": [value for _ in variants for value in (0, 1, None)],
                     "customdata": [
                         data
@@ -6636,7 +7015,7 @@ def _render_igv_html(
                         "type": "scatter",
                         "mode": "lines+markers",
                         "name": "Annotations",
-                        "x": [annotation.start, annotation.end],
+                        "x": [annotation.start, annotation.end + 1],
                         "y": [y_value, y_value],
                         "text": [annotation.name, annotation.name],
                         "customdata": [
@@ -6721,19 +7100,24 @@ def _render_igv_png(
     variants: list[IGVVariant],
     annotations: list[IGVAnnotation],
     layout: PlotLayout,
+    signal: list[CoverageBin] | None = None,
+    title: str = "",
 ) -> None:
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
-    tracks: list[str] = []
-    if coverage:
-        tracks.append("coverage")
+    depth = {key: (colour, bins) for key, _, colour, bins in _igv_depth_tracks(coverage, signal or [])}
+    tracks = [(key, label) for key, label, _, _ in _igv_depth_tracks(coverage, signal or [])]
     if variants:
-        tracks.append("variants")
+        tracks.append(("variants", "Variants"))
     if annotations:
-        tracks.append("annotations")
+        tracks.append(("annotations", "Annotations"))
     track_boxes = _igv_track_layout(layout, len(tracks))
     frame = (203, 213, 225)
     background = (248, 250, 252)
-    for track_key, (x, y, width, height) in zip(tracks, track_boxes):
+    ink = (17, 24, 39)
+    grey = (71, 85, 105)
+    for (track_key, track_label), (x, y, width, height) in zip(tracks, track_boxes):
         x0 = int(round(x))
         y0 = int(round(y))
         x1 = int(round(x + width))
@@ -6745,12 +7129,29 @@ def _render_igv_png(
         _draw_line(pixels, layout.width, layout.height, x1, y0, x1, y1, frame)
         _draw_line(pixels, layout.width, layout.height, x1, y1, x0, y1, frame)
         _draw_line(pixels, layout.width, layout.height, x0, y1, x0, y0, frame)
-        if track_key == "coverage":
-            _draw_igv_coverage_png(pixels, layout, coverage, region, y, height)
+        if track_key in depth:
+            colour, bins = depth[track_key]
+            _draw_igv_coverage_png(pixels, layout, bins, region, y, height, _hex_to_rgb(colour))
         elif track_key == "variants":
             _draw_igv_variants_png(pixels, layout, variants, region, y, height)
         elif track_key == "annotations":
             _draw_igv_annotations_png(pixels, layout, annotations, region, y, height)
+        font.draw_text(pixels, layout.width, layout.height, x0 + 4, y0 + 4, track_label, ink, 1)
+
+    chromosome, start, end = region
+    left, right = layout.left, layout.width - layout.right
+    if title:
+        scale = font.fit_scale(title, max(40, layout.width - 8), preferred=2)
+        font.draw_text_centered(pixels, layout.width, layout.height, layout.width // 2, 6, title, ink, scale)
+    font.draw_text_centered(
+        pixels, layout.width, layout.height, layout.width // 2, layout.top - 14, f"{chromosome}:{start}-{end}", grey, 1
+    )
+    axis_y = layout.height - layout.bottom + 18
+    _draw_line(pixels, layout.width, layout.height, left, axis_y, right, axis_y, ink)
+    font.draw_text(pixels, layout.width, layout.height, left, axis_y + 8, str(start), grey, 1)
+    font.draw_text(
+        pixels, layout.width, layout.height, right - font.text_width(str(end), 1), axis_y + 8, str(end), grey, 1
+    )
     _write_png(path, layout.width, layout.height, pixels)
 
 
@@ -6761,6 +7162,7 @@ def _draw_igv_coverage_png(
     region: tuple[str, int, int],
     y: float,
     height: float,
+    colour: tuple[int, int, int],
 ) -> None:
     max_cov = max([item.coverage for item in coverage] + [1.0])
     baseline = int(round(y + height - 8))
@@ -6770,7 +7172,7 @@ def _draw_igv_coverage_png(
         bar_height = int(round((item.coverage / max_cov) * max(1.0, height - 18)))
         for py in range(baseline - bar_height, baseline + 1):
             for px in range(x0, max(x0, x1) + 1):
-                _set_pixel(pixels, layout.width, layout.height, px, py, (71, 85, 105))
+                _set_pixel(pixels, layout.width, layout.height, px, py, colour)
 
 
 def _draw_igv_variants_png(
@@ -6781,11 +7183,26 @@ def _draw_igv_variants_png(
     y: float,
     height: float,
 ) -> None:
-    for variant in variants:
-        x = int(round(_igv_project_x(variant.position, region, layout)))
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
+    written_to = 0
+    for variant in sorted(variants, key=lambda item: item.position):
+        x = int(round(_igv_project_x(variant.position + 0.5, region, layout)))
         _draw_line(
             pixels, layout.width, layout.height, x, int(round(y + 8)), x, int(round(y + height - 8)), (220, 38, 38)
         )
+        # A name that would run into the one before it is left out.
+        if x + 3 >= written_to:
+            written_to = font.draw_text(
+                pixels,
+                layout.width,
+                layout.height,
+                x + 3,
+                int(round(y + height - 16)),
+                variant.identifier,
+                (71, 85, 105),
+                1,
+            )
 
 
 def _draw_igv_annotations_png(
@@ -6796,14 +7213,21 @@ def _draw_igv_annotations_png(
     y: float,
     height: float,
 ) -> None:
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
     baseline = int(round(y + height / 2))
-    for annotation in annotations:
+    written_to = 0
+    for annotation in sorted(annotations, key=lambda item: item.start):
         x0 = int(round(_igv_project_x(annotation.start, region, layout)))
-        x1 = int(round(_igv_project_x(annotation.end, region, layout)))
+        x1 = int(round(_igv_project_x(annotation.end + 1, region, layout)))
         colour = (37, 99, 235) if annotation.strand != "-" else (22, 163, 74)
         for py in range(baseline - 8, baseline + 9):
             for px in range(x0, max(x0, x1) + 1):
                 _set_pixel(pixels, layout.width, layout.height, px, py, colour)
+        if x0 >= written_to:
+            written_to = font.draw_text(
+                pixels, layout.width, layout.height, x0, baseline - 18, annotation.name, (71, 85, 105), 1
+            )
 
 
 def _render_manhattan_png(
@@ -6817,13 +7241,17 @@ def _render_manhattan_png(
     chr_colors: str,
     sig_color: str,
     point_size: int,
+    title: str = "",
+    label_top_n: int = 0,
 ) -> None:
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
     background = (248, 250, 252)
     axis = (17, 24, 39)
     frame = (203, 213, 225)
     sig_rgb = _hex_to_rgb(_normalise_hex_color(sig_color, DEFAULT_UP_COLOR))
-    plot_points, _, _ = _manhattan_plot_points(points)
+    plot_points, chromosome_centres, _ = _manhattan_plot_points(points)
     chromosomes = _manhattan_chromosomes(points)
     chromosome_index = {chromosome: index for index, chromosome in enumerate(chromosomes)}
     radius = max(2, int(round(_clamp(float(point_size), 1.0, 50.0) ** 0.5)))
@@ -6854,6 +7282,43 @@ def _render_manhattan_png(
             else _hex_to_rgb(_manhattan_colour(chr_colors, chromosome_index[point.chromosome]))
         )
         _draw_circle(pixels, layout.width, layout.height, x, y, radius, colour)
+
+    grey = (71, 85, 105)
+    if title:
+        scale = font.fit_scale(title, max(40, layout.plot_width), preferred=2)
+        font.draw_text_centered(
+            pixels, layout.width, layout.height, (x0 + x1) // 2, max(2, y0 - 36), title, axis, scale
+        )
+    font.draw_text(pixels, layout.width, layout.height, 2, max(2, y0 - 16), "-log10 p", grey, 1)
+    for step in range(5):
+        value = bounds.y_max * step / 4
+        tick = _format_tick(value)
+        y = int(round(_project_y(value, bounds, layout)))
+        font.draw_text(
+            pixels, layout.width, layout.height, max(2, x0 - font.text_width(tick, 1) - 4), y - 3, tick, grey, 1
+        )
+    written_to = 0
+    for chromosome, centre in chromosome_centres.items():
+        x = int(round(_project_x(centre, bounds, layout)))
+        # A name that would run into the one before it is left out.
+        if x - font.text_width(chromosome, 1) // 2 < written_to:
+            continue
+        font.draw_text_centered(pixels, layout.width, layout.height, x, y1 + 6, chromosome, grey, 1)
+        written_to = x + font.text_width(chromosome, 1) // 2 + 4
+    font.draw_text_centered(pixels, layout.width, layout.height, (x0 + x1) // 2, y1 + 22, "Chromosome", grey, 1)
+
+    labelled = {
+        id(point)
+        for point in sorted(points, key=lambda point: point.neg_log_p, reverse=True)[: max(label_top_n, 0)]
+    }
+    for point, plot_x in plot_points:
+        if id(point) not in labelled:
+            continue
+        name = _cut(point.snp, 24)
+        x = int(round(_project_x(plot_x, bounds, layout))) + radius + 2
+        y = int(round(_project_y(point.neg_log_p, bounds, layout))) - radius - 7
+        x = min(max(x, x0 + 2), x1 - font.text_width(name, 1) - 2)
+        font.draw_text(pixels, layout.width, layout.height, x, max(y0 + 2, y), name, axis, 1)
 
     _write_png(path, layout.width, layout.height, pixels)
 
@@ -7688,7 +8153,12 @@ def _render_forest_png(
     bounds: tuple[float, float],
     layout: PlotLayout,
     reference: float,
+    title: str = "",
+    x_label: str = "",
+    show_weights: bool = False,
 ) -> None:
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
     background = (248, 250, 252)
     axis = (17, 24, 39)
@@ -7696,6 +8166,9 @@ def _render_forest_png(
     interval = (51, 65, 85)
     marker = (37, 99, 235)
     pooled_marker = (15, 23, 42)
+    # Make room for the study names, up to two fifths of the picture.
+    longest = max((len(row.label) for row in rows), default=0)
+    layout = replace(layout, left=max(layout.left, min(int(layout.width * 0.4), font.char_width(1) * longest + 16)))
 
     x0 = layout.left
     x1 = layout.width - layout.right
@@ -7749,6 +8222,25 @@ def _render_forest_png(
                 colour,
             )
 
+    grey = (71, 85, 105)
+    name_room = max(1, (x0 - 14) // font.char_width(1))
+    for index, row in enumerate(rows):
+        y = int(round(y0 + row_step * (index + 0.5))) - font.GLYPH_H // 2
+        name = _cut(row.label, name_room)
+        font.draw_text(pixels, layout.width, layout.height, x0 - 10 - font.text_width(name, 1), y, name, axis, 1)
+        if show_weights and row.weight is not None:
+            font.draw_text(pixels, layout.width, layout.height, x1 + 8, y, f"{row.weight:g}%", grey, 1)
+    if title:
+        scale = font.fit_scale(title, max(40, layout.width - 8), preferred=2)
+        font.draw_text_centered(
+            pixels, layout.width, layout.height, layout.width // 2, max(2, y0 - 36), title, axis, scale
+        )
+    for value, text in ((bounds[0], f"{bounds[0]:.3g}"), (reference, f"{reference:g}"), (bounds[1], f"{bounds[1]:.3g}")):
+        x = int(round(_project_forest_x(value, bounds, layout)))
+        font.draw_text_centered(pixels, layout.width, layout.height, x, y1 + 6, text, grey, 1)
+    if x_label:
+        font.draw_text_centered(pixels, layout.width, layout.height, (x0 + x1) // 2, y1 + 22, x_label, axis, 1)
+
     _write_png(path, layout.width, layout.height, pixels)
 
 
@@ -7756,6 +8248,7 @@ class _ForestPlotContract(VisualizationNode):
     """Create a forest plot from meta-analysis effect estimates."""
 
     LEGACY_NODE_ID = "forest_plot"
+    CACHE_VERSION = "1.0.0-labelled"
     OUTPUT_PATTERNS = ("forest_plot.{format}",)
     DISPLAY_NAME = "Forest Plot"
     CATEGORY = "visualization"
@@ -7779,7 +8272,10 @@ class _ForestPlotContract(VisualizationNode):
                 "lower_column": ("STRING", {"default": "ci_lower"}),
                 "upper_column": ("STRING", {"default": "ci_upper"}),
                 "se_column": ("STRING", {"default": "SE"}),
-                "weight_column": ("STRING", {"default": ""}),
+                "weight_column": (
+                    "STRING",
+                    {"default": "", "description": "Column with each study's weight in percent; printed with a % sign"},
+                ),
                 "pooled_column": ("STRING", {"default": ""}),
                 "title": ("STRING", {"default": "Forest Plot"}),
                 "x_label": ("STRING", {"default": "Effect size"}),
@@ -7872,6 +8368,9 @@ class _ForestPlotContract(VisualizationNode):
                 bounds=bounds,
                 layout=layout,
                 reference=reference,
+                title=str(kwargs.get("title", "Forest Plot") or "Forest Plot"),
+                x_label=str(kwargs.get("x_label", "Effect size") or "Effect size"),
+                show_weights=bool(kwargs.get("show_weights", True)),
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -7884,6 +8383,7 @@ class _LineChartContract(VisualizationNode):
     """Create a multi-series line chart from a CSV/TSV table."""
 
     LEGACY_NODE_ID = "line_chart"
+    CACHE_VERSION = "1.0.0-styles"
     OUTPUT_PATTERNS = ("line_chart.{format}",)
     DISPLAY_NAME = "Line Chart"
     CATEGORY = "visualization"
@@ -7999,6 +8499,7 @@ class _LineChartContract(VisualizationNode):
                 title=title,
                 x_label=xlabel,
                 y_label=ylabel,
+                line_style=line_style,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8011,6 +8512,7 @@ class _HeatmapContract(VisualizationNode):
     """Create a heatmap from a row-labelled numeric matrix."""
 
     LEGACY_NODE_ID = "heatmap"
+    CACHE_VERSION = "1.0.0-clustered"
     OUTPUT_PATTERNS = ("heatmap.{format}",)
     DISPLAY_NAME = "Heatmap"
     CATEGORY = "visualization"
@@ -8035,15 +8537,33 @@ class _HeatmapContract(VisualizationNode):
                 "matrix": ("FILE", {"description": "CSV/TSV matrix with row labels in the first column"}),
             },
             "optional": {
-                "colormap": ("STRING", {"default": "RdYlBu_r"}),
-                "cluster_rows": ("BOOLEAN", {"default": True}),
-                "cluster_cols": ("BOOLEAN", {"default": True}),
+                "colormap": (
+                    "STRING",
+                    {
+                        "default": "RdYlBu_r",
+                        "description": "viridis, magma, Blues, RdYlBu or RdBu, each also with _r for the reverse order",
+                    },
+                ),
+                "cluster_rows": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "description": "Order the rows by average-linkage clustering on Euclidean distance",
+                    },
+                ),
+                "cluster_cols": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "description": "Order the columns by average-linkage clustering on Euclidean distance",
+                    },
+                ),
                 "scale": ("STRING", {"default": "none", "options": ["none", "row", "column"]}),
                 "title": ("STRING", {"default": "Heatmap"}),
                 "show_rownames": ("BOOLEAN", {"default": True}),
                 "show_colnames": ("BOOLEAN", {"default": True}),
-                "vmin": ("FLOAT", {"default": 0.0}),
-                "vmax": ("FLOAT", {"default": 0.0}),
+                "vmin": ("FLOAT", {"default": "", "description": "Value of the lowest colour; empty: the minimum"}),
+                "vmax": ("FLOAT", {"default": "", "description": "Value of the highest colour; empty: the maximum"}),
                 "format": (list(HEATMAP_OUTPUT_FORMATS), {"default": "png"}),
                 "width": ("FLOAT", {"default": 10.0, "min": 1.0}),
                 "height": ("FLOAT", {"default": 8.0, "min": 1.0}),
@@ -8052,6 +8572,22 @@ class _HeatmapContract(VisualizationNode):
             },
             "hidden": {},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        colormap = inputs.get("colormap")
+        if isinstance(colormap, str) and colormap and _heatmap_stops(colormap) is None:
+            return (
+                f"colormap '{colormap}' is not one the heatmap draws: use viridis, magma, Blues, RdYlBu or RdBu, "
+                "each also with _r"
+            )
+        # An empty limit is one that was not given.
+        given = {
+            name: value
+            for name, value in inputs.items()
+            if not (name in {"vmin", "vmax"} and str(value if value is not None else "").strip() == "")
+        }
+        return super().VALIDATE_INPUTS(given)
 
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         self.require_valid_inputs(kwargs)
@@ -8078,10 +8614,14 @@ class _HeatmapContract(VisualizationNode):
         title = str(kwargs.get("title", "Heatmap") or "Heatmap")
         show_rownames = bool(kwargs.get("show_rownames", True))
         show_colnames = bool(kwargs.get("show_colnames", True))
-        vmin_value = _coerce_float(kwargs.get("vmin", 0.0), 0.0)
-        vmax_value = _coerce_float(kwargs.get("vmax", 0.0), 0.0)
-        vmin = vmin_value if not math.isclose(vmin_value, 0.0) else None
-        vmax = vmax_value if not math.isclose(vmax_value, 0.0) else None
+        vmin, vmax = (
+            None if value is None or str(value).strip() == "" else float(value)
+            for value in (kwargs.get("vmin"), kwargs.get("vmax"))
+        )
+        # Nodes saved earlier hold 0 for a limit that was never set. Where that 0
+        # would leave no range between the limits, it still counts as not set.
+        if vmin is not None and vmax is not None and vmin >= vmax:
+            vmin, vmax = (None if value == 0 else value for value in (vmin, vmax))
         if vmin is not None and vmax is not None and vmin >= vmax:
             raise ValueError("Heatmap vmin must be less than vmax")
         cluster_rows = bool(kwargs.get("cluster_rows", True))
@@ -8127,6 +8667,9 @@ class _HeatmapContract(VisualizationNode):
                 vmax=vmax,
                 cluster_rows=cluster_rows,
                 cluster_cols=cluster_cols,
+                title=title,
+                show_rownames=show_rownames,
+                show_colnames=show_colnames,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8139,6 +8682,7 @@ class _ManhattanPlotContract(VisualizationNode):
     """Create a GWAS Manhattan plot from association results."""
 
     LEGACY_NODE_ID = "manhattan_plot"
+    CACHE_VERSION = "1.0.0-labelled"
     OUTPUT_PATTERNS = ("manhattan_plot.{format}",)
     DISPLAY_NAME = "Manhattan Plot"
     CATEGORY = "visualization"
@@ -8261,6 +8805,8 @@ class _ManhattanPlotContract(VisualizationNode):
                 chr_colors=chr_colors,
                 sig_color=sig_color,
                 point_size=point_size,
+                title=title,
+                label_top_n=label_top_n,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8333,7 +8879,18 @@ class _CoveragePlotContract(VisualizationNode):
                     "FASTA_INDEX",
                     {"default": "", "description": "Exact <reference>.fai required for CRAM"},
                 ),
-                "window_size": ("INT", {"default": 50, "min": 1, "max": 1000000}),
+                "window_size": (
+                    "INT",
+                    {
+                        "default": 50,
+                        "min": 1,
+                        "max": 1000000,
+                        "description": (
+                            "Width of each window in bases. BAM and CRAM depth is averaged over the whole window; "
+                            "bedGraph, table and BigWig values only over the bases that have data"
+                        ),
+                    },
+                ),
                 "title": ("STRING", {"default": "Coverage Plot"}),
                 "fill_color": ("STRING", {"default": "#2563EB"}),
                 "format": (list(COVERAGE_OUTPUT_FORMATS), {"default": "png"}),
@@ -8461,7 +9018,14 @@ class _PhylogeneticTreeViewerContract(VisualizationNode):
                 "tree_file": ("FILE", {"description": "Phylogenetic tree in Newick format"}),
             },
             "optional": {
-                "layout": ("STRING", {"default": "rectangular", "options": ["rectangular", "circular", "radial"]}),
+                "layout": (
+                    "STRING",
+                    {
+                        "default": "rectangular",
+                        "options": ["rectangular", "circular", "radial"],
+                        "description": "radial draws the same picture as circular",
+                    },
+                ),
                 "show_bootstrap": ("BOOLEAN", {"default": True}),
                 "bootstrap_threshold": ("FLOAT", {"default": 70.0, "min": 0.0, "max": 100.0}),
                 "branch_width": ("FLOAT", {"default": 2.0, "min": 0.5, "max": 10.0}),
@@ -8659,6 +9223,7 @@ class _CircosPlotContract(VisualizationNode):
     """Create a static Circos-style circular genome plot."""
 
     LEGACY_NODE_ID = "circos_plot"
+    CACHE_VERSION = "1.0.0-labelled"
     OUTPUT_PATTERNS = ("circos_plot.{format}",)
     BACKEND_SEMANTICS = "Product-native Circos-style renderer; the Circos executable is not invoked."
     DISPLAY_NAME = "Circos Plot"
@@ -8743,6 +9308,7 @@ class _CircosPlotContract(VisualizationNode):
                 cnvs=cnvs,
                 outer_gap=outer_gap,
                 layout=layout,
+                title=title,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8786,7 +9352,13 @@ class _IGVSnapshotContract(VisualizationNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "region": ("STRING", {"default": "chr1:1-1000"}),
+                "region": (
+                    "STRING",
+                    {
+                        "default": "chr1:1-1000",
+                        "description": "chrom:start-end, counting from 1 and including both ends, as IGV writes it",
+                    },
+                ),
             },
             "optional": {
                 "bam_track": ("FILE", {"default": "", "description": "BAM/CRAM track; requires pysam when used"}),
@@ -8810,18 +9382,25 @@ class _IGVSnapshotContract(VisualizationNode):
         if output_format not in IGV_OUTPUT_FORMATS:
             raise ValueError(f"Unsupported IGV snapshot format: {output_format}")
 
-        region = _parse_region(str(kwargs.get("region", "") or ""))
+        chromosome, region_start, region_end = _parse_region(str(kwargs.get("region", "") or ""))
+        # Positions in the picture count from 1 and include both ends, as VCF and
+        # GTF do; the depth readers count from 0.
+        region = (chromosome, max(1, region_start), region_end)
         window = max(_coerce_int(kwargs.get("window", 50), 50), 1)
-        coverage: list[CoverageBin] = []
+        depth: dict[str, list[CoverageBin]] = {}
         for name in ("bam_track", "bigwig_track"):
             track = str(kwargs.get(name, "") or "").strip()
-            coverage.extend(await _read_igv_coverage(track, region=region, window=window, context=context))
+            bins = await _read_igv_coverage(
+                track, region=(chromosome, region[1] - 1, region_end), window=window, context=context
+            )
+            depth[name] = [replace(item, start=item.start + 1, end=item.end + 1) for item in bins]
+        coverage, signal = depth["bam_track"], depth["bigwig_track"]
         variants = _read_igv_variants(kwargs.get("variant_track", ""), region=region)
         annotations = _read_igv_annotations(kwargs.get("annotation_track", ""), region=region)
-        if not coverage and not variants and not annotations:
+        if not coverage and not signal and not variants and not annotations:
             raise ValueError("At least one IGV snapshot track must be provided")
 
-        track_count = sum(1 for items in (coverage, variants, annotations) if items)
+        track_count = sum(1 for items in (coverage, signal, variants, annotations) if items)
         track_height = max(_coerce_int(kwargs.get("track_height", 2), 2), 1)
         height_inches = max(3.0, 1.2 + track_count * track_height)
         width_px, height_px = _pixel_dimensions(
@@ -8838,6 +9417,7 @@ class _IGVSnapshotContract(VisualizationNode):
             _render_igv_svg(
                 output_path,
                 region=region,
+                signal=signal,
                 coverage=coverage,
                 variants=variants,
                 annotations=annotations,
@@ -8848,6 +9428,7 @@ class _IGVSnapshotContract(VisualizationNode):
             _render_igv_html(
                 output_path,
                 region=region,
+                signal=signal,
                 coverage=coverage,
                 variants=variants,
                 annotations=annotations,
@@ -8858,6 +9439,8 @@ class _IGVSnapshotContract(VisualizationNode):
             _render_igv_png(
                 output_path,
                 region=region,
+                signal=signal,
+                title=title,
                 coverage=coverage,
                 variants=variants,
                 annotations=annotations,
@@ -9032,7 +9615,10 @@ class _VolcanoPlotContract(VisualizationNode):
             "optional": {
                 "gene_column": ("STRING", {"default": ""}),
                 "logfc_threshold": ("FLOAT", {"default": 1.0, "min": 0.0}),
-                "pvalue_threshold": ("FLOAT", {"default": 0.05, "min": 0.0, "max": 1.0}),
+                "pvalue_threshold": (
+                    "FLOAT",
+                    {"default": 0.05, "min": 0.0, "max": 1.0, "description": "Significance cut-off, above 0"},
+                ),
                 "title": ("STRING", {"default": "Volcano Plot"}),
                 "label_top_n": ("INT", {"default": 10, "min": 0, "max": 100}),
                 "up_color": ("STRING", {"default": DEFAULT_UP_COLOR}),
@@ -9166,7 +9752,10 @@ class _MAPlotContract(VisualizationNode):
             "optional": {
                 "gene_column": ("STRING", {"default": ""}),
                 "logfc_threshold": ("FLOAT", {"default": 1.0, "min": 0.0}),
-                "pvalue_threshold": ("FLOAT", {"default": 0.05, "min": 0.0, "max": 1.0}),
+                "pvalue_threshold": (
+                    "FLOAT",
+                    {"default": 0.05, "min": 0.0, "max": 1.0, "description": "Significance cut-off, above 0"},
+                ),
                 "title": ("STRING", {"default": "MA Plot"}),
                 "sig_color": ("STRING", {"default": DEFAULT_UP_COLOR}),
                 "ns_color": ("STRING", {"default": DEFAULT_NS_COLOR}),

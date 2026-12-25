@@ -97,8 +97,26 @@ class PheatmapNode(PreparedRScriptNode):
                 "show_rownames": ("BOOLEAN", {"default": True, "advanced": True}),
                 "show_colnames": ("BOOLEAN", {"default": True, "advanced": True}),
                 "fontsize": ("INT", {"default": 10, "min": 4, "max": 24, "advanced": True}),
-                "width": ("INT", {"default": 800, "min": 200, "max": 4000, "advanced": True}),
-                "height": ("INT", {"default": 600, "min": 200, "max": 4000, "advanced": True}),
+                "width": (
+                    "INT",
+                    {
+                        "default": 800,
+                        "min": 200,
+                        "max": 4000,
+                        "advanced": True,
+                        "description": "Hundredths of an inch; the PNG has 300 dpi, so 800 gives 2400 pixels",
+                    },
+                ),
+                "height": (
+                    "INT",
+                    {
+                        "default": 600,
+                        "min": 200,
+                        "max": 4000,
+                        "advanced": True,
+                        "description": "Hundredths of an inch; the PNG has 300 dpi, so 600 gives 1800 pixels",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

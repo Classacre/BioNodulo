@@ -46,7 +46,7 @@ class EmbossCaiNode(EmbossBase):
                 'seqall': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                'cfile': ("FILE", {"description": 'Input file'}),
+                'cfile': ("FILE", {"description": 'Reference codon usage table; left empty, yeast (Eyeast_cai.cut) is used'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -56,8 +56,10 @@ class EmbossCaiNode(EmbossBase):
         command = ['cai']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

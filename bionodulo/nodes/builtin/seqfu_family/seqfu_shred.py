@@ -1,4 +1,4 @@
-"""``seqfu shred``: Systematically produce a "shotgun" of input sequences. Can read from standard in.
+"""``seqfu shred``: Cut simulated paired-end reads from sequences, into an R1 and an R2 file.
 
 Generated from the tool's own --help output in the pinned seqfu seqfu 1.28.0 image.
 Help page SHA-256: 9a77eeae7bada0b3ea7a93858a18ea7921379558e78cabed0a129581776d83c1
@@ -12,16 +12,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import SeqfuBase
 
 
 class SeqfuShredNode(SeqfuBase):
-    """Systematically produce a "shotgun" of input sequences. Can read from standard input."""
+    """Cut simulated paired-end reads from sequences, into an R1 and an R2 file"""
 
     NODE_ID = 'seqfu_shred'
     DISPLAY_NAME = 'seqfu shred'
     SUBCOMMAND = 'shred'
-    DESCRIPTION = 'Systematically produce a "shotgun" of input sequences. Can read from standard input.'
+    DESCRIPTION = 'Cut simulated paired-end reads from sequences, into an R1 and an R2 file'
     SEARCH_ALIASES = ['seqfu', 'shred']
     RETURN_TYPES = ("DIRECTORY",)
     RETURN_NAMES = ("output_dir",)
@@ -38,17 +40,31 @@ class SeqfuShredNode(SeqfuBase):
 
             },
             "optional": {
-                "length": ('INT', {'description': 'Segment length', 'default': 100}),
+                "length": ('INT', {'description': 'Length of each of the two reads', 'default': 100}),
                 "step": ('INT', {'description': 'Distance from one segment start to the following', 'default': 10}),
-                "quality": ('INT', {'description': 'Quality (constant) for the segment, if -1 is provided will be printed in FASTA [default: 40]', 'default': ''}),
+                "quality": ('INT', {'description': 'Quality score written for every base; the reads are always FASTQ', 'default': 40, 'min': 1}),
                 "add_rc": ('BOOLEAN', {'description': 'Print every other read in reverse complement', 'default': False}),
                 "basename": ('BOOLEAN', {'description': 'Prepend the file basename to the read name', 'default': False}),
                 "split_basename": ('STRING', {'description': 'Split the file basename at this character', 'default': '.'}),
                 "prefix_separator": ('STRING', {'description': 'Join the basename with the rest of the read name with this', 'default': '_'}),
-                "frag_len": ('INT', {'description': 'Total fragment length', 'default': 500}),
+                "frag_len": ('INT', {'description': 'Length of the fragments, whose two ends become the reads; more than length. A sequence shorter than this gives no reads', 'default': 500}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        length = 100 if inputs.get("length") in (None, "") else inputs["length"]
+        fragment = 500 if inputs.get("frag_len") in (None, "") else inputs["frag_len"]
+        if fragment <= length:
+            return f"Input 'frag_len' is {fragment}; use more than the read length, {length}"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

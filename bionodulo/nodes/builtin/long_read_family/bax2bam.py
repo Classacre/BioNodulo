@@ -43,13 +43,13 @@ class Bax2BamNode(CommandNode):
         "output.lqregions.bam": "output_lqregion",
         "output.polymerase.bam": "output_polymeraseread",
     }
-    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["bax2bam"]
     DOCUMENTATION_URL = BAX2BAM_CITATION_URL
     CITATION_DOIS: list[str] = []
     CITATION_URLS = [BAX2BAM_CITATION_URL]
     CITATION_TEXT = BAX2BAM_CITATION_TEXT
     VERSION = "0.0.11+galaxy0"
+    CACHE_VERSION = "0.0.11+galaxy0-ports"
     SHELL = True
 
     READTYPE_OPTIONS = ["--hqregion", "--polymeraseread", "--subread"]
@@ -80,8 +80,7 @@ class Bax2BamNode(CommandNode):
     @classmethod
     def _pulsefeatures(cls, inputs: dict[str, Any]) -> list[str]:
         selected = inputs.get("pulsefeatures", cls.DEFAULT_PULSEFEATURES)
-        values = _as_list(selected)
-        return values if values else []
+        return [name.strip() for value in _as_list(selected) for name in value.split(",") if name.strip()]
 
     @classmethod
     def _output_prefix(cls, inputs: dict[str, Any]) -> str:
@@ -119,8 +118,12 @@ class Bax2BamNode(CommandNode):
             return "files is required"
         if cls._readtype(inputs) not in cls.READTYPE_OPTIONS:
             return f"readtype must be one of: {', '.join(cls.READTYPE_OPTIONS)}"
-        if any(feature not in cls.PULSEFEATURE_OPTIONS for feature in cls._pulsefeatures(inputs)):
-            return "pulsefeatures must be selected from supported PacBio pulse features"
+        unknown = [name for name in cls._pulsefeatures(inputs) if name not in cls.PULSEFEATURE_OPTIONS]
+        if unknown:
+            return (
+                f"pulsefeatures has no '{unknown[0]}': write names from "
+                f"{', '.join(cls.PULSEFEATURE_OPTIONS)}, separated by commas"
+            )
         return True
 
     @classmethod
@@ -129,7 +132,7 @@ class Bax2BamNode(CommandNode):
             "required": {
                 "files": (
                     "FILE",
-                    {"is_list": True, "description": "PacBio bax.h5 files from the same movie"},
+                    {"multiple": True, "description": "PacBio bax.h5 files from the same movie"},
                 ),
             },
             "optional": {
@@ -144,10 +147,11 @@ class Bax2BamNode(CommandNode):
                 "pulsefeatures": (
                     "STRING",
                     {
-                        "default": cls.DEFAULT_PULSEFEATURES,
-                        "options": cls.PULSEFEATURE_OPTIONS,
-                        "is_list": True,
-                        "description": "Pulse features to include in the output BAM",
+                        "default": ",".join(cls.DEFAULT_PULSEFEATURES),
+                        "description": (
+                            "Pulse features to keep in the output BAM, separated by commas: "
+                            f"{', '.join(cls.PULSEFEATURE_OPTIONS)}. Empty leaves the choice to bax2bam"
+                        ),
                     },
                 ),
                 "losslessframes": (

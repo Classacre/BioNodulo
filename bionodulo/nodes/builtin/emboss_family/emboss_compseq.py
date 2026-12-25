@@ -46,7 +46,7 @@ class EmbossCompseqNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "word": ('INT', {'min': 1, 'default': 2, 'description': 'Word size to consider (e.g. 2=dimer)'}),
+                "word": ('INT', {'min': 1, 'max': 6, 'default': 2, 'description': 'Word size to consider (e.g. 2=dimer). At most 6 for nucleotide and 4 for protein sequences; a larger size is cut back by the tool'}),
                 "frame": ('INT', {'min': 0, 'default': 0, 'description': 'Frame of word to look at (0=all frames)'}),
                 "ignorebz": ('BOOLEAN', {'default': True, 'description': "Ignore the amino acids B and Z and just count them as 'Other'"}),
                 "reverse": ('BOOLEAN', {'default': False, 'description': 'Count words in the forward and reverse sense'}),
@@ -62,8 +62,10 @@ class EmbossCompseqNode(EmbossBase):
         command = ['compseq']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

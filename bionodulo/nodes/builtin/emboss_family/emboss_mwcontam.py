@@ -43,7 +43,7 @@ class EmbossMwcontamNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'files': ("FILE", {"description": 'Molecular weights file list'}),
+                'files': ("FILE", {"description": 'Two or more molecular weights files: their full paths with commas between them, or @ and a file that lists them'}),
             },
             "optional": {
                 "tolerance": ('FLOAT', {'default': 50.0, 'description': 'Ppm tolerance'}),
@@ -52,12 +52,25 @@ class EmbossMwcontamNode(EmbossBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        files = str(inputs.get("files") or "").strip()
+        listed = files.startswith(("@", "list::")) or "*" in files or "?" in files
+        if files and not listed and len([part for part in files.split(",") if part.strip()]) < 2:
+            return (
+                f"files: mwcontam needs at least two molecular weights files, but '{files}' is one; "
+                "type their full paths with commas between them, or @ and a file that lists them"
+            )
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['mwcontam']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

@@ -5,16 +5,25 @@ from __future__ import annotations
 from bionodulo.core.paths import helper_folder, helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.command_node import NodeConfigError
+from bionodulo.nodes.scripts import script_path
+from .circos_config import (
+    HEX_COLOUR,
+    TABLEVIEWER_PARSE_TABLE_CONF,
+    chromosome_text,
+    circos_files,
+    tableviewer_conf,
+)
 from .contracts import ToolsIUCCommandContract
 
 # The Circos nodes have no input that names the Galaxy wrapper's folder, which
-# holds the helper scripts, the karyotype presets, the colour profiles and the
-# configuration files these nodes use; it is named in this environment variable.
+# holds the helper scripts, the karyotype presets and the colour profiles these
+# nodes use; it is named in this environment variable.
 CIRCOS_TOOL_DIR = "BIONODULO_CIRCOS_TOOL_DIR"
-# Written by the Galaxy wrapper for each job; the Circos node copies them from the wrapper's folder.
-_CIRCOS_CONFIG_FILES = [
-    "circos.conf", "ticks.conf", "ideogram.conf", "data.conf", "links.conf", "galaxy_test_case.json",
-]
+
+
+def _write_text_command(path: str, text: str) -> str:
+    """The shell command that writes ``text`` into the file ``path``."""
+    return f"{_shell_join(['printf', '%s', text])} > {shlex.quote(path)}"
 
 
 def _circos_helpers(node: str, inputs: dict[str, Any], needs: list[str]) -> Path:
@@ -358,6 +367,7 @@ class _ChopperContract(_MappedOutputContract):
     CITATION_URLS = [f"{DOI_URL}{CHOPPER_CITATION_DOI}"]
     CITATION_TEXT = CHOPPER_CITATION_TEXT
     VERSION = "0.13.0"
+    CACHE_VERSION = "0.13.0-no-upper-quality-limit"
     SHELL = True
 
     TRIM_APPROACHES = ["", "fixed-crop", "trim-by-quality", "best-read-segment", "split-by-low-quality"]
@@ -382,7 +392,7 @@ class _ChopperContract(_MappedOutputContract):
         ]
         _add_if_value(cmd, "--contam", inputs.get("contam"))
         cmd.extend(["--quality", str(inputs.get("quality", 0))])
-        cmd.extend(["--maxqual", str(inputs.get("maxqual", 60))])
+        _add_if_value(cmd, "--maxqual", inputs.get("maxqual"))
         cmd.extend(["--minlength", str(inputs.get("minlength", 1))])
         _add_if_value(cmd, "--maxlength", inputs.get("maxlength"))
         cmd.extend(["--mingc", str(inputs.get("mingc", 0.0))])
@@ -457,8 +467,12 @@ class _ChopperContract(_MappedOutputContract):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("input", "")).strip():
             return "input is required"
-        for key, default in (("quality", 0), ("maxqual", 60), ("cutoff", 10)):
+        for key, default in (("quality", 0), ("cutoff", 10)):
             validation = cls._validate_int_range(inputs, key, default, 0, 60)
+            if validation is not True:
+                return validation
+        if inputs.get("maxqual") not in (None, ""):
+            validation = cls._validate_int_range(inputs, "maxqual", 93, 0, 93)
             if validation is not True:
                 return validation
         for key, default in (("minlength", 1), ("maxlength", "")):
@@ -495,7 +509,10 @@ class _ChopperContract(_MappedOutputContract):
                     {"default": "", "description": "Optional contaminant reference FASTA for NanoLyse-style filtering"},
                 ),
                 "quality": ("INT", {"default": 0, "min": 0, "max": 60, "description": "Minimum average Phred quality"}),
-                "maxqual": ("INT", {"default": 60, "min": 0, "max": 60, "description": "Maximum average Phred quality"}),
+                "maxqual": (
+                    "INT",
+                    {"default": "", "min": 0, "max": 93, "description": "Maximum average Phred quality; empty sets no limit"},
+                ),
                 "minlength": ("INT", {"default": 1, "min": 1, "description": "Minimum read length to keep"}),
                 "maxlength": ("INT", {"default": "", "min": 1, "description": "Maximum read length to keep"}),
                 "mingc": ("FLOAT", {"default": 0.0, "min": 0, "max": 1, "description": "Minimum read GC fraction"}),
@@ -2531,6 +2548,7 @@ class _CircosContract(_MappedOutputContract):
     CITATION_URLS = [f"{DOI_URL}{doi}" for doi in CIRCOS_CITATION_DOIS]
     CITATION_TEXT = CIRCOS_CITATION_TEXT
     VERSION = "0.69.8+galaxy12"
+    CACHE_VERSION = "0.69.8+galaxy12-settings"
     SHELL = True
 
     OUTPUT_NAME_BY_BASENAME = {
@@ -2615,7 +2633,7 @@ class _CircosContract(_MappedOutputContract):
         needs.append("karyotype-colors.py")
         if str(inputs.get("colour_profile", "") or "") == "cg":
             needs.append("colours/cg.conf")
-        return [*needs, *_CIRCOS_CONFIG_FILES]
+        return needs
 
     @classmethod
     def _reference_commands(cls, inputs: dict[str, Any], helpers: Path) -> list[str]:
@@ -2670,8 +2688,16 @@ class _CircosContract(_MappedOutputContract):
             )
         if cls._outputs_karyotype(inputs):
             commands.append(_shell_join(["cp", karyotype, f"{out}/karyotype.txt"]))
-        for name in _CIRCOS_CONFIG_FILES:
-            commands.append(_shell_join(["cp", str(helpers / name), f"{cls._conf_dir(inputs)}/{name}"]))
+        configuration = circos_files(
+            inputs,
+            limits=cls.LIMIT_DEFAULTS,
+            data_tracks=len(_as_list(inputs.get("data_tracks"))),
+            link_tracks=len(_as_list(inputs.get("link_tracks"))),
+            png=cls._output_enabled(inputs, "output_png"),
+            svg=cls._output_enabled(inputs, "output_svg"),
+        )
+        for name, text in configuration.items():
+            commands.append(_write_text_command(f"{cls._conf_dir(inputs)}/{name}", text))
         for idx, track in enumerate(_as_list(inputs.get("data_tracks"))):
             commands.append(_shell_join(["cp", track, f"{cls._data_dir(inputs)}/data-{idx}.txt"]))
         for idx, track in enumerate(_as_list(inputs.get("link_tracks"))):
@@ -2707,6 +2733,34 @@ class _CircosContract(_MappedOutputContract):
             return f"{key} must be an integer"
         if parsed < minimum:
             return f"{key} must be greater than or equal to {minimum}"
+        return True
+
+    @classmethod
+    def _validate_drawing(cls, inputs: dict[str, Any]) -> bool | str:
+        """The settings that are written into the configuration, within the Galaxy wrapper's ranges."""
+        for key in ("limit_chromosomes", "chromosomes_reverse"):
+            text = chromosome_text(inputs.get(key))
+            if not re.fullmatch(r"[A-Za-z0-9_.:;,-]*", text):
+                return f"{key} '{inputs.get(key)}' may hold only letters, digits and _ . : ; , -"
+        for key, low, high, whole in (
+            ("image_radius", 500, 5000, True),
+            ("angle_offset", -180, 180, True),
+            ("ideogram_radius", 0, None, False),
+            ("ideogram_thickness", 0, None, False),
+        ):
+            value = inputs.get(key)
+            if value is None or str(value) == "":
+                continue
+            try:
+                number = int(value) if whole else float(value)
+            except (TypeError, ValueError):
+                return f"{key} must be {'a whole number' if whole else 'a number'}"
+            if not number >= low or (high is not None and number > high):
+                limit = f"between {low} and {high}" if high is not None else f"{low} or more"
+                return f"{key} {value} is not possible: give a value {limit}"
+        profile = str(inputs.get("colour_profile", "") or "")
+        if profile not in {"", "cg"}:
+            return f"colour_profile '{profile}' does not exist: use cg or leave it empty"
         return True
 
     @classmethod
@@ -2753,7 +2807,7 @@ class _CircosContract(_MappedOutputContract):
             validation = cls._validate_track_list(inputs, key)
             if validation is not True:
                 return validation
-        return True
+        return cls._validate_drawing(inputs)
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -2774,10 +2828,42 @@ class _CircosContract(_MappedOutputContract):
                 "input_karyotype": ("TSV", {"default": "", "description": "Custom Circos karyotype table"}),
                 "input_lengths": ("TSV", {"default": "", "description": "Sequence lengths table"}),
                 "cached_lengths": ("TSV", {"default": "", "description": "Cached reference lengths table"}),
-                "limit_chromosomes": ("STRING", {"default": "", "description": "Limit, filter, and order chromosomes"}),
-                "chromosomes_reverse": ("STRING", {"default": "", "description": "Chromosomes to draw in reverse order"}),
-                "units": ("STRING", {"default": "mb", "options": cls.UNITS}),
-                "data_tracks": ("TSV", {"default": [], "is_list": True, "description": "2D Circos data tracks"}),
+                "limit_chromosomes": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": "Chromosomes to draw, in this order, such as hs1;hs2 or chr1:1-1000",
+                    },
+                ),
+                "chromosomes_reverse": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "Chromosomes to draw in reverse, such as hs2;hs3 (the Galaxy wrapper's help says to "
+                            "set limit_chromosomes too)"
+                        ),
+                    },
+                ),
+                "units": (
+                    "STRING",
+                    {
+                        "default": "mb",
+                        "options": cls.UNITS,
+                        "description": "Unit of the positions in limit_chromosomes and of the gap between chromosomes",
+                    },
+                ),
+                "data_tracks": (
+                    "TSV",
+                    {
+                        "default": [],
+                        "is_list": True,
+                        "description": (
+                            "2D data tracks (chromosome, start, end, value), each drawn as a histogram, each "
+                            "further one a ring further in"
+                        ),
+                    },
+                ),
                 "link_tracks": ("TSV", {"default": [], "is_list": True, "description": "Six-column Circos link tracks"}),
                 "output_png": ("BOOLEAN", {"default": True, "description": "Output PNG plot"}),
                 "output_svg": ("BOOLEAN", {"default": False, "description": "Output SVG plot"}),
@@ -3002,8 +3088,7 @@ class _CircosWiggleToScatterContract(_MappedOutputContract):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        script = _circos_helpers(cls.NODE_ID, inputs, ["scatter-from-wiggle.py"]) / "scatter-from-wiggle.py"
-        cmd = ["python", str(script), str(inputs.get("input", ""))]
+        cmd = ["python", str(script_path("circos_wiggle_to_scatter.py")), str(inputs.get("input", ""))]
         return f"{_shell_join(cmd)} > {shlex.quote(cls._output_path(inputs))}"
 
     @classmethod
@@ -3209,6 +3294,7 @@ class _CircosAlignmentsToLinksContract(_MappedOutputContract):
     CITATION_URLS = [f"{DOI_URL}{doi}" for doi in CIRCOS_CITATION_DOIS]
     CITATION_TEXT = CIRCOS_CITATION_TEXT
     VERSION = "0.69.8+galaxy12"
+    CACHE_VERSION = "0.69.8+galaxy12-strand"
     SHELL = True
 
     INPUT_EXTENSIONS = ["maf", "xmfa", "stockholm"]
@@ -3223,7 +3309,7 @@ class _CircosAlignmentsToLinksContract(_MappedOutputContract):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        script = _circos_helpers(cls.NODE_ID, inputs, ["alignments-to-links.py"]) / "alignments-to-links.py"
+        script = script_path("circos_alignments_to_links.py")
         cmd = ["python", str(script), str(inputs.get("input", "")), cls._input_ext(inputs)]
         return f"{_shell_join(cmd)} > {shlex.quote(cls._output_path(inputs))}"
 
@@ -3319,8 +3405,8 @@ class _CircosBinlinksContract(_MappedOutputContract):
             bin_size = int(inputs.get("bin_size", 1000000))
         except (TypeError, ValueError):
             return "bin_size must be an integer"
-        if bin_size < 0:
-            return "bin_size must be greater than or equal to 0"
+        if bin_size < 1:
+            return f"bin_size {bin_size} is not possible: binlinks divides by it, so give 1 or more bases"
         link_end = str(inputs.get("link_end", "") or "")
         if link_end not in cls.LINK_END_OPTIONS:
             return f"link_end must be one of: {', '.join(cls.LINK_END_OPTIONS)}"
@@ -3336,7 +3422,7 @@ class _CircosBinlinksContract(_MappedOutputContract):
                 "linksfile": ("TSV", {"description": "Six-column Circos links table"}),
             },
             "optional": {
-                "bin_size": ("INT", {"default": 1000000, "min": 0, "description": "Bin size"}),
+                "bin_size": ("INT", {"default": 1000000, "min": 1, "description": "Bin size"}),
                 "link_end": ("STRING", {"default": "", "options": cls.LINK_END_OPTIONS}),
                 "output_style": ("STRING", {"default": "", "options": cls.OUTPUT_STYLE_OPTIONS}),
                 "num": ("BOOLEAN", {"default": False, "description": "Use number of links rather than sum"}),
@@ -3372,6 +3458,7 @@ class _CircosBundlelinksContract(_MappedOutputContract):
     CITATION_URLS = [f"{DOI_URL}{doi}" for doi in CIRCOS_CITATION_DOIS]
     CITATION_TEXT = CIRCOS_CITATION_TEXT
     VERSION = "0.69.8+galaxy12"
+    CACHE_VERSION = "0.69.8+galaxy12-extent"
     SHELL = True
 
     OPTIONAL_INT_MINIMUMS = {
@@ -3389,11 +3476,18 @@ class _CircosBundlelinksContract(_MappedOutputContract):
         cmd = ["bundlelinks"]
         _add_if_value(cmd, "-max_gap", inputs.get("max_gap"))
         cmd.extend(["-min_bundle_membership", str(inputs.get("min_bundle_membership", 0))])
-        _add_if_value(cmd, "-min_bundle_extent", inputs.get("min_bundle_extent"))
         _add_if_value(cmd, "-min_bundle_size", inputs.get("min_bundle_size"))
         _add_if_value(cmd, "-min_bundle_identity", inputs.get("min_bundle_identity"))
+        # bundlelinks 0.23 keeps only bundles smaller than -min_bundle_extent, so
+        # the minimum is applied to its output (chr1 start1 end1 chr2 start2 end2).
+        extent = inputs.get("min_bundle_extent")
+        at_least = ""
+        if extent is not None and str(extent) != "":
+            test = f"$3 - $2 + 1 >= {int(extent)} && $6 - $5 + 1 >= {int(extent)}"
+            at_least = f"| awk {shlex.quote(test)} "
         return (
             f"{_shell_join(cmd)} < {shlex.quote(str(inputs.get('linksfile', '')))} "
+            f"{at_least}"
             f"| sed 's/ /\\t/g' > {shlex.quote(cls._output_path(inputs))}"
         )
 
@@ -3449,12 +3543,30 @@ class _CircosBundlelinksContract(_MappedOutputContract):
                 "linksfile": ("TSV", {"description": "Six-column Circos links table"}),
             },
             "optional": {
-                "max_gap": ("INT", {"default": "", "min": 1, "description": "Maximum gap between adjacent links"}),
+                "max_gap": (
+                    "INT",
+                    {
+                        "default": "",
+                        "min": 1,
+                        "description": (
+                            "Largest distance between links that join one bundle. Empty means no limit: all links "
+                            "between the same two chromosomes then join one bundle (bundlelinks' example "
+                            "configuration uses 1000000)"
+                        ),
+                    },
+                ),
                 "min_bundle_membership": (
                     "INT",
                     {"default": 0, "min": 0, "description": "Minimum number of links in a bundle"},
                 ),
-                "min_bundle_extent": ("INT", {"default": "", "min": 0, "description": "Minimum bundle extent"}),
+                "min_bundle_extent": (
+                    "INT",
+                    {
+                        "default": "",
+                        "min": 0,
+                        "description": "Smallest length (end - start + 1) that both ends of a bundle need",
+                    },
+                ),
                 "min_bundle_size": ("INT", {"default": "", "min": 0, "description": "Minimum bundle size"}),
                 "min_bundle_identity": (
                     "FLOAT",
@@ -3498,7 +3610,7 @@ class _CircosWiggleToStackedContract(_MappedOutputContract):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        script = _circos_helpers(cls.NODE_ID, inputs, ["stack-histogram.py"]) / "stack-histogram.py"
+        script = script_path("circos_wiggle_to_stacked.py")
         cmd = ["python", str(script), *_as_list(inputs.get("input"))]
         return f"{_shell_join(cmd)} > {shlex.quote(cls._output_path(inputs))}"
 
@@ -3559,6 +3671,7 @@ class _CircosTableviewerContract(_MappedOutputContract):
     CITATION_URLS = [f"{DOI_URL}{doi}" for doi in CIRCOS_CITATION_DOIS]
     CITATION_TEXT = CIRCOS_CITATION_TEXT
     VERSION = "0.69.8+galaxy12"
+    CACHE_VERSION = "0.69.8+galaxy12-settings"
     SHELL = True
 
     OUTPUT_NAME_BY_BASENAME = {
@@ -3585,13 +3698,11 @@ class _CircosTableviewerContract(_MappedOutputContract):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
-        helpers = _circos_helpers(
-            cls.NODE_ID, inputs, ["circos_tableviewer.conf", "circos_tableviewer_parse_table.conf"]
-        )
-        parse_conf = str(helpers / "circos_tableviewer_parse_table.conf")
+        parse_conf = f"{out}/parse_table.conf"
         commands = [
             _shell_join(["mkdir", "-p", f"{out}/circos/data", f"{out}/circos/etc"]),
-            _shell_join(["cp", str(helpers / "circos_tableviewer.conf"), f"{out}/circos/etc/circos.conf"]),
+            _write_text_command(f"{out}/circos/etc/circos.conf", tableviewer_conf(inputs, limits=cls.LIMIT_DEFAULTS)),
+            _write_text_command(parse_conf, TABLEVIEWER_PARSE_TABLE_CONF),
             (
                 f"{_shell_join(['parse-table', '-file', str(inputs.get('table', '')), '-conf', parse_conf])} "
                 f"> {shlex.quote(f'{out}/tmp')}"
@@ -3652,6 +3763,10 @@ class _CircosTableviewerContract(_MappedOutputContract):
             font = str(inputs.get(key, "bold" if key == "segment_font" else "normal") or "")
             if font not in cls.FONT_OPTIONS:
                 return f"{key} must be one of: {', '.join(cls.FONT_OPTIONS)}"
+        for key in ("segment_color", "tick_color"):
+            colour = str(inputs.get(key, "") or "")
+            if colour and not HEX_COLOUR.fullmatch(colour):
+                return f"{key} '{colour}' is not a colour Circos can be given: write it as #RRGGBB, such as #000000"
         return True
 
     @classmethod
@@ -3668,12 +3783,27 @@ class _CircosTableviewerContract(_MappedOutputContract):
                 "segment_parallel": ("BOOLEAN", {"default": False, "description": "Draw segment labels parallel"}),
                 "segment_label_size": ("INT", {"default": 50, "min": 0, "description": "Segment label font size"}),
                 "segment_font": ("STRING", {"default": "bold", "options": cls.FONT_OPTIONS}),
-                "segment_color": ("STRING", {"default": "#000000", "description": "Segment label color"}),
+                "segment_color": (
+                    "STRING",
+                    {
+                        "default": "#000000",
+                        "description": (
+                            "Colour (#RRGGBB) that the Galaxy wrapper writes as the fill colour of the segments, "
+                            "not as the colour of their labels"
+                        ),
+                    },
+                ),
                 "tick_show_label": ("BOOLEAN", {"default": True, "description": "Show tick labels"}),
-                "tick_parallel": ("BOOLEAN", {"default": False, "description": "Draw tick labels parallel"}),
+                "tick_parallel": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "No effect: the Galaxy wrapper's configuration has no setting for it",
+                    },
+                ),
                 "tick_label_size": ("INT", {"default": 24, "min": 0, "description": "Tick label font size"}),
                 "tick_font": ("STRING", {"default": "normal", "options": cls.FONT_OPTIONS}),
-                "tick_color": ("STRING", {"default": "#000000", "description": "Tick label color"}),
+                "tick_color": ("STRING", {"default": "#000000", "description": "Tick colour (#RRGGBB)"}),
                 "max_ticks": ("INT", {"default": 5000, "min": cls.LIMIT_MINIMUM}),
                 "max_ideograms": ("INT", {"default": 200, "min": cls.LIMIT_MINIMUM}),
                 "max_links": ("INT", {"default": 25000, "min": cls.LIMIT_MINIMUM}),
@@ -3711,7 +3841,11 @@ class _FiltlongContract(_MappedOutputContract):
     VERSION = "0.3.1"
     SHELL = True
 
-    LENGTH_PATTERN = re.compile(r"^[0-9]+(?:[KMG](?:B)?)?$", re.IGNORECASE)
+    LENGTH_PATTERN = re.compile(r"^([0-9]+(?:\.[0-9]*)?|\.[0-9]+)([KMG]?)B?$", re.IGNORECASE)
+    LENGTH_UNITS = {"": 1, "k": 1_000, "m": 1_000_000, "g": 1_000_000_000}
+    THRESHOLDS = (
+        "target_bases", "keep_percent", "min_length", "max_length", "min_mean_q", "min_window_q", "trim", "split"
+    )
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any]) -> str:
@@ -3778,8 +3912,14 @@ class _FiltlongContract(_MappedOutputContract):
         value = inputs.get(key)
         if value is None or str(value) == "":
             return True
-        if not cls.LENGTH_PATTERN.fullmatch(str(value)):
-            return f"{key} must be a positive integer with optional k/kb/m/mb/g/gb suffix"
+        match = cls.LENGTH_PATTERN.fullmatch(str(value))
+        # A lone "b" is no unit. Filtlong cuts the product to a whole number.
+        if (
+            not match
+            or (not match[2] and str(value)[-1] in "bB")
+            or int(float(match[1]) * cls.LENGTH_UNITS[match[2].lower()]) < 1
+        ):
+            return f"{key} must be a positive number with optional k/kb/m/mb/g/gb suffix"
         return True
 
     @classmethod
@@ -3803,16 +3943,33 @@ class _FiltlongContract(_MappedOutputContract):
             validation = cls._validate_length_value(inputs, key)
             if validation is not True:
                 return validation
-        validation = cls._validate_float_range(inputs, "keep_percent", "", 0, 100)
-        if validation is not True:
-            return validation
-        for key in ("min_mean_q", "min_window_q", "length_weight", "mean_q_weight", "window_q_weight"):
-            validation = cls._validate_float_min(inputs, key, 1 if key.endswith("_weight") else "", 0)
+        for key, limit, rule in (
+            ("keep_percent", 100, "above 0 and below 100"),
+            ("min_mean_q", 100, "above 0 and at most 100 (a percent identity, not a Phred score)"),
+            ("min_window_q", 100, "above 0 and at most 100 (a percent identity, not a Phred score)"),
+        ):
+            value = inputs.get(key)
+            if value is None or str(value) == "":
+                continue
+            try:
+                parsed = float(value)
+            except (TypeError, ValueError):
+                return f"{key} must be a number"
+            if not 0 < parsed <= limit or (key == "keep_percent" and parsed == limit):
+                return f"{key} must be {rule}"
+        for key in ("length_weight", "mean_q_weight", "window_q_weight"):
+            validation = cls._validate_float_min(inputs, key, 1, 0)
             if validation is not True:
                 return validation
-        validation = cls._validate_int_min(inputs, "window_size", 250, 0)
+        validation = cls._validate_int_min(inputs, "window_size", 250, 1)
         if validation is not True:
             return validation
+        chosen = [key for key in cls.THRESHOLDS if inputs.get(key) not in (None, "", False)]
+        referenced = any(inputs.get(key) for key in ("assembly", "short_1", "short_2"))
+        if not referenced and ("trim" in chosen or "split" in chosen):
+            return "trim and split need a reference; connect assembly, short_1 or short_2"
+        if not chosen:
+            return f"Filtlong needs at least one of {', '.join(cls.THRESHOLDS)}"
         return True
 
     @classmethod
@@ -3838,8 +3995,24 @@ class _FiltlongContract(_MappedOutputContract):
                     "STRING",
                     {"default": "", "description": "Maximum read length, with optional k/kb/m/mb/g/gb suffix"},
                 ),
-                "min_mean_q": ("FLOAT", {"default": "", "min": 0, "description": "Minimum mean read quality"}),
-                "min_window_q": ("FLOAT", {"default": "", "min": 0, "description": "Minimum sliding-window quality"}),
+                "min_mean_q": (
+                    "FLOAT",
+                    {
+                        "default": "",
+                        "min": 0,
+                        "max": 100,
+                        "description": "Minimum mean read quality as percent identity, not a Phred score (Q10 is 90)",
+                    },
+                ),
+                "min_window_q": (
+                    "FLOAT",
+                    {
+                        "default": "",
+                        "min": 0,
+                        "max": 100,
+                        "description": "Minimum sliding-window quality as percent identity, not a Phred score (Q10 is 90)",
+                    },
+                ),
                 "assembly": (
                     "FASTA",
                     {"default": "", "description": "Optional reference assembly for identity-based scoring"},
@@ -3863,7 +4036,7 @@ class _FiltlongContract(_MappedOutputContract):
                         "description": "Split reads at this many consecutive non-k-mer-matching bases",
                     },
                 ),
-                "window_size": ("INT", {"default": 250, "min": 0, "description": "Sliding window size"}),
+                "window_size": ("INT", {"default": 250, "min": 1, "description": "Sliding window size"}),
             },
             "hidden": {"output": ("STRING", {})},
         }

@@ -35,13 +35,13 @@ class BigWigOutlierBedNode(CommandNode):
         "zero_regions.bed": "zero_bed",
         "contig_statistics.txt": "contig_statistics",
     }
-    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["python"]
     DOCUMENTATION_URL = "https://github.com/jackh726/bigtools"
     CITATION_DOIS = ["10.1093/bioinformatics/btae350"]
     CITATION_URLS = [f"{DOI_URL}10.1093/bioinformatics/btae350"]
     CITATION_TEXT = "Bigtools: a high-performance toolkit for BigWig and BigBed files."
     VERSION = "0.2.5"
+    CACHE_VERSION = "0.2.5-outputs-by-name-allfiles"
     SHELL = True
 
     BED_OUTPUTS = {
@@ -87,10 +87,9 @@ class BigWigOutlierBedNode(CommandNode):
             error=NodeConfigError,
         )
         cmd = ["python", str(script)]
-        for bigwig in bigwigs:
-            cmd.extend(["--bigwig", bigwig])
-        for label in cls._bigwig_labels(inputs, bigwigs):
-            cmd.extend(["--bigwiglabels", label])
+        # The helper reads each of these once: a repeated option replaces the one before.
+        cmd.extend(["--bigwig", *bigwigs])
+        cmd.extend(["--bigwiglabels", *cls._bigwig_labels(inputs, bigwigs)])
         outbeds = str(inputs.get("outbeds", "outhilo"))
         cmd.extend(["--outbeds", outbeds])
         for output_name in cls._output_names(outbeds):
@@ -103,6 +102,19 @@ class BigWigOutlierBedNode(CommandNode):
         if str(inputs.get("tableout", "create")) == "create" or outbeds == "outtab":
             cmd.extend(["--tableoutfile", f"{out}/contig_statistics.txt"])
         return cmd
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        # The helper takes a cut-off of 0 for none at all and then leaves that region file out.
+        outputs = cls._output_names(str(inputs.get("outbeds", "outhilo")))
+        for name, output_name, word in (("qlo", "bedoutlo", "low"), ("qhi", "bedouthi", "high")):
+            value = inputs.get(name)
+            if output_name in outputs and value not in (None, "") and float(value) == 0:
+                return f"{name} 0 writes no file of {word} regions: use a {name} above 0 or another outbeds choice"
+        return True
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:

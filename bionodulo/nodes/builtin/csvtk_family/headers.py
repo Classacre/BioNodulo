@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .adapter import CsvtkStdoutNode
+from .adapter import COMMENT_CHAR_INPUT, TABLE_DESCRIPTION, CsvtkStdoutNode
 
 
 class CsvtkHeadersNode(CsvtkStdoutNode):
@@ -17,6 +17,7 @@ class CsvtkHeadersNode(CsvtkStdoutNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("headers",)
     OUTPUT_FILENAMES = ("headers.txt",)
+    CACHE_VERSION = "0.31.0-delimiter"
     DOCUMENTATION_URL = "https://bioinf.shenwei.me/csvtk/usage/#headers"
 
     @classmethod
@@ -25,7 +26,7 @@ class CsvtkHeadersNode(CsvtkStdoutNode):
             "required": {
                 "table": (
                     ("CSV", "TSV", "FILE"),
-                    {"description": "Input delimited text file"},
+                    {"description": TABLE_DESCRIPTION},
                 ),
             },
             "optional": {
@@ -34,18 +35,25 @@ class CsvtkHeadersNode(CsvtkStdoutNode):
                     "STRING",
                     {"default": "tab", "options": ["tab", "comma"]},
                 ),
+                "comment_char": COMMENT_CHAR_INPUT,
             },
             "hidden": {"output": ("STRING", {})},
         }
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        return super().VALIDATE_INPUTS(inputs)
+        base_validation = super().VALIDATE_INPUTS(inputs)
+        if base_validation is not True:
+            return base_validation
+        if cls.commas_read_as_tabs(inputs):
+            return "Input 'delimiter' is tab, but the table is separated by commas; set delimiter to comma"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ["csvtk", "headers", *cls.delimiter_flags(inputs)]
         if inputs.get("verbose", False):
             command.append("-v")
+        command.extend(cls.comment_flags(inputs))
         command.append(str(inputs.get("table", "")))
         return command

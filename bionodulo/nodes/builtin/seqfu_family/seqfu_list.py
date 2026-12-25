@@ -12,9 +12,27 @@ non-zero exit rather than a silent omission.
 
 from __future__ import annotations
 
+import gzip
+from pathlib import Path
 from typing import Any
 
-from .adapter import BIONODULO_BUILTIN_ALIAS, SeqfuBase, _path_values
+from .adapter import BIONODULO_BUILTIN_ALIAS, SEQFU_VERSION, SeqfuBase, _path_values
+
+
+def _holds_fastq(path: Path) -> bool:
+    """Whether a sequence file is FASTQ: by its name, else by its first character."""
+    name = path.name.lower().removesuffix(".gz")
+    if name.endswith((".fastq", ".fq")):
+        return True
+    if name.endswith((".fasta", ".fa", ".fna", ".faa")):
+        return False
+    try:
+        with path.open("rb") as handle:
+            opener = gzip.open if handle.read(2) == b"\x1f\x8b" else open
+        with opener(path, "rb") as handle:
+            return handle.read(1) == b"@"
+    except (OSError, EOFError):
+        return False
 
 
 class SeqfuListNode(SeqfuBase):
@@ -22,7 +40,8 @@ class SeqfuListNode(SeqfuBase):
     DISPLAY_NAME = "SeqFu List"
     DESCRIPTION = (
         "Select FASTA/FASTQ records whose names appear in a list file with SeqFu list, "
-        "preserving input order and record format."
+        "preserving input order and record format. The output is named selected.fastq when "
+        "the first input is FASTQ."
     )
     SEARCH_ALIASES = [
         BIONODULO_BUILTIN_ALIAS,
@@ -37,6 +56,7 @@ class SeqfuListNode(SeqfuBase):
     RETURN_NAMES = ("selected",)
     OUTPUT_FILENAMES = ("selected.fasta",)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = f"{SEQFU_VERSION}-name"
     DOCUMENTATION_URL = "https://telatin.github.io/seqfu2/tools/list.html"
 
     @classmethod
@@ -74,6 +94,14 @@ class SeqfuListNode(SeqfuBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        planned = super().PLAN_OUTPUTS(inputs, output_dir)
+        files = _path_values(inputs.get("input"))
+        if files and _holds_fastq(Path(files[0])):
+            return [planned[0].with_suffix(".fastq")]
+        return planned
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:

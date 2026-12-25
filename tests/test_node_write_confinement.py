@@ -423,6 +423,8 @@ GENERIC_ROWS: dict[str, tuple[dict[str, Any], str, str, str]] = {
     "csvtk_watch": ({"table": "table.tsv"}, "image", "--image", "place"),
     "seqfu_derep": ({"input": "reads.fa"}, "json", "--json", "place"),
 }
+# What these tools do not run without, besides their file.
+GENERIC_NEEDS = {"seqkit_fish": {"query_sequences": "ACGT"}, "csvtk_watch": {"field": "gene"}}
 # Nodes with more than one such input: every one of them follows the rule.
 GENERIC_NAMES = {
     "seqkit_split": ["out_prefix", "by_id_prefix", "by_part_prefix", "by_region_prefix", "by_size_prefix"],
@@ -437,7 +439,7 @@ HONEST_NAMES = ["part", "sample_1", "S1.v2", "chr-7"]
 
 def _generic_inputs(place: Place, node_id: str, name: str, value: str) -> dict[str, Any]:
     base, _input, _flag, _kind = GENERIC_ROWS[node_id]
-    inputs = {key: place.data_file(file) for key, file in base.items()}
+    inputs: dict[str, Any] = {key: place.data_file(file) for key, file in base.items()} | GENERIC_NEEDS.get(node_id, {})
     inputs[name] = value.replace("/ABSOLUTE", place.home.as_posix())
     inputs["output"] = place.output(node_id).as_posix()
     return inputs
@@ -499,15 +501,26 @@ def test_an_honest_generic_flag_runs_as_before_inside_the_step_folder(
     flag = "--" + name.replace("_", "-") if node_id in GENERIC_NAMES else flag
     node_class = _node(registry, node_id)
     inputs = _generic_inputs(place, node_id, name, value)
+    # A file or folder the node returns stands in the node's own folder, any other name in the folder the step runs in.
+    returned = name in getattr(node_class, "EXTRA_FILES", ()) or node_id == "taxonkit_create_taxdump"
+    folder = Path(inputs["output"]) if returned else place.step
     if kind == "place" and "/" in value:
-        (place.step / Path(value).parent).mkdir(parents=True, exist_ok=True)
+        (folder / Path(value).parent).mkdir(parents=True, exist_ok=True)
     before = place.outside_the_step()
 
     command = _render(node_class, inputs)
     ran = _run_in_shell(place, command)
 
     assert ran.returncode == 0, ran.stderr
-    assert isinstance(command, list) and command[command.index(flag) + 1] == value
+    if node_id == "seqkit_bam":
+        # A shell writes what seqkit bam prints to stderr into the result, which stands in the step's own folder.
+        command = shlex.split(command)
+        redirect = command.index("2>")
+        assert Path(command[redirect + 2]) == Path(inputs["output"]) / "seqkit_bam.out"
+        del command[redirect:redirect + 4]
+    assert isinstance(command, list)
+    given = command[command.index(flag) + 1]
+    assert Path(given) == folder / value if returned else given == value
     assert _logged_arguments(place)[0][1:] == command[1:]
     assert place.outside_the_step() == before
 
@@ -1209,7 +1222,9 @@ def test_a_named_cache_lives_in_bionodulos_own_cache_folder(registry: NodeRegist
 
     assert json.loads(first[2])["cache_dir"] == str(app_cache / "named" / cache_dir)
     assert json.loads(second[2])["status"] == "hit"
-    assert json.loads(control["outputs"]["cache_info"])["cache_dir"] == str(app_cache / "named" / cache_dir)
+    # The default scope "run" keeps its entries in a folder of the run inside the named cache.
+    run_folder = app_cache / "named" / cache_dir / "run" / "run1"
+    assert json.loads(control["outputs"]["cache_info"])["cache_dir"] == str(run_folder)
 
 
 def test_without_a_name_the_caches_keep_their_places(registry: NodeRegistry, place: Place) -> None:

@@ -66,8 +66,19 @@ class Mummer4MummerNode(Mummer4CommandNode):
                 "print_substring": ("BOOLEAN", {"default": False}),
                 "reverse_positions": ("BOOLEAN", {"default": False}),
                 "sparse_index": ("INT", {"default": 1, "min": 1, "advanced": True}),
-                "threads": ("INT", {"default": 1, "min": 1}),
-                "query_threads": ("INT", {"default": 0, "min": 0, "advanced": True}),
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "description": "Threads that search the queries, unless query_threads is set"},
+                ),
+                "query_threads": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "advanced": True,
+                        "description": "Threads that search the queries (-qthreads); 0 uses the number in threads",
+                    },
+                ),
                 "max_chunk": ("INT", {"default": 50000, "min": 1, "advanced": True}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -120,9 +131,9 @@ class Mummer4MummerNode(Mummer4CommandNode):
         if sparse_index != 1:
             command.extend(["-k", str(sparse_index)])
         command.extend(["-threads", str(inputs.get("threads", 1))])
-        query_threads = int(inputs.get("query_threads", 0))
-        if query_threads:
-            command.extend(["-qthreads", str(query_threads)])
+        # mummer only reads -threads for its usage check; without -qthreads it takes every core.
+        query_threads = int(inputs.get("query_threads", 0)) or int(inputs.get("threads", 1))
+        command.extend(["-qthreads", str(query_threads)])
         max_chunk = int(inputs.get("max_chunk", 50000))
         if max_chunk != 50000:
             command.extend(["-max-chunk", str(max_chunk)])

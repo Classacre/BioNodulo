@@ -2,6 +2,8 @@
 # ruff: noqa: E402,F401,F403,F405
 from __future__ import annotations
 
+import gzip
+
 from bionodulo.core.paths import file_name_refusal, helper_script, python_code_start
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._annotation_sequence_contracts import ToolsIUCCommandContract
@@ -191,10 +193,16 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
             result = cls._validate_range(inputs, key, 0, 1)
             if result is not True:
                 return result
+        weights = [inputs.get(key) for key in cls.WEIGHT_DEFAULTS]
+        total = 0.0
+        for weight, default in zip(weights, cls.WEIGHT_DEFAULTS.values()):
+            total += float(default) if weight is None or str(weight) == "" else float(weight)
+        if abs(total - 1) > 0.00001:
+            return f"alpha, beta, gamma and epsilon must add up to 1, they add up to {total:g}; change them together"
         for key in cls.EXPECTED_DEFAULTS:
-            result = cls._validate_range(inputs, key, 0, 1000)
+            result = cls._validate_range(inputs, key, 0, float("inf"))
             if result is not True:
-                return result
+                return str(result).replace("between 0 and inf", "0 or more")
         return True
 
     @classmethod
@@ -202,7 +210,7 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
         return {
             "required": {
                 "alignmentgff3": ("GFF3", {"description": "Transcript alignment GFF3 file"}),
-                "genesgff3": ("GFF3", {"description": "Gene prediction or annotation GFF3 file"}),
+                "genesgff3": ("GFF3", {"description": "Gene prediction or annotation GFF3 file; the output is this GFF3 with the two scores added to each gene model"}),
             },
             "optional": {
                 "alpha": (
@@ -211,7 +219,7 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
                         "default": cls.WEIGHT_DEFAULTS["alpha"],
                         "min": 0,
                         "max": 1,
-                        "description": "Weight for intron confirmation or expected CDS length support",
+                        "description": "Weight for intron confirmation or expected CDS length support; the four weights add up to 1",
                     },
                 ),
                 "beta": (
@@ -220,7 +228,7 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
                         "default": cls.WEIGHT_DEFAULTS["beta"],
                         "min": 0,
                         "max": 1,
-                        "description": "Weight for exon coverage in the integrity score",
+                        "description": "Weight for exon coverage in the integrity score; the four weights add up to 1",
                     },
                 ),
                 "gamma": (
@@ -229,7 +237,7 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
                         "default": cls.WEIGHT_DEFAULTS["gamma"],
                         "min": 0,
                         "max": 1,
-                        "description": "Weight for expected 5 prime UTR length support",
+                        "description": "Weight for expected 5 prime UTR length support; the four weights add up to 1",
                     },
                 ),
                 "epsilon": (
@@ -238,7 +246,7 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
                         "default": cls.WEIGHT_DEFAULTS["epsilon"],
                         "min": 0,
                         "max": 1,
-                        "description": "Weight for expected 3 prime UTR length support",
+                        "description": "Weight for expected 3 prime UTR length support; the four weights add up to 1",
                     },
                 ),
                 "expcds": (
@@ -246,7 +254,6 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
                     {
                         "default": cls.EXPECTED_DEFAULTS["expcds"],
                         "min": 0,
-                        "max": 1000,
                         "description": "Expected CDS length in base pairs",
                     },
                 ),
@@ -255,7 +262,6 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
                     {
                         "default": cls.EXPECTED_DEFAULTS["exp5putr"],
                         "min": 0,
-                        "max": 1000,
                         "description": "Expected 5 prime UTR length in base pairs",
                     },
                 ),
@@ -264,7 +270,6 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
                     {
                         "default": cls.EXPECTED_DEFAULTS["exp3putr"],
                         "min": 0,
-                        "max": 1000,
                         "description": "Expected 3 prime UTR length in base pairs",
                     },
                 ),
@@ -330,8 +335,10 @@ class _AegeanLocusPocusContract(ToolsIUCCommandContract):
             cmd.append(mode)
         if inputs.get("skipiloci"):
             cmd.append("--skipiiloci")
-        if str(inputs.get("refine", "") or "") == "--refine" and inputs.get("cds"):
-            cmd.append("--cds")
+        if str(inputs.get("refine", "") or "") == "--refine":
+            cmd.append("--refine")
+            if inputs.get("cds"):
+                cmd.append("--cds")
         cmd.extend(["-m", str(inputs.get("minoverlap", 1))])
         cmd.extend(["-f", str(inputs.get("filter", "gene") or "gene")])
         _add_if_value(cmd, "-p", inputs.get("parent"))
@@ -428,7 +435,7 @@ class _AegeanLocusPocusContract(ToolsIUCCommandContract):
                         "default": 1,
                         "min": 1,
                         "max": 20,
-                        "description": "Minimum overlapping nucleotides for grouping genes in one iLocus",
+                        "description": "In refine mode, minimum overlapping nucleotides for grouping genes in one iLocus",
                     },
                 ),
                 "filter": (
@@ -496,10 +503,6 @@ class _AegeanParsevalContract(ToolsIUCCommandContract):
         return f"{_out(inputs)}/parseval.txt"
 
     @classmethod
-    def _html_output(cls, inputs: dict[str, Any]) -> str:
-        return f"{_out(inputs)}/parseval.html"
-
-    @classmethod
     def _html_files_path(cls, inputs: dict[str, Any]) -> str:
         return f"{_out(inputs)}/parseval_html.files"
 
@@ -532,7 +535,6 @@ class _AegeanParsevalContract(ToolsIUCCommandContract):
                     _shell_join(["mkdir", "-p", html_files]),
                     _shell_join(cmd),
                     f"echo {shlex.quote('</div> </body> </html>')} >> {shlex.quote(html_index)}",
-                    _shell_join(["cp", html_index, cls._html_output(inputs)]),
                 ]
             )
         cmd.extend(["-f", "text", "-o", cls._text_output(inputs)])
@@ -543,7 +545,8 @@ class _AegeanParsevalContract(ToolsIUCCommandContract):
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
         if cls._output_type(inputs) == "html":
-            return [out / "parseval.html"]
+            # The page links its style sheet, scripts and sub-pages by relative path.
+            return [out / "parseval_html.files" / "index.html"]
         return [out / "parseval.txt"]
 
     @classmethod
@@ -565,7 +568,7 @@ class _AegeanParsevalContract(ToolsIUCCommandContract):
             return "referencegff3 is required"
         if not str(inputs.get("predictiongff3", "")).strip():
             return "predictiongff3 is required"
-        for key, minimum, maximum in (("delta", 0, 20), ("maxtrans", 1, 50)):
+        for key, minimum, maximum in (("delta", 0, 20), ("maxtrans", 0, 2**31 - 1)):
             result = cls._validate_int_range(inputs, key, minimum, maximum)
             if result is not True:
                 return result
@@ -588,7 +591,7 @@ class _AegeanParsevalContract(ToolsIUCCommandContract):
                 ),
                 "maxtrans": (
                     "INT",
-                    {"default": 32, "min": 1, "max": 50, "description": "Maximum transcripts allowed per locus"},
+                    {"default": 32, "min": 0, "description": "Maximum transcripts allowed per locus; 0 for no limit"},
                 ),
                 "output_type": (
                     "STRING",
@@ -642,7 +645,7 @@ class _AugustusContract(ToolsIUCCommandContract):
     STRANDS = ["both", "forward", "backward"]
     GENE_MODELS = ["complete", "partial", "intronless", "atleastone", "exactlyone"]
     OUTPUT_SELECTIONS = ["protein", "codingseq", "introns", "start", "stop", "cds"]
-    DEFAULT_OUTPUTS = ["protein", "codingseq", "cds"]
+    DEFAULT_OUTPUTS = ["cds"]
     OUTPUT_FORMATS = ["gtf", "gff3"]
     ORGANISMS = [
         "human",
@@ -657,6 +660,160 @@ class _AugustusContract(ToolsIUCCommandContract):
         "s_aureus",
         "E_coli_K12",
         "template_prokaryotic",
+        "adorsata",
+        "aedes",
+        "amphimedon",
+        "ancylostoma_ceylanicum",
+        "anidulans",
+        "Anopheles_gambiae",
+        "Argopecten_irradians",
+        "aspergillus_fumigatus",
+        "aspergillus_nidulans",
+        "aspergillus_oryzae",
+        "aspergillus_terreus",
+        "Aurelia_aurita",
+        "b_pseudomallei",
+        "Bathycoccus_prasinos",
+        "Berviolum_minutum",
+        "bombus_impatiens1",
+        "bombus_terrestris2",
+        "botrytis_cinerea",
+        "Branchiostoma_floridae",
+        "brugia",
+        "c_elegans_trsk",
+        "cacao",
+        "camponotus_floridanus",
+        "candida_albicans",
+        "candida_guilliermondii",
+        "candida_tropicalis",
+        "Cassiopea_xamachana",
+        "chaetomium_globosum",
+        "chiloscyllium",
+        "chlamy2011",
+        "chlamydomonas",
+        "Chlamydomonas_eustigma",
+        "chlorella",
+        "Chloropicon_primus",
+        "Chrysaora_chesapeakei",
+        "ciona",
+        "coccidioides_immitis",
+        "Conidiobolus_coronatus",
+        "coprinus",
+        "coprinus_cinereus",
+        "coyote_tobacco",
+        "cryptococcus",
+        "cryptococcus_neoformans_gattii",
+        "cryptococcus_neoformans_neoformans_B",
+        "cryptococcus_neoformans_neoformans_JEC21",
+        "Cryptosporidium_hominis",
+        "culex",
+        "Cyclotella_cryptica",
+        "debaryomyces_hansenii",
+        "Dermasterias_imbricata",
+        "Dunaliella_salina",
+        "Ectocarpus_siliculosus",
+        "elephant_shark",
+        "Encephalitozoon_cuniculi",
+        "encephalitozoon_cuniculi_GB",
+        "eremothecium_gossypii",
+        "Fistulifera_solaris",
+        "fly_exp",
+        "Fragilariopsis_cylindrus_CCMP1102",
+        "fusarium",
+        "fusarium_graminearum",
+        "galdieria",
+        "gigaspora_margarita",
+        "Gonapodya_prolifera",
+        "heliconius_melpomene1",
+        "histoplasma",
+        "histoplasma_capsulatum",
+        "honeybee1",
+        "Hydra_vulgaris",
+        "hymenolepis_microstoma",
+        "japaneselamprey",
+        "kluyveromyces_lactis",
+        "laccaria_bicolor",
+        "leishmania_tarentolae",
+        "Leptasterias_sp",
+        "Loa_loa",
+        "lodderomyces_elongisporus",
+        "magnaporthe_grisea",
+        "maize5",
+        "Micromonas_commoda",
+        "Micromonas_pusilla",
+        "mnemiopsis_leidyi",
+        "Monoraphidium_neglectum",
+        "Monosiga_brevicollis",
+        "Naegleria_gruberi",
+        "nasonia",
+        "nematostella_vectensis",
+        "Nemopilema_nomurai",
+        "neurospora",
+        "neurospora_crassa",
+        "Notospermus_geniculatus",
+        "Ostreococcus_sp_lucimarinus",
+        "Ostreococcus_tauri",
+        "Paramecium_tetraurelia",
+        "parasteatoda",
+        "pchrysosporium",
+        "pea_aphid",
+        "Pediculus_humanus",
+        "Perkinsus_marinus",
+        "pfalciparum",
+        "Phaeodactylum_tricornutum",
+        "phanerochaete_chrysosporium",
+        "Physcomitrium_patens",
+        "pichia_stipitis",
+        "pisaster",
+        "pneumocystis",
+        "Populus_trichocarpa",
+        "Pseudo-nitzschia_multistriata",
+        "Ptychodera_flava",
+        "Pycnopodia_helianthoides",
+        "Raphidocelis_subcapitata",
+        "rhincodon",
+        "rhizopus_oryzae",
+        "rhodnius",
+        "Rhopilema_esculentum",
+        "Ricinus_communis",
+        "s_pneumoniae",
+        "saccharomyces",
+        "saccharomyces_cerevisiae_rm11-1a_1",
+        "saccharomyces_cerevisiae_S288C",
+        "schistosoma",
+        "schistosoma2",
+        "schizosaccharomyces_pombe",
+        "Sclerotinia_sclerotiorum",
+        "scyliorhinus",
+        "sealamprey",
+        "Skeletonema_costatum",
+        "Sordaria_macrospora",
+        "Sphaceloma_murrayae",
+        "strongylocentrotus_purpuratus",
+        "sulfolobus_solfataricus",
+        "sunflower",
+        "Taeniopygia_guttata",
+        "tetrahymena",
+        "Thalassiosira_pseudonana_CCMP1335",
+        "thermoanaerobacter_tengcongensis",
+        "tomato",
+        "toxoplasma",
+        "tribolium2012",
+        "trichinella",
+        "Trichoplax_adhaerens",
+        "Trypanosoma_cruzi",
+        "ustilago",
+        "ustilago_maydis",
+        "verticillium_albo_atrum1",
+        "verticillium_longisporum1",
+        "Vitis_vinifera",
+        "Vitrella_brassicaformis",
+        "volvox",
+        "wheat",
+        "Xenopus_tropicalis",
+        "Xiphophorus_maculatus",
+        "Xipophorus_maculatus",
+        "yarrowia_lipolytica",
     ]
 
     @classmethod
@@ -724,7 +881,7 @@ class _AugustusContract(ToolsIUCCommandContract):
         hintsfile = str(inputs.get("hintsfile", "") or "")
         extrinsiccfg = str(inputs.get("extrinsiccfg", "") or "")
         if hintsfile or extrinsiccfg:
-            cmd.extend(["--hintsfile", hintsfile, "--extrinsicCfgFile", extrinsiccfg])
+            cmd.extend([f"--hintsfile={hintsfile}", f"--extrinsicCfgFile={extrinsiccfg}"])
         if inputs.get("range_start") not in (None, "") or inputs.get("range_stop") not in (None, ""):
             cmd.append(f"--predictionStart={inputs.get('range_start', '')}")
             cmd.append(f"--predictionEnd={inputs.get('range_stop', '')}")
@@ -738,7 +895,9 @@ class _AugustusContract(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         commands = cls._history_model_stage(inputs)
         selected = set(cls._selected_outputs(inputs))
-        augustus_pipe = f"{cls._augustus_command(inputs)} | tee {shlex.quote(cls._main_output_path(inputs))}"
+        augustus_pipe = (
+            f"set -o pipefail && {cls._augustus_command(inputs)} | tee {shlex.quote(cls._main_output_path(inputs))}"
+        )
         if "protein" in selected or "codingseq" in selected:
             extract_features = helper_script(
                 cls.NODE_ID,
@@ -842,7 +1001,7 @@ class _AugustusContract(ToolsIUCCommandContract):
                     {
                         "default": "human",
                         "options": cls.ORGANISMS,
-                        "description": "Built-in AUGUSTUS species model name; any installed species name may be entered",
+                        "description": "Species model that comes with AUGUSTUS 3.5.0; for a model of your own set model_mode to history",
                     },
                 ),
                 "custom_model": ("FILE", {"default": "", "description": "AUGUSTUS trained model archive"}),
@@ -864,7 +1023,10 @@ class _AugustusContract(ToolsIUCCommandContract):
                         "default": cls.DEFAULT_OUTPUTS,
                         "options": cls.OUTPUT_SELECTIONS,
                         "multiple": True,
-                        "description": "AUGUSTUS feature comments to emit and optional FASTA files to extract",
+                        "description": (
+                            "AUGUSTUS feature comments to emit; protein and codingseq also give a FASTA file "
+                            "and need the helper script named in extract_features_path"
+                        ),
                     },
                 ),
                 "output_format": (
@@ -981,6 +1143,57 @@ class _AugustusTrainingContract(ToolsIUCCommandContract):
             "hidden": {"output": ("STRING", {})},
         }
 
+ARRIBA_PLOT_PANELS = ["fusion", "circos", "domains", "readcounts"]
+
+def _arriba_panels(inputs: dict[str, Any]) -> list[str]:
+    """The panels to draw. A plot_panels that is only on or off names none."""
+    chosen = _as_list(inputs.get("panels"))
+    if not chosen:
+        old = inputs.get("plot_panels", inputs.get("plotPanels"))
+        if str(old).lower() not in ("none", "true", "false"):
+            chosen = _as_list(old)
+    return [name.strip() for item in chosen for name in item.split(",") if name.strip()]
+
+def _arriba_drawing_refusal(inputs: dict[str, Any]) -> str | None:
+    """Why draw_fusions.R would refuse these drawing options, or None."""
+    unknown = [name for name in _arriba_panels(inputs) if name not in ARRIBA_PLOT_PANELS]
+    if unknown:
+        return f"panels has no '{unknown[0]}'; use {', '.join(ARRIBA_PLOT_PANELS)}"
+    vicinity = str(inputs.get("show_intergenic_vicinity", inputs.get("showIntergenicVicinity")) or "").strip()
+    squish = str(inputs.get("squish_introns", inputs.get("squishIntrons")) or "")
+    if vicinity and squish != "FALSE" and any(part.strip() not in ("0", "0.0") for part in vicinity.split(",")):
+        return (
+            f"show_intergenic_vicinity={vicinity} needs squish_introns=FALSE: set squish_introns to FALSE, "
+            "or leave show_intergenic_vicinity empty"
+        )
+    return None
+
+ARRIBA_VICINITY_SPEC = (
+    "STRING",
+    {
+        "default": "",
+        "advanced": True,
+        "description": "How far to draw past an intergenic breakpoint: bases, closestGene or "
+        "closestProteinCodingGene, one value or four. Above 0 needs squish_introns FALSE",
+    },
+)
+
+ARRIBA_PLOT_PANELS_SPEC = (
+    "BOOLEAN",
+    {"default": False, "advanced": True, "description": "Has no effect: choose the parts to draw in 'panels'"},
+)
+
+ARRIBA_PANELS_SPEC = (
+    "STRING",
+    {
+        "default": [],
+        "multiple": True,
+        "options": ARRIBA_PLOT_PANELS,
+        "advanced": True,
+        "description": "Parts to draw on each page; empty draws all four",
+    },
+)
+
 class _ArribaContract(ToolsIUCCommandContract):
     """Detect gene fusions from STAR-aligned RNA-Seq data."""
 
@@ -1013,6 +1226,7 @@ class _ArribaContract(ToolsIUCCommandContract):
     CITATION_URLS = [f"{DOI_URL}{ARRIBA_CITATION_DOI}"]
     CITATION_TEXT = ARRIBA_CITATION_TEXT
     VERSION = "2.5.1+galaxy0"
+    CACHE_VERSION = "2.5.1+galaxy0-overlap0"
     SHELL = True
 
     FILTER_OPTIONS = [
@@ -1052,6 +1266,7 @@ class _ArribaContract(ToolsIUCCommandContract):
         "in_vitro",
         "intragenic_exonic",
         "internal_tandem_duplication",
+        "marginal_read_through",
     ]
     STRANDEDNESS_OPTIONS = ["auto", "yes", "no", "reverse"]
     YES_NO_OPTIONS = ["yes", "no"]
@@ -1137,10 +1352,18 @@ class _ArribaContract(ToolsIUCCommandContract):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        commands = [
-            cls._link_command(str(inputs.get("genome_assembly", "") or ""), "genome.fa"),
-            cls._link_command(str(inputs.get("annotation", "") or ""), "genome.gtf"),
-        ]
+        # Arriba knows a gzipped file by its .gz ending. The VCF script needs the assembly unpacked.
+        assembly = str(inputs.get("genome_assembly", "") or "")
+        if assembly.lower().endswith(".gz"):
+            assembly_command = f"{_shell_join(['gzip', '-dc', assembly])} > genome.fa"
+        else:
+            assembly_command = cls._link_command(assembly, "genome.fa")
+        annotation = str(inputs.get("annotation", "") or "")
+        annotation_arg = "genome.gtf.gz" if annotation.lower().endswith(".gz") else "genome.gtf"
+        commands = [assembly_command, cls._link_command(annotation, annotation_arg)]
+        cram = str(inputs.get("input", "") or "").endswith(".cram")
+        if cram:
+            commands.append("samtools faidx genome.fa")
 
         blacklist = str(inputs.get("blacklist", "") or "")
         blacklist_arg = blacklist
@@ -1166,7 +1389,7 @@ class _ArribaContract(ToolsIUCCommandContract):
             str(inputs.get("input", "") or ""),
         ]
         _add_if_value(cmd, "-c", inputs.get("chimeric"))
-        cmd.extend(["-a", "genome.fa", "-g", "genome.gtf"])
+        cmd.extend(["-a", "genome.fa", "-g", annotation_arg])
         _add_if_value(cmd, "-b", blacklist_arg)
         filters = cls._filters(inputs)
         if filters:
@@ -1202,6 +1425,7 @@ class _ArribaContract(ToolsIUCCommandContract):
                     "tmp",
                     "-O",
                     "bam",
+                    *(["--reference", "genome.fa"] if cram else []),
                     str(inputs.get("input", "") or ""),
                     ">",
                     sorted_bam,
@@ -1238,7 +1462,7 @@ class _ArribaContract(ToolsIUCCommandContract):
                 "draw_fusions.R",
                 cls._flag_value("--fusions", cls._path(inputs, "fusions.tsv")),
                 cls._flag_value("--alignments", sorted_bam),
-                "--annotation=genome.gtf",
+                f"--annotation={annotation_arg}",
                 cls._flag_value("--output", cls._path(inputs, "fusions.pdf")),
             ]
             if inputs.get("cytobands") not in (None, ""):
@@ -1248,9 +1472,10 @@ class _ArribaContract(ToolsIUCCommandContract):
             squish_introns = str(inputs.get("squish_introns", "") or "")
             for name, flag, alias in cls.DRAW_VALUE_OPTIONS:
                 value = inputs.get(name, inputs.get(alias))
-                if name == "plot_panels" and value is True:
-                    value = "TRUE"
-                if value not in (None, "", False):
+                if name == "plot_panels":
+                    value = ",".join(_arriba_panels(inputs))
+                # 0 is equal to False, and for the domain overlap 0 is not the default
+                if value not in (None, "", False) or (name == "merge_domains_overlapping_by" and value == 0):
                     draw_cmd.append(cls._flag_value(flag, value))
                 if name == "squish_introns":
                     squish_introns = str(value or squish_introns)
@@ -1295,9 +1520,24 @@ class _ArribaContract(ToolsIUCCommandContract):
             return f"strandedness must be one of: {', '.join(cls.STRANDEDNESS_OPTIONS)}"
         if str(inputs.get("use_wgs", "no") or "no") == "yes" and not str(inputs.get("wgs", "") or "").strip():
             return "wgs is required when use_wgs is yes"
+        for name, minimum, maximum in (("homopolymer_length", 2, None), ("max_reads", 1, 32767)):
+            value = inputs.get(name)
+            if value in (None, ""):
+                continue
+            try:
+                number = int(value)
+            except (TypeError, ValueError):
+                return f"{name} must be an integer"
+            if number < minimum or (maximum is not None and number > maximum):
+                allowed = f"at least {minimum}" if maximum is None else f"between {minimum} and {maximum}"
+                return f"{name}={value} is refused by Arriba: use a number {allowed}, or leave it empty"
         do_viz = str(inputs.get("do_viz", "no") or "no")
         if do_viz not in cls.YES_NO_OPTIONS:
             return f"do_viz must be one of: {', '.join(cls.YES_NO_OPTIONS)}"
+        if cls._do_viz(inputs):
+            refusal = _arriba_drawing_refusal(inputs)
+            if refusal:
+                return refusal
         return True
 
     @classmethod
@@ -1334,14 +1574,14 @@ class _ArribaContract(ToolsIUCCommandContract):
                 "min_supporting_reads": ("INT", {"default": "", "min": 1, "advanced": True}),
                 "max_mismappers": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
                 "max_homolog_identity": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
-                "homopolymer_length": ("INT", {"default": "", "min": 1, "advanced": True}),
+                "homopolymer_length": ("INT", {"default": "", "min": 2, "advanced": True}),
                 "read_through_distance": ("INT", {"default": "", "min": 1, "advanced": True}),
                 "min_anchor_length": ("INT", {"default": "", "min": 1, "advanced": True}),
                 "many_spliced_events": ("INT", {"default": "", "min": 1, "advanced": True}),
                 "max_kmer_content": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
                 "max_mismatch_pvalue": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
                 "fragment_length": ("INT", {"default": "", "min": 1, "advanced": True}),
-                "max_reads": ("INT", {"default": "", "min": 1, "advanced": True}),
+                "max_reads": ("INT", {"default": "", "min": 1, "max": 32767, "advanced": True}),
                 "quantile": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
                 "exonic_fraction": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
                 "top_n": ("INT", {"default": "", "min": 1, "advanced": True}),
@@ -1367,7 +1607,7 @@ class _ArribaContract(ToolsIUCCommandContract):
                     {"default": "", "options": cls.MIN_CONFIDENCE_OPTIONS, "advanced": True},
                 ),
                 "squish_introns": ("STRING", {"default": "", "options": cls.TRUE_FALSE_OPTIONS, "advanced": True}),
-                "show_intergenic_vicinity": ("STRING", {"default": "", "advanced": True}),
+                "show_intergenic_vicinity": ARRIBA_VICINITY_SPEC,
                 "merge_domains_overlapping_by": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
                 "print_exon_labels": ("STRING", {"default": "", "options": cls.TRUE_FALSE_OPTIONS, "advanced": True}),
                 "coverage_range": ("STRING", {"default": "", "advanced": True}),
@@ -1383,7 +1623,8 @@ class _ArribaContract(ToolsIUCCommandContract):
                 "font_family": ("STRING", {"default": "", "advanced": True}),
                 "font_size": ("FLOAT", {"default": "", "min": 0, "advanced": True}),
                 "fixed_scale": ("INT", {"default": "", "min": 0, "advanced": True}),
-                "plot_panels": ("BOOLEAN", {"default": False, "advanced": True}),
+                "plot_panels": ARRIBA_PLOT_PANELS_SPEC,
+                "panels": ARRIBA_PANELS_SPEC,
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -1413,6 +1654,7 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
     CITATION_URLS = [f"{DOI_URL}{ARRIBA_CITATION_DOI}"]
     CITATION_TEXT = ARRIBA_CITATION_TEXT
     VERSION = "2.5.1+galaxy0"
+    CACHE_VERSION = "2.5.1+galaxy0-overlap0"
     SHELL = True
 
     ALIGNMENT_FORMATS = ["bam", "sam"]
@@ -1432,10 +1674,10 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
     @classmethod
     def _alignment_format(cls, inputs: dict[str, Any]) -> str:
         explicit_format = str(inputs.get("alignments_format", "") or "").lower()
-        if explicit_format:
+        # "bam" was the default, so a stored "bam" says nothing against a .sam file
+        if explicit_format not in ("", "bam"):
             return explicit_format
-        suffixes = "".join(Path(str(inputs.get("alignments", "") or "")).suffixes).lower()
-        return "sam" if suffixes.endswith(".sam") else "bam"
+        return "sam" if str(inputs.get("alignments", "") or "").lower().endswith(".sam") else "bam"
 
     @classmethod
     def _sorted_bam(cls, inputs: dict[str, Any]) -> str:
@@ -1457,9 +1699,10 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
         squish_introns = str(inputs.get("squish_introns", "") or "")
         for name, flag, alias in cls.DRAW_VALUE_OPTIONS:
             value = inputs.get(name, inputs.get(alias))
-            if name == "plot_panels" and value is True:
-                value = "TRUE"
-            if value not in (None, "", False):
+            if name == "plot_panels":
+                value = ",".join(_arriba_panels(inputs))
+            # 0 is equal to False, and for the domain overlap 0 is not the default
+            if value not in (None, "", False) or (name == "merge_domains_overlapping_by" and value == 0):
                 draw_cmd.append(cls._flag_value(flag, value))
             if name == "squish_introns":
                 squish_introns = str(value or squish_introns)
@@ -1509,18 +1752,36 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
                     _shell_join(["samtools", "index", cls._sorted_bam(inputs)]),
                 ]
             )
-        else:
+        elif str(inputs.get("alignments_index", "") or ""):
             commands.extend(
                 [
                     _shell_join(["ln", "-sf", alignments, cls._sorted_bam(inputs)]),
-                    _shell_join(
-                        [
-                            "ln",
-                            "-sf",
-                            str(inputs.get("alignments_index", "") or ""),
-                            f"{cls._sorted_bam(inputs)}.bai",
-                        ]
+                    _shell_join(["ln", "-sf", str(inputs.get("alignments_index", "")), f"{cls._sorted_bam(inputs)}.bai"]),
+                ]
+            )
+        else:
+            # STAR's Aligned.out.bam is unsorted, and draw_fusions.R reads by region
+            sort_cmd = _shell_join(
+                [
+                    "samtools",
+                    "sort",
+                    "-O",
+                    "bam",
+                    "-@",
+                    "${GALAXY_SLOTS:-1}",
+                    "-T",
+                    "${TMPDIR:-.}",
+                    "-o",
+                    cls._sorted_bam(inputs),
+                    alignments,
+                ]
+            )
+            commands.extend(
+                [
+                    sort_cmd.replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}").replace(
+                        "'${TMPDIR:-.}'", "${TMPDIR:-.}"
                     ),
+                    _shell_join(["samtools", "index", cls._sorted_bam(inputs)]),
                 ]
             )
         commands.append(cls._draw_command(inputs))
@@ -1544,11 +1805,13 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
         if alignments_format not in cls.ALIGNMENT_FORMATS:
             return f"alignments_format must be one of: {', '.join(cls.ALIGNMENT_FORMATS)}"
         if alignments_format == "sam" and not str(inputs.get("genome_assembly", "") or "").strip():
-            return "genome_assembly is required when alignments_format is sam"
+            if str(inputs.get("alignments_format", "") or "").lower() == "sam":
+                return "genome_assembly is required when alignments_format is sam"
+            return "genome_assembly is required because alignments is a .sam file"
         transcript_selection = str(inputs.get("transcript_selection", "") or "")
         if transcript_selection and transcript_selection not in cls.TRANSCRIPT_SELECTION_OPTIONS:
             return f"transcript_selection must be one of: {', '.join(cls.TRANSCRIPT_SELECTION_OPTIONS)}"
-        return True
+        return _arriba_drawing_refusal(inputs) or True
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1559,8 +1822,21 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
                 "annotation": ("GTF", {"description": "Gene annotation in GTF format"}),
             },
             "optional": {
-                "alignments_format": ("STRING", {"default": "bam", "options": cls.ALIGNMENT_FORMATS}),
-                "alignments_index": ("BAI", {"default": "", "description": "BAM index for BAM inputs"}),
+                "alignments_format": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", *cls.ALIGNMENT_FORMATS],
+                        "description": "Empty goes by the file name; a .sam file is always read as SAM",
+                    },
+                ),
+                "alignments_index": (
+                    "BAI",
+                    {
+                        "default": "",
+                        "description": "Index of a coordinate-sorted BAM; without it the BAM is sorted and indexed first",
+                    },
+                ),
                 "genome_assembly": ("FASTA", {"default": "", "description": "Genome FASTA required for SAM inputs"}),
                 "protein_domains": ("GFF", {"default": "", "description": "Protein domain annotation in GFF3 format"}),
                 "cytobands": ("TSV", {"default": "", "description": "Optional cytobands table"}),
@@ -1574,7 +1850,7 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
                     {"default": "", "options": cls.MIN_CONFIDENCE_OPTIONS, "advanced": True},
                 ),
                 "squish_introns": ("STRING", {"default": "", "options": cls.TRUE_FALSE_OPTIONS, "advanced": True}),
-                "show_intergenic_vicinity": ("STRING", {"default": "", "advanced": True}),
+                "show_intergenic_vicinity": ARRIBA_VICINITY_SPEC,
                 "merge_domains_overlapping_by": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
                 "print_exon_labels": ("STRING", {"default": "", "options": cls.TRUE_FALSE_OPTIONS, "advanced": True}),
                 "coverage_range": ("STRING", {"default": "", "advanced": True}),
@@ -1590,7 +1866,8 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
                 "font_family": ("STRING", {"default": "", "advanced": True}),
                 "font_size": ("FLOAT", {"default": "", "min": 0, "advanced": True}),
                 "fixed_scale": ("INT", {"default": "", "min": 0, "advanced": True}),
-                "plot_panels": ("BOOLEAN", {"default": False, "advanced": True}),
+                "plot_panels": ARRIBA_PLOT_PANELS_SPEC,
+                "panels": ARRIBA_PANELS_SPEC,
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -2169,7 +2446,7 @@ class _BUSCOContract(ToolsIUCCommandContract):
             "--contig_break",
             str(inputs.get("contig_break", 10)),
         ]
-        if inputs.get("offline", True):
+        if inputs.get("offline", False):
             cmd.append("--offline")
         _add_if_value(cmd, "--download_path", inputs.get("download_path"))
 
@@ -2182,10 +2459,48 @@ class _BUSCOContract(ToolsIUCCommandContract):
         predictor = str(inputs.get("gene_predictor", "miniprot"))
         if galaxy_mode == "genome" and predictor in {"miniprot", "augustus", "metaeuk"}:
             cmd.append(f"--{predictor}")
-        _add_if_value(cmd, "--augustus_species", inputs.get("augustus_species"))
-        if inputs.get("long"):
-            cmd.append("--long")
-        return cmd
+            if predictor == "augustus":
+                _add_if_value(cmd, "--augustus_species", inputs.get("augustus_species"))
+                if inputs.get("long"):
+                    cmd.append("--long")
+
+        # BUSCO writes into <out>/busco_galaxy; the flat files and the figure are made as the Galaxy wrapper does.
+        out = shlex.quote(_out(inputs))
+        found = f"{out}/busco_galaxy"
+        return [
+            "bash",
+            "-c",
+            " && ".join(
+                [
+                    _shell_join(cmd),
+                    f"summary=$(ls {found}/short_summary.specific.*.txt | head -n 1)",
+                    'lineage=$(basename "$summary" .busco_galaxy.txt)',
+                    "lineage=${lineage#short_summary.specific.}",
+                    f'cp "$summary" {out}/short_summary.txt',
+                    f'cp {found}/run_"$lineage"/full_table.tsv {out}/full_table.tsv',
+                    f'cp {found}/run_"$lineage"/missing_busco_list.tsv {out}/missing_buscos.tsv',
+                    f"mkdir -p {out}/BUSCO_summaries",
+                    f'cp "$summary" {out}/BUSCO_summaries/',
+                    f"generate_plot.py -wd {out}/BUSCO_summaries -rt specific",
+                    f"cp {out}/BUSCO_summaries/busco_figure.png {out}/summary.png",
+                ]
+            ),
+        ]
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        answer = super().VALIDATE_INPUTS(inputs)
+        if answer is not True:
+            return answer
+        limit = inputs.get("limit")
+        if limit not in (None, "") and not 1 <= int(limit) <= 20:
+            return f"limit is {limit}, but BUSCO accepts only whole numbers between 1 and 20: use one of those."
+        if inputs.get("offline") and not str(inputs.get("download_path") or "").strip():
+            return (
+                "offline needs download_path, the folder that holds the BUSCO lineage data: "
+                "give that folder, or turn offline off so BUSCO downloads the lineage."
+            )
+        return True
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -2211,13 +2526,13 @@ class _BUSCOContract(ToolsIUCCommandContract):
                 "lineage_dataset": ("STRING", {"default": "bacteria_odb10", "description": "BUSCO lineage dataset such as bacteria_odb10"}),
                 "auto_lineage": ("STRING", {"default": "--auto-lineage", "options": ["--auto-lineage", "--auto-lineage-prok", "--auto-lineage-euk"]}),
                 "gene_predictor": ("STRING", {"default": "miniprot", "options": ["miniprot", "augustus", "metaeuk"], "advanced": True}),
-                "augustus_species": ("STRING", {"default": "", "advanced": True}),
+                "augustus_species": ("STRING", {"default": "", "description": "Augustus species; used only when gene_predictor is augustus", "advanced": True}),
                 "download_path": ("DIRECTORY", {"description": "Cached BUSCO download directory", "advanced": True}),
-                "offline": ("BOOLEAN", {"default": True, "advanced": True}),
+                "offline": ("BOOLEAN", {"default": False, "description": "Use only lineage data already in download_path; needs download_path", "advanced": True}),
                 "evalue": ("FLOAT", {"default": 0.001, "min": 0, "max": 1, "advanced": True}),
-                "limit": ("INT", {"default": 3, "min": 1, "advanced": True}),
+                "limit": ("INT", {"default": 3, "min": 1, "max": 20, "advanced": True}),
                 "contig_break": ("INT", {"default": 10, "min": 1, "advanced": True}),
-                "long": ("BOOLEAN", {"default": False, "description": "Enable Augustus self-training optimization", "advanced": True}),
+                "long": ("BOOLEAN", {"default": False, "description": "Enable Augustus self-training optimization; used only when gene_predictor is augustus", "advanced": True}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -2603,7 +2918,7 @@ class _SeqKitStatsContract(ToolsIUCCommandContract):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
-        cmd = ["seqkit", "stats", str(inputs.get("input", ""))]
+        cmd = ["seqkit", "stats", *(_as_list(inputs.get("input")) or [""])]
         if inputs.get("all"):
             cmd.append("--all")
         if inputs.get("basename"):
@@ -2624,12 +2939,18 @@ class _SeqKitStatsContract(ToolsIUCCommandContract):
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
-            "required": {"input": ("FASTQ_LIST", {"description": "FASTA or FASTQ file"})},
+            "required": {"input": ("FASTQ_LIST", {"description": "FASTA or FASTQ files"})},
             "optional": {
-                "all": ("BOOLEAN", {"default": False, "description": "Output all statistics"}),
+                "all": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Output all statistics. SeqKit 2.13.0 counts N50_num (L50) wrongly when sequences have the same length",
+                    },
+                ),
                 "basename": ("BOOLEAN", {"default": False, "description": "Report input basename only"}),
                 "skip_err": ("BOOLEAN", {"default": False, "description": "Skip errors and show warnings"}),
-                "tabular": ("BOOLEAN", {"default": True, "description": "Output tabular format"}),
+                "tabular": ("BOOLEAN", {"default": True, "description": "Output tabular format. Off gives an aligned text table that steps reading TSV cannot use"}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -2649,6 +2970,61 @@ class _SeqKitStatsContract(ToolsIUCCommandContract):
 
 
 
+_FASTA_SUFFIXES = {".fa", ".fas", ".fasta", ".faa", ".ffn", ".fna", ".frn"}
+_FASTQ_SUFFIXES = {".fq", ".fastq", ".fastqsanger", ".fastqillumina", ".fastqsolexa"}
+
+
+def _sequence_ext(value: Any, fallback: str) -> str:
+    """The name ending for records copied from *value*: SeqKit keeps the format of its input."""
+    files = _as_list(value)
+    if not files:
+        return fallback
+    name = Path(files[0]).name.lower()
+    packed = name.endswith((".gz", ".bz2", ".xz", ".zst"))
+    suffix = Path(name.rsplit(".", 1)[0] if packed else name).suffix
+    kind = "fasta" if suffix in _FASTA_SUFFIXES else "fastq" if suffix in _FASTQ_SUFFIXES else ""
+    if not kind:
+        # A name such as .out says nothing: the first character of the file does.
+        try:
+            with open(files[0], "rb") as handle:
+                packed = handle.read(2) == b"\x1f\x8b"
+            with (gzip.open if packed else open)(files[0], "rb") as handle:
+                kind = {b">": "fasta", b"@": "fastq"}.get(handle.read(1), "")
+        except (OSError, EOFError):
+            return fallback
+    if not kind:
+        return fallback
+    return f"{kind}.gz" if packed else kind
+
+
+def _one_file_refusal(value: Any) -> str | None:
+    count = len(_as_list(value))
+    if count > 1:
+        return f"Input 'input' takes one file, and {count} are given; use one step for each file"
+    return None
+
+
+def _first_file(value: Any) -> str:
+    files = _as_list(value)
+    return files[0] if files else ""
+
+
+def _pattern_source_file(inputs: dict[str, Any]) -> str | None:
+    """The pattern file a search reads, or None when it searches the typed pattern."""
+    pattern_file = str(inputs.get("pattern_file") or "")
+    if str(inputs.get("pattern_mode", "expression")) == "file" or (pattern_file and not inputs.get("pattern")):
+        return pattern_file
+    return None
+
+
+def _one_pattern(pattern: str) -> str:
+    """One pattern as SeqKit reads --pattern: a comma-separated list, where quotes keep an entry whole."""
+    if pattern.startswith('"') or not (',' in pattern or '"' in pattern):
+        return pattern
+    escaped = pattern.replace('"', '""')
+    return f'"{escaped}"'
+
+
 class _SeqKitGrepContract(ToolsIUCCommandContract):
     """Search FASTA/Q records by ID, name, or sequence with SeqKit grep."""
 
@@ -2666,25 +3042,52 @@ class _SeqKitGrepContract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1371/journal.pone.0163962"]
     CITATION_TEXT = "SeqKit: a cross-platform and ultrafast toolkit for FASTA/Q file manipulation."
     VERSION = "2.13.0"
+    CACHE_VERSION = "2.13.0-search"
     SHELL = True
 
     @classmethod
     def _output_name(cls, inputs: dict[str, Any]) -> str:
         if inputs.get("count"):
             return "count.txt"
-        ext = str(inputs.get("output_ext", "fasta.gz")).strip().lstrip(".") or "fasta.gz"
-        return f"grep.{ext}"
+        ext = str(inputs.get("output_ext") or "").strip().lstrip(".")
+        return f"grep.{ext or _sequence_ext(inputs.get('input'), 'fasta.gz')}"
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        pattern_file = _pattern_source_file(inputs)
+        mismatches = int(inputs.get("max_mismatch") or 0)
+        if pattern_file == "":
+            return "Input 'pattern_file' is needed when pattern_mode is file"
+        # An empty pattern searched in the sequences finds the records without one.
+        if pattern_file is None and not inputs.get("pattern") and not inputs.get("by_seq"):
+            return "Give a pattern or a pattern_file: an empty pattern finds only records with an empty name"
+        regexp = inputs.get("use_regexp")
+        if regexp and inputs.get("degenerate"):
+            return "Inputs use_regexp and degenerate cannot be used together; write the degenerate bases as a regular expression"
+        if regexp and mismatches > 0:
+            return "Inputs use_regexp and max_mismatch cannot be used together; set max_mismatch to 0 or leave use_regexp off"
+        if inputs.get("degenerate") and mismatches > 0:
+            return "Inputs degenerate and max_mismatch cannot be used together; set max_mismatch to 0 or leave degenerate off"
+        if inputs.get("by_name") and mismatches > 0:
+            return "Inputs by_name and max_mismatch cannot be used together: mismatches are for sequences; set max_mismatch to 0 or leave by_name off"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         cmd = ["seqkit", "grep", "--threads", str(inputs.get("threads", 4))]
-        pattern_mode = str(inputs.get("pattern_mode", "expression"))
-        if pattern_mode == "file":
-            cmd.extend(["--pattern-file", str(inputs.get("pattern_file", ""))])
+        pattern_file = _pattern_source_file(inputs)
+        if pattern_file is not None:
+            cmd.extend(["--pattern-file", pattern_file])
         else:
-            cmd.extend(["--pattern", str(inputs.get("pattern", ""))])
-            if inputs.get("use_regexp"):
-                cmd.append("--use-regexp")
+            pattern = str(inputs.get("pattern", ""))
+            if inputs.get("use_regexp") or inputs.get("by_name"):
+                pattern = _one_pattern(pattern)
+            cmd.extend(["--pattern", pattern])
+        if inputs.get("use_regexp"):
+            cmd.append("--use-regexp")
         for key, flag in (
             ("allow_duplicated_patterns", "--allow-duplicated-patterns"),
             ("by_name", "--by-name"),
@@ -2698,13 +3101,15 @@ class _SeqKitGrepContract(ToolsIUCCommandContract):
         ):
             if inputs.get(key):
                 cmd.append(flag)
-        if inputs.get("by_seq") and not inputs.get("degenerate"):
+        # A mismatch above 0 turns the sequence search on by itself.
+        if not inputs.get("degenerate") and (inputs.get("by_seq") or int(inputs.get("max_mismatch") or 0) > 0):
             cmd.extend(["--max-mismatch", str(inputs.get("max_mismatch", 0))])
         if inputs.get("only_positive_strand"):
             cmd.append("--only-positive-strand")
         if inputs.get("region"):
             cmd.extend(["--region", str(inputs.get("region"))])
-        cmd.extend([str(inputs.get("input", "")), ">", f"{_out(inputs)}/{cls._output_name(inputs)}"])
+        # SeqKit compresses by the name given to -o; what it prints to stdout is never compressed.
+        cmd.extend([*_as_list(inputs.get("input")), "-o", f"{_out(inputs)}/{cls._output_name(inputs)}"])
         return cmd
 
     @classmethod
@@ -2717,13 +3122,13 @@ class _SeqKitGrepContract(ToolsIUCCommandContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "input": ("FASTQ_LIST", {"description": "Input FASTA/FASTQ file"}),
+                "input": ("FASTQ_LIST", {"description": "Input FASTA/FASTQ file or files"}),
                 "pattern_mode": ("STRING", {"default": "expression", "options": ["expression", "file"], "description": "Pattern source"}),
             },
             "optional": {
-                "pattern": ("STRING", {"default": "", "description": "Pattern or motif sequence"}),
+                "pattern": ("STRING", {"default": "", "description": "Pattern or motif sequence. Without use_regexp and by_name, commas separate several. When empty, pattern_file is used"}),
                 "pattern_file": ("FILE", {"description": "Text file with one pattern per line"}),
-                "use_regexp": ("BOOLEAN", {"default": False, "description": "Interpret expression pattern as a regular expression"}),
+                "use_regexp": ("BOOLEAN", {"default": False, "description": "Read the pattern, or each line of pattern_file, as a regular expression"}),
                 "allow_duplicated_patterns": ("BOOLEAN", {"default": False, "advanced": True}),
                 "by_name": ("BOOLEAN", {"default": False, "description": "Match against full sequence name/header"}),
                 "by_seq": ("BOOLEAN", {"default": False, "description": "Search sequence content"}),
@@ -2733,11 +3138,11 @@ class _SeqKitGrepContract(ToolsIUCCommandContract):
                 "delete_matched": ("BOOLEAN", {"default": False, "advanced": True}),
                 "ignore_case": ("BOOLEAN", {"default": False, "description": "Ignore case"}),
                 "invert_match": ("BOOLEAN", {"default": False, "description": "Select non-matching records"}),
-                "max_mismatch": ("INT", {"default": 0, "min": 0, "description": "Allowed mismatches for sequence search"}),
+                "max_mismatch": ("INT", {"default": 0, "min": 0, "description": "Allowed mismatches; above 0 searches the sequences and cannot be used with degenerate, use_regexp or by_name"}),
                 "only_positive_strand": ("BOOLEAN", {"default": False, "description": "Search only the positive strand"}),
-                "region": ("STRING", {"default": "", "description": "Sequence region such as 1:30, :100, or -12:-1"}),
+                "region": ("STRING", {"default": "", "description": "Sequence region such as 1:30, 1:100 or -12:-1; both ends are needed. Searches the sequences"}),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128}),
-                "output_ext": ("STRING", {"default": "fasta.gz", "options": ["fasta.gz", "fasta", "fastq.gz", "fastq"], "description": "Sequence output extension"}),
+                "output_ext": ("STRING", {"default": "", "options": ["", "fasta.gz", "fasta", "fastq.gz", "fastq"], "description": "Name ending of the result; empty follows the input. It does not convert: the records keep their format"}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -2759,6 +3164,7 @@ class _SeqKitHeadContract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1371/journal.pone.0163962"]
     CITATION_TEXT = "SeqKit: a cross-platform and ultrafast toolkit for FASTA/Q file manipulation."
     VERSION = "2.13.0"
+    CACHE_VERSION = "2.13.0-format"
     SHELL = True
 
     @classmethod
@@ -2768,8 +3174,15 @@ class _SeqKitHeadContract(ToolsIUCCommandContract):
 
     @classmethod
     def _output_name(cls, inputs: dict[str, Any]) -> str:
-        ext = str(inputs.get("output_ext", "fastq.gz")).strip().lstrip(".") or "fastq.gz"
-        return f"head.{ext}"
+        ext = str(inputs.get("output_ext") or "").strip().lstrip(".")
+        return f"head.{ext or _sequence_ext(inputs.get('input'), 'fastq.gz')}"
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        return _one_file_refusal(inputs.get("input")) or True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -2779,7 +3192,7 @@ class _SeqKitHeadContract(ToolsIUCCommandContract):
             [
                 "ln",
                 "-sf",
-                shlex.quote(str(inputs.get("input", ""))),
+                shlex.quote(_first_file(inputs.get("input"))),
                 shlex.quote(input_name),
                 "&&",
                 "seqkit",
@@ -2810,7 +3223,7 @@ class _SeqKitHeadContract(ToolsIUCCommandContract):
             "optional": {
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128}),
                 "input_ext": ("STRING", {"default": "fastq.gz", "options": ["fasta.gz", "fasta", "fastq.gz", "fastq"], "advanced": True}),
-                "output_ext": ("STRING", {"default": "fastq.gz", "options": ["fasta.gz", "fasta", "fastq.gz", "fastq"]}),
+                "output_ext": ("STRING", {"default": "", "options": ["", "fasta.gz", "fasta", "fastq.gz", "fastq"], "description": "Name ending of the result; empty follows the input. It does not convert: the records keep their format"}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -2832,6 +3245,7 @@ class _SeqKitFx2tabContract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1371/journal.pone.0163962"]
     CITATION_TEXT = "SeqKit: a cross-platform and ultrafast toolkit for FASTA/Q file manipulation."
     VERSION = "2.13.0"
+    CACHE_VERSION = "2.13.0-columns"
     SHELL = True
 
     @classmethod
@@ -2845,7 +3259,18 @@ class _SeqKitFx2tabContract(ToolsIUCCommandContract):
 
     @classmethod
     def _joined_bases(cls, value: Any) -> str:
-        return "".join(_as_list(value)).replace(",", "")
+        # Each entry is a column of its own: A,T gives two columns, AT one column for both.
+        return ",".join(part.strip() for item in _as_list(value) for part in item.split(",") if part.strip())
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        base = inputs.get("qual_ascii_base")
+        if base is not None and base != "" and int(base) < 1:
+            return f"Input 'qual_ascii_base' is {base}; use 1 or more, 33 for Phred+33"
+        return _one_file_refusal(inputs.get("input")) or True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -2877,7 +3302,7 @@ class _SeqKitFx2tabContract(ToolsIUCCommandContract):
         if inputs.get("seq_hash"):
             cmd.append("--seq-hash")
         cmd.extend([">", f"{_out(inputs)}/{cls._output_name()}"])
-        return f"ln -sf {shlex.quote(str(inputs.get('input', '')))} {shlex.quote(input_name)} && " + " ".join(
+        return f"ln -sf {shlex.quote(_first_file(inputs.get('input')))} {shlex.quote(input_name)} && " + " ".join(
             shlex.quote(part) if part not in {">"} else part for part in cmd
         )
 
@@ -2895,8 +3320,8 @@ class _SeqKitFx2tabContract(ToolsIUCCommandContract):
                 "input_ext": ("STRING", {"default": "fastqsanger.gz", "options": ["fasta", "fasta.gz", "fastqsanger", "fastqsanger.gz"], "advanced": True}),
                 "alphabet": ("BOOLEAN", {"default": False, "description": "Output alphabet letters"}),
                 "avg_qual": ("BOOLEAN", {"default": False, "description": "Output average quality"}),
-                "base_percentages": ("STRING", {"default": "", "description": "Bases for percentage columns, e.g. A,T", "advanced": True}),
-                "base_counts": ("STRING", {"default": "", "description": "Bases for count columns, e.g. A,N", "advanced": True}),
+                "base_percentages": ("STRING", {"default": "", "description": "Bases for percentage columns, one column per entry, e.g. A,T; AT counts both in one column", "advanced": True}),
+                "base_counts": ("STRING", {"default": "", "description": "Bases for count columns, one column per entry, e.g. A,N; AT counts both in one column", "advanced": True}),
                 "gc": ("BOOLEAN", {"default": False, "description": "Output GC content"}),
                 "gc_skew": ("BOOLEAN", {"default": False, "description": "Output GC skew"}),
                 "header_line": ("BOOLEAN", {"default": False, "description": "Output a header line"}),
@@ -2904,11 +3329,24 @@ class _SeqKitFx2tabContract(ToolsIUCCommandContract):
                 "name": ("BOOLEAN", {"default": False, "description": "Output names instead of sequences and qualities"}),
                 "no_qual": ("BOOLEAN", {"default": False, "description": "Suppress quality column"}),
                 "only_id": ("BOOLEAN", {"default": False, "description": "Output sequence ID instead of full header"}),
-                "qual_ascii_base": ("INT", {"default": 33, "min": 0, "advanced": True}),
+                "qual_ascii_base": ("INT", {"default": 33, "min": 1, "advanced": True}),
                 "seq_hash": ("BOOLEAN", {"default": False, "description": "Output md5 hash of sequence"}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+def _sequence_extension(path: str) -> str:
+    """``fasta`` or ``fastq``, with ``.gz`` for a compressed file, read from a file name; empty when it does not tell."""
+    name = Path(path).name.lower()
+    plain = name.removesuffix(".gz")
+    for extension, endings in (
+        ("fasta", (".fasta", ".fa", ".fna", ".fas", ".ffn", ".faa")),
+        ("fastq", (".fastq", ".fq", ".fastqsanger")),
+    ):
+        if plain.endswith(endings):
+            return extension if plain == name else f"{extension}.gz"
+    return ""
+
 
 class _SeqKitSortContract(ToolsIUCCommandContract):
     """Sort FASTA/Q records with SeqKit sort."""
@@ -2919,14 +3357,15 @@ class _SeqKitSortContract(ToolsIUCCommandContract):
     CATEGORY = "sequence"
     DESCRIPTION = "Sort FASTA or FASTQ records by sequence ID, name, sequence, non-gap bases, or length with SeqKit."
     SEARCH_ALIASES = [BIONODULO_BUILTIN_ALIAS, "seqkit", "sort", "SeqKit sort", "sort FASTA", "sort FASTQ", "sort by length", "sort by sequence"]
-    RETURN_TYPES = ("FASTQ",)
-    RETURN_NAMES = ("sorted_sequences",)
+    RETURN_TYPES = ("FASTQ", "FASTA")
+    RETURN_NAMES = ("sorted_sequences", "sorted_fasta")
     REQUIRED_EXECUTABLES = ["seqkit"]
     DOCUMENTATION_URL = "https://bioinf.shenwei.me/seqkit/usage/#sort"
     CITATION_DOIS = ["10.1371/journal.pone.0163962"]
     CITATION_URLS = ["https://doi.org/10.1371/journal.pone.0163962"]
     CITATION_TEXT = "SeqKit: a cross-platform and ultrafast toolkit for FASTA/Q file manipulation."
     VERSION = "2.13.0"
+    CACHE_VERSION = "2.13.0-names"
     SHELL = True
 
     @classmethod
@@ -2936,8 +3375,28 @@ class _SeqKitSortContract(ToolsIUCCommandContract):
 
     @classmethod
     def _output_name(cls, inputs: dict[str, Any]) -> str:
-        ext = str(inputs.get("output_ext", "fastq.gz")).strip().lstrip(".") or "fastq.gz"
+        ext = str(inputs.get("output_ext") or "").strip().lstrip(".")
+        if not ext:
+            ext = _sequence_extension("".join(_as_list(inputs.get("input"))[:1])) or "fastq.gz"
         return f"sorted.{ext}"
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        count = len(_as_list(inputs.get("input")))
+        if count > 1:
+            return f"Input 'input' takes one file, and {count} are given; use one step for each file"
+        return True
+
+    @classmethod
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Any]:
+        path = planned_paths[0]
+        outputs = {"sorted_sequences": path}
+        if ".fasta" in path.name:
+            outputs["sorted_fasta"] = path
+        return outputs
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -2950,7 +3409,8 @@ class _SeqKitSortContract(ToolsIUCCommandContract):
         if sort_by:
             cmd.append(sort_by)
         cmd.extend(["-o", output_path, "--threads", str(inputs.get("threads", 4))])
-        return f"ln -sf {shlex.quote(str(inputs.get('input', '')))} {shlex.quote(input_name)} && " + " ".join(
+        source = "".join(_as_list(inputs.get("input"))[:1])
+        return f"ln -sf {shlex.quote(source)} {shlex.quote(input_name)} && " + " ".join(
             shlex.quote(part) for part in cmd
         )
 
@@ -2976,7 +3436,14 @@ class _SeqKitSortContract(ToolsIUCCommandContract):
                 "reverse": ("BOOLEAN", {"default": False, "description": "Reverse the sorted result"}),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128}),
                 "input_ext": ("STRING", {"default": "fastq.gz", "options": ["fasta.gz", "fasta", "fastq.gz", "fastq"], "advanced": True}),
-                "output_ext": ("STRING", {"default": "fastq.gz", "options": ["fasta.gz", "fasta", "fastq.gz", "fastq"]}),
+                "output_ext": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", "fasta.gz", "fasta", "fastq.gz", "fastq"],
+                        "description": "Ending of the output file; empty takes it from the input file. The records keep the format of the input",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -3008,6 +3475,7 @@ class _SeqKitLocateContract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1371/journal.pone.0163962"]
     CITATION_TEXT = "SeqKit: a cross-platform and ultrafast toolkit for FASTA/Q file manipulation."
     VERSION = "2.13.0"
+    CACHE_VERSION = "2.13.0-motifs"
     SHELL = True
 
     @classmethod
@@ -3021,15 +3489,39 @@ class _SeqKitLocateContract(ToolsIUCCommandContract):
         return {"--bed": "locate.bed", "--gtf": "locate.gtf"}.get(output_mode, "locate.tsv")
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = _one_file_refusal(inputs.get("input"))
+        if refusal is not None:
+            return refusal
+        pattern_file = _pattern_source_file(inputs)
+        if pattern_file == "" or (pattern_file is None and not inputs.get("pattern")):
+            return "Give a pattern, or a pattern_file with the motifs in FASTA format"
+        mismatches = int(inputs.get("max_mismatch") or 0)
+        if inputs.get("degenerate"):
+            if mismatches > 0:
+                return "Inputs degenerate and max_mismatch cannot be used together; set max_mismatch to 0 or leave degenerate off"
+        elif inputs.get("use_regexp"):
+            if mismatches > 0:
+                return "Inputs use_regexp and max_mismatch cannot be used together; set max_mismatch to 0 or leave use_regexp off"
+            if inputs.get("use_fmi"):
+                return "Inputs use_regexp and use_fmi cannot be used together; leave one of them off"
+        return True
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         input_name = cls._input_name(inputs)
         cmd = ["seqkit", "locate", "--threads", str(inputs.get("threads", 4))]
-        if str(inputs.get("pattern_mode", "expression")) == "file":
-            cmd.extend(["--pattern-file", str(inputs.get("pattern_file", ""))])
+        pattern_file = _pattern_source_file(inputs)
+        if pattern_file is not None:
+            cmd.extend(["--pattern-file", pattern_file])
         else:
-            cmd.extend(["--pattern", str(inputs.get("pattern", ""))])
-            if inputs.get("use_regexp"):
-                cmd.append("--use-regexp")
+            pattern = str(inputs.get("pattern", ""))
+            cmd.extend(["--pattern", _one_pattern(pattern) if inputs.get("use_regexp") else pattern])
+        if inputs.get("use_regexp"):
+            cmd.append("--use-regexp")
         output_mode = str(inputs.get("output_mode", ""))
         if output_mode:
             cmd.append(output_mode)
@@ -3053,7 +3545,7 @@ class _SeqKitLocateContract(ToolsIUCCommandContract):
             if inputs.get(key):
                 cmd.append(flag)
         cmd.extend(["--seq-type", str(inputs.get("seq_type", "auto")), input_name, ">", f"{_out(inputs)}/{cls._output_name(inputs)}"])
-        return f"ln -sf {shlex.quote(str(inputs.get('input', '')))} {shlex.quote(input_name)} && " + " ".join(
+        return f"ln -sf {shlex.quote(_first_file(inputs.get('input')))} {shlex.quote(input_name)} && " + " ".join(
             shlex.quote(part) if part != ">" else part for part in cmd
         )
 
@@ -3071,16 +3563,16 @@ class _SeqKitLocateContract(ToolsIUCCommandContract):
                 "pattern_mode": ("STRING", {"default": "expression", "options": ["expression", "file"], "description": "Pattern source"}),
             },
             "optional": {
-                "pattern": ("STRING", {"default": "", "description": "Pattern or motif sequence"}),
+                "pattern": ("STRING", {"default": "", "description": "Pattern or motif sequence. Without use_regexp, commas separate several. When empty, pattern_file is used"}),
                 "pattern_file": ("FILE", {"description": "FASTA file with motif sequences"}),
-                "use_regexp": ("BOOLEAN", {"default": False, "description": "Interpret expression pattern as a regular expression"}),
+                "use_regexp": ("BOOLEAN", {"default": False, "description": "Read the pattern, or each motif in pattern_file, as a regular expression"}),
                 "seq_type": ("STRING", {"default": "auto", "options": ["auto", "dna", "rna", "protein"], "description": "Sequence type"}),
                 "output_mode": ("STRING", {"default": "", "options": ["", "--gtf", "--bed"], "description": "Output format"}),
                 "circular": ("BOOLEAN", {"default": False, "description": "Treat sequences as circular", "advanced": True}),
                 "degenerate": ("BOOLEAN", {"default": False, "description": "Pattern contains degenerate bases"}),
                 "hide_matched": ("BOOLEAN", {"default": False, "description": "Hide matched sequence column"}),
                 "ignore_case": ("BOOLEAN", {"default": False, "description": "Ignore case"}),
-                "max_mismatch": ("INT", {"default": 0, "min": 0, "description": "Allowed mismatches"}),
+                "max_mismatch": ("INT", {"default": 0, "min": 0, "description": "Allowed mismatches; above 0 cannot be used with degenerate or use_regexp"}),
                 "use_fmi": ("BOOLEAN", {"default": False, "description": "Use FM-index when degenerate matching is disabled", "advanced": True}),
                 "non_greedy": ("BOOLEAN", {"default": False, "description": "Use non-greedy matching", "advanced": True}),
                 "only_positive_strand": ("BOOLEAN", {"default": False, "description": "Search only the positive strand"}),
@@ -3117,6 +3609,9 @@ class _SeqKitTranslateContract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1371/journal.pone.0163962"]
     CITATION_TEXT = "SeqKit: a cross-platform and ultrafast toolkit for FASTA/Q file manipulation."
     VERSION = "2.13.0"
+    CACHE_VERSION = "2.13.0-rna"
+    SHELL = True
+    FRAMES = ("1", "2", "3", "-1", "-2", "-3", "6")
 
     @classmethod
     def _output_name(cls, inputs: dict[str, Any]) -> str:
@@ -3124,34 +3619,45 @@ class _SeqKitTranslateContract(ToolsIUCCommandContract):
         return f"translated.{ext}"
 
     @classmethod
-    def _frames(cls, value: Any) -> str:
-        frames = _as_list(value)
-        if not frames:
-            return "1"
-        return ",".join(frame.replace(",", "") for frame in frames if frame.replace(",", ""))
+    def _frames(cls, value: Any) -> list[str]:
+        frames = [frame.strip() for text in _as_list(value) for frame in text.split(",")]
+        return [frame for frame in frames if frame] or ["1"]
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        for frame in cls._frames(inputs.get("frame")):
+            if frame not in cls.FRAMES:
+                return f"Input 'frame' is '{frame}'; use one or more of {', '.join(cls.FRAMES)}, separated by commas"
+        ext = str(inputs.get("output_ext") or "")
+        if "fastq" in ext:
+            other = ext.replace("fastq", "fasta")
+            return f"Input 'output_ext' is '{ext}'; use {other} and the output translated_fasta, because proteins are written as FASTA"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
-        cmd = [
-            "seqkit",
-            "translate",
-            str(inputs.get("input", "")),
-            "-o",
-            f"{_out(inputs)}/{cls._output_name(inputs)}",
-        ]
-        unknown_action = str(inputs.get("unknown_action", inputs.get("selector", "trimming")))
-        if unknown_action == "translate":
-            if inputs.get("allow_unknown_codon"):
-                cmd.append("--allow-unknown-codon")
-        elif inputs.get("trim"):
-            cmd.append("--trim")
+        frames = cls._frames(inputs.get("frame"))
+        cmd = ["seqkit", "translate", *(_as_list(inputs.get("input")) or [""])]
+        if any(frame.startswith("-") or frame == "6" for frame in frames):
+            # SeqKit 2.13.0 does not complement U. The type "unlimit" has every record converted,
+            # also when the first one holds no U.
+            cmd = [
+                "set", "-o", "pipefail", "&&",
+                "seqkit", "seq", "--seq-type", "unlimit", "--rna2dna", *cmd[2:], "|", *cmd[:2],
+            ]
+        cmd.extend(["-o", f"{_out(inputs)}/{cls._output_name(inputs)}"])
         for key, flag in (
+            ("allow_unknown_codon", "--allow-unknown-codon"),
+            ("trim", "--trim"),
             ("append_frame", "--append-frame"),
             ("clean", "--clean"),
         ):
             if inputs.get(key):
                 cmd.append(flag)
-        cmd.extend(["-f", cls._frames(inputs.get("frame", "1"))])
+        cmd.extend(["-f", ",".join(frames)])
         if inputs.get("init_codon_as_M"):
             cmd.append("--init-codon-as-M")
         transl_table = str(inputs.get("transl_table", "1"))
@@ -3174,8 +3680,8 @@ class _SeqKitTranslateContract(ToolsIUCCommandContract):
                     "STRING",
                     {
                         "default": "1",
-                        "options": ["1", "2", "3", "-1", "-2", "-3", "6"],
-                        "description": "Frame or comma-separated frames to translate",
+                        "options": [*cls.FRAMES, "1,2,3", "-1,-2,-3"],
+                        "description": "Frame to translate, or several separated by commas; 6 stands for all six",
                     },
                 ),
                 "append_frame": ("BOOLEAN", {"default": False, "description": "Append frame information to sequence IDs"}),
@@ -3218,13 +3724,13 @@ class _SeqKitTranslateContract(ToolsIUCCommandContract):
                     {
                         "default": "trimming",
                         "options": ["trimming", "translate"],
-                        "description": "Trim terminal unknowns/stops or translate unknown codons to X",
+                        "description": "No effect: trim and allow_unknown_codon work on their own",
                     },
                 ),
-                "trim": ("BOOLEAN", {"default": False, "description": "Remove X and * characters from the right end"}),
-                "allow_unknown_codon": ("BOOLEAN", {"default": False, "description": "Translate unknown codons to X"}),
+                "trim": ("BOOLEAN", {"default": False, "description": "End each protein before its first X or *"}),
+                "allow_unknown_codon": ("BOOLEAN", {"default": False, "description": "Translate unknown codons to X instead of stopping"}),
                 "init_codon_as_M": ("BOOLEAN", {"default": False, "description": "Translate initial codon as M"}),
-                "output_ext": ("STRING", {"default": "fasta.gz", "options": ["fasta.gz", "fasta", "fastq.gz", "fastq"]}),
+                "output_ext": ("STRING", {"default": "fasta.gz", "options": ["fasta.gz", "fasta"]}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -3256,19 +3762,42 @@ class _SeqKitSplit2Contract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1371/journal.pone.0163962"]
     CITATION_TEXT = "SeqKit: a cross-platform and ultrafast toolkit for FASTA/Q file manipulation."
     VERSION = "2.13.0"
+    CACHE_VERSION = "2.13.0-pairs"
     SHELL = True
+    INPUT_EXTENSIONS = ["", "fasta", "fasta.gz", "fastqsanger", "fastqsanger.gz"]
 
     @classmethod
     def _input_name(cls, inputs: dict[str, Any], index: int | None = None) -> str:
         key = "input_1_ext" if index in {None, 1} else "input_2_ext"
         default = "fastqsanger.gz" if index == 2 else "fasta.gz"
-        ext = str(inputs.get(key, default)).strip().lstrip(".") or default
+        ext = str(inputs.get(key) or "").strip().lstrip(".")
+        if not ext:
+            source = "".join(cls._sources(inputs)[1 if index == 2 else 0:][:1])
+            ext = _sequence_extension(source) or default
         prefix = "input" if index is None else f"input_{index}"
         return f"{prefix}.{ext}"
 
     @classmethod
     def _is_paired(cls, inputs: dict[str, Any]) -> bool:
         return str(inputs.get("input_type", inputs.get("type", "single"))) == "paired_collection"
+
+    @classmethod
+    def _sources(cls, inputs: dict[str, Any]) -> list[str]:
+        """The input files; a pair may come as one list on input_1."""
+        first = _as_list(inputs.get("input_1", inputs.get("input")))
+        return [*first, *_as_list(inputs.get("input_2"))] if cls._is_paired(inputs) else first
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        count = len(cls._sources(inputs))
+        if cls._is_paired(inputs) and count != 2:
+            return f"The input_type paired_collection needs two files, one on input_1 and one on input_2; it has {count}"
+        if count > 1 and not cls._is_paired(inputs):
+            return f"Input 'input_1' takes one file, and {count} are given; for a pair set input_type to paired_collection"
+        return True
 
     @classmethod
     def _output_name(cls, inputs: dict[str, Any]) -> str:
@@ -3280,9 +3809,11 @@ class _SeqKitSplit2Contract(ToolsIUCCommandContract):
         if split_selector == "by_size":
             cmd.extend(["-s", str(inputs.get("by_size", ""))])
             if cls._is_paired(inputs):
-                cmd.extend(["--by-size-prefix", "string", "seqkit_split2_R{read}_"])
+                cmd.extend(["--by-size-prefix", "seqkit_split2_R{read}_"])
         elif split_selector == "by_length":
             cmd.extend(["-l", str(inputs.get("by_length", ""))])
+            if cls._is_paired(inputs):
+                cmd.extend(["--by-length-prefix", "seqkit_split2_R{read}_"])
         else:
             cmd.extend(["-p", str(inputs.get("by_part", ""))])
             if cls._is_paired(inputs):
@@ -3302,6 +3833,7 @@ class _SeqKitSplit2Contract(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out_dir = f"{_out(inputs)}/{cls._output_name(inputs)}"
         parts = ["mkdir", "-p", out_dir]
+        sources = [*cls._sources(inputs), "", ""]
         if cls._is_paired(inputs):
             input_1_name = cls._input_name(inputs, 1)
             input_2_name = cls._input_name(inputs, 2)
@@ -3310,8 +3842,8 @@ class _SeqKitSplit2Contract(ToolsIUCCommandContract):
             cmd.extend(["-o", "seqkit_split2", "-O", out_dir, "-j", str(inputs.get("threads", 4))])
             commands = [
                 " ".join(shlex.quote(part) for part in parts),
-                f"ln -sf {shlex.quote(str(inputs.get('input_1', '')))} {shlex.quote(input_1_name)}",
-                f"ln -sf {shlex.quote(str(inputs.get('input_2', '')))} {shlex.quote(input_2_name)}",
+                f"ln -sf {shlex.quote(sources[0])} {shlex.quote(input_1_name)}",
+                f"ln -sf {shlex.quote(sources[1])} {shlex.quote(input_2_name)}",
                 " ".join(shlex.quote(part) for part in cmd),
                 cls._paired_rename_command(out_dir),
             ]
@@ -3322,7 +3854,7 @@ class _SeqKitSplit2Contract(ToolsIUCCommandContract):
             cmd.extend(["-o", "seqkit_split2", "-O", out_dir, "-j", str(inputs.get("threads", 4))])
             commands = [
                 " ".join(shlex.quote(part) for part in parts),
-                f"ln -sf {shlex.quote(str(inputs.get('input_1', inputs.get('input', ''))))} {shlex.quote(input_name)}",
+                f"ln -sf {shlex.quote(sources[0])} {shlex.quote(input_name)}",
                 " ".join(shlex.quote(part) for part in cmd),
             ]
         return " && ".join(commands)
@@ -3359,10 +3891,10 @@ class _SeqKitSplit2Contract(ToolsIUCCommandContract):
                 ),
                 "by_part": ("INT", {"default": 2, "min": 1, "description": "Number of output parts"}),
                 "by_size": ("INT", {"default": 1000, "min": 1, "description": "Sequences per output part"}),
-                "by_length": ("STRING", {"default": "50K", "description": "Chunk size with optional K/M/G suffix"}),
+                "by_length": ("STRING", {"default": "50K", "description": "Bases per output part, with optional K/M/G suffix. In a pair each file is cut on its own, so reads of a pair can land in parts with different numbers"}),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128}),
-                "input_1_ext": ("STRING", {"default": "fasta.gz", "options": ["fasta", "fasta.gz", "fastqsanger", "fastqsanger.gz"], "advanced": True}),
-                "input_2_ext": ("STRING", {"default": "fastqsanger.gz", "options": ["fasta", "fasta.gz", "fastqsanger", "fastqsanger.gz"], "advanced": True}),
+                "input_1_ext": ("STRING", {"default": "", "options": cls.INPUT_EXTENSIONS, "description": "Ending of the output parts; empty takes it from the input file", "advanced": True}),
+                "input_2_ext": ("STRING", {"default": "", "options": cls.INPUT_EXTENSIONS, "description": "Ending of the output parts; empty takes it from the input file", "advanced": True}),
             },
             "hidden": {"output": ("STRING", {})},
         }

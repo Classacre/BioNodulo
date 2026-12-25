@@ -89,9 +89,6 @@ SCRIPT_CASES: dict[str, tuple[str, dict[str, Any], str, str]] = {
     "anndata2ri": ("anndata2ri", {"input_object": "a.rds"}, "script_path", "anndata2ri.py"),
     "b2btools_single_sequence": (
         "b2btools_single_sequence", {"input": "a.fa"}, "script_path", "script.py"),
-    "bbgtobigwig": (
-        "bbgtobigwig", {"input1": "a.gff3", "chromfile": "c.len", "input_format": "gff3"}, "converter_script",
-        "gff_to_bed_converter.py"),
     "biapy": (
         "biapy", {"selected_mode": "custom_cfg", "config_path": "c.yaml"}, "create_yaml_script", "create_yaml.py"),
     "bioext_bealign": (
@@ -109,7 +106,6 @@ SCRIPT_CASES: dict[str, tuple[str, dict[str, Any], str, str]] = {
         "exonerate", {"query": "q.fa", "target": "t.fa", "outformat": "targetgff"}, "gff3_converter",
         "exonerategff_to_gff3.py"),
     "fasta_regex_finder": ("fasta_regex_finder", {"input": "a.fa"}, "script_path", "fastaregexfinder.py"),
-    "gfa_to_fa": ("gfa_to_fa", {"in_gfa": "a.gfa"}, "script_path", "gfa_to_fa.py"),
     "modify_loom (manipulate)": (
         "modify_loom", {"operation": "manipulate", "loom": "a.loom", "add_type": "cols", "cols": "c.tsv"},
         "modify_loom_script", "modify_loom.py"),
@@ -339,7 +335,7 @@ class _RecordingContext:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case_id", ["bam_to_scidx", "cemitool", "gfa_to_fa", "bigwig_outlier_bed"])
+@pytest.mark.parametrize("case_id", ["bam_to_scidx", "cemitool", "bigwig_outlier_bed"])
 async def test_a_run_without_a_helper_starts_no_command(
     registry: NodeRegistry, tmp_path: Path, case_id: str,
 ) -> None:
@@ -499,9 +495,10 @@ _STAND_IN = """#!/bin/sh
 # Each process writes a file of its own: the programs of a pipeline log at the same time, and
 # Git Bash on Windows can run their words together in a shared file.
 name=$(basename "$0")
-tab=$(printf '\\t')
+# A unit separator, so that an argument that is itself a tab stays one word.
+between=$(printf '\\037')
 line=$name
-for argument in "$@"; do line=$line$tab$argument; done
+for argument in "$@"; do line=$line$between$argument; done
 printf '%s\\n' "$line" >> "$STANDIN_LOGS/$$"
 case "$name" in
   python|python3|Rscript|perl) [ -f "$1" ] && sh "$1" ;;
@@ -533,7 +530,7 @@ def _in_a_shell(command: str, cwd: Path, bin_folder: Path, log: Path) -> list[li
     logs.mkdir()
     environment = {**os.environ, "STANDIN_LOGS": str(logs), "PATH": str(bin_folder) + os.pathsep + os.environ["PATH"]}
     subprocess.run([BASH, "-c", command], cwd=cwd, env=environment, capture_output=True, text=True, timeout=120)
-    return [line.split("\t") for entry in sorted(logs.iterdir())
+    return [line.split("\x1f") for entry in sorted(logs.iterdir())
             for line in entry.read_text(encoding="utf-8").splitlines()]
 
 
@@ -660,5 +657,5 @@ def test_a_helper_set_up_for_a_search_path_node_is_started_by_its_absolute_path(
 def test_the_cases_cover_every_node_type_of_the_package(registry: NodeRegistry) -> None:
     covered = {case[0] for case in (*SCRIPT_CASES.values(), *COMMAND_CASES.values())}
 
-    assert len(covered) == 39 - 1  # som.py takes a choice of two names and is tested apart
+    assert len(covered) == 37 - 1  # som.py takes a choice of two names and is tested apart
     assert all(registry.get(node_id) is not None for node_id in covered)

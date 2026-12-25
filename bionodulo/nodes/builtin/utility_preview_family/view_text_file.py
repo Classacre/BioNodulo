@@ -28,7 +28,7 @@ class ViewTextFileNode(PythonUtilityNode):
         return {
             "required": {"file": ("FILE", {"description": "Text file to display"})},
             "optional": {
-                "max_lines": ("INT", {"default": 1000, "min": 1, "description": "Maximum lines to display"}),
+                "max_lines": ("INT", {"default": 1000, "min": 1, "max": 100000, "description": "Maximum lines to display"}),
             },
             "hidden": {},
         }

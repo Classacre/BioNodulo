@@ -1,0 +1,575 @@
+[
+ {
+  "finding": "N1634",
+  "node": "charts",
+  "why": "charts.r sources <module>.r from -w: its own folder, not the step folder.",
+  "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/charts/charts.xml",
+  "inputs": {
+   "input": "{tmp}/d.tsv",
+   "charts_script": "{tmp}/tool/charts.r",
+   "columns": "key1: 1"
+  },
+  "make": {
+   "tool/charts.r": "# helper\n",
+   "d.tsv": "1\t2\t3\n"
+  },
+  "has": [
+   "-w {tmp}/tool/ "
+  ],
+  "lacks": [
+   "-w ./"
+  ]
+ },
+ {
+  "finding": "N1634",
+  "node": "charts",
+  "why": "A folder somebody names is joined to the module name, so it needs its slash.",
+  "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/charts/charts.r",
+  "inputs": {
+   "input": "{tmp}/d.tsv",
+   "charts_script": "{tmp}/tool/charts.r",
+   "columns": "key1: 1",
+   "charts_workdir": "{tmp}/mods"
+  },
+  "make": {
+   "tool/charts.r": "# helper\n",
+   "d.tsv": "1\t2\t3\n"
+  },
+  "has": [
+   "-w {tmp}/mods/ "
+  ]
+ },
+ {
+  "finding": "N1635",
+  "node": "charts",
+  "why": "Without columns the module returns nothing and no file is written.",
+  "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/charts/charts.r",
+  "inputs": {
+   "input": "{tmp}/d.tsv",
+   "charts_script": "{tmp}/tool/charts.r",
+   "columns": ""
+  },
+  "make": {
+   "tool/charts.r": "# helper\n",
+   "d.tsv": "1\t2\t3\n"
+  },
+  "refuses": "key1: 2"
+ },
+ {
+  "finding": "N1635",
+  "node": "charts",
+  "why": "The heatmap module takes columns in groups of three.",
+  "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/charts/heatmap.r",
+  "inputs": {
+   "input": "{tmp}/d.tsv",
+   "charts_script": "{tmp}/tool/charts.r",
+   "columns": "a: 1, b: 2",
+   "module": "heatmap"
+  },
+  "make": {
+   "tool/charts.r": "# helper\n",
+   "d.tsv": "1\t2\t3\n"
+  },
+  "refuses": "groups of three"
+ },
+ {
+  "finding": "N1630",
+  "node": "bbgtobigwig",
+  "why": "GFF ends are inclusive: BED keeps the end and lowers only the start.",
+  "source": "https://github.com/The-Sequence-Ontology/Specifications/blob/master/gff3.md",
+  "inputs": {
+   "input1": "{tmp}/g.gff3",
+   "chromfile": "{tmp}/c.len",
+   "input_format": "gff3"
+  },
+  "make": {
+   "g.gff3": "chr1\ts\tgene\t10\t10\t.\t+\t.\tID=a\n",
+   "c.len": "chr1\t100\n"
+  },
+  "has": [
+   "print $1, $4 - 1, $5, 0"
+  ],
+  "lacks": [
+   "gff_to_bed_converter"
+  ]
+ },
+ {
+  "finding": "N1631",
+  "node": "calculate_contrast_threshold",
+  "why": "-s is the number of columns skipped: 0 is a table without labels.",
+  "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/calculate_contrast_threshold/calculate_contrast_threshold.py",
+  "inputs": {
+   "input_file": "{tmp}/m.cdt",
+   "script_path": "{tmp}/tool/calculate_contrast_threshold.py",
+   "start_col": 0
+  },
+  "make": {
+   "tool/calculate_contrast_threshold.py": "# helper\n",
+   "m.cdt": "a\tb\t1\n"
+  },
+  "has": [
+   "-s 0 "
+  ]
+ },
+ {
+  "finding": "N1632",
+  "node": "calculate_contrast_threshold",
+  "why": "Without -m 0 the script raises a threshold of 5 or less to 5.",
+  "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/calculate_contrast_threshold/calculate_contrast_threshold.py",
+  "inputs": {
+   "input_file": "{tmp}/m.cdt",
+   "script_path": "{tmp}/tool/calculate_contrast_threshold.py",
+   "quantile_type_selector": "t_option",
+   "quantile2": 3.0
+  },
+  "make": {
+   "tool/calculate_contrast_threshold.py": "# helper\n",
+   "m.cdt": "a\tb\t1\n"
+  },
+  "has": [
+   "-t 3.0 -m 0 "
+  ]
+ },
+ {
+  "finding": "N1633",
+  "node": "calculate_contrast_threshold",
+  "why": "The script exits for a quantile of 0 or less.",
+  "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/calculate_contrast_threshold/calculate_contrast_threshold.py",
+  "inputs": {
+   "input_file": "{tmp}/m.cdt",
+   "script_path": "{tmp}/tool/calculate_contrast_threshold.py",
+   "quantile": 0
+  },
+  "make": {
+   "tool/calculate_contrast_threshold.py": "# helper\n",
+   "m.cdt": "a\tb\t1\n"
+  },
+  "refuses": "above 0"
+ },
+ {
+  "finding": "N1615",
+  "node": "circos_tableviewer",
+  "why": "The two configuration files are written per run, not taken from a folder.",
+  "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/circos/tableviewer.xml",
+  "inputs": {
+   "table": "{tmp}/t.tsv"
+  },
+  "make": {
+   "t.tsv": "labels\tA\tB\nA\t1\t2\nB\t3\t4\n"
+  },
+  "has": [
+   "chromosomes_order_by_karyotype = yes",
+   "segment_order = size_desc",
+   "make-conf -dir"
+  ],
+  "lacks": [
+   "circos_tableviewer.conf",
+   "circos_tableviewer_parse_table.conf"
+  ]
+ },
+ {
+  "finding": "N1616",
+  "node": "circos_tableviewer",
+  "why": "Label, tick and limit inputs reach circos.conf.",
+  "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/circos/tableviewer.xml",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "segment_label_size": 10,
+   "segment_font": "light",
+   "segment_show_label": false,
+   "segment_parallel": true,
+   "segment_color": "#FF0000",
+   "tick_show_label": false,
+   "tick_label_size": 12,
+   "tick_font": "italic",
+   "tick_color": "#00FF00",
+   "max_links": 300
+  },
+  "make": {
+   "t.tsv": "labels\tA\tB\nA\t1\t2\nB\t3\t4\n"
+  },
+  "has": [
+   "label_size     = 10\n",
+   "label_font     = light",
+   "show_label     = no",
+   "label_parallel = yes",
+   "fill_color       = 255, 0, 0",
+   "show_tick_labels    = no",
+   "label_size       = 12\n",
+   "label_font       = italic",
+   "color            = 0, 255, 0",
+   "max_links* = 300"
+  ]
+ },
+ {
+  "finding": "N1616",
+  "node": "circos_tableviewer",
+  "why": "A colour that is not #RRGGBB cannot be written into circos.conf.",
+  "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/circos/tableviewer.xml",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "tick_color": "black"
+  },
+  "make": {
+   "t.tsv": "labels\tA\tB\nA\t1\t2\nB\t3\t4\n"
+  },
+  "refuses": "#RRGGBB"
+ },
+ {
+  "finding": "N1674",
+  "node": "circos_aln_to_links",
+  "why": "The minus-strand conversion is done by the node's own script.",
+  "source": "https://genome.ucsc.edu/FAQ/FAQformat.html#format5",
+  "inputs": {
+   "input": "{tmp}/a.maf"
+  },
+  "make": {
+   "a.maf": "a score=1\ns hg.chr1 2 3 - 100 ACG\ns mm.chr1 5 3 + 100 ACG\n\n"
+  },
+  "has": [
+   "circos_alignments_to_links.py"
+  ],
+  "lacks": [
+   "alignments-to-links.py "
+  ]
+ },
+ {
+  "finding": "N1676",
+  "node": "circos_wiggle_to_scatter",
+  "why": "A contig without data is skipped by the node's own script.",
+  "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/circos/scatter-from-wiggle.py",
+  "inputs": {
+   "input": "{tmp}/a.bw"
+  },
+  "make": {
+   "a.bw": "x"
+  },
+  "has": [
+   "circos_wiggle_to_scatter.py"
+  ]
+ },
+ {
+  "finding": "N1676",
+  "node": "circos_wiggle_to_stacked",
+  "why": "A contig without data is skipped by the node's own script.",
+  "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/circos/stack-histogram.py",
+  "inputs": {
+   "input": [
+    "{tmp}/a.bw",
+    "{tmp}/b.bw"
+   ]
+  },
+  "make": {
+   "a.bw": "x",
+   "b.bw": "x"
+  },
+  "has": [
+   "circos_wiggle_to_stacked.py"
+  ]
+ },
+ {
+  "finding": "N1619",
+  "node": "circos_binlinks",
+  "why": "binlinks divides by the bin size.",
+  "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/circos/binlinks.xml",
+  "inputs": {
+   "linksfile": "{tmp}/l.tsv",
+   "bin_size": 0
+  },
+  "make": {
+   "l.tsv": "hs1\t1\t2\ths2\t3\t4\n"
+  },
+  "refuses": "1 or more"
+ },
+ {
+  "finding": "N1617",
+  "node": "circos_bundlelinks",
+  "why": "bundlelinks 0.23 keeps only bundles smaller than -min_bundle_extent.",
+  "source": "https://sources.debian.org/data/main/c/circos-tools/0.23-1/tools/bundlelinks/bin/bundlelinks",
+  "inputs": {
+   "linksfile": "{tmp}/l.tsv",
+   "min_bundle_extent": 100
+  },
+  "make": {
+   "l.tsv": "hs1\t1\t2\ths2\t3\t4\n"
+  },
+  "has": [
+   "$3 - $2 + 1 >= 100 && $6 - $5 + 1 >= 100"
+  ],
+  "lacks": [
+   "-min_bundle_extent"
+  ]
+ },
+ {
+  "finding": "N1621",
+  "node": "export2graphlan",
+  "why": "--sperc and --fperc are whole numbers to argparse.",
+  "source": "https://raw.githubusercontent.com/SegataLab/hclust2/1.0.0/hclust2.py",
+  "inputs": {
+   "lefse_input": "{tmp}/l.txt",
+   "title_font_size": null,
+   "def_clade_size": null,
+   "min_clade_size": null,
+   "max_clade_size": null,
+   "def_font_size": null,
+   "min_font_size": null,
+   "max_font_size": null,
+   "annotation_legend_font_size": null,
+   "abundance_threshold": null,
+   "most_abundant": null,
+   "least_biomarkers": null,
+   "fname_row": null,
+   "sname_row": null,
+   "metadata_rows": null,
+   "sperc": 75.0,
+   "fperc": 50.0,
+   "stop": null,
+   "ftop": null
+  },
+  "make": {
+   "l.txt": "a\tb\n",
+   "c.txt": "k__A\t#FF0000\n"
+  },
+  "has": [
+   "--sperc\n75\n--fperc\n50\n"
+  ]
+ },
+ {
+  "finding": "N1621",
+  "node": "export2graphlan",
+  "why": "A fraction is refused before the run.",
+  "source": "https://raw.githubusercontent.com/SegataLab/hclust2/1.0.0/hclust2.py",
+  "inputs": {
+   "lefse_input": "{tmp}/l.txt",
+   "title_font_size": null,
+   "def_clade_size": null,
+   "min_clade_size": null,
+   "max_clade_size": null,
+   "def_font_size": null,
+   "min_font_size": null,
+   "max_font_size": null,
+   "annotation_legend_font_size": null,
+   "abundance_threshold": null,
+   "most_abundant": null,
+   "least_biomarkers": null,
+   "fname_row": null,
+   "sname_row": null,
+   "metadata_rows": null,
+   "sperc": 75.5,
+   "fperc": null,
+   "stop": null,
+   "ftop": null
+  },
+  "make": {
+   "l.txt": "a\tb\n",
+   "c.txt": "k__A\t#FF0000\n"
+  },
+  "refuses": "whole number"
+ },
+ {
+  "finding": "N1622",
+  "node": "export2graphlan",
+  "why": "--metadata_rows takes a comma-separated list.",
+  "source": "https://raw.githubusercontent.com/SegataLab/hclust2/1.0.0/hclust2.py",
+  "inputs": {
+   "lefse_input": "{tmp}/l.txt",
+   "title_font_size": null,
+   "def_clade_size": null,
+   "min_clade_size": null,
+   "max_clade_size": null,
+   "def_font_size": null,
+   "min_font_size": null,
+   "max_font_size": null,
+   "annotation_legend_font_size": null,
+   "abundance_threshold": null,
+   "most_abundant": null,
+   "least_biomarkers": null,
+   "fname_row": null,
+   "sname_row": null,
+   "metadata_rows": null,
+   "sperc": null,
+   "fperc": null,
+   "stop": null,
+   "ftop": null,
+   "metadata_row_list": "1,2"
+  },
+  "make": {
+   "l.txt": "a\tb\n",
+   "c.txt": "k__A\t#FF0000\n"
+  },
+  "has": [
+   "--metadata_rows\n1,2\n"
+  ]
+ },
+ {
+  "finding": "N1622",
+  "node": "export2graphlan",
+  "why": "The single row and the list are one option.",
+  "source": "https://raw.githubusercontent.com/SegataLab/hclust2/1.0.0/hclust2.py",
+  "inputs": {
+   "lefse_input": "{tmp}/l.txt",
+   "title_font_size": null,
+   "def_clade_size": null,
+   "min_clade_size": null,
+   "max_clade_size": null,
+   "def_font_size": null,
+   "min_font_size": null,
+   "max_font_size": null,
+   "annotation_legend_font_size": null,
+   "abundance_threshold": null,
+   "most_abundant": null,
+   "least_biomarkers": null,
+   "fname_row": null,
+   "sname_row": null,
+   "metadata_rows": 1,
+   "sperc": null,
+   "fperc": null,
+   "stop": null,
+   "ftop": null,
+   "metadata_row_list": "1,2"
+  },
+  "make": {
+   "l.txt": "a\tb\n",
+   "c.txt": "k__A\t#FF0000\n"
+  },
+  "refuses": "metadata_row_list"
+ },
+ {
+  "finding": "N1623",
+  "node": "export2graphlan",
+  "why": "Clades without colours shade nothing.",
+  "source": "https://raw.githubusercontent.com/SegataLab/export2graphlan/0.22/export2graphlan.py",
+  "inputs": {
+   "lefse_input": "{tmp}/l.txt",
+   "title_font_size": null,
+   "def_clade_size": null,
+   "min_clade_size": null,
+   "max_clade_size": null,
+   "def_font_size": null,
+   "min_font_size": null,
+   "max_font_size": null,
+   "annotation_legend_font_size": null,
+   "abundance_threshold": null,
+   "most_abundant": null,
+   "least_biomarkers": null,
+   "fname_row": null,
+   "sname_row": null,
+   "metadata_rows": null,
+   "sperc": null,
+   "fperc": null,
+   "stop": null,
+   "ftop": null,
+   "background_clades": "A.B"
+  },
+  "make": {
+   "l.txt": "a\tb\n",
+   "c.txt": "k__A\t#FF0000\n"
+  },
+  "refuses": "background_colors"
+ },
+ {
+  "finding": "N1623",
+  "node": "export2graphlan",
+  "why": "A list of colours without clades colours nothing.",
+  "source": "https://raw.githubusercontent.com/SegataLab/export2graphlan/0.22/export2graphlan.py",
+  "inputs": {
+   "lefse_input": "{tmp}/l.txt",
+   "title_font_size": null,
+   "def_clade_size": null,
+   "min_clade_size": null,
+   "max_clade_size": null,
+   "def_font_size": null,
+   "min_font_size": null,
+   "max_font_size": null,
+   "annotation_legend_font_size": null,
+   "abundance_threshold": null,
+   "most_abundant": null,
+   "least_biomarkers": null,
+   "fname_row": null,
+   "sname_row": null,
+   "metadata_rows": null,
+   "sperc": null,
+   "fperc": null,
+   "stop": null,
+   "ftop": null,
+   "background_colors": "#FF0000"
+  },
+  "make": {
+   "l.txt": "a\tb\n",
+   "c.txt": "k__A\t#FF0000\n"
+  },
+  "refuses": "background_clades"
+ },
+ {
+  "finding": "N1623",
+  "node": "export2graphlan",
+  "why": "A .txt file that maps clades to colours works alone.",
+  "source": "https://raw.githubusercontent.com/SegataLab/export2graphlan/0.22/export2graphlan.py",
+  "inputs": {
+   "lefse_input": "{tmp}/l.txt",
+   "title_font_size": null,
+   "def_clade_size": null,
+   "min_clade_size": null,
+   "max_clade_size": null,
+   "def_font_size": null,
+   "min_font_size": null,
+   "max_font_size": null,
+   "annotation_legend_font_size": null,
+   "abundance_threshold": null,
+   "most_abundant": null,
+   "least_biomarkers": null,
+   "fname_row": null,
+   "sname_row": null,
+   "metadata_rows": null,
+   "sperc": null,
+   "fperc": null,
+   "stop": null,
+   "ftop": null,
+   "background_colors": "{tmp}/c.txt"
+  },
+  "make": {
+   "l.txt": "a\tb\n",
+   "c.txt": "k__A\t#FF0000\n"
+  },
+  "has": [
+   "--background_colors\n{tmp}/c.txt"
+  ]
+ },
+ {
+  "finding": "N1626",
+  "node": "graphlan",
+  "why": "--pad and --size are decimal numbers; pad's own default is 0.5.",
+  "source": "https://raw.githubusercontent.com/biobakery/graphlan/1.1.3/graphlan.py",
+  "inputs": {
+   "input_tree": "{tmp}/t.nwk",
+   "size": 7.5,
+   "pad": 0.5,
+   "dpi": null
+  },
+  "make": {
+   "t.nwk": "(a,b);\n"
+  },
+  "has": [
+   "--size\n7.5\n",
+   "--pad\n0.5\n"
+  ]
+ },
+ {
+  "finding": "N1666",
+  "node": "qq_manhattan",
+  "why": "The plot is written in the step folder already; moving it onto itself fails.",
+  "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/qq_tools/qq_manhattan/manhattan.xml",
+  "inputs": {
+   "data": "{tmp}/d.tsv"
+  },
+  "make": {
+   "d.tsv": "SNP\tCHR\tBP\tP\n"
+  },
+  "has": [
+   "--file {tmp}/d.tsv"
+  ],
+  "lacks": [
+   "mv manhattan.pdf"
+  ]
+ }
+]

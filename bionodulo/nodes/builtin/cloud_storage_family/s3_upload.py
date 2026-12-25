@@ -26,6 +26,7 @@ class S3UploadNode(S3BaseNode):
     SEARCH_ALIASES = [*S3BaseNode.SEARCH_ALIASES, "upload", "aws s3 cp"]
     RETURN_TYPES = ("STRING", "JSON")
     RETURN_NAMES = ("s3_uri", "metadata")
+    CACHE_VERSION = "2.36.2-s3uri"
     UPSTREAM_SOURCE = "awscli/customizations/s3 cp command"
 
     @classmethod
@@ -34,7 +35,10 @@ class S3UploadNode(S3BaseNode):
             "required": {
                 "local_path": ("FILE", {"description": "Local file to upload"}),
                 "bucket": ("STRING", {"description": "Bare S3 bucket name"}),
-                "key": ("STRING", {"description": "Destination object key"}),
+                "key": (
+                    "STRING",
+                    {"description": "Destination object key; a key ending in / gets the file's name added"},
+                ),
             },
             "optional": {
                 "storage_class": (list(S3_STORAGE_CLASSES), {"default": "STANDARD"}),
@@ -59,6 +63,14 @@ class S3UploadNode(S3BaseNode):
             return f"Unsupported S3 storage_class: {storage_class}"
         return cls.validate_common(inputs)
 
+    @staticmethod
+    def _destination(inputs: dict[str, Any]) -> str:
+        """The URI the object is stored under: aws s3 cp adds the file's name to one ending in "/"."""
+        uri = s3_uri(inputs.get("bucket"), inputs.get("key"))
+        if uri.endswith("/"):
+            uri += normalized_local_path(inputs.get("local_path"), inputs.get("_working_dir")).name
+        return uri
+
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = [
@@ -66,7 +78,7 @@ class S3UploadNode(S3BaseNode):
             "s3",
             "cp",
             str(normalized_local_path(inputs.get("local_path"), inputs.get("_working_dir"))),
-            s3_uri(inputs.get("bucket"), inputs.get("key")),
+            cls._destination(inputs),
         ]
         storage_class = str(inputs.get("storage_class", "STANDARD") or "STANDARD").strip()
         if storage_class:
@@ -92,12 +104,13 @@ class S3UploadNode(S3BaseNode):
             stderr = str(result.get("stderr", ""))
             raise RuntimeError(f"S3 Upload failed (exit {returncode}): {stderr[:500]}")
 
-        uri = s3_uri(run_inputs.get("bucket"), run_inputs.get("key"))
+        uri = self._destination(run_inputs)
+        bucket = str(run_inputs.get("bucket", "") or "").strip()
         metadata = {
             "operation": "upload",
             "aws_cli_version": self.VERSION,
-            "bucket": str(run_inputs.get("bucket", "") or "").strip(),
-            "key": str(run_inputs.get("key", "") or "").strip().lstrip("/"),
+            "bucket": bucket,
+            "key": uri.removeprefix(f"s3://{bucket}/"),
             "s3_uri": uri,
             "local_path": str(run_inputs["local_path"]),
             "command": redacted_command(command),

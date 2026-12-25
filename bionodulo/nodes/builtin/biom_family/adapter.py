@@ -26,7 +26,7 @@ class _BiomSummarizeTableContract(ToolsIUCCommandContract):
     RETURN_TYPES = ("TXT",)
     RETURN_NAMES = ("output_fp",)
     REQUIRED_EXECUTABLES = ["biom"]
-    DOCUMENTATION_URL = "https://biom-format.org/documentation/biom_commands.html#summarize-table"
+    DOCUMENTATION_URL = "https://biom-format.org/documentation/summarizing_biom_tables.html"
     CITATION_DOIS = [BIOM_FORMAT_DOI]
     CITATION_URLS = [f"{DOI_URL}{BIOM_FORMAT_DOI}"]
     CITATION_TEXT = BIOM_FORMAT_CITATION_TEXT
@@ -108,7 +108,7 @@ class _BiomNormalizeTableContract(ToolsIUCCommandContract):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output_fp",)
     REQUIRED_EXECUTABLES = ["biom"]
-    DOCUMENTATION_URL = "https://biom-format.org/documentation/biom_commands.html#normalize-table"
+    DOCUMENTATION_URL = "https://github.com/biocore/biom-format/blob/2.1.17/biom/cli/table_normalizer.py"
     CITATION_DOIS = [BIOM_FORMAT_DOI]
     CITATION_URLS = [f"{DOI_URL}{BIOM_FORMAT_DOI}"]
     CITATION_TEXT = BIOM_FORMAT_CITATION_TEXT
@@ -136,7 +136,7 @@ class _BiomNormalizeTableContract(ToolsIUCCommandContract):
         ]
         if inputs.get("relative_abund", True):
             cmd.append("--relative-abund")
-        if inputs.get("presence_absence", True):
+        if inputs.get("presence_absence", False):
             cmd.append("--presence-absence")
         cmd.extend(["--axis", cls._axis(inputs)])
         return _shell_join(cmd)
@@ -154,8 +154,12 @@ class _BiomNormalizeTableContract(ToolsIUCCommandContract):
         axis = cls._axis(inputs)
         if axis not in cls.AXES:
             return f"axis must be one of: {', '.join(cls.AXES)}"
-        if not inputs.get("relative_abund", True) and not inputs.get("presence_absence", True):
+        relative_abund = inputs.get("relative_abund", True)
+        presence_absence = inputs.get("presence_absence", False)
+        if not relative_abund and not presence_absence:
             return "At least one normalization mode must be enabled"
+        if relative_abund and presence_absence:
+            return "relative_abund and presence_absence cannot both be on: the tool applies one normalization, so turn one off"
         return True
 
     @classmethod
@@ -171,7 +175,7 @@ class _BiomNormalizeTableContract(ToolsIUCCommandContract):
                 ),
                 "presence_absence": (
                     "BOOLEAN",
-                    {"default": True, "description": "Convert table values to presence or absence"},
+                    {"default": False, "description": "Convert table values to presence or absence; turn relative_abund off"},
                 ),
                 "axis": (
                     "STRING",
@@ -206,7 +210,7 @@ class _BiomSubsetTableContract(ToolsIUCCommandContract):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output_fp",)
     REQUIRED_EXECUTABLES = ["biom"]
-    DOCUMENTATION_URL = "https://biom-format.org/documentation/biom_commands.html#subset-table"
+    DOCUMENTATION_URL = "https://github.com/biocore/biom-format/blob/2.1.17/biom/cli/table_subsetter.py"
     CITATION_DOIS = [BIOM_FORMAT_DOI]
     CITATION_URLS = [f"{DOI_URL}{BIOM_FORMAT_DOI}"]
     CITATION_TEXT = BIOM_FORMAT_CITATION_TEXT
@@ -222,13 +226,23 @@ class _BiomSubsetTableContract(ToolsIUCCommandContract):
     def _output_path(cls, inputs: dict[str, Any]) -> str:
         return f"{_out(inputs)}/output.biom"
 
+    @staticmethod
+    def _is_hdf5(path: str) -> bool:
+        # subset-table reads JSON and HDF5 tables through different options.
+        try:
+            with open(path, "rb") as handle:
+                return handle.read(8) == b"\x89HDF\r\n\x1a\n"
+        except OSError:
+            return False
+
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        table = str(inputs.get("input_json_fp", ""))
         cmd = [
             "biom",
             "subset-table",
-            "--input-json-fp",
-            str(inputs.get("input_json_fp", "")),
+            "--input-hdf5-fp" if cls._is_hdf5(table) else "--input-json-fp",
+            table,
             "--output-fp",
             cls._output_path(inputs),
             "--axis",
@@ -259,7 +273,7 @@ class _BiomSubsetTableContract(ToolsIUCCommandContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "input_json_fp": ("FILE", {"description": "Input BIOM table to subset"}),
+                "input_json_fp": ("FILE", {"description": "Input BIOM table to subset, JSON (BIOM1) or HDF5 (BIOM2)"}),
                 "ids": ("FILE", {"description": "Single-column text or tabular file of IDs to retain"}),
             },
             "optional": {
@@ -297,7 +311,7 @@ class _BiomFromUcContract(ToolsIUCCommandContract):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output_fp",)
     REQUIRED_EXECUTABLES = ["biom"]
-    DOCUMENTATION_URL = "https://biom-format.org/documentation/biom_commands.html#from-uc"
+    DOCUMENTATION_URL = "https://github.com/biocore/biom-format/blob/2.1.17/biom/cli/uc_processor.py"
     CITATION_DOIS = [BIOM_FORMAT_DOI]
     CITATION_URLS = [f"{DOI_URL}{BIOM_FORMAT_DOI}"]
     CITATION_TEXT = BIOM_FORMAT_CITATION_TEXT
@@ -424,6 +438,8 @@ class _BiomAddMetadataContract(ToolsIUCCommandContract):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("input_fp", "")).strip():
             return "input_fp is required"
+        if not any(str(inputs.get(name, "") or "").strip() for name in ("sample_metadata_fp", "observation_metadata_fp")):
+            return "Give a metadata file in sample_metadata_fp, observation_metadata_fp or both"
         return True
 
     @classmethod
@@ -514,6 +530,7 @@ class _BiomConvertContract(ToolsIUCCommandContract):
         "Metabolite table",
         "Taxon table",
         "Table",
+        "keep",
     ]
 
     @classmethod
@@ -570,7 +587,8 @@ class _BiomConvertContract(ToolsIUCCommandContract):
                 _add_if_value(cmd, "--output-metadata-id", inputs.get("output_metadata_id"))
                 cmd.extend(["--tsv-metadata-formatter", str(inputs.get("tsv_metadata_formatter", "naive") or "naive")])
         else:
-            cmd.extend(["--table-type", cls._table_type(inputs)])
+            if cls._table_type(inputs) != "keep":
+                cmd.extend(["--table-type", cls._table_type(inputs)])
             if cls._biom_type(inputs) == "hdf5":
                 cmd.append("--to-hdf5")
                 if inputs.get("collapsed_samples", False):
@@ -610,6 +628,13 @@ class _BiomConvertContract(ToolsIUCCommandContract):
             table_type = cls._table_type(inputs)
             if table_type not in cls.TABLE_TYPES:
                 return f"table_type must be one of: {', '.join(cls.TABLE_TYPES)}"
+            if str(inputs.get("observation_metadata_fp", "") or "").strip() and not (
+                input_type == "tsv" and process_obs_metadata
+            ):
+                return (
+                    "observation_metadata_fp is read only when input_type is tsv and process_obs_metadata is set: "
+                    "set both, or add the file with BIOM add metadata"
+                )
         formatter = str(inputs.get("tsv_metadata_formatter", "naive") or "naive")
         if formatter not in cls.TSV_METADATA_FORMATTERS:
             return f"tsv_metadata_formatter must be one of: {', '.join(cls.TSV_METADATA_FORMATTERS)}"
@@ -667,7 +692,7 @@ class _BiomConvertContract(ToolsIUCCommandContract):
                     {
                         "default": "Table",
                         "options": cls.TABLE_TYPES,
-                        "description": "BIOM table semantic type",
+                        "description": "BIOM table semantic type; keep leaves the type of the input table",
                     },
                 ),
                 "biom_type": (
@@ -692,7 +717,13 @@ class _BiomConvertContract(ToolsIUCCommandContract):
                 ),
                 "observation_metadata_fp": (
                     "TSV",
-                    {"default": "", "description": "Optional observation metadata mapping file for BIOM output"},
+                    {
+                        "default": "",
+                        "description": (
+                            "Optional observation metadata mapping file for BIOM output; "
+                            "needs input_type tsv and process_obs_metadata"
+                        ),
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},

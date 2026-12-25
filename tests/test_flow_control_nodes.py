@@ -6,6 +6,7 @@ import importlib
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -482,6 +483,9 @@ async def test_wait_for_timeout_can_pass_through(monkeypatch: pytest.MonkeyPatch
         sleeps.append(seconds)
 
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    # The wait is measured with the clock, so the clock moves with the faked sleeps.
+    module = sys.modules[builtin_node_class("wait_for").run.__module__]
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: 100.0 + sum(sleeps)))
 
     result = await builtin_node_class("wait_for")().run(
         condition="file_exists",
@@ -1434,6 +1438,33 @@ async def test_delay_wait_poll_url_uses_shared_http_client(monkeypatch: pytest.M
             "cache_ttl": None,
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_delay_wait_poll_url_sends_the_query_of_the_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    from bionodulo.nodes.builtin.api.http import APIHttpClient
+    from bionodulo.nodes.builtin.flow_control_family import adapter as module
+
+    sent: list[str] = []
+
+    async def fake_send(**kwargs: Any) -> httpx.Response:
+        request = httpx.Request(kwargs["method"], kwargs["url"], params=kwargs["params"])
+        sent.append(str(request.url))
+        return httpx.Response(204, request=request)
+
+    class RecordingClient(APIHttpClient):
+        def __init__(self) -> None:
+            super().__init__(send=fake_send)
+
+    monkeypatch.setattr(module, "APIHttpClient", RecordingClient)
+    node_class = builtin_node_class("delay_wait")
+
+    result = await node_class().run(mode="poll_url", poll_url="https://example.org/ready?job=7", max_wait=0.1)
+
+    assert result["outputs"]["condition_met"] is True
+    assert sent == ["https://example.org/ready?job=7"]
+    # A result made while the query was dropped must not come from the cache.
+    assert node_class.CACHE_VERSION == "1.0.0-urlquery"
 
 
 @pytest.mark.asyncio
@@ -3252,3 +3283,61 @@ def test_best_so_far_sequence_join_tolerates_missing_pool(tmp_path):
     )
     best = json.loads(Path(best_path).read_text(encoding="utf-8"))
     assert "best_cds" not in best
+
+
+@pytest.mark.parametrize(
+    ("error", "name"),
+    [
+        ("Command failed (exit 1): samtools: could not open in.bam", "tool_error"),
+        ("Command failed (exit 1): the server connection timed out", "tool_error"),
+        ("Node timed out after 5s", "timeout"),
+        ("HTTP request failed: timed out", "timeout"),
+        ("Input validation failed: input_bam is required", "validation"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_try_catch_catches_the_errors_real_steps_raise(error: str, name: str) -> None:
+    node = builtin_node_class("try_catch")()
+
+    result = await node.run(
+        try_input="sample.bam", catch_errors=name, _phase="try_result", _try_error=error
+    )
+
+    assert result["flow_control"]["phase"] == "catching"
+    assert result["flow_control"]["error_type"] == name
+
+
+@pytest.mark.parametrize(
+    ("error", "name"),
+    [
+        ("Command failed (exit 2): no such file", "command failed (exit 2)"),
+        ("Node timed out after 5s", "runtime"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_try_catch_still_catches_what_a_saved_name_caught(error: str, name: str) -> None:
+    node = builtin_node_class("try_catch")()
+
+    result = await node.run(
+        try_input="sample.bam", catch_errors=name, _phase="try_result", _try_error=error
+    )
+
+    assert result["flow_control"]["phase"] == "catching"
+
+
+@pytest.mark.asyncio
+async def test_wait_for_times_out_with_a_poll_interval_of_zero(tmp_path: Path) -> None:
+    node = builtin_node_class("wait_for")()
+
+    result = await asyncio.wait_for(
+        node.run(
+            condition="file_exists",
+            path=str(tmp_path / "never-written"),
+            poll_interval=0,
+            timeout=0.05,
+            on_timeout="pass_through",
+        ),
+        timeout=20,
+    )
+
+    assert result["outputs"]["triggered"] is False

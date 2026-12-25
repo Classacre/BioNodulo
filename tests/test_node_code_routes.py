@@ -101,29 +101,16 @@ HELPER_NODES: dict[str, tuple[dict[str, Any], tuple[str, str | None, str | None]
     "circos": (
         {"reference_source": "preset", "colour_profile": "cg"},
         ("folder", None, "BIONODULO_CIRCOS_TOOL_DIR"),
-        ["karyotype/karyotype.human.hg38.txt", "karyotype-colors.py", "colours/cg.conf", "circos.conf", "ticks.conf",
-         "ideogram.conf", "data.conf", "links.conf", "galaxy_test_case.json"]),
+        ["karyotype/karyotype.human.hg38.txt", "karyotype-colors.py", "colours/cg.conf"]),
     "circos_gc_skew": (
         {"reference_genome_source": "history", "history_item": "/data/ref.fa"},
         ("folder", None, "BIONODULO_CIRCOS_TOOL_DIR"), ["gc_skew.py"]),
-    "circos_wiggle_to_scatter": (
-        {"input": "/data/track.bw"}, ("folder", None, "BIONODULO_CIRCOS_TOOL_DIR"), ["scatter-from-wiggle.py"]),
     "circos_interval_to_text": (
         {"ref_source": "gff3", "input": "/data/genes.gff3", "attr": "Name"},
         ("folder", None, "BIONODULO_CIRCOS_TOOL_DIR"), ["text-from-gff3.py"]),
     "circos_interval_to_tile": (
         {"ref_source": "bed", "input": "/data/tiles.bed"},
         ("folder", None, "BIONODULO_CIRCOS_TOOL_DIR"), ["tiles-from-bed.py"]),
-    "circos_aln_to_links": (
-        {"input": "/data/alignment.maf", "input_ext": "maf"},
-        ("folder", None, "BIONODULO_CIRCOS_TOOL_DIR"), ["alignments-to-links.py"]),
-    "circos_wiggle_to_stacked": (
-        {"input": ["/data/one.bw", "/data/two.bw"]},
-        ("folder", None, "BIONODULO_CIRCOS_TOOL_DIR"), ["stack-histogram.py"]),
-    "circos_tableviewer": (
-        {"table": "/data/table.tsv"},
-        ("folder", None, "BIONODULO_CIRCOS_TOOL_DIR"),
-        ["circos_tableviewer.conf", "circos_tableviewer_parse_table.conf"]),
     "fasta-stats": ({"fasta": "/data/genome.fa"}, ("script", "script_path", None), ["fasta-stats.py"]),
     "Add_a_column1": (
         {"input": "/data/table.tsv", "column_types": "str,int,int"},
@@ -354,7 +341,7 @@ class _RecordingContext:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("node_id", ["amas_summary", "circos_wiggle_to_scatter", "fasta-stats", "Add_a_column1"])
+@pytest.mark.parametrize("node_id", ["amas_summary", "circos_interval_to_tile", "fasta-stats", "Add_a_column1"])
 async def test_a_run_without_a_helper_starts_no_command(registry: NodeRegistry, tmp_path: Path, node_id: str) -> None:
     inputs, _, names = HELPER_NODES[node_id]
     context = _RecordingContext(tmp_path / "workspace" / "runs" / "run-1" / "step_1")
@@ -655,8 +642,8 @@ def _planted(tool: dict[str, Any], fed: str, script: str) -> dict[str, Any]:
 PLANTED: dict[str, tuple[dict[str, Any], str, str]] = {
     "AMAS, which looked for ./check_interleaved.py": (
         {"id": "amas", "type": "amas_summary", "params": {"data_type": "dna"}}, "input_files", "check_interleaved.py"),
-    "a Circos helper, which looked for scatter-from-wiggle.py": (
-        {"id": "circos", "type": "circos_wiggle_to_scatter", "params": {}}, "input", "scatter-from-wiggle.py"),
+    "a Circos helper, which looked for tiles-from-bed.py": (
+        {"id": "circos", "type": "circos_interval_to_tile", "params": {}}, "input", "tiles-from-bed.py"),
     "fasta-stats, which looked for its default fasta-stats.py": (
         {"id": "stats", "type": "fasta-stats", "params": {}}, "fasta", "fasta-stats.py"),
 }

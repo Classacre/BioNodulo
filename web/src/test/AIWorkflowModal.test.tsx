@@ -6,6 +6,27 @@ import { Provider, createStore, getDefaultStore, useAtomValue } from 'jotai';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
 import type { Workflow } from '../types';
+// Everything the cases below reach for with `await import`, loaded once, here:
+// compiling a module belongs to no case's time, and the first case used to pay
+// fifteen seconds of its limit for it. The mocks are hoisted above these, so
+// they still hold, and the `await import` lines inside the cases now answer at
+// once.
+import '../components/layout/EditorShell';
+import '../components/modals/AIWorkflowModal';
+import '../components/ui';
+import '../components/ui/Dialog';
+import '../features/layout/dockLayout';
+import '../features/layout/layoutActions';
+import '../features/runFeedback/runFeedback';
+import '../features/runs/runOwnership';
+import '../i18n';
+import '../state/overlays';
+import './helpers/commands';
+
+// A findBy's default of one second is a race with whatever else runs on this
+// machine, not a limit. These waits are for something to appear, so the limit
+// only ends a case that will never see it.
+const APPEARS_MS = 30_000;
 
 const runtimeMock = vi.hoisted(() => ({ current: undefined as unknown }));
 vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => runtimeMock.current }));
@@ -106,7 +127,7 @@ describe('AIWorkflowModal i18n', () => {
     const view = render(content(false));
     fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'UNSENT_CONSOLE_DRAFT' } });
     fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File(['data'], 'UNSENT_CONSOLE.csv', { type: 'text/csv' })] } });
-    await screen.findByText('UNSENT_CONSOLE.csv');
+    await screen.findByText('UNSENT_CONSOLE.csv', undefined, { timeout: APPEARS_MS });
     await act(async () => { fireEvent.click(screen.getByTitle('Open in window')); await Promise.resolve(); });
     expect(screen.getByRole('dialog', { name: 'AI Workflow Assistant' })).toHaveClass('ai-popout');
     expect(hasOpenOverlay()).toBe(true);
@@ -163,7 +184,7 @@ describe('AIWorkflowModal i18n', () => {
     const view = render(<><header className="topbar"><button type="button" className="btn-ai">AI</button></header><Dock /></>);
     act(() => openRightDock('ai'));
     const box = () => screen.getByPlaceholderText<HTMLInputElement>('Ask about workflows...');
-    await screen.findByPlaceholderText('Ask about workflows...');
+    await screen.findByPlaceholderText('Ask about workflows...', undefined, { timeout: APPEARS_MS });
 
     // An unsent message: the key is not the dock's, in the box or on a button beside it.
     box().focus();
@@ -179,7 +200,7 @@ describe('AIWorkflowModal i18n', () => {
     // An attached file alone is unsent too.
     fireEvent.change(box(), { target: { value: '' } });
     fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File(['data'], 'UNSENT_DOCK.csv', { type: 'text/csv' })] } });
-    await screen.findByText('UNSENT_DOCK.csv');
+    await screen.findByText('UNSENT_DOCK.csv', undefined, { timeout: APPEARS_MS });
     fireEvent.keyDown(box(), { key: 'Escape' });
     expect(store.get(rightDockAtom)).toBe('ai');
     expect(screen.getByText('UNSENT_DOCK.csv')).toBeInTheDocument();
@@ -187,7 +208,7 @@ describe('AIWorkflowModal i18n', () => {
     // A reply on its way: Escape does not close the assistant, so the request is not aborted.
     fireEvent.change(box(), { target: { value: 'SENT_DOCK_QUESTION' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    const stop = (await screen.findAllByRole('button', { name: /Stop/ }))[0];
+    const stop = (await screen.findAllByRole('button', { name: /Stop/ }, { timeout: APPEARS_MS }))[0];
     const signal = vi.mocked(streamAIChat).mock.calls.at(-1)![2];
     expect(box()).toHaveValue('');
     stop.focus();

@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import UnikmerBase
 
 
@@ -26,6 +28,7 @@ class UnikmerGrepNode(UnikmerBase):
     RETURN_TYPES = ("DIRECTORY",)
     RETURN_NAMES = ("output_dir",)
     OUTPUT_FILENAMES = ()
+    INPUT_RULES = (('any_of', 'query', 'query_file', 'query_unik_file'),)
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/unikmer/'
     REQUIRED_EXECUTABLES = ['unikmer']
     REQUIRED_CONDA_PACKAGES = ['unikmer']
@@ -34,8 +37,8 @@ class UnikmerGrepNode(UnikmerBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input k-mer file (.unik) or FASTA/Q file'}),
-                "query": ('STRING', {'description': 'query k-mers/taxids (multiple values delimted by comma supported)', 'default': ''}),
+                'input': ("FILE", {"description": 'Input k-mer file (.unik)'}),
+
             },
             "optional": {
                 "degenerate": ('BOOLEAN', {'description': 'query k-mers contains degenerate base', 'default': False}),
@@ -43,6 +46,7 @@ class UnikmerGrepNode(UnikmerBase):
                 "invert_match": ('BOOLEAN', {'description': 'invert the sense of matching, to select non-matching records', 'default': False}),
                 "multiple_outfiles": ('BOOLEAN', {'description': 'write results into separated files for multiple input files', 'default': False}),
                 "out_suffix": ('STRING', {'description': 'output suffix', 'default': '.grep'}),
+                "query": ('STRING', {'description': 'query k-mers/taxids (multiple values delimted by comma supported)', 'default': ''}),
                 "query_file": ('STRING', {'description': 'query file (one k-mer/taxid per line)', 'default': ''}),
                 "query_is_taxid": ('BOOLEAN', {'description': 'queries are taxids', 'default': False}),
                 "query_unik_file": ('STRING', {'description': 'query file in .unik format', 'default': ''}),
@@ -66,6 +70,9 @@ class UnikmerGrepNode(UnikmerBase):
                     f"Input '{name}' is the end of an output file name and must not hold a path "
                     "separator, ':' or a control character"
                 )
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
         return True
 
     @classmethod

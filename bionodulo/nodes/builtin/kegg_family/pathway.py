@@ -35,7 +35,8 @@ QUERY_TYPES = (
     "find_compounds",
     "link_kegg",
 )
-KEGG_ORGANISMS = ("hsa", "mmu", "rno", "dre", "cel", "dme", "sce", "ath", "eco")
+# Two letters for ko, ec and rn, which stand in the same place of an address.
+KEGG_ORGANISM_RE = re.compile(r"[a-z]{2,4}|T\d{5}")
 TABLE_QUERY_TYPES = {"pathway_genes", "list_pathways", "find_genes", "find_compounds", "link_kegg"}
 
 
@@ -210,7 +211,13 @@ class KEGGPathwayNode(BaseNode):
                 "query_type": ("STRING", {"default": "pathway_info", "options": list(QUERY_TYPES)}),
             },
             "optional": {
-                "organism": ("STRING", {"default": "hsa", "options": list(KEGG_ORGANISMS)}),
+                "organism": (
+                    "STRING",
+                    {
+                        "default": "hsa",
+                        "description": "KEGG organism code such as hsa, mmu or eco, or a T number such as T01001",
+                    },
+                ),
                 "output_name": ("STRING", {"default": ""}),
             },
             "hidden": {},
@@ -225,6 +232,11 @@ class KEGGPathwayNode(BaseNode):
         if not query and query_type != "list_pathways":
             raise ValueError("KEGG Pathway requires a non-empty query")
         organism = str(kwargs.get("organism", "hsa") or "hsa").strip()
+        if not KEGG_ORGANISM_RE.fullmatch(organism):
+            raise ValueError(
+                f"{organism} is not a KEGG organism code; use three or four small letters such as hsa, "
+                "or a T number such as T01001"
+            )
         resource, effective_query = _resource_for(query, query_type, organism)
         raw = await _request_text(resource)
         entries = _parse_table(raw) if query_type in TABLE_QUERY_TYPES else _parse_flat_file(raw)

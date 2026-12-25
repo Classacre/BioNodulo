@@ -13,7 +13,8 @@ from bionodulo.nodes.builtin.bcftools_family.adapter import (
 )
 
 
-MERGE_MODES = ("snps", "indels", "both", "snp-ins-del", "all", "exact", "none", "id", "*", "**")
+MERGE_TYPES = ("snps", "indels", "both", "snp-ins-del", "all", "exact", "none", "id")
+MERGE_MODES = (*MERGE_TYPES, *(f"{kind},{stars}" for stars in ("*", "**") for kind in MERGE_TYPES))
 
 
 class MergeVCFNode(FixedVcfOutputNode):
@@ -39,7 +40,15 @@ class MergeVCFNode(FixedVcfOutputNode):
             },
             "optional": {
                 "force_samples": ("BOOLEAN", {"default": True}),
-                "merge": ("STRING", {"default": "both", "options": list(MERGE_MODES)}),
+                "merge": (
+                    "STRING",
+                    {
+                        "default": "both",
+                        "options": list(MERGE_MODES),
+                        "description": "Which records may become multiallelic. The ending ,* also removes the unobserved "
+                        "allele <*> or <NON_REF> at variant sites, and ,** at all sites",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -52,7 +61,10 @@ class MergeVCFNode(FixedVcfOutputNode):
         validation = require_paths(inputs, "vcfs", minimum=2)
         if validation is not True:
             return validation
-        return validate_choice(inputs.get("merge", "both"), "merge", MERGE_MODES)
+        merge = str(inputs.get("merge", "both"))
+        if merge in ("*", "**"):
+            return f"merge is {merge}, which bcftools reads as snp-ins-del,{merge}; use a type with this ending, such as both,{merge}"
+        return validate_choice(merge, "merge", MERGE_MODES)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

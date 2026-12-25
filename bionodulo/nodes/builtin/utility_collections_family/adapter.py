@@ -6,6 +6,7 @@ import math
 import random
 import re
 import string
+import uuid
 from typing import Any
 
 from bionodulo.nodes.base import BaseNode
@@ -233,8 +234,8 @@ class _StringOperationsContract(UtilityCollectionsNode):
                 "string": ("STRING", {"default": "", "multiline": True, "description": "Primary string"}),
             },
             "optional": {
-                "string_b": ("STRING", {"default": "", "description": "Secondary string"}),
-                "delimiter": ("STRING", {"default": "", "description": "Delimiter for concat or split"}),
+                "string_b": ("STRING", {"default": "", "description": "Text to add for concat; for contains, startswith and endswith the text to look for when their own input is empty"}),
+                "delimiter": ("STRING", {"default": "", "description": "Delimiter for concat or split; split uses a comma when it is empty"}),
                 "old": ("STRING", {"default": "", "description": "Text to replace"}),
                 "new": ("STRING", {"default": "", "description": "Replacement text"}),
                 "start": ("INT", {"default": 0, "description": "Start index for substring"}),
@@ -242,8 +243,8 @@ class _StringOperationsContract(UtilityCollectionsNode):
                 "pattern": ("STRING", {"default": "", "description": "Regex pattern"}),
                 "replacement": ("STRING", {"default": "", "description": "Regex replacement"}),
                 "index": ("INT", {"default": 0, "description": "Split item index"}),
-                "group": ("INT", {"default": 0, "min": 0, "description": "Regex match capture group"}),
-                "count": ("INT", {"default": -1, "description": "Maximum replacements; -1 replaces all"}),
+                "group": ("INT", {"default": 0, "min": 0, "description": "Capture group to return for regex_match; the output length is then the number of groups"}),
+                "count": ("INT", {"default": -1, "description": "Maximum replacements for replace and regex_replace; -1 replaces all"}),
                 "substring": ("STRING", {"default": "", "description": "Substring to search for"}),
                 "prefix": ("STRING", {"default": "", "description": "Prefix to test for startswith"}),
                 "suffix": ("STRING", {"default": "", "description": "Suffix to test for endswith"}),
@@ -273,10 +274,14 @@ class _StringOperationsContract(UtilityCollectionsNode):
             pattern = str(kwargs.get("pattern", ""))
             if not pattern:
                 raise ValueError("regex_replace requires a non-empty pattern")
+            limit = int(kwargs.get("count", -1))
             try:
-                result, count = re.subn(pattern, str(kwargs.get("replacement", "")), text)
+                # re.subn takes 0 for "all".
+                result, count = re.subn(pattern, str(kwargs.get("replacement", "")), text, count=max(limit, 0))
             except re.error as exc:
                 raise ValueError(f"Invalid regex pattern: {exc}") from exc
+            if limit == 0:
+                return (text, len(text), False)
             return (result, len(result), count > 0)
 
         if operation == "regex_match":
@@ -295,9 +300,7 @@ class _StringOperationsContract(UtilityCollectionsNode):
             return (match.group(group), len(match.groups()), True)
 
         if operation == "split":
-            delimiter = _decode_delimiter(kwargs.get("delimiter", ","))
-            if delimiter == "":
-                raise ValueError("split requires a non-empty delimiter")
+            delimiter = _decode_delimiter(kwargs.get("delimiter") or ",")
             parts = text.split(delimiter)
             index = int(kwargs.get("index", 0))
             if not -len(parts) <= index < len(parts):
@@ -327,15 +330,15 @@ class _StringOperationsContract(UtilityCollectionsNode):
             return (result, len(result), False)
 
         if operation == "contains":
-            substring = str(kwargs.get("substring", kwargs.get("string_b", "")))
+            substring = str(kwargs.get("substring") or kwargs.get("string_b", ""))
             return ("", 0, substring in text)
 
         if operation == "startswith":
-            prefix = str(kwargs.get("prefix", kwargs.get("string_b", "")))
+            prefix = str(kwargs.get("prefix") or kwargs.get("string_b", ""))
             return ("", 0, text.startswith(prefix))
 
         if operation == "endswith":
-            suffix = str(kwargs.get("suffix", kwargs.get("string_b", "")))
+            suffix = str(kwargs.get("suffix") or kwargs.get("string_b", ""))
             return ("", 0, text.endswith(suffix))
 
         raise ValueError(f"Unsupported string operation: {operation}")
@@ -491,7 +494,8 @@ class _ListOperationsContract(UtilityCollectionsNode):
 
         if operation == "slice":
             start = int(kwargs.get("start", 0) or 0)
-            end = int(kwargs.get("end", -1) or -1)
+            given = kwargs.get("end", -1)
+            end = -1 if given in (None, "") else int(given)
             result = items[start:end] if end >= 0 else items[start:]
             return (_to_json(result), len(result), False)
 
@@ -548,10 +552,16 @@ class _SelectFromListContract(UtilityCollectionsNode):
             },
             "optional": {
                 "index": ("INT", {"default": 0, "description": "Index for index mode"}),
-                "seed": ("INT", {"default": 0, "description": "Optional seed for random mode; 0 uses system randomness"}),
+                "seed": ("INT", {"default": 0, "description": "Optional seed for random mode; 0 draws a new item in every run"}),
             },
             "hidden": {},
         }
+
+    @classmethod
+    def IS_CHANGED(cls, inputs: dict[str, Any]) -> str:
+        if str(inputs.get("mode", "index")) == "random" and not int(inputs.get("seed") or 0):
+            return uuid.uuid4().hex[:16]
+        return super().IS_CHANGED(inputs)
 
     async def run(self, **kwargs: Any) -> tuple[str, int]:
         self.require_valid_inputs(kwargs, skip_choices=frozenset({"mode"}))

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 from pathlib import Path
@@ -342,3 +343,38 @@ async def test_csv_to_json_rejects_duplicate_key_values(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="Duplicate key_column value"):
         await builtin_node_class("csv_to_json")().run(csv_file=str(table), key_column="sample")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("node_id", "name", "text"),
+    [
+        ("json_operations", "json_input", '{"sequence": "' + "A" * 300 + '"}'),
+        ("yaml_operations", "yaml_input", "sequence: " + "A" * 300),
+    ],
+)
+async def test_long_inline_text_is_read_as_text_not_as_a_file_name(
+    monkeypatch: pytest.MonkeyPatch, node_id: str, name: str, text: str
+) -> None:
+    # Linux answers a file name of more than 255 bytes with an error, not with "no such file".
+    exists = Path.exists
+
+    def linux_exists(path: Path, *args: object, **kwargs: object) -> bool:
+        if any(len(part.encode()) > 255 for part in path.parts):
+            raise OSError(errno.ENAMETOOLONG, "File name too long")
+        return exists(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "exists", linux_exists)
+
+    result = await builtin_node_class(node_id)().run(operation="validate", **{name: text})
+
+    assert result == (text, "", True)
+
+
+@pytest.mark.asyncio
+async def test_yaml_to_json_writes_unquoted_dates_as_text() -> None:
+    node = builtin_node_class("yaml_operations")()
+
+    result = await node.run(operation="to_json", yaml_input="run_date: 2024-01-01\nstarted: 2024-01-01 10:30:00\n")
+
+    assert json.loads(result[0]) == {"run_date": "2024-01-01", "started": "2024-01-01T10:30:00"}

@@ -45,6 +45,7 @@ def test_b2btools_single_sequence_exposes_galaxy_metadata_inputs_outputs_and_doi
     assert node_info["input"]["optional"]["plot"][1]["default"] is False
     assert node_info["input"]["optional"]["plot_all"][1]["default"] is False
     assert node_info["input"]["optional"]["highlight"][1]["default"] is False
+    assert node_info["input"]["optional"]["highlight"][1]["description"].startswith("Has no effect")
 
 
 def test_b2btools_single_sequence_renders_default_command_and_outputs(tmp_path: Path) -> None:

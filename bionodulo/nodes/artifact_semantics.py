@@ -112,6 +112,17 @@ def _integer(text: str, *, field: str, line_number: int) -> int:
         ) from exc
 
 
+def _bed_fields(line: str) -> list[str]:
+    """The fields of a BED line: split at tabs when that yields the coordinates, else at any white space.
+
+    Custom fields after the BED fields may hold spaces where one tab separates the fields.
+    """
+    fields = line.split("\t")
+    if len(fields) >= 3 and all(field.strip().isdigit() for field in fields[1:3]):
+        return [field.strip() for field in fields[:3]] + fields[3:]
+    return line.split()
+
+
 def _parse_sequence_region(
     line: str, line_number: int
 ) -> ReferenceRegionDeclaration:
@@ -180,6 +191,8 @@ def validate_artifact_semantics(
     genome_build: str | None = None
     observations: dict[str, list[int]] = {}
     regions: dict[str, ReferenceRegionDeclaration] = {}
+    circular: set[str] = set()
+    last_starts: dict[str, int] = {}
 
     try:
         handle = path.open("r", encoding="utf-8-sig", errors="strict", newline="")
@@ -239,12 +252,14 @@ def validate_artifact_semantics(
                     line.startswith("track ") or line.startswith("browser ")
                 ):
                     continue
+                if artifact_format == "gtf" and line.startswith("track "):
+                    continue
 
                 if artifact_format == "bed":
-                    fields = line.split()
-                    if not 3 <= len(fields) <= 12:
+                    fields = _bed_fields(line)
+                    if len(fields) < 3:
                         raise ArtifactValidationError(
-                            f"line {line_number}: BED coordinate core requires 3 to 12 fields"
+                            f"line {line_number}: BED requires at least 3 fields"
                         )
                     seqid = fields[0]
                     start = _integer(fields[1], field="chromStart", line_number=line_number)
@@ -279,6 +294,14 @@ def validate_artifact_semantics(
                         raise ArtifactValidationError(
                             f"line {line_number}: invalid phase {fields[7]!r}"
                         )
+                    if artifact_format == "gff3":
+                        if fields[2] in {"CDS", "SO:0000316"} and fields[7] == ".":
+                            raise ArtifactValidationError(
+                                f"line {line_number}: a CDS feature requires a phase of 0, 1 or 2"
+                            )
+                        if "Is_circular=true" in fields[8].split(";"):
+                            circular.add(seqid)
+                        last_starts[seqid] = max(last_starts.get(seqid, start), start)
                     interval_bases = end - start + 1
 
                 current = observations.setdefault(seqid, [0, start, end, 0])
@@ -301,9 +324,14 @@ def validate_artifact_semantics(
 
     for seqid, observed in observations.items():
         region = regions.get(seqid)
-        if region is not None and (
-            observed[1] < region.start or observed[2] > region.end
-        ):
+        if region is None:
+            continue
+        last_end = region.end
+        if seqid in circular:
+            # A feature over the origin of a circular sequence starts inside it
+            # and ends up to one sequence length further (GFF3, Circular Genomes).
+            last_end += region.end - region.start + 1
+        if observed[1] < region.start or observed[2] > last_end or last_starts.get(seqid, 0) > region.end:
             raise ArtifactValidationError(
                 f"observed coordinates for {seqid} fall outside its ##sequence-region"
             )

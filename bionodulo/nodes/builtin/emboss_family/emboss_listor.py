@@ -1,4 +1,4 @@
-"""EMBOSS listor: Write a list file of the logical OR of two sets of sequences.
+"""EMBOSS listor: Write a list file of two sets of sequences combined with OR, AND, XOR or NOT.
 
 Generated from the suite's own ACD definition for listor in the pinned
 emboss==6.6.0 image. ACD SHA-256: f5a9f7f60e98dfd215209d6d53039be8b80fab7e102e82036e163eda035f77bd
@@ -15,12 +15,12 @@ from .adapter import EMBOSS_VERSION, EmbossBase
 
 
 class EmbossListorNode(EmbossBase):
-    """Write a list file of the logical OR of two sets of sequences"""
+    """Write a list file of two sets of sequences combined with OR, AND, XOR or NOT"""
 
     NODE_ID = 'emboss_listor'
     DISPLAY_NAME = 'EMBOSS listor'
     CATEGORY = "emboss"
-    DESCRIPTION = 'Write a list file of the logical OR of two sets of sequences'
+    DESCRIPTION = 'Write a list file of two sets of sequences combined with OR, AND, XOR or NOT'
     SEARCH_ALIASES = ["emboss", 'listor']
     RETURN_TYPES = ('FILE',)
     RETURN_NAMES = ('outfile',)
@@ -47,7 +47,7 @@ class EmbossListorNode(EmbossBase):
                 'secondsequences': ((("FASTA", "FILE")), {"description": 'Input file'}),
             },
             "optional": {
-                "operator": ('STRING', {'options': ['OR'], 'default': 'OR', 'description': 'Enter the logical operator to combine the sequences'}),
+                "operator": ('STRING', {'options': ['OR', 'AND', 'XOR', 'NOT'], 'default': 'OR', 'description': 'Enter the logical operator to combine the sequences. Values: OR = OR - merger of both sets, AND = AND - only those in both sets, XOR = XOR - only those not in both sets, NOT = NOT - those of the first set that are not in the second'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -57,8 +57,10 @@ class EmbossListorNode(EmbossBase):
         command = ['listor']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

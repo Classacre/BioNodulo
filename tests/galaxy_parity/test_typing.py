@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from tests.galaxy_parity._helpers import _node_class
 from tests.support.builtin_registry import shared_builtin_registry
@@ -164,7 +168,7 @@ def test_mlst_renders_advanced_manual_scheme_and_validates(tmp_path: Path) -> No
         "mlst --nopath --threads ${GALAXY_SLOTS:-1} --minscore=70 "
         "--exclude ecoli_2,abaumannii assembly.fa > /work/mlst/report.tsv"
     )
-    assert node_class.PLAN_OUTPUTS({"novel": True}, tmp_path) == [
+    assert node_class.PLAN_OUTPUTS({"advanced": "advanced", "novel": True}, tmp_path) == [
         tmp_path / "mlst" / "report.tsv",
         tmp_path / "mlst" / "novel_alleles.fasta",
     ]
@@ -185,6 +189,25 @@ def test_mlst_renders_advanced_manual_scheme_and_validates(tmp_path: Path) -> No
         "scheme is required when set_scheme is list or manual"
     )
     assert node_class.VALIDATE_INPUTS({"input_files": ["assembly.fa"], "advanced": "advanced", "set_scheme": "auto"}) is True
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_mlst_without_novel_alleles_returns_the_report_alone(found: bool, tmp_path: Path) -> None:
+    step = tmp_path / "mlst"
+
+    class Tool:
+        node_dir = tmp_path
+
+        async def run_command(self, _command: Any, **_kwargs: Any) -> dict[str, Any]:
+            (step / "report.tsv").write_text("", encoding="utf-8")
+            if found:
+                (step / "novel_alleles.fasta").write_text(">a", encoding="utf-8")
+            return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    inputs = {"input_files": ["assembly.fa"], "advanced": "advanced", "novel": True}
+    outputs = asyncio.run(_node_class("mlst")().run(context=Tool(), output_dir=str(tmp_path), **inputs))
+
+    assert outputs == (str(step / "report.tsv"), str(step / "novel_alleles.fasta"))[: 1 + found]
 
 
 def test_mlst_list_exposes_metadata_renders_command_and_outputs(tmp_path: Path) -> None:
@@ -235,9 +258,11 @@ def test_seqsero2_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
         "assembly",
         "single",
         "nanopore",
+        "interleaved",
     ]
-    assert node_info["input"]["required"]["read1"][0] == "FILE"
-    assert node_info["input"]["required"]["read2"][0] == "FASTQ"
+    assert set(node_info["input"]["required"]) == {"input_type"}
+    assert node_info["input"]["optional"]["read1"][0] == "FILE"
+    assert node_info["input"]["optional"]["read2"][0] == "FASTQ"
     assert node_info["input"]["optional"]["workflow"][1]["default"] == "a"
     assert node_info["input"]["optional"]["workflow"][1]["options"] == ["a", "k"]
     assert node_info["input"]["optional"]["logfile"][1]["default"] is False
@@ -293,7 +318,7 @@ def test_seqsero2_renders_paired_collection_and_single_commands(tmp_path: Path) 
         "SeqSero2_package.py -m a -t 3 -i sample.fastq -p ${GALAXY_SLOTS:-4} -d /work/seqsero2/output"
     )
 
-    assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "seqsero2" / "SeqSero_result.tsv"]
+    assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "seqsero2" / "output" / "SeqSero_result.tsv"]
 
 
 def test_seqsero2_renders_assembly_and_nanopore_commands_outputs_and_validates(tmp_path: Path) -> None:
@@ -327,12 +352,12 @@ def test_seqsero2_renders_assembly_and_nanopore_commands_outputs_and_validates(t
     )
 
     assert node_class.PLAN_OUTPUTS({"logfile": True}, tmp_path) == [
-        tmp_path / "seqsero2" / "SeqSero_result.tsv",
-        tmp_path / "seqsero2" / "SeqSero_log.txt",
+        tmp_path / "seqsero2" / "output" / "SeqSero_result.tsv",
+        tmp_path / "seqsero2" / "output" / "SeqSero_log.txt",
     ]
-    assert node_class.VALIDATE_INPUTS({}) == "input_type must be one of: paired, collection, assembly, single, nanopore"
+    assert node_class.VALIDATE_INPUTS({}) == "input_type must be one of: paired, collection, assembly, single, nanopore, interleaved"
     assert node_class.VALIDATE_INPUTS({"input_type": "bad"}) == (
-        "input_type must be one of: paired, collection, assembly, single, nanopore"
+        "input_type must be one of: paired, collection, assembly, single, nanopore, interleaved"
     )
     assert node_class.VALIDATE_INPUTS({"input_type": "paired", "read1": "R1.fq"}) == (
         "read2 is required for paired input"
@@ -366,6 +391,8 @@ def test_abricate_exposes_galaxy_aligned_metadata_and_software_citation() -> Non
         "megares",
         "ecoli_vf",
         "upec_expec_vf",
+        "bacmet2",
+        "victors",
     ]
     assert info["input"]["optional"]["no_header"][1]["default"] is False
     assert info["input"]["optional"]["min_dna_id"][1]["default"] == 80
@@ -419,7 +446,7 @@ def test_abricate_renders_scan_command_outputs_and_validates(tmp_path: Path) -> 
     assert node_class.VALIDATE_INPUTS({"file_input": ""}) == "file_input is required"
     assert node_class.VALIDATE_INPUTS({"file_input": "assembly.fa", "db": "bad"}) == (
         "db must be one of: argannot, card, ecoh, ncbi, resfinder, plasmidfinder, vfdb, megares, ecoli_vf, "
-        "upec_expec_vf"
+        "upec_expec_vf, bacmet2, victors"
     )
     assert node_class.VALIDATE_INPUTS({"file_input": "assembly.fa", "min_dna_id": -1}) == (
         "min_dna_id must be between 0 and 100"
@@ -496,7 +523,7 @@ def test_abricate_summary_renders_summary_command_outputs_and_validates(tmp_path
         "mkdir -p /work/abricate_summary/reports && "
         "ln -sf output_db-card.txt /work/abricate_summary/reports/Card_Results.txt && "
         "ln -sf 'megares results.tsv' /work/abricate_summary/reports/megares_results.tsv && "
-        "cd /work/abricate_summary/reports && abricate --summary '*' "
+        "cd /work/abricate_summary/reports && abricate --summary Card_Results.txt megares_results.tsv "
         "> /work/abricate_summary/summary.tsv"
     )
 
@@ -509,7 +536,7 @@ def test_abricate_summary_renders_summary_command_outputs_and_validates(tmp_path
         "mkdir -p /work/abricate_summary/reports && "
         "ln -sf card.tsv /work/abricate_summary/reports/card.tsv && "
         "ln -sf megares.tsv /work/abricate_summary/reports/megares.tsv && "
-        "cd /work/abricate_summary/reports && abricate --summary '*' "
+        "cd /work/abricate_summary/reports && abricate --summary card.tsv megares.tsv "
         "> /work/abricate_summary/summary.tsv"
     )
 

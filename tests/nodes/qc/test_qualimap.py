@@ -359,3 +359,8 @@ async def test_qualimap_rejects_incomplete_report_asset_bundle(
             context=FakeContext(),
             output_dir=tmp_path,
         )
+
+
+def test_qualimap_feature_file_is_a_file_port_and_not_a_dropdown() -> None:
+    # A pair of type names reads as a list of choices, and the chosen word was passed as the path.
+    assert QualiMapNode.INPUT_TYPES()["optional"]["feature_file"][0] == "GFF_GTF,BED"

@@ -1075,7 +1075,9 @@ def test_a_step_that_sets_the_folder_its_tool_runs_in_counts(registry: NodeRegis
 
 
 @pytest.mark.parametrize("given", ["in params", "by a link"])
-def test_a_step_that_gives_the_run_s_context_counts(registry: NodeRegistry, given: str) -> None:
+def test_a_step_that_gives_the_run_s_context_counts(
+    registry: NodeRegistry, monkeypatch: pytest.MonkeyPatch, given: str
+) -> None:
     """The executor hands every node the run's ExecutionContext as context: a value under that name is
     run plumbing, not an input, unless the type shows an input of that name."""
     text = {"id": "text", "type": "string_operations",
@@ -1086,8 +1088,11 @@ def test_a_step_that_gives_the_run_s_context_counts(registry: NodeRegistry, give
 
     assert tools_module._code_steps(workflow, registry) == [
         {"id": "text", "type": "string_operations", "inputs": ["context"]}]
-    # cherri_eval shows an input named context (a number of bases): that is an input, not plumbing.
-    shown = _workflow({"id": "cherri", "type": "cherri_eval", "params": {"context": 150}})
+    # A type that shows an input named context has an input of its own, not plumbing. No builtin
+    # shows one (CheRRI's and EMBOSS sirna's have other names now), so the declaration is made up here.
+    declared = {"required": {}, "optional": {"context": ("BOOLEAN", {"default": False})}}
+    monkeypatch.setattr(tools_module, "_declared_inputs", lambda _registry, _node_type: declared)
+    shown = _workflow({"id": "own", "type": "string_operations", "params": {"context": True}})
     assert tools_module._code_steps(shown, registry) == []
 
 
