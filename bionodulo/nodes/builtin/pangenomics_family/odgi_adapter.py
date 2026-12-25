@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.graph_files import GraphFile, holds_gfa, readable_graph
 
 
 def path_value(value: Any) -> str | None:
@@ -48,6 +49,11 @@ def safe_output_stem(value: Any, fallback: str) -> str:
     stem = Path(text).name
     stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", stem).strip("._-")
     return stem or fallback
+
+
+def readable_odgi_or_gfa(value: Any, folder: str | os.PathLike[str]) -> GraphFile:
+    """The graph for a command that takes both formats: odgi knows GFA by a name that ends in gfa, never by the content."""
+    return readable_graph(value, Path(folder), name="unpacked.gfa" if holds_gfa(value) else "unpacked.og")
 
 
 def stats_argv(graph: str | os.PathLike[str], threads: int) -> list[str]:

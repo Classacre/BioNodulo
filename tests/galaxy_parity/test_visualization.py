@@ -3,13 +3,18 @@ from __future__ import annotations
 import re
 import shlex
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from bionodulo.execution.engine.node_runner import normalize_result
+from bionodulo.nodes.planned_outputs import outputs_by_name
 from bionodulo.nodes.scripts import script_path
 
 from tests.galaxy_parity._helpers import _galaxy_helper, _node_class
 from tests.support.builtin_registry import shared_builtin_registry
+from tests.support.made_up_inputs import as_the_engine_gives_them
+from tests.test_node_value_injection import _shell, needs_shell
 
 
 def test_charts_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
@@ -1420,28 +1425,28 @@ def test_biapy_renders_create_new_config_command_outputs_and_validates(tmp_path:
         "mkdir -p /work/biapy/dataset/test/gt && ln -fs mask_0000.png /work/biapy/dataset/test/gt/test-gt-0.png && "
         "biapy --config /work/biapy/config.yaml --result_dir /work/biapy/output --name my_experiment --run_id 1 "
         "--gpu ${GALAXY_BIAPY_GPU_STRING:-\"\"} && "
-        "mkdir -p /work/biapy/raw && { if [ -d /work/biapy/output/my_experiment/results/my_experiment_1/per_image_instances ]; "
-        "then mv /work/biapy/output/my_experiment/results/my_experiment_1/per_image_instances/* /work/biapy/raw/; "
+        "{ if [ -d /work/biapy/output/my_experiment/results/my_experiment_1/per_image_instances ]; "
+        "then mkdir -p /work/biapy/raw && mv /work/biapy/output/my_experiment/results/my_experiment_1/per_image_instances/* /work/biapy/raw/; "
         "elif [ -d /work/biapy/output/my_experiment/results/my_experiment_1/full_image_instances ]; "
-        "then mv /work/biapy/output/my_experiment/results/my_experiment_1/full_image_instances/* /work/biapy/raw/; "
+        "then mkdir -p /work/biapy/raw && mv /work/biapy/output/my_experiment/results/my_experiment_1/full_image_instances/* /work/biapy/raw/; "
         "elif [ -d /work/biapy/output/my_experiment/results/my_experiment_1/per_image_binarized ]; "
-        "then mv /work/biapy/output/my_experiment/results/my_experiment_1/per_image_binarized/* /work/biapy/raw/; "
+        "then mkdir -p /work/biapy/raw && mv /work/biapy/output/my_experiment/results/my_experiment_1/per_image_binarized/* /work/biapy/raw/; "
         "elif [ -d /work/biapy/output/my_experiment/results/my_experiment_1/full_image_binarized ]; "
-        "then mv /work/biapy/output/my_experiment/results/my_experiment_1/full_image_binarized/* /work/biapy/raw/; "
+        "then mkdir -p /work/biapy/raw && mv /work/biapy/output/my_experiment/results/my_experiment_1/full_image_binarized/* /work/biapy/raw/; "
         "elif [ -d /work/biapy/output/my_experiment/results/my_experiment_1/full_image ]; "
-        "then mv /work/biapy/output/my_experiment/results/my_experiment_1/full_image/* /work/biapy/raw/; "
+        "then mkdir -p /work/biapy/raw && mv /work/biapy/output/my_experiment/results/my_experiment_1/full_image/* /work/biapy/raw/; "
         "elif [ -d /work/biapy/output/my_experiment/results/my_experiment_1/per_image_local_max_check ]; "
-        "then mv /work/biapy/output/my_experiment/results/my_experiment_1/per_image_local_max_check/* /work/biapy/raw/; "
+        "then mkdir -p /work/biapy/raw && mv /work/biapy/output/my_experiment/results/my_experiment_1/per_image_local_max_check/* /work/biapy/raw/; "
         "elif [ -d /work/biapy/output/my_experiment/results/my_experiment_1/as_3d_stack_binarized ]; "
-        "then mv /work/biapy/output/my_experiment/results/my_experiment_1/as_3d_stack_binarized/* /work/biapy/raw/; "
+        "then mkdir -p /work/biapy/raw && mv /work/biapy/output/my_experiment/results/my_experiment_1/as_3d_stack_binarized/* /work/biapy/raw/; "
         "elif [ -d /work/biapy/output/my_experiment/results/my_experiment_1/per_image ]; "
-        "then mv /work/biapy/output/my_experiment/results/my_experiment_1/per_image/* /work/biapy/raw/; "
+        "then mkdir -p /work/biapy/raw && mv /work/biapy/output/my_experiment/results/my_experiment_1/per_image/* /work/biapy/raw/; "
         "elif [ -f /work/biapy/output/my_experiment/results/my_experiment_1/predictions.csv ]; "
-        "then mv /work/biapy/output/my_experiment/results/my_experiment_1/predictions.csv /work/biapy/raw/; fi; } && "
-        "mkdir -p /work/biapy/metrics && "
-        "mv /work/biapy/output/my_experiment/results/my_experiment_1/test_results_metrics.csv /work/biapy/metrics/ 2>/dev/null || true"
+        "then mkdir -p /work/biapy/raw && mv /work/biapy/output/my_experiment/results/my_experiment_1/predictions.csv /work/biapy/raw/; fi; } && "
+        "{ if [ -f /work/biapy/output/my_experiment/results/my_experiment_1/test_results_metrics.csv ]; then mkdir -p /work/biapy/metrics && "
+        "mv /work/biapy/output/my_experiment/results/my_experiment_1/test_results_metrics.csv /work/biapy/metrics/; fi; }"
     )
-    assert node_class.PLAN_OUTPUTS({"selected_outputs": ["raw", "metrics"]}, tmp_path) == [
+    assert node_class.PLAN_OUTPUTS({"selected_outputs": ["raw", "metrics"], "gt_test": ["mask.png"]}, tmp_path) == [
         tmp_path / "biapy" / "raw",
         tmp_path / "biapy" / "metrics",
         tmp_path / "biapy" / "config.yaml",
@@ -1521,10 +1526,104 @@ def test_biapy_renders_custom_config_command_outputs(tmp_path: Path) -> None:
         "mkdir -p /work/biapy/dataset/test/raw && ln -fs test-a.tif /work/biapy/dataset/test/raw/test-0.tif && "
         "biapy --config /work/biapy/config.yaml --result_dir /work/biapy/output --name my_experiment --run_id 1 "
         "--gpu ${GALAXY_BIAPY_GPU_STRING:-\"\"} && "
-        "mkdir -p /work/biapy/train_logs && { if [ -d /work/biapy/output/my_experiment/train_logs ]; then "
+        "{ if [ -d /work/biapy/output/my_experiment/train_logs ]; then "
         "for f in /work/biapy/output/my_experiment/train_logs/*.txt; do "
-        'if [ -f "$f" ]; then cp "$f" /work/biapy/train_logs/; fi; done; fi; }'
+        'if [ -f "$f" ]; then mkdir -p /work/biapy/train_logs && cp "$f" /work/biapy/train_logs/; fi; done; fi; }'
     )
+
+
+BIAPY_COLLECTIONS = ["raw", "post_proc", "metrics", "tcharts", "tlogs", "checkpoint"]
+BIAPY_TESTS = ["predictions_raw", "predictions_post_proc"]
+BIAPY_TRAINS = ["train_charts", "train_logs"]
+
+
+@pytest.mark.parametrize(
+    ("settings", "made"),
+    [
+        ({"phase": "train"}, BIAPY_TRAINS),
+        ({"phase": "train", "gt_test": ["mask.tif"]}, BIAPY_TRAINS),
+        ({"phase": "test"}, BIAPY_TESTS),
+        ({"phase": "test", "gt_test": ["mask.tif"]}, [*BIAPY_TESTS, "test_metrics"]),
+        ({"phase": "train_test"}, [*BIAPY_TESTS, *BIAPY_TRAINS]),
+        ({"phase": "train_test", "gt_test": ["mask.tif"]}, [*BIAPY_TESTS, "test_metrics", *BIAPY_TRAINS]),
+        ({"phase": "train", "selected_outputs": ["raw"]}, []),
+        ({"phase": "test", "selected_outputs": ["tlogs"]}, []),
+    ],
+)
+def test_biapy_plans_the_collections_its_phase_fills_and_makes_no_folder(
+    tmp_path: Path, settings: dict[str, Any], made: list[str]
+) -> None:
+    node_class = _node_class("biapy")
+
+    planned = node_class.PLAN_OUTPUTS({"selected_outputs": BIAPY_COLLECTIONS, **settings}, tmp_path)
+
+    assert list(outputs_by_name(node_class, planned)) == [*made, "config_file"]
+    assert not any((tmp_path / "biapy").iterdir())
+
+
+class _BiaPyStandIn:
+    """Runs the command of a BiaPy step in a shell, with *writes* in the place of BiaPy."""
+
+    def __init__(self, folder: Path, writes: str) -> None:
+        self.node_dir, self.writes = folder / "step", writes
+
+    async def run_command(self, cmd: str, **_kwargs: Any) -> dict[str, Any]:
+        # BiaPy 3.6.8 writes below --result_dir, in the folder of the job and of the run.
+        found = 'while [ $# -gt 0 ]; do [ "$1" = --result_dir ] && out="$2/my_experiment"; shift; done; run="$out/results/my_experiment_1"'
+        config = 'while [ $# -gt 0 ]; do [ "$1" = --out_config_path ] && touch "$2"; shift; done'
+        programs = {"python3": config, "biapy": f"{found}; mkdir -p \"$run\"; {self.writes}"}
+        done = _shell(self.node_dir, cmd, programs)
+        return {"returncode": done.returncode, "stdout": done.stdout, "stderr": done.stderr}
+
+
+async def _run_biapy(tmp_path: Path, writes: str, **settings: Any) -> dict[str, Any]:
+    node_class = _node_class("biapy")
+    helper = _galaxy_helper(tmp_path, "create_yaml.py") / "create_yaml.py"
+    mask = tmp_path / "mask.tif"
+    mask.touch()
+    inputs = as_the_engine_gives_them(
+        node_class,
+        {
+            "config_path": "a.yaml", "create_yaml_script": str(helper), "phase": "train_test", "gt_test": [str(mask)],
+            "selected_outputs": BIAPY_COLLECTIONS, **settings,
+        },
+    )
+    raw = await node_class().run(context=_BiaPyStandIn(tmp_path, writes), **inputs)
+    return normalize_result(raw, node_class)["outputs"]
+
+
+@needs_shell
+@pytest.mark.asyncio
+async def test_biapy_hands_on_the_folders_it_filled_and_no_empty_one(tmp_path: Path) -> None:
+    """A workflow without post-processing, a chart or a metric says so only by what it does not write."""
+    made = await _run_biapy(tmp_path, 'mkdir -p "$run/full_image" "$run/charts" "$out/train_logs"; touch "$run/full_image/a.tif" "$out/train_logs/l.txt"')
+
+    assert list(made) == ["predictions_raw", "train_logs", "config_file"]
+    assert [path.name for path in Path(made["predictions_raw"]).iterdir()] == ["a.tif"]
+    assert [path.name for path in Path(made["train_logs"]).iterdir()] == ["l.txt"]
+
+
+@needs_shell
+@pytest.mark.asyncio
+async def test_biapy_hands_on_every_collection_it_filled(tmp_path: Path) -> None:
+    filled = (
+        'mkdir -p "$run/per_image" "$run/full_image_post_processing" "$run/charts" "$out/train_logs"; '
+        'touch "$run/per_image/a.tif" "$run/full_image_post_processing/a.tif" "$run/charts/c.png" "$out/train_logs/l.txt"; '
+        'echo iou > "$run/test_results_metrics.csv"'
+    )
+    made = await _run_biapy(tmp_path, filled)
+
+    assert list(made) == [*BIAPY_TESTS, "test_metrics", *BIAPY_TRAINS, "config_file"]
+    assert [path.name for path in Path(made["test_metrics"]).iterdir()] == ["test_results_metrics.csv"]
+
+
+@needs_shell
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selected", [["raw"], ["raw", "metrics"], ["metrics", "tlogs"]])
+async def test_a_biapy_that_fails_fails_the_step(tmp_path: Path, selected: list[str]) -> None:
+    """The command ended in "|| true" with metrics chosen, and a failed run came out well with empty folders."""
+    with pytest.raises(RuntimeError, match=r"Command failed \(exit 7\)"):
+        await _run_biapy(tmp_path, "exit 7", selected_outputs=selected)
 
 
 def test_export2graphlan_renders_conversion_command_outputs_and_validation(tmp_path: Path) -> None:

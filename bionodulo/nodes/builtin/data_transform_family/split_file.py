@@ -4,10 +4,10 @@ from __future__ import annotations
 import bz2
 import csv
 import gzip
+import io
 import lzma
 import re
-from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
@@ -18,6 +18,8 @@ _SEQUENCE_ENDINGS = {
     **dict.fromkeys((".fa", ".fasta", ".fna", ".faa", ".ffn", ".frn", ".fas", ".fsa", ".pep"), "FASTA"),
     **dict.fromkeys((".fq", ".fastq"), "FASTQ"),
 }
+# How a record begins that is not on the first line.
+_FIRST_RECORD = {"FASTA": b"\n>", "FASTQ": b"\n@"}
 _PACKED_ENDINGS = {".gz", ".bgz", ".bz2", ".xz", ".zst", ".zip"}
 # How a packed file begins, and what opens it; None for what Python 3.12 cannot unpack as one file.
 _PACKED: tuple[tuple[bytes, str, Callable[..., IO[Any]] | None], ...] = (
@@ -86,7 +88,7 @@ class SplitFileNode(PythonDataTransformNode):
     RETURN_NAMES = ("chunks_dir",)
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "1.0.0"
-    CACHE_VERSION = "1.0.0-whole-records"
+    CACHE_VERSION = "1.0.0-rows-as-they-are"
     PRODUCT_SOURCE_COMMIT = "45518cfd3754b40ae44304bd65bc17d5ee6e2816"
     PRODUCT_SOURCE_PATH = "bionodulo/nodes/builtin/data_transform_family/split_file.py"
     PRODUCT_SOURCE_SYMBOL = "SplitFileNode"
@@ -147,7 +149,8 @@ class SplitFileNode(PythonDataTransformNode):
                         "default": "AUTO",
                         "options": ["AUTO", "CSV", "TSV", "FASTQ", "FASTA"],
                         "description": "AUTO goes by the ending of the file (FASTA: .fa .fasta .fna .faa .ffn .frn .fas .fsa "
-                        ".pep, FASTQ: .fq .fastq); choose FASTA or FASTQ for sequences with another ending",
+                        ".pep, FASTQ: .fq .fastq) and takes a file that does not begin like sequences for a table; choose "
+                        "FASTA or FASTQ for sequences with another ending",
                     },
                 ),
             },
@@ -214,8 +217,9 @@ class SplitFileNode(PythonDataTransformNode):
         That it holds sequences is said by output_type or by the ending of its
         name. Which of the two kinds they are, its first character tells: an
         ending and a choice can both be wrong about it, and a FASTQ quality
-        line may begin with '>'. A file that output_type calls a table is one,
-        whatever its ending, unless it begins like sequences do.
+        line may begin with '>'. A file that does not begin like sequences do
+        is a table, whatever its ending, unless output_type says otherwise or
+        its first record only comes after some lines of comment.
         """
         name = Path(path.stem) if path.suffix.lower() in _PACKED_ENDINGS else path
         said = output_type if output_type in {"FASTA", "FASTQ"} else _SEQUENCE_ENDINGS.get(name.suffix.lower())
@@ -232,9 +236,11 @@ class SplitFileNode(PythonDataTransformNode):
         if said is None:
             return _Source(path, name, opener, None)
         with opener(path, "rb") as handle:
-            first = handle.read(4096).lstrip(b"\xef\xbb\xbf \t\r\n")[:1]
-        otherwise = None if output_type in {"CSV", "TSV"} else said
-        return _Source(path, name, opener, {b">": "FASTA", b"@": "FASTQ"}.get(first, otherwise))
+            start = handle.read(4096).lstrip(b"\xef\xbb\xbf \t\r\n")
+        kind = {b">": "FASTA", b"@": "FASTQ"}.get(start[:1])
+        if kind is None and (output_type == said or not start or output_type == "AUTO" and _FIRST_RECORD[said] in start):
+            kind = said
+        return _Source(path, name, opener, kind)
 
     @staticmethod
     def _output_format(output_type: str, name: Path) -> tuple[str, str]:
@@ -252,7 +258,31 @@ class SplitFileNode(PythonDataTransformNode):
 
     @staticmethod
     def _input_separator(name: Path, output_separator: str) -> str:
-        return "," if name.suffix.lower() == ".csv" else output_separator
+        return {".csv": ",", ".tsv": "\t", ".tab": "\t"}.get(name.suffix.lower(), output_separator)
+
+    @staticmethod
+    def _rows(lines: IO[str], separator: str, output_separator: str) -> Iterator[tuple[list[str], str]]:
+        """Each row of a table: its cells, and the text it is written as.
+
+        That is the text it has in the file, unless another character has to
+        divide its columns: written anew, a cell like the attributes of a GTF
+        file would get quotes it never had.
+        """
+        taken: list[str] = []
+
+        def each_line() -> Iterator[str]:
+            for line in lines:
+                taken.append(line)
+                yield line
+
+        for cells in csv.reader(each_line(), delimiter=separator):
+            text = "".join(taken)
+            taken.clear()
+            if separator != output_separator:
+                written = io.StringIO()
+                csv.writer(written, delimiter=output_separator, lineterminator="\n").writerow(cells)
+                text = written.getvalue()
+            yield cells, text.rstrip("\r\n") + "\n"
 
     def _split_by_line_count(
         self,
@@ -268,18 +298,21 @@ class SplitFileNode(PythonDataTransformNode):
         input_separator = self._input_separator(source.name, output_separator)
         stem = source.name.stem
         with source.open("rt", newline="", encoding="utf-8") as fh:
-            reader = csv.reader(fh, delimiter=input_separator)
-            header = next(reader, None) if has_header else None
-            chunk: list[list[str]] = []
+            if source.records is None:
+                rows = (text for _cells, text in self._rows(fh, input_separator, output_separator))
+            else:  # A quality line may begin with a quote, which would make a cell of it and the lines after it.
+                rows = (line.rstrip("\r\n") + "\n" for line in fh)
+            header = next(rows, "") if has_header else ""
+            chunk: list[str] = []
             index = 1
-            for row in reader:
+            for row in rows:
                 chunk.append(row)
                 if len(chunk) >= lines_per_chunk:
-                    self._write_rows(output_dir / f"{stem}.chunk_{index:03d}{extension}", header, chunk, output_separator)
+                    self._write_rows(output_dir / f"{stem}.chunk_{index:03d}{extension}", header, chunk)
                     chunk = []
                     index += 1
             if chunk or index == 1:
-                self._write_rows(output_dir / f"{stem}.chunk_{index:03d}{extension}", header, chunk, output_separator)
+                self._write_rows(output_dir / f"{stem}.chunk_{index:03d}{extension}", header, chunk)
 
     def _split_by_column_value(
         self,
@@ -297,23 +330,29 @@ class SplitFileNode(PythonDataTransformNode):
 
         input_separator = self._input_separator(source.name, output_separator)
         with source.open("rt", newline="", encoding="utf-8") as fh:
-            reader = csv.DictReader(fh, delimiter=input_separator)
-            if reader.fieldnames is None:
+            rows = self._rows(fh, input_separator, output_separator)
+            columns, header = next(rows, (None, ""))
+            if columns is None:
                 raise ValueError(f"Table has no header row: {source.path}")
-            if split_column not in reader.fieldnames:
+            if split_column not in columns:
                 raise ValueError(f"Split column {split_column!r} not found")
 
-            groups: OrderedDict[str, list[dict[str, str]]] = OrderedDict()
-            for row in reader:
-                groups.setdefault(row.get(split_column, ""), []).append(dict(row))
+            place = columns.index(split_column)
+            groups: dict[str, list[str]] = {}
+            for cells, text in rows:
+                if cells:
+                    groups.setdefault(cells[place] if place < len(cells) else "", []).append(text)
 
-        for value, rows in groups.items():
+        taken: set[str] = set()
+        for value, texts in groups.items():
             safe_value = self._safe_name(value) or "blank"
-            out_path = output_dir / f"{source.name.stem}.{safe_value}{extension}"
-            with out_path.open("w", newline="", encoding="utf-8") as fh:
-                writer = csv.DictWriter(fh, fieldnames=reader.fieldnames, delimiter=output_separator)
-                writer.writeheader()
-                writer.writerows(rows)
+            name, number = safe_value, 1
+            # Two values can give one file name, and some disks do not tell upper from lower case.
+            while name.casefold() in taken:
+                number += 1
+                name = f"{safe_value}_{number}"
+            taken.add(name.casefold())
+            self._write_rows(output_dir / f"{source.name.stem}.{name}{extension}", header, texts)
 
     @staticmethod
     def _split_by_file_size(source: _Source, output_dir: Path, extension: str, max_size_mb: float) -> None:
@@ -374,12 +413,10 @@ class SplitFileNode(PythonDataTransformNode):
             write_chunk()
 
     @staticmethod
-    def _write_rows(path: Path, header: list[str] | None, rows: list[list[str]], separator: str) -> None:
+    def _write_rows(path: Path, header: str, rows: list[str]) -> None:
         with path.open("w", newline="", encoding="utf-8") as fh:
-            writer = csv.writer(fh, delimiter=separator, lineterminator="\n")
-            if header is not None:
-                writer.writerow(header)
-            writer.writerows(rows)
+            fh.write(header)
+            fh.writelines(rows)
 
     @staticmethod
     def _safe_name(value: str) -> str:
