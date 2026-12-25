@@ -11,6 +11,7 @@ from typing import Any
 from .adapter import (
     DELIMITER_MODES,
     OUTPUT_TYPES,
+    NumberAsWritten,
     PythonDataTransformNode,
     delimiter_for,
     node_output_dir,
@@ -21,6 +22,7 @@ from .adapter import (
     validate_choice,
     write_table,
 )
+from .table_rows import table_mark
 
 
 class SetFieldsNode(PythonDataTransformNode):
@@ -33,6 +35,7 @@ class SetFieldsNode(PythonDataTransformNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("updated_table",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/string.html"
+    CACHE_VERSION = "2.0.0-cells-as-they-are"
     UPSTREAM_SOURCE = "Lib/string.py Formatter.parse; Lib/json; Lib/csv.py"
     PRODUCT_ORIGIN_COMMIT = "23cb7d94dd34b0735340d4a758dd89063fe2618a"
     EXIT_SEMANTICS = (
@@ -95,13 +98,13 @@ class SetFieldsNode(PythonDataTransformNode):
             raise ValueError("Output field names must be unique")
         output_delimiter, extension = output_delimiter_and_extension(kwargs.get("output_type", "AUTO"), table)
         output_path = node_output_dir(self, context) / f"{table.stem}.set{extension}"
-        write_table(output_path, output_fields, updated_rows, output_delimiter)
+        write_table(output_path, output_fields, updated_rows, output_delimiter, mark=table_mark(table))
         return (str(output_path),)
 
     @staticmethod
     def parse_assignments(value: str) -> OrderedDict[str, Any]:
         try:
-            parsed = json.loads(value)
+            parsed = json.loads(value, parse_float=NumberAsWritten, parse_constant=NumberAsWritten)
         except json.JSONDecodeError as exc:
             raise ValueError(f"assignments must be a JSON object: {exc.msg}") from exc
         if not isinstance(parsed, dict):

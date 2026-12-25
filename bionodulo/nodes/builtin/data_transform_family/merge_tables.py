@@ -19,6 +19,7 @@ from .adapter import (
     validate_choice,
     write_table,
 )
+from .table_rows import table_mark
 
 
 MERGE_JOIN_TYPES = ("inner", "left", "right", "outer", "cross")
@@ -42,6 +43,7 @@ class MergeTablesNode(PythonDataTransformNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("merged_table",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/csv.html"
+    CACHE_VERSION = "2.0.0-cells-as-they-are"
     UPSTREAM_SOURCE = "Lib/csv.py; ordered dict insertion semantics"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
@@ -130,7 +132,7 @@ class MergeTablesNode(PythonDataTransformNode):
             kwargs.get("output_type", "AUTO"), table_a, table_b
         )
         output_path = node_output_dir(self, context) / f"{table_a.stem}.merged{extension}"
-        write_table(output_path, output_fields, output_rows, output_delimiter)
+        write_table(output_path, output_fields, output_rows, output_delimiter, mark=table_mark(table_a))
         return (str(output_path),)
 
     @staticmethod
