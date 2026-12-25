@@ -756,7 +756,9 @@ class DataValidatorNode(WorkflowEnhancementContract):
 
     @staticmethod
     def _open_text(path: Path, newline: str | None = None) -> Any:
-        if path.suffix.lower() == ".gz":
+        # A .bgz file is gzip too, and the format is derived from the suffix
+        # under it, so it has to be unpacked like a .gz one.
+        if path.suffix.lower() in {".gz", ".bgz"}:
             return gzip.open(path, "rt", encoding="utf-8", errors="replace", newline=newline)
         return path.open("r", encoding="utf-8", errors="replace", newline=newline)
 
@@ -2243,7 +2245,9 @@ class NotificationNode(WorkflowEnhancementContract):
         }
         payload = self._build_payload(channel, message, run_info)
         if include_results and context is not None:
-            payload["run_metadata"] = getattr(context, "run_metadata", {})
+            # The run's details leave this machine on every channel, so they are
+            # masked here, once, and not per channel.
+            payload["run_metadata"] = redact_tree(getattr(context, "run_metadata", {}))
 
         delivery_info: dict[str, Any] = {
             "channel": channel,
@@ -2441,7 +2445,7 @@ class NotificationNode(WorkflowEnhancementContract):
         if payload.get("status"):
             lines.append(f"Status: {payload['status']}")
         if "run_metadata" in payload:
-            lines += ["", "Run details:", json.dumps(redact_tree(payload["run_metadata"]), indent=2, default=str)]
+            lines += ["", "Run details:", json.dumps(payload["run_metadata"], indent=2, default=str)]
         message.set_content("\n".join(lines))
 
         with smtplib.SMTP(str(settings["host"]), int(settings["port"]), timeout=timeout) as smtp:

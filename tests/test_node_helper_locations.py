@@ -4,7 +4,7 @@ A converted Galaxy tool starts a helper script, a jar or an R script that lives 
 ships none of those helpers, so the node used to start whatever file of that name lay in its working folder, where
 an earlier step of the same workflow can write. The rule (``helper_script`` in ``bionodulo.core.paths``, the one
 CP-48 wrote): a helper is used only from an absolute file that exists outside the workspace and the run folders;
-otherwise the node stops before any command runs and says which helper it needs. For the 11 node types that take a
+otherwise the node stops before any command runs and says which helper it needs. For the 10 node types that take a
 command (bctools, CAT's ``tabpad.py``) any value but the declared name goes through the same rule
 (``helper_command``). The declared name stays a search-path command for bctools; no package installs ``tabpad.py``,
 so for it the CAT nodes run the padding the app carries.
@@ -125,8 +125,6 @@ SCRIPT_CASES: dict[str, tuple[str, dict[str, Any], str, str]] = {
 # A node type that starts a program of its tool's environment by name from the search path: the declared name is that
 # program, anything else is a helper somebody supplies.
 COMMAND_CASES: dict[str, tuple[str, dict[str, Any], str, str]] = {
-    "bctools_convert_to_binary_barcode": (
-        "bctools_convert_to_binary_barcode", {"barcodes": "b.fastq"}, "script_path", "convert_bc_to_binary_RY.py"),
     "bctools_extract_alignment_ends": (
         "bctools_extract_alignment_ends", {"alignments": "a.sam"}, "script_path", "extract_aln_ends.py"),
     "bctools_extract_barcodes": (
@@ -657,5 +655,5 @@ def test_a_helper_set_up_for_a_search_path_node_is_started_by_its_absolute_path(
 def test_the_cases_cover_every_node_type_of_the_package(registry: NodeRegistry) -> None:
     covered = {case[0] for case in (*SCRIPT_CASES.values(), *COMMAND_CASES.values())}
 
-    assert len(covered) == 37 - 1  # som.py takes a choice of two names and is tested apart
+    assert len(covered) == 36 - 1  # som.py takes a choice of two names and is tested apart
     assert all(registry.get(node_id) is not None for node_id in covered)

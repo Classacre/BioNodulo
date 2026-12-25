@@ -8,7 +8,9 @@ header). Both paths are handled here.
 
 from __future__ import annotations
 
+import itertools
 import re
+import string
 from typing import Any
 
 
@@ -42,8 +44,12 @@ BOLTZ2_MAX_POLYMERS = 12
 BOLTZ2_MAX_LIGANDS = 20
 MOLECULE_TYPES = ("protein", "dna", "rna")
 PROTEIN_ALPHABET = frozenset("ARNDCQEGHILKMFPSTWYVXBOU")
-NUCLEIC_ALPHABET = frozenset("ACGTU")
-_SAFE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,16}$")
+ALPHABETS = {"protein": PROTEIN_ALPHABET, "dna": frozenset("ACGT"), "rna": frozenset("ACGU")}
+_SAFE_POLYMER_ID = re.compile(r"^[A-Za-z0-9]{1,4}$")
+_POLYMER_ID_RULE = "must be 1-4 letters or digits"
+# The service puts a pattern on the polymer id only; a ligand id is a free chain name.
+_SAFE_LIGAND_ID = re.compile(r"^[A-Za-z0-9_.-]{1,16}$")
+_LIGAND_ID_RULE = "must be 1-16 letters, digits, underscore, dot or hyphen"
 MOCK_MMCIF_PREFIX = "data_fixture_structure\n#\n"
 
 
@@ -53,8 +59,8 @@ def parse_polymers(value: Any) -> list[dict[str, Any]]:
         raise ValueError("polymers must be a non-empty JSON object of {name: {type, sequence, count}}")
     polymers: list[dict[str, Any]] = []
     for name, spec in parsed.items():
-        if not _SAFE_ID.fullmatch(str(name)):
-            raise ValueError(f"polymer id {name!r} must be 1-16 characters of letters, digits, '_', '-', '.'")
+        if not _SAFE_POLYMER_ID.fullmatch(str(name)):
+            raise ValueError(f"polymer id {name!r} {_POLYMER_ID_RULE}")
         spec_map = spec if isinstance(spec, dict) else {}
         molecule_type = str(spec_map.get("type", "protein") or "protein").lower()
         if molecule_type not in MOLECULE_TYPES:
@@ -62,7 +68,7 @@ def parse_polymers(value: Any) -> list[dict[str, Any]]:
         sequence = "".join(str(spec_map.get("sequence", "")).upper().split())
         if not sequence:
             raise ValueError(f"polymer {name!r} sequence is empty")
-        alphabet = PROTEIN_ALPHABET if molecule_type == "protein" else NUCLEIC_ALPHABET
+        alphabet = ALPHABETS[molecule_type]
         invalid = sorted(set(sequence) - alphabet)
         if invalid:
             raise ValueError(f"polymer {name!r} sequence has invalid characters for {molecule_type}: {''.join(invalid)}")
@@ -79,8 +85,8 @@ def parse_ligands(value: Any) -> list[dict[str, Any]]:
         return []
     ligands: list[dict[str, Any]] = []
     for name, spec in parsed.items():
-        if not _SAFE_ID.fullmatch(str(name)):
-            raise ValueError(f"ligand id {name!r} must be 1-16 characters of letters, digits, '_', '-', '.'")
+        if not _SAFE_LIGAND_ID.fullmatch(str(name)):
+            raise ValueError(f"ligand id {name!r} {_LIGAND_ID_RULE}")
         spec_map = spec if isinstance(spec, dict) else {}
         ccd = str(spec_map.get("ccd", "") or "").strip()
         smiles = str(spec_map.get("smiles", "") or "").strip()
@@ -90,6 +96,41 @@ def parse_ligands(value: Any) -> list[dict[str, Any]]:
     if len(ligands) > BOLTZ2_MAX_LIGANDS:
         raise ValueError(f"Boltz 2 accepts at most {BOLTZ2_MAX_LIGANDS} ligands; got {len(ligands)}")
     return ligands
+
+
+def _spare_ids() -> Any:
+    singles = string.ascii_uppercase + string.ascii_lowercase + string.digits
+    yield from singles
+    for pair in itertools.product(singles, repeat=2):
+        yield "".join(pair)
+
+
+def expand_copies(
+    polymers: list[dict[str, Any]], ligands: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The chains to send. The service has no copy count, so every copy is a chain of its own.
+
+    The first copy keeps the id that was given; the others take ids nobody uses.
+    """
+    taken = {str(item["id"]) for item in (*polymers, *ligands)}
+    spare = (name for name in _spare_ids() if name not in taken)
+    polymer_chains: list[dict[str, Any]] = []
+    for polymer in polymers:
+        for copy in range(polymer["count"]):
+            chain_id = polymer["id"] if copy == 0 else next(spare)
+            polymer_chains.append(
+                {"id": chain_id, "molecule_type": polymer["molecule_type"], "sequence": polymer["sequence"]}
+            )
+    ligand_chains: list[dict[str, Any]] = []
+    for ligand in ligands:
+        for copy in range(ligand["count"]):
+            chain_id = ligand["id"] if copy == 0 else next(spare)
+            ligand_chains.append({"id": chain_id, **({"ccd": ligand["ccd"]} if ligand["ccd"] else {"smiles": ligand["smiles"]})})
+    if len(polymer_chains) > BOLTZ2_MAX_POLYMERS:
+        raise ValueError(f"Boltz 2 accepts at most {BOLTZ2_MAX_POLYMERS} polymers; got {len(polymer_chains)} with copies")
+    if len(ligand_chains) > BOLTZ2_MAX_LIGANDS:
+        raise ValueError(f"Boltz 2 accepts at most {BOLTZ2_MAX_LIGANDS} ligands; got {len(ligand_chains)} with copies")
+    return polymer_chains, ligand_chains
 
 
 def _count_value(value: Any, field_name: str) -> int:
@@ -111,7 +152,7 @@ class NimBoltz2PredictNode(NimInferenceNode):
         "Predict protein/DNA/RNA complex structures (optionally with CCD or SMILES ligands) "
         "with MIT Boltz-2 via the NVIDIA biology NIM. Handles both immediate 200 responses "
         "and 202 + /v1/status/{id} polling with the NVCF-POLL-SECONDS header. "
-        "Self-hosted NIM containers: set base_url to http://localhost:8000/v1/biology."
+        "Self-hosted NIM containers: set base_url to http://localhost:8000/biology."
     )
     SEARCH_ALIASES = ["nim", "nvidia", "boltz", "boltz2", "structure", "folding", "complex", "affinity", "mmcif"]
     RETURN_TYPES = ("JSON", "FILE")
@@ -120,6 +161,7 @@ class NimBoltz2PredictNode(NimInferenceNode):
     CITATION_URLS = [f"https://doi.org/{BOLTZ2_CITATION_DOI}", BOLTZ2_GITHUB_URL]
     CITATION_TEXT = "Passaro et al. 2025. Boltz-2: Towards Accurate and Efficient Binding Affinity Prediction. bioRxiv."
     DOCUMENTATION_URL = BOLTZ2_DOCUMENTATION_URL
+    CACHE_VERSION = "1.0.0-chains"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -130,7 +172,12 @@ class NimBoltz2PredictNode(NimInferenceNode):
                     {
                         "default": "",
                         "multiline": True,
-                        "description": 'JSON object {"A": {"type": "protein", "sequence": "MVL...", "count": 1}, "B": {"type": "rna", "sequence": "GAGA...", "count": 1}}',
+                        "description": (
+                            'JSON object {"A": {"type": "protein", "sequence": "MVL...", "count": 1}, '
+                            '"B": {"type": "rna", "sequence": "GAGA...", "count": 1}}. The key is the chain id '
+                            "(1-4 letters or digits). count is the number of copies: each copy is sent as a chain "
+                            "of its own, the first with the key as id and the others with new ids"
+                        ),
                     },
                 ),
             },
@@ -140,7 +187,11 @@ class NimBoltz2PredictNode(NimInferenceNode):
                     {
                         "default": "",
                         "multiline": True,
-                        "description": 'JSON object {"ATP": {"ccd": "ATP", "count": 1}} or {"inhib": {"smiles": "CCO...", "count": 1}}',
+                        "description": (
+                            'JSON object {"ATP": {"ccd": "ATP", "count": 1}} or {"inhib": {"smiles": "CCO...", "count": 1}}. '
+                            "The key is the chain id (up to 16 letters, digits, underscore, dot or hyphen). "
+                            "Give ccd or smiles, not both. count is the number of copies, as for polymers"
+                        ),
                     },
                 ),
                 "recycling_steps": ("INT", {"default": 3, "min": 1, "max": 6}),
@@ -163,8 +214,7 @@ class NimBoltz2PredictNode(NimInferenceNode):
         if not str(inputs.get("polymers", "") or "").strip():
             return "polymers must be a non-empty JSON object of {name: {type, sequence, count}}"
         try:
-            parse_polymers(inputs.get("polymers"))
-            parse_ligands(inputs.get("ligands"))
+            expand_copies(parse_polymers(inputs.get("polymers")), parse_ligands(inputs.get("ligands")))
         except ValueError as exc:
             return str(exc)
         for field, minimum, maximum, default in (
@@ -189,8 +239,7 @@ class NimBoltz2PredictNode(NimInferenceNode):
         validation = self.__class__.VALIDATE_INPUTS(kwargs)
         if validation is not True:
             raise ValueError(f"Input validation failed: {validation}")
-        polymers = parse_polymers(kwargs.get("polymers"))
-        ligands = parse_ligands(kwargs.get("ligands"))
+        polymers, ligands = expand_copies(parse_polymers(kwargs.get("polymers")), parse_ligands(kwargs.get("ligands")))
         poll_seconds = bounded_int(kwargs.get("poll_seconds"), "poll_seconds", 1, 60, NIM_POLL_SECONDS_DEFAULT)
         poll_timeout = bounded_float(kwargs.get("poll_timeout"), "poll_timeout", 10.0, 86400.0, BOLTZ2_DEFAULT_TIMEOUT_S)
         fixture_mode = parse_bool(kwargs.get("fixture_mode", False), "fixture_mode")

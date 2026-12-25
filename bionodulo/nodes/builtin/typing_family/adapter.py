@@ -253,7 +253,7 @@ class MLSTNode(CommandNode):
             raise NodeConfigError(refusal)
         staged_inputs = cls._staged_inputs(inputs)
         parts = [_shell_join(["ln", "-s", path, label]) for path, label in staged_inputs]
-        cmd = ["mlst", "--nopath", "--threads", "${GALAXY_SLOTS:-1}"]
+        cmd = ["mlst", "--nopath", "--threads", str(inputs.get("threads", 1))]
         if str(inputs.get("advanced", "simple")) == "advanced":
             if inputs.get("minid") not in (None, ""):
                 cmd.append(f"--minid={inputs['minid']}")
@@ -274,7 +274,7 @@ class MLSTNode(CommandNode):
                     cmd.append("--legacy")
         cmd.extend(label for _, label in staged_inputs)
         cmd.extend([">", f"{_out(inputs)}/report.tsv"])
-        parts.append(_shell_join(cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}"))
+        parts.append(_shell_join(cmd))
         return " && ".join(parts)
 
     @classmethod
@@ -356,6 +356,10 @@ class MLSTNode(CommandNode):
                         "description": "Optional Galaxy element identifiers used as readable output names",
                         "advanced": True,
                     },
+                ),
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "max": 128, "description": "Number of threads (CPU cores) mlst may use"},
                 ),
             },
             "hidden": {"output": ("STRING", {})},

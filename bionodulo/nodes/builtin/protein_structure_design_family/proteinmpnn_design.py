@@ -30,6 +30,9 @@ class ProteinMPNNDesignNode(CommandNode):
     REQUIRED_EXECUTABLES = ["python"]
     REQUIRED_CONDA_PACKAGES = ["numpy", "pytorch"]
     VERSION = "git-8907e6671bfb"
+    # A chain list with a comma matched no chain, so the "design" carried the native
+    # sequence; the refusal only runs for a fresh run, so the old results must not replay.
+    CACHE_VERSION = "git-8907e6671bfb-chains"
     GIT_URL = "https://github.com/dauparas/ProteinMPNN.git"
     GIT_COMMIT = "8907e6671bfbfc92303b5f79c4b5e6ce47cdef57"
     DOCUMENTATION_URL = "https://github.com/dauparas/ProteinMPNN/tree/8907e6671bfbfc92303b5f79c4b5e6ce47cdef57"
@@ -72,7 +75,14 @@ class ProteinMPNNDesignNode(CommandNode):
                 "pdb_path": ("FILE", {"description": "Input backbone PDB"}),
             },
             "optional": {
-                "pdb_path_chains": ("STRING", {"default": "", "advanced": True}),
+                "pdb_path_chains": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "advanced": True,
+                        "description": "Chains to design, separated by spaces (for example A B). Empty designs every chain",
+                    },
+                ),
                 "num_seq_per_target": ("INT", {"default": 1, "min": 1}),
                 "batch_size": ("INT", {"default": 1, "min": 1}),
                 "sampling_temp": (
@@ -147,6 +157,8 @@ class ProteinMPNNDesignNode(CommandNode):
             return "Input 'pdb_path' must be a non-empty path-like value"
         if not Path(pdb_value).is_file():
             return "Input 'pdb_path' must be an existing file"
+        if "," in str(inputs.get("pdb_path_chains", "") or ""):
+            return "pdb_path_chains must list chain ids separated by spaces, for example A B; a comma makes one unknown chain"
         if inputs.get("ca_only", False) and inputs.get("use_soluble_model", False):
             return "ProteinMPNN does not provide a combined CA-only soluble model"
         num_sequences = inputs.get("num_seq_per_target", 1)
@@ -176,7 +188,8 @@ class ProteinMPNNDesignNode(CommandNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         node_dir = Path(output_dir) / cls.NODE_ID
         node_dir.mkdir(parents=True, exist_ok=True)
-        pdb_stem = Path(path_value(inputs.get("pdb_path"))).stem
+        # ProteinMPNN names its result by dropping the last four characters of the file name, whatever they are.
+        pdb_stem = Path(path_value(inputs.get("pdb_path"))).name[:-4]
         return [node_dir, node_dir / "seqs" / f"{pdb_stem}.fa"]
 
     @classmethod

@@ -16,6 +16,8 @@ import dis
 import enum
 import json
 import logging
+import os
+import shutil
 import threading
 import time
 import traceback
@@ -251,6 +253,7 @@ async def run_one_node(
     max_retries = max(0, int(policy.get("max_retries", 0) or 0)) if policy else 0
     max_attempts = max_retries + 1
     attempts = 0
+    staged = step_folder_entries(ctx.node_dir) if max_attempts > 1 else frozenset()
 
     while True:
         attempts += 1
@@ -291,9 +294,45 @@ async def run_one_node(
             )
             if isinstance(exc, NodeMemoryError):
                 apply_memory_escalation(executor.run_store, ctx, policy, next_attempt)
+            clear_step_folder(ctx, staged)
             delay = retry_delay(policy, attempts)
             if delay > 0:
                 await asyncio.sleep(delay)
+
+
+def step_folder_entries(node_dir: Path) -> frozenset[str]:
+    """The top-level names in a step's folder, or nothing where it cannot be read."""
+    try:
+        with os.scandir(node_dir) as entries:
+            return frozenset(entry.name for entry in entries)
+    except OSError:
+        return frozenset()
+
+
+def clear_step_folder(ctx: ExecutionContext, staged: frozenset[str]) -> None:
+    """Leave a step's folder as the failed attempt found it, keeping its logs.
+
+    A tool that refuses to write into a folder it did not make itself fails every
+    further attempt for a reason that has nothing to do with the first failure, so
+    a second attempt starts from what was there before the first one. The *.log
+    files of the failed attempt stay, because they are what says why it failed.
+    """
+    removed = 0
+    for name in step_folder_entries(ctx.node_dir) - staged:
+        if name.endswith(".log"):
+            continue
+        entry = ctx.node_dir / name
+        try:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        except OSError as exc:
+            logger.warning("Node '%s': could not remove %s before the next attempt: %s", ctx.node_id, entry, exc)
+            continue
+        removed += 1
+    if removed:
+        ctx.log("info", f"Removed {removed} item(s) the failed attempt left, so the next one starts clean")
 
 
 def apply_memory_escalation(

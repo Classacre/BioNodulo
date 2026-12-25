@@ -49,7 +49,7 @@ class CsvtkRoundNode(CsvtkBase):
                 ),
                 "all_fields": ('BOOLEAN', {'description': 'all fields, overides -f/--fields', 'default': False}),
                 "decimal_width": ('INT', {'description': 'limit floats to N decimal points', 'default': 2}),
-                "fields": ('STRING', {'description': "select only these fields. e.g -f 1,2 or -f columnA,columnB. csvtk 0.31.0 writes 0 for an empty cell, '.', '-' or a number with commas such as 1,234: the step stops when a field to round holds one.", 'default': '1'}),
+                "fields": ('STRING', {'description': "select only these fields. e.g -f 1,2 or -f columnA,columnB. csvtk 0.31.0 writes 0 for an empty cell, '.', '-' or a number with commas such as 1,234: the step stops when a field to round holds one. To find such a cell it reads the table and the result again after the run, which takes as long again as the rounding itself on a large table.", 'default': '1'}),
                 "fuzzy_fields": ('BOOLEAN', {'description': 'using fuzzy fields, e.g., -F -f "*name" or -F -f "id123*"', 'default': False}),
                 "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },

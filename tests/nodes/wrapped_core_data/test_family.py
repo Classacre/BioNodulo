@@ -148,7 +148,7 @@ def test_typing_and_tabular_adapters_preserve_native_flags() -> None:
     ) == (
         "ln -s 'MRSA 0252.fna' 'MRSA 0252.fna' && "
         "ln -s Acetobacter.fna Acetobacter.fna && "
-        "mlst --nopath --threads ${GALAXY_SLOTS:-1} 'MRSA 0252.fna' Acetobacter.fna "
+        "mlst --nopath --threads 1 'MRSA 0252.fna' Acetobacter.fna "
         "> /work/mlst/report.tsv"
     )
     assert family.ColumnRemoveByHeaderNode.VALIDATE_INPUTS(

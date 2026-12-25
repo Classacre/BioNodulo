@@ -269,7 +269,7 @@ class AdapterRemovalNode(CommandNode):
             if cls._combined(inputs):
                 parts.append("--combined-output")
 
-        parts.extend(["--threads", "${GALAXY_SLOTS:-8}"])
+        parts.extend(["--threads", str(inputs.get("threads", 8))])
         cls._add_fastq_options(parts, inputs)
         cls._add_trimming_options(parts, inputs)
         cls._add_merging_options(parts, inputs)
@@ -298,7 +298,7 @@ class AdapterRemovalNode(CommandNode):
         command = " && ".join(setup + [" ".join(shlex.quote(part) for part in parts)])
         if identifying:
             command = f"{command} > {shlex.quote(cls._output_path(inputs, 'output_settings'))}"
-        return command.replace("'${GALAXY_SLOTS:-8}'", "${GALAXY_SLOTS:-8}")
+        return command
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -477,6 +477,15 @@ class AdapterRemovalNode(CommandNode):
                             "output_discarded",
                         ],
                         "description": "Optional outputs to request; merged reads are returned without asking",
+                    },
+                ),
+                "threads": (
+                    "INT",
+                    {
+                        "default": 8,
+                        "min": 1,
+                        "max": 128,
+                        "description": "Number of threads (CPU cores) AdapterRemoval may use",
                     },
                 ),
             },

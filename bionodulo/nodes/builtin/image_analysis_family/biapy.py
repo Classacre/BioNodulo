@@ -37,7 +37,6 @@ class BiaPyNode(CommandNode):
         "train_logs": "train_logs",
         "config.yaml": "config_file",
     }
-    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["biapy", "ln", "mkdir", "mktemp", "mv", "python3"]
     REQUIRES_GPU = True
     DOCUMENTATION_URL = "https://biapy.readthedocs.io/"
@@ -45,6 +44,7 @@ class BiaPyNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1038/s41592-025-02699-y"]
     CITATION_TEXT = "BiaPy: accessible deep learning on bioimages."
     VERSION = "3.6.8"
+    CACHE_VERSION = "3.6.8-folders"
     ENVIRONMENT = {"container": "biapyx/biapy:3.6.8-11.8"}
     SHELL = True
     MODES = ["custom_cfg", "create_new_cfg"]
@@ -146,9 +146,22 @@ class BiaPyNode(CommandNode):
         return _shell_join(cmd).replace("'${GALAXY_SLOTS:-", "${GALAXY_SLOTS:-").replace("}'", "}")
 
     @classmethod
-    def _raw_output_command(cls, out: str) -> str:
+    def _moved_output_command(cls, out: str, folder: str, candidates: list[str], predictions: bool = False) -> str:
         result_dir = f"{out}/output/my_experiment/results/my_experiment_1"
-        raw_dir = f"{out}/raw"
+        target = f"{out}/{folder}"
+        body = [f"mkdir -p {shlex.quote(target)} && {{ "]
+        for index, candidate in enumerate(candidates):
+            keyword = "if" if index == 0 else "elif"
+            source = f"{result_dir}/{candidate}"
+            body.append(f"{keyword} [ -d {shlex.quote(source)} ]; then mv {shlex.quote(source)}/* {shlex.quote(target)}/; ")
+        if predictions:
+            file = f"{result_dir}/predictions.csv"
+            body.append(f"elif [ -f {shlex.quote(file)} ]; then mv {shlex.quote(file)} {shlex.quote(target)}/; ")
+        body.append("fi; }")
+        return "".join(body)
+
+    @classmethod
+    def _raw_output_command(cls, out: str) -> str:
         candidates = [
             "per_image_instances",
             "full_image_instances",
@@ -159,14 +172,24 @@ class BiaPyNode(CommandNode):
             "as_3d_stack_binarized",
             "per_image",
         ]
-        body = [f"mkdir -p {shlex.quote(raw_dir)} && {{ "]
-        for index, candidate in enumerate(candidates):
-            keyword = "if" if index == 0 else "elif"
-            source = f"{result_dir}/{candidate}"
-            body.append(f"{keyword} [ -d {shlex.quote(source)} ]; then mv {shlex.quote(source)}/* {shlex.quote(raw_dir)}/; ")
-        predictions = f"{result_dir}/predictions.csv"
-        body.append(f"elif [ -f {shlex.quote(predictions)} ]; then mv {shlex.quote(predictions)} {shlex.quote(raw_dir)}/; fi; }}")
-        return "".join(body)
+        return cls._moved_output_command(out, "raw", candidates, predictions=True)
+
+    @classmethod
+    def _post_proc_output_command(cls, out: str) -> str:
+        candidates = [
+            "per_image_post_processing",
+            "full_image_post_processing",
+            "per_image_local_max_check_post_proc",
+            "as_3d_stack_post_processing",
+        ]
+        return cls._moved_output_command(out, "post_proc", candidates)
+
+    @classmethod
+    def _copied_output_command(cls, source: str, pattern: str, target: str) -> str:
+        return (
+            f"mkdir -p {shlex.quote(target)} && {{ if [ -d {shlex.quote(source)} ]; then "
+            f"for f in {shlex.quote(source)}/{pattern}; do if [ -f \"$f\" ]; then cp \"$f\" {shlex.quote(target)}/; fi; done; fi; }}"
+        )
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -212,7 +235,7 @@ class BiaPyNode(CommandNode):
             if "raw" in outputs:
                 command_parts.append(cls._raw_output_command(out))
             if "post_proc" in outputs:
-                command_parts.append(_shell_join(["mkdir", "-p", f"{out}/post_proc"]))
+                command_parts.append(cls._post_proc_output_command(out))
             if "metrics" in outputs and _as_list(inputs.get("gt_test")):
                 command_parts.append(
                     f"{_shell_join(['mkdir', '-p', f'{out}/metrics'])} && "
@@ -221,11 +244,11 @@ class BiaPyNode(CommandNode):
                 )
         if phase in {"train_test", "train"}:
             if "tcharts" in outputs:
-                command_parts.append(_shell_join(["mkdir", "-p", f"{out}/train_charts"]))
+                charts = f"{out}/output/my_experiment/results/my_experiment_1/charts"
+                command_parts.append(cls._copied_output_command(charts, "*.png", f"{out}/train_charts"))
             if "tlogs" in outputs:
-                command_parts.append(_shell_join(["mkdir", "-p", f"{out}/train_logs"]))
-        if "checkpoint" in outputs:
-            command_parts.append(_shell_join(["mkdir", "-p", f"{out}/checkpoints"]))
+                logs = f"{out}/output/my_experiment/train_logs"
+                command_parts.append(cls._copied_output_command(logs, "*.txt", f"{out}/train_logs"))
         return " && ".join(command_parts)
 
     @classmethod
@@ -281,7 +304,10 @@ class BiaPyNode(CommandNode):
                         "default": ["raw"],
                         "options": cls.OUTPUT_OPTIONS,
                         "multiple": True,
-                        "description": "BiaPy output collections to expose",
+                        "description": (
+                            "BiaPy output collections to expose. checkpoint has no effect: no output returns "
+                            "the checkpoints folder, which stays in BiaPy's result folder"
+                        ),
                     },
                 ),
                 "create_yaml_script": (

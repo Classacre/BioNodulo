@@ -72,7 +72,7 @@ class FalcoNode(CommandNode):
         _add_if_value(cmd, "--contaminants", inputs.get("contaminants"))
         _add_if_value(cmd, "--adapters", inputs.get("adapters"))
         _add_if_value(cmd, "--limits", inputs.get("limits"))
-        cmd.extend(["--threads", "${GALAXY_SLOTS:-2}", "--quiet"])
+        cmd.extend(["--threads", str(inputs.get("threads", 2)), "--quiet"])
         if inputs.get("nogroup"):
             cmd.append("--nogroup")
         cmd.extend(["-f", cls._input_format(inputs), input_name])
@@ -85,7 +85,7 @@ class FalcoNode(CommandNode):
             cmd.append("-reverse-complement")
         if not cls._summary_requested(inputs):
             cmd.append("-skip-summary")
-        falco_cmd = _shell_join(cmd).replace("'${GALAXY_SLOTS:-2}'", "${GALAXY_SLOTS:-2}")
+        falco_cmd = _shell_join(cmd)
         return " && ".join(
             [
                 _shell_join(["mkdir", "-p", out]),
@@ -163,6 +163,10 @@ class FalcoNode(CommandNode):
                     {"default": False, "description": "Evaluate reads as reverse-complemented"},
                 ),
                 "generate_summary": ("BOOLEAN", {"default": False, "description": "Emit Falco summary.txt output"}),
+                "threads": (
+                    "INT",
+                    {"default": 2, "min": 1, "max": 128, "description": "Number of threads (CPU cores) Falco may use"},
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

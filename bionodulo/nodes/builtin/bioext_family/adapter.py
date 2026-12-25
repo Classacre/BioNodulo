@@ -9,13 +9,13 @@ from bionodulo.nodes.command_node import NodeConfigError
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
 
 class BioExtBam2MsaNode(CommandNode):
-    """Extract a FASTA multiple sequence alignment from an indexed BAM/SAM alignment."""
+    """Extract a FASTA multiple sequence alignment from a BAM alignment."""
 
     LEGACY_NODE_ID = "bioext_bam2msa"
     DISPLAY_NAME = "Convert BAM"
     REQUIRED_CONDA_PACKAGES = ["python-bioext"]
     CATEGORY = "alignment"
-    DESCRIPTION = "Convert indexed BAM or SAM alignments to a FASTA multiple sequence alignment with BioExt bam2msa."
+    DESCRIPTION = "Convert BAM alignments to a FASTA multiple sequence alignment with BioExt bam2msa."
     SEARCH_ALIASES = [
         BIONODULO_BUILTIN_ALIAS,
         "BioExt",
@@ -49,10 +49,10 @@ class BioExtBam2MsaNode(CommandNode):
         input_bam = f"{out}/input_bam"
         input_index = f"{input_bam}.bai"
         output = f"{out}/output.fasta"
-        cmd = [
-            f"ln -sf {shlex.quote(str(inputs.get('input', '')))} {shlex.quote(input_bam)}",
-            f"ln -sf {shlex.quote(str(inputs.get('bam_index', inputs.get('input_index', ''))))} {shlex.quote(input_index)}",
-        ]
+        cmd = [f"ln -sf {shlex.quote(str(inputs.get('input', '')))} {shlex.quote(input_bam)}"]
+        index = str(inputs.get("bam_index", inputs.get("input_index", "")) or "").strip()
+        if index:
+            cmd.append(f"ln -sf {shlex.quote(index)} {shlex.quote(input_index)}")
         bam2msa = ["bam2msa"]
         start, end = cls._region_values(inputs)
         if start and end:
@@ -71,17 +71,34 @@ class BioExtBam2MsaNode(CommandNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "input": ("BAM", {"description": "Indexed BAM or SAM alignment to convert to a FASTA alignment"}),
+                "input": ("BAM", {"description": "BAM alignment to convert to a FASTA alignment (SAM files are not read)"}),
             },
             "optional": {
-                "bam_index": ("FILE", {"description": "BAM index used by bam2msa"}),
+                "bam_index": (
+                    "FILE",
+                    {"description": "BAM index (.bai). Optional: bam2msa makes one next to the BAM when it is missing"},
+                ),
                 "region_start": (
                     "INT",
-                    {"default": 0, "min": 0, "description": "Optional starting coordinate for region extraction"},
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "description": (
+                            "First base of the region, counted from 1, on the first reference of the BAM. "
+                            "Give it together with region_end, or leave both at 0"
+                        ),
+                    },
                 ),
                 "region_end": (
                     "INT",
-                    {"default": 0, "min": 0, "description": "Optional ending coordinate for region extraction"},
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "description": (
+                            "Last base of the region, included, on the first reference of the BAM. "
+                            "Give it together with region_start, or leave both at 0"
+                        ),
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},
@@ -90,14 +107,12 @@ class BioExtBam2MsaNode(CommandNode):
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("input", "")).strip():
-            return "input BAM/SAM file is required"
+            return "input BAM file is required"
         start, end = cls._region_values(inputs)
         if bool(start) != bool(end):
             return "region_start and region_end must be provided together"
         if start and end < start:
             return "region_end must be greater than or equal to region_start"
-        if not str(inputs.get("bam_index", inputs.get("input_index", "")) or "").strip():
-            return "bam_index is required: bam2msa reads an indexed alignment"
         return super().VALIDATE_INPUTS(inputs)
 
 class BioExtBealignNode(CommandNode):
@@ -296,14 +311,17 @@ class BioExtBealignNode(CommandNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        outputs = [out / "output.bam"]
+        return [out / "output.bam", out / "background.bam", out / "saved_reference.fasta", out / "discarded_reads.fasta"]
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        # bealign removes its discard file when it discarded nothing.
+        required = [outputs[0]]
         if cls._has_background(inputs):
-            outputs.append(out / "background.bam")
+            required.append(outputs[1])
         if cls._reference_type(inputs) == "preset" and inputs.get("save_reference"):
-            outputs.append(out / "saved_reference.fasta")
-        if inputs.get("discard"):
-            outputs.append(out / "discarded_reads.fasta")
-        return outputs
+            required.append(outputs[2])
+        return required
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -316,9 +334,19 @@ class BioExtBealignNode(CommandNode):
             },
             "optional": {
                 "reference_type": ("STRING", {"default": "preset", "options": ["preset", "dataset"]}),
-                "reference": ("FASTA", {"description": "Preset reference key or history FASTA reference"}),
+                "reference": (
+                    "FASTA",
+                    {"description": "FASTA reference file, or the name of a BioExt preset (for example CoV2-nsp8) when reference_type is preset"},
+                ),
                 "save_reference": ("BOOLEAN", {"default": False, "description": "Save a selected BioExt preset reference"}),
-                "background_source": ("STRING", {"default": "data_table", "options": ["data_table", "history"]}),
+                "background_source": (
+                    "STRING",
+                    {
+                        "default": "data_table",
+                        "options": ["data_table", "history"],
+                        "description": "Has no effect: BioNodulo has no Galaxy data tables, so give background_sequences",
+                    },
+                ),
                 "background_sequences": ("FASTA", {"description": "Optional background FASTA sequences"}),
                 "expected_identity": (
                     "FLOAT",
@@ -326,7 +354,16 @@ class BioExtBealignNode(CommandNode):
                 ),
                 "alphabet": ("STRING", {"default": "codon", "options": cls.ALPHABETS}),
                 "score_matrix": ("STRING", {"default": "BLOSUM62", "options": cls.SCORE_MATRICES}),
-                "discard": ("BOOLEAN", {"default": False, "description": "Write discarded reads to FASTA"}),
+                "discard": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": (
+                            "Write discarded reads to FASTA. bealign discards reads only below expected_identity "
+                            "and leaves no file when it discarded none"
+                        ),
+                    },
+                ),
                 "reverse_complement": ("BOOLEAN", {"default": False}),
                 "keep_reference": ("BOOLEAN", {"default": False}),
                 "copy_reference_script": ("FILE", {"default": "copy_reference.py", "advanced": True}),
@@ -353,6 +390,10 @@ class BioExtBealignNode(CommandNode):
         score_matrix = str(inputs.get("score_matrix", "BLOSUM62") or "BLOSUM62")
         if score_matrix not in cls.SCORE_MATRICES:
             return f"score_matrix must be one of: {', '.join(cls.SCORE_MATRICES)}"
+        if alphabet == "dna" and not score_matrix.startswith("DNA"):
+            return f"alphabet dna needs a DNA score matrix (DNA65, DNA70, DNA80, DNA88 or DNA95); {score_matrix} is a protein score matrix"
+        if alphabet != "dna" and score_matrix.startswith("DNA"):
+            return f"alphabet {alphabet} needs a protein score matrix (BLOSUM62, PAM200, PAM250 or HIV_BETWEEN_F); {score_matrix} is a DNA score matrix"
         expected_identity = inputs.get("expected_identity")
         if expected_identity is not None and str(expected_identity) != "":
             identity = float(expected_identity)

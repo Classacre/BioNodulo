@@ -39,11 +39,15 @@ CORRECTIONS: dict[str, dict] = {
     },
     "emboss_featreport": {
         "inputs": {
+            # featreport reads the feature table from a file, which the ACD
+            # declares as text, so it was the one input of the node a person had
+            # to type a full path into.
             "features": {
-                "description": "File with the feature table of the sequence (GFF, EMBL or GenBank features): type its full path",
+                "reads_a_file": True,
+                "description": "File with the feature table of the sequence (GFF, EMBL or GenBank features)",
             },
         },
-        "check": _given("features", "type the full path of the feature table file"),
+        "check": _given("features", "link the file with the feature table"),
     },
     "emboss_freak": {
         "inputs": {
@@ -82,12 +86,15 @@ CORRECTIONS: dict[str, dict] = {
     },
     "emboss_infoassembly": {
         "inputs": {
+            # The assembly is the program's main input and a file of its own; the
+            # ACD declares it as text, so it was not a file field of the node.
             "assembly": {
-                "description": "Sequence assembly to report on (BAM or SAM file): type its full path",
+                "reads_a_file": True,
+                "description": "Sequence assembly to report on (BAM or SAM file)",
             },
             "refsequence": {"description": "Reference sequences of the assembly (FASTA)"},
         },
-        "check": _given("assembly", "type the full path of the BAM or SAM file"),
+        "check": _given("assembly", "link the BAM or SAM file of the assembly"),
     },
     "emboss_inforesidue": {
         "inputs": {

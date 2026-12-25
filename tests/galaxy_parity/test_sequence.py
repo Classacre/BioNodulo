@@ -132,7 +132,7 @@ def test_cd_hit_renders_default_protein_cluster_command_and_outputs(tmp_path: Pa
         "cd-hit -i proteins.fasta -o /work/cd_hit/rep_seq -c 0.9 -n 5 -t 2 "
         "-b 20 -l 10 -aL 0.0 -AL 99999999 -aS 0.0 -AS 99999999 -A 0 -s 0.0 -S 999999 "
         "-uL 1.0 -uS 1.0 -U 99999999 -g 0 -B 0 -sc 0 -sf 0 -d 20 "
-        "-M ${GALAXY_MEMORY_MB:-0} -T ${GALAXY_SLOTS:-1}"
+        "-M ${GALAXY_MEMORY_MB:-0} -T 1"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "cd_hit" / "rep_seq.clstr",
@@ -183,7 +183,7 @@ def test_cd_hit_renders_est_2d_local_alignment_command() -> None:
         "-r 1 -mask NX -match 2 -mismatch -3 -gap -7 -gap-ext -2 -i2 db2.fa "
         "-s2 0.95 -S2 10 -b 20 -l 10 -G 0 -aL 0.8 -AL 100 -aS 0.9 -AS 50 "
         "-A 25 -s 0.7 -S 120 -uL 0.1 -uS 0.2 -U 30 -g 1 -B 1 -sc 1 -sf 1 "
-        "-p 1 -d 40 -M ${GALAXY_MEMORY_MB:-0} -T ${GALAXY_SLOTS:-1}"
+        "-p 1 -d 40 -M ${GALAXY_MEMORY_MB:-0} -T 1"
     )
 
 

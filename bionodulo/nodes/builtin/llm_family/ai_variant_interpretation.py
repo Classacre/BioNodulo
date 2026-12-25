@@ -33,6 +33,7 @@ class AIVariantInterpretationNode(LiteLLMNode):
     REQUIRES_EXTERNAL_TOOLS = False
     REQUIRED_CONDA_PACKAGES = ["litellm", "pandas"]
     EXPERIMENTAL = True
+    CACHE_VERSION = "1.87.1-matching"
     AUDIT_STATUS = "contract-checked-no-provider-execution"
     ACMG_GUIDELINE_VERSION = "2015"
     ACMG_GUIDELINE_DOI = "10.1038/gim.2015.30"
@@ -179,7 +180,7 @@ def _variant_interpretation_messages(
     variant_lines = []
     for index, variant in enumerate(variants, start=1):
         fields = ", ".join(f"{key}={value}" for key, value in variant.items() if value)
-        variant_lines.append(f"{index}. {fields}")
+        variant_lines.append(f"{index}. variant_id={_variant_id(variant)}, {fields}")
     literature_instruction = (
         "Use only the supplied literature evidence below; cite its explicit identifiers and do not add other sources."
         if include_literature
@@ -194,7 +195,7 @@ def _variant_interpretation_messages(
         f"{chr(10).join(variant_lines)}\n"
         f"{evidence_section}\n"
         "Return a JSON object with an interpretations array. Each item must include variant_id, gene, "
-        "pathogenicity, confidence, summary, and evidence."
+        "pathogenicity, confidence, summary, and evidence. Copy variant_id exactly as given for the variant."
     )
     return _messages(
         system_prompt=(
@@ -216,10 +217,18 @@ def _normalise_interpretations(parsed: dict[str, Any], variants: list[dict[str, 
     if not isinstance(raw_items, list):
         raw_items = []
 
+    # An answer belongs to the variant whose id it names (or whose place number the prompt printed), however the
+    # model ordered, skipped or added items.
+    answers: dict[str, list[dict[str, Any]]] = {}
+    for item in raw_items:
+        if isinstance(item, dict) and str(item.get("variant_id") or "").strip():
+            answers.setdefault(str(item["variant_id"]).strip(), []).append(item)
+
     interpretations: list[dict[str, Any]] = []
     for index, variant in enumerate(variants):
-        raw = raw_items[index] if index < len(raw_items) and isinstance(raw_items[index], dict) else {}
-        variant_id = str(raw.get("variant_id") or _variant_id(variant))
+        variant_id = _variant_id(variant)
+        waiting = answers.get(variant_id) or answers.get(str(index + 1)) or []
+        raw = waiting.pop(0) if waiting else {}
         interpretations.append(
             {
                 "variant_id": variant_id,

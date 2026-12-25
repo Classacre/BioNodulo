@@ -35,6 +35,13 @@ Entries of a node:
                   ``min`` / ``max`` limits of a number;
                   ``default`` the value a new node starts with;
                   ``required`` whether a run without it is refused;
+                  ``reads_a_file`` the ACD declares the parameter as text, but
+                  the program reads a file from the value. The input becomes a
+                  file port and joins ``PATH_INPUTS``, so a workspace path is
+                  resolved as it is for every other file field and the editor
+                  offers the file instead of a box to type a path into. The
+                  program still gets its own qualifier with the same value, so a
+                  saved absolute path renders the command it rendered before;
                   ``type`` ``"FILE"`` or ``"DIRECTORY"``, for an input the ACD
                   does not declare at all: the program reads a prepared file
                   from its data folder, which the package does not bring. The
@@ -87,7 +94,7 @@ from . import emboss_1, emboss_2, emboss_3, emboss_4
 ENTRY_KEYS = {"description", "program", "cache", "inputs", "outputs", "more_outputs",
               "check", "command", "members"}
 INPUT_KEYS = {"description", "note", "no_effect", "options", "min", "max", "default",
-              "required", "type", "data_file", "rename"}
+              "required", "type", "data_file", "rename", "reads_a_file"}
 OUTPUT_KEYS = {"file", "required"}
 MORE_OUTPUT_KEYS = {"name", "file", "required", "type", "made_before_run"}
 PORT_TYPES = {"FILE", "DIRECTORY"}
@@ -114,12 +121,22 @@ def _check_entry(node_id: str, entry: dict) -> None:
             _fault(f"{node_id}.{name}", f"unknown entries {sorted(unknown)}; known are {sorted(INPUT_KEYS)}")
         if "type" in correction and correction["type"] not in PORT_TYPES:
             _fault(f"{node_id}.{name}", f"type must be one of {sorted(PORT_TYPES)}")
+        if correction.get("reads_a_file"):
+            for other in ("no_effect", "type", "data_file", "options"):
+                if correction.get(other):
+                    _fault(f"{node_id}.{name}", f"reads_a_file is for a path the program opens, not for {other}")
         if "rename" in correction:
             if not isinstance(correction["rename"], str) or not correction["rename"].isidentifier():
                 _fault(f"{node_id}.{name}", "rename must be a name a workflow can store")
             for other in ("no_effect", "type", "data_file"):
                 if correction.get(other):
                     _fault(f"{node_id}.{name}", f"rename is for a setting the program takes, not for {other}")
+            # A check or a command line of the entry is written against the input's
+            # name on the node, so it would still name the one the rename replaced.
+            for lines in ("check", "command"):
+                if entry.get(lines):
+                    _fault(f"{node_id}.{name}", f"rename cannot stand beside the entry's own {lines} lines, "
+                                                "which would still name the old name")
     for name, correction in (entry.get("outputs") or {}).items():
         unknown = set(correction) - OUTPUT_KEYS
         if unknown:

@@ -616,3 +616,31 @@ def test_alphagenome_variant_scorer_renders_command_outputs_and_validates(tmp_pa
         "max_variants must be between 1 and 10000"
     )
     assert node_class.VALIDATE_INPUTS({"input_vcf": "variants.vcf", "scorers": ["RNA_SEQ"]}) is True
+
+
+@pytest.mark.parametrize("node_id", ["alphagenome_ism_scanner", "alphagenome_variant_scorer"])
+def test_alphagenome_polyadenylation_scorer_is_refused_for_mouse(node_id: str) -> None:
+    node_class = _node_class(node_id)
+    inputs = {"input_bed": "regions.bed", "input_vcf": "variants.vcf", "scorers": ["POLYADENYLATION"]}
+    assert node_class.VALIDATE_INPUTS({**inputs, "organism": "human"}) is True
+    answer = node_class.VALIDATE_INPUTS({**inputs, "organism": "mouse"})
+    assert isinstance(answer, str) and "POLYADENYLATION" in answer and "human" in answer
+    assert node_class.VALIDATE_INPUTS({**inputs, "scorers": ["RNA_SEQ"], "organism": "mouse"}) is True
+
+
+def test_alphagenome_texts_say_where_the_helper_comes_from_and_what_is_cut() -> None:
+    registry = shared_builtin_registry().object_info()
+    for node_id in (
+        "alphagenome_interval_predictor",
+        "alphagenome_ism_scanner",
+        "alphagenome_sequence_predictor",
+        "alphagenome_variant_effect",
+        "alphagenome_variant_scorer",
+    ):
+        text = registry[node_id]["input"]["optional"]["script_path"][1]["description"]
+        assert "galaxyproject/tools-iuc" in text and f"tools/alphagenome/{node_id}.py" in text, node_id
+    interval = registry["alphagenome_interval_predictor"]["input"]["optional"]["sequence_length"][1]["description"]
+    assert "central" in interval
+    for node_id in ("alphagenome_variant_effect", "alphagenome_variant_scorer"):
+        text = registry[node_id]["input"]["required"]["input_vcf"][1]["description"]
+        assert "first ALT" in text and "max_variants" in text, node_id
