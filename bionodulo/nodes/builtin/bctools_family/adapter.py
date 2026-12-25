@@ -12,7 +12,6 @@ class _BctoolsConvertToBinaryBarcodeContract(ToolsIUCCommandContract):
 
     LEGACY_NODE_ID = "bctools_convert_to_binary_barcode"
     DISPLAY_NAME = "Create binary barcodes"
-    REQUIRED_CONDA_PACKAGES = ["bctools"]
     CATEGORY = "sequence"
     DESCRIPTION = "Convert FASTQ barcode reads from nucleotide bases into binary R/Y barcode codes."
     SEARCH_ALIASES = [
@@ -29,7 +28,11 @@ class _BctoolsConvertToBinaryBarcodeContract(ToolsIUCCommandContract):
     ]
     RETURN_TYPES = ("FASTQ",)
     RETURN_NAMES = ("barcodes_ry",)
-    REQUIRED_EXECUTABLES = ["convert_bc_to_binary_RY.py"]
+    REQUIRED_CONDA_PACKAGES = ["gawk"]
+    REQUIRED_EXECUTABLES = ["awk"]
+    # The step translated the barcodes itself from here on, so a result made with
+    # the wrapper's script -- which could not run at all -- is not replayed.
+    CACHE_VERSION = "0.2.2+galaxy2-ry"
     DOCUMENTATION_URL = BCTOOLS_CITATION_URL
     CITATION_DOIS = [BCTOOLS_CITATION_DOI]
     CITATION_URLS = [f"{DOI_URL}{BCTOOLS_CITATION_DOI}", BCTOOLS_CITATION_URL]
@@ -41,17 +44,27 @@ class _BctoolsConvertToBinaryBarcodeContract(ToolsIUCCommandContract):
     def _output_path(cls, inputs: dict[str, Any]) -> str:
         return f"{_out(inputs)}/barcodes_ry.fastq"
 
+    # The wrapper's convert_bc_to_binary_RY.py translates A and G to R and C, T
+    # and U to Y on the sequence of every record and leaves every other letter,
+    # the header and the quality line as they are. It cannot run any more (it
+    # imports Bio.Alphabet, dropped in Biopython 1.78, and opens its input with
+    # mode rU, refused since Python 3.11), so the step does the same translation
+    # itself. A record is four lines, as the rest of the library reads FASTQ; a
+    # file that is not refuses the step instead of being half translated.
+    TRANSLATE_RY = r"""
+NR % 4 == 1 && !/^@/ { bad = "line " NR " should begin a record with @" }
+NR % 4 == 3 && !/^\+/ { bad = "line " NR " should be the + line of a record" }
+bad { print "barcodes is no FASTQ file with four lines per record: " bad > "/dev/stderr"; exit 1 }
+NR % 4 == 2 { gsub(/[AG]/, "R"); gsub(/[CTU]/, "Y") }
+{ print }
+END { if (NR % 4 != 0) { print "barcodes ends in the middle of a record at line " NR > "/dev/stderr"; exit 1 } }
+"""
+
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         cmd = [
-            helper_command(
-                cls.NODE_ID,
-                "convert_bc_to_binary_RY.py",
-                given=inputs.get("script_path"),
-                input_name="script_path",
-                output=inputs.get("output"),
-                error=NodeConfigError,
-            ),
+            "awk",
+            cls.TRANSLATE_RY.strip(),
             str(inputs.get("barcodes", "")),
             ">",
             cls._output_path(inputs),
@@ -80,9 +93,12 @@ class _BctoolsConvertToBinaryBarcodeContract(ToolsIUCCommandContract):
                 "script_path": (
                     "FILE",
                     {
-                        "default": "convert_bc_to_binary_RY.py",
+                        "default": "",
                         "advanced": True,
-                        "description": "Path to the bctools convert_bc_to_binary_RY.py executable",
+                        "description": (
+                            "Path to the bctools convert_bc_to_binary_RY.py executable. Has no effect: "
+                            "the step translates the barcodes itself, because that script cannot run any more"
+                        ),
                     },
                 ),
             },
