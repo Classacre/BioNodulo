@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import CsvtkBase
 
 
@@ -26,6 +28,8 @@ class CsvtkSepNode(CsvtkBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('csvtk_sep.out',)
+    BLANK_TEXTS = ('sep',)
+    INPUT_RULES = (('only_one', 'drop', 'merge'),)
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -34,8 +38,9 @@ class CsvtkSepNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
-
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
+                "names": ('STRING', {'description': 'new column names', 'default': ''}),
+                "sep": ('STRING', {'description': 'separator', 'default': ''}),
             },
             "optional": {
                 "delimiter": (
@@ -48,17 +53,26 @@ class CsvtkSepNode(CsvtkBase):
                 ),
                 "drop": ('BOOLEAN', {'description': 'drop extra data, exclusive with --merge', 'default': False}),
                 "fields": ('STRING', {'description': 'select only these fields. e.g -f 1,2 or -f columnA,columnB', 'default': '1'}),
-                "ignore_case": ('BOOLEAN', {'description': 'ignore case', 'default': False}),
+                "ignore_case": ('BOOLEAN', {'description': 'ignore case. Only used with use_regexp.', 'default': False}),
                 "merge": ('BOOLEAN', {'description': 'only splits at most N times, exclusive with --drop', 'default': False}),
                 "na": ('STRING', {'description': 'content for filling NA data', 'default': ''}),
-                "names": ('STRING', {'description': 'new column names', 'default': ''}),
-                "num_cols": ('INT', {'description': 'preset number of new created columns', 'default': ''}),
+                "num_cols": ('INT', {'description': 'preset number of new created columns'}),
                 "remove": ('BOOLEAN', {'description': 'remove input column', 'default': False}),
-                "sep": ('STRING', {'description': 'separator', 'default': ''}),
                 "use_regexp": ('BOOLEAN', {'description': 'separator is a regular expression', 'default': False}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

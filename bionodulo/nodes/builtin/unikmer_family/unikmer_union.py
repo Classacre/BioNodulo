@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal, paths
+
 from .adapter import UnikmerBase
 
 
@@ -24,8 +26,10 @@ class UnikmerUnionNode(UnikmerBase):
     SEARCH_ALIASES = ['unikmer', 'union']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('unikmer_union.out',)
+    OUTPUT_FILENAMES = ('unikmer_union.unik',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '0.20.0-unik'
+    AT_LEAST = {'input': 2}
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/unikmer/'
     REQUIRED_EXECUTABLES = ['unikmer']
     REQUIRED_CONDA_PACKAGES = ['unikmer']
@@ -34,14 +38,25 @@ class UnikmerUnionNode(UnikmerBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input k-mer file (.unik) or FASTA/Q file'}),
+                "input": ('FILE', {'description': 'Input k-mer files (.unik), two or more', 'multiple': True}),
 
             },
             "optional": {
                 "sort": ('BOOLEAN', {'description': 'sort k-mers, this significantly reduce file size for k<=25. This flag overides global flag -c/--compact', 'default': False}),
+                "data_dir": ('DIRECTORY', {'description': 'Folder with nodes.dmp and merged.dmp of the NCBI taxonomy, for k-mers with TaxIds. Without it the tool looks in ~/.unikmer or the folder UNIKMER_DB names'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -67,5 +82,5 @@ class UnikmerUnionNode(UnikmerBase):
                     continue
                 command.extend([token, str(value)])
         command.extend(['--out-prefix', "-"])
-        command.append(str(inputs.get('input', "")))
+        command.extend(paths(inputs.get('input')))
         return command

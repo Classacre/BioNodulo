@@ -34,7 +34,7 @@ class CsvtkFreqNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
 
             },
             "optional": {
@@ -48,10 +48,11 @@ class CsvtkFreqNode(CsvtkBase):
                 ),
                 "fields": ('STRING', {'description': 'select these fields as the key. e.g -f 1,2 or -f columnA,columnB', 'default': '1'}),
                 "fuzzy_fields": ('BOOLEAN', {'description': 'using fuzzy fields, e.g., -F -f "*name" or -F -f "id123*"', 'default': False}),
-                "ignore_case": ('BOOLEAN', {'description': 'ignore case', 'default': False}),
+                "ignore_case": ('BOOLEAN', {'description': 'ignore case. No effect: csvtk 0.31.0 takes the option but never reads it.', 'default': False}),
                 "reverse": ('BOOLEAN', {'description': 'reverse order while sorting', 'default': False}),
                 "sort_by_freq": ('BOOLEAN', {'description': 'sort by frequency', 'default': False}),
                 "sort_by_key": ('BOOLEAN', {'description': 'sort by key', 'default': False}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -68,7 +69,7 @@ class CsvtkFreqNode(CsvtkBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('delimiter', 'table'):
+                if name in ('delimiter', 'table', 'ignore_case'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):

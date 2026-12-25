@@ -70,6 +70,8 @@ REASONS = {
     "a place argument of its own script",
     "starts without an input this setting needs",
     "passes an optional text on when it is empty",
+    # every node starts
+    "the tool cannot run at this version, the node says so",
     # each file stands under its output
     "one output holds several files",
     "the mode decides which output this file is",

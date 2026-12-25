@@ -26,12 +26,10 @@ planned output.
 Citation verified against Crossref on 2026-09-28: the vcflib software paper in
 PLOS Computational Biology (2022).
 
-Known runtime defect in the pinned build, measured 2026-09-28: ``vcfinfosummarize``
-segfaults (exit 139) on every valid invocation, including ``-f DP -i SUMM file.vcf``
-and with ``-a``/``-m``. ``vcfinfosummarize --help`` exits 0, so the crash is in the
-tool, not in how the node calls it. The node is kept because its contract matches the
-documented interface, but a run of it will fail. 26 of the 27 vcflib tools smoke-run
-in this family exit 0; this is the exception.
+``vcfinfosummarize`` crashed (exit 139) with ``-f DP -i SUMM file.vcf`` when measured on
+2026-09-28. Its source declares ``-f`` without a value and then reads one; the long
+``--field``, which the node writes, is declared with a value. A run with ``--field`` was
+not measured.
 """
 
 from __future__ import annotations

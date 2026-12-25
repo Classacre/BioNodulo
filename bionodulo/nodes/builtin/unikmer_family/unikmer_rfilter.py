@@ -24,8 +24,9 @@ class UnikmerRfilterNode(UnikmerBase):
     SEARCH_ALIASES = ['unikmer', 'rfilter']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('unikmer_rfilter.out',)
+    OUTPUT_FILENAMES = ('unikmer_rfilter.unik',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '0.20.0-unik'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/unikmer/'
     REQUIRED_EXECUTABLES = ['unikmer']
     REQUIRED_CONDA_PACKAGES = ['unikmer']
@@ -34,7 +35,7 @@ class UnikmerRfilterNode(UnikmerBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input k-mer file (.unik) or FASTA/Q file'}),
+                'input': ("FILE", {"description": 'Input k-mer file (.unik) with TaxIds'}),
 
             },
             "optional": {
@@ -43,12 +44,13 @@ class UnikmerRfilterNode(UnikmerBase):
                 "discard_root": ('BOOLEAN', {'description': 'discard root taxid, defined by --root-taxid', 'default': False}),
                 "equal_to": ('STRING', {'description': 'output taxIDs with rank equal to some ranks, multiple values can be separated with comma "," (e.g., -E "genus,species"), or give multiple times (e.g., -E genus -E species)', 'default': ''}),
                 "higher_than": ('STRING', {'description': 'output ranks higher than a rank, exclusive with --lower-than', 'default': ''}),
-                "list_order": ('BOOLEAN', {'description': 'list defined ranks in order', 'default': False}),
-                "list_ranks": ('BOOLEAN', {'description': 'list ordered ranks in taxonomy database', 'default': False}),
+                "list_order": ('BOOLEAN', {'description': 'list defined ranks in order. The result is then text, not a k-mer file.', 'default': False}),
+                "list_ranks": ('BOOLEAN', {'description': 'list ordered ranks in taxonomy database. The result is then text, not a k-mer file.', 'default': False}),
                 "lower_than": ('STRING', {'description': 'output ranks lower than a rank, exclusive with --higher-than', 'default': ''}),
                 "rank_file": ('STRING', {'description': 'user-defined ordered taxonomic ranks, type "unikmer rfilter --help" for details', 'default': ''}),
                 "root_taxid": ('STRING', {'description': 'root taxid', 'default': '1'}),
                 "save_predictable_norank": ('BOOLEAN', {'description': 'do not discard some special ranks without order when using -L, where rank of the closest higher node is still lower than rank cutoff', 'default': False}),
+                "data_dir": ('DIRECTORY', {'description': 'Folder with nodes.dmp and merged.dmp of the NCBI taxonomy, for k-mers with TaxIds. Without it the tool looks in ~/.unikmer or the folder UNIKMER_DB names. Not needed for list_order'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

@@ -23,9 +23,10 @@ class CsvtkSplitxlsxNode(CsvtkBase):
     SUBCOMMAND = 'splitxlsx'
     DESCRIPTION = 'split XLSX sheet into multiple sheets according to column values'
     SEARCH_ALIASES = ['csvtk', 'splitxlsx']
-    RETURN_TYPES = ("FILE",)
-    RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('csvtk_splitxlsx.out',)
+    RETURN_TYPES = ("FILE", "FILE")
+    RETURN_NAMES = ("output", "sheets")
+    OUTPUT_FILENAMES = ('csvtk_splitxlsx.xlsx', 'csvtk_splitxlsx.sheets.tsv')
+    STDOUT_OUTPUT_INDEX = 1
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -34,7 +35,7 @@ class CsvtkSplitxlsxNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": 'Input XLSX workbook'}),
 
             },
             "optional": {
@@ -43,13 +44,13 @@ class CsvtkSplitxlsxNode(CsvtkBase):
                     {
                         "default": "tab",
                         "options": ["tab", "comma"],
-                        "description": "Input delimiter",
+                        "description": "Input delimiter. No effect: input and output are workbooks.",
                     },
                 ),
-                "fields": ('STRING', {'description': 'comma separated key fields, column name or index. e.g. -f 1-3 or -f id,id2 or -F -f "group*" (default "1")', 'default': ''}),
+                "fields": ('STRING', {'description': 'comma separated key fields, column name or index. e.g. -f 1-3 or -f id,id2 or -F -f "group*"', 'default': '1'}),
                 "fuzzy_fields": ('BOOLEAN', {'description': 'using fuzzy fields, e.g., -F -f "*name" or -F -f "id123*"', 'default': False}),
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case (cell value)', 'default': False}),
-                "list_sheets": ('BOOLEAN', {'description': 'list all sheets', 'default': False}),
+                "list_sheets": ('BOOLEAN', {'description': "only list the sheets, as the output 'sheets'; no workbook is written", 'default': False}),
                 "sheet_index": ('INT', {'description': 'Nth sheet to retrieve', 'default': 1}),
                 "sheet_name": ('STRING', {'description': 'sheet to retrieve', 'default': ''}),
             },
@@ -86,3 +87,7 @@ class CsvtkSplitxlsxNode(CsvtkBase):
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('table', "")))
         return command
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        return outputs[1:] if inputs.get("list_sheets") else outputs

@@ -1,4 +1,4 @@
-"""``seqfu check``: seqfu check [options] --dir <FQDIR>.
+"""``seqfu check``: Check the integrity of FASTQ files, returns non zero if an error occurs. Will pr.
 
 Generated from the tool's own --help output in the pinned seqfu seqfu 1.28.0 image.
 Help page SHA-256: d8d55c079f1c3c24e4f1b71dfbbefcb27100e1837fc69ea83414a9d214855bcb
@@ -15,12 +15,12 @@ from .adapter import SeqfuBase
 
 
 class SeqfuCheckNode(SeqfuBase):
-    """seqfu check [options] --dir <FQDIR>"""
+    """Check the integrity of FASTQ files, returns non zero if an error occurs. Will print a table with a report."""
 
     NODE_ID = 'seqfu_check'
     DISPLAY_NAME = 'seqfu check'
     SUBCOMMAND = 'check'
-    DESCRIPTION = 'seqfu check [options] --dir <FQDIR>'
+    DESCRIPTION = 'Check the integrity of FASTQ files, returns non zero if an error occurs. Will print a table with a report.'
     SEARCH_ALIASES = ['seqfu', 'check']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -38,7 +38,7 @@ class SeqfuCheckNode(SeqfuBase):
 
             },
             "optional": {
-                "deep": ('BOOLEAN', {'description': 'Perform a deep check of the file and will not lsupport multiline Sanger FASTQ [default: false]', 'default': False}),
+                "deep": ('BOOLEAN', {'description': 'Check every record line by line; wrapped FASTQ is not supported. This mode reports 0 reads and 0 bases and does not compare the number of reads of a pair', 'default': False}),
                 "no_paired": ('BOOLEAN', {'description': 'Disable autodetection of second pair', 'default': False}),
                 "safe_exit": ('BOOLEAN', {'description': 'Exit with 0 even if errors are found', 'default': False}),
                 "thousands": ('BOOLEAN', {'description': 'Print numbers with thousands separator', 'default': False}),

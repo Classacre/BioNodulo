@@ -1,0 +1,2253 @@
+[
+ {
+  "finding": "N0204",
+  "node": "csvtk_join",
+  "inputs": {
+   "table": [
+    "{tmp}/a.tsv",
+    "{tmp}/b.tsv"
+   ],
+   "fields": "id"
+  },
+  "has": [
+   "{tmp}/a.tsv\n{tmp}/b.tsv"
+  ],
+  "why": "join stops with fewer than two files.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/join.go"
+ },
+ {
+  "finding": "N0204",
+  "node": "csvtk_join",
+  "inputs": {
+   "table": "{tmp}/a.tsv",
+   "fields": "id"
+  },
+  "refuses": "needs 2 or more files",
+  "why": "One file is not enough: join stops with fewer than two files.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/join.go"
+ },
+ {
+  "finding": "N0206",
+  "node": "csvtk_inter",
+  "inputs": {
+   "table": [
+    "{tmp}/a.tsv",
+    "{tmp}/b.tsv"
+   ]
+  },
+  "has": [
+   "{tmp}/a.tsv\n{tmp}/b.tsv"
+  ],
+  "why": "inter compares the key columns of several files.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/inter.go"
+ },
+ {
+  "finding": "N0206",
+  "node": "csvtk_inter",
+  "inputs": {
+   "table": "{tmp}/a.tsv"
+  },
+  "refuses": "needs 2 or more files",
+  "why": "One file is not enough: inter compares the key columns of several files.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/inter.go"
+ },
+ {
+  "finding": "N0207",
+  "node": "csvtk_concat",
+  "inputs": {
+   "table": [
+    "{tmp}/a.tsv",
+    "{tmp}/b.tsv"
+   ]
+  },
+  "has": [
+   "{tmp}/a.tsv\n{tmp}/b.tsv"
+  ],
+  "why": "concat appends the later files to the first.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/concat.go"
+ },
+ {
+  "finding": "N0530",
+  "node": "seqkit_common",
+  "inputs": {
+   "sequence": [
+    "{tmp}/a.fa",
+    "{tmp}/b.fa"
+   ]
+  },
+  "has": [
+   "{tmp}/a.fa\n{tmp}/b.fa"
+  ],
+  "why": "common stops with fewer than two files.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/common.go"
+ },
+ {
+  "finding": "N0530",
+  "node": "seqkit_common",
+  "inputs": {
+   "sequence": "{tmp}/a.fa"
+  },
+  "refuses": "needs 2 or more files",
+  "why": "One file is not enough: common stops with fewer than two files.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/common.go"
+ },
+ {
+  "finding": "N0531",
+  "node": "seqkit_concat",
+  "inputs": {
+   "sequence": [
+    "{tmp}/a.fa",
+    "{tmp}/b.fa"
+   ]
+  },
+  "has": [
+   "{tmp}/a.fa\n{tmp}/b.fa"
+  ],
+  "why": "concat stops with fewer than two files.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/concat.go"
+ },
+ {
+  "finding": "N0531",
+  "node": "seqkit_concat",
+  "inputs": {
+   "sequence": "{tmp}/a.fa"
+  },
+  "refuses": "needs 2 or more files",
+  "why": "One file is not enough: concat stops with fewer than two files.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/concat.go"
+ },
+ {
+  "finding": "N0496",
+  "node": "seqfu_cat",
+  "inputs": {
+   "input": [
+    "{tmp}/a.fa",
+    "{tmp}/b.fa"
+   ]
+  },
+  "has": [
+   "{tmp}/a.fa\n{tmp}/b.fa"
+  ],
+  "why": "cat takes any number of files.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_cat.nim"
+ },
+ {
+  "finding": "N1522",
+  "node": "unikmer_inter",
+  "inputs": {
+   "input": [
+    "{tmp}/a.unik",
+    "{tmp}/b.unik"
+   ]
+  },
+  "has": [
+   "{tmp}/a.unik\n{tmp}/b.unik"
+  ],
+  "why": "With one file inter only copies it.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/inter.go"
+ },
+ {
+  "finding": "N1522",
+  "node": "unikmer_inter",
+  "inputs": {
+   "input": "{tmp}/a.unik"
+  },
+  "refuses": "needs 2 or more files",
+  "why": "One file is not enough: with one file inter only copies it.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/inter.go"
+ },
+ {
+  "finding": "N1523",
+  "node": "unikmer_union",
+  "inputs": {
+   "input": [
+    "{tmp}/a.unik",
+    "{tmp}/b.unik"
+   ]
+  },
+  "has": [
+   "{tmp}/a.unik\n{tmp}/b.unik"
+  ],
+  "why": "With one file union only copies it.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/union.go"
+ },
+ {
+  "finding": "N1523",
+  "node": "unikmer_union",
+  "inputs": {
+   "input": "{tmp}/a.unik"
+  },
+  "refuses": "needs 2 or more files",
+  "why": "One file is not enough: with one file union only copies it.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/union.go"
+ },
+ {
+  "finding": "N1524",
+  "node": "unikmer_common",
+  "inputs": {
+   "input": [
+    "{tmp}/a.unik",
+    "{tmp}/b.unik"
+   ],
+   "number": 2
+  },
+  "has": [
+   "{tmp}/a.unik\n{tmp}/b.unik"
+  ],
+  "why": "With one file common only copies it.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/common.go"
+ },
+ {
+  "finding": "N1524",
+  "node": "unikmer_common",
+  "inputs": {
+   "input": "{tmp}/a.unik",
+   "number": 2
+  },
+  "refuses": "needs 2 or more files",
+  "why": "With one file common only copies it.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/common.go"
+ },
+ {
+  "finding": "N1521",
+  "node": "unikmer_diff",
+  "inputs": {
+   "input": "{tmp}/a.unik",
+   "subtract": [
+    "{tmp}/b.unik",
+    "{tmp}/c.unik"
+   ]
+  },
+  "has": [
+   "{tmp}/a.unik\n{tmp}/b.unik\n{tmp}/c.unik"
+  ],
+  "why": "diff takes the later files out of the first; with one file it writes an empty set.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/diff.go"
+ },
+ {
+  "finding": "N1521",
+  "node": "unikmer_diff",
+  "inputs": {
+   "input": "{tmp}/a.unik",
+   "subtract": []
+  },
+  "refuses": "'subtract' needs 1 or more files",
+  "why": "With one file diff writes an empty set and reports success.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/diff.go"
+ },
+ {
+  "finding": "N1539",
+  "node": "unikmer_concat",
+  "inputs": {
+   "input": [
+    "{tmp}/a.unik",
+    "{tmp}/b.unik"
+   ]
+  },
+  "has": [
+   "{tmp}/a.unik\n{tmp}/b.unik"
+  ],
+  "why": "concat joins several files.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/concat.go"
+ },
+ {
+  "finding": "N1539",
+  "node": "unikmer_merge",
+  "inputs": {
+   "input": [
+    "{tmp}/a.unik",
+    "{tmp}/b.unik"
+   ]
+  },
+  "has": [
+   "{tmp}/a.unik\n{tmp}/b.unik"
+  ],
+  "why": "merge combines several files.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/merge.go"
+ },
+ {
+  "finding": "N0700",
+  "node": "vcflib_vcfcat",
+  "inputs": {
+   "input": [
+    "{tmp}/a.vcf",
+    "{tmp}/b.vcf"
+   ]
+  },
+  "has": [
+   "{tmp}/a.vcf\n{tmp}/b.vcf"
+  ],
+  "why": "With one file vcfcat exits 1 and writes nothing.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfcat.cpp"
+ },
+ {
+  "finding": "N0700",
+  "node": "vcflib_vcfcat",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "needs 2 or more files",
+  "why": "One file is not enough: with one file vcfcat exits 1 and writes nothing.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfcat.cpp"
+ },
+ {
+  "finding": "N0701",
+  "node": "vcflib_vcfcombine",
+  "inputs": {
+   "input": [
+    "{tmp}/a.vcf",
+    "{tmp}/b.vcf"
+   ]
+  },
+  "has": [
+   "{tmp}/a.vcf\n{tmp}/b.vcf"
+  ],
+  "why": "vcfcombine joins the samples of any number of files.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfcombine.cpp"
+ },
+ {
+  "finding": "N0744",
+  "node": "vcflib_vcfoverlay",
+  "inputs": {
+   "input": [
+    "{tmp}/a.vcf",
+    "{tmp}/b.vcf"
+   ]
+  },
+  "has": [
+   "{tmp}/a.vcf\n{tmp}/b.vcf"
+  ],
+  "why": "vcfoverlay stops with fewer than two files.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfoverlay.cpp"
+ },
+ {
+  "finding": "N0744",
+  "node": "vcflib_vcfoverlay",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "needs 2 or more files",
+  "why": "One file is not enough: vcfoverlay stops with fewer than two files.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfoverlay.cpp"
+ },
+ {
+  "finding": "N0697",
+  "node": "vcflib_vcfaddinfo",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "input2": "{tmp}/b.vcf"
+  },
+  "has": [
+   "vcfaddinfo\n{tmp}/a.vcf\n{tmp}/b.vcf"
+  ],
+  "why": "vcfaddinfo takes two files.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfaddinfo.cpp"
+ },
+ {
+  "finding": "N0699",
+  "node": "vcflib_vcfcommonsamples",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "input2": "{tmp}/b.vcf"
+  },
+  "has": [
+   "vcfcommonsamples\n{tmp}/a.vcf\n{tmp}/b.vcf"
+  ],
+  "why": "vcfcommonsamples takes two files.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfcommonsamples.cpp"
+ },
+ {
+  "finding": "N0698",
+  "node": "vcflib_vcfannotategenotypes",
+  "inputs": {
+   "tag": "other",
+   "input": "{tmp}/a.vcf",
+   "input2": "{tmp}/b.vcf"
+  },
+  "has": [
+   "vcfannotategenotypes\nother\n{tmp}/a.vcf\n{tmp}/b.vcf"
+  ],
+  "why": "The order is tag, first file, second file.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfannotategenotypes.cpp"
+ },
+ {
+  "finding": "N0737",
+  "node": "vcflib_vcfgenotypecompare",
+  "inputs": {
+   "tag": "other",
+   "input": "{tmp}/a.vcf"
+  },
+  "has": [
+   "vcfgenotypecompare\nother\n{tmp}/a.vcf"
+  ],
+  "why": "The tag stands before the file.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfgenotypecompare.cpp"
+ },
+ {
+  "finding": "N0737",
+  "node": "vcflib_vcfgenotypecompare",
+  "inputs": {
+   "tag": " ",
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "'tag' must not be empty",
+  "why": "Without a tag the tool prints its usage and exits 1.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfgenotypecompare.cpp"
+ },
+ {
+  "finding": "N0746",
+  "node": "vcflib_vcfgtcompare_sh",
+  "inputs": {
+   "tag": "other",
+   "input": "{tmp}/a.vcf",
+   "input2": "{tmp}/b.vcf"
+  },
+  "has": [
+   "vcfgtcompare.sh\nother\n{tmp}/a.vcf\n{tmp}/b.vcf"
+  ],
+  "why": "With other than three arguments the script writes its usage as the result.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/scripts/vcfgtcompare.sh"
+ },
+ {
+  "finding": "N0739",
+  "node": "vcflib_vcfkeepgeno",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "fields": "GT, DP"
+  },
+  "has": [
+   "vcfkeepgeno\n{tmp}/a.vcf\nGT\nDP"
+  ],
+  "why": "Each field is an argument behind the file.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfkeepgeno.cpp"
+ },
+ {
+  "finding": "N0739",
+  "node": "vcflib_vcfkeepgeno",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "fields": ""
+  },
+  "refuses": "'fields' must not be empty",
+  "why": "Without fields all genotypes are taken out.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfkeepgeno.cpp"
+ },
+ {
+  "finding": "N0740",
+  "node": "vcflib_vcfkeepinfo",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "fields": "DP,AF"
+  },
+  "has": [
+   "vcfkeepinfo\n{tmp}/a.vcf\nDP\nAF"
+  ],
+  "why": "Each field is an argument behind the file.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfkeepinfo.cpp"
+ },
+ {
+  "finding": "N0741",
+  "node": "vcflib_vcfkeepsamples",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "samples": "s1,s2"
+  },
+  "has": [
+   "vcfkeepsamples\n{tmp}/a.vcf\ns1\ns2"
+  ],
+  "why": "Each sample is an argument behind the file.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfkeepsamples.cpp"
+ },
+ {
+  "finding": "N0742",
+  "node": "vcflib_vcfremovesamples",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "samples": "s1,s2"
+  },
+  "has": [
+   "vcfremovesamples\n{tmp}/a.vcf\ns1\ns2"
+  ],
+  "why": "Each sample is an argument behind the file.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfremovesamples.cpp"
+ },
+ {
+  "finding": "N0742",
+  "node": "vcflib_vcfremovesamples",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "samples": ""
+  },
+  "refuses": "'samples' must not be empty",
+  "why": "Without names every sample stays in the file.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfremovesamples.cpp"
+ },
+ {
+  "finding": "N0743",
+  "node": "vcflib_vcfsamplediff",
+  "inputs": {
+   "tag": "T",
+   "germline": "g",
+   "somatic": "s",
+   "input": "{tmp}/a.vcf"
+  },
+  "has": [
+   "T\ng\ns\n{tmp}/a.vcf"
+  ],
+  "why": "The order is tag, germline sample, somatic sample, file.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfsamplediff.cpp"
+ },
+ {
+  "finding": "N0750",
+  "node": "vcflib_vcfregionreduce_pipe",
+  "inputs": {
+   "input": "{tmp}/regions.txt",
+   "directory": "{tmp}/parts"
+  },
+  "has": [
+   "vcfregionreduce_pipe\n{tmp}/regions.txt\n{tmp}/parts"
+  ],
+  "why": "The script takes a region file and a folder.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/scripts/vcfregionreduce_pipe"
+ },
+ {
+  "finding": "N0690",
+  "node": "vcflib_bfst",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0,1",
+   "background": "2,3",
+   "deltaaf": "0.1"
+  },
+  "has": [
+   "--file\n{tmp}/a.vcf"
+  ],
+  "why": "bFst reads its file only through --file.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/bFst.cpp"
+ },
+ {
+  "finding": "N0692",
+  "node": "vcflib_normalize_ihs",
+  "inputs": {
+   "input": "{tmp}/x.txt"
+  },
+  "has": [
+   "-f\n{tmp}/x.txt"
+  ],
+  "why": "The tool reads its table only through -f.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/normalize-iHS.cpp"
+ },
+ {
+  "finding": "N0693",
+  "node": "vcflib_segmentfst",
+  "inputs": {
+   "input": "{tmp}/x.txt"
+  },
+  "has": [
+   "-f\n{tmp}/x.txt"
+  ],
+  "why": "The tool reads its table only through -f.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/segmentFst.cpp"
+ },
+ {
+  "finding": "N0694",
+  "node": "vcflib_segmentihs",
+  "inputs": {
+   "input": "{tmp}/x.txt"
+  },
+  "has": [
+   "-f\n{tmp}/x.txt"
+  ],
+  "why": "The tool reads its table only through -f.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/segmentIhs.cpp"
+ },
+ {
+  "finding": "N0695",
+  "node": "vcflib_permutegpat",
+  "inputs": {
+   "input": "{tmp}/x.txt"
+  },
+  "has": [
+   "-f\n{tmp}/x.txt"
+  ],
+  "why": "The tool reads its table only through -f.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/permuteGPAT++.cpp"
+ },
+ {
+  "finding": "N0696",
+  "node": "vcflib_permutesmooth",
+  "inputs": {
+   "input": "{tmp}/x.txt",
+   "smoothed": "{tmp}/s.txt",
+   "format": "segwcFst"
+  },
+  "has": [
+   "-f\n{tmp}/x.txt",
+   "-s\n{tmp}/s.txt",
+   "-y\nsegwcFst"
+  ],
+  "why": "The tool needs both tables and the format.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/permuteSmooth.cpp"
+ },
+ {
+  "finding": "N0214",
+  "node": "csvtk_gather",
+  "inputs": {
+   "table": "{tmp}/t.tsv"
+  },
+  "refuses": "'fields' must not be empty",
+  "why": "The tool stops without fields.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/gather.go"
+ },
+ {
+  "finding": "N0213",
+  "node": "csvtk_mutate2",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "at": 0
+  },
+  "refuses": "'expression' must not be empty",
+  "why": "The tool stops without expression.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/mutate2.go"
+ },
+ {
+  "finding": "N0246",
+  "node": "csvtk_rename",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "fields": "a"
+  },
+  "refuses": "'names' must not be empty",
+  "why": "The tool stops without names.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/rename.go"
+ },
+ {
+  "finding": "N0244",
+  "node": "csvtk_sep",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "num_cols": 2
+  },
+  "refuses": "'names' must not be empty",
+  "why": "The tool stops without names.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/sep.go"
+ },
+ {
+  "finding": "N0245",
+  "node": "csvtk_spread",
+  "inputs": {
+   "table": "{tmp}/t.tsv"
+  },
+  "refuses": "'key' must not be empty",
+  "why": "The tool stops without key.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/spread.go"
+ },
+ {
+  "finding": "N0247",
+  "node": "csvtk_watch",
+  "inputs": {
+   "table": "{tmp}/t.tsv"
+  },
+  "refuses": "'field' must not be empty",
+  "why": "The tool stops without field.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/watch.go"
+ },
+ {
+  "finding": "N0706",
+  "node": "vcflib_vcfannotate",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "'bed' must not be empty",
+  "why": "The tool stops without bed.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfannotate.cpp"
+ },
+ {
+  "finding": "N0709",
+  "node": "vcflib_vcfcheck",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "'fasta_reference' must not be empty",
+  "why": "The tool stops without fasta_reference.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfcheck.cpp"
+ },
+ {
+  "finding": "N0710",
+  "node": "vcflib_vcfentropy",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "'fasta_reference' must not be empty",
+  "why": "The tool stops without fasta_reference.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfentropy.cpp"
+ },
+ {
+  "finding": "N0711",
+  "node": "vcflib_vcfevenregions",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "'fasta_reference' must not be empty",
+  "why": "The tool stops without fasta_reference.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfevenregions.cpp"
+ },
+ {
+  "finding": "N0713",
+  "node": "vcflib_vcf2dag",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "'reference' must not be empty",
+  "why": "The tool stops without reference.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcf2dag.cpp"
+ },
+ {
+  "finding": "N0714",
+  "node": "vcflib_vcfgeno2haplo",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "'reference' must not be empty",
+  "why": "The tool stops without reference.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfgeno2haplo.cpp"
+ },
+ {
+  "finding": "N0752",
+  "node": "vcflib_vcfleftalign",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "'reference' must not be empty",
+  "why": "The tool stops without reference.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfleftalign.cpp"
+ },
+ {
+  "finding": "N0753",
+  "node": "vcflib_vcfremap",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "'reference' must not be empty",
+  "why": "The tool stops without reference.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfremap.cpp"
+ },
+ {
+  "finding": "N0755",
+  "node": "vcflib_vcfprimers",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "'fasta_reference' must not be empty",
+  "why": "The tool stops without fasta_reference.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfprimers.cpp"
+ },
+ {
+  "finding": "N0756",
+  "node": "vcflib_vcfroc",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "'truth_vcf' must not be empty",
+  "why": "The tool stops without truth_vcf.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfroc.cpp"
+ },
+ {
+  "finding": "N0758",
+  "node": "vcflib_vcfinfosummarize",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "'field' must not be empty",
+  "why": "The tool stops without field.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfinfosummarize.cpp"
+ },
+ {
+  "finding": "N0759",
+  "node": "vcflib_vcfsample2info",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "'field' must not be empty",
+  "why": "The tool stops without field.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfsample2info.cpp"
+ },
+ {
+  "finding": "N0707",
+  "node": "vcflib_vcfannotate",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "bed": "{tmp}/b.bed"
+  },
+  "refuses": "'key' must not be empty",
+  "why": "The tool stops without key.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfannotate.cpp"
+ },
+ {
+  "finding": "N1542",
+  "node": "unikmer_locate",
+  "inputs": {
+   "input": "{tmp}/a.unik"
+  },
+  "refuses": "'genome' must not be empty",
+  "why": "The tool stops without genome.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/locate.go"
+ },
+ {
+  "finding": "N1540",
+  "node": "unikmer_count",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "kmer_len": 0
+  },
+  "refuses": "use 1 or more",
+  "why": "count needs a k-mer length from 1 to 64.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/count.go"
+ },
+ {
+  "finding": "N1541",
+  "node": "unikmer_decode",
+  "inputs": {
+   "input": "{tmp}/x.txt",
+   "kmer_len": 40
+  },
+  "refuses": "use 32 or less",
+  "why": "decode takes a k-mer length up to 32.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/decode.go"
+ },
+ {
+  "finding": "N0234",
+  "node": "csvtk_grep",
+  "inputs": {
+   "table": "{tmp}/t.tsv"
+  },
+  "refuses": "One of these inputs is needed: pattern, pattern_file",
+  "why": "grep stops without a pattern or a pattern file.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/grep.go"
+ },
+ {
+  "finding": "N0555",
+  "node": "seqkit_amplicon",
+  "inputs": {
+   "sequence": "{tmp}/a.fa"
+  },
+  "refuses": "One of these inputs is needed: forward, reverse, primer_file",
+  "why": "Without a primer seqkit crashes.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/amplicon.go"
+ },
+ {
+  "finding": "N0549",
+  "node": "seqkit_fish",
+  "inputs": {
+   "sequence": "{tmp}/a.fa"
+  },
+  "refuses": "One of these inputs is needed: query_fastx, query_sequences",
+  "why": "Without a query nothing is searched and the run succeeds.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/fish.go"
+ },
+ {
+  "finding": "N0715",
+  "node": "vcflib_vcffilter",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "One of these inputs is needed: info_filter, genotype_filter",
+  "why": "vcffilter stops without a filter.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcffilter.cpp"
+ },
+ {
+  "finding": "N0225",
+  "node": "csvtk_mutate",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "name": "n",
+   "fields": "a",
+   "expression": "$a",
+   "after": "id",
+   "at": 2
+  },
+  "refuses": "Inputs after and at cannot be used together",
+  "why": "after, before and at exclude each other.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/mutate.go"
+ },
+ {
+  "finding": "N0225",
+  "node": "csvtk_mutate2",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "name": "n",
+   "fields": "a",
+   "expression": "$a",
+   "after": "id",
+   "at": 2
+  },
+  "refuses": "Inputs after and at cannot be used together",
+  "why": "after, before and at exclude each other.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/mutate2.go"
+ },
+ {
+  "finding": "N0225",
+  "node": "csvtk_mutate3",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "name": "n",
+   "fields": "a",
+   "expression": "$a",
+   "after": "id",
+   "at": 2
+  },
+  "refuses": "Inputs after and at cannot be used together",
+  "why": "after, before and at exclude each other.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/mutate3.go"
+ },
+ {
+  "finding": "N0204",
+  "node": "csvtk_join",
+  "inputs": {
+   "table": [
+    "{tmp}/a.tsv",
+    "{tmp}/b.tsv"
+   ],
+   "left_join": true,
+   "outer_join": true
+  },
+  "refuses": "Inputs left_join and outer_join cannot be used together",
+  "why": "The two kinds of join exclude each other.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/join.go"
+ },
+ {
+  "finding": "N0229",
+  "node": "csvtk_dim",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "cols": true,
+   "rows": true
+  },
+  "refuses": "Inputs cols and rows cannot be used together",
+  "why": "With cols the number of rows is left out without a word.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/dim.go"
+ },
+ {
+  "finding": "N0223",
+  "node": "csvtk_dim",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "tabular": true,
+   "no_files": true
+  },
+  "refuses": "'no_files' shifts the columns",
+  "why": "The heading keeps the column for the file, so the numbers stand under the wrong names.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/dim.go"
+ },
+ {
+  "finding": "N0548",
+  "node": "seqkit_common",
+  "inputs": {
+   "sequence": [
+    "{tmp}/a.fa",
+    "{tmp}/b.fa"
+   ],
+   "by_name": true,
+   "by_seq": true
+  },
+  "refuses": "Inputs by_name and by_seq cannot be used together",
+  "why": "-s and -n exclude each other.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/common.go"
+ },
+ {
+  "finding": "N0548",
+  "node": "seqkit_common",
+  "inputs": {
+   "sequence": [
+    "{tmp}/a.fa",
+    "{tmp}/b.fa"
+   ],
+   "only_positive_strand": true
+  },
+  "refuses": "'only_positive_strand' works only together with 'by_seq'",
+  "why": "-P needs -s.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/common.go"
+ },
+ {
+  "finding": "N0575",
+  "node": "seqkit_rmdup",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "by_name": true,
+   "by_seq": true
+  },
+  "refuses": "Inputs by_name and by_seq cannot be used together",
+  "why": "-s and -n exclude each other.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/rmdup.go"
+ },
+ {
+  "finding": "N0575",
+  "node": "seqkit_rmdup",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "only_positive_strand": true
+  },
+  "refuses": "'only_positive_strand' works only together with 'by_seq'",
+  "why": "-P needs -s.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/rmdup.go"
+ },
+ {
+  "finding": "N0579",
+  "node": "seqkit_sample",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "number": 5,
+   "non_deterministic": true,
+   "rand_seed": 5
+  },
+  "refuses": "Inputs non_deterministic and rand_seed cannot be used together",
+  "why": "The tool refuses a seed together with -r.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/sample.go"
+ },
+ {
+  "finding": "N0582",
+  "node": "seqkit_sample2",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "number": 5,
+   "non_deterministic": true,
+   "rand_seed": 5
+  },
+  "refuses": "Inputs non_deterministic and rand_seed cannot be used together",
+  "why": "The tool refuses a seed together with -r.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/sample2.go"
+ },
+ {
+  "finding": "N0589",
+  "node": "seqkit_shuffle",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "non_deterministic": true,
+   "rand_seed": 5
+  },
+  "refuses": "Inputs non_deterministic and rand_seed cannot be used together",
+  "why": "The tool refuses a seed together with -r.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/shuffle.go"
+ },
+ {
+  "finding": "N0578",
+  "node": "seqkit_sample",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "proportion": 0.1
+  },
+  "has": [
+   "--proportion\n0.1"
+  ],
+  "lacks": [
+   "--number"
+  ],
+  "why": "A share needs no number.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/sample.go"
+ },
+ {
+  "finding": "N0578",
+  "node": "seqkit_sample",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "number": 10,
+   "proportion": 0.1
+  },
+  "refuses": "Inputs number and proportion cannot be used together",
+  "why": "With a number the share is ignored or refused.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/sample.go"
+ },
+ {
+  "finding": "N0581",
+  "node": "seqkit_sample2",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "proportion": 0.1
+  },
+  "has": [
+   "--proportion\n0.1"
+  ],
+  "lacks": [
+   "--number"
+  ],
+  "why": "A share needs no number.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/sample2.go"
+ },
+ {
+  "finding": "N0581",
+  "node": "seqkit_sample2",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "number": 10,
+   "proportion": 0.1
+  },
+  "refuses": "Inputs number and proportion cannot be used together",
+  "why": "With a number the share is ignored or refused.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/sample2.go"
+ },
+ {
+  "finding": "N0588",
+  "node": "seqkit_shuffle",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "keep_temp": true
+  },
+  "refuses": "'keep_temp' works only together with 'two_pass'",
+  "why": "-k needs -2.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/shuffle.go"
+ },
+ {
+  "finding": "N0594",
+  "node": "seqkit_split",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "keep_temp": true
+  },
+  "refuses": "'keep_temp' works only together with 'two_pass'",
+  "why": "-k needs -2.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/split.go"
+ },
+ {
+  "finding": "N0760",
+  "node": "vcflib_vcfinfosummarize",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "field": "DP",
+   "info": "S",
+   "median": true,
+   "max": true
+  },
+  "refuses": "Inputs median and max cannot be used together",
+  "why": "Only the last statistic is computed.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfinfosummarize.cpp"
+ },
+ {
+  "finding": "N0760",
+  "node": "vcflib_vcfsample2info",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "field": "DP",
+   "info": "S",
+   "median": true,
+   "max": true
+  },
+  "refuses": "Inputs median and max cannot be used together",
+  "why": "Only the last statistic is computed.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfsample2info.cpp"
+ },
+ {
+  "finding": "N0205",
+  "node": "csvtk_corr",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "fields": "a,b"
+  },
+  "has": [
+   "--quiet"
+  ],
+  "lacks": [
+   "--out-file"
+  ],
+  "files": [
+   "csvtk_corr.out",
+   "csvtk_corr.rows.out"
+  ],
+  "why": "The correlations are printed to stderr; the out file stays empty.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/corr.go"
+ },
+ {
+  "finding": "N0248",
+  "node": "csvtk_watch",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "field": "a",
+   "image": "h.png"
+  },
+  "has": [
+   "--pass",
+   "/csvtk_watch/h.png"
+  ],
+  "files": [
+   "csvtk_watch.out",
+   "h.png",
+   "csvtk_watch.histogram.txt"
+  ],
+  "why": "The out file only gets rows with --pass, and the picture was not an output.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/watch.go"
+ },
+ {
+  "finding": "N0254",
+  "node": "csvtk_xlsx2csv",
+  "inputs": {
+   "table": "{tmp}/b.xlsx",
+   "list_sheets": true
+  },
+  "has": [
+   "--list-sheets"
+  ],
+  "lacks": [
+   "--out-file"
+  ],
+  "why": "The list is printed to stdout and the out file stays empty.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/xlsx2csv.go"
+ },
+ {
+  "finding": "N0253",
+  "node": "csvtk_splitxlsx",
+  "inputs": {
+   "table": "{tmp}/b.xlsx",
+   "list_sheets": true
+  },
+  "files": [
+   "csvtk_splitxlsx.xlsx",
+   "csvtk_splitxlsx.sheets.tsv"
+  ],
+  "why": "The list is printed to stdout.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/splitxlsx.go"
+ },
+ {
+  "finding": "N0242",
+  "node": "csvtk_splitxlsx",
+  "inputs": {
+   "table": "{tmp}/b.xlsx"
+  },
+  "has": [
+   "/csvtk_splitxlsx.xlsx"
+  ],
+  "why": "The workbook library refuses a file name that does not end in .xlsx.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/splitxlsx.go"
+ },
+ {
+  "finding": "N0528",
+  "node": "seqkit_fish",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "query_sequences": "ACGT"
+  },
+  "has": [
+   "--quiet"
+  ],
+  "lacks": [
+   "\n-o\n"
+  ],
+  "files": [
+   "seqkit_fish.out",
+   "seqkit_fish.out_bam",
+   "seqkit_fish.records.out"
+  ],
+  "why": "The hits are printed to stderr; the out file stays empty.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/fish.go"
+ },
+ {
+  "finding": "N0612",
+  "node": "seqkit_watch",
+  "inputs": {
+   "sequence": "{tmp}/a.fa"
+  },
+  "has": [
+   "--quiet"
+  ],
+  "lacks": [
+   "\n-o\n"
+  ],
+  "files": [
+   "seqkit_watch.out",
+   "seqkit_watch.img",
+   "seqkit_watch.records.out"
+  ],
+  "why": "The histogram is printed to stderr; the out file stays empty.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/watch.go"
+ },
+ {
+  "finding": "N0614",
+  "node": "seqkit_watch",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "img": "h.png"
+  },
+  "has": [
+   "/seqkit_watch/h.png"
+  ],
+  "why": "The picture was not an output.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/watch.go"
+ },
+ {
+  "finding": "N0576",
+  "node": "seqkit_rmdup",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "dup_num_file": "n.txt",
+   "dup_seqs_file": "d.fa"
+  },
+  "has": [
+   "/seqkit_rmdup/n.txt",
+   "/seqkit_rmdup/d.fa"
+  ],
+  "files": [
+   "seqkit_rmdup.out",
+   "n.txt",
+   "d.fa"
+  ],
+  "why": "The two files were not outputs.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/rmdup.go"
+ },
+ {
+  "finding": "N0497",
+  "node": "seqfu_cat",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "anvio": true
+  },
+  "has": [
+   "/seqfu_cat/seqfu_cat.report"
+  ],
+  "files": [
+   "seqfu_cat.out",
+   "seqfu_cat.report"
+  ],
+  "why": "The table of the names was written outside the step and not returned.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_cat.nim"
+ },
+ {
+  "finding": "N0520",
+  "node": "seqfu_derep",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "json": "m.json"
+  },
+  "has": [
+   "/seqfu_derep/m.json"
+  ],
+  "files": [
+   "seqfu_derep.out",
+   "m.json"
+  ],
+  "why": "The metadata file was not an output.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_derep.nim"
+ },
+ {
+  "finding": "N0488",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "stats_json": "s.json"
+  },
+  "has": [
+   "/seqfu_trim/s.json"
+  ],
+  "files": [
+   "seqfu_trim.out",
+   "s.json",
+   "trimmed_R1.fastq",
+   "trimmed_R2.fastq"
+  ],
+  "why": "The statistics file was not an output.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0613",
+  "node": "seqkit_watch",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "list_fields": true
+  },
+  "has": [
+   "--list-fields"
+  ],
+  "lacks": [
+   "\n-o\n"
+  ],
+  "why": "The list is printed to stdout and the out file is never made.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/watch.go"
+ },
+ {
+  "finding": "N0720",
+  "node": "vcflib_smoother",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "format": "pfst"
+  },
+  "refuses": "use one of: pFst, col3",
+  "why": "The tool knows nine formats, written exactly so.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/smoother.cpp"
+ },
+ {
+  "finding": "N1413",
+  "node": "taxonkit_filter",
+  "inputs": {
+   "input": "{tmp}/x.txt",
+   "list_order": true
+  },
+  "has": [
+   "--list-order"
+  ],
+  "lacks": [
+   "--out-file"
+  ],
+  "why": "The list is printed to stdout and the out file is never made.",
+  "source": "https://raw.githubusercontent.com/shenwei356/taxonkit/v0.20.0/taxonkit/cmd/filter.go"
+ },
+ {
+  "finding": "N1520",
+  "node": "unikmer_common",
+  "inputs": {
+   "input": [
+    "{tmp}/a.unik",
+    "{tmp}/b.unik"
+   ],
+   "number": 2
+  },
+  "files": [
+   "unikmer_common.unik"
+  ],
+  "why": "The other commands refuse a k-mer file whose name does not end in .unik.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/util.go"
+ },
+ {
+  "finding": "N1520",
+  "node": "unikmer_concat",
+  "inputs": {
+   "input": "{tmp}/a.unik"
+  },
+  "files": [
+   "unikmer_concat.unik"
+  ],
+  "why": "The other commands refuse a k-mer file whose name does not end in .unik.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/util.go"
+ },
+ {
+  "finding": "N1520",
+  "node": "unikmer_count",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "kmer_len": 21
+  },
+  "files": [
+   "unikmer_count.unik"
+  ],
+  "why": "The other commands refuse a k-mer file whose name does not end in .unik.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/util.go"
+ },
+ {
+  "finding": "N1520",
+  "node": "unikmer_diff",
+  "inputs": {
+   "input": "{tmp}/a.unik",
+   "subtract": "{tmp}/b.unik"
+  },
+  "files": [
+   "unikmer_diff.unik"
+  ],
+  "why": "The other commands refuse a k-mer file whose name does not end in .unik.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/util.go"
+ },
+ {
+  "finding": "N1520",
+  "node": "unikmer_dump",
+  "inputs": {
+   "input": "{tmp}/a.unik"
+  },
+  "files": [
+   "unikmer_dump.unik"
+  ],
+  "why": "The other commands refuse a k-mer file whose name does not end in .unik.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/util.go"
+ },
+ {
+  "finding": "N1520",
+  "node": "unikmer_filter",
+  "inputs": {
+   "input": "{tmp}/a.unik"
+  },
+  "files": [
+   "unikmer_filter.unik"
+  ],
+  "why": "The other commands refuse a k-mer file whose name does not end in .unik.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/util.go"
+ },
+ {
+  "finding": "N1520",
+  "node": "unikmer_head",
+  "inputs": {
+   "input": "{tmp}/a.unik"
+  },
+  "files": [
+   "unikmer_head.unik"
+  ],
+  "why": "The other commands refuse a k-mer file whose name does not end in .unik.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/util.go"
+ },
+ {
+  "finding": "N1520",
+  "node": "unikmer_inter",
+  "inputs": {
+   "input": [
+    "{tmp}/a.unik",
+    "{tmp}/b.unik"
+   ]
+  },
+  "files": [
+   "unikmer_inter.unik"
+  ],
+  "why": "The other commands refuse a k-mer file whose name does not end in .unik.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/util.go"
+ },
+ {
+  "finding": "N1520",
+  "node": "unikmer_merge",
+  "inputs": {
+   "input": "{tmp}/a.unik"
+  },
+  "files": [
+   "unikmer_merge.unik"
+  ],
+  "why": "The other commands refuse a k-mer file whose name does not end in .unik.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/util.go"
+ },
+ {
+  "finding": "N1520",
+  "node": "unikmer_rfilter",
+  "inputs": {
+   "input": "{tmp}/a.unik"
+  },
+  "files": [
+   "unikmer_rfilter.unik"
+  ],
+  "why": "The other commands refuse a k-mer file whose name does not end in .unik.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/util.go"
+ },
+ {
+  "finding": "N1520",
+  "node": "unikmer_sample",
+  "inputs": {
+   "input": "{tmp}/a.unik"
+  },
+  "files": [
+   "unikmer_sample.unik"
+  ],
+  "why": "The other commands refuse a k-mer file whose name does not end in .unik.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/util.go"
+ },
+ {
+  "finding": "N1520",
+  "node": "unikmer_sort",
+  "inputs": {
+   "input": "{tmp}/a.unik"
+  },
+  "files": [
+   "unikmer_sort.unik"
+  ],
+  "why": "The other commands refuse a k-mer file whose name does not end in .unik.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/util.go"
+ },
+ {
+  "finding": "N1520",
+  "node": "unikmer_union",
+  "inputs": {
+   "input": [
+    "{tmp}/a.unik",
+    "{tmp}/b.unik"
+   ]
+  },
+  "files": [
+   "unikmer_union.unik"
+  ],
+  "why": "The other commands refuse a k-mer file whose name does not end in .unik.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/util.go"
+ },
+ {
+  "finding": "N1525",
+  "node": "unikmer_rfilter",
+  "inputs": {
+   "input": "{tmp}/a.unik",
+   "data_dir": "{tmp}/tax"
+  },
+  "has": [
+   "--data-dir\n{tmp}/tax"
+  ],
+  "why": "rfilter loads nodes.dmp from the data folder.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/rfilter.go"
+ },
+ {
+  "finding": "N1543",
+  "node": "unikmer_count",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "kmer_len": 21,
+   "data_dir": "{tmp}/tax"
+  },
+  "has": [
+   "--data-dir\n{tmp}/tax"
+  ],
+  "why": "count loads nodes.dmp to compare TaxIds.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/count.go"
+ },
+ {
+  "finding": "N0265",
+  "node": "csvtk_nrow",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "comment_char": "$"
+  },
+  "has": [
+   "--comment-char\n$"
+  ],
+  "why": "A header that starts with '#' is skipped unless another character is given.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/root.go"
+ },
+ {
+  "finding": "N0586",
+  "node": "seqkit_seq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "remove_gaps": true,
+   "gap_letters": "- \\t.N"
+  },
+  "has": [
+   "--gap-letters\n- \t.N"
+  ],
+  "why": "Backslash and t stand for a tab; the tool would delete every t.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/seq.go"
+ },
+ {
+  "finding": "N0606",
+  "node": "seqkit_sum",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "remove_gaps": true,
+   "gap_letters": "- \\t.*N"
+  },
+  "has": [
+   "--gap-letters\n- \t.*N"
+  ],
+  "why": "Backslash and t stand for a tab; the tool would delete every t.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/sum.go"
+ },
+ {
+  "finding": "N0608",
+  "node": "seqkit_tab2fx",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "comment_line_prefix": "[#,//,;]"
+  },
+  "has": [
+   "--comment-line-prefix\n#,//,;"
+  ],
+  "why": "The brackets are not part of the list.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/tab2fx.go"
+ },
+ {
+  "finding": "N0561",
+  "node": "seqkit_merge_slides",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "comment_line_prefix": "[#,//,;]"
+  },
+  "has": [
+   "--comment-line-prefix\n#,//,;"
+  ],
+  "why": "The brackets are not part of the list.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/merge-slides.go"
+ },
+ {
+  "finding": "N1414",
+  "node": "taxonkit_cami_filter",
+  "inputs": {
+   "input": "{tmp}/x.txt",
+   "leaf_ranks": "[species,strain]"
+  },
+  "has": [
+   "--leaf-ranks\nspecies,strain\n"
+  ],
+  "why": "The brackets are not part of the list.",
+  "source": "https://raw.githubusercontent.com/shenwei356/taxonkit/v0.20.0/taxonkit/cmd/cami-filter.go"
+ },
+ {
+  "finding": "N1415",
+  "node": "taxonkit_create_taxdump",
+  "inputs": {
+   "input": "{tmp}/x.txt",
+   "out_dir": "d",
+   "null": "[,NULL,none]"
+  },
+  "has": [
+   "--null\n,NULL,none"
+  ],
+  "why": "The brackets are not part of the list.",
+  "source": "https://raw.githubusercontent.com/shenwei356/taxonkit/v0.20.0/taxonkit/cmd/create-taxdump.go"
+ },
+ {
+  "finding": "N0702",
+  "node": "vcflib_genotypesummary",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0",
+   "type": "GT",
+   "ancestral": "yes"
+  },
+  "has": [
+   "\n-a\n"
+  ],
+  "lacks": [
+   "--ancestral",
+   "yes"
+  ],
+  "why": "The option is a switch; its long form swallows or ignores a value.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/genotypeSummary.cpp"
+ },
+ {
+  "finding": "N0702",
+  "node": "vcflib_genotypesummary",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0",
+   "type": "GT",
+   "ancestral": "false"
+  },
+  "lacks": [
+   "\n-a\n",
+   "--ancestral"
+  ],
+  "why": "The option is a switch, so any text turned it on.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/genotypeSummary.cpp"
+ },
+ {
+  "finding": "N0703",
+  "node": "vcflib_pfst",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0",
+   "background": "1",
+   "type": "GT",
+   "counts": "yes"
+  },
+  "has": [
+   "\n-c\n"
+  ],
+  "lacks": [
+   "--counts",
+   "yes"
+  ],
+  "why": "The option is a switch; its long form swallows or ignores a value.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/pFst.cpp"
+ },
+ {
+  "finding": "N0703",
+  "node": "vcflib_pfst",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0",
+   "background": "1",
+   "type": "GT",
+   "counts": "false"
+  },
+  "lacks": [
+   "\n-c\n",
+   "--counts"
+  ],
+  "why": "The option is a switch, so any text turned it on.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/pFst.cpp"
+ },
+ {
+  "finding": "N0704",
+  "node": "vcflib_smoother",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "format": "pFst",
+   "truncate": "yes"
+  },
+  "has": [
+   "\n-t\n"
+  ],
+  "lacks": [
+   "--truncate",
+   "yes"
+  ],
+  "why": "The option is a switch; its long form swallows or ignores a value.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/smoother.cpp"
+ },
+ {
+  "finding": "N0704",
+  "node": "vcflib_smoother",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "format": "pFst",
+   "truncate": "false"
+  },
+  "lacks": [
+   "\n-t\n",
+   "--truncate"
+  ],
+  "why": "The option is a switch, so any text turned it on.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/smoother.cpp"
+ },
+ {
+  "finding": "N0761",
+  "node": "vcflib_vcfld",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0",
+   "background": "1",
+   "type": "GL",
+   "external": "yes"
+  },
+  "has": [
+   "\n-e\n"
+  ],
+  "lacks": [
+   "--external",
+   "yes"
+  ],
+  "why": "The option is a switch; its long form swallows or ignores a value.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfld.cpp"
+ },
+ {
+  "finding": "N0761",
+  "node": "vcflib_vcfld",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0",
+   "background": "1",
+   "type": "GL",
+   "external": "target"
+  },
+  "lacks": [
+   "\n-e\n",
+   "--external"
+  ],
+  "why": "The option is a switch, so any text turned it on.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfld.cpp"
+ },
+ {
+  "finding": "N0757",
+  "node": "vcflib_vcfroc",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "truth_vcf": "{tmp}/b.vcf",
+   "reference": "{tmp}/r.fa",
+   "complex": "yes"
+  },
+  "has": [
+   "\n-c\n"
+  ],
+  "lacks": [
+   "--complex",
+   "yes"
+  ],
+  "why": "The option is a switch; its long form swallows or ignores a value.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfroc.cpp"
+ },
+ {
+  "finding": "N0757",
+  "node": "vcflib_vcfroc",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "truth_vcf": "{tmp}/b.vcf",
+   "reference": "{tmp}/r.fa",
+   "complex": "false"
+  },
+  "lacks": [
+   "\n-c\n",
+   "--complex"
+  ],
+  "why": "The option is a switch, so any text turned it on.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfroc.cpp"
+ },
+ {
+  "finding": "N0764",
+  "node": "vcflib_vcfrandomsample",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "pseudorandom_seed": "yes"
+  },
+  "has": [
+   "\n-q\n"
+  ],
+  "lacks": [
+   "--pseudorandom-seed",
+   "yes"
+  ],
+  "why": "The option is a switch; its long form swallows or ignores a value.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfrandomsample.cpp"
+ },
+ {
+  "finding": "N0764",
+  "node": "vcflib_vcfrandomsample",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "pseudorandom_seed": "false"
+  },
+  "lacks": [
+   "\n-q\n",
+   "--pseudorandom-seed"
+  ],
+  "why": "The option is a switch, so any text turned it on.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfrandomsample.cpp"
+ },
+ {
+  "finding": "N0770",
+  "node": "vcflib_vcfstreamsort",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "all": "yes"
+  },
+  "has": [
+   "\n-a\n"
+  ],
+  "lacks": [
+   "--all",
+   "yes"
+  ],
+  "why": "The option is a switch; its long form swallows or ignores a value.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfstreamsort.cpp"
+ },
+ {
+  "finding": "N0770",
+  "node": "vcflib_vcfstreamsort",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "all": "false"
+  },
+  "lacks": [
+   "\n-a\n",
+   "--all"
+  ],
+  "why": "The option is a switch, so any text turned it on.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfstreamsort.cpp"
+ },
+ {
+  "finding": "N0217",
+  "node": "csvtk_freq",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "ignore_case": true
+  },
+  "lacks": [
+   "--ignore-case"
+  ],
+  "why": "csvtk 0.31.0 never reads the option.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/freq.go"
+ },
+ {
+  "finding": "N0218",
+  "node": "csvtk_fold",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "fields": "a",
+   "vfield": "b",
+   "ignore_case": true
+  },
+  "lacks": [
+   "--ignore-case"
+  ],
+  "why": "csvtk 0.31.0 never reads the option.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/fold.go"
+ },
+ {
+  "finding": "N0754",
+  "node": "vcflib_vcfremap",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "reference": "{tmp}/r.fa",
+   "repeat_gap_extend": "1"
+  },
+  "has": [
+   "-R\n1"
+  ],
+  "lacks": [
+   "--repeat-gap-extend"
+  ],
+  "why": "The long option takes no value and then crashes on reading one.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfremap.cpp"
+ },
+ {
+  "finding": "N0513",
+  "node": "seqfu_head",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "num": 100.0
+  },
+  "has": [
+   "--num\n100\n"
+  ],
+  "why": "The tool only reads whole numbers.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_head.nim"
+ },
+ {
+  "finding": "N0513",
+  "node": "seqfu_head",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "num": 10.5
+  },
+  "refuses": "use a whole number",
+  "why": "The tool only reads whole numbers.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_head.nim"
+ },
+ {
+  "finding": "N0514",
+  "node": "seqfu_tail",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "num": 100.0
+  },
+  "has": [
+   "--num\n100\n"
+  ],
+  "why": "The tool only reads whole numbers.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_tail.nim"
+ },
+ {
+  "finding": "N0514",
+  "node": "seqfu_tail",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "num": 10.5
+  },
+  "refuses": "use a whole number",
+  "why": "The tool only reads whole numbers.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_tail.nim"
+ },
+ {
+  "finding": "N0480",
+  "node": "seqfu_orf",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "pool_size": 0
+  },
+  "refuses": "use 1 or more",
+  "why": "The tool refuses 0.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_orf.nim"
+ },
+ {
+  "finding": "N0603",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "region": "",
+   "bed": "{tmp}/r.bed"
+  },
+  "has": [
+   "--bed\n{tmp}/r.bed"
+  ],
+  "lacks": [
+   "--region"
+  ],
+  "why": "One of region, bed and gtf is needed; region may stay empty.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ },
+ {
+  "finding": "N0603",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "region": "",
+   "gtf": "{tmp}/r.gtf",
+   "up_stream": 5
+  },
+  "has": [
+   "--gtf\n{tmp}/r.gtf",
+   "--up-stream\n5"
+  ],
+  "lacks": [
+   "--region"
+  ],
+  "why": "One of region, bed and gtf is needed; region may stay empty.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ },
+ {
+  "finding": "N0603",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa"
+  },
+  "refuses": "One of these inputs is needed: region, bed, gtf",
+  "why": "The tool stops without region, bed or gtf.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ },
+ {
+  "finding": "N0603",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "region": "1:12",
+   "gtf": "{tmp}/r.gtf"
+  },
+  "refuses": "Inputs region and gtf cannot be used together",
+  "why": "With a region the tool does not read the GTF file.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ },
+ {
+  "finding": "N0603",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "bed": "{tmp}/r.bed",
+   "gtf": "{tmp}/r.gtf"
+  },
+  "refuses": "Inputs bed and gtf cannot be used together",
+  "why": "With a GTF file the tool does not read the BED file.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ },
+ {
+  "finding": "N0603",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "region": "1:12",
+   "up_stream": 5
+  },
+  "refuses": "Inputs region and up_stream cannot be used together",
+  "why": "The tool stops when a region comes with up_stream, down_stream or only_flank.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ },
+ {
+  "finding": "review",
+  "node": "unikmer_grep",
+  "inputs": {
+   "input": "{tmp}/a.unik",
+   "query": "",
+   "query_file": "{tmp}/q.txt"
+  },
+  "has": [
+   "--query-file\n{tmp}/q.txt"
+  ],
+  "lacks": [
+   "--query\n"
+  ],
+  "why": "One of query, query_file and query_unik_file is needed; query may stay empty.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/grep.go"
+ },
+ {
+  "finding": "review",
+  "node": "unikmer_grep",
+  "inputs": {
+   "input": "{tmp}/a.unik",
+   "query": "",
+   "query_unik_file": "{tmp}/q.unik"
+  },
+  "has": [
+   "--query-unik-file\n{tmp}/q.unik"
+  ],
+  "lacks": [
+   "--query\n"
+  ],
+  "why": "One of query, query_file and query_unik_file is needed; query may stay empty.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/grep.go"
+ },
+ {
+  "finding": "review",
+  "node": "unikmer_grep",
+  "inputs": {
+   "input": "{tmp}/a.unik"
+  },
+  "refuses": "One of these inputs is needed: query, query_file, query_unik_file",
+  "why": "The tool stops without any query.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/grep.go"
+ },
+ {
+  "finding": "N0265",
+  "node": "csvtk_space2tab",
+  "inputs": {
+   "table": "{tmp}/t.txt",
+   "comment_char": "$"
+  },
+  "has": [
+   "--comment-char\n$"
+  ],
+  "why": "A line that starts with '#' is skipped unless another character is given.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/space2tab.go"
+ },
+ {
+  "finding": "N0480",
+  "node": "seqfu_tab",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "comment_sep": "tab",
+   "field_sep": "tab"
+  },
+  "lacks": [
+   "--comment-sep",
+   "--field-sep"
+  ],
+  "why": "The tool takes the word tab as three letters; it uses a real tab when the option is left out.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/v1.28.0/src/fastx_tabulate.nim"
+ },
+ {
+  "finding": "review",
+  "node": "csvtk_sep",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "names": "a,b",
+   "sep": " "
+  },
+  "has": [
+   "--sep\n \n"
+  ],
+  "why": "The tool refuses only an empty separator; a space is one.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/sep.go"
+ },
+ {
+  "finding": "review",
+  "node": "csvtk_replace",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "pattern": "\t",
+   "replacement": "_"
+  },
+  "has": [
+   "--pattern\n\t\n"
+  ],
+  "why": "The tool refuses only an empty pattern; a tab is one.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/replace.go"
+ },
+ {
+  "finding": "review",
+  "node": "csvtk_rename2",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "fields": "1",
+   "pattern": " ",
+   "replacement": "_"
+  },
+  "has": [
+   "--pattern\n \n"
+  ],
+  "why": "The tool refuses only an empty pattern; a space is one.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/rename2.go"
+ },
+ {
+  "finding": "review",
+  "node": "seqkit_replace",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "pattern": " ",
+   "replacement": "_"
+  },
+  "has": [
+   "--pattern\n \n"
+  ],
+  "why": "The tool refuses only an empty pattern; a space is one.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/replace.go"
+ },
+ {
+  "finding": "N0578",
+  "node": "seqkit_sample",
+  "inputs": {
+   "sequence": "{tmp}/a.fa"
+  },
+  "refuses": "One of these inputs is needed: number, proportion",
+  "why": "The number has the default 0, so only the check before the start notices that neither is given.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/sample.go"
+ },
+ {
+  "finding": "N0581",
+  "node": "seqkit_sample2",
+  "inputs": {
+   "sequence": "{tmp}/a.fa"
+  },
+  "refuses": "One of these inputs is needed: number, proportion",
+  "why": "The number has the default 0, so only the check before the start notices that neither is given.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/sample2.go"
+ }
+]

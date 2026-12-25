@@ -1,0 +1,944 @@
+[
+ {
+  "finding": "N0526",
+  "node": "seqkit_bam",
+  "inputs": {
+   "sequence": "{tmp}/a.bam"
+  },
+  "has": [
+   "2> >(tee ",
+   "/seqkit_bam/seqkit_bam.out"
+  ],
+  "lacks": [
+   " -o "
+  ],
+  "why": "bam prints its tables, histograms and statistics to stderr; -o only gets BAM records, so the result was empty",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/bam.go"
+ },
+ {
+  "finding": "N0526",
+  "node": "seqkit_bam",
+  "inputs": {
+   "sequence": "{tmp}/a.bam",
+   "field": "MapQual",
+   "dump": true
+  },
+  "has": [
+   "2> >(tee "
+  ],
+  "lacks": [
+   " -o "
+  ],
+  "why": "bam prints its tables, histograms and statistics to stderr; -o only gets BAM records, so the result was empty",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/bam.go"
+ },
+ {
+  "finding": "N0526",
+  "node": "seqkit_bam",
+  "inputs": {
+   "sequence": "{tmp}/a.bam",
+   "pass": true,
+   "stat": true
+  },
+  "has": [
+   "--stat",
+   "2> >(tee "
+  ],
+  "lacks": [
+   " -o "
+  ],
+  "why": "with pass the BAM records are written to -o",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/bam.go"
+ },
+ {
+  "finding": "N0526",
+  "node": "seqkit_bam",
+  "inputs": {
+   "sequence": "{tmp}/a.bam",
+   "list_fields": true
+  },
+  "has": [
+   "--list-fields",
+   "> ",
+   "/seqkit_bam/seqkit_bam.out"
+  ],
+  "lacks": [
+   " -o ",
+   "2> "
+  ],
+  "why": "list_fields prints to stdout, so the result was empty",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/bam.go"
+ },
+ {
+  "finding": "N0526",
+  "node": "seqkit_bam",
+  "inputs": {
+   "sequence": "{tmp}/a.bam",
+   "tool": "{Dump: {}}"
+  },
+  "has": [
+   "--tool",
+   "> ",
+   "/seqkit_bam/seqkit_bam.out"
+  ],
+  "lacks": [
+   " -o ",
+   "2> "
+  ],
+  "why": "the toolbox opens an -o file only for reading and fails on a missing one; without -o the BAM goes to stdout",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/bam_toolbox.go"
+ },
+ {
+  "finding": "N0526",
+  "node": "seqkit_bam",
+  "inputs": {
+   "sequence": "{tmp}/a.bam",
+   "tool": "{Sink: true, AlnContext: {Ref: ref.fa}}"
+  },
+  "has": [
+   "2> >(tee "
+  ],
+  "lacks": [
+   " -o "
+  ],
+  "why": "a toolbox run with Sink writes no BAM, only its report on stderr",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/bam_toolbox.go"
+ },
+ {
+  "finding": "N0527",
+  "node": "seqkit_bam",
+  "inputs": {
+   "sequence": "{tmp}/a.bam",
+   "stat": true
+  },
+  "has": [
+   "--stat",
+   "2> >(tee "
+  ],
+  "lacks": [
+   " -o "
+  ],
+  "why": "the statistics are printed to stderr and seqkit exits before -o is made, so the step failed",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/bam.go"
+ },
+ {
+  "finding": "N0527",
+  "node": "seqkit_bam",
+  "inputs": {
+   "sequence": "{tmp}/a.bam",
+   "idx_stat": true
+  },
+  "has": [
+   "--idx-stat",
+   "2> >(tee "
+  ],
+  "lacks": [
+   " -o "
+  ],
+  "why": "the statistics are printed to stderr and seqkit exits before -o is made, so the step failed",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/bam.go"
+ },
+ {
+  "finding": "N0527",
+  "node": "seqkit_bam",
+  "inputs": {
+   "sequence": "{tmp}/a.bam",
+   "idx_count": true
+  },
+  "has": [
+   "--idx-count",
+   "2> >(tee "
+  ],
+  "lacks": [
+   " -o "
+  ],
+  "why": "the statistics are printed to stderr and seqkit exits before -o is made, so the step failed",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/bam.go"
+ },
+ {
+  "finding": "N0529",
+  "node": "seqkit_faidx",
+  "inputs": {
+   "sequence": "{tmp}/ref.fa"
+  },
+  "make": {
+   "ref.fa": ">a\nACGT\n"
+  },
+  "files": [
+   "ref.fa.fai"
+  ],
+  "why": "without a region faidx only writes the index next to the file it reads; the -o file stayed empty",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/faidx.go"
+ },
+ {
+  "finding": "N0529",
+  "node": "seqkit_faidx",
+  "inputs": {
+   "sequence": "{tmp}/ref.fa"
+  },
+  "make": {
+   "ref.fa": ">a\nACGT\n"
+  },
+  "has": [
+   "ln -sfn {tmp}/ref.fa ",
+   "seqkit faidx --update-faidx ",
+   "/seqkit_faidx/ref.fa"
+  ],
+  "lacks": [
+   " -o "
+  ],
+  "why": "without a region faidx only writes the index next to the file it reads; the -o file stayed empty",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/faidx.go"
+ },
+ {
+  "finding": "N0529",
+  "node": "seqkit_faidx",
+  "inputs": {
+   "sequence": "{tmp}/ref.fa",
+   "full_head": true
+  },
+  "make": {
+   "ref.fa": ">a\nACGT\n"
+  },
+  "files": [
+   "ref.fa.seqkit.fai"
+  ],
+  "why": "the full-head index has another name",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/faidx.go"
+ },
+ {
+  "finding": "N0532",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": [
+    "{tmp}/r1.fq.gz",
+    "{tmp}/r2.fq.gz"
+   ],
+   "pattern": "x"
+  },
+  "has": [
+   " {tmp}/r1.fq.gz {tmp}/r2.fq.gz"
+  ],
+  "lacks": [
+   "["
+  ],
+  "why": "a list of reads was written as one argument, a Python list as text",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0532",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": [
+    "{tmp}/r1.fq.gz"
+   ],
+   "pattern": "x"
+  },
+  "has": [
+   " {tmp}/r1.fq.gz"
+  ],
+  "lacks": [
+   "["
+  ],
+  "why": "Input FASTQ and the trimmers hand on a list even for one file",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0533",
+  "node": "seqkit_head",
+  "inputs": {
+   "input": [
+    "{tmp}/r1.fq.gz"
+   ]
+  },
+  "has": [
+   "ln -sf {tmp}/r1.fq.gz input."
+  ],
+  "lacks": [
+   "["
+  ],
+  "why": "a one-file list was linked under the text of the Python list, a file that is not there",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/head.go"
+ },
+ {
+  "finding": "N0533",
+  "node": "seqkit_head",
+  "inputs": {
+   "input": [
+    "{tmp}/r1.fq.gz",
+    "{tmp}/r2.fq.gz"
+   ]
+  },
+  "refuses": "one file",
+  "why": "the node links one file under one name, so a longer list cannot be read",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/head.go"
+ },
+ {
+  "finding": "N0534",
+  "node": "seqkit_fx2tab",
+  "inputs": {
+   "input": [
+    "{tmp}/r1.fq.gz"
+   ]
+  },
+  "has": [
+   "ln -sf {tmp}/r1.fq.gz input."
+  ],
+  "lacks": [
+   "["
+  ],
+  "why": "a one-file list was linked under the text of the Python list, a file that is not there",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/fx2tab.go"
+ },
+ {
+  "finding": "N0534",
+  "node": "seqkit_fx2tab",
+  "inputs": {
+   "input": [
+    "{tmp}/r1.fq.gz",
+    "{tmp}/r2.fq.gz"
+   ]
+  },
+  "refuses": "one file",
+  "why": "the node links one file under one name, so a longer list cannot be read",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/fx2tab.go"
+ },
+ {
+  "finding": "N0535",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": [
+    "{tmp}/r1.fq.gz"
+   ],
+   "pattern": "ACGT"
+  },
+  "has": [
+   "ln -sf {tmp}/r1.fq.gz input."
+  ],
+  "lacks": [
+   "["
+  ],
+  "why": "a one-file list was linked under the text of the Python list, a file that is not there",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0535",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": [
+    "{tmp}/r1.fq.gz",
+    "{tmp}/r2.fq.gz"
+   ],
+   "pattern": "ACGT"
+  },
+  "refuses": "one file",
+  "why": "the node links one file under one name, so a longer list cannot be read",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0536",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fastq.gz",
+   "pattern": "x"
+  },
+  "has": [
+   " -o ",
+   "/run/seqkit_grep/grep.fastq.gz"
+  ],
+  "lacks": [
+   " > "
+  ],
+  "why": "stdout is plain text also when the file name ends in .gz",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0536",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fastq.gz",
+   "pattern": "x",
+   "count": true
+  },
+  "has": [
+   " -o ",
+   "/run/seqkit_grep/count.txt"
+  ],
+  "lacks": [
+   " > "
+  ],
+  "why": "the count is written through -o as well",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0537",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fastq.gz",
+   "pattern": "x"
+  },
+  "files": [
+   "grep.fastq.gz"
+  ],
+  "why": "grep writes records in the format of the input; FASTQ results were named and typed as FASTA",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0537",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "x"
+  },
+  "files": [
+   "grep.fasta"
+  ],
+  "why": "grep writes records in the format of the input; FASTQ results were named and typed as FASTA",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0537",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/seqkit_sample.out",
+   "pattern": "x"
+  },
+  "make": {
+   "seqkit_sample.out": "@r\nACGT\n+\nIIII\n"
+  },
+  "files": [
+   "grep.fastq"
+  ],
+  "why": "a name such as .out says nothing, the file does",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0537",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": [
+    "{tmp}/r1.fq",
+    "{tmp}/r2.fq"
+   ],
+   "pattern": "x"
+  },
+  "files": [
+   "grep.fastq"
+  ],
+  "why": "a list is named after its first file",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0539",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "A{2,}",
+   "use_regexp": true
+  },
+  "has": [
+   "--pattern '\"A{2,}\"'"
+  ],
+  "why": "--pattern is read as CSV, so a comma split one pattern into two",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0539",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "A{2,}",
+   "by_name": true
+  },
+  "has": [
+   "--pattern '\"A{2,}\"'"
+  ],
+  "why": "--pattern is read as CSV, so a comma split one pattern into two",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0539",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "\"A{2,}\",\"T\"",
+   "use_regexp": true
+  },
+  "has": [
+   "--pattern '\"A{2,}\",\"T\"'"
+  ],
+  "why": "a pattern that is quoted already stays as it is",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0540",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_file": "{tmp}/ids.txt"
+  },
+  "make": {
+   "ids.txt": "a\n"
+  },
+  "has": [
+   "--pattern-file {tmp}/ids.txt"
+  ],
+  "lacks": [
+   "--pattern ''"
+  ],
+  "why": "a connected pattern file was ignored and an empty pattern searched instead",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0540",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa"
+  },
+  "refuses": "pattern_file",
+  "why": "with nothing to search for the run succeeded with no records",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0540",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "by_seq": true
+  },
+  "has": [
+   "--pattern ''",
+   "--by-seq"
+  ],
+  "why": "an empty pattern searched in sequences finds empty records, which the help asks for",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0540",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_mode": "file"
+  },
+  "refuses": "pattern_file",
+  "why": "file mode without a file",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0541",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "A.G",
+   "use_regexp": true,
+   "by_seq": true,
+   "degenerate": true
+  },
+  "refuses": "use_regexp and degenerate",
+  "why": "seqkit refuses -r with -d",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0541",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "A.G",
+   "use_regexp": true,
+   "by_seq": true,
+   "max_mismatch": 2
+  },
+  "refuses": "use_regexp and max_mismatch",
+  "why": "seqkit refuses -r with -m above 0",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0571",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "ACGTACGT",
+   "region": "1:100",
+   "max_mismatch": 2
+  },
+  "has": [
+   "--max-mismatch 2"
+  ],
+  "why": "a region or a mismatch above 0 makes seqkit search sequences, but the mismatches were dropped",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0571",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "ACGTACGT",
+   "max_mismatch": 1
+  },
+  "has": [
+   "--max-mismatch 1"
+  ],
+  "why": "a region or a mismatch above 0 makes seqkit search sequences, but the mismatches were dropped",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0571",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "ACGTACGT",
+   "degenerate": true,
+   "max_mismatch": 2
+  },
+  "refuses": "degenerate and max_mismatch",
+  "why": "seqkit refuses -d with -m above 0; the mismatches were dropped",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0540",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_file": "{tmp}/re.txt",
+   "use_regexp": true
+  },
+  "make": {
+   "re.txt": "^chr[0-9]+$\n"
+  },
+  "has": [
+   "--pattern-file {tmp}/re.txt --use-regexp"
+  ],
+  "why": "seqkit reads -r for a pattern file too; without it the expressions were compared as plain text",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0540",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_mode": "file",
+   "pattern_file": "{tmp}/re.txt",
+   "use_regexp": true
+  },
+  "make": {
+   "re.txt": "^chr[0-9]+$\n"
+  },
+  "has": [
+   "--pattern-file {tmp}/re.txt --use-regexp"
+  ],
+  "why": "seqkit reads -r for a pattern file too; without it the expressions were compared as plain text",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0541",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_file": "{tmp}/re.txt",
+   "use_regexp": true,
+   "degenerate": true
+  },
+  "make": {
+   "re.txt": "^chr[0-9]+$\n"
+  },
+  "refuses": "use_regexp and degenerate",
+  "why": "seqkit refuses the pair for a pattern file as well",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0541",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_mode": "file",
+   "pattern_file": "{tmp}/re.txt",
+   "use_regexp": true,
+   "max_mismatch": 1
+  },
+  "make": {
+   "re.txt": "^chr[0-9]+$\n"
+  },
+  "refuses": "use_regexp and max_mismatch",
+  "why": "seqkit refuses the pair for a pattern file as well",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0571",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "read 1",
+   "by_name": true,
+   "max_mismatch": 2
+  },
+  "refuses": "by_name and max_mismatch",
+  "why": "a mismatch above 0 makes seqkit search the sequences and ignore -n, so the names were not searched",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0542",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_file": "{tmp}/motifs.fa"
+  },
+  "make": {
+   "motifs.fa": ">m\nACGT\n"
+  },
+  "has": [
+   "--pattern-file {tmp}/motifs.fa"
+  ],
+  "lacks": [
+   "--pattern ''"
+  ],
+  "why": "a connected pattern file was ignored in the default mode",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0542",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa"
+  },
+  "refuses": "pattern_file",
+  "why": "seqkit needs a motif; the message now names the inputs",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0543",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "A{2,}",
+   "use_regexp": true
+  },
+  "has": [
+   "--pattern '\"A{2,}\"'"
+  ],
+  "why": "--pattern is read as CSV, so a comma split one motif into two",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0544",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "ACGT",
+   "use_regexp": true,
+   "max_mismatch": 1
+  },
+  "refuses": "use_regexp and max_mismatch",
+  "why": "seqkit refuses -r with -m above 0",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0544",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "ACGT",
+   "use_regexp": true,
+   "use_fmi": true
+  },
+  "refuses": "use_regexp and use_fmi",
+  "why": "seqkit refuses -r with -F",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0544",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "ACGT",
+   "max_mismatch": 2
+  },
+  "has": [
+   "--pattern ACGT --max-mismatch 2 "
+  ],
+  "why": "without use_regexp the mismatches are passed as before",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0570",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "ACGR",
+   "degenerate": true,
+   "max_mismatch": 2
+  },
+  "refuses": "degenerate and max_mismatch",
+  "why": "seqkit refuses -d with -m above 0; the mismatches were dropped",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0542",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_file": "{tmp}/re.fa",
+   "use_regexp": true
+  },
+  "make": {
+   "re.fa": ">m\nA[TU]G\n"
+  },
+  "has": [
+   "--pattern-file {tmp}/re.fa --use-regexp"
+  ],
+  "why": "seqkit reads -r for a pattern file too; without it the expressions were compared as plain text",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0542",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_mode": "file",
+   "pattern_file": "{tmp}/re.fa",
+   "use_regexp": true
+  },
+  "make": {
+   "re.fa": ">m\nA[TU]G\n"
+  },
+  "has": [
+   "--pattern-file {tmp}/re.fa --use-regexp"
+  ],
+  "why": "seqkit reads -r for a pattern file too; without it the expressions were compared as plain text",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0544",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_file": "{tmp}/re.fa",
+   "use_regexp": true,
+   "max_mismatch": 1
+  },
+  "make": {
+   "re.fa": ">m\nA[TU]G\n"
+  },
+  "refuses": "use_regexp and max_mismatch",
+  "why": "seqkit refuses the pair for a pattern file as well",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0544",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_mode": "file",
+   "pattern_file": "{tmp}/re.fa",
+   "use_regexp": true,
+   "use_fmi": true
+  },
+  "make": {
+   "re.fa": ">m\nA[TU]G\n"
+  },
+  "refuses": "use_regexp and use_fmi",
+  "why": "seqkit refuses the pair for a pattern file as well",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0545",
+  "node": "seqkit_fx2tab",
+  "inputs": {
+   "input": "{tmp}/r.fq",
+   "base_percentages": "A,T",
+   "base_counts": "A, N"
+  },
+  "has": [
+   "-B A,T",
+   "-C A,N"
+  ],
+  "why": "the commas were removed, so A and T were counted in one column",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/fx2tab.go"
+ },
+ {
+  "finding": "N0546",
+  "node": "seqkit_fx2tab",
+  "inputs": {
+   "input": "{tmp}/r.fq",
+   "qual_ascii_base": 0
+  },
+  "refuses": "qual_ascii_base",
+  "why": "seqkit reads this as a number above 0",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/fx2tab.go"
+ },
+ {
+  "finding": "N0547",
+  "node": "seqkit_head",
+  "inputs": {
+   "input": "{tmp}/a.fasta"
+  },
+  "files": [
+   "head.fasta"
+  ],
+  "why": "head keeps the format of the input; FASTA came out as FASTA text in head.fastq.gz",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/head.go"
+ },
+ {
+  "finding": "N0547",
+  "node": "seqkit_head",
+  "inputs": {
+   "input": "{tmp}/a.fna.gz"
+  },
+  "files": [
+   "head.fasta.gz"
+  ],
+  "why": "head keeps the format of the input; FASTA came out as FASTA text in head.fastq.gz",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/head.go"
+ },
+ {
+  "finding": "N0547",
+  "node": "seqkit_head",
+  "inputs": {
+   "input": "{tmp}/a.fasta",
+   "output_ext": "fastq.gz"
+  },
+  "files": [
+   "head.fastq.gz"
+  ],
+  "why": "a stored name is kept",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/head.go"
+ },
+ {
+  "finding": "N0552",
+  "node": "seqkit_mutate",
+  "inputs": {
+   "sequence": "{tmp}/r.fa",
+   "deletion": "1:2",
+   "insertion": "0:AC"
+  },
+  "refuses": "deletion and insertion",
+  "why": "seqkit refuses a deletion together with an insertion",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/mutate.go"
+ },
+ {
+  "finding": "N0553",
+  "node": "seqkit_pair",
+  "inputs": {
+   "read1": "{tmp}/a/seqkit_sample.out",
+   "read2": "{tmp}/b/seqkit_sample.out"
+  },
+  "refuses": "different names",
+  "why": "seqkit writes each mate under its input name, so two files of one name overwrote each other",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/pair.go"
+ },
+ {
+  "finding": "N0554",
+  "node": "seqkit_rename",
+  "inputs": {
+   "sequence": "{tmp}/r.fa",
+   "multiple_outfiles": true
+  },
+  "lacks": [
+   "--multiple-outfiles"
+  ],
+  "has": [
+   "\n-o\n"
+  ],
+  "why": "with -m seqkit never writes the -o file the node returns",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/rename.go"
+ }
+]

@@ -60,7 +60,8 @@ import re
 import sys
 
 from scripts.dump_tool_help import probe_value_flags
-from scripts.generate_subcommand_nodes import build_node
+from scripts.generate_subcommand_nodes import build_node, summary
+from scripts.node_corrections import refuse_unused
 
 VERSION = "1.0.15"
 DOCUMENTATION_URL = "https://github.com/vcflib/vcflib"
@@ -72,7 +73,7 @@ IMAGE = ("quay.io/biocontainers/vcflib@sha256:"
 # others, in the same file.
 INFO_FLAG = re.compile(
     r"^INFO:\s*(?P<kind>required|optional)[:,]\s*"
-    r"(?P<short>[A-Za-z0-9]),(?P<long>[A-Za-z0-9][A-Za-z0-9-]*)\s+--\s*(?P<desc>.*)$"
+    r"(?P<short>[A-Za-z0-9]),(?P<long>[A-Za-z0-9][A-Za-z0-9-]*)(?:\s+\w+)?\s+--\s*(?P<desc>.*)$"
 )
 # Some GPAT tools declare the short name only: `INFO: required: -f   -- desc`.
 # There is no long form, so the node has to render the single-dash token.
@@ -147,19 +148,26 @@ STOP_SECTIONS = re.compile(r"^\s*(Type:|Version|Contact|Notes|Support|Contributi
 # exit 0, and a trailing positional is ignored rather than rejected, so the earlier
 # form worked too but said the same thing twice.
 INPUT_FLAG_NAMES = ("file", "input", "infile", "vcf-file")
-# A trailing `[0.01]` or `(150)` in a description is the default value.
+# A trailing `[0.01]`, `(150)` or `(default 30)` in a description is the default value.
 TRAILING_DEFAULT = re.compile(r"[\[(](?P<value>[^\]()]{1,24})[\])]\s*\.?\s*$")
+SAID_SWITCH = re.compile(r"(?:switch|flag)\s*:\s*")
+SAID_DEFAULT = re.compile(r"default(?:\s+is|\s*[:=])?\s*(?P<value>\S+)$", re.I)
 
 
-def _split_default(desc: str) -> tuple[str, str | None]:
-    match = TRAILING_DEFAULT.search(desc)
-    if not match:
-        return desc, None
-    value = match.group("value").strip()
-    # Only treat it as a default if it looks like one, not prose in brackets.
-    if not re.fullmatch(r"-?[\w.*+/ ]{1,20}", value):
-        return desc, None
-    return desc[:match.start()].strip(), value
+def _take_default(flag: dict) -> None:
+    """Move a default at the end of an option's text to where it belongs."""
+    match = TRAILING_DEFAULT.search(flag["description"])
+    if not match or flag["default"] is not None:
+        return
+    shown = match.group("value").strip()
+    said = SAID_DEFAULT.fullmatch(shown)
+    value = said.group("value") if said else shown
+    # Only treat it as a default if it says so or is a number, not prose in brackets.
+    if not said and not re.fullmatch(r"-?\d[\d.]*(?:[eE][-+]?\d+)?", value) or value.lower() == "unlimited":
+        return
+    flag["default"] = value
+    flag["shown_default"] = shown
+    flag["description"] = flag["description"][:match.start()].strip()
 
 
 def _describe(text: str) -> str:
@@ -178,7 +186,8 @@ def _describe(text: str) -> str:
     if from_info:
         return from_info
     in_warning = False
-    for line in text.splitlines():
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
         stripped = line.strip()
         if stripped.startswith("WARNING:"):
             in_warning = True
@@ -194,7 +203,7 @@ def _describe(text: str) -> str:
             continue
         if NOT_A_DESCRIPTION.search(stripped):
             continue
-        return stripped[:200]
+        return summary(lines[index:])
     return ""
 
 
@@ -217,10 +226,8 @@ def _info_description(text: str) -> str:
                 if stripped.startswith(("-", "=", "*")):
                     break
                 collected.append(stripped)
-                if len(" ".join(collected)) > 60:
-                    break
             if collected:
-                return " ".join(collected)[:200]
+                return summary(collected)
     return ""
 
 
@@ -270,18 +277,22 @@ def parse_info(text: str) -> dict | None:
             short = match.group("short")
             long_name = short
             short_only = True
-        desc, default = _split_default(match.group("desc").strip())
+        # The page calls the option a switch, but the input of the node is a text. The node then
+        # writes the short option or nothing: some of the long ones swallow the next argument.
+        said = SAID_SWITCH.match(match.group("desc"))
         is_switch = long_name in switches or short in switches
         flags.append({
             "short": short,
             "long": long_name,
             "type": "bool" if is_switch else "string",
-            "description": desc[:200],
-            "default": default,
+            "description": match.group("desc")[said.end() if said else 0:].strip(),
+            "default": None,
             "global": False,
             "required": match.group("kind") == "required",
             "short_only": short_only,
+            "switch": bool(said) and not is_switch,
         })
+        _take_default(flags[-1])
     if not flags:
         return None
     return {"description": _describe(text), "usage": usage, "flags": flags}
@@ -299,21 +310,21 @@ def parse_args_table(text: str) -> dict | None:
         match = ARGS_FLAG.match(line)
         if match:
             metavar = match.group("type")
-            desc, default = _split_default(match.group("desc").strip())
             flags.append({
                 "short": match.group("short"),
                 "long": match.group("long"),
                 "type": (METAVAR_TYPES.get(metavar, "string") if metavar else "bool"),
-                "description": desc[:200],
-                "default": default,
+                "description": match.group("desc").strip(),
+                "default": None,
                 "global": False,
                 # No metavar in the help: the flag is either a switch or a value flag
                 # the author left undocumented. Resolved by probing the tool.
                 "metavar_missing": metavar is None,
             })
+            _take_default(flags[-1])
         elif flags and line.startswith(" " * 20):
-            flags[-1]["description"] = (flags[-1]["description"] + " " +
-                                        line.strip())[:240]
+            flags[-1]["description"] = f"{flags[-1]['description']} {line.strip()}".strip()
+            _take_default(flags[-1])
     if not flags:
         return None
     return {"description": _describe(text), "usage": _usage(text), "flags": flags}
@@ -328,19 +339,19 @@ def parse_params_block(text: str) -> dict | None:
     for line in lines[start + 1:]:
         match = PARAMS_FLAG.match(line)
         if match:
-            desc, default = _split_default(match.group("desc").strip())
             flags.append({
                 "short": match.group("short"),
                 "long": match.group("long"),
                 "type": METAVAR_TYPES.get(match.group("type").upper(), "string"),
-                "description": desc[:200],
-                "default": default,
+                "description": match.group("desc").strip(),
+                "default": None,
                 "global": False,
                 "required": match.group("kind") == "required",
             })
+            _take_default(flags[-1])
         elif flags and line.startswith(" " * 20):
-            flags[-1]["description"] = (flags[-1]["description"] + " " +
-                                        line.strip())[:240]
+            flags[-1]["description"] = f"{flags[-1]['description']} {line.strip()}".strip()
+            _take_default(flags[-1])
     if not flags:
         return None
     return {"description": _describe(text), "usage": _usage(text), "flags": flags}
@@ -465,6 +476,7 @@ def main() -> None:
             (args.family / f"{info['node_id']}.py").write_text(
                 body, encoding="utf-8", newline="\n")
 
+    refuse_unused("vcflib_", [r["node_id"] for r in results if r["status"] == "generated"])
     dialects = Counter(r["dialect"] for r in results)
     statuses = Counter(r["status"] for r in results)
     manifest = {

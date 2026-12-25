@@ -1,4 +1,4 @@
-"""COPASI 4.46 Build 300 batch simulation."""
+"""COPASI 4.45 Build 298 batch simulation."""
 
 from __future__ import annotations
 

@@ -41,7 +41,7 @@ class SBOLDesignImportNode(SyntheticBiologyCommandNode):
     GIT_URL = "https://github.com/SynBioDex/pySBOL3.git"
     SOURCE_URL = f"https://github.com/SynBioDex/pySBOL3/tree/{GIT_COMMIT}"
     RELEASE_TAG_URL = "https://github.com/SynBioDex/pySBOL3/tree/v1.1"
-    DOCUMENTATION_URL = "https://pysbol3.readthedocs.io/en/v1.1/"
+    DOCUMENTATION_URL = "https://pysbol3.readthedocs.io/en/stable/"
     LICENSE = "MIT"
     LICENSE_URL = f"https://github.com/SynBioDex/pySBOL3/blob/{GIT_COMMIT}/LICENSE.txt"
     UPSTREAM_SOURCE = "setup.py; sbol3/constants.py; sbol3/config.py; sbol3/document.py; sbol3/validation.py"

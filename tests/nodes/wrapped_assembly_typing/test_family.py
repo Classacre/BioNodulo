@@ -45,7 +45,7 @@ EXPECTED_OUTPUTS = {
     "checkm_tree_qa": ("output_f1.tsv",),
     "cherri_eval": ("cherri_eval/evaluation/evaluation_results_eval_rri.csv",),
     "cherri_train": ("model.tgz",),
-    "chewbbaca_allelecall": ("output", "output"),
+    "chewbbaca_allelecall": ("output/results_alleles.tsv", "output/logging_info.txt"),
     "chewbbaca_allelecallevaluator": ("output.html",),
     "chewbbaca_createschema": ("output/schema_seed.zip",),
     "chewbbaca_downloadschema": ("schema_seed.zip",),
@@ -279,6 +279,7 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
             ]
         },
         "chewbbaca_downloadschema": {"species_id": "1"},
+        "chewbbaca_joinprofiles": {"input1": ["/inputs/run_1.tsv", "/inputs/run_2.tsv"]},
         "chewbbaca_nsstats": {"mode": "species"},
         "chira_extract": {
             "ref_type": "split",

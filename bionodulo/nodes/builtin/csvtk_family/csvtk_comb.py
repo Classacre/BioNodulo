@@ -34,7 +34,7 @@ class CsvtkCombNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
 
             },
             "optional": {
@@ -48,8 +48,9 @@ class CsvtkCombNode(CsvtkBase):
                 ),
                 "ignore_case": ('BOOLEAN', {'description': 'ignore-case', 'default': False}),
                 "nat_sort": ('BOOLEAN', {'description': 'sort items in natural order', 'default': False}),
-                "number": ('INT', {'description': 'number of items in a combination, 0 for no limit, i.e., return all combinations (default 2)', 'default': ''}),
+                "number": ('INT', {'description': 'number of items in a combination; 0 gives one combination with all items of the row', 'default': 2}),
                 "sort": ('BOOLEAN', {'description': 'sort items in a combination', 'default': False}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
