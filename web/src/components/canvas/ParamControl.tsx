@@ -27,7 +27,7 @@ import { useId, type ChangeEvent, type FocusEvent, type KeyboardEvent, type Reac
 import { useTranslation } from 'react-i18next';
 import type { InputSpec } from '../../types';
 import {
-  formatJsonWidgetValue, isColorParam, parseJsonWidgetValue, parseNumericWidgetValue, toHexColor,
+  chosenValue, formatJsonWidgetValue, isColorParam, parseJsonWidgetValue, parseNumericWidgetValue, toHexColor,
 } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
 import { isBlankValue, requiredParamUnset, stepNumber, validateNumber } from '../../utils/paramValidation';
@@ -81,17 +81,6 @@ export interface ParamControlProps {
   optional: boolean;
   onCommit: (value: unknown) => void;
   variant: ParamControlVariant;
-}
-
-/**
- * The option a choice names, as the catalogue gives it: the browser hands over
- * its text. A parameter that is a number gets a number also where the
- * catalogue writes its options as text; the empty choice is no value.
- */
-function chosenValue(spec: InputSpec, text: string): string | number | undefined {
-  const chosen = spec.options?.find(option => String(option) === text);
-  if (typeof chosen !== 'string' || (spec.type !== 'INT' && spec.type !== 'FLOAT')) return chosen;
-  return parseNumericWidgetValue(chosen, spec.type) ?? chosen;
 }
 
 export default function ParamControl({ pKey, spec, value, optional, onCommit, variant }: ParamControlProps) {

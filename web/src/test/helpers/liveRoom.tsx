@@ -59,7 +59,7 @@ export interface LiveRoom {
   nodes: () => { tab: Array<[string, unknown]>; room: Array<[string, unknown]> };
   /** An edit on the canvas, as App makes one; `step: false` leaves it waiting for its undo step. */
   edit: (change: (tab: Workflow) => Partial<Workflow>, options?: { step?: boolean }) => void;
-  /** An edit that does not go through the undo history, as a node dialog makes one (App's editNodes). */
+  /** An edit that does not go through the undo history. */
   dialogEdit: (change: (nodes: WorkflowNode[]) => WorkflowNode[]) => void;
   /** A collaborator's change, made on the server and delivered; `drawn: false` hands it over inside the caller's act(). */
   collaborator: (change: (room: Y.Doc) => void, options?: { drawn?: boolean }) => void;
