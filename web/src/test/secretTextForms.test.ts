@@ -360,6 +360,10 @@ describe('a text built against the rule', () => {
     'brackets in quotes of two kinds': n => `{${`'{':'{"',`.repeat(n)}${LAST_NAME}`,
     'brackets in quotes of three kinds': n => `${String.raw`{'{"{\"`.repeat(n)}${LAST_NAME}`,
     'quotes in angle brackets': n => `{${`"{'a':'":<',>,`.repeat(n)}${LAST_NAME}`,
+    'objects that Python shortens': n => (
+      `jobs=[${Array.from({ length: n }, (_, i) => `<Job {'id': ${i}, 'state': 'ok', ...>`).join(', ')}${LAST_NAME}`),
+    'objects cut off in angle brackets': n => `{'a':1${",<{'a':1,>".repeat(n)}${LAST_NAME}`,
+    'objects cut off in angle brackets in front of a call': n => `{'a':1${",<{'a':1,>()".repeat(n)}${LAST_NAME}`,
     'backslashes in a dictionary': n => `{'a':'${'\\'.repeat(n)}${LAST_NAME}`,
     'objects in escaped quotes that never close': n => `${String.raw`{\"a\":`.repeat(n)}${LAST_NAME}`,
     'numbers under the name of a password': n => `{"password":[${'1,'.repeat(n)}"x"]`,

@@ -177,6 +177,10 @@ LONG_LINES = {
     "brackets in quotes of two kinds": lambda size: "{" + "'{':'{\"'," * (size // 10) + LAST,
     "brackets in quotes of three kinds": lambda size: "{'{\"{\\\"" * (size // 7) + LAST,
     "quotes in angle brackets": lambda size: "{" + "\"{'a':'\":<',>," * (size // 14) + LAST,
+    "objects that Python shortens": lambda size: (
+        "jobs=[" + ", ".join(f"<Job {{'id': {n}, 'state': 'ok', ...>" for n in range(size // 34)) + LAST),
+    "objects cut off in angle brackets": lambda size: "{'a':1" + ",<{'a':1,>" * (size // 10) + LAST,
+    "objects cut off in angle brackets in front of a call": lambda size: "{'a':1" + ",<{'a':1,>()" * (size // 12) + LAST,
     "backslashes in a dictionary": lambda size: "{'a':'" + "\\" * size + LAST,
     "numbers under the name of a password": lambda size: '{"password":[' + "1," * (size // 2) + '"x"]',
 }

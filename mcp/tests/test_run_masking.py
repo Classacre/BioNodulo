@@ -85,34 +85,54 @@ class RunMaskingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({**page, "logs": None}, {**self.answer, "logs": None})
         self.client.get.assert_awaited_once_with("/api/runs/r1/logs", params={"offset": 10, "limit": 16})
 
-    async def test_a_very_long_line_of_the_local_log_is_cut_and_says_so(self):
-        async def read(*messages):
-            logs = [{"node_id": "c", "stream": "stdout", "level": "info", "message": text, "timestamp": TIME} for text in messages]
-            self.answer = {"run_id": "r1", "logs": logs, "total": len(logs), "offset": 0, "limit": 200, "has_more": False}
-            return [entry["message"] for entry in (await server.desktop_get_run_logs("r1"))["logs"]]
+    async def read_local_log(self, *messages):
+        logs = [{"node_id": "c", "stream": "stdout", "level": "info", "message": text, "timestamp": TIME} for text in messages]
+        self.answer = {"run_id": "r1", "logs": logs, "total": len(logs), "offset": 0, "limit": 200, "has_more": False}
+        return [entry["message"] for entry in (await server.desktop_get_run_logs("r1"))["logs"]]
 
+    async def test_a_very_long_line_of_the_local_log_is_cut_and_says_so(self):
+        read = self.read_local_log
         row = '{"name": "API_KEY", "value": "Kq7fakeKey22", "n": 1}, '
         long = f"rows [{row * 8000}]"
         first, cut, last = await read("start", long, "done")
 
         self.assertEqual((first, last), ("start", "done"))
         self.assertTrue(cut.startswith('rows [{"name": "API_KEY", "value": "***", "n": 1}, '))
-        self.assertTrue(cut.endswith(f" [... {len(long) - LOG_LINE_MAX_CHARS} more characters]"))
+        # The characters are those of the masked line, in which each of the 8,000 values is three long.
+        masked = len(long) - 8000 * (len("Kq7fakeKey22") - len("***"))
+        self.assertTrue(cut.endswith(f" [... {masked - LOG_LINE_MAX_CHARS} more characters]"))
         self.assertNotIn("Kq7fake", cut)
-        self.assertGreater(len(cut), LOG_LINE_MAX_CHARS / 2)
-        self.assertLess(len(cut), LOG_LINE_MAX_CHARS + 100)
+        self.assertEqual(cut.index(" [... "), LOG_LINE_MAX_CHARS)
 
         # Wherever the line ends, no first part of a credential is left whose end would have given it away.
         filled = "reads=12 " * (LOG_LINE_MAX_CHARS // 9 + 1000)
         for beginning, end in (("https://ada:Kq7fakeKey22", "@host/x"), ("sk-live-Kq7fake", "Kq7fakeKey22")):
-            for place in (LOG_LINE_MAX_CHARS, LOG_LINE_MAX_CHARS + 4 * 1024):
-                [shown] = await read(f"{filled[: place - len(beginning) - 1]} {beginning}{end}{' reads=12' * 1000}")
-                self.assertNotIn("Kq7fake", shown, (beginning, place))
-                self.assertTrue(shown.endswith(" more characters]"))
-        # A long line of which nothing is left to show says so too, and a shorter one stays whole.
-        self.assertEqual(await read("password=" + "Kq7fakeKey22" * 9000), ["*** [... 42473 more characters]"])
+            [shown] = await read(f"{filled[: LOG_LINE_MAX_CHARS - len(beginning) - 1]} {beginning}{end}{' reads=12' * 1000}")
+            self.assertNotIn("Kq7fake", shown, beginning)
+            self.assertTrue(shown.endswith(" more characters]"))
+        # A line that is short once it is masked needs no cut, and an ordinary one stays as it is.
+        self.assertEqual(await read("password=" + "Kq7fakeKey22" * 9000), ["password=***"])
         ordinary = "reads=12 " * (LOG_LINE_MAX_CHARS // 9)
         self.assertEqual(await read(ordinary), [ordinary])
+
+    async def test_the_end_of_a_very_long_line_still_hides_what_the_next_lines_hold(self):
+        long = "ACGT" * 20_000
+        pair = ('"name": "API_KEY",', '"value": "Kq7fakeKey22"')
+        for name, lines in {
+            "an object over several lines": ("start", "{", f'"seq": "{long}",', *pair, "}"),
+            "a pair whose name ends the long line": ("start", "{", f'"seq": "{long}", {pair[0]}', pair[1], "}"),
+            "an object in a list": ("start", '{"env": [', "{", f'"seq": "{long}",', *pair, "}", "]}"),
+            "a group of credentials": ("start", "{", '"credentials": {', f'"seq": "{long}",', '"blob": "Kq7fakeKey22"', "}}"),
+            "a page that begins with such a group": ('"credentials": {', f'"seq": "{long}",', '"blob": "Kq7fakeKey22"', "}"),
+            "a page that is one object, whose group begins on the long line": (
+                f'{{"credentials": {{"seq":"{long}",', '"user2":"Kq7fakeKey22"}}'),
+            "a private key whose end is on the next page": (
+                "start", f"{long} -----BEGIN RSA PRIVATE KEY-----", "MIIEKq7fakeKey22", "Kq7fakeKey22=="),
+        }.items():
+            with self.subTest(name):
+                shown = await self.read_local_log(*lines)
+                self.assertEqual(len(shown), len(lines))
+                self.assertNotIn("Kq7fake", "\n".join(shown))
 
     async def test_the_status_of_a_cloud_run_hides_what_its_log_text_holds(self):
         starts = [f"[{TIME}] {'ERROR' if number % 2 else 'INFO'}: " for number in range(len(LOG))]

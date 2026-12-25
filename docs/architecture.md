@@ -1474,7 +1474,9 @@ Masking takes time with the length of a line, so no reader gets one without a
 limit: the assistant reads the last 256 kB of a run's files, the website keeps
 1 MiB of the log text of a run, and `desktop_get_run_logs`, whose page counts
 lines and not bytes, cuts a line at 65,536 characters and says how many are
-missing.
+missing. It masks the page first and cuts then, since the end of a long line
+may say that the next lines hold a credential; the application reads at most
+2 MiB of a file.
 `desktop_submit_run` refuses a run parameter that holds only `***`, except in a
 dry run: the engine does not judge run parameters.
 

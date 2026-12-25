@@ -766,12 +766,15 @@ def _mask_printed_objects(text: str, every_member: bool) -> str:
     # The objects a reading came by, which would read the same again. The others begin inside a string of it, where
     # the quotes pair up in another way, so that a part of the text is read a few times at most.
     read: set[int] = set()
+    # Where the word ends that an object begins in. A text shortened by Python has many that do not close in their word
+    # (<Job {'id': 1, ...>), and each would be read to the end of the text.
+    limits: dict[int, int] = {}
     for start in starts:
         if start in read:
             continue
         if start >= last_name:
             break
-        value, place, quote = _read_printed(text, start, every_member, read)
+        value, place, quote = _read_printed(text, start, every_member, read, limits)
         masked = redact_tree(value, keep_empty=True) if every_member else _mask_pairs(value)
         found += [(at.start, at.end, "" if at.hides == "text" else quote) for at in _hidden_places(value, masked, place)]
     if not found:
@@ -811,23 +814,31 @@ def _places_to_mask(place: _Place) -> Iterator[_Place]:
         yield place
 
 
-def _read_printed(text: str, start: int, calls: bool, read: set[int]) -> tuple[Any, _Place, str]:
+def _read_printed(
+    text: str, start: int, calls: bool, read: set[int], limits: dict[int, int],
+) -> tuple[Any, _Place, str]:
     """The object at the bracket at *start*, up to its end or to where it can be read no further, its place and its quotes.
 
     A string and a mask are themselves, a number is 1 and any other word None:
     only a text and a number can be a credential. ``calls`` says that one may
-    stand in a call.
+    stand in a call. The objects it comes by are added to ``read``, and those
+    that begin inside a word to ``limits``, with the end of the word: an object
+    is read no further than its own limit.
     """
     brackets = [_Bracket("}", start)]
     read.add(start)
+    limit = limits.get(start, len(text))
     position = start + 1
     quote: str | None = None
     # How the texts around the object write a backslash of it.
     backslashes = 1
-    while part := _PRINTED_PART_RE.match(text, position):
+    while part := _PRINTED_PART_RE.match(text, position, limit):
         bracket = brackets[-1]
         mark, word, call = part.group("mark", "word", "call")
         after = part.end()
+        if word and "{" in word:
+            begins, ends = part.span("word")
+            limits.update((begins + at, ends) for at, character in enumerate(word) if character == "{")
         begins_a_value = mark is None or mark in _PRINTED_CLOSERS
         if begins_a_value and bracket.last is not None and bracket.last[0] == REDACTED and not bracket.last[1].hides:
             # A mask without quotes may have taken the comma behind it along.
@@ -871,7 +882,7 @@ def _read_printed(text: str, start: int, calls: bool, read: set[int]) -> tuple[A
             # Another run of backslashes belongs to a text around this one, or to one inside it.
             if slashes != len(quote) - 1 or backslashes & (backslashes - 1) or backslashes > 32:
                 break
-            string = _printed_string_re(part["quote"], slashes, backslashes).match(text, after)
+            string = _printed_string_re(part["quote"], slashes, backslashes).match(text, after, limit)
             assert string is not None
             begins, ends = string.span("inside")
             shown = _unescaped(string["inside"], backslashes)

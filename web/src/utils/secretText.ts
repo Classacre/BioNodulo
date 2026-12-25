@@ -439,10 +439,13 @@ function maskPrintedObjects(text: string, everyMember: boolean): string {
   // The objects a reading came by, which would read the same again. The others begin inside a string of it, where the
   // quotes pair up in another way, so that a part of the text is read a few times at most.
   const read = new Set<number>();
+  // Where the word ends that an object begins in. A text shortened by Python has many that do not close in their word
+  // (<Job {'id': 1, ...>), and each would be read to the end of the text.
+  const limits = new Map<number, number>();
   for (const start of starts) {
     if (read.has(start)) continue;
     if (start >= lastName) break;
-    const { value, place, quote } = readPrinted(text, start, everyMember, read);
+    const { value, place, quote } = readPrinted(text.slice(0, limits.get(start)), start, everyMember, read, limits);
     for (const { start: from, end, hides } of hiddenPlaces(value, everyMember ? redactSecrets(value) : maskPairs(value), place)) {
       found.push({ start: from, end, quote: hides === 'text' ? '' : quote });
     }
@@ -483,9 +486,12 @@ function placesToMask(place: Place): Place[] {
 /**
  * The object at the bracket at `start`, up to its end or to where it can be read no further, its place and its quotes. A
  * string and a mask are themselves, a number is 1 and any other word null: only a text and a number can be a credential.
- * `calls` says that one may stand in a call.
+ * `calls` says that one may stand in a call. The objects it comes by are added to `read`, and those that begin inside a word
+ * to `limits`, with the end of the word: the text for an object ends at its limit.
  */
-function readPrinted(text: string, start: number, calls: boolean, read: Set<number>): { value: unknown; place: Place; quote: string } {
+function readPrinted(
+  text: string, start: number, calls: boolean, read: Set<number>, limits: Map<number, number>,
+): { value: unknown; place: Place; quote: string } {
   const brackets: Bracket[] = [{ closer: '}', start, hides: 'whole', members: [] }];
   read.add(start);
   let position = start + 1;
@@ -501,6 +507,10 @@ function readPrinted(text: string, start: number, calls: boolean, read: Set<numb
     const bracket = brackets[brackets.length - 1];
     const { blank = '', mark, word, call, slashes = '', quote: opening = '' } = part.groups as Groups;
     let end = part.index + part[0].length;
+    if (word?.includes('{')) {
+      const wordEnd = end - (call?.length ?? 0);
+      for (let at = word.indexOf('{'); at >= 0; at = word.indexOf('{', at + 1)) limits.set(wordEnd - word.length + at, wordEnd);
+    }
     const beginsAValue = mark === undefined || mark in PRINTED_CLOSERS;
     // A mask without quotes may have taken the comma behind it along.
     if (beginsAValue && bracket.last?.[0] === REDACTED && !bracket.last[1].hides) endMember(bracket);
