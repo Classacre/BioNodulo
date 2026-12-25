@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import VcflibBase
 
 
@@ -25,6 +27,7 @@ class VcflibPermutesmoothNode(VcflibBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_permutesmooth.out',)
     STDOUT_OUTPUT_INDEX = 0
+    FLAG_TOKENS = {'number': '-n', 'success': '-u'}
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['permuteSmooth']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -33,14 +36,27 @@ class VcflibPermutesmoothNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
+                'input': ("FILE", {"description": 'Output of wcFst'}),
+                'smoothed': ("FILE", {"description": 'Output of smoother or segmentFst for the same data'}),
+                "format": ('STRING', {'description': 'swcFst for output of smoother, segwcFst for output of segmentFst', 'default': 'swcFst', 'options': ['swcFst', 'segwcFst']}),
 
             },
             "optional": {
-
+                "number": ('INT', {'description': 'number of permutations to run for each value', 'default': 1000, 'min': 1}),
+                "success": ('INT', {'description': 'stop permutations after this many successes', 'default': 1, 'min': 1}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -50,7 +66,7 @@ class VcflibPermutesmoothNode(VcflibBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'smoothed', 'format'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -65,5 +81,7 @@ class VcflibPermutesmoothNode(VcflibBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
-        command.append(str(inputs.get('input', "")))
+        command.extend(['-f', str(inputs.get('input', ""))])
+        command.extend(['-s', str(inputs.get('smoothed', ""))])
+        command.extend(['-y', str(inputs.get('format', ""))])
         return command

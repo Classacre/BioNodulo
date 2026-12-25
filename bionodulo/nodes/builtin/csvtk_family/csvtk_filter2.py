@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import CsvtkBase
 
 
@@ -34,8 +36,8 @@ class CsvtkFilter2Node(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
-                "filter": ('STRING', {'description': 'awk-like filter condition. e.g. \'$age>12\' or \'$1 > $3\' or \'$name=="abc"\' or \'$1 % 2 == 0\'', 'default': ''}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
+                "filter": ('STRING', {'description': 'awk-like filter condition. e.g. \'$age>12\' or \'$1 > $3\' or \'$name=="abc"\' or \'$1 % 2 == 0\'. In csvtk 0.31.0 a cell that holds only \'.\' counts as 0, and so does a number smaller than about 5e-17: take out rows with \'.\' first.', 'default': ''}),
             },
             "optional": {
                 "delimiter": (
@@ -48,9 +50,20 @@ class CsvtkFilter2Node(CsvtkBase):
                 ),
                 "line_number": ('BOOLEAN', {'description': 'print line number as the first column ("n")', 'default': False}),
                 "numeric_as_string": ('BOOLEAN', {'description': 'treat even numeric fields as strings to avoid converting big numbers into scientific notation', 'default': False}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

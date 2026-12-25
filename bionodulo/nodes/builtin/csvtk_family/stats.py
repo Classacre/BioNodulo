@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from .adapter import (
+    COMMENT_CHAR_INPUT,
     CSVTK_OPERATION_STATISTICAL_CALCULATION,
     SUMMARY_OPERATIONS,
+    TABLE_DESCRIPTION,
     CsvtkStdoutNode,
 )
 
@@ -21,6 +23,7 @@ class CsvtkStatsNode(CsvtkStdoutNode):
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("stats",)
     OUTPUT_FILENAMES = ("stats.tsv",)
+    CACHE_VERSION = "0.31.0-tsv"
     DOCUMENTATION_URL = "https://bioinf.shenwei.me/csvtk/usage/#summary"
     KNOWLEDGE = {
         **CsvtkStdoutNode.KNOWLEDGE,
@@ -33,7 +36,7 @@ class CsvtkStatsNode(CsvtkStdoutNode):
             "required": {
                 "table": (
                     ("CSV", "TSV", "FILE"),
-                    {"description": "Input delimited text file"},
+                    {"description": TABLE_DESCRIPTION},
                 ),
                 "columns": (
                     "STRING",
@@ -54,8 +57,14 @@ class CsvtkStatsNode(CsvtkStdoutNode):
                 ),
                 "delimiter": (
                     "STRING",
-                    {"default": "tab", "options": ["tab", "comma"]},
+                    {
+                        "default": "tab",
+                        "options": ["tab", "comma"],
+                        "description": "Delimiter of the input table; choose comma for a CSV file. The result is "
+                                       "tab-separated either way",
+                    },
                 ),
+                "comment_char": COMMENT_CHAR_INPUT,
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -76,6 +85,14 @@ class CsvtkStatsNode(CsvtkStdoutNode):
         invalid = [operation for operation in operations if operation not in SUMMARY_OPERATIONS]
         if invalid:
             return f"Input 'operations' contains unsupported value(s): {', '.join(invalid)}"
+        # cmd/summary.go sorts a column in place for a quantile, and then counts argmin and argmax in that order.
+        positions = [operation for operation in operations if operation in ("argmin", "argmax")]
+        quantiles = [operation for operation in operations if operation in ("median", "q1", "q2", "q3")]
+        if positions and quantiles:
+            return (
+                f"Input 'operations' asks for {', '.join(positions)} together with {', '.join(quantiles)}, and csvtk "
+                f"0.31.0 then gives a wrong position; take one of the two out and run it in a second step"
+            )
 
         width_validation = cls.validate_int(inputs.get("decimal_width", 2), "decimal_width", minimum=0, maximum=10)
         if width_validation is not True:
@@ -90,7 +107,9 @@ class CsvtkStatsNode(CsvtkStdoutNode):
         return [
             "csvtk",
             "summary",
-            *cls.delimiter_flags(inputs),
+            # -T in both modes: the result is named and typed TSV.
+            *(cls.delimiter_flags(inputs) or ["-T"]),
+            *cls.comment_flags(inputs),
             "-w",
             str(inputs.get("decimal_width", 2)),
             "-f",

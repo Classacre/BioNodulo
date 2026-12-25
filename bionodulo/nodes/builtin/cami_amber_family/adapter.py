@@ -30,6 +30,7 @@ class CamiAmberNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1093/gigascience/giy069"]
     CITATION_TEXT = "AMBER: Assessment of Metagenome BinnERs."
     VERSION = "2.0.7"
+    CACHE_VERSION = "2.0.7-legend"
     SHELL = True
 
     NCBI_MODES = ["none", "manual", "data"]
@@ -61,10 +62,10 @@ class CamiAmberNode(CommandNode):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
-        commands = [_shell_join(["mkdir", "-p", "output", "inputs", f"{out}/html_files"])]
+        commands = [_shell_join(["mkdir", "-p", "output", "inputs", out])]
         ncbi_mode = cls._ncbi_mode(inputs)
         if ncbi_mode == "manual":
-            commands[0] = _shell_join(["mkdir", "-p", "output", "inputs", f"{out}/html_files", "ncbi"])
+            commands[0] = _shell_join(["mkdir", "-p", "output", "inputs", out, "ncbi"])
             ncbi_files = _as_list(inputs.get("ncbi_files"))
             for file, identifier in zip(ncbi_files, cls._ncbi_identifiers(inputs, ncbi_files), strict=False):
                 commands.append(_shell_join(["ln", "-s", file, f"./ncbi/{identifier}"]))
@@ -97,12 +98,14 @@ class CamiAmberNode(CommandNode):
         cmd.extend(["-o", "output"])
         cmd.extend(f"inputs/{index}.tsv" for index in range(len(binning_files)))
         commands.append(_shell_join(cmd))
-        commands.append(_shell_join(["mv", "output/heatmap_bar.png", f"{out}/html_files"]))
+        # The report names its colour legend as a file beside itself.
+        commands.append(_shell_join(["cp", "output/heatmap_bar.png", f"{out}/heatmap_bar.png"]))
+        genome_metrics = _shell_join(["cp", "output/genome_metrics_cami1.tsv", f"{out}/genome_metrics_cami1.tsv"])
         commands.extend(
             [
                 _shell_join(["cp", "output/index.html", f"{out}/index.html"]),
                 _shell_join(["cp", "output/results.tsv", f"{out}/results.tsv"]),
-                _shell_join(["cp", "output/genome_metrics_cami1.tsv", f"{out}/genome_metrics_cami1.tsv"]),
+                f"if [ -f output/genome_metrics_cami1.tsv ]; then {genome_metrics}; fi",
                 _shell_join(["cp", "output/bin_metrics.tsv", f"{out}/bin_metrics.tsv"]),
             ]
         )
@@ -111,13 +114,18 @@ class CamiAmberNode(CommandNode):
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
-        (out / "html_files").mkdir(parents=True, exist_ok=True)
+        out.mkdir(parents=True, exist_ok=True)
         return [
             out / "index.html",
             out / "results.tsv",
             out / "genome_metrics_cami1.tsv",
             out / "bin_metrics.tsv",
         ]
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        # AMBER writes genome metrics only when it has genome bins (BINID) to evaluate.
+        return [path for path in outputs if path.name != "genome_metrics_cami1.tsv"]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -128,7 +136,15 @@ class CamiAmberNode(CommandNode):
             },
             "optional": {
                 "labels": ("STRING", {"default": [], "multiple": True, "description": "Optional labels for binning files"}),
-                "filter": ("INT", {"default": 0, "min": 0, "description": "Filter out the n smallest genome bins"}),
+                "filter": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "max": 100,
+                        "description": "Leave out the smallest bins that together hold this percent of all binned sequence length",
+                    },
+                ),
                 "min_length": ("INT", {"default": "", "min": 1, "description": "Minimum sequence length"}),
                 "desc": ("STRING", {"default": "", "description": "HTML report description"}),
                 "min_completeness": (
@@ -142,7 +158,14 @@ class CamiAmberNode(CommandNode):
                 "remove_genomes": ("TSV", {"default": "", "description": "Genome removal list"}),
                 "remove_keyword": ("STRING", {"default": "", "description": "Keyword for genome removal list"}),
                 "genome_coverage": ("TSV", {"default": "", "description": "Genome coverage table"}),
-                "ncbi_mode": ("STRING", {"default": "none", "options": cls.NCBI_MODES, "description": "NCBI taxonomy source"}),
+                "ncbi_mode": (
+                    "STRING",
+                    {
+                        "default": "none",
+                        "options": cls.NCBI_MODES,
+                        "description": "NCBI taxonomy source; needed to evaluate taxonomic (TAXID) assignments, which are skipped with none",
+                    },
+                ),
                 "ncbi_files": ("TSV", {"default": [], "multiple": True, "description": "Manual NCBI nodes, merged, and names DMP files"}),
                 "ncbi_identifiers": (
                     "STRING",
@@ -173,6 +196,8 @@ class CamiAmberNode(CommandNode):
                 return f"{name} must be an integer"
             if value < minimum:
                 return f"{name} must be >= {minimum}"
+            if name == "filter" and value > 100:
+                return f"filter is a percentage, so use a number from 0 to 100 instead of {value}"
         for name in ["min_completeness", "max_contamination"]:
             for raw in cls._thresholds(inputs, name):
                 try:
@@ -214,6 +239,7 @@ class CamiAmberAddNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1093/gigascience/giy069"]
     CITATION_TEXT = "AMBER: Assessment of Metagenome BinnERs."
     VERSION = "2.0.7"
+    CACHE_VERSION = "2.0.7-ownoutput"
     SHELL = True
 
     @classmethod
@@ -233,9 +259,9 @@ class CamiAmberAddNode(CommandNode):
             _shell_join(["ln", "-s", str(inputs.get("gold_standard_file", "")), gold_name]),
             _shell_join(["ln", "-s", str(inputs.get("fasta_file", "")), fasta_name]),
         ]
-        cmd = ["add_length_column.py", "-g", gold_name, "-f", fasta_name, ">", "gold_standard_file.tsv"]
+        # Written into the step folder: a link to an input may carry the output's name.
+        cmd = ["add_length_column.py", "-g", gold_name, "-f", fasta_name, ">", f"{out}/gold_standard_file.tsv"]
         commands.append(_shell_join(cmd))
-        commands.append(_shell_join(["cp", "gold_standard_file.tsv", f"{out}/gold_standard_file.tsv"]))
         return " && ".join(commands)
 
     @classmethod
@@ -249,7 +275,7 @@ class CamiAmberAddNode(CommandNode):
         return {
             "required": {
                 "gold_standard_file": ("TSV", {"description": "Input CAMI biobox gold standard file"}),
-                "fasta_file": ("FILE", {"description": "Matching FASTA/FASTQ file, optionally compressed"}),
+                "fasta_file": ("FILE", {"description": "Matching FASTA/FASTQ file, optionally gzip-compressed (.gz)"}),
             },
             "optional": {
                 "gold_standard_identifier": ("STRING", {"default": "", "advanced": True, "description": "Galaxy element identifier"}),
@@ -290,6 +316,7 @@ class CamiAmberConvertNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1093/gigascience/giy069"]
     CITATION_TEXT = "AMBER: Assessment of Metagenome BinnERs."
     VERSION = "2.0.7"
+    CACHE_VERSION = "2.0.7-binnames"
     SHELL = True
 
     WORK_OPTIONS = ["single", "all"]
@@ -308,7 +335,10 @@ class CamiAmberConvertNode(CommandNode):
 
     @staticmethod
     def _single_output_name(identifier: str) -> str:
-        return f"{identifier.split('.')[0]}.tsv"
+        # A trailing number (bin.1) tells bins apart, so it is not a file ending.
+        suffix = Path(identifier).suffix
+        name = identifier if suffix[1:].isdigit() else Path(identifier).stem
+        return f"{name}.tsv"
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -370,6 +400,14 @@ class CamiAmberConvertNode(CommandNode):
         identifiers = _as_list(inputs.get("file_identifiers", inputs.get("element_identifiers")))
         if identifiers and len(identifiers) != len(files):
             return "file_identifiers count must match files count"
+        if work == "single":
+            names = [cls._single_output_name(name) for name in cls._file_identifiers(inputs, files)]
+            repeated = sorted({name for name in names if names.count(name) > 1})
+            if repeated:
+                return (
+                    f"Several bins would write {', '.join(repeated)}: rename the files "
+                    "or give each a different name in file_identifiers"
+                )
         return super().VALIDATE_INPUTS(inputs)
 
 pin_contract(CamiAmberNode)

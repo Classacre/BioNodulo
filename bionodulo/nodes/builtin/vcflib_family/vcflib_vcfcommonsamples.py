@@ -33,7 +33,8 @@ class VcflibVcfcommonsamplesNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
+                'input': ("FILE", {"description": 'VCF file to take samples out of'}),
+                'input2': ("FILE", {"description": 'VCF file that names the samples to keep'}),
 
             },
             "optional": {
@@ -50,7 +51,7 @@ class VcflibVcfcommonsamplesNode(VcflibBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'input2'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -66,4 +67,5 @@ class VcflibVcfcommonsamplesNode(VcflibBase):
                     continue
                 command.extend([token, str(value)])
         command.append(str(inputs.get('input', "")))
+        command.append(str(inputs.get('input2', "")))
         return command

@@ -46,12 +46,12 @@ class EmbossProphecyNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "type": ('STRING', {'options': ['F'], 'default': 'F', 'description': 'Select type'}),
+                "type": ('STRING', {'options': ['F', 'G', 'H'], 'default': 'F', 'description': 'Select type. Values: F = Frequency, G = Gribskov, H = Henikoff'}),
                 "name": ('STRING', {'default': 'mymatrix', 'description': 'Enter a name for the profile'}),
                 "threshold": ('INT', {'min': 1, 'max': 100, 'default': 75, 'description': 'Enter threshold reporting percentage'}),
-                "open": ('FLOAT', {'default': 3.0, 'description': 'Gap opening penalty'}),
-                "extension": ('FLOAT', {'default': 0.3, 'description': 'Gap extension penalty'}),
-                'datafile': ("FILE", {"description": 'Scoring matrix'}),
+                "open": ('FLOAT', {'default': 3.0, 'description': 'Gap opening penalty. Used for the Gribskov and Henikoff profile types only'}),
+                "extension": ('FLOAT', {'default': 0.3, 'description': 'Gap extension penalty. Used for the Gribskov and Henikoff profile types only'}),
+                'datafile': ("FILE", {"description": 'Scoring matrix. Used for the Henikoff profile type only'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -61,8 +61,10 @@ class EmbossProphecyNode(EmbossBase):
         command = ['prophecy']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

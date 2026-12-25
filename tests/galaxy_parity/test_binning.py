@@ -1000,15 +1000,16 @@ def test_cami_amber_renders_evaluation_command_outputs_and_validation(tmp_path: 
             "output": "/work/cami_amber",
         }
     ) == (
-        "mkdir -p output inputs /work/cami_amber/html_files ncbi && ln -s nodes.dmp ./ncbi/nodes.dmp && "
+        "mkdir -p output inputs /work/cami_amber ncbi && ln -s nodes.dmp ./ncbi/nodes.dmp && "
         "ln -s merged.dmp ./ncbi/merged.dmp && ln -s names.dmp ./ncbi/names.dmp && "
         "ln -s elated.tsv ./inputs/0.tsv && ln -s goofy.tsv ./inputs/1.tsv && ln -s naughty.tsv ./inputs/2.tsv && "
         "amber.py -g 'gsa mapping.tsv' -l test1,test2,test3 -p 1 -n 200 -d 'TEST FOR GALAXY' "
         "--min_completeness 50,70,90 --max_contamination 2 -r unique_common.tsv -k 'circular element' "
         "--genome_coverage coverage.tsv --ncbi_dir ncbi -o output inputs/0.tsv inputs/1.tsv inputs/2.tsv && "
-        "mv output/heatmap_bar.png /work/cami_amber/html_files && cp output/index.html /work/cami_amber/index.html && "
+        "cp output/heatmap_bar.png /work/cami_amber/heatmap_bar.png && cp output/index.html /work/cami_amber/index.html && "
         "cp output/results.tsv /work/cami_amber/results.tsv && "
-        "cp output/genome_metrics_cami1.tsv /work/cami_amber/genome_metrics_cami1.tsv && "
+        "if [ -f output/genome_metrics_cami1.tsv ]; then "
+        "cp output/genome_metrics_cami1.tsv /work/cami_amber/genome_metrics_cami1.tsv; fi && "
         "cp output/bin_metrics.tsv /work/cami_amber/bin_metrics.tsv"
     )
     assert node_class.render_command(
@@ -1020,11 +1021,12 @@ def test_cami_amber_renders_evaluation_command_outputs_and_validation(tmp_path: 
             "output": "/work/cami_amber",
         }
     ) == (
-        "mkdir -p output inputs /work/cami_amber/html_files && ln -s bin1.tsv ./inputs/0.tsv && ln -s bin2.tsv ./inputs/1.tsv && "
+        "mkdir -p output inputs /work/cami_amber && ln -s bin1.tsv ./inputs/0.tsv && ln -s bin2.tsv ./inputs/1.tsv && "
         "amber.py -g gold.tsv -p 0 --ncbi_dir /ref/ncbi-taxonomy -o output inputs/0.tsv inputs/1.tsv && "
-        "mv output/heatmap_bar.png /work/cami_amber/html_files && cp output/index.html /work/cami_amber/index.html && "
+        "cp output/heatmap_bar.png /work/cami_amber/heatmap_bar.png && cp output/index.html /work/cami_amber/index.html && "
         "cp output/results.tsv /work/cami_amber/results.tsv && "
-        "cp output/genome_metrics_cami1.tsv /work/cami_amber/genome_metrics_cami1.tsv && "
+        "if [ -f output/genome_metrics_cami1.tsv ]; then "
+        "cp output/genome_metrics_cami1.tsv /work/cami_amber/genome_metrics_cami1.tsv; fi && "
         "cp output/bin_metrics.tsv /work/cami_amber/bin_metrics.tsv"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -1071,7 +1073,7 @@ def test_cami_amber_add_renders_length_column_command_outputs_and_validation(tmp
     ) == (
         "mkdir -p /work/cami_amber_add && ln -s 'gold standard.tsv' Gold_Standard_1.tsv && "
         "ln -s 'reads file.fa.gz' reads_1.fa.gz && add_length_column.py -g Gold_Standard_1.tsv -f reads_1.fa.gz "
-        "> gold_standard_file.tsv && cp gold_standard_file.tsv /work/cami_amber_add/gold_standard_file.tsv"
+        "> /work/cami_amber_add/gold_standard_file.tsv"
     )
     assert node_class.render_command(
         {
@@ -1081,8 +1083,7 @@ def test_cami_amber_add_renders_length_column_command_outputs_and_validation(tmp
         }
     ) == (
         "mkdir -p /work/cami_amber_add && ln -s gold.tsv gold.tsv && ln -s reads.fastq reads.fastq && "
-        "add_length_column.py -g gold.tsv -f reads.fastq > gold_standard_file.tsv && "
-        "cp gold_standard_file.tsv /work/cami_amber_add/gold_standard_file.tsv"
+        "add_length_column.py -g gold.tsv -f reads.fastq > /work/cami_amber_add/gold_standard_file.tsv"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "cami_amber_add" / "gold_standard_file.tsv",
@@ -1316,3 +1317,12 @@ def test_metabat2_jgi_depths_renders_contig_depth_command_outputs_and_validation
         "percentIdentity must be between 0 and 100"
     )
     assert node_class.VALIDATE_INPUTS({"mode_type": "individual", "bam_indiv_input": "a.bam"}) is True
+
+
+def test_cami_amber_does_not_require_genome_metrics_a_taxonomic_run_never_writes(tmp_path: Path) -> None:
+    node_class = _node_class("cami_amber")
+    planned = node_class.PLAN_OUTPUTS({}, tmp_path)
+
+    required = node_class.REQUIRED_OUTPUT_PATHS({}, planned)
+
+    assert [path.name for path in required] == ["index.html", "results.tsv", "bin_metrics.tsv"]

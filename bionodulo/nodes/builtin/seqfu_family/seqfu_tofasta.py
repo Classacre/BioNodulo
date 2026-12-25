@@ -38,7 +38,7 @@ class SeqfuTofastaNode(SeqfuBase):
 
             },
             "optional": {
-                "replace_iupac": ('BOOLEAN', {'description': "Replace non-IUPAC characters with 'N'", 'default': False}),
+                "replace_iupac": ('BOOLEAN', {'description': "Replace every character other than A, C, G, T, N and '-' with N, also the ambiguity codes and U (RNA)", 'default': False}),
                 "to_lowercase": ('BOOLEAN', {'description': 'Convert sequences to lowercase', 'default': False}),
                 "to_uppercase": ('BOOLEAN', {'description': 'Convert sequences to uppercase', 'default': False}),
             },

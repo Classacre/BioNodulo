@@ -1437,6 +1437,33 @@ async def test_delay_wait_poll_url_uses_shared_http_client(monkeypatch: pytest.M
 
 
 @pytest.mark.asyncio
+async def test_delay_wait_poll_url_sends_the_query_of_the_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    from bionodulo.nodes.builtin.api.http import APIHttpClient
+    from bionodulo.nodes.builtin.flow_control_family import adapter as module
+
+    sent: list[str] = []
+
+    async def fake_send(**kwargs: Any) -> httpx.Response:
+        request = httpx.Request(kwargs["method"], kwargs["url"], params=kwargs["params"])
+        sent.append(str(request.url))
+        return httpx.Response(204, request=request)
+
+    class RecordingClient(APIHttpClient):
+        def __init__(self) -> None:
+            super().__init__(send=fake_send)
+
+    monkeypatch.setattr(module, "APIHttpClient", RecordingClient)
+    node_class = builtin_node_class("delay_wait")
+
+    result = await node_class().run(mode="poll_url", poll_url="https://example.org/ready?job=7", max_wait=0.1)
+
+    assert result["outputs"]["condition_met"] is True
+    assert sent == ["https://example.org/ready?job=7"]
+    # A result made while the query was dropped must not come from the cache.
+    assert node_class.CACHE_VERSION == "1.0.0-urlquery"
+
+
+@pytest.mark.asyncio
 async def test_counter_accumulator_increments_shared_loop_state() -> None:
     node = builtin_node_class("counter_accumulator")()
     loop_state: dict[str, Any] = {}

@@ -1,4 +1,4 @@
-"""``vcfbreakmulti ``: If multiple alleles are specified in a single record, break the record into.
+"""``vcfbreakmulti ``: If multiple alleles are specified in a single record, break the record into mult.
 
 Generated from the tool's own --help output in the pinned vcfbreakmulti 1.0.15 image.
 Help page SHA-256: 1ff721b94d8d3fcfe73c3cbd1bca24f2142887db419c412222e689e8a2c6de0a
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfbreakmultiNode(VcflibBase):
-    """If multiple alleles are specified in a single record, break the record into"""
+    """If multiple alleles are specified in a single record, break the record into multiple lines, preserving allele-specific INFO fields."""
 
     NODE_ID = 'vcflib_vcfbreakmulti'
     DISPLAY_NAME = 'vcfbreakmulti'
-    DESCRIPTION = 'If multiple alleles are specified in a single record, break the record into'
+    DESCRIPTION = 'If multiple alleles are specified in a single record, break the record into multiple lines, preserving allele-specific INFO fields.'
     SEARCH_ALIASES = ['vcfbreakmulti']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

@@ -102,7 +102,7 @@ CASES: dict[str, Case] = {
     ),
     "augustus": (
         family.AugustusNode,
-        {"input_genome": "genome.fa", "model_mode": "builtin"},
+        {"input_genome": "genome.fa", "model_mode": "builtin", "outputs": ["protein", "codingseq", "cds"]},
         "augustus",
         ("augustus.gtf", "protein.fasta", "codingseq.fasta"),
         ("output", "protein_output", "codingseq_output"),
@@ -383,9 +383,11 @@ def test_representative_contract_validates_renders_and_maps_outputs(node_id: str
         ),
         (
             family.SeqKitTranslateNode,
-            {"input": "reads.fastq", "output_ext": "fastq.gz"},
-            ("translated_fastq",),
+            {"input": "reads.fastq", "output_ext": "fasta.gz"},
+            ("translated_fasta",),
         ),
+        (family.SeqKitSortNode, {"input": "sequences.fa"}, ("sorted_sequences", "sorted_fasta")),
+        (family.SeqKitSortNode, {"input": "reads.fastq"}, ("sorted_sequences",)),
         (
             family.SeqKitSplit2Node,
             {

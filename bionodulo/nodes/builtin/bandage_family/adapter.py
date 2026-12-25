@@ -45,12 +45,14 @@ class _BandageInfoContract(BandageContractNode):
     CITATION_URLS = [f"{DOI_URL}{BANDAGE_CITATION_DOI}"]
     CITATION_TEXT = BANDAGE_CITATION_TEXT
     VERSION = "2022.09"
+    CACHE_VERSION = "2022.09-pipefail"
     SHELL = True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = _out(inputs)
-        cmd = _bandage_prefix(inputs, out)
+        # Without pipefail a failing Bandage would leave an empty table and a step that succeeded.
+        cmd = ["set", "-o", "pipefail", "&&", *_bandage_prefix(inputs, out)]
         cmd.extend(["Bandage", "info", f"{out}/input.gfa"])
         if inputs.get("tsv"):
             cmd.append("--tsv")
@@ -154,11 +156,24 @@ class _BandageImageContract(BandageContractNode):
             },
             "optional": {
                 "height": ("INT", {"default": 1000, "min": 1, "description": "Image height in pixels"}),
-                "width": ("INT", {"default": "", "min": 1, "description": "Image width in pixels"}),
+                "width": (
+                    "INT",
+                    {
+                        "default": "",
+                        "min": 1,
+                        "description": (
+                            "Image width in pixels. The height (1000 by default) is used with it; "
+                            "clear the height to let it follow the shape of the graph"
+                        ),
+                    },
+                ),
                 "names": ("BOOLEAN", {"default": False, "description": "Show node name labels"}),
                 "lengths": ("BOOLEAN", {"default": False, "description": "Show node length labels"}),
-                "fontsize": ("INT", {"default": "", "min": 5, "description": "Node label font size"}),
-                "nodewidth": ("FLOAT", {"default": "", "min": 5, "description": "Node width for graph image"}),
+                "fontsize": ("INT", {"default": "", "min": 1, "max": 100, "description": "Node label font size"}),
+                "nodewidth": (
+                    "FLOAT",
+                    {"default": "", "min": 0.5, "max": 1000, "description": "Node width for graph image"},
+                ),
                 "output_format": (
                     "STRING",
                     {"default": "jpg", "options": ["jpg", "png", "svg"], "description": "Output image format"},

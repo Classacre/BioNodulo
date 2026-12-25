@@ -26,7 +26,7 @@ def test_biom_summarize_table_exposes_galaxy_metadata_and_doi() -> None:
     assert info["output_name"] == ["output_fp"]
     assert info["required_executables"] == ["biom"]
     assert info["required_conda_packages"] == ["biom-format"]
-    assert info["documentation_url"] == "https://biom-format.org/documentation/biom_commands.html#summarize-table"
+    assert info["documentation_url"] == "https://biom-format.org/documentation/summarizing_biom_tables.html"
     assert info["citation_dois"] == ["10.1186/2047-217X-1-7"]
     assert info["citation_urls"] == ["https://doi.org/10.1186/2047-217X-1-7"]
     assert info["citation_text"] == "The Biological Observation Matrix (BIOM) format."
@@ -84,14 +84,14 @@ def test_biom_normalize_table_exposes_galaxy_metadata_and_doi() -> None:
     assert info["output_name"] == ["output_fp"]
     assert info["required_executables"] == ["biom"]
     assert info["required_conda_packages"] == ["biom-format"]
-    assert info["documentation_url"] == "https://biom-format.org/documentation/biom_commands.html#normalize-table"
+    assert info["documentation_url"] == "https://github.com/biocore/biom-format/blob/2.1.17/biom/cli/table_normalizer.py"
     assert info["citation_dois"] == ["10.1186/2047-217X-1-7"]
     assert info["citation_urls"] == ["https://doi.org/10.1186/2047-217X-1-7"]
     assert info["citation_text"] == "The Biological Observation Matrix (BIOM) format."
     assert info["version"] == "2.1.17+galaxy0"
     assert info["input"]["required"]["input_fp"][0] == "FILE"
     assert info["input"]["optional"]["relative_abund"][1]["default"] is True
-    assert info["input"]["optional"]["presence_absence"][1]["default"] is True
+    assert info["input"]["optional"]["presence_absence"][1]["default"] is False
     assert info["input"]["optional"]["axis"][1]["default"] == "sample"
     assert info["input"]["optional"]["axis"][1]["options"] == ["sample", "observation"]
 
@@ -106,7 +106,7 @@ def test_biom_normalize_table_renders_command_outputs_and_validates(tmp_path: Pa
         }
     ) == (
         "biom normalize-table --input-fp 'input abundance.biom' "
-        "--output-fp /work/biom_normalize_table/output.biom --relative-abund --presence-absence --axis sample"
+        "--output-fp /work/biom_normalize_table/output.biom --relative-abund --axis sample"
     )
     assert node_class.render_command(
         {
@@ -131,6 +131,9 @@ def test_biom_normalize_table_renders_command_outputs_and_validates(tmp_path: Pa
     assert node_class.VALIDATE_INPUTS(
         {"input_fp": "table.biom", "relative_abund": False, "presence_absence": False}
     ) == "At least one normalization mode must be enabled"
+    assert "cannot both be on" in node_class.VALIDATE_INPUTS(
+        {"input_fp": "table.biom", "relative_abund": True, "presence_absence": True}
+    )
     assert node_class.VALIDATE_INPUTS({"input_fp": "table.biom", "axis": "sample"}) is True
 
 
@@ -154,7 +157,7 @@ def test_biom_subset_table_exposes_galaxy_metadata_and_doi() -> None:
     assert info["output_name"] == ["output_fp"]
     assert info["required_executables"] == ["biom"]
     assert info["required_conda_packages"] == ["biom-format"]
-    assert info["documentation_url"] == "https://biom-format.org/documentation/biom_commands.html#subset-table"
+    assert info["documentation_url"] == "https://github.com/biocore/biom-format/blob/2.1.17/biom/cli/table_subsetter.py"
     assert info["citation_dois"] == ["10.1186/2047-217X-1-7"]
     assert info["citation_urls"] == ["https://doi.org/10.1186/2047-217X-1-7"]
     assert info["citation_text"] == "The Biological Observation Matrix (BIOM) format."
@@ -222,7 +225,7 @@ def test_biom_from_uc_exposes_galaxy_metadata_and_doi() -> None:
     assert info["output_name"] == ["output_fp"]
     assert info["required_executables"] == ["biom"]
     assert info["required_conda_packages"] == ["biom-format"]
-    assert info["documentation_url"] == "https://biom-format.org/documentation/biom_commands.html#from-uc"
+    assert info["documentation_url"] == "https://github.com/biocore/biom-format/blob/2.1.17/biom/cli/uc_processor.py"
     assert info["citation_dois"] == ["10.1186/2047-217X-1-7"]
     assert info["citation_urls"] == ["https://doi.org/10.1186/2047-217X-1-7"]
     assert info["citation_text"] == "The Biological Observation Matrix (BIOM) format."
@@ -334,7 +337,8 @@ def test_biom_add_metadata_renders_command_outputs_and_validates(tmp_path: Path)
     ]
 
     assert node_class.VALIDATE_INPUTS({}) == "input_fp is required"
-    assert node_class.VALIDATE_INPUTS({"input_fp": "table.biom"}) is True
+    assert "sample_metadata_fp" in node_class.VALIDATE_INPUTS({"input_fp": "table.biom"})
+    assert node_class.VALIDATE_INPUTS({"input_fp": "table.biom", "sample_metadata_fp": "samples.tsv"}) is True
 
 
 def test_biom_convert_exposes_galaxy_metadata_and_doi() -> None:
@@ -380,6 +384,7 @@ def test_biom_convert_exposes_galaxy_metadata_and_doi() -> None:
         "Metabolite table",
         "Taxon table",
         "Table",
+        "keep",
     ]
 
 
@@ -394,12 +399,14 @@ def test_biom_convert_renders_commands_outputs_and_validates(tmp_path: Path) -> 
             "output_type": "biom",
             "table_type": "OTU table",
             "biom_type": "json",
+            "observation_metadata_fp": "observation metadata.tsv",
             "output": "/work/biom_convert",
         }
     ) == (
         "sed '1s/^\\([^#].*\\)/#\\1/' 'input abundance taxonomy.tsv' > input && "
         "biom convert --input-fp input --output-fp /work/biom_convert/output.biom "
-        "--process-obs-metadata taxonomy --table-type 'OTU table' --to-json"
+        "--process-obs-metadata taxonomy --table-type 'OTU table' --to-json "
+        "--observation-metadata-fp 'observation metadata.tsv'"
     )
     assert node_class.render_command(
         {
@@ -427,14 +434,16 @@ def test_biom_convert_renders_commands_outputs_and_validates(tmp_path: Path) -> 
             "collapsed_samples": True,
             "collapsed_observations": True,
             "sample_metadata_fp": "sample metadata.tsv",
-            "observation_metadata_fp": "observation metadata.tsv",
             "output": "/work/biom_convert",
         }
     ) == (
         "ln -s input_abundance_1.biom1 input && "
         "biom convert --input-fp input --output-fp /work/biom_convert/output.h5 "
         "--table-type 'Function table' --to-hdf5 --collapsed-samples --collapsed-observations "
-        "--sample-metadata-fp 'sample metadata.tsv' --observation-metadata-fp 'observation metadata.tsv'"
+        "--sample-metadata-fp 'sample metadata.tsv'"
+    )
+    assert "observation_metadata_fp" in node_class.VALIDATE_INPUTS(
+        {"input_fp": "table.biom", "input_type": "biom", "observation_metadata_fp": "observation metadata.tsv"}
     )
     assert node_class.PLAN_OUTPUTS({"output_type": "tsv"}, tmp_path) == [
         tmp_path / "biom_convert" / "output.tsv",
@@ -461,6 +470,17 @@ def test_biom_convert_renders_commands_outputs_and_validates(tmp_path: Path) -> 
     )
     assert node_class.VALIDATE_INPUTS({"input_fp": "table.biom", "output_type": "biom", "table_type": "bad"}) == (
         "table_type must be one of: OTU table, Pathway table, Function table, Ortholog table, Gene table, "
-        "Metabolite table, Taxon table, Table"
+        "Metabolite table, Taxon table, Table, keep"
     )
     assert node_class.VALIDATE_INPUTS({"input_fp": "table.biom"}) is True
+
+
+def test_biom_subset_table_reads_an_hdf5_table_as_hdf5(tmp_path: Path) -> None:
+    node_class = _node_class("biom_subset_table")
+    table = tmp_path / "table.biom"
+    table.write_bytes(b"\x89HDF\r\n\x1a\n" + bytes(32))
+
+    command = node_class.render_command({"input_json_fp": str(table), "ids": "ids.txt", "output": "/work/subset"})
+
+    assert "--input-hdf5-fp" in command
+    assert "--input-json-fp" not in command

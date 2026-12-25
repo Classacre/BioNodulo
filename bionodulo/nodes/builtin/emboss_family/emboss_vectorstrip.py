@@ -43,27 +43,40 @@ class EmbossVectorstripNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "readfile": ('STRING', {'default': 'Y', 'description': 'Are your vector sequences in a file?'}),
+                "readfile": ('STRING', {'options': ['Y', 'N'], 'default': 'Y', 'description': 'Are your vector sequences in a file?'}),
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
                 "mismatch": ('INT', {'default': 10, 'description': 'Max allowed % mismatch'}),
                 "besthits": ('BOOLEAN', {'default': True, 'description': 'Show only the best hits (minimise mismatches)?'}),
-                "alinker": ('STRING', {'description': "The 5' sequence"}),
-                "blinker": ('STRING', {'description': "The 3' sequence"}),
+                "alinker": ('STRING', {'description': "The 5' sequence. Used only when the vector sequences are not in a file"}),
+                "blinker": ('STRING', {'description': "The 3' sequence. Used only when the vector sequences are not in a file"}),
                 "allsequences": ('BOOLEAN', {'default': False, 'description': 'Show all sequences in output'}),
-                'vectorsfile': ("FILE", {"description": 'Cloning vector definition file (optional)'}),
+                'vectorsfile': ("FILE", {"description": 'Cloning vector definition file (optional). Needed when the vector sequences are in a file'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if str(inputs.get("readfile") or "Y").strip().upper() == "N":
+            if not (inputs.get("alinker") or inputs.get("blinker")):
+                return ("Without a vector file, at least one linker sequence is needed: give the 5' "
+                        "linker, the 3' linker, or both.")
+        elif not inputs.get("vectorsfile"):
+            return ("With the vector sequences in a file, a cloning vector definition file is "
+                    "needed; answer the question with N to type the two linkers instead.")
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['vectorstrip']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

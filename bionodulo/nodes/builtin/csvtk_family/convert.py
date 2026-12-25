@@ -25,7 +25,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .adapter import CsvtkBase
+from .adapter import COMMENT_CHAR_INPUT, TABLE_DESCRIPTION, CsvtkBase
 
 # target format -> (csvtk subcommand, output file extension)
 CONVERSIONS: dict[str, tuple[str, str]] = {
@@ -64,6 +64,7 @@ class CsvtkConvertNode(CsvtkBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("converted",)
     OUTPUT_FILENAMES = ("converted.tsv",)
+    CACHE_VERSION = "0.31.0-delimiter"
     DOCUMENTATION_URL = "https://bioinf.shenwei.me/csvtk/usage/"
 
     @classmethod
@@ -84,7 +85,7 @@ class CsvtkConvertNode(CsvtkBase):
             "required": {
                 "table": (
                     ("CSV", "TSV", "FILE"),
-                    {"description": "Input delimited text file"},
+                    {"description": TABLE_DESCRIPTION},
                 ),
                 "to": (
                     "STRING",
@@ -101,6 +102,7 @@ class CsvtkConvertNode(CsvtkBase):
                     {"default": "tab", "options": ["tab", "comma"],
                      "description": "Delimiter of the input file"},
                 ),
+                "comment_char": COMMENT_CHAR_INPUT,
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -113,6 +115,10 @@ class CsvtkConvertNode(CsvtkBase):
         target = str(inputs.get("to", "tab") or "tab")
         if target not in CONVERSIONS:
             return f"Input 'to' must be one of: {', '.join(CONVERSIONS)}"
+        if cls.commas_read_as_tabs(inputs):
+            if target == "comma":
+                return "Input 'table' is already separated by commas; tab2csv reads tabs only, so there is nothing to convert"
+            return "Input 'delimiter' is tab, but the table is separated by commas; set delimiter to comma"
         # csvtk has no comma-to-comma converter: ``tab2csv`` reads tab by design.
         if target == "comma" and str(inputs.get("delimiter", "tab") or "tab") != "tab":
             return "Converting to comma requires a tab-delimited input (csvtk has no csv2csv)"
@@ -124,6 +130,7 @@ class CsvtkConvertNode(CsvtkBase):
         subcommand, _extension = CONVERSIONS[target]
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         command = ["csvtk", subcommand, *cls.delimiter_flags(inputs)]
+        command.extend(cls.comment_flags(inputs))
         command.extend(["-o", str(output_dir / cls.output_name(inputs))])
         command.append(str(inputs.get("table", "")))
         return command

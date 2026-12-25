@@ -1,0 +1,1288 @@
+[
+ {
+  "finding": "N0509",
+  "node": "seqfu_amplicheck",
+  "inputs": {
+   "read1": "{tmp}/a.fq",
+   "read2": "{tmp}/b.fq",
+   "threads": 4
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'threads' is 4",
+  "why": "The tool stops for more than one thread.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_amplicheck.nim"
+ },
+ {
+  "finding": "N0510",
+  "node": "seqfu_amplicheck",
+  "inputs": {
+   "read1": "{tmp}/a.fq",
+   "read2": "{tmp}/b.fq",
+   "json": true,
+   "no_json": true
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "json and no_json",
+  "why": "The tool ends with an error for this combination or value.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_amplicheck.nim"
+ },
+ {
+  "finding": "N0510",
+  "node": "seqfu_amplicheck",
+  "inputs": {
+   "read1": "{tmp}/a.fq",
+   "read2": "{tmp}/b.fq",
+   "no_json": true
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "text or plot",
+  "why": "The tool ends with an error for this combination or value.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_amplicheck.nim"
+ },
+ {
+  "finding": "N0510",
+  "node": "seqfu_amplicheck",
+  "inputs": {
+   "read1": "{tmp}/a.fq",
+   "read2": "{tmp}/b.fq",
+   "only": "length",
+   "skip": "merge"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "only and skip",
+  "why": "The tool ends with an error for this combination or value.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_amplicheck.nim"
+ },
+ {
+  "finding": "N0510",
+  "node": "seqfu_amplicheck",
+  "inputs": {
+   "read1": "{tmp}/a.fq",
+   "read2": "{tmp}/b.fq",
+   "sweep": true,
+   "truncLen_grid": "200"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "maxEE_grid",
+  "why": "The tool ends with an error for this combination or value.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_amplicheck.nim"
+ },
+ {
+  "finding": "N0510",
+  "node": "seqfu_amplicheck",
+  "inputs": {
+   "read1": "{tmp}/a.fq",
+   "read2": "{tmp}/b.fq",
+   "only": "sweep"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "truncLen_grid",
+  "why": "The tool ends with an error for this combination or value.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_amplicheck.nim"
+ },
+ {
+  "finding": "N0510",
+  "node": "seqfu_amplicheck",
+  "inputs": {
+   "read1": "{tmp}/a.fq",
+   "read2": "{tmp}/b.fq",
+   "plot": true,
+   "skip": "quality"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "quality stage",
+  "why": "The tool ends with an error for this combination or value.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_amplicheck.nim"
+ },
+ {
+  "finding": "N0510",
+  "node": "seqfu_amplicheck",
+  "inputs": {
+   "read1": "{tmp}/a.fq",
+   "read2": "{tmp}/b.fq",
+   "plot": true,
+   "only": "length,merge"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "quality stage",
+  "why": "The tool ends with an error for this combination or value.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_amplicheck.nim"
+ },
+ {
+  "finding": "N0510",
+  "node": "seqfu_amplicheck",
+  "inputs": {
+   "read1": "{tmp}/a.fq",
+   "read2": "{tmp}/b.fq",
+   "only": "length,merg"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'merg'",
+  "why": "The tool ends with an error for this combination or value.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_amplicheck.nim"
+ },
+ {
+  "finding": "N0510",
+  "node": "seqfu_amplicheck",
+  "inputs": {
+   "read1": "{tmp}/a.fq",
+   "read2": "{tmp}/b.fq",
+   "subsample": 0.0
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'subsample'",
+  "why": "The tool ends with an error for this combination or value.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_amplicheck.nim"
+ },
+ {
+  "finding": "N0510",
+  "node": "seqfu_amplicheck",
+  "inputs": {
+   "read1": "{tmp}/a.fq",
+   "read2": "{tmp}/b.fq",
+   "subsample": 1.5
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'subsample'",
+  "why": "The tool ends with an error for this combination or value.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_amplicheck.nim"
+ },
+ {
+  "finding": "N0510",
+  "node": "seqfu_amplicheck",
+  "inputs": {
+   "read1": "{tmp}/a.fq",
+   "read2": "{tmp}/b.fq",
+   "min_id": 85.0
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'min_id'",
+  "why": "The tool ends with an error for this combination or value.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_amplicheck.nim"
+ },
+ {
+  "finding": "N0510",
+  "node": "seqfu_amplicheck",
+  "inputs": {
+   "read1": "{tmp}/a.fq",
+   "read2": "{tmp}/b.fq",
+   "amplicon": "18s"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'amplicon'",
+  "why": "The tool ends with an error for this combination or value.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_amplicheck.nim"
+ },
+ {
+  "finding": "N0510",
+  "node": "seqfu_amplicheck",
+  "inputs": {
+   "read1": "{tmp}/a.fq",
+   "read2": "{tmp}/b.fq",
+   "plot": true,
+   "no_json": true,
+   "skip": "merge",
+   "sweep": true,
+   "truncLen_grid": "200",
+   "maxEE_grid": "2",
+   "amplicon": "16S"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "has": [
+   "--plot",
+   "--no-json",
+   "--amplicon\n16S"
+  ],
+  "why": "A valid combination stays as it was.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_amplicheck.nim"
+ },
+ {
+  "finding": "N0511",
+  "node": "seqfu_bases",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "abspath": true,
+   "basename": true
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "refuses": "abspath and basename",
+  "why": "The two exclude each other.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_bases.nim"
+ },
+ {
+  "finding": "N0492",
+  "node": "seqfu_cat",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "max_ns": 0
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "has": [
+   "--max-ns\n1\n"
+  ],
+  "why": "--max-ns drops records with that many Ns or more, so 0 dropped every record.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_cat.nim"
+ },
+ {
+  "finding": "N0492",
+  "node": "seqfu_cat",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "max_ns": 3
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "has": [
+   "--max-ns\n4\n"
+  ],
+  "why": "A record with exactly max_ns Ns is kept.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_cat.nim"
+ },
+ {
+  "finding": "N0492",
+  "node": "seqfu_cat",
+  "inputs": {
+   "input": "{tmp}/a.fa"
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "lacks": [
+   "--max-ns"
+  ],
+  "why": "Without a limit nothing is passed.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_cat.nim"
+ },
+ {
+  "finding": "N0494",
+  "node": "seqfu_cat",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "sep": "|"
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "lacks": [
+   "--sep"
+  ],
+  "why": "cat never puts the separator into a name.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_cat.nim"
+ },
+ {
+  "finding": "N0489",
+  "node": "seqfu_grep",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "oligo": "ACGT",
+   "ignore_case": true
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "has": [
+   "--oligo\nACGT"
+  ],
+  "lacks": [
+   "--ignore-case"
+  ],
+  "why": "Without a name the tool filtered on names holding NIL and returned nothing.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_grep2.nim"
+ },
+ {
+  "finding": "N0489",
+  "node": "seqfu_grep",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "regex": "r1",
+   "ignore_case": true
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "has": [
+   "--regex\nr1"
+  ],
+  "lacks": [
+   "--ignore-case"
+  ],
+  "why": "Without a name the tool filtered on names holding NIL; a regex ignores case anyway.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_grep2.nim"
+ },
+ {
+  "finding": "N0489",
+  "node": "seqfu_grep",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "name": "R1",
+   "ignore_case": true
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "has": [
+   "--ignore-case",
+   "--name\nR1"
+  ],
+  "why": "With a name it still applies.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_grep2.nim"
+ },
+ {
+  "finding": "N0490",
+  "node": "seqfu_grep",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "oligo": "ACGT",
+   "max_mismatches": 2
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "has": [
+   "--oligo\nACGT"
+  ],
+  "lacks": [
+   "--max-mismatches"
+  ],
+  "why": "Every hit needs a score of 1.0, so no mismatch is ever accepted.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_grep2.nim"
+ },
+ {
+  "finding": "N0524",
+  "node": "seqfu_grep",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "regex": "plasmid",
+   "comment": true,
+   "word": true
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "word and regex",
+  "why": "With word the regex must be the whole name or comment, so a word inside a comment was missed.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_grep2.nim"
+ },
+ {
+  "finding": "N0524",
+  "node": "seqfu_grep",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "regex": "r1",
+   "word": true,
+   "full": true
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "has": [
+   "--regex\nr1",
+   "--full"
+  ],
+  "why": "With full the tool does not read word.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_grep2.nim"
+ },
+ {
+  "finding": "N0524",
+  "node": "seqfu_grep",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "name": "r1",
+   "word": true
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "has": [
+   "--name\nr1",
+   "--word"
+  ],
+  "why": "word acts on name.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_grep2.nim"
+ },
+ {
+  "finding": "N0504",
+  "node": "seqfu_lanes",
+  "inputs": {
+   "input_dir": "{tmp}/lanes",
+   "extension": ".fastq.gz"
+  },
+  "make": {
+   "lanes/s_S1_L001_R1_001.fastq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'extension' is '.fastq.gz'",
+  "why": "The output is never compressed, so this gave plain text in a .gz file.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_merge_lanes.nim"
+ },
+ {
+  "finding": "N0504",
+  "node": "seqfu_lanes",
+  "inputs": {
+   "input_dir": "{tmp}/lanes",
+   "extension": ".fq"
+  },
+  "make": {
+   "lanes/s_S1_L001_R1_001.fastq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "has": [
+   "--extension\n.fq"
+  ],
+  "why": "Another ending stays possible.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastq_merge_lanes.nim"
+ },
+ {
+  "finding": "N0505",
+  "node": "seqfu_list",
+  "inputs": {
+   "input": [
+    "{tmp}/a.fq"
+   ],
+   "names": "{tmp}/names.txt"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "names.txt": "r1\n"
+  },
+  "files": [
+   "selected.fastq"
+  ],
+  "why": "list prints records as they came in, so FASTQ must not be named .fasta.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_list.nim"
+ },
+ {
+  "finding": "N0505",
+  "node": "seqfu_list",
+  "inputs": {
+   "input": [
+    "{tmp}/a.fa"
+   ],
+   "names": "{tmp}/names.txt"
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n",
+   "names.txt": "r1\n"
+  },
+  "files": [
+   "selected.fasta"
+  ],
+  "why": "list prints records as they came in, so FASTQ must not be named .fasta.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_list.nim"
+ },
+ {
+  "finding": "N0505",
+  "node": "seqfu_list",
+  "inputs": {
+   "input": [
+    "{tmp}/seqfu_grep.out"
+   ],
+   "names": "{tmp}/names.txt"
+  },
+  "make": {
+   "seqfu_grep.out": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "names.txt": "r1\n"
+  },
+  "files": [
+   "selected.fastq"
+  ],
+  "why": "A file from another step has no ending that says what it holds; its first character does.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_list.nim"
+ },
+ {
+  "finding": "N0506",
+  "node": "seqfu_metadata",
+  "inputs": {
+   "input_dir": "{tmp}/reads",
+   "abs": true
+  },
+  "make": {
+   "reads/s_R1.fastq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "lacks": [
+   "--abs"
+  ],
+  "why": "The paths are always absolute; --abs changes nothing.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_metadata.nim"
+ },
+ {
+  "finding": "N0506",
+  "node": "seqfu_metadata",
+  "inputs": {
+   "input_dir": "{tmp}/reads",
+   "format": "list"
+  },
+  "make": {
+   "reads/s_R1.fastq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'format' is 'list'",
+  "why": "The tool refuses a format that is not one of its 11.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_metadata.nim"
+ },
+ {
+  "finding": "N0507",
+  "node": "seqfu_metadata",
+  "inputs": {
+   "input_dir": "{tmp}/reads",
+   "force_tsv": true,
+   "force_csv": true
+  },
+  "make": {
+   "reads/s_R1.fastq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "force_tsv and force_csv",
+  "why": "The tool stops with 'Conflicting parameters'.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_metadata.nim"
+ },
+ {
+  "finding": "N0507",
+  "node": "seqfu_metadata",
+  "inputs": {
+   "input_dir": "{tmp}/reads",
+   "abs": true,
+   "basename": true
+  },
+  "make": {
+   "reads/s_R1.fastq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "abs and basename",
+  "why": "The tool stops with 'Conflicting parameters'.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_metadata.nim"
+ },
+ {
+  "finding": "N0478",
+  "node": "seqfu_orf",
+  "inputs": {
+   "R1": "{tmp}/a.fq",
+   "R2": "{tmp}/b.fq",
+   "join": true
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "has": [
+   "--R1\n{tmp}/a.fq",
+   "--R2\n{tmp}/b.fq",
+   "--join"
+  ],
+  "lacks": [
+   "--join\n{tmp}"
+  ],
+  "why": "A pair and a single file are two forms of the command; mixed, the tool prints its usage and exits 0.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_orf.nim"
+ },
+ {
+  "finding": "N0478",
+  "node": "seqfu_orf",
+  "inputs": {
+   "R1": "{tmp}/a.fq"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "has": [
+   "seqfu\norf\n--R1\n{tmp}/a.fq\n"
+  ],
+  "why": "One paired-end file is a form of its own.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_orf.nim"
+ },
+ {
+  "finding": "N0478",
+  "node": "seqfu_orf",
+  "inputs": {
+   "R1": "{tmp}/a.fq",
+   "R2": "{tmp}/b.fq",
+   "input": "{tmp}/a.fq"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "input and R1",
+  "why": "No form takes both.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_orf.nim"
+ },
+ {
+  "finding": "N0478",
+  "node": "seqfu_orf",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "R2": "{tmp}/b.fq"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'R2' works only together with 'R1'",
+  "why": "R2 only works with R1.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_orf.nim"
+ },
+ {
+  "finding": "N0478",
+  "node": "seqfu_orf",
+  "inputs": {},
+  "refuses": "input, R1",
+  "why": "One of the two is needed.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_orf.nim"
+ },
+ {
+  "finding": "N0479",
+  "node": "seqfu_orf",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "codes": true
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "lacks": [
+   "--codes"
+  ],
+  "why": "--codes only fits a command without a file; with one, nothing is printed.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_orf.nim"
+ },
+ {
+  "finding": "N0481",
+  "node": "seqfu_orf",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "code": 33
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'code' is 33",
+  "why": "The tool accepts 33 but holds no table for it.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_orf.nim"
+ },
+ {
+  "finding": "N0481",
+  "node": "seqfu_orf",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "code": 7
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'code' is 7",
+  "why": "The tool refuses this code.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_orf.nim"
+ },
+ {
+  "finding": "N0481",
+  "node": "seqfu_orf",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "code": 11
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "has": [
+   "--code\n11\n"
+  ],
+  "why": "A listed code is passed.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_orf.nim"
+ },
+ {
+  "finding": "N0512",
+  "node": "seqfu_rc",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "seq_name": "x"
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "lacks": [
+   "--seq-name"
+  ],
+  "why": "The name is only used for sequences given as text.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_rc.nim"
+ },
+ {
+  "finding": "N0473",
+  "node": "seqfu_rotate",
+  "inputs": {
+   "input": "{tmp}/a.fa"
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "has": [
+   "--start-pos\n1\n"
+  ],
+  "why": "Without -i or -m the tool prints its usage and writes nothing.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_rotate.nim"
+ },
+ {
+  "finding": "N0473",
+  "node": "seqfu_rotate",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "start_pos": "5"
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "has": [
+   "rotate\n--start-pos\n5\n{tmp}/a.fa"
+  ],
+  "why": "A position is passed once.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_rotate.nim"
+ },
+ {
+  "finding": "N0474",
+  "node": "seqfu_rotate",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "motif": "ACGT",
+   "revcomp": true
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "has": [
+   "--motif\nACGT"
+  ],
+  "lacks": [
+   "--revcomp",
+   "--start-pos"
+  ],
+  "why": "The tool always searches both strands, with or without the switch.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_rotate.nim"
+ },
+ {
+  "finding": "N0475",
+  "node": "seqfu_rotate",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "motif": "ACGT",
+   "skip_unmached": true
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "has": [
+   "--motif\nACGT"
+  ],
+  "lacks": [
+   "--skip-unmached"
+  ],
+  "why": "The tool never reads it.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_rotate.nim"
+ },
+ {
+  "finding": "N0476",
+  "node": "seqfu_rotate",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "start_pos": "5",
+   "motif": "ACGT"
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "refuses": "start_pos and motif",
+  "why": "A position and a motif are two forms of the command; both give no output.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_rotate.nim"
+ },
+ {
+  "finding": "N0498",
+  "node": "seqfu_shred",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "quality": -1
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "refuses": "'quality' is -1",
+  "why": "Without a quality both files get the whole fragment in one orientation.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/shred.nim"
+ },
+ {
+  "finding": "N0498",
+  "node": "seqfu_shred",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "quality": 0
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "refuses": "'quality' is 0",
+  "why": "Without a quality both files get the whole fragment in one orientation.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/shred.nim"
+ },
+ {
+  "finding": "N0498",
+  "node": "seqfu_shred",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "quality": 30
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "has": [
+   "--quality\n30\n"
+  ],
+  "why": "A quality is passed.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/shred.nim"
+ },
+ {
+  "finding": "N0499",
+  "node": "seqfu_shred",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "length": 600
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "refuses": "frag_len",
+  "why": "The tool stops unless frag_len is greater than length.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/shred.nim"
+ },
+ {
+  "finding": "N0501",
+  "node": "seqfu_sort",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "strip_comments": true
+  },
+  "make": {
+   "a.fa": ">a\nACGTACGTACGT\n>b\nACGTACGTACGA\n"
+  },
+  "lacks": [
+   "--strip-comments"
+  ],
+  "why": "sort never writes comments.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_sort.nim"
+ },
+ {
+  "finding": "N0482",
+  "node": "seqfu_trim",
+  "inputs": {
+   "r1": "{tmp}/a.fq",
+   "r2": "{tmp}/b.fq"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "has": [
+   "--r1\n{tmp}/a.fq",
+   "--r2\n{tmp}/b.fq",
+   "--output\n",
+   "/seqfu_trim/trimmed"
+  ],
+  "files": [
+   "seqfu_trim.out",
+   "seqfu_trim.stats_json",
+   "trimmed_R1.fastq",
+   "trimmed_R2.fastq"
+  ],
+  "why": "Paired mode needs --output; every paired run failed.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0482",
+  "node": "seqfu_trim",
+  "inputs": {
+   "r1": "{tmp}/a.fq",
+   "r2": "{tmp}/b.fq",
+   "r1_suffix": "_1.fq",
+   "r2_suffix": "_2.fq"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "files": [
+   "seqfu_trim.out",
+   "seqfu_trim.stats_json",
+   "trimmed_1.fq",
+   "trimmed_2.fq"
+  ],
+  "why": "The planned files carry the suffixes the tool is given.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0482",
+  "node": "seqfu_trim",
+  "inputs": {
+   "r1": "{tmp}/a.fq",
+   "r2": "{tmp}/b.fq",
+   "input": "{tmp}/a.fq"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "input and r1",
+  "why": "Paired mode does not read the single file.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0482",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "r2": "{tmp}/b.fq"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'r2' works only together with 'r1'",
+  "why": "r2 without r1 was silently ignored.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0482",
+  "node": "seqfu_trim",
+  "inputs": {},
+  "refuses": "input, r1",
+  "why": "One of the two is needed.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0482",
+  "node": "seqfu_trim",
+  "inputs": {
+   "r1": "{tmp}/a.fq",
+   "r2": "{tmp}/b.fq",
+   "r2_suffix": "_R1.fastq"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "r1_suffix and r2_suffix",
+  "why": "Both reads would go into one file.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0482",
+  "node": "seqfu_trim",
+  "inputs": {
+   "r1": "{tmp}/a.fq",
+   "r2": "{tmp}/b.fq",
+   "r1_suffix": "_R1.fastq.gz"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n",
+   "b.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'r1_suffix'",
+  "why": "The output is never compressed.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0482",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "lacks": [
+   "--output",
+   "--r1"
+  ],
+  "why": "A single file goes to stdout as before.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0484",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "compress": true
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "lacks": [
+   "--compress"
+  ],
+  "why": "The option is read and never used.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0485",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "offset": "64"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'offset' is 64",
+  "why": "The quality filters always read Phred+33.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0485",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "offset": "64",
+   "disable_quality": true,
+   "avg_qual": "20"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'offset' is 64",
+  "why": "The quality filters always read Phred+33.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0485",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "offset": "64",
+   "disable_quality": true,
+   "preset": "strict"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'offset' is 64",
+  "why": "The quality filters always read Phred+33.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0485",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "offset": "64",
+   "disable_quality": true
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "has": [
+   "--offset\n64",
+   "--disable-quality"
+  ],
+  "why": "The sliding windows use the offset.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0486",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "preset": "Strict"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'preset' is 'Strict'",
+  "why": "The tool knows strict and lenient only.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0486",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "preset": "strict"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "has": [
+   "--preset\nstrict"
+  ],
+  "why": "A preset is passed.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0487",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "avg_qual": "25.5"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'avg_qual' is '25.5'",
+  "why": "A value the tool cannot read was replaced by its default without a message.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0487",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "min_length": "50bp"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'min_length' is '50bp'",
+  "why": "A value the tool cannot read was replaced by its default without a message.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0487",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "trim_front": "-5"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'trim_front' is '-5'",
+  "why": "A value the tool cannot read was replaced by its default without a message.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0487",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "cut_tail_window": "0"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'cut_tail_window' is '0'",
+  "why": "A value the tool cannot read was replaced by its default without a message.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0487",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "unqualified_percent": "40%"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'unqualified_percent' is '40%'",
+  "why": "A value the tool cannot read was replaced by its default without a message.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0487",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "threads": "four"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'threads' is 'four'",
+  "why": "A value the tool cannot read was replaced by its default without a message.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0487",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "max_length": " 100"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'max_length' is ' 100'",
+  "why": "A value the tool cannot read was replaced by its default without a message.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0487",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "offset": "33.0"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "refuses": "'offset' is '33.0'",
+  "why": "A value the tool cannot read was replaced by its default without a message.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ },
+ {
+  "finding": "N0487",
+  "node": "seqfu_trim",
+  "inputs": {
+   "input": "{tmp}/a.fq",
+   "avg_qual": "25",
+   "unqualified_percent": "12.5",
+   "trim_front": "3"
+  },
+  "make": {
+   "a.fq": "@r1\nACGTACGTACGT\n+\nIIIIIIIIIIII\n@r2\nACGTACGTACGA\n+\nIIIIIIIIIIII\n"
+  },
+  "has": [
+   "--avg-qual\n25\n",
+   "--unqualified-percent\n12.5\n",
+   "--trim-front\n3\n"
+  ],
+  "why": "Numbers are passed as they were.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
+ }
+]

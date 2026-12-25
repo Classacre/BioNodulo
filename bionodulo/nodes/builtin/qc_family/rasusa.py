@@ -102,7 +102,7 @@ class RasusaNode(CommandNode):
     NODE_ID = "rasusa"
     DISPLAY_NAME = "Rasusa"
     CATEGORY = "qc"
-    DESCRIPTION = "Subsample FASTA/FASTQ reads or downsample a sorted BAM, then emit a sorted BAM/BAI pair."
+    DESCRIPTION = "Subsample FASTA/FASTQ reads, or downsample a sorted BAM into a sorted BAM/BAI pair."
     SEARCH_ALIASES = [
         "BioNodulo builtin",
         "rasusa",
@@ -340,17 +340,20 @@ class RasusaNode(CommandNode):
         else:
             command.extend(["--frac", str(inputs.get("frac", 0.1))])
 
+    @staticmethod
+    def _program(inputs: dict[str, Any]) -> list[str]:
+        # The log level is read from the -v before the subcommand only.
+        return ["rasusa", "-v"] if inputs.get("verbose", False) else ["rasusa"]
+
     @classmethod
     def _render_reads(cls, inputs: dict[str, Any]) -> list[str]:
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         reads = cls._reads(inputs)
         extension = _output_ext(inputs, reads)
-        command = ["rasusa", "reads"]
+        command = [*cls._program(inputs), "reads"]
         _add_value(command, "--seed", inputs.get("seed"))
         if inputs.get("strict", False):
             command.append("--strict")
-        if inputs.get("verbose", False):
-            command.append("-v")
         _add_value(command, "--output-format", inputs.get("output_format"))
         _add_value(command, "--compress-level", inputs.get("compress_level"))
         if len(reads) == 2:
@@ -372,7 +375,7 @@ class RasusaNode(CommandNode):
     def _render_aligned(cls, inputs: dict[str, Any]) -> list[str]:
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         output_bam = output_dir / "subsampled.bam"
-        command = ["set", "-o", "pipefail", "&&", "rasusa", "aln"]
+        command = ["set", "-o", "pipefail", "&&", *cls._program(inputs), "aln"]
         _add_value(command, "--seed", inputs.get("seed"))
         command.extend(["--coverage", str(int(float(inputs["coverage"])))])
         strategy = str(inputs.get("strategy", "stream") or "stream")

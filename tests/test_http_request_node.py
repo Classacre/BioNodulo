@@ -104,6 +104,7 @@ async def test_http_request_posts_json_and_writes_response_outputs(
             "data": None,
             "timeout": 30.0,
             "follow_redirects": True,
+            "retries": 1,
         }
     ]
 
@@ -279,3 +280,66 @@ async def test_http_request_redacts_credentials_from_metadata_url(
     assert "password" not in metadata_url
     assert "secret" not in metadata_url
     assert "token=token" not in metadata_url
+
+
+async def _sent(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **inputs: Any) -> dict[str, Any]:
+    """What the node hands to its request, for these inputs."""
+    node_class = builtin_node_class("http_request")
+    module = importlib.import_module(node_class.__module__)
+    calls: list[dict[str, Any]] = []
+
+    async def fake_request(**kwargs: Any) -> Any:
+        calls.append(kwargs)
+        return SimpleNamespace(status_code=200, headers={}, content=b"ok", text="ok", url=kwargs["url"])
+
+    monkeypatch.setattr(module, "_request", fake_request)
+    await node_class().run(context=SimpleNamespace(node_dir=tmp_path), **inputs)
+    return calls[0]
+
+
+@pytest.mark.asyncio
+async def test_http_request_adds_query_params_to_the_query_of_the_url(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sent = await _sent(
+        monkeypatch,
+        tmp_path,
+        url="https://api.example.test/search?q=brca1&format=json",
+        query_params='{"format": "tsv", "size": 5}',
+    )
+
+    assert sent["url"] == "https://api.example.test/search?q=brca1&format=tsv&size=5"
+    assert sent["params"] == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "once"), [("POST", True), ("PATCH", True), ("GET", False), ("PUT", False)])
+async def test_http_request_sends_a_change_that_must_not_repeat_once(
+    method: str, once: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sent = await _sent(monkeypatch, tmp_path, url="https://api.example.test/genes", method=method)
+
+    assert (sent.get("retries") == 1) is once
+
+
+@pytest.mark.asyncio
+async def test_http_request_steps_share_the_rate_limit_of_a_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = importlib.import_module(builtin_node_class("http_request").__module__)
+    limiters: list[Any] = []
+
+    class FakeClient:
+        def __init__(self, **kwargs: Any) -> None:
+            limiters.append(kwargs["rate_limiter"])
+
+        async def request(self, *_args: Any, **_kwargs: Any) -> None:
+            return None
+
+    monkeypatch.setattr(module, "APIHttpClient", FakeClient)
+    for url in ("https://a.example.test/1", "https://a.example.test/2", "https://b.example.test/1"):
+        await module._request(
+            method="GET", url=url, params={}, headers={}, json_body=None, data=None,
+            timeout=10, follow_redirects=True, rate_limit_per_second=2,
+        )
+
+    assert limiters[0] is limiters[1]
+    assert limiters[2] is not limiters[0]

@@ -5,7 +5,8 @@ from bionodulo.nodes.builtin._annotation_sequence_adapter import _AegeanParseval
 
 class AegeanParsevalNode(_AegeanParsevalContract):
     NODE_ID = "aegean_parseval"
+    CACHE_VERSION = "0.16.0-html"
     OUTPUT_NAME_BY_BASENAME = {
         "parseval.txt": "output_txt",
-        "parseval.html": "output_html",
+        "index.html": "output_html",
     }

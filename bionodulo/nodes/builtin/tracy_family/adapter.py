@@ -5,6 +5,17 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin.taxonomy_family.contracts import ToolsIUCCommandContract
 
+
+class _TracyPortsByFile(ToolsIUCCommandContract):
+    """Return each file on its own port, also when an optional file before it is not made."""
+
+    PORT_BY_FILE: dict[str, str] = {}
+
+    async def run(self, **kwargs: Any) -> dict[str, Any]:
+        paths = await super().run(**kwargs)
+        return {"outputs": {self.PORT_BY_FILE[Path(path).name]: path for path in paths}}
+
+
 class _TracyBasecallContract(ToolsIUCCommandContract):
     """Basecall Sanger chromatogram trace files with Tracy."""
 
@@ -95,7 +106,7 @@ class _TracyBasecallContract(ToolsIUCCommandContract):
             "hidden": {"output": ("STRING", {})},
         }
 
-class _TracyAlignContract(ToolsIUCCommandContract):
+class _TracyAlignContract(_TracyPortsByFile):
     """Align Sanger chromatogram trace files to a reference with Tracy."""
 
     LEGACY_NODE_ID = "tracy_align"
@@ -114,6 +125,7 @@ class _TracyAlignContract(ToolsIUCCommandContract):
     ]
     RETURN_TYPES = ("TXT", "FASTA", "JSON", "TSV")
     RETURN_NAMES = ("report", "alignment", "json", "stats")
+    PORT_BY_FILE = {"out.txt": "report", "out.align.fa": "alignment", "out.json": "json", "out.abif": "stats"}
     REQUIRED_EXECUTABLES = ["tracy", "bgzip"]
     DOCUMENTATION_URL = "https://www.gear-genomics.com/docs/tracy/cli/#trace-alignment"
     CITATION_DOIS = ["10.1186/s12864-020-6635-8"]
@@ -191,7 +203,7 @@ class _TracyAlignContract(ToolsIUCCommandContract):
 
         cmd = ["tracy", "align", "--reference", reference]
         cls._add_alignment_options(cmd, inputs)
-        cmd.extend(["--output", out, str(inputs.get("tracefile", ""))])
+        cmd.extend(["--outprefix", f"{out}/out", str(inputs.get("tracefile", ""))])
         return " && ".join([*setup, _shell_join(cmd)])
 
     @classmethod
@@ -301,7 +313,7 @@ class _TracyAssembleContract(ToolsIUCCommandContract):
     VERSION = "0.7.8"
     SHELL = True
     FORMATS = ["fasta", "fastq"]
-    INT_MIN_OPTIONS = {"trim": 1, "match": 0}
+    INT_MIN_OPTIONS = {"trim": 0, "match": 0}
     INT_MAX_OPTIONS = {"gapopen": 0, "gapext": 0, "mismatch": 0}
 
     @classmethod
@@ -352,9 +364,8 @@ class _TracyAssembleContract(ToolsIUCCommandContract):
                 str(inputs.get("mismatch", -5)),
             ]
         )
-        cmd.extend(cls._tracefiles(inputs))
-        move_cmd = ["mv", cls._consensus_filename(inputs), f"{out}/{cls._consensus_filename(inputs)}"]
-        return f"{_shell_join(cmd)} && {_shell_join(move_cmd)}"
+        cmd.extend(["--outprefix", f"{out}/out", *cls._tracefiles(inputs)])
+        return _shell_join(cmd)
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -422,7 +433,7 @@ class _TracyAssembleContract(ToolsIUCCommandContract):
             },
             "optional": {
                 "pratio": ("FLOAT", {"default": 0.33, "min": 0, "description": "Peak ratio threshold for calling a base"}),
-                "trim": ("INT", {"default": 4, "min": 1, "description": "Automatic trimming stringency"}),
+                "trim": ("INT", {"default": 4, "min": 0, "description": "Automatic trimming stringency from 1 to 9; 0 switches trimming off"}),
                 "fracmatch": (
                     "FLOAT",
                     {"default": 0.5, "min": 0, "max": 1, "description": "Minimum fraction of matching positions"},
@@ -448,7 +459,7 @@ class _TracyAssembleContract(ToolsIUCCommandContract):
             "hidden": {"output": ("STRING", {})},
         }
 
-class _TracyDecomposeContract(ToolsIUCCommandContract):
+class _TracyDecomposeContract(_TracyPortsByFile):
     """Decompose heterozygous Sanger chromatogram mutations with Tracy."""
 
     LEGACY_NODE_ID = "tracy_decompose"
@@ -467,6 +478,14 @@ class _TracyDecomposeContract(ToolsIUCCommandContract):
     ]
     RETURN_TYPES = ("FASTA", "FASTA", "FASTA", "JSON", "TSV", "BCF")
     RETURN_NAMES = ("allele1", "allele2", "both_alleles", "json", "stats", "variants")
+    PORT_BY_FILE = {
+        "out.align1": "allele1",
+        "out.align2": "allele2",
+        "out.align3": "both_alleles",
+        "out.json": "json",
+        "out.abif": "stats",
+        "out.bcf": "variants",
+    }
     REQUIRED_EXECUTABLES = ["tracy", "bgzip"]
     DOCUMENTATION_URL = "https://www.gear-genomics.com/docs/tracy/cli/#deconvolution-of-heterozygous-mutations"
     CITATION_DOIS = ["10.1186/s12864-020-6635-8"]
@@ -522,7 +541,7 @@ class _TracyDecomposeContract(ToolsIUCCommandContract):
         if inputs.get("callVariants"):
             cmd.append("--callVariants")
         cls._add_decompose_options(cmd, inputs)
-        cmd.extend(["--output", out, str(inputs.get("tracefile", ""))])
+        cmd.extend(["--outprefix", f"{out}/out", str(inputs.get("tracefile", ""))])
         return " && ".join([*setup, _shell_join(cmd)])
 
     @classmethod

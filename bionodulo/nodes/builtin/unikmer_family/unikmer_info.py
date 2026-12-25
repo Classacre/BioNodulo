@@ -34,7 +34,7 @@ class UnikmerInfoNode(UnikmerBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input k-mer file (.unik) or FASTA/Q file'}),
+                'input': ("FILE", {"description": 'Input k-mer file (.unik)'}),
 
             },
             "optional": {

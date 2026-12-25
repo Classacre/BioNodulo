@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import SeqkitBase
 
 
@@ -26,6 +28,7 @@ class SeqkitMutateNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_mutate.out',)
+    INPUT_RULES = (('only_one', 'deletion', 'insertion'),)
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -34,7 +37,7 @@ class SeqkitMutateNode(SeqkitBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'sequence': ("FILE", {"description": 'Input FASTA/FASTQ file'}),
+                'sequence': ("FILE", {"description": 'Input FASTA file'}),
 
             },
             "optional": {
@@ -43,13 +46,23 @@ class SeqkitMutateNode(SeqkitBase):
                 "ignore_case": ('BOOLEAN', {'description': '[match seqs to mutate] ignore case of search pattern', 'default': False}),
                 "insertion": ('STRING', {'description': 'insertion mutation: inserting bases behind of given position, e.g., -i 0:ACGT for inserting ACGT at the beginning, -1:* for add * to the end', 'default': ''}),
                 "invert_match": ('BOOLEAN', {'description': '[match seqs to mutate] invert the sense of matching, to select non-matching records', 'default': False}),
-                "pattern": ('STRING', {'description': '[match seqs to mutate] search pattern .Multiple values supported: comma-separated (e.g., -p "p1,p2") OR use -p multiple times (e.g., -p p1 -p p2). Make sure to quote literal commas, e.g. in regex patt', 'default': ''}),
-                "pattern_file": ('STRING', {'description': '[match seqs to mutate] pattern file (one record per line)', 'default': ''}),
+                "pattern": ('STRING', {'description': '[match seqs to mutate] search patterns, separated by commas. Put a pattern that holds a comma in double quotes, e.g. "A{2,}"', 'default': ''}),
+                "pattern_file": ('STRING', {'description': '[match seqs to mutate] pattern file (one record per line). Give the full path of the file.', 'default': ''}),
                 "point": ('STRING', {'description': 'point mutation: changing base at given position. e.g., -p 2:C for setting 2nd base as C, -p -1:A for change last base as A', 'default': ''}),
                 "use_regexp": ('BOOLEAN', {'description': '[match seqs to mutate] search patterns are regular expression', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

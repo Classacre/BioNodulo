@@ -1,8 +1,11 @@
 // A surface opened for the first time shows nothing, or all of itself, never a
 // small box that jumps: the loading dialog of a dialog panel and of a registry
 // modal waits past the 300 ms React holds a fallback, and the right dock's
-// frame is drawn in the frame in which the panel area opens. Real timers: a
-// lazy component and fake timers do not mix.
+// frame is drawn in the frame in which the panel area opens. The code of a
+// surface arrives when a case says so, and the delay of the loading dialog runs
+// on fake timers: only setTimeout and clearTimeout are faked, and react-dom and
+// its scheduler took the real ones when the static imports above loaded them,
+// so a lazy component still arrives while the clock stands still.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { getDefaultStore, useAtomValue } from 'jotai';
 import { readFileSync } from 'node:fs';
@@ -13,6 +16,9 @@ import { closeRightDock, openPanel, openRightDock } from '../features/layout/lay
 import { shellLayoutAtom } from '../features/layout/shellLayout';
 import { ModalHost } from '../features/modals/ModalHost';
 import { closeModal, openModal } from '../features/modals/modalRegistry';
+// ModalHost loads this one with the first modal that opens. Loaded here, so
+// that no case pays for compiling it while it measures a delay.
+import '../features/modals/OpenModal';
 import PanelDock from '../features/panels/PanelDock';
 import type { PanelHostContext } from '../features/panels/panelRegistry';
 import { setLanguage } from '../i18n';
@@ -20,9 +26,22 @@ import { openPanelsAtom, rightDockedPanelsAtom } from '../state/layoutAtoms';
 import { openWorkflowAtom } from '../state/openTab';
 import type { Workflow } from '../types';
 
-// Code that arrives soon, as on a fast connection; code that never arrives.
+// One millisecond under LOADING_DIALOG_DELAY_MS, written out rather than read
+// from the component: with the constant a shortened delay would still pass, and
+// it is well above the 300 ms React holds a fallback it has shown.
+const JUST_BEFORE_THE_DIALOG_MS = 399;
+
+// Code that arrives when a case lets it in; code that never arrives.
+const arriving = vi.hoisted(() => {
+  const awaited = () => {
+    let arrive = () => {};
+    const file = new Promise<void>(resolve => { arrive = resolve; });
+    return { file, arrive };
+  };
+  return { templates: awaited(), doctor: awaited() };
+});
 vi.mock('../components/panels/TemplatesPanel', async () => {
-  await new Promise(resolveSoon => setTimeout(resolveSoon, 50));
+  await arriving.templates.file;
   return { default: () => <div role="dialog" aria-label="Templates stand-in" /> };
 });
 vi.mock('../components/panels/SettingsPanel', () => new Promise(() => undefined));
@@ -37,7 +56,7 @@ vi.mock('../features/modals/modalRegistry', async importOriginal => {
       ...original.MODALS,
       doctor: {
         component: lazy(async () => {
-          await new Promise(resolveSoon => setTimeout(resolveSoon, 50));
+          await arriving.doctor.file;
           return { default: () => createElement('div', { role: 'dialog', 'aria-label': 'Doctor stand-in' }) };
         }),
       },
@@ -56,6 +75,9 @@ vi.mock('../api/client', () => ({
 const store = getDefaultStore();
 const host = { workflow: { id: 'wf' } } as PanelHostContext;
 const workflow: Workflow = { id: 'wf', version: '1', app: 'bionodulo', name: 'Flow', description: '', nodes: [], edges: [] };
+
+/** Only the dialog's own timers: the clock of react-dom and of jsdom stays real. */
+const useDialogClock = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
 /** Every dialog that was drawn while `body` ran, by the text it held. */
 async function dialogsDrawnDuring(body: () => Promise<void>): Promise<string[]> {
@@ -78,6 +100,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => {
     store.set(openPanelsAtom, []);
     store.set(rightDockedPanelsAtom, {});
@@ -92,21 +115,32 @@ afterEach(() => {
 describe('a dialog panel opened for the first time', () => {
   it('draws no loading dialog when its code arrives soon', async () => {
     render(<PanelDock host={host} />);
+    useDialogClock();
     const drawn = await dialogsDrawnDuring(async () => {
       act(() => openPanel('templates'));
-      await screen.findByRole('dialog', { name: 'Templates stand-in' });
+      act(() => { vi.advanceTimersByTime(JUST_BEFORE_THE_DIALOG_MS); });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      // Real timers again, which drops the dialog's pending timer, so the code
+      // may take as long as it likes from here.
+      vi.useRealTimers();
+      arriving.templates.arrive();
+      await screen.findByRole('dialog', { name: 'Templates stand-in' }, { timeout: 30_000 });
     });
     expect(new Set(drawn)).toEqual(new Set(['Templates stand-in']));
   });
 
-  it('says it is loading after 400 ms when its code does not arrive, and Escape closes it', async () => {
+  it('says it is loading after 400 ms when its code does not arrive, and Escape closes it', () => {
     render(<PanelDock host={host} />);
+    useDialogClock();
     act(() => openPanel('settings'));
-    await new Promise(resolveLater => setTimeout(resolveLater, 300));
+    act(() => { vi.advanceTimersByTime(JUST_BEFORE_THE_DIALOG_MS); });
     expect(screen.queryByRole('dialog')).toBeNull();
 
-    const waiting = await screen.findByRole('dialog', { name: 'Loading Settings...' }, { timeout: 1000 });
+    act(() => { vi.advanceTimersByTime(1); });
+    const waiting = screen.getByRole('dialog', { name: 'Loading Settings...' });
     expect(waiting).toHaveAttribute('aria-modal', 'true');
+    // The focus trap defers its first focus by a timer of zero.
+    act(() => { vi.runOnlyPendingTimers(); });
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     expect(store.get(openPanelsAtom)).toEqual([]);
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -117,20 +151,28 @@ describe('a dialog panel opened for the first time', () => {
 describe('a registry modal opened for the first time', () => {
   it('draws no loading dialog when its code arrives soon', async () => {
     render(<ModalHost />);
+    useDialogClock();
     const drawn = await dialogsDrawnDuring(async () => {
       act(() => openModal('doctor'));
-      await screen.findByRole('dialog', { name: 'Doctor stand-in' });
+      act(() => { vi.advanceTimersByTime(JUST_BEFORE_THE_DIALOG_MS); });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      vi.useRealTimers();
+      arriving.doctor.arrive();
+      await screen.findByRole('dialog', { name: 'Doctor stand-in' }, { timeout: 30_000 });
     });
     expect(new Set(drawn)).toEqual(new Set(['Doctor stand-in']));
   });
 
-  it('says it is loading after 400 ms when its code does not arrive, with its own Close', async () => {
+  it('says it is loading after 400 ms when its code does not arrive, with its own Close', () => {
     render(<ModalHost />);
+    useDialogClock();
     act(() => openModal('toolAtlas', { onAddNode: vi.fn() }));
-    await new Promise(resolveLater => setTimeout(resolveLater, 300));
+    act(() => { vi.advanceTimersByTime(JUST_BEFORE_THE_DIALOG_MS); });
     expect(screen.queryByRole('dialog')).toBeNull();
 
-    const waiting = await screen.findByRole('dialog', { name: 'Loading Tool Atlas…' }, { timeout: 1000 });
+    act(() => { vi.advanceTimersByTime(1); });
+    const waiting = screen.getByRole('dialog', { name: 'Loading Tool Atlas…' });
+    act(() => { vi.runOnlyPendingTimers(); });
     fireEvent.click(waiting.querySelector<HTMLElement>('.modal-footer .btn')!);
     expect(screen.queryByRole('dialog')).toBeNull();
   });

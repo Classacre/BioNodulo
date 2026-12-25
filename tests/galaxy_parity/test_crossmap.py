@@ -252,7 +252,7 @@ def test_crossmap_gff_renders_only_matches_command_and_output(tmp_path: Path) ->
             "include_fails": False,
             "output": "/work/crossmap_gff",
         }
-    ) == "CrossMap gff hg19ToHg38.over.chain annotation.gtf > /work/crossmap_gff/output"
+    ) == "CrossMap gff hg19ToHg38.over.chain annotation.gtf /work/crossmap_gff/output"
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "crossmap_gff" / "output"]
 
 
@@ -266,7 +266,7 @@ def test_crossmap_gff_renders_include_fails_and_quotes_paths() -> None:
             "include_fails": True,
             "output": "/work/crossmap_gff",
         }
-    ) == "CrossMap gff 'chain files/a to b.over.chain' 'old annotation.gff3' /work/crossmap_gff/output"
+    ) == "CrossMap gff 'chain files/a to b.over.chain' 'old annotation.gff3' > /work/crossmap_gff/output"
 
 
 def test_crossmap_gff_validates_required_inputs_and_options() -> None:

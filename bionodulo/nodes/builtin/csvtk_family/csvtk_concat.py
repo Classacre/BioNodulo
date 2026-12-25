@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal, paths
+
 from .adapter import CsvtkBase
 
 
@@ -26,6 +28,8 @@ class CsvtkConcatNode(CsvtkBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('csvtk_concat.out',)
+    AT_LEAST = {'table': 1}
+    REQUIRED_PATH_INPUTS = ()
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -34,7 +38,7 @@ class CsvtkConcatNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                "table": ('FILE', {'description': "Input table files, joined in this order. Lines that start with '#' are skipped, a header too; see comment_char.", 'multiple': True}),
 
             },
             "optional": {
@@ -49,9 +53,20 @@ class CsvtkConcatNode(CsvtkBase):
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case (column name)', 'default': False}),
                 "keep_unmatched": ('BOOLEAN', {'description': 'keep blanks even if no any data of a file matches', 'default': False}),
                 "unmatched_repl": ('STRING', {'description': 'replacement for unmatched data', 'default': ''}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -81,5 +96,5 @@ class CsvtkConcatNode(CsvtkBase):
                     continue
                 command.extend([token, str(value)])
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
-        command.append(str(inputs.get('table', "")))
+        command.extend(paths(inputs.get('table')))
         return command

@@ -26,6 +26,7 @@ class SeqkitTab2fxNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_tab2fx.out',)
+    CACHE_VERSION = '2.13.0-comments'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -34,12 +35,12 @@ class SeqkitTab2fxNode(SeqkitBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'sequence': ("FILE", {"description": 'Input FASTA/FASTQ file'}),
+                'sequence': ("FILE", {"description": 'Tab-separated file: name, sequence and, for FASTQ, quality'}),
 
             },
             "optional": {
-                "buffer_size": ('STRING', {'description': 'size of buffer, supported unit: K, M, G. You need increase the value when "bufio.Scanner: token too long" error reported (default "1G")', 'default': ''}),
-                "comment_line_prefix": ('STRING', {'description': 'comment line prefix', 'default': '[#,//]'}),
+                "buffer_size": ('STRING', {'description': 'size of buffer, supported unit: K, M, G. You need increase the value when "bufio.Scanner: token too long" error reported', 'default': '1G'}),
+                "comment_line_prefix": ('STRING', {'description': 'comment line prefix', 'default': '#,//'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -47,6 +48,11 @@ class SeqkitTab2fxNode(SeqkitBase):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
+        inputs = dict(inputs)
+        # The page prints a list in brackets, which are not part of the value.
+        listed = str(inputs.get('comment_line_prefix') or "")
+        if listed.startswith("[") and listed.endswith("]"):
+            inputs['comment_line_prefix'] = listed[1:-1]
         command = ['seqkit', cls.SUBCOMMAND]
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).

@@ -10,5 +10,4 @@ class CentrifugeNode(_CentrifugeContract):
         "centrifuge_output.sam": "sam_output",
         "centrifuge_report.tsv": "report",
     }
-    CACHE_VERSION = "outputs-by-name"
     UPSTREAM_SYMBOL = "CentrifugeNode"
