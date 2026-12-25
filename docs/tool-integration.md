@@ -96,6 +96,29 @@ names and the exact versions it found; the tests in
 about is offered for `linux-64` only, so a pin added here takes nothing away on
 macOS: outside the shipped templates the app installs nothing natively there.
 
+## Steps that hand on a table
+
+A step that takes a table and gives its rows or columns back changes only what
+it was asked to change. The csv module alone does not do that: it forgets
+quotes, and written anew the attributes `gene_id "A";` of a GTF file become
+`"gene_id ""A"";"`. The steps in
+`bionodulo/nodes/builtin/data_transform_family` share `table_rows.py` for it:
+
+- A step that chooses, sorts or splits rows reads them with `read_whole_table`
+  (`read_checked_table` where every row must fit the header) and writes them
+  with `WholeTable.write`, which hands on the text and the line end of each row.
+- A step that puts rows together reads cells with `read_table` and writes them
+  with `write_table`. A cell it only passes on keeps the text it had; never
+  turn it into a number and back. New rows end with a line feed.
+- Only for another table format is a cell written anew, with quotes around it
+  where it holds a quote, a line break or the character between two columns.
+- What would lose something, such as a repeated column name or a quote that is
+  never closed, is an error with a sentence.
+
+`tests/test_table_steps_keep_cells.py` runs every such step on the same
+difficult cells and files. It fails for a new step until the step stands in its
+list with what it should give back, or among the others with the reason.
+
 ## Acceptance and further work
 
 A generated executable integration needs discovery through the ordinary API,
