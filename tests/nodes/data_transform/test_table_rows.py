@@ -109,6 +109,41 @@ async def test_a_header_that_begins_with_a_hash_is_no_comment(tmp_path: Path) ->
     assert got.decode() == "## made by hand\n#chrom\tstart\nchr1\t7\nchr2\t5\n"
 
 
+HEADER_SHORTER_THAN_ITS_ROWS = "#chrom\tstart\tend\nchr2\t5\t9\tb\nchr1\t1\t4\ta\nchr0\t2\t3\tc\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("step", "settings", "message"),
+    [
+        ("sort_file", {"sort_column": "0"}, "Delimited row 2 has 4 fields; expected 3"),
+        ("filter_rows", {"column": "#chrom", "operator": "equals", "value": "chr1"}, "Table row 2 has 4 fields; expected 3"),
+    ],
+)
+async def test_a_header_shorter_than_its_rows_is_no_comment(
+    tmp_path: Path, step: str, settings: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        await _run(step, tmp_path, HEADER_SHORTER_THAN_ITS_ROWS, **settings)
+
+
+@pytest.mark.asyncio
+async def test_a_sample_takes_no_row_for_the_header_that_is_shorter(tmp_path: Path) -> None:
+    got = await _run("sample_subset", tmp_path, HEADER_SHORTER_THAN_ITS_ROWS, mode="first_n", n=1)
+
+    assert got == [b"#chrom\tstart\tend\nchr2\t5\t9\tb\n"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("comment", ["## by\thand", "#!by\thand", "# by\thand", "#by hand"])
+async def test_a_comment_above_the_table_stays_there(tmp_path: Path, comment: str) -> None:
+    table = f"{comment}\n#chrom\tstart\tend\nchr2\t5\t9\nchr1\t1\t4\n"
+
+    got = await _run("sort_file", tmp_path, table, sort_column="0")
+
+    assert got == [f"{comment}\n#chrom\tstart\tend\nchr1\t1\t4\nchr2\t5\t9\n".encode()]
+
+
 @pytest.mark.asyncio
 async def test_a_provenance_footer_is_no_row(tmp_path: Path) -> None:
     settings = {"column": "id", "operator": "is_not_empty", "value": ""}
@@ -154,6 +189,13 @@ async def test_a_sample_of_reads_ends_its_lines_like_the_file(tmp_path: Path) ->
 )
 async def test_replaced_text_keeps_the_line_ends(tmp_path: Path, settings: dict[str, Any], expected: bytes) -> None:
     assert await _run("replace_text", tmp_path, b"x \r\na \na", "a.txt", **settings) == [expected]
+
+
+@pytest.mark.asyncio
+async def test_a_line_end_that_is_the_replacement_stays_at_the_end_of_the_file(tmp_path: Path) -> None:
+    got = await _run("replace_text", tmp_path, b"x\na;", "a.txt", search=";", replace=r"\n", use_regex=True)
+
+    assert got == [b"x\na\n"]
 
 
 # --- Split File --------------------------------------------------------------------------------------

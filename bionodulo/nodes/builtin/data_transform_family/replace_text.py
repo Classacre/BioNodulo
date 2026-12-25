@@ -121,5 +121,5 @@ class ReplaceTextNode(PythonDataTransformNode):
                 read = line.removesuffix(end) + "\n" if end else line
                 replaced, count = compiled.subn(replacement_value, read, count=limit)
                 if count or not bool(kwargs.get("affected_lines_only", False)):
-                    target.write(replaced.removesuffix("\n") + end if replaced.endswith("\n") else replaced)
+                    target.write(replaced.removesuffix("\n") + end if end and replaced.endswith("\n") else replaced)
         return (str(output_path),)

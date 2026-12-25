@@ -181,19 +181,26 @@ class WholeTable:
         return row.text if delimiter == self.delimiter else row_text(row.cells, delimiter)
 
 
+def _looks_like_comment(row: Row) -> bool:
+    """Whether *row* begins with '##', '#!' or '# ', or is one cell that begins with '#'."""
+    return row.text.startswith(("##", "#!", "# ")) or len(row.cells) == 1 and row.text.startswith("#")
+
+
 def read_whole_table(path: Path, delimiter: str, *, has_header: bool = True) -> WholeTable:
     """The table in *path*, without its blank lines.
 
     Lines at the top that begin with '#' are comments as long as they have
-    another number of cells than the first row that does not: '#chrom' can also
-    be the name of a column.
+    another number of cells than the first row that does not, and look like one
+    (_looks_like_comment). '#chrom' can also be the name of a column: where the
+    rows below such a header are longer, it stays the header, and the caller
+    decides about the rows that do not fit it.
     """
     with path.open(newline="", encoding="utf-8") as lines:
         top = take_mark(lines)
         rows = [row for row in read_rows(lines, delimiter) if row.cells]
     first = next((row for row in rows if not row.text.startswith("#")), rows[-1] if rows else None)
     comments = 0
-    while first is not None and rows[comments].text.startswith("#") and len(rows[comments].cells) != len(first.cells):
+    while first is not None and _looks_like_comment(rows[comments]) and len(rows[comments].cells) != len(first.cells):
         top += rows[comments].text
         comments += 1
     header = rows[comments] if has_header and len(rows) > comments else None
