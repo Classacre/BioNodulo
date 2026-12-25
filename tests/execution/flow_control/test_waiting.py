@@ -97,6 +97,49 @@ async def test_wait_for_times_out_with_a_poll_interval_of_zero(tmp_path: Path) -
 
     assert result["outputs"]["triggered"] is False
 
+@pytest.mark.parametrize(
+    ("node_id", "inputs", "limit"),
+    [
+        ("wait_for", {"condition": "file_exists"}, "timeout"),
+        ("delay_wait", {"mode": "file_exists"}, "max_wait"),
+        ("delay_wait", {"mode": "poll_url", "poll_url": "https://example.org/ready"}, "max_wait"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_poll_interval_of_zero_still_pauses_between_two_looks(
+    node_id: str, inputs: dict[str, Any], limit: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node = builtin_node_class(node_id)()
+    module = sys.modules[type(node).run.__module__]
+    looks = 0
+    pauses: list[float] = []
+
+    def look(_path: Any = None) -> bool:
+        nonlocal looks
+        looks += 1
+        return False
+
+    async def look_at_url(_url: str) -> bool:
+        return look()
+
+    async def pause(seconds: float) -> None:
+        pauses.append(seconds)
+        assert len(pauses) <= 1000, "it asks without a pause"
+
+    monkeypatch.setattr(asyncio, "sleep", pause)
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: sum(pauses)))
+    monkeypatch.setattr(module, "Path", lambda _name: SimpleNamespace(exists=look))
+    if node_id == "delay_wait":
+        monkeypatch.setattr(type(node), "_url_available", staticmethod(look_at_url))
+    where = {"path" if node_id == "wait_for" else "watch_path": str(tmp_path / "never-written")}
+
+    result = await node.run(**inputs, **where, **{limit: 0.1}, poll_interval=0, on_timeout="pass_through")
+
+    assert result["outputs"]["actual_wait_seconds"] >= 0.1
+    assert min(pauses) >= 0.005
+    # A tenth of a second, five milliseconds at a time, and the look before the first pause.
+    assert 2 <= looks <= 22
+
 @pytest.mark.asyncio
 async def test_delay_wait_zero_delay_passes_value_through() -> None:
     node = builtin_node_class("delay_wait")()

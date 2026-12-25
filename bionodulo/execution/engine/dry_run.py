@@ -355,7 +355,7 @@ async def preview_run(
                 continue
             resolved_inputs = resolve_inputs(registry, node_id, node, edge_map, node_outputs, workflow_parameters)
             given_params = with_defaults(node, resolved_inputs, node_class, workflow_parameters)
-            resolved_params = threads_for_pass(without_empty_numbers(node_class, given_params))
+            resolved_params = threads_for_pass(node_class, without_empty_numbers(node_class, given_params))
             upstream_keys: dict[str, str | None] = {}
             for edge in edge_map.get(node_id, []):
                 source = edge_source(edge)

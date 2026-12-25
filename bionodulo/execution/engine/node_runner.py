@@ -675,7 +675,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
     if state.hidden_inputs:
         declared = declared_hidden_inputs(node_class)
         params.update({name: value for name, value in state.hidden_inputs.items() if name in declared})
-    step.params = threads_for_pass(without_empty_numbers(node_class, params))
+    step.params = threads_for_pass(node_class, without_empty_numbers(node_class, params))
 
     for edge in plan.edge_map.get(node_id, []):
         source = edge_source(edge)
@@ -705,7 +705,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
             node_class=node_class,
             # Not the share of a pass, and not the values as the node gets
             # them: the key must not change with the number of passes, and an
-            # empty number keeps the key it always had.
+            # empty number and a declared maximum keep the key they always had.
             params=auto_scale_threads(params),
             inputs=step.inputs,
             upstream_keys=step.upstream_keys,

@@ -26,6 +26,10 @@ an environment variable, and ``exceptions``, per rule the nodes that do not
 keep it, each with one of the REASONS. The exceptions only become fewer: an
 entry that is no longer needed fails the test, and so does one more than
 ``at_most``.
+
+Two more are asked at the end of this file: a node starts on the threads the
+engine gives it, whatever the machine, and a cache revision written on a class
+reaches the key.
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ from typing import Any
 import pytest
 
 from bionodulo.execution import external_binary
+from bionodulo.execution.engine.node_policy import cache_version, declared_input_types, threads_for_pass
 from bionodulo.execution.engine.node_runner import normalize_result
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.command_node import CommandNode, render_command_for_run
@@ -526,3 +531,72 @@ def test_the_exceptions_only_become_fewer(rule: str) -> None:
 )
 def test_what_counts_as_an_argument_without_a_value(command: str | list[str], expected: list[tuple[str, str]]) -> None:
     assert list(faults(command)) == expected
+
+
+@pytest.mark.parametrize("cores", [16, 1024])
+def test_a_node_takes_the_threads_the_engine_raises_it_to(
+    cores: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A node that checks its own maximum must not be handed more on a machine with more cores."""
+    monkeypatch.setenv("BIONODULO_MAX_THREADS", str(cores))
+    for variable, names in KNOWN["helper_folders"].items():
+        for name in names:
+            made_up_file(tmp_path / variable, name)
+        monkeypatch.setenv(variable, str(tmp_path / variable))
+    asked = 0
+    refused: dict[str, Any] = {}
+    for node_id, node_class in sorted(shared_builtin_registry().all().items()):
+        declared = declared_input_types(node_class) or {}
+        if not any("threads" in (declared.get(section) or {}) for section in ("required", "optional")):
+            continue
+        inputs = made_up_inputs(node_class, tmp_path / "data", KNOWN["extra_inputs"].get(node_id))
+        inputs = threads_for_pass(node_class, {**inputs, "threads": 1, "output": str(tmp_path / "step")})
+        verdict = node_class.VALIDATE_INPUTS(inputs)
+        asked += 1
+        # Two nodes want a real index and refuse a made-up one whatever the threads.
+        if verdict is not True and node_class.VALIDATE_INPUTS({**inputs, "threads": 1}) is True:
+            refused[node_id] = (inputs["threads"], verdict)
+
+    assert refused == {}
+    assert asked > 250
+
+
+# Nodes whose own file writes the revision of the class it builds on and adds to
+# it, with the revision that is hidden by that. The list may only get shorter:
+# raise the one the registry serves, in the node's file, and take the other out.
+HIDDEN_REVISIONS = {
+    "mmseqs2_easy_cluster": ["17-b804f-tooldefaults"],
+    "mmseqs2_easy_linclust_clustering": ["17-b804f-tooldefaults"],
+    "mmseqs2_easy_taxonomy": ["17-b804f-tooldefaults"],
+    "mmseqs2_taxonomy_assignment": ["17-b804f-tooldefaults"],
+}
+
+
+def hidden_revisions(node_class: type) -> list[Any]:
+    """The ``CACHE_VERSION`` values below *node_class* that never reach a cache key: another one is served."""
+    served = getattr(node_class, "CACHE_VERSION", None)
+    written = [vars(base)["CACHE_VERSION"] for base in node_class.__mro__ if "CACHE_VERSION" in vars(base)]
+    return [revision for revision in written if revision != served]
+
+
+def test_a_cache_revision_is_not_hidden_by_the_file_of_the_node() -> None:
+    """Raising a hidden revision changes no key, so a wrong stored result would be shown again."""
+    found = {
+        node_id: hidden
+        for node_id, node_class in shared_builtin_registry().all().items()
+        if (hidden := hidden_revisions(node_class))
+    }
+
+    assert found == HIDDEN_REVISIONS
+
+
+def test_a_hidden_cache_revision_is_named() -> None:
+    contract = type("Contract", (), {"VERSION": "1.0", "CACHE_VERSION": "1.0-raised"})
+    same = type("Same", (contract,), {"CACHE_VERSION": "1.0-raised"})
+    other = type("Other", (contract,), {"CACHE_VERSION": "1.0-old"})
+    switched_off = type("SwitchedOff", (contract,), {"CACHE_VERSION": None})
+
+    assert hidden_revisions(contract) == hidden_revisions(same) == []
+    assert hidden_revisions(type("Plain", (contract,), {})) == []
+    assert hidden_revisions(other) == hidden_revisions(switched_off) == ["1.0-raised"]
+    assert "1.0-raised" not in str(cache_version(other))

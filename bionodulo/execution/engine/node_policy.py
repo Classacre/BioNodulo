@@ -399,12 +399,24 @@ def sharing_cores(passes: int) -> Iterator[None]:
         _PASSES_SIDE_BY_SIDE.reset(token)
 
 
-def threads_for_pass(params: dict[str, Any]) -> dict[str, Any]:
-    """A copy of *params* with ``threads`` raised to the cores the pass it runs in may use."""
-    return auto_scale_threads(dict(params), _PASSES_SIDE_BY_SIDE.get())
+def threads_for_pass(node_class: Any, params: dict[str, Any]) -> dict[str, Any]:
+    """A copy of *params* with ``threads`` raised to what the node may use in the pass it runs in."""
+    return auto_scale_threads(dict(params), _PASSES_SIDE_BY_SIDE.get(), node_class)
 
 
-def auto_scale_threads(params: dict[str, Any], passes: int = 1) -> dict[str, Any]:
+def _declared_maximum(node_class: Any, name: str) -> int | None:
+    """The ``max`` the type declares for its input *name*, or ``None`` when it declares none."""
+    input_types = declared_input_types(node_class) or {}
+    for section in ("required", "optional", "hidden"):
+        declaration = (input_types.get(section) or {}).get(name)
+        options = declaration[1] if isinstance(declaration, (list, tuple)) and len(declaration) > 1 else None
+        maximum = options.get("max") if isinstance(options, dict) else None
+        if isinstance(maximum, (int, float)) and not isinstance(maximum, bool) and math.isfinite(maximum):
+            return int(maximum)
+    return None
+
+
+def auto_scale_threads(params: dict[str, Any], passes: int = 1, node_class: Any = None) -> dict[str, Any]:
     """Universal thread auto-scaling: raise a node's ``threads`` param to
     the cores this machine can use.
 
@@ -420,9 +432,13 @@ def auto_scale_threads(params: dict[str, Any], passes: int = 1) -> dict[str, Any
         it to the provisioned VM's vCPU count), else the detected vCPUs.
       - *passes* passes side by side in a Parallel For share the cap
         evenly, each getting at least 1 (:func:`threads_for_pass`).
+      - With *node_class* the value is raised no further than the ``max``
+        its ``threads`` input declares: many nodes refuse to run above it.
+        A higher value the workflow gives is kept, for the node's own check
+        to answer.
       - A node's cache key holds the value scaled to the whole cap, never
-        the share, so a result is found again when the number of passes
-        changes.
+        the share and never the declared maximum, so a result is found
+        again when the number of passes or the declaration changes.
       - Works on any node with a ``threads`` param; no workflow-specific
         knowledge is required.
     """
@@ -438,7 +454,11 @@ def auto_scale_threads(params: dict[str, Any], passes: int = 1) -> dict[str, Any
             cap = detected_vcpus()
     else:
         cap = detected_vcpus()
-    cap = max(1, cap // max(1, passes))
+    cap = cap // max(1, passes)
+    maximum = _declared_maximum(node_class, "threads")
+    if maximum is not None:
+        cap = min(cap, maximum)
+    cap = max(1, cap)
 
     try:
         current = int(params.get("threads", 1))

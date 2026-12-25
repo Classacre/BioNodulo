@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -45,7 +46,10 @@ SENSITIVE_QUERY_KEYS = {
 }
 HTTP_API_CACHE = APICache.from_environment(default_ttl_seconds=300.0)
 # One limiter for a host and a rate, so that all steps that call the host share it.
-HTTP_RATE_LIMITERS: dict[tuple[str, float], TokenBucketRateLimiter] = {}
+# The one used longest ago is dropped when there are too many: a loop over a list
+# of addresses would otherwise keep one for every host the engine ever called.
+MAX_HTTP_RATE_LIMITERS = 1024
+HTTP_RATE_LIMITERS: OrderedDict[tuple[str, float], TokenBucketRateLimiter] = OrderedDict()
 
 
 def _node_output_dir(node: BaseNode, context: Any) -> Path:
@@ -160,9 +164,13 @@ def _request_body(body_format: str, body: Any) -> tuple[Any | None, Any | None]:
 
 def _rate_limiter(url: str, rate_per_second: float) -> TokenBucketRateLimiter:
     key = (urlsplit(url).netloc.rpartition("@")[2].lower(), float(rate_per_second))
-    if key not in HTTP_RATE_LIMITERS:
-        HTTP_RATE_LIMITERS[key] = TokenBucketRateLimiter(rate_per_second=rate_per_second, burst=1)
-    return HTTP_RATE_LIMITERS[key]
+    limiter = HTTP_RATE_LIMITERS.get(key)
+    if limiter is None:
+        while len(HTTP_RATE_LIMITERS) >= MAX_HTTP_RATE_LIMITERS:
+            HTTP_RATE_LIMITERS.popitem(last=False)
+        limiter = HTTP_RATE_LIMITERS[key] = TokenBucketRateLimiter(rate_per_second=rate_per_second, burst=1)
+    HTTP_RATE_LIMITERS.move_to_end(key)
+    return limiter
 
 
 async def _request(
