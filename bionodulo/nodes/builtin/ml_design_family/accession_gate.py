@@ -7,6 +7,8 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.files_read import listed_in
+
 from .adapter import MLDesignNode, existing_file, node_output_dir, write_json_file
 
 MANIFEST_COLUMNS = (
@@ -136,6 +138,16 @@ class AccessionGateNode(MLDesignNode):
             if not isinstance(inputs.get(key, True), bool):
                 return f"Input '{key}' must be a boolean"
         return True
+
+    @classmethod
+    def OTHER_FILES_READ(cls, inputs: dict[str, Any]) -> list[str]:
+        """The files of the manifest, looked for where :func:`_resolve_file` looks for them."""
+        if not inputs.get("require_files_exist", True):
+            return []
+        manifest = str(inputs.get("manifest") or "").strip()
+        base_dir = str(inputs.get("base_dir") or "").strip()
+        bases = [str(Path(base_dir).expanduser())] if base_dir else []
+        return listed_in(manifest, *bases, Path(manifest).expanduser().parent, Path.cwd())
 
     async def run(self, **kwargs: Any) -> tuple[str, bool]:
         context = kwargs.pop("context", None)

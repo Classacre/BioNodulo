@@ -25,6 +25,7 @@ class AIReportGeneratorNode(LiteLLMNode):
     CATEGORY = "ai"
     DESCRIPTION = "Generate formatted HTML and Markdown reports with AI interpretation of analysis results."
     SEARCH_ALIASES = ["report", "html", "markdown", "summary", "interpret", "write", "document", "publication"]
+    FILES_IN_TEXT = {"additional_files": "list"}
     RETURN_TYPES = ("HTML_REPORT", "STRING")
     RETURN_NAMES = ("report_html", "report_markdown")
     REQUIRES_EXTERNAL_TOOLS = False

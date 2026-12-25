@@ -311,6 +311,11 @@ class _CatClassifyBaseContract(_CatBaseContract):
         return str(inputs.get("database_folder", "") or ""), str(inputs.get("taxonomy_folder", "") or "")
 
     @classmethod
+    def OTHER_FILES_READ(cls, inputs: dict[str, Any]) -> list[str]:
+        """The folders beside cat_db.txt: in history mode the database is found through that file."""
+        return list(cls._database_paths(inputs)) if cls._db_src(inputs) == "history" else []
+
+    @classmethod
     def _range_value(cls, inputs: dict[str, Any]) -> Any:
         return inputs.get("range", cls.DEFAULT_RANGE)
 

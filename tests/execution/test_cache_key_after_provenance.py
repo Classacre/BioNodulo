@@ -71,7 +71,7 @@ EXPECTED_FILES: dict[tuple[str, str], str] = {
     ("small.png", "strong"): "sha256:135cd5acb7c91f4b65b68cb14df4c7e9dbac179cb4a14164bcb228f9fa47b8dc",
     ("block.png", "fast"): "sc:4ba94b6571568e5fdb393439",
     ("block.png", "strong"): "sha256:89cc7aa95b052b7b5e249b5a1e6cb4c5d53511ae2da265506d98cf4d0032e6c8",
-    ("large.png", "fast"): "sc:98ec051b0d7bf7d14e26bb38",
+    ("large.png", "fast"): "sha256:1c1086dca0ebff10975b17e2630d2eb506136691df62f6f410584336e137319c",
     ("large.png", "strong"): "sha256:1c1086dca0ebff10975b17e2630d2eb506136691df62f6f410584336e137319c",
     ("other_text.png", "fast"): "sc:901adc7b9e5fe6e02f88acb9",
     ("other_text.png", "strong"): "sha256:0a945c19d54541f5a8dd23a828eb4c40aee5baf45fa8c0bb705571995757b547",
@@ -81,9 +81,12 @@ EXPECTED_FILES: dict[tuple[str, str], str] = {
     ("table.tsv", "strong"): "sha256:ded2b498098afea523653717c4c736051a3bad6a31ba685dcd8348c0431aa9f3",
     ("empty.txt", "fast"): "sc:5feceb66ffc86f38d952786c",
     ("empty.txt", "strong"): "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    ("reads.fastq", "fast"): "sc:54fe1d8565ef024b2742ca41",
+    ("reads.fastq", "fast"): "sha256:71e03eb3c25dfd27bf24187bbae9bb838140ee51c269067c752e62afdbc74532",
     ("reads.fastq", "strong"): "sha256:71e03eb3c25dfd27bf24187bbae9bb838140ee51c269067c752e62afdbc74532",
 }
+
+# The two files that are read whole in the fast mode, when they are larger than its limit.
+EXPECTED_SAMPLES = {"large.png": "sc:98ec051b0d7bf7d14e26bb38", "reads.fastq": "sc:54fe1d8565ef024b2742ca41"}
 
 EXPECTED_FOLDERS: dict[tuple[str, str], str] = {
     ("all", "fast"): "dir:30f5dd62bddf25daed3d7c51",
@@ -111,6 +114,14 @@ def test_a_file_without_a_workflow_keeps_its_fingerprint(name: str, mode: str, t
     (tmp_path / name).write_bytes(FILES[name])
 
     assert _fingerprint(tmp_path / name, mode) == EXPECTED_FILES[name, mode]
+
+
+@pytest.mark.parametrize("name", EXPECTED_SAMPLES)
+def test_a_large_file_without_a_workflow_keeps_its_samples(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("bionodulo.execution.cache.WHOLE_FILE_LIMIT", 3 * MIB)
+    (tmp_path / name).write_bytes(FILES[name])
+
+    assert _fingerprint(tmp_path / name, "fast") == EXPECTED_SAMPLES[name]
 
 
 @pytest.mark.parametrize(

@@ -22,6 +22,7 @@ class CooltoolsCompartmentsNode(EpigenomicsCommandNode):
         "side is A or B, only means something with a phasing track such as GC content."
     )
     SEARCH_ALIASES = ["cooltools", "hic", "compartments", "eigs-cis", "eigenvector", "a/b compartments"]
+    FILES_IN_TEXT = {"cooler_uri": "path::group"}
     RETURN_TYPES = ("TSV", "TSV")
     RETURN_NAMES = ("compartment_track", "eigenvalues")
     REQUIRED_EXECUTABLES = ["cooltools"]

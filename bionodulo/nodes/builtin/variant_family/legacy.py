@@ -12,6 +12,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.files_read import ALIGNMENT_INDEX, REFERENCE_INDEX, beside, listed_in
 from bionodulo.core.paths import PYTHON_WITHOUT_WORKING_FOLDER, python_code_start
 
 from bionodulo.core.paths import file_name_refusal
@@ -41,6 +42,7 @@ class _Sniffles2Contract(VariantEvidenceContract):
         "pacbio sv",
         "hifi sv",
     ]
+    FILES_BESIDE = {"bam": ALIGNMENT_INDEX}
     RETURN_TYPES = ("VCF_GZ",)
     RETURN_NAMES = ("sv_vcf",)
     REQUIRED_EXECUTABLES = ["sniffles"]
@@ -547,6 +549,7 @@ class _Strelka2Contract(VariantEvidenceContract):
     CATEGORY = "variant"
     DESCRIPTION = "Call germline or somatic small variants with Strelka2."
     SEARCH_ALIASES = ["strelka2", "strelka", "small variant", "somatic", "germline", "snp", "indel"]
+    FILES_BESIDE = {"bam": ALIGNMENT_INDEX, "normal_bam": ALIGNMENT_INDEX, "reference": REFERENCE_INDEX}
     RETURN_TYPES = ("VCF_GZ", "VCF_GZ")
     RETURN_NAMES = ("snv_vcf", "indel_vcf")
     REQUIRED_EXECUTABLES = ["configureStrelkaGermlineWorkflow.py"]
@@ -781,6 +784,7 @@ class _MELTMobileElementsContract(VariantEvidenceContract):
         "transposable element",
         "retrotransposon",
     ]
+    FILES_BESIDE = {"bam": ALIGNMENT_INDEX}
     RETURN_TYPES = ("DIRECTORY",)
     RETURN_NAMES = ("melt_output",)
     # MELT starts bowtie2 itself.
@@ -965,6 +969,7 @@ class _CuteSVContract(VariantEvidenceContract):
         "pacbio sv",
         "structural variant",
     ]
+    FILES_BESIDE = {"bam": ALIGNMENT_INDEX}
     RETURN_TYPES = ("VCF",)
     RETURN_NAMES = ("sv_vcf",)
     REQUIRED_EXECUTABLES = ["cuteSV"]
@@ -1025,6 +1030,7 @@ class _SVIMContract(VariantEvidenceContract):
     CATEGORY = "variant"
     DESCRIPTION = "Long-read SV caller for PacBio and Oxford Nanopore reads."
     SEARCH_ALIASES = ["svim", "long-read sv", "nanopore sv", "structural variant"]
+    FILES_BESIDE = {"bam": ALIGNMENT_INDEX}
     RETURN_TYPES = ("VCF",)
     RETURN_NAMES = ("sv_vcf",)
     REQUIRED_EXECUTABLES = ["svim"]
@@ -1098,6 +1104,7 @@ class _SmooveContract(VariantEvidenceContract):
     CATEGORY = "variant"
     DESCRIPTION = "Automated SV calling with smoove (LUMPY wrapper), genotyping, and quality filtering."
     SEARCH_ALIASES = ["smoove", "lumpy", "structural variant", "sv caller", "genotyped sv"]
+    FILES_BESIDE = {"bam": ALIGNMENT_INDEX, "reference": REFERENCE_INDEX}
     RETURN_TYPES = ("VCF_GZ",)
     RETURN_NAMES = ("genotyped_sv",)
     REQUIRED_EXECUTABLES = ["smoove"]
@@ -1411,12 +1418,22 @@ class _PlatypusContract(VariantEvidenceContract):
     CATEGORY = "variant"
     DESCRIPTION = "Call haplotype-based variants across SNPs, indels, and complex small variants with Platypus."
     SEARCH_ALIASES = ["platypus", "haplotype", "small variant", "snp", "indel", "variant caller"]
+    FILES_BESIDE = {"bam": ALIGNMENT_INDEX, "reference": REFERENCE_INDEX}
     RETURN_TYPES = ("VCF_GZ",)
     RETURN_NAMES = ("vcf",)
     REQUIRED_EXECUTABLES = ["platypus"]
     REQUIRED_CONDA_PACKAGES = ["platypus-variant"]
     DOCUMENTATION_URL = "https://github.com/andyrimmer/Platypus"
     VERSION = "0.8.1"
+
+    @classmethod
+    def OTHER_FILES_READ(cls, inputs: dict[str, Any]) -> list[str]:
+        """The alignments a list of BAM files names, one on each line, and their indexes."""
+        listing = inputs.get("bam")
+        if not isinstance(listing, str) or listing.lower().endswith((".bam", ".cram")):
+            return []
+        listed = listed_in(listing)
+        return [*listed, *beside(listed, ALIGNMENT_INDEX)]
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -1472,6 +1489,9 @@ class _DeepVariantContract(VariantEvidenceContract):
     CATEGORY = "variant"
     DESCRIPTION = "Call small variants with DeepVariant, Google's deep learning-based variant caller."
     SEARCH_ALIASES = ["deepvariant", "deep learning", "small variant", "snp", "indel", "variant caller"]
+    FILES_BESIDE = {"bam": ALIGNMENT_INDEX, "reference": REFERENCE_INDEX}
+    # A list of regions may name BED files among them.
+    FILES_IN_TEXT = {"regions": "words"}
     RETURN_TYPES = ("VCF_GZ",)
     RETURN_NAMES = ("vcf",)
     REQUIRED_EXECUTABLES = ["run_deepvariant"]
@@ -1541,6 +1561,7 @@ class _Clair3Contract(VariantEvidenceContract):
         "snp",
         "indel",
     ]
+    FILES_BESIDE = {"bam": ALIGNMENT_INDEX, "reference": REFERENCE_INDEX}
     RETURN_TYPES = ("VCF_GZ",)
     RETURN_NAMES = ("vcf",)
     REQUIRED_EXECUTABLES = ["run_clair3.sh"]

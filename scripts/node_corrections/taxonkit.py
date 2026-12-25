@@ -13,6 +13,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         # cmd/cami-filter.go reads the column of RANK from it; the help says taxid.
         "inputs": {"data_dir": _TAXONOMY, "field_rank": {"description": "field index of RANK"}},
         "cache": "0.20.0-ranks",
+        "members": 'FILES_IN_TEXT = {"taxids_file": "list"}',
     },
     "taxonkit_create_taxdump": {
         "inputs": {
