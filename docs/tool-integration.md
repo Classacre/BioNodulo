@@ -75,7 +75,8 @@ script runs in, and a tool with a version of its own does not stand there. The
 class names that input in `R_PACKAGES_INPUT`, and the plan adds the packages
 typed in it to the step's own (`conda_packages_for_r` in
 `bionodulo/environments/constants.py`). An empty one changes neither the
-environment nor the cache key.
+environment nor the cache key. The workflow check refuses a name that can be no R
+package, so neither a run nor a cloud machine starts with one.
 
 A node whose tool no channel has is marked `DEPRECATED` with a message that
 says so, never removed. The workflow check adds that message as a warning for

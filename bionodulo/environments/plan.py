@@ -220,7 +220,7 @@ def _nodes_from_level(workflow: dict[str, Any], depth: int) -> Iterator[Any]:
             yield from _nodes_from_level(inner_workflow, depth + 1)
 
 
-def _packages_for_script(node: Any, node_class: Any) -> tuple[str, ...]:
+def packages_for_script(node: Any, node_class: Any) -> tuple[str, ...]:
     """The packages a person named in the step, for the R script it runs.
 
     The class says in which of its inputs (``R_PACKAGES_INPUT``). Only what is
@@ -238,7 +238,7 @@ def _packages_for_script(node: Any, node_class: Any) -> tuple[str, ...]:
             try:
                 return conda_packages_for_r(str(values[field] or ""))
             except ValueError as exc:
-                raise ValueError(f"Node '{node_id}', {field}: {exc}") from exc
+                raise ValueError(f"Node '{node_id}': {field}: {exc}") from exc
     return ()
 
 
@@ -285,7 +285,7 @@ def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any
             package = conda_package_for_program(executable)
         if package:
             packages.add(package)
-    packages.update(_packages_for_script(node, node_class))
+    packages.update(packages_for_script(node, node_class))
     if any(package.startswith("r-") or package.startswith("bioconductor-") for package in packages):
         packages.add("r-base")
     environment = node_environment_name(node_class, packages)

@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from bionodulo.api.routes.workflow import _validate_with_readiness
 from bionodulo.environments.constants import conda_packages_for_r
 from bionodulo.environments.plan import (
     _manifest_text_for_plan,
@@ -67,7 +68,7 @@ def test_a_text_that_names_no_r_package_is_refused_everywhere(
         conda_packages_for_r(typed)
 
     workflow = _workflow(_script(r_packages=typed))
-    with pytest.raises(ValueError, match="Node 'script', r_packages: .* is not the name of an R package"):
+    with pytest.raises(ValueError, match="Node 'script': r_packages: .* is not the name of an R package"):
         workflow_to_environment_plan(workflow, builtin_registry)
     # The editor asks for this while the person is still typing.
     report = resolve_workflow(workflow, builtin_registry, tmp_path)
@@ -75,6 +76,45 @@ def test_a_text_that_names_no_r_package_is_refused_everywhere(
     assert len(report.errors) == 1 and "r_packages" in report.errors[0]
     refused = builtin_registry.get("r_script").VALIDATE_INPUTS({"script": "analysis.R", "r_packages": typed})
     assert str(refused).startswith("Input 'r_packages': ")
+
+
+def _in_a_subgraph(*nodes: dict[str, Any]) -> dict[str, Any]:
+    return _workflow({"id": "group", "type": "subgraph", "params": {"workflow": _workflow(*nodes)}})
+
+
+@pytest.mark.parametrize("flags", [{}, {"muted": True}])
+def test_the_check_before_a_cloud_run_refuses_a_wrong_name_at_every_level(
+    flags: dict[str, Any], builtin_registry: NodeRegistry
+) -> None:
+    """The website starts a machine for every workflow this check calls valid; a muted step is planned like any other."""
+    step = {**_script(r_packages="ggplot2==3.5"), **flags}
+    message = "Node 'script': r_packages: 'ggplot2==3.5' is not the name of an R package"
+
+    report = _validate_with_readiness(_workflow(step), builtin_registry)
+    assert report["valid"] is False
+    assert report["errors"] == [message]
+    assert report["node_errors"] == {
+        "script": [{"code": "invalid_node_values", "message": message, "input": "r_packages"}]
+    }
+
+    # In the form that names the nodes by key, the message names the step too.
+    step_without_id = {name: value for name, value in step.items() if name != "id"}
+    keyed = _validate_with_readiness({"nodes": {"script": step_without_id}, "edges": []}, builtin_registry)
+    assert keyed["errors"] == [message]
+
+    nested = _validate_with_readiness(_in_a_subgraph(step), builtin_registry)
+    assert nested["valid"] is False
+    assert nested["errors"] == [f"Subgraph 'group': {message}"]
+    assert [error["code"] for error in nested["node_errors"]["group"]] == ["invalid_node_values"]
+
+
+@pytest.mark.parametrize("params", [{}, {"r_packages": ""}, {"r_packages": None}, {"r_packages": "ampvis2, DESeq2"}])
+def test_the_check_before_a_cloud_run_accepts_an_empty_list_and_real_names(
+    params: dict[str, Any], builtin_registry: NodeRegistry
+) -> None:
+    for workflow in (_workflow(_script(**params)), _in_a_subgraph(_script(**params))):
+        report = _validate_with_readiness(workflow, builtin_registry)
+        assert (report["valid"], report["errors"]) == (True, [])
 
 
 def test_every_bioconductor_package_of_the_library_is_known_by_its_r_name(builtin_registry: NodeRegistry) -> None:
@@ -155,5 +195,5 @@ async def test_a_wrong_name_stops_the_run_before_its_first_step(builtin_registry
         "run", _workflow(_script(r_packages="ggplot2==3.5")), emit=lambda event, _data: started.append(event)
     )
     assert result["status"] == "failed"
-    assert "Node 'script', r_packages: 'ggplot2==3.5' is not the name of an R package" in result["error"]
+    assert "Node 'script': r_packages: 'ggplot2==3.5' is not the name of an R package" in result["error"]
     assert "node_start" not in started
