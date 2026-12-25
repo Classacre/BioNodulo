@@ -1363,6 +1363,10 @@ class BBToolsBBMapNode(CommandNode):
             return "t" if value.lower() in {"true", "yes", "1"} else "f"
         return "t" if bool(value) else "f"
 
+    @staticmethod
+    def _sort_threads_option(inputs: dict[str, Any]) -> str:
+        return f"-@${{GALAXY_SLOTS:-{sort_threads(inputs.get('threads', 4))}}}"
+
     @classmethod
     def _add_output_sort(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
         out = _out(inputs)
@@ -1390,7 +1394,6 @@ class BBToolsBBMapNode(CommandNode):
                 ]
             )
             return
-        slots = f"${{GALAXY_SLOTS:-{sort_threads(inputs.get('threads', 4))}}}"
         for source, target in (
             ("all_reads.bam", f"{out}/all_reads.bam"),
             ("unmapped_reads.bam", f"{out}/unmapped_reads.bam"),
@@ -1402,7 +1405,7 @@ class BBToolsBBMapNode(CommandNode):
                     "samtools",
                     "sort",
                     "--no-PG",
-                    f"-@{slots}",
+                    cls._sort_threads_option(inputs),
                 ]
             )
             if sort_flag:
@@ -1505,7 +1508,8 @@ class BBToolsBBMapNode(CommandNode):
         cls._add_output_sort(cmd, inputs)
         command = _shell_join(cmd)
         command = command.replace(shlex.quote(f"threads={slots}"), f"threads={slots}")
-        command = command.replace(shlex.quote(f"-@{slots}"), f"-@{slots}")
+        sort_option = cls._sort_threads_option(inputs)
+        command = command.replace(shlex.quote(sort_option), sort_option)
         command = command.replace(shlex.quote("${TMPDIR:-.}"), "${TMPDIR:-.}")
         return " && ".join(setup + [command])
 

@@ -30,6 +30,8 @@ SORT_ENDS = {"&&", "||", "|", ";", ">"}
 def sorts(command: str | list[str]) -> list[tuple[int, float]]:
     """Threads and MiB per thread of each ``samtools sort`` in *command*."""
     if isinstance(command, str):
+        # Quoted, the shell would hand samtools the text of the variable instead of a number.
+        assert not re.search(r"'-@\$", command), command
         text = re.sub(r"\$\{GALAXY_SLOTS:-(\d+)\}", r"\1", command)
         command = shlex.split(text.replace("\n", " ; "), posix=True)
     words = [re.sub(r"\$\{GALAXY_SLOTS:-(\d+)\}", r"\1", str(word)) for word in command]
