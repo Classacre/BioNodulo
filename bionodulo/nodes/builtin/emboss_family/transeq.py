@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
@@ -12,6 +13,8 @@ TRANSEQ_FRAMES = ("1", "2", "3", "-1", "-2", "-3", "6")
 # transeq.acd lists its genetic codes one by one and leaves 7, 8 and 17 to 20 out,
 # so those numbers stop the program instead of translating anything.
 TRANSEQ_TABLES = (0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16, 21, 22, 23)
+# Numbers with anything but letters between them, as transeq.acd describes its ranges.
+TRANSEQ_REGIONS = re.compile(r"\d+(?:[^\w]+\d+)*", re.ASCII)
 
 
 class EmbossTranseqNode(EmbossBase):
@@ -31,6 +34,7 @@ class EmbossTranseqNode(EmbossBase):
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/transeq.html"
     UPSTREAM_MANPAGE = "doc/manuals/emboss_doc/transeq.html"
     UPSTREAM_SOURCE = "emboss/emboss/transeq.c"
+    KEYED_WHEN_CHANGED = frozenset({"regions", "clean", "alternative", "methionine"})
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": "https://bio.tools/transeq",
@@ -83,6 +87,42 @@ class EmbossTranseqNode(EmbossBase):
                     "BOOLEAN",
                     {"default": False, "description": "Remove trailing stop codons from the translation"},
                 ),
+                "regions": (
+                    "STRING",
+                    {
+                        "description": (
+                            "Translate only these positions, joined together, such as 4-57,78-94; "
+                            "empty means the whole sequence. Only with frame 1"
+                        ),
+                    },
+                ),
+                "clean": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Write X instead of * for a stop codon, for programs that refuse a *",
+                    },
+                ),
+                "alternative": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": (
+                            "Let frame -1 begin at the last codon of the sequence. Without it, frame -1 takes the "
+                            "codons of frame 1 on the other strand; the same goes for -2 and -3"
+                        ),
+                    },
+                ),
+                "methionine": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "description": (
+                            "Translate a START codon at the beginning as methionine (EMBOSS default: yes). "
+                            "Has an effect only together with regions"
+                        ),
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -100,6 +140,12 @@ class EmbossTranseqNode(EmbossBase):
                     f"table {code} is not a genetic code transeq knows; use 0 to 6, "
                     "9 to 16 or 21 to 23."
                 )
+        regions = str(inputs.get("regions") or "").strip()
+        if regions:
+            if not TRANSEQ_REGIONS.fullmatch(regions) or len(re.findall(r"\d+", regions)) % 2:
+                return "regions must be pairs of positions, such as 4-57,78-94"
+            if str(inputs.get("frame", "1") or "1") != "1":
+                return "regions can only be translated in frame 1, says the manual of transeq"
         return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
@@ -119,4 +165,13 @@ class EmbossTranseqNode(EmbossBase):
             command.extend(["-table", str(int(table))])
         if inputs.get("trim"):
             command.append("-trim")
+        regions = str(inputs.get("regions") or "").strip()
+        if regions:
+            command.extend(["-regions", regions])
+        if inputs.get("clean"):
+            command.append("-clean")
+        if inputs.get("alternative"):
+            command.append("-alternative")
+        if inputs.get("methionine") is False:
+            command.append("-nomethionine")
         return command

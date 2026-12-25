@@ -120,6 +120,27 @@ def without_unnamed_packages(node_class: Any, values: dict[str, Any]) -> dict[st
     return {key: value for key, value in values.items() if key != field}
 
 
+def without_unchanged_additions(node_class: Any, values: dict[str, Any]) -> dict[str, Any]:
+    """``values`` without the inputs of ``KEYED_WHEN_CHANGED`` that are empty or at their default.
+
+    A class names there the inputs its type gained after results of it had
+    been stored. At its default such an input changes nothing the step does,
+    so it does not change the key either, and those results stay good.
+    """
+    additions = getattr(node_class, "KEYED_WHEN_CHANGED", ())
+    if not any(name in values for name in additions):
+        return values
+    optional = (declared_input_types(node_class) or {}).get("optional") or {}
+
+    def _unchanged(name: str, value: Any) -> bool:
+        empty = value is None or (isinstance(value, str) and not value.strip())
+        return empty or bool(value == optional[name][1].get("default"))
+
+    return {
+        name: value for name, value in values.items() if name not in additions or not _unchanged(name, value)
+    }
+
+
 def cache_hash_mode(settings: Any) -> str:
     """Input-file fingerprint mode for cache keys: 'fast', 'strong', or 'off'.
 
@@ -163,7 +184,10 @@ def node_cache_key(
     # Imported here because inputs.py imports this module.
     from bionodulo.execution.engine.inputs import values_read_for_key
 
-    params, inputs = (without_unnamed_packages(node_class, values) for values in (params, inputs))
+    params, inputs = (
+        without_unchanged_additions(node_class, without_unnamed_packages(node_class, values))
+        for values in (params, inputs)
+    )
     read_params = values_read_for_key(executor.workspace_dir, node_type, node_class, params)
     read_inputs = values_read_for_key(executor.workspace_dir, node_type, node_class, inputs)
     if read_params is None or read_inputs is None:

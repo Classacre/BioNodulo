@@ -78,6 +78,14 @@ typed in it to the step's own (`conda_packages_for_r` in
 environment nor the cache key. The workflow check refuses a name that can be no R
 package, so neither a run nor a cloud machine starts with one.
 
+An input that a node gains later moves the cache key of every step that has
+it, because a default is part of the key, and all results stored before count
+no more. When the default is what the tool did anyway, name the input in
+`KEYED_WHEN_CHANGED` on the class: it then counts in the key only when it is
+neither empty nor at its default (`without_unchanged_additions` in
+`bionodulo/execution/engine/node_policy.py`). The command must leave the
+option out in the same cases.
+
 A node whose tool no channel has is marked `DEPRECATED` with a message that
 says so, never removed. The workflow check adds that message as a warning for
 each such step that will run, and the editor lists it under "Withdrawn steps"
