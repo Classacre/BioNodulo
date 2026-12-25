@@ -210,7 +210,9 @@ async def test_a_packed_graph_that_breaks_off_fails_the_step(tmp_path: Path, nod
 @needs_bash
 @pytest.mark.asyncio
 @pytest.mark.parametrize("node_id", ["bandage_info", "bandage_image"])
-@pytest.mark.parametrize(("text", "name"), [(FASTG, "graph.fastg"), (ASQG, "graph.asqg"), (FASTG, "graph.gfa")])
+@pytest.mark.parametrize(
+    ("text", "name"), [(FASTG, "graph.fastg"), (ASQG, "graph.asqg"), (FASTG, "graph.gfa")], ids=["fastg", "asqg", "called gfa"]
+)
 @pytest.mark.parametrize("pack", [bytes, gzip.compress], ids=["plain", "packed"])
 async def test_bandage_reads_the_other_kinds_of_graph_it_offers(
     tmp_path: Path, node_id: str, text: str, name: str, pack: Any
@@ -223,6 +225,7 @@ async def test_bandage_reads_the_other_kinds_of_graph_it_offers(
 @pytest.mark.parametrize(
     ("start", "packing"),
     [(b"BZh91AY", "bzip2"), (b"\xfd7zXZ\x00", "xz"), (b"\x28\xb5\x2f\xfd", "zstd"), (b"PK\x03\x04", "zip")],
+    ids=["bzip2", "xz", "zstd", "zip"],
 )
 def test_another_packing_is_refused_with_a_sentence(tmp_path: Path, node_id: str, start: bytes, packing: str) -> None:
     graph = _file(tmp_path, "graph.gfa", start + b"\x00" * 40)
