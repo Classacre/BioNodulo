@@ -9,6 +9,24 @@
     "message": "Node 'reads' (input_file): 'file' holds an address that begins with s3://, which this step cannot fetch: it fetches http, https and ftp. Use S3 Download in its place."
   },
   {
+    "name": "a web address in an input step set to read a local file",
+    "workflow": {"nodes": [{"id": "reads", "type": "input_file", "params": {"source": "local", "file": "http://example.org/reads.fq"}}], "edges": []},
+    "node": "reads",
+    "code": "missing_required_value",
+    "input": "file",
+    "scheme": "http",
+    "message": "Node 'reads' (input_file): 'file' holds an address that begins with http://, which this step reads as a path on the computer: its source is set to a file there. Set the source to a web address, or choose a file."
+  },
+  {
+    "name": "a file address in an input step",
+    "workflow": {"nodes": [{"id": "reads", "type": "input_file", "params": {"file": "file:///data/reads.fq"}}], "edges": []},
+    "node": "reads",
+    "code": "missing_required_value",
+    "input": "file",
+    "scheme": "file",
+    "message": "Node 'reads' (input_file): 'file' holds an address that begins with file://, which this step cannot fetch: it fetches http, https and ftp. Choose a file or give an https address."
+  },
+  {
     "name": "another address an input step cannot fetch",
     "workflow": {"nodes": [{"id": "reads", "type": "input_fastq", "params": {"reads": ["https://example.org/R1.fq", "gs://bucket/R2.fq"]}}], "edges": []},
     "node": "reads",

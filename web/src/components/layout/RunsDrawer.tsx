@@ -355,6 +355,11 @@ function RunsDrawerBody({
   }, [revealRequest, revealListed]);
 
   const wantedRun = olderRuns && !revealListed && revealRequest && revealRequest.seq > handledRevealSeq ? revealRequest : null;
+  // The request is this panel's, so this panel closes it: a run that cannot be
+  // read must not clear the filter and the search when a later page brings it.
+  const settleWantedRun = useCallback((seq: number) => {
+    handledRevealSeq = Math.max(handledRevealSeq, seq);
+  }, []);
 
   const toggleHistoryBucket = (id: HistoryBucketId) => {
     setCollapsedHistoryBuckets(prev => {
@@ -476,7 +481,14 @@ function RunsDrawerBody({
             )}
           </>
         )}
-        {olderRuns && <OlderRuns filtered={statusFilter !== 'all' || query.trim() !== ''} wantedRun={wantedRun} t={t} />}
+        {olderRuns && (
+          <OlderRuns
+            filtered={statusFilter !== 'all' || query.trim() !== ''}
+            wantedRun={wantedRun}
+            onWantedRunSettled={settleWantedRun}
+            t={t}
+          />
+        )}
       </div>
     </aside>
   );

@@ -17,11 +17,13 @@ let askedSeq = 0;
  * lists: a button that adds the next older ones, and what came of it. Shows
  * nothing when every stored run is listed.
  */
-export default function OlderRuns({ filtered, wantedRun, t }: {
+export default function OlderRuns({ filtered, wantedRun, onWantedRunSettled, t }: {
   /** A filter or a search is on; it covers only the runs listed so far. */
   filtered: boolean;
   /** A run that is asked for and not listed: it is read by its id. */
   wantedRun: RevealRunRequest | null;
+  /** The run could not be listed, so the panel's own request is closed with it. */
+  onWantedRunSettled: (seq: number) => void;
   t: TFunction;
 }) {
   const runs = useRuns();
@@ -54,15 +56,27 @@ export default function OlderRuns({ filtered, wantedRun, t }: {
     );
   }, [hasFinished]);
 
+  // askedSeq keeps this panel from asking twice; the panel's own request stays
+  // open until it is settled, so the row can still be brought into view when
+  // the run turns up. When it cannot be read, the panel settles the request:
+  // otherwise a later page would clear the filter and the search with no press.
   useEffect(() => {
     if (!wantedRun || wantedRun.seq <= askedSeq) return;
     askedSeq = wantedRun.seq;
+    const { seq, runId, where } = wantedRun;
     setFailed(false);
-    void readRunById(wantedRun.runId).then(outcome => {
-      if (outcome === 'gone') toast.info(t('runsDrawer.older.gone'));
+    // The local engine knows nothing of a cloud run; it is not asked for one.
+    if (where === 'cloud') {
+      toast.info(t('runsDrawer.older.goneCloud'));
+      onWantedRunSettled(seq);
+      return;
+    }
+    void readRunById(runId).then(outcome => {
+      if (outcome === 'gone') toast.info(t(where === 'local' ? 'runsDrawer.older.gone' : 'runsDrawer.older.goneUnknown'));
+      if (outcome !== 'shown') onWantedRunSettled(seq);
       setFailed(outcome === 'failed');
     });
-  }, [wantedRun, t]);
+  }, [wantedRun, onWantedRunSettled, t]);
 
   const showOlder = async () => {
     if (loading) return;

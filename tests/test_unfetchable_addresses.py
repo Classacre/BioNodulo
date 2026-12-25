@@ -120,7 +120,6 @@ def test_the_input_steps_do_fail_on_such_an_address(builtin_registry: Any) -> No
     _reads("HTTPS://example.org/a"),
     _reads("ftp://example.org/a"),
     _reads("data/reads.fq"),
-    _reads("file:///home/me/reads.fq"),
     _reads("C://Users/me/reads.fq"),
     _reads(S3, ui={"muted": True}),
     _reads(S3, muted=True),
@@ -135,6 +134,45 @@ def test_the_input_steps_do_fail_on_such_an_address(builtin_registry: Any) -> No
 ], ids=lambda node: json.dumps({key: value for key, value in node.items() if key != "id"}))
 def test_nothing_is_said_of_a_step_that_can_or_may_not_run(node: dict[str, Any], builtin_registry: Any) -> None:
     assert _found(_workflow(node), builtin_registry, parameters={}) == []
+
+
+@pytest.mark.parametrize("node", [
+    _node("input_file", {"source": "local", "file": "http://host/reads.fq"}),
+    _node("input_file", {"source": " Local ", "file": "https://host/reads.fq"}),
+    _node("input_fastq", {"source": "local", "reads": ["ftp://host/R1.fq"]}),
+], ids=lambda node: json.dumps(node["params"]))
+def test_a_web_address_a_step_set_to_read_a_local_file_cannot_fetch_is_an_error(
+    node: dict[str, Any], builtin_registry: Any
+) -> None:
+    """With the source set to a local file the engine treats the text as a path, which no cloud machine has."""
+    [(path, _name, _scheme, severity)] = _found(_workflow(node), builtin_registry)
+
+    assert (path, severity) == ("n", "error")
+
+
+def test_a_web_address_is_still_fetched_where_the_source_is_not_local(builtin_registry: Any) -> None:
+    for origin in ("auto", "url", "", None):
+        params = {"file": "https://host/reads.fq"} | ({} if origin is None else {"source": origin})
+        assert _found(_workflow(_node("input_file", params)), builtin_registry) == [], origin
+
+
+def test_a_file_address_in_an_input_step_is_an_error_and_no_missing_file(builtin_registry: Any) -> None:
+    """The engine refuses the scheme outright. One text gives one message: an address, never also a missing file."""
+    from bionodulo.workflow.cloud_files import files_the_cloud_lacks
+
+    workflow = _workflow(_reads("file:///data/reads.fq"))
+
+    assert _found(workflow, builtin_registry) == [("n", "file", "file", "error")]
+    assert files_the_cloud_lacks(workflow, builtin_registry) == []
+
+
+def test_a_file_address_in_a_tool_step_is_a_warning_and_no_missing_file(builtin_registry: Any) -> None:
+    from bionodulo.workflow.cloud_files import files_the_cloud_lacks
+
+    workflow = _workflow(_index("file:///data/genome.fa"))
+
+    assert _found(workflow, builtin_registry) == [("n", "reference", "file", "warning")]
+    assert files_the_cloud_lacks(workflow, builtin_registry) == []
 
 
 def test_a_step_behind_an_if_is_not_accused(builtin_registry: Any) -> None:

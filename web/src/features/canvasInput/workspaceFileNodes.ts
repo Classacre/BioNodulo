@@ -7,6 +7,7 @@ import '../../i18n/locales/en-surfaces/workspace';
 import type { FlowPoint } from '../../components/canvas/canvasModel';
 import { toast } from '../../state/notifications';
 import type { ObjectInfo, Workflow } from '../../types';
+import { cloudFileName } from '../../utils/workflowFiles';
 import { addNodesToActiveWorkflow, createNodeFromMeta, type ActiveWorkflowTarget } from './createNode';
 
 /** A workflow file of the workspace: imported like any other. */
@@ -31,7 +32,7 @@ export function addWorkspaceFile(path: string, position: FlowPoint, objectInfo: 
     toast.warning(i18n.t('workspace.missingInputFileForDrop'));
     return;
   }
-  const fileName = path.split(/[\\/]/).pop() || i18n.t('workspace.fileTypeFallback');
+  const fileName = cloudFileName(path).split(/[\\/]/).pop() || i18n.t('workspace.fileTypeFallback');
   const newNode = createNodeFromMeta(inputMeta, { position, select: true, title: fileName, params: { file: path } });
   if (!addNodesToActiveWorkflow(target, [newNode])) return;
   toast.success(i18n.t('workspace.fileDropped'), { message: fileName });

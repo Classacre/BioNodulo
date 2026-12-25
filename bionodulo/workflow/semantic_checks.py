@@ -247,6 +247,7 @@ def check_workflow_semantics(
     *,
     registry: Any | None = None,
     graph: WorkflowGraph | None = None,
+    fed_inputs: frozenset[tuple[str, str]] | None = None,
 ) -> SemanticCheckResult:
     """Propagate semantic state through the graph and check every edge.
 
@@ -255,14 +256,17 @@ def check_workflow_semantics(
     node and what it feeds are unknown. A bypassed node is checked as the
     engine runs it: see :func:`_bypassed_output_states`. A parameter that a
     link feeds has no known value here, whatever its field or its default
-    says: the run replaces both with what the link delivers. A link from a loop
-    or try/catch body back into its control node is the next round's state,
-    not a cycle.
+    says: the run replaces both with what the link delivers. *fed_inputs* are
+    the inputs, as (node id, input), that a port of the subgraph around this
+    level fills: the same thing from one level up, so their fields are not
+    judged either. A link from a loop or try/catch body back into its control
+    node is the next round's state, not a cycle.
     """
     if library is None:
         library = SemanticContractLibrary.bundled()
     if graph is None:
         graph = WorkflowGraph.read(workflow, registry)
+    fed = fed_inputs or frozenset()
     result = SemanticCheckResult()
     nodes = graph.nodes
     states: dict[str, dict[str, dict[str, str]]] = {}
@@ -310,9 +314,15 @@ def check_workflow_semantics(
         bypassed = not muted and (bool(node.get("bypassed")) or node_flag(node, "bypassed"))
         if muted or bypassed:
             contract = None
+        # What the run hands the step where no link feeds it. The other branch
+        # is only reached for a muted, bypassed or uncontracted node, whose
+        # params no clause reads, so it keeps asking what the fields hold.
         params = graph.values_with_defaults(node_id) if contract is not None else graph.values(node_id)
         linked = {link.ref.target_port for link in graph.incoming.get(node_id, ())}
-        params = {name: value for name, value in params.items() if name not in linked}
+        params = {
+            name: value for name, value in params.items()
+            if name not in linked and (node_id, name) not in fed
+        }
 
         # Resolve inbound states from predecessors that have been processed.
         # An edge whose source is not yet processed (cycle), whose output port

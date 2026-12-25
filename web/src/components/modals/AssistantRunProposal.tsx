@@ -155,6 +155,18 @@ function runIdsOf(value: unknown): string[] {
 }
 
 /**
+ * Whether the run was started in the cloud, read from its record, which is in
+ * the runs state by the time the press has settled. Nothing is recorded where
+ * it cannot be read: a sentence that claims the run is gone must not be shown
+ * for a cloud run that is still there.
+ */
+function whereRunStarted(runIds: string[]): { where?: 'local' | 'cloud' } {
+  const record = getRuns().find(run => run.run_id === runIds[0]);
+  if (!record) return {};
+  return { where: record.options?.cloud === true ? 'cloud' : 'local' };
+}
+
+/**
  * The person pressed Run on the card. The runs it started are the ones the
  * press's own submission returns, never another run listed meanwhile (a
  * re-run pressed in the Runs panel, a run started by the Run button).
@@ -171,7 +183,7 @@ async function pressRun(key: string, proposal: RunProposal, onRetryRun: RetryRun
   } catch (err) {
     logError('aiWorkflow.runProposal.run', err);
   } finally {
-    if (runIds.length > 0) settle(key, { choice: 'run', runIds });
+    if (runIds.length > 0) settle(key, { choice: 'run', runIds, ...whereRunStarted(runIds) });
     else if (liveProposals.get(key)?.replaced) settle(key, { choice: 'replaced' });
     else update(key, { starting: false });
   }
@@ -226,7 +238,7 @@ export function RunProposalCard({
         <p className="ai-run-proposal-status">{status}</p>
         {outcome?.choice === 'run' && (
           <div className="ai-run-proposal-actions">
-            <button type="button" className="btn btn-sm" onClick={() => (outcome.runIds[0] ? showRunInPanel(outcome.runIds[0]) : setRunsDrawerOpen(true))}>
+            <button type="button" className="btn btn-sm" onClick={() => (outcome.runIds[0] ? showRunInPanel(outcome.runIds[0], outcome.where ?? 'unknown') : setRunsDrawerOpen(true))}>
               {t('aiWorkflow.runProposal.showInRuns')}
             </button>
           </div>

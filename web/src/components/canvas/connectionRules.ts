@@ -5,8 +5,11 @@
 // they are advice, given when the link is made (connectionTypeWarning).
 import { wouldCreateCycle } from './model/connections';
 
-/** Why a link cannot be made. */
-export type Refusal = 'loop' | 'same-direction' | 'self' | 'boundary';
+/**
+ * Why a link cannot be made. `subgraph-port` is not decided here: it needs the
+ * inner input's own declaration, which only the canvas hook has (useConnections).
+ */
+export type Refusal = 'loop' | 'same-direction' | 'self' | 'boundary' | 'subgraph-port';
 
 /** The two ends of a link being made: the port it was drawn from and the one it reached. */
 export interface LinkAttempt {

@@ -45,12 +45,13 @@ function pointerOf(event: MouseEvent | TouchEvent): { x: number; y: number } | n
   return { x: event.clientX, y: event.clientY };
 }
 
-function refusalMessage(t: TFunction, refusal: Refusal, source: string, target: string): string {
+function refusalMessage(t: TFunction, refusal: Refusal, source: string, target: string, port?: string): string {
   switch (refusal) {
     case 'loop': return t('canvas.connection.refused.loop', { source, target });
     case 'same-direction': return t('canvas.connection.refused.sameDirection');
     case 'self': return t('canvas.connection.refused.self');
     case 'boundary': return t('canvas.connection.refused.boundary');
+    case 'subgraph-port': return t('canvas.connection.refused.subgraphPort', { port, target });
   }
 }
 
@@ -68,23 +69,39 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
   }), [viewEdges, prefix, atRoot]);
   const explain = useCallback((attempt: LinkAttempt) => explainRefusal(attempt, linkGraph), [linkGraph]);
 
-  // The name a message gives a node: its title, else its tool's name.
+  // The name a message gives a node: its title, else its tool's name. A
+  // boundary panel is named by what it stands for, never by its internal type.
   const titleOf = useCallback((id: string) => {
     const node = refs.nodes.current.find(n => n.id === id);
     if (!node) return id;
+    if (isIOPanelNode(node)) {
+      return t(node.type === IO_INPUTS_TYPE ? 'canvas.subgraphInputsTitle' : 'canvas.subgraphOutputsTitle');
+    }
     return node.ui?.title || nodeMeta(node, objectInfo)?.display_name || node.type || id;
-  }, [refs, objectInfo]);
+  }, [refs, objectInfo, t]);
 
   const gathers = useCallback((nodeId: string, input: string) => {
     const node = refs.nodes.current.find(n => n.id === nodeId);
     return inputGathers(node, node && nodeMeta(node, objectInfo), input);
   }, [refs, objectInfo]);
 
+  // The subgraph port that already feeds an inner input which takes one value,
+  // if one does. The run uses the port's value and ignores a second link there,
+  // and unpacking the subgraph used to swap the two silently, so such a link is
+  // refused rather than drawn. An input that gathers keeps taking both.
+  const portFeeding = useCallback((nodeId: string, input: string): string | null => {
+    const path = refs.path.current;
+    if (path.length === 0 || gathers(nodeId, input)) return null;
+    const inputsId = `${viewPrefix(path)}${IO_INPUTS_TYPE}`;
+    const fed = refs.edges.current.find(e => e.from.node === inputsId && e.to.node === nodeId && e.to.input === input);
+    return fed ? fed.from.output : null;
+  }, [refs, gathers]);
+
   // What the message about an input's second link needs (secondLink).
   const host = useMemo(() => ({ refs, emitEdges, objectInfo, onPushHistory, t }), [refs, emitEdges, objectInfo, onPushHistory, t]);
 
-  const refuse = useCallback((refusal: Refusal, source: string, target: string) => {
-    toast.warning(refusalMessage(t, refusal, titleOf(source), titleOf(target)), { id: REFUSAL_TOAST_ID });
+  const refuse = useCallback((refusal: Refusal, source: string, target: string, port?: string) => {
+    toast.warning(refusalMessage(t, refusal, titleOf(source), titleOf(target), port), { id: REFUSAL_TOAST_ID });
   }, [t, titleOf]);
 
   // Writes `next` as one undo step and returns how to take `made` back: the
@@ -182,6 +199,12 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
       if (connection.source === outputsId || connection.target === inputsId) return;
     }
 
+    const fedBy = portFeeding(connection.target, connection.targetHandle);
+    if (fedBy) {
+      refuse('subgraph-port', connection.target, connection.target, fedBy);
+      return;
+    }
+
     // With the level's prefix, as every id on screen: the messages find the link again by it.
     const newEdge: WorkflowEdge = {
       id: `${viewPrefix(path)}e_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -212,7 +235,7 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
         actions: [{ label: t('common.undo'), onClick: undo, dismiss: true }],
       });
     }
-  }, [refs, emitRoot, onPushHistory, outTypeByNodeOutput, inTypeByNodeInput, commitLink, gathers, host, t]);
+  }, [refs, emitRoot, onPushHistory, outTypeByNodeOutput, inTypeByNodeInput, commitLink, gathers, portFeeding, refuse, host, t]);
 
   // Native connection gate: React Flow calls this while the user drags a link
   // and marks the port it is over valid or not. Self-links, cycles and a wire
@@ -242,6 +265,16 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
   }, []);
   const onReconnect = useCallback((oldEdge: RFEdge, newConn: Connection) => {
     if (!newConn.source || !newConn.target || !newConn.sourceHandle || !newConn.targetHandle) return;
+    // A moved link end commits without passing through onConnect, so the
+    // subgraph port's claim on the input is checked here too; the end stays
+    // where it was.
+    const fedBy = portFeeding(newConn.target, newConn.targetHandle);
+    if (fedBy) {
+      reconnectRefused.current = true;
+      edgeReconnectSuccessful.current = true;
+      refuse('subgraph-port', newConn.target, newConn.target, fedBy);
+      return;
+    }
     edgeReconnectSuccessful.current = true;
     const moved: WorkflowEdge = {
       id: oldEdge.id,
@@ -263,7 +296,7 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
       ? (twin ? others : current).map(e => (e === inPlaceOf ? { ...e, ...moved } : e))
       : joinInput(others, moved);
     commitLink(next, moved, before, twin ? [twin] : []);
-  }, [refs, commitLink, gathers]);
+  }, [refs, commitLink, gathers, portFeeding, refuse]);
   const onReconnectEnd = useCallback((_evt: unknown, edge: RFEdge) => {
     if (!edgeReconnectSuccessful.current && !reconnectRefused.current) {
       emitEdges(refs.edges.current.filter(e => e.id !== edge.id));

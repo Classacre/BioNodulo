@@ -70,6 +70,14 @@ const ROWS: Record<string, [en: string, es: string]> = {
     'Input File: File holds an address that begins with s3://, which this step cannot fetch: it fetches http, https and ftp. Use S3 Download in its place.',
     'Input File: Contiene una dirección que empieza por s3:// en File, y este paso no puede descargarla: descarga http, https y ftp. Usa S3 Download en su lugar.',
   ],
+  'a web address in an input step set to read a local file': [
+    'Input File: File holds an address that begins with http://, which this step reads as a path on the computer: its source is set to a file there. Set the source to a web address, or choose a file.',
+    'Input File: Contiene una dirección que empieza por http:// en File, y este paso la lee como una ruta en el ordenador: su origen está puesto en un archivo de ahí. Cambia el origen a una dirección web, o elige un archivo.',
+  ],
+  'a file address in an input step': [
+    'Input File: File holds an address that begins with file://, which this step cannot fetch: it fetches http, https and ftp. Choose a file or give an https address.',
+    'Input File: Contiene una dirección que empieza por file:// en File, y este paso no puede descargarla: descarga http, https y ftp. Elige un archivo o indica una dirección https.',
+  ],
   'another address an input step cannot fetch': [
     'Input FASTQ: Reads holds an address that begins with gs://, which this step cannot fetch: it fetches http, https and ftp. Choose a file or give an https address.',
     'Input FASTQ: Contiene una dirección que empieza por gs:// en Reads, y este paso no puede descargarla: descarga http, https y ftp. Elige un archivo o indica una dirección https.',
@@ -143,7 +151,7 @@ describe('an address a step cannot fetch', () => {
   });
 
   it('is told apart by its scheme when one list holds two', () => {
-    const [, gs] = cases;
+    const gs = cases.find(entry => entry.name === 'another address an input step cannot fetch')!;
     const ftps = { ...gs, message: gs.message.replace('gs://', 'ftps://') };
     const workflow = wf(gs.workflow.nodes);
     show(workflow);
