@@ -726,13 +726,14 @@ async def test_the_program_that_runs_says_its_version(
 @EVERY_STEP
 @pytest.mark.asyncio
 async def test_a_tool_that_does_not_say_its_version_leaves_the_store_alone(
-    step: Step, says: str, store: Store, tmp_path: Path
+    step: Step, says: str, store: Store, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     machine = Machine(step, says=says)
 
     assert await _run(machine, _inputs(step, tmp_path / "files"), tmp_path / "run") == _content(step)
     assert machine.built
     assert (store.asked, store.objects) == ([], {})
+    assert f"{step.node.TOOL_VERSION_COMMAND[0]} did not say its version" in caplog.text
 
 
 @pytest.mark.asyncio

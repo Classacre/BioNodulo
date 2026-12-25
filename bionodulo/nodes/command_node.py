@@ -624,7 +624,14 @@ async def _running_tool_version(node_class: type[CommandNode], context: Any, cwd
     except NodeExitCodeError as exc:
         said = exc.stderr_tail
     found = re.search(node_class.TOOL_VERSION_PATTERN, said, re.MULTILINE)
-    return found.group(1) if found else None
+    if found is None:
+        # Said aloud: the step would otherwise never share an index again and nobody would know why.
+        logger.warning(
+            "[%s] shared reference store not used: %s did not say its version",
+            node_class.NODE_ID, node_class.TOOL_VERSION_COMMAND[0],
+        )
+        return None
+    return found.group(1)
 
 
 async def _shared_reference_id(
