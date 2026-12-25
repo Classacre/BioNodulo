@@ -29,7 +29,9 @@ def _decompress_to(source: Path, destination: Path) -> Path:
         with gzip.open(source, "rb") as handle, destination.open("wb") as out:
             shutil.copyfileobj(handle, out)
         return destination
-    return stage_file(source, destination)
+    # The file itself: a hard link to a symbolic link is a symbolic link again,
+    # and SnpEff Annotate refuses a data_dir that holds one.
+    return stage_file(source.resolve(), destination)
 
 
 class SnpEffBuildNode(AnnotationCommandNode):
@@ -62,6 +64,7 @@ class SnpEffBuildNode(AnnotationCommandNode):
     REQUIRED_CONDA_PACKAGES = ["snpeff", "openjdk"]
     CONDA_PACKAGE_CONSTRAINTS = {"snpeff": "5.2", "openjdk": "17.*"}
     VERSION = "5.2"
+    CACHE_VERSION = "5.2-three-outputs"
     GIT_URL = "https://github.com/pcingola/SnpEff.git"
     GIT_COMMIT = "0c5e74f9b6ca6ed3db720177eb1f95b9d47d45f2"
     DOCUMENTATION_URL = "https://pcingola.github.io/SnpEff/snpeff/build_db/"
@@ -148,6 +151,16 @@ class SnpEffBuildNode(AnnotationCommandNode):
         genome_dir = node_dir / "snpeff_data" / genome
         genome_dir.mkdir(parents=True, exist_ok=True)
         return [genome_dir / cls.OUTPUT_FILENAMES[0]]
+
+    @classmethod
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Any]:
+        """The predictor, the data root two folders above it and the genome, whose name the folder between them has."""
+        predictor = planned_paths[0]
+        return {
+            "predictor_database": predictor,
+            "data_dir": predictor.parent.parent,
+            "genome": predictor.parent.name,
+        }
 
     @classmethod
     def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:

@@ -41,6 +41,11 @@ class _Kaiju2TableContract(KaijuContractNode):
         validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
+        if float(inputs.get("minimum_percentage") or 0) > 0 and int(inputs.get("minimum_reads") or 0) > 0:
+            return (
+                "minimum_percentage and minimum_reads cannot be used together: "
+                "kaiju2table takes only one of the two filters, so leave one of them empty"
+            )
         if str(inputs.get("tax_path_report", "")) == "partial":
             selected = ",".join(_as_list(inputs.get("selected_ranks")))
             if not selected:

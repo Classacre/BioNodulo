@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from bionodulo.execution.engine.inputs import with_defaults
 from bionodulo.nodes.command_node import NodeConfigError, render_command_for_run
 from bionodulo.nodes.registry import NodeRegistry
 
@@ -240,6 +241,34 @@ def test_the_declared_default_name_and_an_empty_value_both_mean_no_helper(
 
     with pytest.raises(NodeConfigError, match=f"needs the helper script {re.escape(case[3])}"):
         render_command_for_run(node_class, given)
+
+
+# The input each refusal points a person to, and the node: the scripts and commands above, and a folder.
+NAMED_INPUTS = {
+    **{case_id: (case[0], case[2]) for case_id, case in {**SCRIPT_CASES, **COMMAND_CASES}.items()},
+    "assembly_stats": ("assembly_stats", "tool_directory"),
+}
+
+
+@pytest.mark.parametrize("case_id", sorted(NAMED_INPUTS))
+def test_the_input_a_refusal_names_is_one_a_person_can_fill(registry: NodeRegistry, case_id: str) -> None:
+    """The editor shows the required and the optional inputs of a node, never the hidden ones."""
+    node_id, input_name = NAMED_INPUTS[case_id]
+    declared = _node(registry, node_id).INPUT_TYPES()
+
+    assert input_name in {**declared.get("required", {}), **declared.get("optional", {})}
+    assert input_name not in declared.get("hidden", {})
+
+
+@pytest.mark.parametrize("output_format", ["html", "json"])
+def test_an_assembly_statistics_step_without_a_helper_folder_keeps_its_cache_key(
+    registry: NodeRegistry, output_format: str,
+) -> None:
+    """A default would enter the key of every step that names no folder, also of those that run without one."""
+    given = {"input_fasta": "assembly.fa", "output_format": output_format}
+    params = with_defaults({"type": "assembly_stats", "params": given}, {}, _node(registry, "assembly_stats"))
+
+    assert {name: value for name, value in params.items() if not name.startswith("_")} == given
 
 
 RELATIVE_SPELLINGS = ["tools/{name}", "./{name}", "../{name}", "..\\{name}", "sub\\{name}", "{name}.sh", "other.py",
