@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { useAtomValue } from 'jotai';
 import type { TFunction } from 'i18next';
@@ -200,6 +200,9 @@ export default function BatchSampleSheetModal({ workflow, objectInfo = NO_CATALO
   const [namePrefix, setNamePrefix] = useState(workflow.name || t('batchSampleSheet.defaultNamePrefix'));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The reason stands below the mapping, which a sheet with many columns pushes out of sight.
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (error) errorRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [error]);
 
   const parsed = useMemo(() => parseSheet(rawText), [rawText]);
   // What a column can set. A run takes an input that a link feeds from the link, so a column cannot set it.
@@ -384,7 +387,7 @@ export default function BatchSampleSheetModal({ workflow, objectInfo = NO_CATALO
         {parsed && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <strong style={{ fontSize: 12, color: 'var(--text-muted)' }}>{t('batchSampleSheet.columnMapping')}</strong>
-            <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12 }}>
+            <p style={{ margin: 0, color: 'var(--muted)', fontSize: 12 }}>
               {t('batchSampleSheet.emptyCells')}
               {(workflow.parameters?.length ?? 0) > 0 && ` ${t('batchSampleSheet.emptyWorkflowCells')}`}
             </p>
@@ -424,7 +427,7 @@ export default function BatchSampleSheetModal({ workflow, objectInfo = NO_CATALO
           </div>
         )}
         {runsInCloud && parsed && parsed.rows.length > 0 && <SheetMachine count={parsed.rows.length} />}
-        {error && <div role="alert" style={{ color: 'var(--danger, #dc3545)', fontSize: 12, whiteSpace: 'pre-line' }}>{error}</div>}
+        {error && <div ref={errorRef} role="alert" style={{ color: 'var(--danger, #dc3545)', fontSize: 12, whiteSpace: 'pre-line' }}>{error}</div>}
       </div>
     </Dialog>
   );

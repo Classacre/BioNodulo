@@ -181,7 +181,7 @@ export default function BulkParamModal({ nodes, objectInfo, linked = NONE_LINKED
                 ) : <span />}
                 {reason && <span id={reasonId} role="alert" className="bio-field-error" style={{ gridColumn: '2 / 3' }}>{reason}</span>}
                 {param.linked.length > 0 && (
-                  <span style={{ gridColumn: '2 / 3', fontSize: 11, color: 'var(--text-muted)', overflowWrap: 'anywhere' }}>
+                  <span style={{ gridColumn: '2 / 3', fontSize: 11, color: 'var(--muted)', overflowWrap: 'anywhere' }}>
                     {t('paramBulk.linkedOn', { nodes: param.linked.join(', ') })}
                   </span>
                 )}
