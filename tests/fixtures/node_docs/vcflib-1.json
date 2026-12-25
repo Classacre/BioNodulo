@@ -1,0 +1,267 @@
+[
+ {
+  "finding": "N0691",
+  "node": "vcflib_meltehh",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0,1",
+   "region": "chr1:1-1000",
+   "type": "GT",
+   "position": 1234
+  },
+  "has": [
+   "--pos\n1234"
+  ],
+  "lacks": [
+   "--position"
+  ],
+  "why": "The option is --pos. The tool ignores --position and writes an empty table.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/meltEHH.cpp"
+ },
+ {
+  "finding": "N0705",
+  "node": "vcflib_pvst",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0,1",
+   "background": "2,3",
+   "type": "CN",
+   "cpu": "8"
+  },
+  "has": [
+   "--file\n{tmp}/a.vcf"
+  ],
+  "lacks": [
+   "--cpu"
+  ],
+  "why": "With more than one CPU the tool does not write the last records.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/pVst.cpp"
+ },
+ {
+  "finding": "N0735",
+  "node": "vcflib_vcffilter",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "info_filter": "DP > 10",
+   "filter_sites": true,
+   "tag_pass": "OK"
+  },
+  "refuses": "filter_sites and tag_pass cannot be used together",
+  "why": "Without the genotypes the records are written without their sample columns.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcffilter.cpp"
+ },
+ {
+  "finding": "N0735",
+  "node": "vcflib_vcffilter",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "info_filter": "DP > 10",
+   "filter_sites": true,
+   "tag_fail": "LOW"
+  },
+  "refuses": "filter_sites and tag_fail cannot be used together",
+  "why": "Without the genotypes the records are written without their sample columns.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcffilter.cpp"
+ },
+ {
+  "finding": "N0735",
+  "node": "vcflib_vcffilter",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "info_filter": "DP > 10",
+   "filter_sites": true,
+   "allele_tag": "KEPT"
+  },
+  "refuses": "filter_sites and allele_tag cannot be used together",
+  "why": "Without the genotypes the records are written without their sample columns.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcffilter.cpp"
+ },
+ {
+  "finding": "N0735",
+  "node": "vcflib_vcffilter",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "info_filter": "DP > 10",
+   "filter_sites": true,
+   "genotype_filter": "GT = 1|1"
+  },
+  "refuses": "filter_sites and genotype_filter cannot be used together",
+  "why": "Without the genotypes the records are written without their sample columns.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcffilter.cpp"
+ },
+ {
+  "finding": "N0735",
+  "node": "vcflib_vcffilter",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "info_filter": "DP > 10",
+   "filter_sites": true,
+   "invert": true
+  },
+  "has": [
+   "--info-filter\nDP > 10",
+   "--filter-sites",
+   "--invert"
+  ],
+  "why": "Whole records can still be filtered on their INFO fields; the tool then prints the original line.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcffilter.cpp"
+ },
+ {
+  "finding": "N0716",
+  "node": "vcflib_vcffilter",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "genotype_filter": "GT = 1|1",
+   "invert": true
+  },
+  "refuses": "'invert' works only together with 'info_filter'",
+  "why": "A genotype filter does not look at this option.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcffilter.cpp"
+ },
+ {
+  "finding": "N0716",
+  "node": "vcflib_vcffilter",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "genotype_filter": "GT = 1|1",
+   "tag_pass": "OK"
+  },
+  "refuses": "'tag_pass' works only together with 'info_filter'",
+  "why": "A genotype filter does not look at this option.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcffilter.cpp"
+ },
+ {
+  "finding": "N0716",
+  "node": "vcflib_vcffilter",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "genotype_filter": "GT = 1|1",
+   "tag_fail": "LOW"
+  },
+  "refuses": "'tag_fail' works only together with 'info_filter'",
+  "why": "A genotype filter does not look at this option.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcffilter.cpp"
+ },
+ {
+  "finding": "N0716",
+  "node": "vcflib_vcffilter",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "genotype_filter": "GT = 1|1",
+   "allele_tag": "KEPT"
+  },
+  "refuses": "'allele_tag' works only together with 'info_filter'",
+  "why": "A genotype filter does not look at this option.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcffilter.cpp"
+ },
+ {
+  "finding": "N0717",
+  "node": "vcflib_vcffilter",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "info_filter": "DP > 10",
+   "tag_fail": "LOW"
+  },
+  "refuses": "'tag_fail' works only together with 'tag_pass' or 'allele_tag'",
+  "why": "Without tag_pass the tool drops the failing records and tags none.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcffilter.cpp"
+ },
+ {
+  "finding": "N0717",
+  "node": "vcflib_vcffilter",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "info_filter": "DP > 10",
+   "tag_pass": "OK",
+   "tag_fail": "LOW"
+  },
+  "has": [
+   "--tag-pass\nOK",
+   "--tag-fail\nLOW"
+  ],
+  "why": "With both tags every record is written once, with its genotypes.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcffilter.cpp"
+ },
+ {
+  "finding": "N0736",
+  "node": "vcflib_vcffilter",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "info_filter": "DP > 10",
+   "info_filter_2": "QUAL > 20",
+   "or": true
+  },
+  "has": [
+   "--info-filter\nDP > 10",
+   "--info-filter\nQUAL > 20",
+   "--or"
+  ],
+  "why": "or combines several INFO filters, so the node must be able to pass two.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcffilter.cpp"
+ },
+ {
+  "finding": "N0712",
+  "node": "vcflib_vcfevenregions",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "fasta_reference": "{tmp}/r.fa",
+   "number_of_regions": "10",
+   "number_of_positions": "50"
+  },
+  "refuses": "number_of_regions and number_of_positions cannot be used together",
+  "why": "A number of positions makes the tool ignore the number of regions.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfevenregions.cpp"
+ },
+ {
+  "finding": "N0712",
+  "node": "vcflib_vcfevenregions",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "fasta_reference": "{tmp}/r.fa",
+   "number_of_regions": "10",
+   "number_of_positions": "0"
+  },
+  "has": [
+   "--number-of-regions\n10"
+  ],
+  "why": "Zero positions means that the number of regions decides.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfevenregions.cpp"
+ },
+ {
+  "finding": "N0710",
+  "node": "vcflib_vcfentropy",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "fasta_reference": "{tmp}/r.fa",
+   "window_size": "0"
+  },
+  "refuses": "'window_size' is '0'",
+  "why": "The tool stops with a window of zero.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfentropy.cpp"
+ },
+ {
+  "finding": "N0731",
+  "node": "vcflib_vcf2tsv",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "genotypes": true
+  },
+  "has": [
+   "--genotypes"
+  ],
+  "why": "The rows for each sample need --genotypes.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcf2tsv.cpp"
+ },
+ {
+  "finding": "N0731",
+  "node": "vcflib_vcf2tsv",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "lacks": [
+   "--genotypes"
+  ],
+  "why": "Without the switch the table stays the one for each allele.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcf2tsv.cpp"
+ }
+]

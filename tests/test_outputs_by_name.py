@@ -92,7 +92,10 @@ def helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         (
             "chewbbaca_allelecall",
             {"output_selector": ["output_novel"]},
-            {"allelecall_results": "output", "allelecall_log": "output", "novel_fasta": "novel_alleles.fasta"},
+            {
+                "allelecall_results": ["results_alleles.tsv"], "allelecall_log": ["logging_info.txt"],
+                "novel_fasta": "novel_alleles.fasta", "allelic_profiles": "results_alleles.tsv",
+            },
         ),
         (
             "chewbbaca_allelecallevaluator",
@@ -132,6 +135,23 @@ def helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         ),
         ("eukrep", {"seq_names": True, "prokarya": True}, {"eukaryote_names": "eukaryote_names.txt", "prokaryote_names": "prokaryote_names.txt"}),
         ("eukrep", {"prokarya": True}, {"eukaryote_sequences": "output.fa", "prokaryote_sequences": "output_prokarya.fa"}),
+        # breseq writes its HTML report as report/index.html, so the table is keyed by that basename.
+        ("breseq", {"formats": ["html"]}, {"report": "index.html"}),
+        (
+            "breseq",
+            {"formats": ["html", "gd", "zip", "log"]},
+            {"report": "index.html", "output": "output.gd", "zip_output": "results.tar.gz", "log": "log.txt"},
+        ),
+        # MMseqs2 easy-taxonomy writes its report files without an extension.
+        ("mmseqs2_easy_taxonomy", {}, {"lca_results": "result_lca.tsv", "kraken_report": "result_report"}),
+        (
+            "mmseqs2_easy_taxonomy",
+            {"output_selection": ["report", "tophit_aln", "tophit_report"]},
+            {
+                "lca_results": "result_lca.tsv", "kraken_report": "result_report",
+                "top_hit_alignments": "result_tophit_aln", "top_hit_report": "result_tophit_report",
+            },
+        ),
         (
             "celltypist",
             {"dotplot_generate": "yes", "dotplot_format": "pdf", "majority_voting": True},
@@ -619,7 +639,7 @@ STAND_INS = {
     "chewBBACA.py": """for out; do :; done
 case "$1" in
   CreateSchema) mkdir "$out" && mkdir "$out/schema_seed" ;;
-  AlleleCall) [ -e "$out" ] && out="$out/results_20260101T000000"; mkdir "$out" && touch "$out/results_alleles.tsv" ;;
+  AlleleCall) [ -e "$out" ] && out="$out/results_20260101T000000"; mkdir "$out" && touch "$out/results_alleles.tsv" "$out/logging_info.txt" ;;
   ExtractCgMLST) mkdir -p "$out" && touch "$out/cgMLST95.tsv" ;;
 esac""",
     "zip": 'touch "$2"',
@@ -664,7 +684,7 @@ class RunsInBash:
         ("checkm2", {}, "protein_files", []),
         ("checkm2", {}, "diamond_files", []),
         ("chewbbaca_createschema", {}, "schema", None),
-        ("chewbbaca_allelecall", {}, "allelecall_results", ["results_alleles.tsv"]),
+        ("chewbbaca_allelecall", {}, "allelic_profiles", None),
         ("chewbbaca_extractcgmlst", {}, "output_collection", ["cgMLST95.tsv"]),
         ("snippy", {}, "snpvcf", None),
         ("metabat2", {}, "bins", ["bin.1.fa"]),

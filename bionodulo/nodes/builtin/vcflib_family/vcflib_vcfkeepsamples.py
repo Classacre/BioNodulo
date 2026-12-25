@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal, parts
+
 from .adapter import VcflibBase
 
 
@@ -33,7 +35,8 @@ class VcflibVcfkeepsamplesNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
+                'input': ("FILE", {"description": 'Input VCF file'}),
+                "samples": ('STRING', {'description': 'names of the samples to keep, separated by commas', 'default': ''}),
 
             },
             "optional": {
@@ -43,6 +46,18 @@ class VcflibVcfkeepsamplesNode(VcflibBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        if not parts(inputs['samples']):
+            return f"Input 'samples' is {inputs['samples']!r}, which holds no name; give one or more, separated by commas"
+        return True
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['vcfkeepsamples']
         # Required flags must be rendered too. Iterating only "optional" silently
@@ -50,7 +65,7 @@ class VcflibVcfkeepsamplesNode(VcflibBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'samples'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -66,4 +81,5 @@ class VcflibVcfkeepsamplesNode(VcflibBase):
                     continue
                 command.extend([token, str(value)])
         command.append(str(inputs.get('input', "")))
+        command.extend(parts(inputs.get('samples')))
         return command

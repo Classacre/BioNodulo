@@ -144,7 +144,9 @@ def _generated_files() -> dict[str, Path]:
 
 
 def test_exactly_the_generated_nodes_that_name_a_written_place_carry_a_check() -> None:
-    with_checks = sorted(name for name, path in _generated_files().items() if "def VALIDATE_INPUTS" in _text(path))
+    # Many nodes check their inputs for other reasons; these are the marks of the checks of a written place.
+    marks = ("from bionodulo.core.paths import", "is the end of an output file name")
+    with_checks = sorted(name for name, path in _generated_files().items() if any(mark in _text(path) for mark in marks))
 
     assert with_checks == sorted(CHECKED)
 
@@ -222,3 +224,68 @@ def test_a_generated_node_refuses_what_its_help_names_as_written(tmp_path: Path)
     assert "        for name in ('tmp_dir',):\n" in body
     assert "            if bool(inputs.get('force')):\n" in body
     assert "'name'" not in body.split("def VALIDATE_INPUTS")[1].split("def render_command")[0]
+
+
+# --- What a help page says about defaults and descriptions, and the corrections of single nodes -------
+
+
+def _flags(lines: str) -> dict[str, dict[str, object]]:
+    page = f"make things\n\nUsage:\n  tool make [flags]\n\nFlags:\n{lines}"
+    return {flag["long"]: flag for flag in _generator().parse_help(page)["flags"]}  # type: ignore[attr-defined]
+
+
+def test_a_default_is_read_as_the_tool_holds_it() -> None:
+    flags = _flags(
+        '  -G, --gap string         gap letters (default "- \\t.")\n'
+        '      --ranks strings      ranks (default [species,no rank])\n'
+        '      --pattern string     a pattern whose default stands on the\n'
+        '                           next line (default "^c_\\\\d+$")\n'
+        '      --size INT           size of the pool\n'
+        '                           per thread [default: 250]\n'
+        '      --in-flight INT Most batches [default: 0]\n'
+        '      --odd FILE/BASE      not read, and no part of the text before\n'
+    )
+
+    assert flags["gap"]["default"] == "- \t."
+    assert flags["ranks"]["default"] == "species,no rank"
+    assert flags["pattern"]["default"] == "^c_\\d+$"
+    assert flags["pattern"]["description"] == "a pattern whose default stands on the next line"
+    assert (flags["size"]["default"], flags["size"]["description"]) == ("250", "size of the pool per thread")
+    assert (flags["in-flight"]["default"], flags["in-flight"]["description"]) == ("0", "Most batches")
+    assert "odd" not in flags
+
+
+def test_a_description_ends_where_its_sentence_ends() -> None:
+    generator = _generator()
+
+    assert generator.summary(["Select sequences, optionally", "one every SKIP.", "Reads stdin."]) == (  # type: ignore[attr-defined]
+        "Select sequences, optionally one every SKIP. Reads stdin.")
+    assert generator.summary(["Creates segments for regions with high scores", "Output : 8 columns :"]) == (  # type: ignore[attr-defined]
+        "Creates segments for regions with high scores")
+
+
+def test_every_correction_belongs_to_a_generated_node() -> None:
+    from scripts.node_corrections import CORRECTIONS
+
+    generated = {path.stem for family in FAMILIES for path in (BUILTIN / f"{family}_family").glob("*.py")
+                 if "Generated from the tool's own --help output" in _text(path)}
+
+    assert set(CORRECTIONS) <= generated
+
+
+@pytest.mark.parametrize(("correction", "message"), [
+    ({"inputs": {"nmae": {"required": True}}}, "nmae is not on the help page"),
+    ({"inputs": {"name": {"type": "FILE"}}}, "the type of an existing input is kept"),
+])
+def test_a_correction_that_fits_nothing_stops_the_generator(
+    monkeypatch: pytest.MonkeyPatch, correction: dict[str, object], message: str,
+) -> None:
+    generator = _generator()
+    monkeypatch.setitem(generator.CORRECTIONS, "tool_make", correction)  # type: ignore[attr-defined]
+    page = generator.parse_help(  # type: ignore[attr-defined]
+        "make things\n\nUsage:\n  tool make [flags]\n\nFlags:\n      --name string  sample name\n")
+
+    with pytest.raises(ValueError, match=message):
+        generator.build_node(  # type: ignore[attr-defined]
+            "tool", "make", page, "0" * 64, "v1",
+            options={"base_class": "ToolBase", "input_port": "input", "tabular": False, "output_mode": "none"})

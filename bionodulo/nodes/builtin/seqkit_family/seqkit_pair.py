@@ -34,8 +34,8 @@ class SeqkitPairNode(SeqkitBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'read1': ('FILE', {"description": "Input read1"}),
-                'read2': ('FILE', {"description": "Input read2"}),
+                'read1': ("FILE", {"description": 'Input read1'}),
+                'read2': ("FILE", {"description": 'Input read2'}),
 
             },
             "optional": {
@@ -44,6 +44,19 @@ class SeqkitPairNode(SeqkitBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        first, second = (str(inputs.get(name) or "") for name in ("read1", "read2"))
+        if first != second and Path(first).name == Path(second).name:
+            return (
+                f"Inputs read1 and read2 are both named {Path(first).name!r}, and seqkit pair writes each mate "
+                "under its own name; give the two files different names"
+            )
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

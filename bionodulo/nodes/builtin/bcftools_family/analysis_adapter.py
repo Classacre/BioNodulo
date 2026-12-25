@@ -33,6 +33,7 @@ class BCFtoolsCNVNode(CoreBCFtoolsCommandNode):
     OUTPUT_FILENAMES = ("results",)
     DOCUMENTATION_URL = "https://www.htslib.org/doc/bcftools.html#cnv"
     UPSTREAM_SOURCE = "vcfcnv.c"
+    CACHE_VERSION = "1.24-control-pair"
     REQUIRED_EXECUTABLES = ["bcftools", "python"]
     REQUIRED_CONDA_PACKAGES = ["bcftools", "htslib", "python", "numpy", "matplotlib"]
 
@@ -102,6 +103,13 @@ class BCFtoolsCNVNode(CoreBCFtoolsCommandNode):
         control_settings = ("aberrant_control", "baf_dev_control", "lrr_dev_control")
         if not control and any(inputs.get(key) not in (None, "") for key in control_settings):
             return "control-specific HMM settings require control_sample"
+        for af_key in ("af_file", "AF_file"):
+            for targets_key in ("targets", "targets_file"):
+                if inputs.get(af_key) and inputs.get(targets_key):
+                    return (
+                        f"{af_key} cannot be combined with {targets_key}: bcftools cnv reads the allele "
+                        "frequencies as its targets, so leave one of them empty"
+                    )
         if uses_regions(inputs):
             validation = validate_data_index(inputs)
             if validation is not True:
@@ -109,14 +117,16 @@ class BCFtoolsCNVNode(CoreBCFtoolsCommandNode):
         return True
 
     @classmethod
-    def _pair(cls, inputs: dict[str, Any], query_key: str, control_key: str) -> str:
+    def _pair(cls, inputs: dict[str, Any], query_key: str, control_key: str, default: float) -> str:
         query = inputs.get(query_key)
         control = inputs.get(control_key)
         if query in (None, "") and control in (None, ""):
             return ""
-        if control not in (None, ""):
-            return f"{'' if query in (None, '') else query},{control}"
-        return str(query)
+        if not str(inputs.get("control_sample") or "").strip():
+            return str(query)
+        # Both places are written: bcftools reads an empty query place as 0, and
+        # applies a lone deviation to the control sample as well.
+        return f"{default if query in (None, '') else query},{default if control in (None, '') else control}"
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -128,12 +138,12 @@ class BCFtoolsCNVNode(CoreBCFtoolsCommandNode):
         add_value(command, "--control-sample", inputs.get("control_sample"))
         add_value(command, "--AF-file", inputs.get("af_file") or inputs.get("AF_file"))
         add_value(command, "--plot-threshold", inputs.get("plot_threshold"))
-        add_value(command, "--aberrant", cls._pair(inputs, "aberrant_query", "aberrant_control"))
+        add_value(command, "--aberrant", cls._pair(inputs, "aberrant_query", "aberrant_control", 1.0))
         add_value(command, "--optimize", inputs.get("optimize"))
         add_value(command, "--BAF-weight", inputs.get("baf_weight"))
-        add_value(command, "--BAF-dev", cls._pair(inputs, "baf_dev_query", "baf_dev_control"))
+        add_value(command, "--BAF-dev", cls._pair(inputs, "baf_dev_query", "baf_dev_control", 0.04))
         add_value(command, "--LRR-weight", inputs.get("lrr_weight"))
-        add_value(command, "--LRR-dev", cls._pair(inputs, "lrr_dev_query", "lrr_dev_control"))
+        add_value(command, "--LRR-dev", cls._pair(inputs, "lrr_dev_query", "lrr_dev_control", 0.2))
         add_value(command, "--LRR-smooth-win", inputs.get("lrr_smooth_win"))
         add_value(command, "--same-prob", inputs.get("same_prob"))
         add_value(command, "--err-prob", inputs.get("err_prob"))

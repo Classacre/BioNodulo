@@ -481,8 +481,8 @@ def test_cnvnator_is_registered_for_frontend_discovery(builtin_registry: NodeReg
     assert "copy number" in node_info["search_aliases"]
 
     inputs = node_info["input"]
-    assert set(inputs["required"]) == {"bam", "reference", "chrom_dir", "bin_size"}
-    assert set(inputs["optional"]) == set()
+    assert set(inputs["required"]) == {"bam", "reference", "bin_size"}
+    assert set(inputs["optional"]) == {"chrom_dir"}
 
 
 def test_cnvnator_renders_multistep_command_with_chrom_dir() -> None:
@@ -538,12 +538,26 @@ def test_cnvnator_omits_empty_chrom_dir_flag() -> None:
 
     cmd = node_class.render_command({
         "bam": "tumor.sorted.bam",
+        "reference": "hg38.fa",
         "chrom_dir": "",
         "output": "/tmp/run/cnvnator",
     })
 
     assert "-d" not in cmd
     assert cmd == [
+        "set",
+        "-o",
+        "pipefail",
+        "&&",
+        "gzip",
+        "-cdf",
+        "hg38.fa",
+        "|",
+        "sed",
+        r"s/^>\([^[:space:]]*\).*/>\1 /",
+        ">",
+        "/tmp/run/cnvnator/reference.fa",
+        "&&",
         "cnvnator",
         "-root",
         "/tmp/run/cnvnator/cnvnator.root",
@@ -555,6 +569,11 @@ def test_cnvnator_omits_empty_chrom_dir_flag() -> None:
         "/tmp/run/cnvnator/cnvnator.root",
         "-his",
         "100",
+        "-fasta",
+        "/tmp/run/cnvnator/reference.fa",
+        "&&",
+        "rm",
+        "/tmp/run/cnvnator/reference.fa",
         "&&",
         "cnvnator",
         "-root",
@@ -584,8 +603,8 @@ def test_cnvnator_plans_call_and_root_outputs() -> None:
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
     assert [path.as_posix() for path in outputs] == [
-        "/tmp/run/cnvnator/cnv_calls.out",
-        "/tmp/run/cnvnator/root_file.out",
+        "/tmp/run/cnvnator/cnv_calls.txt",
+        "/tmp/run/cnvnator/cnvnator.root",
     ]
 
 
@@ -595,7 +614,7 @@ def test_control_freec_is_registered_for_frontend_discovery(builtin_registry: No
     node_info = info["control_freec"]
     assert node_info["display_name"] == "Control-FREEC"
     assert node_info["category"] == "variant"
-    assert node_info["description"].startswith("CNV caller with tumor purity")
+    assert node_info["description"].startswith("Read-depth CNV caller")
     assert node_info["output"] == ["FILE", "FILE"]
     assert node_info["output_name"] == ["cnv_profile", "baf_profile"]
     assert node_info["required_executables"] == ["freec"]
@@ -666,9 +685,11 @@ def test_control_freec_omits_control_section_without_normal(tmp_path) -> None:
 def test_control_freec_plans_profile_outputs() -> None:
     node_class = builtin_node_class("control_freec")
 
-    outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
+    outputs = node_class.PLAN_OUTPUTS({"tumor_bam": "/data/tumor.bam"}, "/tmp/run")
 
     assert [path.as_posix() for path in outputs] == [
-        "/tmp/run/control_freec/cnv_profile.out",
-        "/tmp/run/control_freec/baf_profile.out",
+        "/tmp/run/control_freec/tumor.bam_CNVs",
+        "/tmp/run/control_freec/tumor.bam_BAF.txt",
     ]
+    # No BAF file is asked for: the config has no [BAF] section.
+    assert node_class.REQUIRED_OUTPUT_PATHS({}, outputs) == outputs[:1]

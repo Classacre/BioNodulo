@@ -34,10 +34,11 @@ class VcflibNormalizeIhsNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
-                "f": ('STRING', {'description': 'Output from iHS or XPEHH', 'default': ''}),
+                'input': ("FILE", {"description": 'Output of iHS or XP-EHH'}),
+
             },
             "optional": {
+                "f": ('STRING', {'description': 'Not needed: the connected input is used. A path written here is read instead of it', 'default': ''}),
                 "s": ('STRING', {'description': 'Max AF diff for window', 'default': '0.01'}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -45,13 +46,16 @@ class VcflibNormalizeIhsNode(VcflibBase):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        inputs = dict(inputs)
+        if str(inputs.get("f") or "").strip():
+            inputs["input"] = inputs["f"]
         command = ['normalize-iHS']
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'f'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -66,5 +70,5 @@ class VcflibNormalizeIhsNode(VcflibBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
-        command.append(str(inputs.get('input', "")))
+        command.extend(['-f', str(inputs.get('input', ""))])
         return command

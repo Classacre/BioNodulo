@@ -26,6 +26,7 @@ class TaxonkitListNode(TaxonkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('taxonkit_list.out',)
+    CACHE_VERSION = '0.20.0-none'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/taxonkit/'
     REQUIRED_EXECUTABLES = ['taxonkit']
     REQUIRED_CONDA_PACKAGES = ['taxonkit']
@@ -39,11 +40,11 @@ class TaxonkitListNode(TaxonkitBase):
             },
             "optional": {
                 "ids": ('STRING', {'description': 'TaxId(s), multiple values should be separated by comma', 'default': ''}),
-                "indent": ('STRING', {'description': 'indent', 'default': '  '}),
+                "indent": ('STRING', {'description': 'indent of each level; empty means two spaces, none means no indent (a flat list)', 'default': '  '}),
                 "json": ('BOOLEAN', {'description': 'output in JSON format. you can save the result in file with suffix ".json" and open with modern text editor', 'default': False}),
                 "show_name": ('BOOLEAN', {'description': 'output scientific name', 'default': False}),
                 "show_rank": ('BOOLEAN', {'description': 'output rank', 'default': False}),
-                "data_dir": ('STRING', {'description': 'directory containing nodes.dmp and names.dmp'}),
+                "data_dir": ('STRING', {'description': 'folder with nodes.dmp, names.dmp, merged.dmp and delnodes.dmp of the NCBI taxonomy. Needed unless the machine has them in ~/.taxonkit or TAXONKIT_DB names their folder. Give the full path of the folder.'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -57,7 +58,7 @@ class TaxonkitListNode(TaxonkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'indent'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -73,5 +74,8 @@ class TaxonkitListNode(TaxonkitBase):
                     continue
                 command.extend([token, str(value)])
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
+        indent = str(inputs.get("indent") or "  ")
+        if indent != "  ":
+            command.extend(["--indent", "" if indent == "none" else indent])
         command.append(str(inputs.get('input', "")))
         return command

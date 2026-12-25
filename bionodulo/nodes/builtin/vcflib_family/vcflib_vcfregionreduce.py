@@ -1,4 +1,4 @@
-"""``vcfregionreduce ``: Generates `basename directory`.vcf.gz, which is the concatenation.
+"""``vcfregionreduce ``: Joins the files [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc..
 
 Generated from the tool's own --help output in the pinned vcfregionreduce 1.0.15 image.
 Help page SHA-256: 4c97143f0e87953236b6dd1a0586ee1ce2da0ee4369397cda1ecf799c05e6fae
@@ -9,22 +9,25 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from .adapter import VcflibBase
 
 
 class VcflibVcfregionreduceNode(VcflibBase):
-    """Generates `basename directory`.vcf.gz, which is the concatenation"""
+    """Joins the files [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order of the region file into one bgzipped VCF file with a tab"""
 
     NODE_ID = 'vcflib_vcfregionreduce'
     DISPLAY_NAME = 'vcfregionreduce'
-    DESCRIPTION = 'Generates `basename directory`.vcf.gz, which is the concatenation'
+    DESCRIPTION = 'Joins the files [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order of the region file into one bgzipped VCF file with a tabix index.'
     SEARCH_ALIASES = ['vcfregionreduce']
-    RETURN_TYPES = ("FILE",)
-    RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('vcflib_vcfregionreduce.out',)
-    STDOUT_OUTPUT_INDEX = 0
+    RETURN_TYPES = ("FILE", "FILE")
+    RETURN_NAMES = ("output", "index")
+    OUTPUT_FILENAMES = ('regions.vcf.gz', 'regions.vcf.gz.tbi')
+    # The tool is started in the folder of the step, writes its own files
+    # there and prints nothing.
+    RUN_IN_NODE_OUTPUT_DIR = True
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['vcfregionreduce']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -33,7 +36,8 @@ class VcflibVcfregionreduceNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
+                'input': ("FILE", {"description": 'Region file: one region name per line'}),
+                'directory': ("DIRECTORY", {"description": 'Folder with one file [region].vcf.gz per region; the results get its name'}),
 
             },
             "optional": {
@@ -43,6 +47,17 @@ class VcflibVcfregionreduceNode(VcflibBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        for name in ("input", "directory"):
+            value = str(inputs.get(name) or "")
+            if any(character.isspace() for character in value):
+                return f"Input '{name}' is {value!r}, which holds a space, and the script cannot read such a path; use one without"
+        return True
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['vcfregionreduce']
         # Required flags must be rendered too. Iterating only "optional" silently
@@ -50,7 +65,7 @@ class VcflibVcfregionreduceNode(VcflibBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'directory'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -66,4 +81,11 @@ class VcflibVcfregionreduceNode(VcflibBase):
                     continue
                 command.extend([token, str(value)])
         command.append(str(inputs.get('input', "")))
+        command.append(str(inputs.get('directory', "")))
         return command
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        name = Path(str(inputs.get("directory") or "regions")).name
+        planned = super().PLAN_OUTPUTS(inputs, output_dir)
+        return [path.with_name(path.name.replace("regions", name, 1)) for path in planned]

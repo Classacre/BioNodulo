@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import UnikmerBase
 
 
@@ -34,15 +36,24 @@ class UnikmerDecodeNode(UnikmerBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input k-mer file (.unik) or FASTA/Q file'}),
-
+                'input': ("FILE", {"description": 'Text file with one encoded k-mer (a whole number) per line'}),
+                "kmer_len": ('INT', {'description': 'k-mer length', 'min': 1, 'max': 32}),
             },
             "optional": {
                 "all": ('BOOLEAN', {'description': 'output all data: encoded integer, decoded k-mer', 'default': False}),
-                "kmer_len": ('INT', {'description': 'k-mer length', 'default': ''}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

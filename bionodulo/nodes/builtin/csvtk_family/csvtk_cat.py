@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import CsvtkBase
 
 
@@ -26,6 +28,7 @@ class CsvtkCatNode(CsvtkBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('csvtk_cat.out',)
+    CACHE_VERSION = '0.31.0-lines'
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -46,13 +49,25 @@ class CsvtkCatNode(CsvtkBase):
                         "description": "Input delimiter",
                     },
                 ),
-                "buffsize": ('INT', {'description': 'buffer size', 'default': 8192}),
-                "lines": ('BOOLEAN', {'description': 'count lines instead of bytes', 'default': False}),
+                "buffsize": ('INT', {'description': 'buffer size', 'default': 8192, 'min': 1}),
+                "lines": ('BOOLEAN', {'description': "count lines instead of bytes. No effect: it only makes the progress bar count lines, and csvtk 0.31.0 then stops without 'total' and loses a last line that has no newline.", 'default': False}),
                 "print_freq": ('INT', {'description': 'print frequency (-1 for print after parsing)', 'default': 1}),
-                "total": ('INT', {'description': 'expected total bytes/lines', 'default': -1}),
+                "total": ('INT', {'description': 'expected total bytes, only for the progress bar', 'default': -1}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        if inputs.get("print_freq") in (0, "0"):
+            return "Input 'print_freq' is 0, which csvtk divides by; use -1 or a number above 0"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -66,7 +81,7 @@ class CsvtkCatNode(CsvtkBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('delimiter', 'table'):
+                if name in ('delimiter', 'table', 'lines'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):

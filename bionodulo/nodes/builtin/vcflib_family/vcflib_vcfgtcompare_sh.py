@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import VcflibBase
 
 
@@ -25,6 +27,7 @@ class VcflibVcfgtcompareShNode(VcflibBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_vcfgtcompare_sh.out',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '1.0.15-files'
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['vcfgtcompare.sh']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -33,7 +36,9 @@ class VcflibVcfgtcompareShNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
+                "tag": ('STRING', {'description': 'name of the sample field that gets the genotypes of the second file', 'default': ''}),
+                'input': ("FILE", {"description": 'VCF file to annotate'}),
+                'input2': ("FILE", {"description": 'VCF file the genotypes and sites are taken from'}),
 
             },
             "optional": {
@@ -43,6 +48,16 @@ class VcflibVcfgtcompareShNode(VcflibBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['vcfgtcompare.sh']
         # Required flags must be rendered too. Iterating only "optional" silently
@@ -50,7 +65,7 @@ class VcflibVcfgtcompareShNode(VcflibBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('tag', 'input', 'input2'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -65,5 +80,7 @@ class VcflibVcfgtcompareShNode(VcflibBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
+        command.append(str(inputs.get('tag', "")))
         command.append(str(inputs.get('input', "")))
+        command.append(str(inputs.get('input2', "")))
         return command

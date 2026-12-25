@@ -106,7 +106,7 @@ class BasilNode(CommandNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "ref": ("FASTA", {"description": "Reference genome FASTA from history or a built-in cached reference"}),
+                "ref": ("FASTA", {"description": "Reference genome FASTA"}),
                 "bam": ("BAM", {"description": "SAM/BAM alignments to scan for breakpoints"}),
             },
             "optional": {
@@ -115,7 +115,7 @@ class BasilNode(CommandNode):
                     {
                         "default": "history",
                         "options": cls.REFERENCE_SOURCE_OPTIONS,
-                        "description": "Use a reference FASTA from history or a built-in cached reference",
+                        "description": "Has no effect: there are no built-in references, so both choices use the file given as ref",
                     },
                 ),
                 "min_oea_each_side": (

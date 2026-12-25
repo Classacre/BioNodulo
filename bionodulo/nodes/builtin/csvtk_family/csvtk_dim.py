@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import CsvtkBase
 
 
@@ -26,6 +28,8 @@ class CsvtkDimNode(CsvtkBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('csvtk_dim.out',)
+    CACHE_VERSION = '0.31.0-columns'
+    INPUT_RULES = (('only_one', 'cols', 'rows'),)
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -34,7 +38,7 @@ class CsvtkDimNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
 
             },
             "optional": {
@@ -47,12 +51,25 @@ class CsvtkDimNode(CsvtkBase):
                     },
                 ),
                 "cols": ('BOOLEAN', {'description': 'only print number of columns (or using "csvtk ncol"', 'default': False}),
-                "no_files": ('BOOLEAN', {'description': 'do not print file names (only affect --cols and --rows)', 'default': False}),
+                "no_files": ('BOOLEAN', {'description': 'do not print the file names; with tabular only together with cols or rows', 'default': False}),
                 "rows": ('BOOLEAN', {'description': 'only print number of rows (or using "csvtk nrow")', 'default': False}),
                 "tabular": ('BOOLEAN', {'description': 'output in machine-friendly tabular format', 'default': False}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        if inputs.get("no_files") and inputs.get("tabular") and not (inputs.get("cols") or inputs.get("rows")):
+            return "Input 'no_files' shifts the columns of the table that 'tabular' asks for; leave one of them out"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

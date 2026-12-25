@@ -10,5 +10,5 @@ class MMseqs2EasyLinclustNode(_MMseqs2EasyLinclustContract):
         "result_all_seqs.fasta": "clustered_sequences",
         "result_cluster.tsv": "cluster_tsv",
     }
-    CACHE_VERSION = "outputs-by-name"
+    CACHE_VERSION = "17-b804f-tooldefaults-outputs-by-name"
     UPSTREAM_SYMBOL = "MMseqs2EasyLinclustNode"

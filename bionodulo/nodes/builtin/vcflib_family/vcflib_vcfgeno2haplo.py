@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import VcflibBase
 
 
@@ -34,18 +36,31 @@ class VcflibVcfgeno2haploNode(VcflibBase):
         return {
             "required": {
                 'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
-
+                "reference": ('STRING', {'description': 'FASTA reference file. Give the full path of the file.', 'default': ''}),
             },
             "optional": {
-                "reference": ('STRING', {'description': 'FASTA reference file', 'default': ''}),
-                "window_size": ('STRING', {'description': 'Merge variants at most this many bp apart', 'default': 'default 30'}),
+                "window_size": ('STRING', {'description': 'Merge variants at most this many bp apart', 'default': '30'}),
                 "only_variants": ('BOOLEAN', {'description': 'Don\'t output the entire haplotype, just concatenate REF/ALT strings (delimited by ":")', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        inputs = dict(inputs)
+        # 'default 30' is how the page spells the default.
+        if inputs.get('window_size') == 'default 30':
+            inputs['window_size'] = ""
         command = ['vcfgeno2haplo']
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).

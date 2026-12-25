@@ -31,6 +31,7 @@ class PangenomeSVNode(PangenomicsCommandContract):
         "variation in the reference."
     )
     VERSION = "1.62.0"
+    CACHE_VERSION = "1.63.1-balanced"
     SHELL = True
 
     @classmethod
@@ -63,6 +64,10 @@ class PangenomeSVNode(PangenomicsCommandContract):
         min_sv_length = int(inputs.get("min_sv_length", 0) or 0)
 
         cmd: list[str] = [
+            "set",
+            "-o",
+            "pipefail",
+            "&&",
             "vg",
             "convert",
             "-x",
@@ -86,7 +91,8 @@ class PangenomeSVNode(PangenomicsCommandContract):
                 "bcftools",
                 "view",
                 "-i",
-                f"ABS(ILEN)>={min_sv_length} || ABS(strlen(ALT)-strlen(REF))>={min_sv_length}",
+                f"ABS(ILEN)>={min_sv_length} || ABS(strlen(ALT)-strlen(REF))>={min_sv_length} "
+                f"|| (strlen(REF)>={min_sv_length} && strlen(ALT)>={min_sv_length})",
             ])
         cmd.extend(["|", "bgzip"])
         cmd.extend(["--threads", str(threads)])
@@ -119,7 +125,14 @@ class PangenomeSVNode(PangenomicsCommandContract):
             },
             "optional": {
                 "threads": ("INT", {"default": 8, "min": 1, "max": 64, "display": "slider"}),
-                "min_sv_length": ("INT", {"default": 50, "min": 0, "description": "Minimum variant length to keep"}),
+                "min_sv_length": (
+                    "INT",
+                    {
+                        "default": 50,
+                        "min": 0,
+                        "description": "Keep a variant that adds, removes or replaces at least this many bases (an inversion too); 0 keeps all",
+                    },
+                ),
             },
             "hidden": {
                 "output": ("STRING", {}),

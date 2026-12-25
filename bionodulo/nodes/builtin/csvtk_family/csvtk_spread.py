@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import CsvtkBase
 
 
@@ -34,8 +36,9 @@ class CsvtkSpreadNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
-
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
+                "key": ('STRING', {'description': 'field of the key. e.g -k 1 or -k columnA', 'default': ''}),
+                "value": ('STRING', {'description': 'field of the value. e.g -v 1 or -v columnA', 'default': ''}),
             },
             "optional": {
                 "delimiter": (
@@ -46,13 +49,22 @@ class CsvtkSpreadNode(CsvtkBase):
                         "description": "Input delimiter",
                     },
                 ),
-                "key": ('STRING', {'description': 'field of the key. e.g -k 1 or -k columnA', 'default': ''}),
                 "na": ('STRING', {'description': 'content for filling NA data', 'default': ''}),
                 "separater": ('STRING', {'description': 'separater for values that share the same key', 'default': '; '}),
-                "value": ('STRING', {'description': 'field of the value. e.g -v 1 or -v columnA', 'default': ''}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

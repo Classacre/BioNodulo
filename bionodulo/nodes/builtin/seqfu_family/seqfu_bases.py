@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import SeqfuBase
 
 
@@ -26,6 +28,7 @@ class SeqfuBasesNode(SeqfuBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqfu_bases.out',)
     STDOUT_OUTPUT_INDEX = 0
+    INPUT_RULES = (('only_one', 'abspath', 'basename'),)
     DOCUMENTATION_URL = 'https://telatin.github.io/seqfu2/'
     REQUIRED_EXECUTABLES = ['seqfu']
     REQUIRED_CONDA_PACKAGES = ['seqfu']
@@ -49,6 +52,16 @@ class SeqfuBasesNode(SeqfuBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

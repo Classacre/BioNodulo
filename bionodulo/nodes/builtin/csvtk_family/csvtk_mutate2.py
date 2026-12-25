@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import CsvtkBase
 
 
@@ -26,6 +28,7 @@ class CsvtkMutate2Node(CsvtkBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('csvtk_mutate2.out',)
+    INPUT_RULES = (('only_one', 'after', 'before', 'at'),)
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -34,8 +37,9 @@ class CsvtkMutate2Node(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
-
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
+                "expression": ('STRING', {'description': 'arithmetic/string expressions. e.g. "\'string\'", \'"abc"\', \' $a + "-" + $b \', \'$1 + $2\', \'$a / $b\', \' $1 > 100 ? "big" : "small" \'. In csvtk 0.31.0 a cell that holds only \'.\' counts as 0, and so does a number smaller than about 5e-17: take out rows with \'.\' first.', 'default': ''}),
+                "name": ('STRING', {'description': 'new column name', 'default': ''}),
             },
             "optional": {
                 "delimiter": (
@@ -47,15 +51,24 @@ class CsvtkMutate2Node(CsvtkBase):
                     },
                 ),
                 "after": ('STRING', {'description': 'insert the new column right after the given column name', 'default': ''}),
-                "at": ('INT', {'description': 'where the new column should appear, 1 for the 1st column, 0 for the last column', 'default': ''}),
+                "at": ('INT', {'description': 'where the new column should appear, 1 for the 1st column, 0 for the last column'}),
                 "before": ('STRING', {'description': 'insert the new column right before the given column name', 'default': ''}),
                 "decimal_width": ('INT', {'description': 'limit floats to N decimal points', 'default': 2}),
-                "expression": ('STRING', {'description': 'arithmetic/string expressions. e.g. "\'string\'", \'"abc"\', \' $a + "-" + $b \', \'$1 + $2\', \'$a / $b\', \' $1 > 100 ? "big" : "small" \'', 'default': ''}),
-                "name": ('STRING', {'description': 'new column name', 'default': ''}),
                 "numeric_as_string": ('BOOLEAN', {'description': 'treat even numeric fields as strings to avoid converting big numbers into scientific notation', 'default': False}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
