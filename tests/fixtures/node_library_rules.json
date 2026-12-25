@@ -20,6 +20,7 @@
   "amas_split": {"tool_directory": {"@amas/": ["check_interleaved.py"]}},
   "amas_summary": {"tool_directory": {"@amas/": ["check_interleaved.py"]}},
   "ampvis2_subset_taxa": {"taxonomy_list": "@", "tax_vector": ["p__Firmicutes"]},
+  "angsd": {"input_bams": ["@sample.bam"]},
   "angsd_contamination": {"icnts_file": "@icnts.gz", "hapmap_file": "@hapmap.gz"},
   "anndata2ri": {"script_path": "@anndata2ri.py"},
   "anndata_import": {"input": "@matrix.loom"},
@@ -391,7 +392,7 @@
    }
   },
   "every output is made in some choice": {
-   "at_most": 14,
+   "at_most": 13,
    "nodes": {
     "bbtools_bbnorm normalised_pair": "no choice makes this output, to be repaired with its node",
     "bg_diamond_view tax_output": "the tool cannot make this output, it stays for saved workflows",
@@ -400,7 +401,6 @@
     "circexplorer2 denovo_a5ss": "no choice makes this output, to be repaired with its node",
     "circexplorer2 denovo_all_exon": "no choice makes this output, to be repaired with its node",
     "circexplorer2 denovo_all_intron": "no choice makes this output, to be repaired with its node",
-    "hybpiper dummy_output": "no choice makes this output, to be repaired with its node",
     "shovill skesa_gfa": "the tool writes no file for this output, and it may not be removed",
     "seqkit_translate translated_fastq": "the tool cannot make this output, it stays for saved workflows",
     "snpeff_build data_dir": "no choice makes this output, to be repaired with its node",
@@ -444,13 +444,9 @@
    }
   },
   "no folder is made before the tool runs": {
-   "at_most": 52,
+   "at_most": 48,
    "nodes": {
     "BayeScan": "not checked against the tool yet",
-    "amas_remove": "not checked against the tool yet",
-    "amas_replicate": "not checked against the tool yet",
-    "amas_split": "not checked against the tool yet",
-    "amas_summary": "not checked against the tool yet",
     "ancombc": "not checked against the tool yet",
     "anndata_inspect": "not checked against the tool yet",
     "anndata_manipulate": "not checked against the tool yet",

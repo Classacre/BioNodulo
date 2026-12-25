@@ -42,8 +42,9 @@ class BedmethylFeatureBuilderNode(MLDesignNode):
         "transcript BED (chrom, tx_start, tx_end, transcript_id[, biotype]); without it "
         "sites group by chromosome and length_bp is the grouped site span. mod_codes "
         "filters the raw 4th-column values (modkit single-letter/ChEBI codes; 'm,CG,0' "
-        "matches code 'm'; modBAM short codes: 'm'=5mC, 'a'=m6A, so filter m6A sites with mod_codes 'a'). percent_scale selects the modkit "
-        "0-100 percent convention or the bedMethyl 0-1000 score convention."
+        "matches code 'm'; modBAM short codes: 'm'=5mC, 'a'=m6A, so filter m6A sites with mod_codes 'a'). "
+        "The percent modified is read from column 11, which modkit writes on a 0-100 scale; rows with fewer "
+        "than 11 columns are refused."
     )
     SEARCH_ALIASES = [
         "bedMethyl",
@@ -58,9 +59,10 @@ class BedmethylFeatureBuilderNode(MLDesignNode):
     ]
     RETURN_TYPES = ("TSV", "JSON")
     RETURN_NAMES = ("features", "summary")
+    CACHE_VERSION = "1.0.0-m6a-code"
     DOCUMENTATION_URL = "https://nanoporetech.github.io/modkit/intro_pileup.html"
 
-    _MOD_CODE_ALIASES: ClassVar[dict[str, str]] = {"m6a": "m", "5mc": "m", "5hmc": "h"}
+    _MOD_CODE_ALIASES: ClassVar[dict[str, str]] = {"m6a": "a", "6ma": "a", "5mc": "m", "5hmc": "h"}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -83,7 +85,14 @@ class BedmethylFeatureBuilderNode(MLDesignNode):
                 ),
                 "min_coverage": ("INT", {"default": 1, "min": 0, "max": 1000000000}),
                 "min_percent_modified": ("FLOAT", {"default": 10.0, "min": 0.0, "max": 100.0}),
-                "percent_scale": ("STRING", {"default": "100", "options": ["100", "1000"]}),
+                "percent_scale": (
+                    "STRING",
+                    {
+                        "default": "100",
+                        "options": ["100"],
+                        "description": "Scale of the percent-modified column; modkit writes 0-100",
+                    },
+                ),
                 "synthetic_label": (
                     "BOOLEAN",
                     {
@@ -104,6 +113,12 @@ class BedmethylFeatureBuilderNode(MLDesignNode):
         validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
+        scale = str(inputs.get("percent_scale", "100") or "100")
+        if scale != "100":
+            return (
+                f"percent_scale {scale!r} is not a modkit scale: the percent modified in column 11 is 0-100, "
+                "so use '100'"
+            )
         validation = validate_int_input(
             inputs.get("min_coverage", 1), "min_coverage", minimum=0, maximum=1000000000
         )
@@ -210,10 +225,10 @@ class BedmethylFeatureBuilderNode(MLDesignNode):
         rows = self._read_rows(path)
         sites: list[tuple[str, int, int, int, float]] = []
         for line_number, fields in enumerate(rows, start=1):
-            if len(fields) < 10:
+            if len(fields) < 11:
                 raise ValueError(
                     f"Input 'bedmethyl' row {line_number} has {len(fields)} columns; "
-                    "modkit bedMethyl requires at least 10"
+                    "modkit bedMethyl requires at least 11 (the percent modified is column 11)"
                 )
             raw_code = fields[3].strip()
             if mod_codes and not self._code_matches(raw_code, mod_codes):
@@ -222,7 +237,7 @@ class BedmethylFeatureBuilderNode(MLDesignNode):
                 start = int(fields[1])
                 end = int(fields[2])
                 coverage = int(float(fields[9]))
-                percent = float(fields[10]) if len(fields) >= 11 else float(fields[4])
+                percent = float(fields[10])
             except ValueError as exc:
                 raise ValueError(
                     f"Input 'bedmethyl' row {line_number} has non-numeric coordinate/coverage fields: {exc}"

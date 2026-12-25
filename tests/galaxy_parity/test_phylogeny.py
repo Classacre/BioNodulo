@@ -191,7 +191,7 @@ def test_rapidnj_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
     assert node_info["input"]["required"]["alignments"][0] == "ALIGNMENT"
     assert node_info["input"]["optional"]["output_format"][1]["options"] == ["t", "m"]
     assert node_info["input"]["optional"]["evolution_model"][1]["options"] == ["kim", "jc"]
-    assert node_info["input"]["optional"]["alignment_type"][1]["options"] == ["p", "d"]
+    assert node_info["input"]["optional"]["alignment_type"][1]["options"] == ["p", "d", "auto"]
     assert node_info["input"]["optional"]["no_negative_length"][1]["default"] is False
 
 
@@ -385,7 +385,9 @@ def test_phyml_renders_default_nucleotide_command_and_outputs(tmp_path: Path) ->
         "ln -sf 'primate alignment.phy' 'primate alignment_phy' && "
         "phyml --input 'primate alignment_phy' --datatype nt --multiple 1 --bootstrap -4 "
         "--model HKY85 -t e -f m --pinv 0 --nclasses 4 --alpha e --search NNI -o tlr "
-        "--r_seed 1458308600 --no_memory_check | tee /work/phyml/output_stdout.txt"
+        "--r_seed 1458308600 --no_memory_check | tee /work/phyml/output_stdout.txt && "
+        "cp 'primate alignment_phy_phyml_tree.txt' /work/phyml/output_tree.nwk && "
+        "cp 'primate alignment_phy_phyml_stats.txt' /work/phyml/output_stats.txt"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "phyml" / "output_tree.nwk",
@@ -418,7 +420,9 @@ def test_phyml_renders_protein_bootstrap_tree_command_and_validates(tmp_path: Pa
         "ln -sf protein.phy protein_phy && ln -sf 'starting tree.nhx' 'starting tree_nhx' && "
         "phyml --input protein_phy --sequential --datatype aa --multiple 2 --bootstrap 100 "
         "--model LG -f e --pinv e --nclasses 1 --search BEST -o tl "
-        "--inputtree 'starting tree_nhx' --no_memory_check | tee /work/phyml/output_stdout.txt"
+        "--inputtree 'starting tree_nhx' --no_memory_check | tee /work/phyml/output_stdout.txt && "
+        "cp protein_phy_phyml_tree.txt /work/phyml/output_tree.nwk && "
+        "cp protein_phy_phyml_stats.txt /work/phyml/output_stats.txt"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "phyml" / "output_tree.nwk",

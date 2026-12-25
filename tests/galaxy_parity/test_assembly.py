@@ -831,7 +831,8 @@ def test_hybpiper_renders_check_fix_and_assemble_commands_and_outputs(tmp_path: 
         "ln -s 'targets/test targets.fasta.gz' ./target_file.fasta && "
         "hybpiper check_targetfile --targetfile_dna target_file.fasta && "
         "mv fix_targetfile*.ctl hybpiper.ctl && "
-        "hybpiper fix_targetfile --targetfile_dna target_file.fasta --allow_gene_removal hybpiper.ctl"
+        "hybpiper fix_targetfile --targetfile_dna target_file.fasta --allow_gene_removal hybpiper.ctl && "
+        "cp target_file_fixed.fasta hybpiper.ctl fix_targetfile_report.tsv /work/hybpiper"
     )
 
     assert node_class.PLAN_OUTPUTS({"hybpiper_job": "check_and_fix_targetfile"}, tmp_path) == [
@@ -907,7 +908,8 @@ def test_hybpiper_renders_stats_command_and_dynamic_outputs(tmp_path: Path) -> N
         "cp -r fasta.dna /work/hybpiper/dna_sequences && "
         "cp -r fasta.aa /work/hybpiper/aa_sequences && "
         "cp -r fasta.intron /work/hybpiper/intron_sequences && "
-        "cp -r fasta.supercontig /work/hybpiper/supercontig_sequences"
+        "cp -r fasta.supercontig /work/hybpiper/supercontig_sequences && "
+        "cp namelist.txt /work/hybpiper/namelist.txt"
     )
 
     assert node_class.PLAN_OUTPUTS(
@@ -925,6 +927,7 @@ def test_hybpiper_renders_stats_command_and_dynamic_outputs(tmp_path: Path) -> N
         tmp_path / "hybpiper" / "aa_sequences",
         tmp_path / "hybpiper" / "intron_sequences",
         tmp_path / "hybpiper" / "supercontig_sequences",
+        tmp_path / "hybpiper" / "namelist.txt",
     ]
 
 
