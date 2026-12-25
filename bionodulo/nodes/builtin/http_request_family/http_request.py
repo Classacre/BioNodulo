@@ -325,9 +325,11 @@ class HTTPRequestNode(BaseNode):
         if validation is not True:
             raise ValueError(f"Input validation failed: {validation}")
         url = str(kwargs.get("url", "") or "").strip()
-        from bionodulo.core.netguard import assert_safe_url
+        from bionodulo.core.netguard import assert_safe_url_async
 
-        assert_safe_url(url)  # SSRF guard: block loopback/link-local/private hosts
+        # SSRF guard: block loopback/link-local/private hosts. The name lookup is
+        # the loop's own, because this run() is awaited on the engine's loop.
+        await assert_safe_url_async(url)
         method = str(kwargs.get("method", "GET") or "GET").upper()
 
         params = _parse_mapping(kwargs.get("query_params", "{}"), "query_params")
