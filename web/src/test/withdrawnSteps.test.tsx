@@ -80,6 +80,30 @@ describe('a withdrawn step', () => {
     expect(within(screen.getByRole('region', { name: /Pasos retirados/ })).getAllByText('Este paso se ha retirado por el mismo motivo.')).toHaveLength(2);
   });
 
+  it('says that the run will stop there when it can only fail, in its row and on its node', async () => {
+    const { warnings } = fixture.always_fails;
+    const open = { ...workflow, nodes: fixture.always_fails.workflow.nodes.map(node => ({ position: [0, 0], ...node })) as unknown as WorkflowNode[] };
+    show(open);
+    expect(publishEngineErrors(open, { warnings })).toEqual([]);
+    const reason = 'iHS cannot give a right result: vcflib 1.0.13 to 1.0.15 lose the second haplotype of every sample, so it crashes.';
+    const stops = 'This step was withdrawn and always fails. The run will stop here, unless the workflow goes on after a failed step.';
+    expect(withdrawn().map(({ nodeId, severity, message }) => [nodeId, severity, message.key])).toEqual([
+      ['scan', 'warning', 'issues.withdrawnFails'], ['call_a', 'warning', 'issues.withdrawn'],
+    ]);
+    render(<IssuesPanel onClose={() => {}} />);
+    const [row] = within(screen.getByRole('region', { name: /Withdrawn steps/ })).getAllByRole('listitem');
+    expect(within(row).getByText(stops)).toBeInTheDocument();
+    // The engine's own sentence about it is not repeated behind the reason.
+    expect(within(row).getByText(reason)).toBeInTheDocument();
+    cleanup();
+    const { container } = render(<NodeIssueMark nodeId="scan" />);
+    expect(container.querySelector<HTMLElement>('.bio-node-issue-mark')?.title).toBe(`${stops} ${reason}`);
+    cleanup();
+    await setLanguage('es');
+    render(<IssuesPanel onClose={() => {}} />);
+    expect(screen.getByText(/^Este paso se ha retirado y siempre falla\. La ejecución se detendrá aquí/)).toBeInTheDocument();
+  });
+
   it('is marked on its node, and on the subgraph node that holds it, with the reason in the name of the mark', () => {
     // Without inputs to fill: a step with an empty one names that first, as what stops the run.
     show(workflow, { ...catalogue, deepvariant: { ...catalogue.deepvariant, input_types: {} } });
