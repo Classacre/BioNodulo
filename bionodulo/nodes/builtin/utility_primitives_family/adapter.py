@@ -105,7 +105,7 @@ class IntegerPrimitiveNode(UtilityPrimitiveContract):
     LEGACY_NODE_ID = "integer_primitive"
     DISPLAY_NAME = "Integer"
     CATEGORY = "primitive"
-    DESCRIPTION = "An integer value with optional min/max/step constraints"
+    DESCRIPTION = "An integer value that can be passed to other nodes"
     SEARCH_ALIASES = ["int", "integer", "number", "whole", "count"]
     RETURN_TYPES = ("INT",)
     RETURN_NAMES = ("value",)
@@ -143,7 +143,7 @@ class FloatPrimitiveNode(UtilityPrimitiveContract):
     LEGACY_NODE_ID = "float_primitive"
     DISPLAY_NAME = "Float"
     CATEGORY = "primitive"
-    DESCRIPTION = "A floating-point number with optional min/max/step constraints"
+    DESCRIPTION = "A floating-point number that can be passed to other nodes"
     SEARCH_ALIASES = ["float", "decimal", "number", "real", "double"]
     RETURN_TYPES = ("FLOAT",)
     RETURN_NAMES = ("value",)
@@ -334,7 +334,7 @@ class ConstantsNode(UtilityPrimitiveContract):
         "PHI": 1.618033988749895,
         "HG38_SIZE": 3_209_286_105,
         "HG19_SIZE": 3_095_677_412,
-        "MM10_SIZE": 2_728_222_451,
+        "MM10_SIZE": 2_730_871_774,
         "ECOLI_SIZE": 4_641_652,
         "AVOGADRO": 6.02214076e23,
         "KB": 1_024,
@@ -346,7 +346,17 @@ class ConstantsNode(UtilityPrimitiveContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "constant": (list(cls._CONSTANTS), {"default": "PI", "description": "Select a constant value"}),
+                "constant": (
+                    list(cls._CONSTANTS),
+                    {
+                        "default": "PI",
+                        "description": (
+                            "Select a constant value. Genome sizes are sums of UCSC chromosome lengths: "
+                            "HG38_SIZE and MM10_SIZE count every sequence, unplaced and alternate ones too; "
+                            "HG19_SIZE counts only chromosomes 1-22, X and Y"
+                        ),
+                    },
+                ),
             },
             "optional": {},
             "hidden": {},

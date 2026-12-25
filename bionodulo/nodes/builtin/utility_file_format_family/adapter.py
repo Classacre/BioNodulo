@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import codecs
 import csv
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import hashlib
 import json
 import math
@@ -184,7 +184,12 @@ def _read_text_or_literal(value: Any, *, label: str) -> str:
     if not text:
         raise ValueError(f"{label} is required")
     path = Path(text)
-    if path.exists():
+    try:
+        found = path.exists()
+    except OSError:
+        # Long inline text is no file name: Linux raises here instead of answering no.
+        found = False
+    if found:
         if not path.is_file():
             raise ValueError(f"{label} path is not a file: {text}")
         return path.read_text(encoding="utf-8")
@@ -307,6 +312,13 @@ def _value_to_string(value: Any, *, as_yaml: bool = False) -> str:
             return _dump_yaml(value)
         return json.dumps(value, sort_keys=True)
     return str(value)
+
+
+def _date_to_text(value: Any) -> str:
+    # YAML reads an unquoted date as a date, which JSON has no type for.
+    if isinstance(value, date):
+        return value.isoformat()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 def _load_yaml(text: str) -> Any:
@@ -623,11 +635,23 @@ class _WriteFileContract(UtilityFileFormatNode):
         return {
             "required": {
                 "content": ("STRING", {"default": "", "multiline": True, "description": "Content to write"}),
-                "file_path": ("STRING", {"default": "", "description": "Destination file path"}),
+                "file_path": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "Where to write: a relative path inside the step's own folder "
+                            "(not absolute, no '..', file name not starting with a dot)"
+                        ),
+                    },
+                ),
             },
             "optional": {
                 "format": ("STRING", {"default": "text", "options": ["text", "json"]}),
-                "encoding": ("STRING", {"default": "utf-8", "description": "Text encoding"}),
+                "encoding": (
+                    "STRING",
+                    {"default": "utf-8", "description": "Text encoding: utf-8, utf-8-sig, utf-16 or ascii"},
+                ),
             },
             "hidden": {},
         }
@@ -804,7 +828,7 @@ class _YMLOperationsContract(UtilityFileFormatNode):
         if operation in {"parse", "pretty", "pretty_print", "stringify"}:
             return (_dump_yaml(data), "", True)
         if operation == "to_json":
-            return (json.dumps(data, sort_keys=True), "", True)
+            return (json.dumps(data, sort_keys=True, default=_date_to_text), "", True)
         if operation == "keys":
             if not isinstance(data, dict):
                 raise ValueError("keys operation requires a YAML mapping")

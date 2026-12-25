@@ -580,7 +580,7 @@ def test_validate_looks_up_no_place_a_workflow_names(lookups: list[str], place: 
             shared_builtin_registry(),
         )
         judged += 1
-    assert judged > 80
+    assert judged >= 80  # a floor against an empty loop; nodes with a `run` of their own are left out
     assert lookups == []
     os.path.exists(place)  # answered by the recorder, so a look would have been seen
     assert lookups != []

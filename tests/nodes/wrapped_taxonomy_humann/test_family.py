@@ -117,6 +117,7 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
     }
     inputs["output"] = f"/work/{node_class.NODE_ID}"
     overrides = {
+        "biom_add_metadata": {"sample_metadata_fp": "/inputs/sample_metadata.tsv"},
         "bmtagger": {"host_source": "cached", "reference": "/db/host"},
         "hybpiper": {
             "hybpiper_job": "assemble",
@@ -305,7 +306,7 @@ def test_representative_commands_preserve_documented_argument_order() -> None:
     ) == (
         "tracy align --reference ref.fa --pratio 0.33 --kmer 17 --support 4 --maxindel 1000 --trim 0 "
         "--trimLeft 50 --trimRight 50 --linelimit 60 --gapopen -9 --gapext -3 --match 4 --mismatch -6 "
-        "--output /work/tracy_align sample.ab1"
+        "--outprefix /work/tracy_align/out sample.ab1"
     )
 
     assert classes["humann_regroup_table"].render_command(
@@ -345,6 +346,49 @@ def test_wrapper_declared_environment_conflicts_remain_explicit() -> None:
     magicblast = _node_classes()["magicblast"]
     assert "samtools==1.18" in magicblast.PACKAGE_CONSTRAINTS
     assert _node_classes()["taxonkit_name2taxid"].PACKAGE_CONSTRAINTS == ("taxonkit==0.20.0",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("node_id", "inputs", "expected"),
+    [
+        (
+            "tracy_align",
+            {"reference": "/d/r.fa", "optional_outputs": ["tabular"]},
+            {"report": "out.txt", "alignment": "out.align.fa", "stats": "out.abif"},
+        ),
+        (
+            "tracy_decompose",
+            {"genome": "/d/r.fa", "callVariants": True},
+            {
+                "allele1": "out.align1",
+                "allele2": "out.align2",
+                "both_alleles": "out.align3",
+                "variants": "out.bcf",
+            },
+        ),
+    ],
+)
+async def test_tracy_returns_each_file_on_its_own_port(
+    node_id: str,
+    inputs: dict[str, Any],
+    expected: dict[str, str],
+    builtin_registry: NodeRegistry,
+    tmp_path: Path,
+) -> None:
+    class Context:
+        node_dir = tmp_path
+
+        async def run_command(self, _command: str, **_options: Any) -> dict[str, Any]:
+            for name in expected.values():
+                (tmp_path / node_id / name).write_text("", encoding="utf-8")
+            return {"returncode": 0}
+
+    node = builtin_registry.get(node_id)
+    assert node is not None
+    result = await node().run(tracefile="/d/t.ab1", context=Context(), **inputs)
+
+    assert {port: Path(path).name for port, path in result["outputs"].items()} == expected
 
 
 @pytest.mark.parametrize(

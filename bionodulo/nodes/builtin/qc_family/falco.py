@@ -31,6 +31,7 @@ class FalcoNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{FALCO_CITATION_DOI}"]
     CITATION_TEXT = FALCO_CITATION_TEXT
     VERSION = "1.3.2+galaxy0"
+    CACHE_VERSION = "1.3.2+galaxy0-format"
     SHELL = True
 
     INPUT_EXT_OPTIONS = ["fastq", "fastq.gz", "bam", "sam"]
@@ -38,16 +39,17 @@ class FalcoNode(CommandNode):
     @classmethod
     def _input_format(cls, inputs: dict[str, Any]) -> str:
         explicit = str(inputs.get("input_ext", "") or "").strip().lower().lstrip(".")
-        if explicit:
+        # Falco reads "fastq" as plain text, and saved workflows hold that old default.
+        compressed_or_aligned = str(inputs.get("input_file", "")).lower().endswith((".gz", ".bam", ".sam"))
+        if explicit and not (explicit == "fastq" and compressed_or_aligned):
             return explicit
-        suffixes = [suffix.lower() for suffix in Path(str(inputs.get("input_file", ""))).suffixes]
-        if ".bam" in suffixes:
+        name = str(inputs.get("input_file", "")).lower()
+        stem = name.removesuffix(".gz")
+        if stem.endswith(".bam"):
             return "bam"
-        if ".sam" in suffixes:
+        if stem.endswith(".sam"):
             return "sam"
-        if ".gz" in suffixes:
-            return "fastq.gz"
-        return "fastq"
+        return "fastq.gz" if name.endswith(".gz") else "fastq"
 
     @staticmethod
     def _input_symlink_name(input_file: Any) -> str:
@@ -127,9 +129,12 @@ class FalcoNode(CommandNode):
                 "input_ext": (
                     "STRING",
                     {
-                        "default": "fastq",
-                        "options": cls.INPUT_EXT_OPTIONS,
-                        "description": "Input format passed to Falco",
+                        "default": "",
+                        "options": ["", *cls.INPUT_EXT_OPTIONS],
+                        "description": (
+                            "Input format passed to Falco; empty takes it from the file name. A .gz, .bam "
+                            "or .sam name is read as such also when this says fastq"
+                        ),
                     },
                 ),
                 "contaminants": (

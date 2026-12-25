@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -85,3 +86,23 @@ def test_bayescan_rejects_inputs_the_pinned_source_cannot_use(
     message: str,
 ) -> None:
     assert message in str(BayeScanNode.VALIDATE_INPUTS(inputs))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("frequencies_written", [True, False])
+async def test_bayescan_returns_the_frequency_file_only_when_it_was_written(
+    tmp_path: Path, frequencies_written: bool
+) -> None:
+    inputs = {"input": "population.txt", "allele_frequency": True}
+
+    async def run_command(_command: str, **_kwargs: object) -> dict[str, object]:
+        for path in BayeScanNode.PLAN_OUTPUTS(inputs, tmp_path):
+            if frequencies_written or path.name != "bayescan_freq.txt":
+                path.write_text("synthetic", encoding="utf-8")
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    context = SimpleNamespace(node_dir=tmp_path, run_command=run_command)
+    result = await BayeScanNode().run(context=context, **inputs)
+
+    assert ("allele_frequencies" in result["outputs"]) is frequencies_written
+    assert Path(result["outputs"]["selection"]).name == "bayescan_fst.txt"

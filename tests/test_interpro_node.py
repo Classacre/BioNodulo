@@ -116,3 +116,14 @@ async def test_interpro_preserves_zero_for_runtime_bound_validation() -> None:
         await node().run(sequence="MEEPQSDPSV", email="analyst@example.org", timeout_minutes=0)
     with pytest.raises(ValueError, match="poll_interval_seconds"):
         await node().run(sequence="MEEPQSDPSV", email="analyst@example.org", poll_interval_seconds=0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("node_id", ["interpro_scan", "interpro"])
+@pytest.mark.parametrize("as_file", [False, True])
+async def test_interpro_refuses_more_than_one_protein(node_id: str, as_file: bool, tmp_path: Path) -> None:
+    fasta = ">protein-1\nMEEPQSDPSV\n>protein-2\nMKTAYIAKQR\n"
+    path = tmp_path / "proteins.fasta"
+    path.write_text(fasta, encoding="utf-8")
+    with pytest.raises(ValueError, match="takes one protein sequence"):
+        await builtin_node_class(node_id)().run(sequence=str(path) if as_file else fasta, email="analyst@example.org")

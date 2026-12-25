@@ -1460,3 +1460,25 @@ def test_shovill_leaves_its_output_folder_to_shovill(tmp_path: Path) -> None:
 
     assert planned[0].parent == tmp_path / "shovill" / "out"
     assert not (tmp_path / "shovill" / "out").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("node_id", ["abyss_pe", "abyss-pe"])
+async def test_abyss_pe_runs_where_its_files_are_expected(node_id: str, tmp_path: Path) -> None:
+    folders: list[Path] = []
+
+    class Context:
+        node_dir = tmp_path
+
+        async def run_command(self, _command: str, **options: object) -> dict[str, object]:
+            folder = Path(str(options["cwd"]))
+            folders.append(folder)
+            for name in ("abyss-unitigs.fa", "abyss-indel.fa", "abyss-stats.tab"):
+                (folder / name).write_text("", encoding="utf-8")
+            return {"returncode": 0}
+
+    await _node_class(node_id)().run(
+        libraries=[{"type": "se", "reads": ["/data/reads.fastq"]}], k=41, context=Context()
+    )
+
+    assert folders == [tmp_path / node_id]

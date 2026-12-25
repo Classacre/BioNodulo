@@ -65,6 +65,9 @@ async def test_compare_and_constants_nodes_support_workflow_thresholds() -> None
     assert int_value == 3_209_286_105
     assert name == "HG38_SIZE"
 
+    # The sum of every sequence of UCSC mm10.chrom.sizes; mm39 would be 2,728,222,451.
+    assert (await builtin_node_class("constants")().run(constant="MM10_SIZE"))[1] == 2_730_871_774
+
     pi_float, pi_int, pi_name = await builtin_node_class("constants")().run(constant="PI")
     assert math.isclose(pi_float, math.pi)
     assert pi_int == 3

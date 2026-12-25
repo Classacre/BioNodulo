@@ -23,13 +23,15 @@ class MashPasteNode(ToolsIUCCommandContract):
     CITATION_URLS = [f"{DOI_URL}10.1186/s13059-016-0997-x"]
     CITATION_TEXT = "Mash: fast genome and metagenome distance estimation using MinHash."
     VERSION = "2.3"
+    CACHE_VERSION = "2.3-links"
     SHELL = True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         sketch_files = _as_list(inputs.get("msh_files"))
-        linked_files = [_safe_name(path) for path in sketch_files]
+        # Every mash_sketch step writes sketch.msh, so the file name alone does not tell two apart.
+        linked_files = [f"{number}_{_safe_name(path)}" for number, path in enumerate(sketch_files, start=1)]
         link_commands = [
             f"ln -sf {shlex.quote(path)} {shlex.quote(linked)}"
             for path, linked in zip(sketch_files, linked_files, strict=False)
@@ -54,7 +56,7 @@ class MashPasteNode(ToolsIUCCommandContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "msh_files": ("FILE", {"list": True, "description": "Mash sketch files to merge"}),
+                "msh_files": ("FILE", {"multiple": True, "description": "Mash sketch files to merge"}),
             },
             "hidden": {"output": ("STRING", {})},
         }

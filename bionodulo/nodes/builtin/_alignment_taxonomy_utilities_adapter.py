@@ -1055,6 +1055,7 @@ class _CalculateContrastThresholdContract(ToolsIUCCommandContract):
     CITATION_URLS = CALCULATE_CONTRAST_THRESHOLD_CITATION_URLS
     CITATION_TEXT = CALCULATE_CONTRAST_THRESHOLD_CITATION_TEXT
     VERSION = "1.0.0"
+    CACHE_VERSION = "1.0.0-absolute"
     SHELL = True
 
     QUANTILE_TYPE_OPTIONS = ["b_option", "t_option"]
@@ -1102,7 +1103,8 @@ class _CalculateContrastThresholdContract(ToolsIUCCommandContract):
             str(inputs.get("input_file", "")),
         ]
         if cls._quantile_type(inputs) == "t_option":
-            cmd.extend(["-t", str(inputs.get("quantile2", 0.0))])
+            # Without -m the script raises a threshold of 5 or less to 5.
+            cmd.extend(["-t", str(inputs.get("quantile2", 0.0)), "-m", "0"])
         else:
             cmd.extend(["-q", str(inputs.get("quantile", 95.0)), "-m", str(inputs.get("min_contrast", 0.0))])
         cmd.extend(
@@ -1137,8 +1139,8 @@ class _CalculateContrastThresholdContract(ToolsIUCCommandContract):
         quantile_type = cls._quantile_type(inputs)
         if quantile_type not in cls.QUANTILE_TYPE_OPTIONS:
             return f"quantile_type_selector must be one of: {', '.join(cls.QUANTILE_TYPE_OPTIONS)}"
-        for name, default in [("start_col", 2), ("row_num", 600), ("col_num", 300)]:
-            result = cls._numeric_at_least(inputs, name, default, 1, integer=True)
+        for name, default, minimum in [("start_col", 2, 0), ("row_num", 600, 1), ("col_num", 300, 1)]:
+            result = cls._numeric_at_least(inputs, name, default, minimum, integer=True)
             if result is not True:
                 return result
         if quantile_type == "t_option":
@@ -1150,8 +1152,8 @@ class _CalculateContrastThresholdContract(ToolsIUCCommandContract):
                 quantile = float(inputs.get("quantile", 95.0))
             except (TypeError, ValueError):
                 return "quantile must be numeric"
-            if quantile < 0 or quantile > 100:
-                return "quantile must be between 0 and 100"
+            if quantile <= 0 or quantile > 100:
+                return f"quantile {quantile:g} stops the script: give a value above 0 and at most 100"
             result = cls._numeric_at_least(inputs, "min_contrast", 0.0, 0, integer=False)
             if result is not True:
                 return result
@@ -1165,7 +1167,10 @@ class _CalculateContrastThresholdContract(ToolsIUCCommandContract):
             },
             "optional": {
                 "header": ("BOOLEAN", {"default": True, "description": "Whether the input file has a header row"}),
-                "start_col": ("INT", {"default": 2, "min": 1, "description": "1-based valid data start column"}),
+                "start_col": (
+                    "INT",
+                    {"default": 2, "min": 0, "description": "Number of leading columns to skip (2 for a CDT file)"},
+                ),
                 "col_num": ("INT", {"default": 300, "min": 1, "description": "Heatmap plot width in pixels"}),
                 "row_num": ("INT", {"default": 600, "min": 1, "description": "Heatmap plot height in pixels"}),
                 "quantile_type_selector": (
@@ -1176,7 +1181,10 @@ class _CalculateContrastThresholdContract(ToolsIUCCommandContract):
                         "description": "Calculate thresholds from data or enforce an absolute threshold",
                     },
                 ),
-                "quantile": ("FLOAT", {"default": 95.0, "min": 0, "max": 100, "description": "Percentile threshold"}),
+                "quantile": (
+                    "FLOAT",
+                    {"default": 95.0, "min": 0, "max": 100, "description": "Percentile threshold, above 0"},
+                ),
                 "min_contrast": (
                     "FLOAT",
                     {

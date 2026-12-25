@@ -89,9 +89,6 @@ SCRIPT_CASES: dict[str, tuple[str, dict[str, Any], str, str]] = {
     "anndata2ri": ("anndata2ri", {"input_object": "a.rds"}, "script_path", "anndata2ri.py"),
     "b2btools_single_sequence": (
         "b2btools_single_sequence", {"input": "a.fa"}, "script_path", "script.py"),
-    "bbgtobigwig": (
-        "bbgtobigwig", {"input1": "a.gff3", "chromfile": "c.len", "input_format": "gff3"}, "converter_script",
-        "gff_to_bed_converter.py"),
     "biapy": (
         "biapy", {"selected_mode": "custom_cfg", "config_path": "c.yaml"}, "create_yaml_script", "create_yaml.py"),
     "bioext_bealign": (

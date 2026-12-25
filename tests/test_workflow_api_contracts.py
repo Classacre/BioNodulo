@@ -985,7 +985,7 @@ def test_workflow_trigger_evaluate_endpoint_lists_file_watch_events(
     ]
 
 
-def test_workflow_trigger_evaluate_advances_file_watch_baseline(
+def test_workflow_trigger_evaluate_without_submitting_keeps_the_file_event(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,
 ) -> None:
@@ -1021,7 +1021,7 @@ def test_workflow_trigger_evaluate_advances_file_watch_baseline(
     assert first_response.status_code == 200
     assert first_response.json()["due_file_watch_count"] == 1
     assert second_response.status_code == 200
-    assert second_response.json()["due_file_watch_count"] == 0
+    assert second_response.json()["due_file_watch_count"] == 1
 
     saved = json.loads(watch_file.read_text(encoding="utf-8"))
-    assert "new.fastq" in saved["baseline_snapshot"]
+    assert saved["baseline_snapshot"] == {}

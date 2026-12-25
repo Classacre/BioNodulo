@@ -5,6 +5,7 @@ from bionodulo.nodes.builtin._annotation_sequence_adapter import _AegeanLocusPoc
 
 class AegeanLocusPocusNode(_AegeanLocusPocusContract):
     NODE_ID = "aegean_locuspocus"
+    CACHE_VERSION = "0.16.0-refine"
     OUTPUT_NAME_BY_BASENAME = {
         "loci.gff3": "output",
         "ilens.tsv": "output_ilens",

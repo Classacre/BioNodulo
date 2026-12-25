@@ -9,5 +9,4 @@ class CamiAmberConvertNode(_NodeContract):
         "binning.tsv": "binning_file",
         "binning_collection": "binning_collection",
     }
-    CACHE_VERSION = "outputs-by-name"
     UPSTREAM_SYMBOL = "CamiAmberConvertNode"

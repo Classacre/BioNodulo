@@ -44,6 +44,8 @@ SENSITIVE_QUERY_KEYS = {
     "token",
 }
 HTTP_API_CACHE = APICache.from_environment(default_ttl_seconds=300.0)
+# One limiter for a host and a rate, so that all steps that call the host share it.
+HTTP_RATE_LIMITERS: dict[tuple[str, float], TokenBucketRateLimiter] = {}
 
 
 def _node_output_dir(node: BaseNode, context: Any) -> Path:
@@ -156,6 +158,13 @@ def _request_body(body_format: str, body: Any) -> tuple[Any | None, Any | None]:
     raise AssertionError(f"Unhandled body_format: {body_format}")
 
 
+def _rate_limiter(url: str, rate_per_second: float) -> TokenBucketRateLimiter:
+    key = (urlsplit(url).netloc.rpartition("@")[2].lower(), float(rate_per_second))
+    if key not in HTTP_RATE_LIMITERS:
+        HTTP_RATE_LIMITERS[key] = TokenBucketRateLimiter(rate_per_second=rate_per_second, burst=1)
+    return HTTP_RATE_LIMITERS[key]
+
+
 async def _request(
     *,
     method: str,
@@ -173,7 +182,7 @@ async def _request(
 ) -> httpx.Response:
     cache = HTTP_API_CACHE if cache_ttl and cache_ttl > 0 else None
     rate_limiter = (
-        TokenBucketRateLimiter(rate_per_second=rate_limit_per_second, burst=1)
+        _rate_limiter(url, rate_limit_per_second)
         if rate_limit_per_second and rate_limit_per_second > 0
         else None
     )
@@ -206,7 +215,11 @@ class HTTPRequestNode(BaseNode):
     NODE_ID = "http_request"
     DISPLAY_NAME = "HTTP Request"
     CATEGORY = "api"
-    DESCRIPTION = "Call any HTTP or REST API with query parameters, headers, auth, and JSON/text/form bodies."
+    DESCRIPTION = (
+        "Call any HTTP or REST API with query parameters, headers, auth, and JSON/text/form bodies. "
+        "A failed request is tried up to three times, except POST and PATCH, which are sent once."
+    )
+    CACHE_VERSION = "1.0.0-urlquery"
     SEARCH_ALIASES = ["http", "request", "rest", "api", "web", "fetch", "url", "json"]
     RETURN_TYPES = ("FILE", "JSON")
     RETURN_NAMES = ("response_body", "metadata")
@@ -227,7 +240,7 @@ class HTTPRequestNode(BaseNode):
                 "method": (list(HTTP_METHODS), {"default": "GET"}),
             },
             "optional": {
-                "query_params": ("STRING", {"default": "{}", "multiline": True, "description": "JSON object of query parameters"}),
+                "query_params": ("STRING", {"default": "{}", "multiline": True, "description": "JSON object of query parameters, added to those in the URL; the same name replaces the one in the URL"}),
                 "headers": ("STRING", {"default": "{}", "multiline": True, "description": "JSON object of request headers"}),
                 "body_format": ("STRING", {"default": "none", "options": ["none", "json", "text", "form"]}),
                 "body": (
@@ -266,7 +279,7 @@ class HTTPRequestNode(BaseNode):
                 "timeout": ("FLOAT", {"default": REQUEST_TIMEOUT_S, "min": 1, "max": MAX_TIMEOUT_S}),
                 "follow_redirects": ("BOOLEAN", {"default": True}),
                 "cache_ttl": ("FLOAT", {"default": 0, "min": 0, "max": MAX_CACHE_TTL_S, "description": "Cache GET/HEAD responses for N seconds; 0 disables cache"}),
-                "rate_limit_per_second": ("FLOAT", {"default": 0, "min": 0, "max": MAX_RATE_LIMIT_PER_SECOND, "description": "Maximum requests per second; 0 disables rate limiting"}),
+                "rate_limit_per_second": ("FLOAT", {"default": 0, "min": 0, "max": MAX_RATE_LIMIT_PER_SECOND, "description": "Maximum requests per second to this host, shared by all steps with the same limit; 0 disables rate limiting"}),
                 "output_name": ("STRING", {"default": "", "description": "Optional response filename stem"}),
             },
             "hidden": {},
@@ -318,6 +331,9 @@ class HTTPRequestNode(BaseNode):
         method = str(kwargs.get("method", "GET") or "GET").upper()
 
         params = _parse_mapping(kwargs.get("query_params", "{}"), "query_params")
+        if params and urlsplit(url).query:
+            url = str(httpx.URL(url).copy_merge_params(params))
+            params = {}
         headers = {
             "User-Agent": HTTP_USER_AGENT,
             **_string_headers(_parse_mapping(kwargs.get("headers", "{}"), "headers")),
@@ -333,6 +349,9 @@ class HTTPRequestNode(BaseNode):
         rate_limit_per_second = float(0 if rate_value in (None, "") else rate_value)
 
         request_options: dict[str, Any] = {}
+        if method in {"POST", "PATCH"}:
+            # A second try could carry out the same change twice.
+            request_options["retries"] = 1
         if cache_ttl > 0:
             request_options["cache_ttl"] = cache_ttl
         if rate_limit_per_second > 0:

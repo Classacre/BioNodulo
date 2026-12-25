@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
 
 from tests.galaxy_parity._helpers import _node_class
 from tests.support.builtin_registry import shared_builtin_registry
@@ -1076,3 +1077,19 @@ def test_cnvkit_target_renders_command_outputs_and_validation(tmp_path: Path) ->
         "avg_size must be an integer"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "capture.bed"}) is True
+
+
+def test_snippy_finds_its_files_where_the_command_copies_the_run_folder(tmp_path: Path) -> None:
+    node_class = _node_class("snippy")
+    run_folder = tmp_path / "Sample_R1.fq.gz"
+    run_folder.mkdir()
+    for name in ("snps.vcf", "snps.tab"):
+        (run_folder / name).write_text(name, encoding="utf-8")
+
+    planned = node_class.PLAN_OUTPUTS({}, tmp_path)
+    # What "cp -r <run folder> <step>/out" does: into "out" when it is there already, else as "out".
+    target = tmp_path / "snippy" / "out"
+    shutil.copytree(run_folder, target / run_folder.name if target.exists() else target)
+    (tmp_path / "snippy" / "out.tgz").write_bytes(b"")
+
+    assert [path for path in planned if not path.exists()] == []
