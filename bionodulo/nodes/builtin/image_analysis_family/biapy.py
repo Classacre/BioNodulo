@@ -29,13 +29,20 @@ class BiaPyNode(CommandNode):
     ]
     RETURN_TYPES = ("DIRECTORY", "DIRECTORY", "DIRECTORY", "DIRECTORY", "DIRECTORY", "YAML")
     RETURN_NAMES = ("predictions_raw", "predictions_post_proc", "test_metrics", "train_charts", "train_logs", "config_file")
-    OUTPUT_NAME_BY_BASENAME = {
+    _OUTPUT_OF_FOLDER = {
         "raw": "predictions_raw",
         "post_proc": "predictions_post_proc",
         "metrics": "test_metrics",
         "train_charts": "train_charts",
         "train_logs": "train_logs",
-        "config.yaml": "config_file",
+    }
+    # What fills each folder: the choice in selected_outputs and the phases that write it.
+    _FOLDER_OF_CHOICE = {
+        "raw": ("raw", {"train_test", "test"}),
+        "post_proc": ("post_proc", {"train_test", "test"}),
+        "metrics": ("metrics", {"train_test", "test"}),
+        "tcharts": ("train_charts", {"train_test", "train"}),
+        "tlogs": ("train_logs", {"train_test", "train"}),
     }
     REQUIRED_EXECUTABLES = ["biapy", "ln", "mkdir", "mktemp", "mv", "python3"]
     REQUIRES_GPU = True
@@ -44,7 +51,7 @@ class BiaPyNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1038/s41592-025-02699-y"]
     CITATION_TEXT = "BiaPy: accessible deep learning on bioimages."
     VERSION = "3.6.8"
-    CACHE_VERSION = "3.6.8-folders"
+    CACHE_VERSION = "3.6.8-made-outputs"
     ENVIRONMENT = {"container": "biapyx/biapy:3.6.8-11.8"}
     SHELL = True
     MODES = ["custom_cfg", "create_new_cfg"]
@@ -61,6 +68,17 @@ class BiaPyNode(CommandNode):
     def _selected_outputs(cls, inputs: dict[str, Any]) -> list[str]:
         outputs = _as_list(inputs.get("selected_outputs"))
         return outputs or ["raw"]
+
+    @classmethod
+    def _folders(cls, inputs: dict[str, Any]) -> list[str]:
+        """The folders of the chosen collections that these settings can fill, in the order of the outputs."""
+        phase, selected = cls._phase(inputs), cls._selected_outputs(inputs)
+        return [
+            folder
+            for choice, (folder, phases) in cls._FOLDER_OF_CHOICE.items()
+            # BiaPy measures the predictions against the target images of the test.
+            if choice in selected and phase in phases and (choice != "metrics" or _as_list(inputs.get("gt_test")))
+        ]
 
     @classmethod
     def _file_ext(cls, path: str, default: str = "dat") -> str:
@@ -149,14 +167,17 @@ class BiaPyNode(CommandNode):
     def _moved_output_command(cls, out: str, folder: str, candidates: list[str], predictions: bool = False) -> str:
         result_dir = f"{out}/output/my_experiment/results/my_experiment_1"
         target = f"{out}/{folder}"
-        body = [f"mkdir -p {shlex.quote(target)} && {{ "]
+        into_target = f"{shlex.quote(target)}/; "
+        # The folder is made with its first file: one BiaPy wrote nothing for is not there after the run.
+        move = f"then mkdir -p {shlex.quote(target)} && mv"
+        body = ["{ "]
         for index, candidate in enumerate(candidates):
             keyword = "if" if index == 0 else "elif"
             source = f"{result_dir}/{candidate}"
-            body.append(f"{keyword} [ -d {shlex.quote(source)} ]; then mv {shlex.quote(source)}/* {shlex.quote(target)}/; ")
+            body.append(f"{keyword} [ -d {shlex.quote(source)} ]; {move} {shlex.quote(source)}/* {into_target}")
         if predictions:
             file = f"{result_dir}/predictions.csv"
-            body.append(f"elif [ -f {shlex.quote(file)} ]; then mv {shlex.quote(file)} {shlex.quote(target)}/; ")
+            body.append(f"elif [ -f {shlex.quote(file)} ]; {move} {shlex.quote(file)} {into_target}")
         body.append("fi; }")
         return "".join(body)
 
@@ -187,8 +208,8 @@ class BiaPyNode(CommandNode):
     @classmethod
     def _copied_output_command(cls, source: str, pattern: str, target: str) -> str:
         return (
-            f"mkdir -p {shlex.quote(target)} && {{ if [ -d {shlex.quote(source)} ]; then "
-            f"for f in {shlex.quote(source)}/{pattern}; do if [ -f \"$f\" ]; then cp \"$f\" {shlex.quote(target)}/; fi; done; fi; }}"
+            f"{{ if [ -d {shlex.quote(source)} ]; then for f in {shlex.quote(source)}/{pattern}; do "
+            f"if [ -f \"$f\" ]; then mkdir -p {shlex.quote(target)} && cp \"$f\" {shlex.quote(target)}/; fi; done; fi; }}"
         )
 
     @classmethod
@@ -196,7 +217,7 @@ class BiaPyNode(CommandNode):
         out = _out(inputs)
         checkpoint_file = f"{out}/output/my_experiment/checkpoints/checkpoint.safetensors"
         phase = cls._phase(inputs)
-        outputs = cls._selected_outputs(inputs)
+        folders = cls._folders(inputs)
         command_parts = [
             "set -xeu",
             "export OPENCV_IO_ENABLE_OPENEXR=0",
@@ -231,46 +252,40 @@ class BiaPyNode(CommandNode):
                 ]
             ).replace("'${GALAXY_BIAPY_GPU_STRING:-\"\"}'", '${GALAXY_BIAPY_GPU_STRING:-""}')
         )
-        if phase in {"train_test", "test"}:
-            if "raw" in outputs:
-                command_parts.append(cls._raw_output_command(out))
-            if "post_proc" in outputs:
-                command_parts.append(cls._post_proc_output_command(out))
-            if "metrics" in outputs and _as_list(inputs.get("gt_test")):
-                command_parts.append(
-                    f"{_shell_join(['mkdir', '-p', f'{out}/metrics'])} && "
-                    f"mv {shlex.quote(f'{out}/output/my_experiment/results/my_experiment_1/test_results_metrics.csv')} "
-                    f"{shlex.quote(f'{out}/metrics/')} 2>/dev/null || true"
-                )
-        if phase in {"train_test", "train"}:
-            if "tcharts" in outputs:
-                charts = f"{out}/output/my_experiment/results/my_experiment_1/charts"
-                command_parts.append(cls._copied_output_command(charts, "*.png", f"{out}/train_charts"))
-            if "tlogs" in outputs:
-                logs = f"{out}/output/my_experiment/train_logs"
-                command_parts.append(cls._copied_output_command(logs, "*.txt", f"{out}/train_logs"))
+        if "raw" in folders:
+            command_parts.append(cls._raw_output_command(out))
+        if "post_proc" in folders:
+            command_parts.append(cls._post_proc_output_command(out))
+        if "metrics" in folders:
+            table = shlex.quote(f"{out}/output/my_experiment/results/my_experiment_1/test_results_metrics.csv")
+            metrics = shlex.quote(f"{out}/metrics")
+            # A condition and no "|| true", which would also hide that BiaPy itself failed.
+            command_parts.append(f"{{ if [ -f {table} ]; then mkdir -p {metrics} && mv {table} {metrics}/; fi; }}")
+        if "train_charts" in folders:
+            charts = f"{out}/output/my_experiment/results/my_experiment_1/charts"
+            command_parts.append(cls._copied_output_command(charts, "*.png", f"{out}/train_charts"))
+        if "train_logs" in folders:
+            logs = f"{out}/output/my_experiment/train_logs"
+            command_parts.append(cls._copied_output_command(logs, "*.txt", f"{out}/train_logs"))
         return " && ".join(command_parts)
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        outputs: list[Path] = []
-        selected = cls._selected_outputs(inputs)
-        mapping = {
-            "raw": out / "raw",
-            "post_proc": out / "post_proc",
-            "metrics": out / "metrics",
-            "tcharts": out / "train_charts",
-            "tlogs": out / "train_logs",
-        }
-        for option in ["raw", "post_proc", "metrics", "tcharts", "tlogs"]:
-            if option in selected:
-                path = mapping[option]
-                path.mkdir(parents=True, exist_ok=True)
-                outputs.append(path)
-        outputs.append(out / "config.yaml")
-        return outputs
+        return [*(out / folder for folder in cls._folders(inputs)), out / "config.yaml"]
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        # Which collections a run writes also depends on the workflow, the images and a person's own configuration.
+        return [path for path in outputs if path.name == "config.yaml"]
+
+    @classmethod
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
+        """The folders by output; after the run, which leaves the configuration, only those BiaPy filled."""
+        *folders, config = planned_paths
+        made = [folder for folder in folders if folder.is_dir() or not config.exists()]
+        return {**{cls._OUTPUT_OF_FOLDER[folder.name]: folder for folder in made}, "config_file": config}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -305,8 +320,10 @@ class BiaPyNode(CommandNode):
                         "options": cls.OUTPUT_OPTIONS,
                         "multiple": True,
                         "description": (
-                            "BiaPy output collections to expose. checkpoint has no effect: no output returns "
-                            "the checkpoints folder, which stays in BiaPy's result folder"
+                            "BiaPy output collections to expose. raw, post_proc and metrics come from a phase that "
+                            "tests, and metrics needs gt_test; tcharts and tlogs come from a phase that trains. An "
+                            "output BiaPy writes nothing for hands on nothing. checkpoint has no effect: no output "
+                            "returns the checkpoints folder, which stays in BiaPy's result folder"
                         ),
                     },
                 ),
