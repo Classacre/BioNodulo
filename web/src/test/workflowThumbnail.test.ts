@@ -4,7 +4,7 @@ import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
 import type { NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
 import { GROUP_DEFAULT_COLOR, nodeColor } from '../utils/nodeColor';
 import { findNodeCategory } from '../utils/nodeCategories';
-import { NODE_FIELD_ROW_H, NODE_NOTE_WIDTH, NODE_WIDTH } from '../utils/nodeLayout';
+import { NODE_FIELD_ROW_H, NODE_NOTE_WIDTH, NODE_TEXT_LINE_H, NODE_WIDTH } from '../utils/nodeLayout';
 import { DARK_TEXT_ON_COLOR, frameTitleColor, textColorOn } from '../utils/typeColors';
 import { appThumbnailTheme } from '../utils/workflowPicture';
 import { renderWorkflowThumbnail } from '../utils/workflowThumbnail';
@@ -86,6 +86,13 @@ describe('workflow thumbnails drawn with the node catalogue', () => {
     expect(heightOf({ id: 't', type: 'fastp', position: [0, 0], params: {} }, catalogue)).toBe(256);
     expect(heightOf({ id: 'o', type: 'string_operations', position: [0, 0], params: { operation: 'concat' } }, catalogue)).toBe(210);
     expect(heightOf({ id: 's', type: 'string_primitive', position: [0, 0], params: { value: 'a\nb\nc' } }, catalogue)).toBe(154);
+  });
+
+  it('gives a field for several values a line for each of them, and one line to a text', () => {
+    const named = (group_names: unknown) => heightOf({ id: 'a', type: 'aldex2', position: [0, 0], params: { group_names } }, catalogue);
+    expect(named(['Control', 'Treated', 'Late']) - named(['Control'])).toBe(2 * NODE_TEXT_LINE_H);
+    expect(named('Control, Treated')).toBe(named(['Control']));
+    expect(named([])).toBe(named(undefined));
   });
 });
 

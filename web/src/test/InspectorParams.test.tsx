@@ -5,6 +5,7 @@ import rawMetadata from '../../../bionodulo/nodes/node_metadata.json';
 import { setLanguage } from '../i18n';
 import InspectorParams, { inspectorRows, rowMatches, type ParamLink } from '../features/inspector/InspectorParams';
 import { inspectorSectionsAtom } from '../features/inspector/inspectorState';
+import { checkGraph } from '../features/issues/graphChecks';
 import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
 import type { NodeMetadata } from '../types';
 import { defaultsFor } from '../utils';
@@ -53,6 +54,45 @@ beforeEach(async () => {
   getDefaultStore().set(inspectorSectionsAtom, { required: true, optional: true, advanced: false });
 });
 afterEach(cleanup);
+
+describe('what the step calls its choices', () => {
+  const labels = { 1: 'Streptococcus pyogenes', 5: 'Escherichia coli' };
+  const typing: NodeMetadata = {
+    id: 'typing', display_name: 'Typing', category: 'typing',
+    input_types: {
+      required: { species: { type: 'STRING', default: '5', options: ['1', '5'], option_labels: labels } },
+      optional: { strain: { type: 'STRING', displayOptions: { show: { species: ['1'] } } } },
+    },
+  };
+
+  it('stands in the default, and in the condition of a parameter that depends on the choice', () => {
+    view({ meta: typing });
+    expect(row('species')).toHaveTextContent('Default: Escherichia coli (5)');
+    expect(row('strain')).toHaveTextContent('Streptococcus pyogenes (1)');
+  });
+
+  it('is there for the species of chewBBACA, which start open and are named by the check', () => {
+    const catalogue = normalizeObjectInfo(rawMetadata);
+    const meta = catalogue.chewbbaca_downloadschema;
+    const params = defaultsFor(meta);
+    expect(params).toEqual({ schema_id: 1 });
+    view({ meta, params });
+    const field = screen.getByLabelText<HTMLSelectElement>('Species ID');
+    expect(field).toHaveDisplayValue('Choose a value');
+    expect(field.options).toHaveLength(17);
+    expect(field.options[5]).toHaveTextContent('Escherichia coli (5)');
+    const nodes = [{ id: 'n', type: meta.id, position: [0, 0] as [number, number], params }];
+    expect(checkGraph({ nodes, edges: [] }, catalogue).map(({ input }) => input)).toEqual(['species_id']);
+  });
+
+  it('no step of the catalogue starts at a choice nobody made', () => {
+    const catalogue = normalizeObjectInfo(rawMetadata);
+    const open = Object.entries(catalogue).flatMap(([id, meta]) => Object.entries(meta.input_types?.required ?? {})
+      .filter(([, spec]) => spec.options?.length && spec.default === undefined).map(([key]) => [id, key] as const));
+    expect(open.length).toBeGreaterThan(0);
+    for (const [id, key] of open) expect(defaultsFor(catalogue[id])).not.toHaveProperty(key);
+  });
+});
 
 describe('the Parameters tab', () => {
   it('lists the parameters in Required, Optional and Advanced, with counts; Advanced opens on demand', () => {

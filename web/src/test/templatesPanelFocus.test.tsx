@@ -20,6 +20,9 @@ const templates = [
   },
 ];
 
+/** Holds the answer of the template list back until it is let go. */
+let listHeld: Promise<void> | null = null;
+
 const flushFocusTimers = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 
 describe('Templates gallery keyboard flow', () => {
@@ -28,12 +31,14 @@ describe('Templates gallery keyboard flow', () => {
     await setLanguage('en');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/workflow_templates')) await listHeld;
       const body = url.endsWith('/api/workflow_templates') ? { templates } : {};
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
     });
   });
 
   afterEach(() => {
+    listHeld = null;
     vi.restoreAllMocks();
     localStorage.clear();
   });
@@ -79,6 +84,76 @@ describe('Templates gallery keyboard flow', () => {
 
     expect(screen.getByText('No templates match your search.')).toBeInTheDocument();
     expect(onLoadTemplate).not.toHaveBeenCalled();
+  });
+
+  describe('while the list is still loading', () => {
+    /** The open gallery with its search focused, and what lets the list arrive. */
+    async function openWaiting(answer: (template: TemplateInfo) => void | boolean = () => undefined) {
+      let arrive = () => {};
+      listHeld = new Promise(resolve => { arrive = resolve; });
+      const { default: TemplatesPanel } = await import('../components/panels/TemplatesPanel');
+      const onLoadTemplate = vi.fn(answer);
+      const onClose = vi.fn();
+      const { unmount } = render(<TemplatesPanel onClose={onClose} onLoadTemplate={onLoadTemplate} />);
+      await flushFocusTimers();
+      const search = screen.getByRole('textbox', { name: 'Search templates' });
+      expect(search).toHaveFocus();
+      return {
+        onLoadTemplate, onClose, unmount, search,
+        listArrives: async () => {
+          arrive();
+          await waitFor(() => expect(screen.queryByText('Loading templates')).not.toBeInTheDocument());
+          await flushFocusTimers();
+        },
+      };
+    }
+
+    it('keeps an Enter, and loads the first match once the list is there', async () => {
+      const { onLoadTemplate, onClose, listArrives } = await openWaiting();
+      await userEvent.keyboard('fastq qc{Enter}');
+      expect(onLoadTemplate).not.toHaveBeenCalled();
+      await listArrives();
+      expect(onLoadTemplate.mock.calls.map(([template]) => template.name)).toEqual(['FASTQ QC']);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('acts on it once: a person who keeps the open workflow is not asked again', async () => {
+      const { onLoadTemplate, onClose, listArrives } = await openWaiting(() => false);
+      await userEvent.keyboard('qc{Enter}{Enter}');
+      await listArrives();
+      await userEvent.keyboard('{Backspace}');
+      await flushFocusTimers();
+      expect(onLoadTemplate).toHaveBeenCalledTimes(1);
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['the text changes', async () => { await userEvent.keyboard('{Backspace}'); }],
+      ['the focus leaves the search', async () => { act(() => screen.getByRole('combobox').focus()); }],
+    ])('forgets it when %s', async (_name, change) => {
+      const { onLoadTemplate, listArrives } = await openWaiting();
+      await userEvent.keyboard('fastq qc{Enter}');
+      await change();
+      await listArrives();
+      expect(onLoadTemplate).not.toHaveBeenCalled();
+    });
+
+    it('forgets it when the dialog closes, when nothing matches, and when no text was typed', async () => {
+      const closed = await openWaiting();
+      await userEvent.keyboard('fastq qc{Enter}');
+      closed.unmount();
+      await closed.listArrives();
+      expect(closed.onLoadTemplate).not.toHaveBeenCalled();
+      for (const keys of ['zzzz-no-match{Enter}', '{Enter}']) {
+        const gallery = await openWaiting();
+        await userEvent.keyboard(keys);
+        await gallery.listArrives();
+        await userEvent.clear(gallery.search);
+        await flushFocusTimers();
+        expect(gallery.onLoadTemplate).not.toHaveBeenCalled();
+        gallery.unmount();
+      }
+    });
   });
 
   it('shows no score badge or rank number on the cards', async () => {

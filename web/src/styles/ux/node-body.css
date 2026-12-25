@@ -21,10 +21,36 @@
 /* A linked parameter's pill starts where the fields start. */
 .bio-widget-linked .bio-linked-pill { justify-self: start; }
 
+/* One value on each line: a row like the others while there is one, a line
+   taller for each further value. A long value does not wrap, so that it does
+   not look like two; the caret moves the text along. */
+.bio-widget.bio-widget-lines { align-items: start; padding: 1px 0; min-height: 22px; }
+.bio-widget-lines > .bio-widget-label { line-height: 22px; }
+.bio-widget.bio-widget-lines > textarea { padding: 1px 6px; line-height: 18px; white-space: pre; overflow-x: hidden; resize: none; }
+/* How to give several values: over the next row while the field has the focus,
+   so that no row moves under the pointer. */
+.bio-widget-wrap > .bio-field-hint {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 14px;
+  z-index: 6;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--text);
+  color: var(--surface);
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  visibility: hidden;
+}
+.bio-widget-wrap:has(> .bio-widget :is(textarea, select):focus) > .bio-field-hint { visibility: visible; }
+
 /* A field that does not parse keeps its text, with a red edge and the reason
    under it, also while it has the keyboard. */
-.bio-widget :is(input, textarea)[aria-invalid="true"],
-.bio-widget :is(input, textarea)[aria-invalid="true"]:focus {
+.bio-widget :is(input, textarea, select)[aria-invalid="true"],
+.bio-widget :is(input, textarea, select)[aria-invalid="true"]:focus {
   border-color: var(--danger);
   box-shadow: 0 0 0 1px var(--danger);
 }

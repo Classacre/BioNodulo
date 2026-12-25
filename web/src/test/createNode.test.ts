@@ -69,6 +69,25 @@ describe('createNodeFromMeta', () => {
     expect(named({ ...node.params, tolerance: 0, length: 5 })).toEqual([]);
   });
 
+  it('leaves a required choice without a default open, so that the check names it', () => {
+    const download = {
+      id: 'download', display_name: 'Download', category: 'typing',
+      input_types: {
+        required: {
+          species: { type: 'STRING', options: ['1', '2'], option_labels: { 1: 'Streptococcus pyogenes', 2: 'Acinetobacter baumannii' } },
+          layout: { type: 'STRING', options: ['SE', 'PE'], default: 'PE' }, phred: { type: 'INT', options: [33, 64] },
+        },
+        optional: { mode: { type: 'STRING', options: ['a', 'b'] } },
+      },
+    } as unknown as NodeMetadata;
+    const node = createNodeFromMeta(download);
+    expect(node.params).toEqual({ layout: 'PE' });
+    const named = (params: Record<string, unknown>) => (
+      checkGraph({ nodes: [{ ...node, params }], edges: [] }, { download }).map(({ input, severity, message }) => [input, severity, message.key]));
+    expect(named(node.params)).toEqual([['species', 'blocker', 'issues.set'], ['phred', 'blocker', 'issues.set']]);
+    expect(named({ ...node.params, species: '2', phred: 33 })).toEqual([]);
+  });
+
   it('puts a node asked for nowhere in particular in the middle of the visible canvas', () => {
     setCanvasPlacementReader(canvas());
     const node = createNodeFromMeta(trim);

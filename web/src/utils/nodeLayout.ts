@@ -1,4 +1,5 @@
 import type { InputSpec, NodeMetadata } from '../types';
+import { gathersLinks } from './inputLinks';
 import { getVisibleInputSpecs } from './nodeInputVisibility';
 import { hexColor } from './typeColors';
 
@@ -9,8 +10,8 @@ export const NODE_NOTE_WIDTH = 260;
 export const NODE_HEADER_H = 32;
 export const NODE_PIN_H = 22;
 // The node body (.bio-widget in styles/canvas.css, styles/ux/node-body.css), as
-// measured at 100 %: a parameter row with its label and a 22 px control; a
-// text box under its label, one line tall and a line more for each further
+// measured at 100 %: a parameter row with its label and a 22 px control, a line
+// taller for each further value of a list; a text box under its label, one line tall and a line more for each further
 // line of its text, up to eight; a file path with Browse under its label; and
 // the padding above and below the fields. A linked parameter is a label and a
 // "linked" pill on a shorter row.
@@ -100,15 +101,31 @@ export function parseNumericWidgetValue(value: string, type: string): number | u
   return type === 'INT' ? Math.round(number) : number;
 }
 
+/** A choice as a person reads it: the name the step gives it, with the stored value where that is another text. */
+export function choiceText(spec: InputSpec | undefined, value: unknown): string {
+  const text = String(value);
+  const name = spec?.option_labels?.[text];
+  return name && name !== text ? `${name} (${text})` : text;
+}
+
 /**
- * The option a choice names, as the catalogue gives it: the browser hands over
- * its text. A parameter that is a number gets a number also where the
- * catalogue writes its options as text; the empty choice is no value.
+ * The option a choice names, as the catalogue gives it: by its text, which the
+ * browser hands over, or by the name the step gives it, in any case. A
+ * parameter that is a number gets a number also where the catalogue writes its
+ * options as text; the empty choice is no value.
  */
 export function chosenValue(spec: InputSpec, text: string): string | number | undefined {
-  const chosen = spec.options?.find(option => String(option) === text);
+  const name = text.trim().toLowerCase();
+  const chosen = spec.options?.find(option => String(option) === text)
+    ?? spec.options?.find(option => [spec.option_labels?.[String(option)], spec.option_labels && choiceText(spec, option)]
+      .some(given => given?.toLowerCase() === name));
   if (typeof chosen !== 'string' || (spec.type !== 'INT' && spec.type !== 'FLOAT')) return chosen;
   return parseNumericWidgetValue(chosen, spec.type) ?? chosen;
+}
+
+/** Whether the field of an input takes several typed values, one on each line (validateSeveral in utils/paramValidation.ts). */
+export function takesLines(spec: InputSpec): boolean {
+  return gathersLinks(spec) && !spec.options?.length && ['STRING', 'INT', 'FLOAT'].includes(spec.type);
 }
 
 /** The names a text gives for an input that takes several: what stands between its commas and lines. */
