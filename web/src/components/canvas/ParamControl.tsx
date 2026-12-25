@@ -1,9 +1,9 @@
 // One parameter's control, chosen from its spec: a checkbox or a three-way
 // choice for booleans, a select for options (a text field where they do not
-// hold: options_when), a slider or number field, a JSON
-// box, a colour swatch, a file path with Browse, a text field or a multiline
-// box. The node body and the inspector render the same control, so a value is
-// parsed and committed the same way wherever it is edited.
+// hold: options_when), a slider or number field, a JSON box, a colour swatch,
+// a file path with Browse, a text field or a multiline box. The node body and
+// the inspector render the same control, so a value is parsed and committed
+// the same way wherever it is edited.
 //
 // Typed values (text, numbers, sliders, colours, JSON) are edited as local
 // state and committed on blur, Enter or slider release, so a keystroke never

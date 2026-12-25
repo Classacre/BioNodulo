@@ -1,10 +1,10 @@
 // A sample sheet before its runs are sent: each row's workflow is checked as
 // it will run. A cell whose text is no value of the input its column sets, and
 // an input that a column of the sheet leaves empty, are the sheet's to fix and
-// are named by their row and column; Issues lists the open
-// workflow's problems, not the sheet's, and opens only for what the workflow
-// itself lacks and no column sets. Loaded with the sheet (the dialog and a
-// sheet's press), not when the editor starts.
+// are named by their row and column; Issues lists the open workflow's
+// problems, not the sheet's, and opens only for what the workflow itself lacks
+// and no column sets. Loaded with the sheet (the dialog and a sheet's press),
+// not when the editor starts.
 
 import i18n from '../../i18n';
 import { toast } from '../../state/notifications';
@@ -48,10 +48,10 @@ export type SheetRowProblem = {
 
 /**
  * The blockers of a sample sheet's rows, split by who fixes them: a cell that
- * cannot be used, and an input that a column of the sheet sets, or that the
- * open workflow fills and a row does
- * not, are the sheet's (by row, in sheet order); an input the workflow leaves
- * empty and no column sets is the workflow's, listed in Issues.
+ * cannot be used, and an empty input that a column of the sheet sets, or that
+ * the open workflow fills and a row does not, are the sheet's (by row, in sheet
+ * order); an input the workflow leaves empty and no column sets is the
+ * workflow's, listed in Issues.
  */
 export function sheetBlockers(samples: readonly GatedSample[], workflow: Workflow, objectInfo: ObjectInfo): {
   rows: SheetRowProblem[];
