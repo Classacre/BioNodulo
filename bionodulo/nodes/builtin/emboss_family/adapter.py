@@ -118,14 +118,15 @@ class EmbossBase(CommandNode):
                 value = inputs.get(name)
                 if value in (None, ""):
                     continue
-                if declared_type == "INT":
-                    if isinstance(value, bool) or not isinstance(value, int):
-                        return f"{name} must be an integer"
+                if declared_type == "INT" and (isinstance(value, bool) or not isinstance(value, int)):
+                    return f"{name} must be an integer"
+                if declared_type in ("INT", "FLOAT"):
+                    # EMBOSS itself only warns and goes on with the limit.
                     minimum = metadata.get("min")
                     maximum = metadata.get("max")
-                    if minimum is not None and value < minimum:
+                    if minimum is not None and not value >= minimum:
                         return f"{name} must be at least {minimum}"
-                    if maximum is not None and value > maximum:
+                    if maximum is not None and not value <= maximum:
                         return f"{name} must be at most {maximum}"
                 options = metadata.get("options")
                 if options and declared_type == "STRING" and value not in options:

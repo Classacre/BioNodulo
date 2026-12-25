@@ -28,6 +28,7 @@ class EmbossEmmaNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['emma']
     REQUIRED_CONDA_PACKAGES = ["emboss", "clustalw"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/emma.html"
     PATH_INPUTS = ('sequence', 'dendfile', 'pairwisedatafile', 'mamatrixfile')
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -53,15 +54,15 @@ class EmbossEmmaNode(EmbossBase):
                 "pwdnamatrix": ('STRING', {'options': ['i', 'c', 'o'], 'default': 'i', 'description': 'Select matrix. Values: i = iub, c = clustalw, o = own'}),
                 "matrix": ('STRING', {'options': ['b', 'p', 'g', 'i', 'o'], 'default': 'b', 'description': 'Select matrix. Values: b = blosum, p = pam, g = gonnet, i = id, o = own'}),
                 "dnamatrix": ('STRING', {'options': ['i', 'c', 'o'], 'default': 'i', 'description': 'Select matrix. Values: i = iub, c = clustalw, o = own'}),
-                "pwgapopen": ('FLOAT', {'default': 10.0, 'description': 'Slow pairwise alignment: gap opening penalty'}),
-                "pwgapextend": ('FLOAT', {'default': 0.1, 'description': 'Slow pairwise alignment: gap extension penalty'}),
+                "pwgapopen": ('FLOAT', {'min': 0.0, 'default': 10.0, 'description': 'Slow pairwise alignment: gap opening penalty'}),
+                "pwgapextend": ('FLOAT', {'min': 0.0, 'default': 0.1, 'description': 'Slow pairwise alignment: gap extension penalty'}),
                 "ktup": ('INT', {'min': 0, 'max': 4, 'description': 'Fast pairwise alignment: similarity scores: K-Tuple size'}),
                 "gapw": ('INT', {'min': 0, 'description': 'Fast pairwise alignment: similarity scores: gap penalty'}),
                 "topdiags": ('INT', {'min': 0, 'description': 'Fast pairwise alignment: similarity scores: number of diagonals to be considered'}),
                 "window": ('INT', {'min': 0, 'description': 'Fast pairwise alignment: similarity scores: diagonal window size'}),
                 "nopercent": ('BOOLEAN', {'default': False, 'description': 'Fast pairwise alignment: similarity scores: suppresses percentage score'}),
-                "gapopen": ('FLOAT', {'default': 10.0, 'description': 'Multiple alignment: Gap opening penalty'}),
-                "gapextend": ('FLOAT', {'default': 5.0, 'description': 'Multiple alignment: Gap extension penalty'}),
+                "gapopen": ('FLOAT', {'min': 0.0, 'default': 10.0, 'description': 'Multiple alignment: Gap opening penalty'}),
+                "gapextend": ('FLOAT', {'min': 0.0, 'default': 5.0, 'description': 'Multiple alignment: Gap extension penalty'}),
                 "endgaps": ('BOOLEAN', {'default': True, 'description': 'Use end gap separation penalty'}),
                 "gapdist": ('INT', {'min': 0, 'default': 8, 'description': 'Gap separation distance'}),
                 "norgap": ('BOOLEAN', {'default': False, 'description': 'No residue specific gaps'}),
