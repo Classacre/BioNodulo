@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import shlex
 import subprocess
 import sys
@@ -10,10 +11,12 @@ from typing import Any
 import pytest
 
 from bionodulo.core.paths import PYTHON_WITHOUT_WORKING_FOLDER, python_code_start
+from bionodulo.nodes.builtin.ivar_family.adapter import NAMES_OF_NO_SAMPLE
 from bionodulo.nodes.command_node import NodeConfigError, render_command_for_run
 from bionodulo.nodes.scripts import script_path
 from tests.galaxy_parity._helpers import _node_class
 from tests.support.builtin_registry import shared_builtin_registry
+from tests.support.made_up_inputs import WritesWhatIsPlanned, as_the_engine_gives_them, made_up_inputs
 from tests.test_node_value_injection import _shell, needs_shell
 
 
@@ -780,7 +783,7 @@ def test_ivar_trim_renders_primer_trim_pipeline_and_output(tmp_path: Path) -> No
         "-T",
         "/work/ivar_trim/sort",
         "-o",
-        "/work/ivar_trim/trimmed.sorted.bam",
+        "/work/ivar_trim/aligned.sorted.trimmed.sorted.bam",
         "-",
     ]
 
@@ -1315,6 +1318,73 @@ def test_ivar_consensus_names_the_sequence_after_the_sample(given: dict[str, Any
     words = shlex.split(command)
     assert words[words.index("-i") + 1] == header
     assert words[-2:] == ["-n", "N"]
+
+
+@pytest.mark.parametrize("between", [[], ["ivar_removereads"], ["ivar_trim"]])
+@pytest.mark.parametrize(
+    ("bam", "sample"),
+    [
+        ("/uploads/siteA.bam", "siteA"), ("/uploads/siteB.sorted.bam", "siteB.sorted"), ("/uploads/site C (2).bam", "site_C__2_"),
+        ("/uploads/S1.v2.trimmed.sorted.bam", "S1.v2"),
+    ],
+)
+def test_a_sample_keeps_its_name_from_ivar_trim_to_the_consensus(
+    tmp_path: Path, bam: str, sample: str, between: list[str]
+) -> None:
+    for number, node_id in enumerate(["ivar_trim", *between]):
+        node_class = _node_class(node_id)
+        inputs = {"input_bam": bam, "input_bed": "primers.bed", "output": (tmp_path / str(number) / node_id).as_posix()}
+        (planned,) = node_class.PLAN_OUTPUTS(inputs, tmp_path / str(number))
+        # The command writes the file the step plans.
+        assert planned.as_posix() in render_command_for_run(node_class, inputs)[0]
+        bam = str(planned)
+
+    command = render_command_for_run(_node_class("ivar_consensus"), {"input_bam": bam, "output": "/work/ivar_consensus"})[0]
+    words = shlex.split(command)
+    assert words[words.index("-i") + 1] == sample
+
+
+def test_the_names_that_tell_no_sample_are_those_the_library_gives(tmp_path: Path) -> None:
+    """A step that calls its BAM file the same whatever goes in is on the list, or the consensus of two samples gets one name."""
+    known = json.loads((Path(__file__).parents[1] / "fixtures" / "node_library_rules.json").read_text(encoding="utf-8"))
+    names: set[str] = set()
+    for node_id, node_class in shared_builtin_registry().all().items():
+        if not any("BAM" in str(kind) for kind in node_class.RETURN_TYPES) or not hasattr(node_class, "PLAN_OUTPUTS"):
+            continue
+        inputs = as_the_engine_gives_them(node_class, made_up_inputs(node_class, tmp_path, known["extra_inputs"].get(node_id)))
+        planned = node_class.PLAN_OUTPUTS(inputs, tmp_path / "steps")
+        given = {Path(value).stem for value in inputs.values() if isinstance(value, str)}
+        names |= {
+            path.stem for path in map(Path, planned)
+            if path.suffix == ".bam" and not any(path.name.startswith(f"{name}.") for name in given if name)
+        }
+    assert len(names) > 30
+    assert names <= NAMES_OF_NO_SAMPLE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("bam", "sample_name", "warned"),
+    [
+        ("/runs/1/bwa_mem2/aligned.bam", "", True), ("/runs/1/ivar_trim/trimmed.sorted.bam", "", True),
+        ("/runs/1/bwa_mem2/aligned.bam", "siteA", False), ("/uploads/siteA.trimmed.sorted.bam", "", False),
+        # A person who types it wants it.
+        ("/uploads/siteA.bam", "aligned", False),
+    ],
+)
+async def test_ivar_consensus_says_when_every_sample_gets_the_same_name(
+    tmp_path: Path, bam: str, sample_name: str, warned: bool
+) -> None:
+    node_class = _node_class("ivar_consensus")
+    inputs = as_the_engine_gives_them(node_class, {"input_bam": bam, "sample_name": sample_name})
+    context = WritesWhatIsPlanned(node_class, inputs, tmp_path)
+    said: list[tuple[str, str]] = []
+    context.log = lambda level, message: said.append((level, message))  # type: ignore[method-assign]
+
+    await node_class().run(context=context, **inputs)
+
+    assert [level for level, _message in said] == ["warn"] * warned
+    assert all(f"called '{Path(bam).stem}'" in message and "Set sample_name" in message for _level, message in said)
 
 
 def test_ivar_consensus_refuses_a_name_that_would_add_lines_to_the_fasta() -> None:
