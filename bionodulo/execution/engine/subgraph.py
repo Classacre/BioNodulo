@@ -351,6 +351,7 @@ async def execute_subgraph_node(
         _subgraph_path=child_path,
         _scoped_prefix=f"{ctx.scoped_id}/",
         _workflow_env=ctx.workflow_env,
+        _finished_steps=ctx.finished_steps,
     )
 
     keep_inner_notes(ctx.run_metadata, inner_result.get("metadata"), child_path, ctx.node_id)

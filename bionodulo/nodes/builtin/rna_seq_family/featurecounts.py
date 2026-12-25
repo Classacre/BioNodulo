@@ -7,6 +7,7 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.builtin._wrapped_tool_utils import (
     BIONODULO_BUILTIN_ALIAS,
     DOI_URL,
@@ -304,7 +305,7 @@ class FeatureCountsNode(CommandNode):
         if str(inputs.get("count_exon_exon_junction_reads", "")) == "-J":
             commands.append(f"{sed_sample} output.jcounts > {shlex.quote(f'{out}/junction_counts.tsv')}")
         if inputs.get("R"):
-            threads = str(inputs.get("threads", 1))
+            threads = sort_threads(inputs.get("threads", 1))
             assignment_bam = str(Path(out) / f"{label}.featureCounts.bam")
             commands.append(
                 f"samtools sort --no-PG -o {shlex.quote(f'{out}/annotated.bam')} "

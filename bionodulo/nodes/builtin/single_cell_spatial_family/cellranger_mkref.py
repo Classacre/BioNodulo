@@ -29,6 +29,8 @@ class CellRangerMkrefNode(CommandNode):
     DOCUMENTATION_URL = "https://www.10xgenomics.com/support/software/cell-ranger/9.0/analysis/inputs/cr-3p-references"
     RELEASE_NOTES_URL = "https://www.10xgenomics.com/support/software/cell-ranger/9.0/release-notes"
     UPSTREAM_SOURCE = "lib/rust/cr_wrap/src/mkref.rs; lib/rust/cr_wrap/src/mrp_args.rs"
+    TOOL_VERSION_COMMAND = ("cellranger", "--version")
+    TOOL_VERSION_PATTERN = r"^cellranger (\S+)"
     PACKAGE_CONSTRAINT = "external Cell Ranger 9.0.1 binary; unavailable from conda-forge and Bioconda"
     DISTRIBUTION = "Restricted 10x Genomics source/binary distribution; worker provisioning is external."
     ENVIRONMENT = {
@@ -116,16 +118,20 @@ class CellRangerMkrefNode(CommandNode):
         return command
 
     @classmethod
-    def reference_cache_id(cls, inputs: dict[str, Any]) -> Optional[str]:
-        from bionodulo.execution import reference_cache as reference_cache
+    def reference_cache_id(cls, inputs: dict[str, Any], tool_version: Optional[str]) -> Optional[str]:
+        from bionodulo.execution import reference_cache
 
+        fasta, gtf = path_value(inputs.get("fasta")), path_value(inputs.get("gtf"))
         return reference_cache.compute_ref_id(
             "cellranger",
-            [
-                reference_cache.file_identity(inputs.get("fasta", "")),
-                reference_cache.file_identity(inputs.get("gtf", "")),
-                str(inputs.get("genome_name", "custom_ref")),
-                str(inputs.get("ref_version", "") or ""),
-                f"cellranger-{cls.VERSION}",
-            ],
+            files=[fasta, gtf],
+            tool_version=tool_version,
+            settings={
+                "genome_name": inputs.get("genome_name", "custom_ref"),
+                "ref_version": str(inputs.get("ref_version", "") or "").strip(),
+                # mkref leaves out part of the suffix array until it fits in this memory.
+                "memory": inputs.get("memory", 16),
+                # The reference names the two files it was made from in its reference.json.
+                "file_names": [Path(fasta).name, Path(gtf).name],
+            },
         )

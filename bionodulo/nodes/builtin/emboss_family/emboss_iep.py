@@ -29,7 +29,7 @@ class EmbossIepNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['iep']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
-    CACHE_VERSION = '6.6.0-graph'
+    CACHE_VERSION = '6.6.0-limits-graph'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/iep.html"
     PATH_INPUTS = ('sequence', 'pkdata')
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -53,7 +53,7 @@ class EmbossIepNode(EmbossBase):
                 "termini": ('BOOLEAN', {'default': True, 'description': 'Include charge at N and C terminus'}),
                 "lysinemodified": ('INT', {'min': 0, 'default': 0, 'description': 'Number of modified lysines'}),
                 "disulphides": ('INT', {'min': 0, 'default': 0, 'description': 'Number of disulphide bridges'}),
-                "step": ('FLOAT', {'default': 0.5, 'description': 'Step value for pH'}),
+                "step": ('FLOAT', {'min': 0.01, 'max': 1.0, 'default': 0.5, 'description': 'Step value for pH'}),
                 "plot": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Plot charge vs pH. With Y the graph is returned too; only the page of the first sequence is returned'}),
                 "report": ('STRING', {'options': ['Y', 'N'], 'default': 'Y', 'description': 'Write results to a file. With N no table is written and outfile is empty'}),
                 'pkdata': ("FILE", {"description": 'Amino acid pKa data file'}),

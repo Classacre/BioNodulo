@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
+
 from .adapter import (
     SamtoolsCommandNode,
     GALAXY_ALIAS,
@@ -114,7 +116,7 @@ class SamtoolsSliceBamNode(SamtoolsCommandNode):
                 "-T",
                 str(output / "tmp"),
                 "-@",
-                addthreads,
+                sort_threads(addthreads),
                 "-m",
                 _sort_memory(inputs),
                 "-o",
@@ -188,7 +190,7 @@ class SamtoolsSliceBamNode(SamtoolsCommandNode):
                     {
                         "default": 768,
                         "min": 1,
-                        "description": "Memory budget per thread in MB; samtools sort gets 75% of it",
+                        "description": "Memory budget per thread in MB; samtools sort gets 75% of it, on at most 16 threads",
                         "advanced": True,
                     },
                 ),

@@ -712,7 +712,14 @@ async def resolve_workflow_async(
         report.installable = False
 
     # Build required packages list and env status
-    environment_plan = workflow_to_environment_plan(workflow, registry)
+    try:
+        environment_plan = workflow_to_environment_plan(workflow, registry)
+    except ValueError as exc:
+        # Nothing can be looked up or installed before the step that says this is put right.
+        report.errors.append(str(exc))
+        report.installable = False
+        report.missing_executables = []
+        return report
     report.required_packages = list(environment_plan.all_packages)
     report.env_id = get_environment_plan_id(environment_plan)
     env_dir = get_env_dir(report.env_id, workspace_dir)
