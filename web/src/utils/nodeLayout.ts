@@ -111,6 +111,11 @@ export function chosenValue(spec: InputSpec, text: string): string | number | un
   return parseNumericWidgetValue(chosen, spec.type) ?? chosen;
 }
 
+/** The names a text gives for an input that takes several: what stands between its commas and lines. */
+export function namesIn(text: string): string[] {
+  return text.split(/[,\n]/).map(name => name.trim()).filter(Boolean);
+}
+
 /**
  * Input File is a source node: users must be able to type/paste its path even
  * though `file` remains a FILE port so workspace drops and graph links work.

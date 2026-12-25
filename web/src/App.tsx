@@ -166,7 +166,7 @@ export default function App() {
       addNode: meta => createAddNodeFromPalette({ meta, ...canvas.addTarget, isCurrentHistory: canvas.history.isCurrent })(),
       nodeCatalog: () => objectInfo, openRecentWorkflow: templates.openRecent, importWorkflow: templates.importWorkflow,
       loadLatest: id => { void tabs.loadLatest(id); }, saveMineAsCopy: tabs.saveAsCopy, markExported: tabs.markSaved,
-      editNodes: nodes => { canvas.history.commitPatch({ nodes }); },
+      editNodes: (nodes, edges) => { canvas.history.commitPatch(edges ? { nodes, edges } : { nodes }); },
       replaceOpenWorkflow: next => updateWorkflow(activeIndex, next),
       openCloudWorkflow: id => { void openCloudWorkflow(id); }, newCloudWorkflow: () => { void tabs.newCloudWorkflow(); },
     },
