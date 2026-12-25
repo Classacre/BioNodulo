@@ -444,7 +444,7 @@ function CollabLayer({
       if (event.keysChanged.has('saved')) roomSeen.current(room.workflowId);
     });
     entry.sync.start(syncedRef.current);
-  }, [docs, hostOf, room]);
+  }, [docs, hostOf, openedWith, room]);
   useEffect(() => {
     const sync = room && synced ? docs.get(room.workflowId)?.sync : null;
     if (!sync) return;
