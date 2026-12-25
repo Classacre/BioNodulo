@@ -148,14 +148,23 @@ def node_cache_key(
     """Return a node's cache key, or ``None`` when the node must run uncached.
 
     It reads the input files to fingerprint them, so callers run it in a
-    worker thread.
+    worker thread. The run and the dry run both ask here, and the files are
+    the ones the run hands the node (see
+    :func:`~bionodulo.execution.engine.inputs.values_read_for_key`).
     """
+    # Imported here because inputs.py imports this module.
+    from bionodulo.execution.engine.inputs import values_read_for_key
+
+    read_params = values_read_for_key(executor.workspace_dir, node_type, node_class, params)
+    read_inputs = values_read_for_key(executor.workspace_dir, node_type, node_class, inputs)
+    if read_params is None or read_inputs is None:
+        return None
     is_changed: str | None = None
     if overrides_is_changed(node_class):
         # ComfyUI semantics: a class that overrides IS_CHANGED adds its own
         # notion of "changed" to the key (a seed in random mode returns a
         # new value on every call). A failing hook or a NaN never matches.
-        run_inputs = {key: value for key, value in params.items() if not str(key).startswith("_")}
+        run_inputs = {key: value for key, value in read_params.items() if not str(key).startswith("_")}
         try:
             value = node_class.IS_CHANGED(run_inputs)
         except Exception:
@@ -170,6 +179,8 @@ def node_cache_key(
         node_type=node_type,
         params=without_run_plumbing(node_class, params),
         inputs=without_run_plumbing(node_class, inputs),
+        read_params=without_run_plumbing(node_class, read_params),
+        read_inputs=without_run_plumbing(node_class, read_inputs),
         upstream_keys=upstream_keys,
         tool_version=cache_version(node_class),
         hash_mode=cache_hash_mode(executor.settings),
