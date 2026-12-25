@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -47,7 +49,22 @@ export -f seqkit awk
 """
 
 
-def _run(node: Any, folder: Path, inputs: dict[str, Any], **env: str) -> subprocess.CompletedProcess[str]:
+# As the tool does: it reads through the index beside the file, makes one where there is none, and trusts an old one.
+INDEXED = r"""
+seqkit() {
+    local file=${@: -1} out=
+    case " $* " in *" --update-faidx "*) rm -f "$file.seqkit.fai" ;; esac
+    [ -e "$file.seqkit.fai" ] || cp "$file" "$file.seqkit.fai"
+    while [ $# -gt 1 ]; do [ "$1" != -o ] || out=$2; shift; done
+    if [ -n "$out" ]; then cat "$file.seqkit.fai" > "$out"; else cat "$file.seqkit.fai"; fi
+}
+export -f seqkit
+"""
+
+
+def _run(
+    node: Any, folder: Path, inputs: dict[str, Any], tool: str = SEQKIT, **env: str
+) -> subprocess.CompletedProcess[str]:
     if BASH is None:
         pytest.skip("needs bash")
     step = folder / node.NODE_ID
@@ -56,7 +73,7 @@ def _run(node: Any, folder: Path, inputs: dict[str, Any], **env: str) -> subproc
     if isinstance(command, str):
         command = ["bash", "-c", command]
     return subprocess.run(
-        [BASH, "-c", f'{SEQKIT}\n"$@"', "run", *command],
+        [BASH, "-c", f'{tool}\n"$@"', "run", *command],
         cwd=folder, env={**os.environ, **env}, capture_output=True, text=True, timeout=60, check=False,
     )
 
@@ -96,7 +113,11 @@ def test_a_flank_is_not_asked_for_where_the_sequence_begins(
     kind: str, text: str, side: str, kept: list[str], line_end: str, tmp_path: Path
 ) -> None:
     (tmp_path / f"in.{kind}").write_text(text, encoding="utf-8", newline=line_end)
-    done = _run(SeqkitSubseqNode, tmp_path, {"sequence": "in.fa", kind: f"in.{kind}", "only_flank": True, side: 5})
+    (tmp_path / "mine").mkdir()
+    (tmp_path / "mine" / "in.fa").write_text(">c\nACGTACGTACGT\n", encoding="utf-8", newline="\n")
+    done = _run(
+        SeqkitSubseqNode, tmp_path, {"sequence": "mine/in.fa", kind: f"in.{kind}", "only_flank": True, side: 5}
+    )
     assert done.returncode == 0, done.stderr
     given = done.stdout.splitlines()
     assert given[0] == "#"
@@ -104,3 +125,72 @@ def test_a_flank_is_not_asked_for_where_the_sequence_begins(
     if kind == "gtf":
         names = [line.split("\t")[-1] for line in names]
     assert names == kept
+
+
+@pytest.mark.parametrize(
+    ("node_id", "name", "settings"),
+    [
+        ("seqkit_subseq", "ref.fa", {"bed": "r.bed"}),
+        ("seqkit_subseq", "ref.fa", {"gtf": "r.gtf"}),
+        ("seqkit_subseq", "ref.fa", {"region": "1:6", "chr": "chr2"}),
+        ("seqkit_faidx", "ref.fa", {"region_file": "r.txt"}),
+        ("seqkit_split", "ref.fa", {"by_id": True, "two_pass": True}),
+        ("seqkit_shuffle", "ref.fa", {"two_pass": True}),
+        # The result of an earlier step of the same kind has the name this step gives its own result.
+        ("seqkit_subseq", "seqkit_subseq.out", {"bed": "r.bed"}),
+        ("seqkit_faidx", "seqkit_faidx.out", {"region_file": "r.txt"}),
+    ],
+)
+def test_a_changed_file_is_read_as_it_is_now(
+    node_id: str, name: str, settings: dict[str, Any], builtin_registry: Any, tmp_path: Path
+) -> None:
+    node = builtin_registry.get(node_id)
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    for text in (">chr1\nAA\n>chr2\nCCCCCC\n", ">chr1\nAAGGGG\n>chr2\nCCCCCC\n"):
+        (mine / name).write_text(text, encoding="utf-8", newline="\n")
+        done = _run(node, tmp_path, {"sequence": f"mine/{name}", **settings}, INDEXED)
+        assert done.returncode == 0, done.stderr
+        results = [tmp_path / node_id / result for result in node.OUTPUT_FILENAMES]
+        assert (results[0].read_text(encoding="utf-8") if results else done.stdout) == text
+        # Nothing is left beside the file of the person, and it is not written to.
+        assert [path.name for path in mine.iterdir()] == [name]
+        assert (mine / name).read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("name", ["ref.fa", "mine/ref.fa"])
+def test_a_file_that_is_not_there_is_named_as_it_was_given(name: str, tmp_path: Path) -> None:
+    done = _run(SeqkitSubseqNode, tmp_path, {"sequence": name, "bed": "r.bed"}, INDEXED)
+    assert done.returncode != 0
+    assert f"{name}: No such file" in done.stderr
+    assert not (tmp_path / "ref.fa").is_symlink()
+
+
+@pytest.mark.parametrize(
+    ("said", "reason"),
+    [
+        ("\x1b[31m[ERRO]\x1b[0m k (1000) is too big for sequence of 600 bp: a.fa\n", "k (1000) is too big for sequence of 600 bp: a.fa"),
+        ("[INFO] reading\n[WARN] skip file with more than 1 sequences: a.fa\n", "skip file with more than 1 sequences: a.fa"),
+        ("", "its log gives no reason"),
+    ],
+)
+def test_sum_without_a_digest_fails_with_the_reason_of_the_tool(
+    said: str, reason: str, builtin_registry: Any, tmp_path: Path
+) -> None:
+    digest = ""
+
+    async def run_command(command: list[str], **_: Any) -> dict[str, Any]:
+        Path(command[command.index("-o") + 1]).write_text(digest, encoding="utf-8")
+        (tmp_path / "stderr.log").write_text(said, encoding="utf-8")
+        return {"returncode": 0, "stdout": "", "stderr": said}
+
+    def run() -> Any:
+        context = SimpleNamespace(node_dir=tmp_path, run_command=run_command)
+        return asyncio.run(builtin_registry.get("seqkit_sum")().run(context=context, sequence="a.fa", circular=True))
+
+    with pytest.raises(RuntimeError) as failure:
+        run()
+    assert str(failure.value) == f"seqkit sum wrote no digest: {reason}"
+
+    digest = "seqkit.v0.1_DCD_k21_cbe7\ta.fa\n"
+    assert Path(run()[0]).read_text(encoding="utf-8") == digest

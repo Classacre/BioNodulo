@@ -26,7 +26,7 @@ class SeqkitFaidxNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_faidx.out',)
-    CACHE_VERSION = '2.13.0-index'
+    CACHE_VERSION = '2.13.0-new-index'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -43,7 +43,7 @@ class SeqkitFaidxNode(SeqkitBase):
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case. Only used with region_file.', 'default': False}),
                 "immediate_output": ('BOOLEAN', {'description': 'print output immediately, do not use write buffer', 'default': False}),
                 "region_file": ('STRING', {'description': 'file containing a list of regions. Without it the result is the FASTA index. Give the full path of the file.', 'default': ''}),
-                "update_faidx": ('BOOLEAN', {'description': 'update the fasta index file if it exists. Use this if you are not sure whether the fasta file changed', 'default': False}),
+                "update_faidx": ('BOOLEAN', {'description': 'update the fasta index file if it exists. Use this if you are not sure whether the fasta file changed. No effect: the step always makes a new index in its own folder.', 'default': False}),
                 "use_regexp": ('BOOLEAN', {'description': 'IDs are regular expression. But subseq region is not supported here. Only used with region_file.', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -58,7 +58,7 @@ class SeqkitFaidxNode(SeqkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('sequence',):
+                if name in ('sequence', 'update_faidx'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -74,20 +74,13 @@ class SeqkitFaidxNode(SeqkitBase):
                     continue
                 command.extend([token, str(value)])
         command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
-        if not inputs.get("region_file"):
-            # It reads a link in the step's own folder, so the index lands there and is the result.
-            source = str(inputs.get("sequence", ""))
-            link = str(output_dir / Path(source).name)
-            command = command[:-2]
-            if not inputs.get("update_faidx"):
-                # An index left by an earlier run of this step must not be read again.
-                command.append("--update-faidx")
-            command = ["ln", "-sfn", source, link, "&&", *command]
-            inputs = {**inputs, "sequence": link}
+        if inputs.get("region_file"):
+            command, inputs = cls.with_its_own_index(command, inputs)
+        else:
+            # The index is the result, so the link stands in the folder of the results.
+            command, inputs = cls.with_its_own_index(command[:-2], inputs, output_dir)
         command.append(str(inputs.get('sequence', "")))
         return command
-
-    SHELL = True
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
