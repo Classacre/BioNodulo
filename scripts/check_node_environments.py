@@ -7,6 +7,11 @@ A node is refused by the solver when it asks for a package no channel has, or
 for versions that exclude each other. Needs the channels, so it is no part of
 the test suite: ``.github/workflows/audit.yml`` runs it every week.
 
+It also solves every named environment with all its nodes in one workflow.
+That is the proof that no choice of nodes can fail inside an environment: a
+workflow may hold any of them, and a package set that solves still solves when
+one of its packages is taken out.
+
 Usage::
 
     python scripts/check_node_environments.py
@@ -31,7 +36,7 @@ import sys
 import tempfile
 import tomllib
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from datetime import date
@@ -46,6 +51,7 @@ from bionodulo.environments.pixi import get_pixi_path  # noqa: E402
 from bionodulo.environments.plan import (  # noqa: E402
     DEFAULT_LOCK_PLATFORM,
     _manifest_text_for_plan,
+    node_environment_identity,
     workflow_to_environment_plan,
 )
 from bionodulo.execution.subprocess_runner import sanitized_parent_env  # noqa: E402
@@ -72,27 +78,87 @@ class Answer:
     reason: str = ""
 
 
+def _manifest_of(node_ids: Iterable[str], registry: Any) -> str | None:
+    """The manifest of a workflow holding *node_ids*, or ``None`` when it needs no package."""
+    workflow = {
+        "nodes": [{"id": f"node{index}", "type": node_id, "params": {}} for index, node_id in enumerate(node_ids)],
+        "edges": [],
+    }
+    plan = workflow_to_environment_plan(workflow, registry)
+    if not plan.all_packages:
+        return None
+    return _PLATFORMS_LINE.sub(f'platforms = ["{DEFAULT_LOCK_PLATFORM}"]', _manifest_text_for_plan(plan))
+
+
+def _active_nodes(registry: Any) -> list[tuple[str, Any]]:
+    return [(node_id, node) for node_id, node in sorted(registry.all().items()) if not node.DEPRECATED]
+
+
 def manifests_of_nodes(registry: Any) -> dict[str, list[str]]:
     """The distinct manifests of all workflows of one active node, each with its nodes."""
     nodes_by_manifest: dict[str, list[str]] = defaultdict(list)
-    for node_id, node_class in sorted(registry.all().items()):
-        if node_class.DEPRECATED:
-            continue
-        workflow = {"nodes": [{"id": "node", "type": node_id, "params": {}}], "edges": []}
-        plan = workflow_to_environment_plan(workflow, registry)
-        if plan.all_packages:
-            manifest = _PLATFORMS_LINE.sub(f'platforms = ["{DEFAULT_LOCK_PLATFORM}"]', _manifest_text_for_plan(plan))
+    for node_id, _node_class in _active_nodes(registry):
+        manifest = _manifest_of([node_id], registry)
+        if manifest is not None:
             nodes_by_manifest[manifest].append(node_id)
     return dict(nodes_by_manifest)
 
 
+def manifests_of_named_environments(registry: Any) -> dict[str, list[str]]:
+    """The manifest of one workflow per named environment, holding all of that environment's nodes.
+
+    A person may put any of them in one workflow, and the solver must not
+    refuse that. Most of these manifests are the ones of single nodes again
+    (an environment of one node); the rest are what this adds to the check.
+    """
+    members: dict[str, list[str]] = defaultdict(list)
+    for node_id, _node_class in _active_nodes(registry):
+        identity = node_environment_identity({"type": node_id}, registry)
+        if identity is not None and identity["name"] != "default":
+            members[identity["name"]].append(node_id)
+    by_manifest: dict[str, list[str]] = defaultdict(list)
+    for name, node_ids in sorted(members.items()):
+        manifest = _manifest_of(node_ids, registry)
+        if manifest is not None:
+            by_manifest[manifest].append(f"environment {name} with all its nodes")
+    return dict(by_manifest)
+
+
+def manifests_to_solve(registry: Any) -> dict[str, list[str]]:
+    """Every manifest the check asks about, each with what it stands for."""
+    everything: dict[str, list[str]] = defaultdict(list)
+    for source in (manifests_of_nodes(registry), manifests_of_named_environments(registry)):
+        for manifest, names in source.items():
+            everything[manifest].extend(names)
+    return dict(everything)
+
+
+def _dependencies_of_manifest(manifest: str) -> Iterator[tuple[str, Any]]:
+    """Every dependency of a manifest, in every one of its environments."""
+    document = tomllib.loads(manifest)
+    yield from document.get("dependencies", {}).items()
+    for feature in document.get("feature", {}).values():
+        yield from feature["dependencies"].items()
+
+
 def packages_of_manifest(manifest: str) -> set[str]:
     """The package names a manifest asks for, in every one of its environments."""
-    document = tomllib.loads(manifest)
-    names = set(document.get("dependencies", {}))
-    for feature in document.get("feature", {}).values():
-        names.update(feature["dependencies"])
-    return names
+    return {name for name, _constraint in _dependencies_of_manifest(manifest)}
+
+
+def exact_versions_of_manifest(manifest: str) -> dict[str, set[str]]:
+    """The exact versions a manifest asks for, by package.
+
+    A range, a wildcard and a bare ``*`` leave the choice to the solver and
+    say nothing about one version being in the channels.
+    """
+    versions: dict[str, set[str]] = defaultdict(set)
+    for name, constraint in _dependencies_of_manifest(manifest):
+        version = constraint if isinstance(constraint, str) else str(constraint.get("version", "*"))
+        version = version.removeprefix("==").strip()
+        if version and not any(character in version for character in "*<>=,| "):
+            versions[name].add(version)
+    return dict(versions)
 
 
 def cause_of(output: str) -> str:
@@ -179,7 +245,11 @@ def solve_all(
 
 
 def report(nodes_by_manifest: Mapping[str, list[str]], answers: Mapping[str, Answer]) -> tuple[list[str], int]:
-    """The lines of the summary, by cause, and the exit code."""
+    """The lines of the summary, by cause, and the exit code.
+
+    A manifest stands for one node or for a whole named environment; both are
+    named by the lines the same way.
+    """
     refused: dict[str, list[str]] = defaultdict(list)
     unanswered: list[str] = []
     for manifest, nodes in nodes_by_manifest.items():
@@ -191,7 +261,7 @@ def report(nodes_by_manifest: Mapping[str, list[str]], answers: Mapping[str, Ans
     total = sum(len(nodes) for nodes in nodes_by_manifest.values())
     count = sum(len(nodes) for nodes in refused.values())
     lines = [
-        f"{total} nodes need packages, in {len(nodes_by_manifest)} environments; "
+        f"{total} nodes and whole environments need packages, in {len(nodes_by_manifest)} environments; "
         f"{count} cannot get their tools, {len(unanswered)} without an answer"
     ]
     for cause, nodes in sorted(refused.items(), key=lambda item: (-len(item[1]), item[0])):
@@ -202,14 +272,25 @@ def report(nodes_by_manifest: Mapping[str, list[str]], answers: Mapping[str, Ans
 
 
 def write_names(path: Path, answers: Mapping[str, Answer], today: date) -> None:
-    """Record the package names of every environment the solver found a solution for."""
-    names = set[str]().union(*(packages_of_manifest(manifest) for manifest, answer in answers.items() if answer.solved))
+    """Record the package names and exact versions of every environment the solver solved.
+
+    ``packages`` says which names a channel has; ``versions`` says which exact
+    versions of them the solver accepted, so a test without a network can hold
+    every pinned version of the library to something the channels really had.
+    """
+    solved = [manifest for manifest, answer in answers.items() if answer.solved]
+    names = set[str]().union(set(), *(packages_of_manifest(manifest) for manifest in solved))
+    versions: dict[str, set[str]] = defaultdict(set)
+    for manifest in solved:
+        for package, found in exact_versions_of_manifest(manifest).items():
+            versions[package].update(found)
     document = {
         "written_by": "scripts/check_node_environments.py --write-names",
         "checked": today.isoformat(),
         "channels": ["conda-forge", "bioconda"],
         "platform": DEFAULT_LOCK_PLATFORM,
         "packages": sorted(names),
+        "versions": {package: sorted(found) for package, found in sorted(versions.items())},
     }
     path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8", newline="\n")
 
@@ -227,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     registry = NodeRegistry.create_isolated()
     registry.load_builtin_nodes()
-    nodes_by_manifest = manifests_of_nodes(registry)
+    nodes_by_manifest = manifests_to_solve(registry)
     answers = solve_all(nodes_by_manifest, lambda manifest: solve(str(pixi), manifest), jobs=args.jobs, state=args.state)
     lines, code = report(nodes_by_manifest, answers)
     print("\n".join(lines))

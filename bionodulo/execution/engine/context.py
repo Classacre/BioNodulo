@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -10,7 +11,11 @@ from typing import Any, Callable
 from bionodulo.core.credentials import (
     merge_api_secrets,
 )
-from bionodulo.execution.engine.env_prefix import WorkflowEnv, missing_environment_reason
+from bionodulo.execution.engine.env_prefix import (
+    WorkflowEnv,
+    missing_environment_reason,
+    tool_bin_dirs_for_node,
+)
 from bionodulo.execution.errors import EnvironmentMissingError
 from bionodulo.execution.events import LOG, PREVIEW
 from bionodulo.execution.posix_shell import posix_shell_program, posix_shell_script
@@ -123,6 +128,27 @@ class ExecutionContext:
             return [*env_prefix, shell, "-c", cmd]
         return env_prefix + list(cmd)
 
+    def _env_with_tool_environments(self, env: dict[str, str] | None) -> dict[str, str] | None:
+        """*env* with the run's tool environments in front of the PATH the command inherits.
+
+        A step that runs in the workflow's common environment finds the tools
+        of the other steps there. Some of those tools now stand in a named
+        environment of their own, so their program folders are put in front of
+        the PATH, in the plan's order. ``pixi run`` then puts the common
+        environment's own folder before all of them, so such a step finds
+        nothing that it did not find before.
+        """
+        folders = tool_bin_dirs_for_node(self.registry, {"type": self.node_type}, self.workflow_env)
+        if not folders:
+            return env
+        # Variable names are case-insensitive on Windows, where the inherited
+        # spelling is "Path": a second spelling beside it would leave to
+        # chance which one the child reads.
+        name = next((key for key in (env or {}) if key.upper() == "PATH"), None)
+        inherited = (env or {}).get(name) if name is not None else os.environ.get("PATH", "")
+        parts = [*folders, *([inherited] if inherited else [])]
+        return {**(env or {}), name or "PATH": os.pathsep.join(parts)}
+
     async def run_command(
         self,
         cmd: str | list[str],
@@ -149,6 +175,8 @@ class ExecutionContext:
             refused = missing_environment_reason(self.registry, {"type": self.node_type}, self.workflow_env)
             if refused is not None:
                 raise EnvironmentMissingError(refused)
+        else:
+            env = self._env_with_tool_environments(env)
         if stdout_path is None:
             stdout_path = self.node_dir / "stdout.log"
         if stderr_path is None:

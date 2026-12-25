@@ -11,7 +11,7 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -27,6 +27,7 @@ from bionodulo.environments.constants import (
     normalize_conda_package,
 )
 from bionodulo.environments.platform_support import ENVIRONMENT_PLATFORMS
+from bionodulo.environments.tool_versions import ENVIRONMENT_EXTRA_PACKAGES, TOOL_ENVIRONMENTS
 from bionodulo.workflow.ui_nodes import is_ui_only
 from bionodulo.workflow.validation import MAX_SUBGRAPH_DEPTH, SUBGRAPH_NODE_TYPE, subgraph_inner_workflow
 
@@ -34,6 +35,18 @@ logger = logging.getLogger(__name__)
 
 _PIXI_ENVIRONMENT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _TOML_BARE_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+# One statement about a package: "samtools==1.23.1", "chopper = 0.9.2",
+# "GAMMA=2.2", "openjdk>=17". Anything else a node writes beside its versions
+# ("samtools==1.22.1 in the wrapper", "python wrapper gfa_to_fa==0.1.2",
+# "external binary diann 1.9.2") names no version a solver could use.
+_VERSION_STATEMENT_RE = re.compile(
+    r"(?P<name>[A-Za-z0-9_.+-]+)\s*(?P<operator>==|>=|=)\s*(?P<version>[A-Za-z0-9_.*+-]+)"
+)
+
+# Where a node writes the version of a package it needs. The list fields hold
+# one statement per entry, the text fields several, separated by ";".
+_CONSTRAINT_TEXT_FIELDS = ("PACKAGE_CONSTRAINTS", "PACKAGE_CONSTRAINT", "BIOCONDA_CONSTRAINT")
 
 # Every rendered manifest pins this today; named explicitly so the lock cache is
 # keyed by it instead of assuming it.
@@ -58,11 +71,14 @@ class WorkflowEnvironmentPlan:
     """Deterministic package partition for one committed Pixi bundle.
 
     Most workflows use only ``default_packages`` and retain the historical
-    manifest bytes and environment ID.  A node may explicitly select a named
-    Pixi environment when its documented runtime is incompatible with the
-    workflow's default environment (Manta 1.6.0 is the first such case).
-    Named environments live in the same manifest and lock, so one digest still
-    attests the complete runtime closure.
+    manifest bytes and environment ID.  A step runs in a named Pixi
+    environment when its documented runtime is incompatible with the
+    workflow's default environment: either because its class says so (Manta
+    1.6.0 is the first such case) or because the version of its tool the node
+    names is not the one the whole app shares (see
+    :func:`node_environment_name`). Named environments live in the same
+    manifest and lock, so one digest still attests the complete runtime
+    closure.
     """
 
     default_packages: tuple[str, ...]
@@ -246,7 +262,105 @@ def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any
             packages.add(package)
     if any(package.startswith("r-") or package.startswith("bioconductor-") for package in packages):
         packages.add("r-base")
+    environment = node_environment_name(node_class, packages)
+    if environment is not None:
+        packages.update(ENVIRONMENT_EXTRA_PACKAGES.get(environment, ()))
     return packages, node_class
+
+
+def named_versions(node_class: Any | None) -> dict[str, str]:
+    """The version *node_class* names for each package, by conda package name.
+
+    A node writes them in five places: ``PACKAGE_CONSTRAINTS`` (one statement
+    per entry), ``PACKAGE_CONSTRAINT`` and ``BIOCONDA_CONSTRAINT`` (several,
+    separated by ``;``), ``CONDA_PACKAGE_CONSTRAINTS`` and
+    ``ENVIRONMENT['package_constraints']`` (package to version). A lower bound
+    keeps its ``>=``; an exact version is returned without ``==``.
+
+    ``VERSION`` is no source: it is the version of the node's step, and for
+    hundreds of nodes it is the number of the Galaxy wrapper the step was
+    written from (``1.2+galaxy0``) or a number of the step itself (barrnap's
+    step says 1.2.2 for barrnap 0.9).
+    """
+    if node_class is None:
+        return {}
+    versions: dict[str, str] = {}
+    texts: list[str] = []
+    for field in _CONSTRAINT_TEXT_FIELDS:
+        declared = getattr(node_class, field, None)
+        if isinstance(declared, str):
+            texts.append(declared)
+        elif isinstance(declared, (list, tuple)):
+            texts.extend(str(statement) for statement in declared)
+    for text in texts:
+        for statement in text.split(";"):
+            match = _VERSION_STATEMENT_RE.fullmatch(statement.strip())
+            if match is None:
+                continue
+            version = match["version"]
+            versions[normalize_conda_package(match["name"])] = (
+                f">={version}" if match["operator"] == ">=" else version
+            )
+    environment = getattr(node_class, "ENVIRONMENT", {})
+    declared_maps = [getattr(node_class, "CONDA_PACKAGE_CONSTRAINTS", None)]
+    if isinstance(environment, dict):
+        declared_maps.append(environment.get("package_constraints"))
+    for declared_map in declared_maps:
+        if not isinstance(declared_map, dict):
+            continue
+        for package, version in declared_map.items():
+            versions[normalize_conda_package(str(package))] = str(version).strip().removeprefix("==")
+    return versions
+
+
+def _bare_version(spec: str) -> str:
+    """A version without the ``==`` some tables write and others leave out."""
+    return spec.replace("==", "").strip()
+
+
+def node_environment_name(node_class: Any | None, packages: Iterable[str]) -> str | None:
+    """The named Pixi environment one step runs in, or ``None`` for the workflow's common one.
+
+    This is the only place that decides it, so the plan, the step's identity
+    and the command prefix can never disagree.
+
+    A class that names an environment itself keeps it. Otherwise the node's
+    tool decides: the package it lists first, or, for a node that lists none,
+    the first of the packages it asks for in sorted order that
+    ``TOOL_ENVIRONMENTS`` knows. The node joins that environment only when it
+    names exactly the version the environment pins; a node written for another
+    release of the same tool stays in the common environment and keeps the one
+    version the whole app shares. A helper never moves a node: only the
+    package it lists first counts, so a step that needs mash beside its own
+    tool does not end up in mash's environment.
+    """
+    own = _named_pixi_environment(node_class)
+    if own is not None:
+        return own
+    if node_class is None:
+        return None
+    wanted = named_versions(node_class)
+    listed = [
+        normalize_conda_package(package)
+        for package in getattr(node_class, "REQUIRED_CONDA_PACKAGES", []) or []
+        if package
+    ]
+    candidates = listed[:1] if listed else sorted(packages)
+    if candidates and not any(package in wanted for package in packages):
+        # A node that names no version for any package it asks for: its own
+        # VERSION stands for the version of its tool, up to the "+galaxy0" a
+        # wrapper adds. It decides nothing but which environment the node
+        # belongs to.
+        declared = str(getattr(node_class, "VERSION", "")).split("+")[0].strip()
+        wanted = {candidates[0]: declared} if declared else {}
+    for package in candidates:
+        environment = TOOL_ENVIRONMENTS.get(package)
+        if environment is None:
+            continue
+        pinned = ENVIRONMENT_PACKAGE_VERSIONS.get(environment, {}).get(package)
+        if pinned is not None and _bare_version(wanted.get(package, "")) == _bare_version(pinned):
+            return environment
+    return None
 
 
 def _named_pixi_environment(node_class: Any | None) -> str | None:
@@ -273,7 +387,7 @@ def node_environment_identity(node: Any, registry: Any | None = None) -> dict[st
     packages, node_class = node_packages(node, registry)
     if not packages:
         return None
-    name = _named_pixi_environment(node_class) or "default"
+    name = node_environment_name(node_class, packages) or "default"
     return {
         "name": name,
         "packages": {package: _constraint_identity(package, name) for package in sorted(packages)},
@@ -295,7 +409,7 @@ def workflow_to_environment_plan(
     named_packages: dict[str, set[str]] = {}
     for node in nodes_at_every_level(workflow):
         packages, node_class = node_packages(node, registry)
-        environment_name = _named_pixi_environment(node_class)
+        environment_name = node_environment_name(node_class, packages)
         if environment_name is None:
             default_packages.update(packages)
         else:

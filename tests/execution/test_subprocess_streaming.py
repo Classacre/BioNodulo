@@ -172,3 +172,121 @@ async def test_pixi_that_outlives_its_timeout_is_stopped(tmp_path: Path, monkeyp
     started = time.monotonic()
     assert await pixi.run_pixi_lock(env_dir, timeout=1) == (False, "pixi lock timed out after 1s")
     assert time.monotonic() - started < 30
+
+
+# When two of a workflow's tools exclude each other, the message names them
+# before pixi's own tree, whose first level says which tools they are and
+# whose deeper levels are their dependencies.
+
+TWO_TOOLS = [
+    "Error:   × failed to solve requirements of environment 'default' for platform 'linux-",
+    "│ 64'",
+    "├─▶   × failed to solve the environment",
+    "│",
+    "╰─▶ Cannot solve the request because of: The following packages are",
+    "incompatible",
+    "├─ bcftools ==1.24 cannot be installed because there are no viable",
+    "options:",
+    "│  └─ bcftools 1.24 would require",
+    "│     └─ libzlib >=1.3.2,<2.0a0, which cannot be installed because there",
+    "are no viable options:",
+    "│        └─ libzlib 1.3.2 would constrain",
+    "│           └─ zlib ==1.3.2 *_2, which conflicts with any installable",
+    "versions previously reported",
+    "└─ mlst ==2.22.0 cannot be installed because there are no viable",
+    "options:",
+    "└─ mlst 2.22.0 would require",
+    "├─ zlib *, which can be installed with any of the following",
+    "options:",
+    "│  └─ zlib 1.2.8 | 1.3 | 1.3.1 | 1.3.2",
+    "└─ perl-bioperl >=1.7.2, which cannot be installed because there",
+    "are no viable options:",
+]
+
+WITH_AN_OPTIONS_ENTRY = [
+    "Error:   × failed to solve requirements of environment 'default' for platform 'linux-",
+    "│ 64'",
+    "├─▶   × failed to solve the environment",
+    "│",
+    "╰─▶ Cannot solve the request because of: snippy ==4.6.0 cannot be installed",
+    "because there are no viable options:",
+    "└─ snippy 4.6.0 would require",
+    "└─ samtools >=1.10,<=1.20, for which no candidates were found.",
+    "The following packages are incompatible",
+    "├─ snippy ==4.6.0 can be installed with any of the following options:",
+    "│  └─ snippy 4.6.0 would require",
+    "│     └─ vcflib >=1.0.0_rc3,<=1.0.2, which can be installed with any of",
+    "the following options:",
+    "│        └─ vcflib 1.0.0_rc3 | 1.0.1 | 1.0.2 would require",
+    "└─ samtools ==1.23.1 cannot be installed because there are no viable",
+    "options:",
+    "└─ samtools 1.23.1 would require",
+    "└─ libzlib >=1.3.1,<2.0a0, which cannot be installed because there",
+    "are no viable options:",
+]
+
+ONE_TOOL = [
+    "Error:   × failed to solve requirements of environment 'default' for platform 'linux-",
+    "│ 64'",
+    "├─▶   × failed to solve the environment",
+    "│",
+    "╰─▶ Cannot solve the request because of: No candidates were found for",
+    "metabat2 ==2.18.23.",
+]
+
+
+@pytest.mark.parametrize("lines, named", [
+    (TWO_TOOLS, ["bcftools ==1.24", "mlst ==2.22.0"]),
+    (WITH_AN_OPTIONS_ENTRY, ["snippy ==4.6.0", "samtools ==1.23.1"]),
+    (ONE_TOOL, []),
+])
+def test_only_the_tools_of_the_workflow_are_named(lines: list[str], named: list[str]) -> None:
+    """perl-bioperl, libzlib and zlib are dependencies of those tools, not steps of a workflow."""
+    assert pixi.incompatible_tools(lines) == named
+
+
+def _pixi_that_fails_with(lines: list[str], env_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stand-in for ``pixi lock`` that writes *lines* to stderr as UTF-8 bytes and fails.
+
+    Byte for byte: a text-mode write would lose the box-drawing characters to
+    the console encoding on Windows, and the reader decodes UTF-8.
+    """
+    _fake_pixi(
+        env_dir, monkeypatch, command="lock",
+        script=(
+            "import pathlib, sys\n"
+            "sys.stderr.buffer.write(pathlib.Path(__file__).with_name('message.txt').read_bytes())\n"
+            "sys.exit(1)\n"
+        ),
+    )
+    (env_dir / "message.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+
+@pytest.mark.asyncio
+async def test_pixi_lock_names_the_tools_that_exclude_each_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env_dir = tmp_path / "env"
+    _pixi_that_fails_with(TWO_TOOLS, env_dir, monkeypatch)
+
+    ok, message = await pixi.run_pixi_lock(env_dir, timeout=60)
+
+    assert ok is False
+    assert message.startswith(
+        "pixi lock failed: These tools cannot be installed together: bcftools ==1.24, mlst ==2.22.0. "
+        "Put the steps that need them into separate workflows.\n"
+    )
+    assert "perl-bioperl" in message
+
+
+@pytest.mark.asyncio
+async def test_pixi_lock_leaves_the_text_of_a_single_tool_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It says "cannot be installed" about itself alone; the sentence would be wrong."""
+    env_dir = tmp_path / "env"
+    _pixi_that_fails_with(ONE_TOOL, env_dir, monkeypatch)
+
+    ok, message = await pixi.run_pixi_lock(env_dir, timeout=60)
+
+    assert (ok, message) == (False, "pixi lock failed: " + "\n".join(ONE_TOOL))
