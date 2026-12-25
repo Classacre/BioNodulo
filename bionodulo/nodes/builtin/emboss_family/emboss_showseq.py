@@ -31,6 +31,7 @@ class EmbossShowseqNode(EmbossBase):
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/showseq.html"
     PATH_INPUTS = ('sequence', 'mfile')
     REQUIRED_PATH_INPUTS = ('sequence',)
+    VALUE_LISTS = {'things': ('S', 'B', '1', '2', '3', '-1', '-2', '-3', 'T', 'N', 'C', 'F', 'R', '-R', 'A')}
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/showseq',
@@ -46,15 +47,15 @@ class EmbossShowseqNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "format": ('STRING', {'options': ['0'], 'default': '2', 'description': 'Display format'}),
-                "things": ('STRING', {'options': ['S'], 'default': 'B,N,T,S,A,F', 'description': 'Enter a list of things to display'}),
+                "format": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6', '7', '8'], 'default': '2', 'description': 'Display format. Values: 0 = Enter your own list of things to display, 1 = Sequence only, 2 = Default sequence with features, 3 = Pretty sequence, 4 = One frame translation, 5 = Three frame translations, 6 = Six frame translations, 7 = Restriction enzyme map, 8 = Baroque'}),
+                "things": ('STRING', {'default': 'B,N,T,S,A,F', 'description': 'Enter a list of things to display. Values: S = Sequence, B = Blank line, 1 = Frame1 translation, 2 = Frame2 translation, 3 = Frame3 translation, -1 = CompFrame1 translation, -2 = CompFrame2 translation, -3 = CompFrame3 translation, T = Ticks line, ...; up to 100, comma separated'}),
                 "translate": ('STRING', {'description': 'Regions to translate (eg: 4-57,78-94)'}),
                 "revtranslate": ('STRING', {'description': 'Regions to translate in reverse direction (eg: 78-94,4-57)'}),
                 "uppercase": ('STRING', {'description': 'Regions to put in uppercase (eg: 4-57,78-94)'}),
                 "highlight": ('STRING', {'description': 'Regions to colour in HTML (eg: 4-57 red 78-94 green)'}),
                 "annotation": ('STRING', {'description': 'Regions to mark (eg: 4-57 promoter region 78-94 first exon)'}),
-                "enzymes": ('STRING', {'default': 'all', 'description': 'Comma separated restriction enzyme list'}),
-                "table": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6', '9', '10', '11', '12', '13', '14', '15', '16', '21', '22', '23'], 'default': '0', 'description': 'Genetic code to use'}),
+                "enzymes": ('STRING', {'default': 'all', 'description': 'Comma separated restriction enzyme list. Only the restriction map uses it (format 7 or 8, or R in things), and REBASE data for that is not in the package'}),
+                "table": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6', '9', '10', '11', '12', '13', '14', '15', '16', '21', '22', '23'], 'default': '0', 'description': 'Genetic code to use. Values: 0 = Standard, 1 = Standard (with alternative initiation codons), 2 = Vertebrate Mitochondrial, 3 = Yeast Mitochondrial, 4 = Mold, Protozoan, Coelenterate Mitochondrial and Mycoplasma/Spiroplasma, 5 = Invertebrate Mitochondrial, ...'}),
                 "sourcematch": ('STRING', {'default': '*', 'description': 'Source of feature to display'}),
                 "typematch": ('STRING', {'default': '*', 'description': 'Type of feature to display'}),
                 "sensematch": ('INT', {'min': -1, 'max': 1, 'default': 0, 'description': 'Sense of feature to display'}),
@@ -63,18 +64,18 @@ class EmbossShowseqNode(EmbossBase):
                 "tagmatch": ('STRING', {'default': '*', 'description': 'Tag of feature to display'}),
                 "valuematch": ('STRING', {'default': '*', 'description': 'Value of feature tags to display'}),
                 "stricttags": ('BOOLEAN', {'default': False, 'description': 'Only display the matching tags'}),
-                "flatreformat": ('BOOLEAN', {'default': False, 'description': 'Display RE sites in flat format'}),
-                "mincuts": ('INT', {'min': 1, 'max': 1000, 'default': 1, 'description': 'Minimum cuts per RE'}),
-                "maxcuts": ('INT', {'default': 2000000000, 'description': 'Maximum cuts per RE'}),
-                "sitelen": ('INT', {'min': 2, 'max': 20, 'default': 4, 'description': 'Minimum recognition site length'}),
-                "single": ('BOOLEAN', {'default': False, 'description': 'Force single RE site only cuts'}),
-                "blunt": ('BOOLEAN', {'default': True, 'description': 'Allow blunt end RE cutters'}),
-                "sticky": ('BOOLEAN', {'default': True, 'description': 'Allow sticky end RE cutters'}),
-                "ambiguity": ('BOOLEAN', {'default': True, 'description': 'Allow ambiguous RE matches'}),
-                "plasmid": ('BOOLEAN', {'default': False, 'description': 'Allow circular DNA'}),
-                "methylation": ('BOOLEAN', {'default': False, 'description': 'Use methylation data'}),
-                "commercial": ('BOOLEAN', {'default': True, 'description': 'Only use restriction enzymes with suppliers'}),
-                "limit": ('BOOLEAN', {'default': True, 'description': 'Limits RE hits to one isoschizomer'}),
+                "flatreformat": ('BOOLEAN', {'default': False, 'description': 'Display RE sites in flat format. Only the restriction map uses it (format 7 or 8, or R in things), and REBASE data for that is not in the package'}),
+                "mincuts": ('INT', {'min': 1, 'max': 1000, 'default': 1, 'description': 'Minimum cuts per RE. Only the restriction map uses it (format 7 or 8, or R in things), and REBASE data for that is not in the package'}),
+                "maxcuts": ('INT', {'default': 2000000000, 'description': 'Maximum cuts per RE. Only the restriction map uses it (format 7 or 8, or R in things), and REBASE data for that is not in the package'}),
+                "sitelen": ('INT', {'min': 2, 'max': 20, 'default': 4, 'description': 'Minimum recognition site length. Only the restriction map uses it (format 7 or 8, or R in things), and REBASE data for that is not in the package'}),
+                "single": ('BOOLEAN', {'default': False, 'description': 'Force single RE site only cuts. Only the restriction map uses it (format 7 or 8, or R in things), and REBASE data for that is not in the package'}),
+                "blunt": ('BOOLEAN', {'default': True, 'description': 'Allow blunt end RE cutters. Only the restriction map uses it (format 7 or 8, or R in things), and REBASE data for that is not in the package'}),
+                "sticky": ('BOOLEAN', {'default': True, 'description': 'Allow sticky end RE cutters. Only the restriction map uses it (format 7 or 8, or R in things), and REBASE data for that is not in the package'}),
+                "ambiguity": ('BOOLEAN', {'default': True, 'description': 'Allow ambiguous RE matches. Only the restriction map uses it (format 7 or 8, or R in things), and REBASE data for that is not in the package'}),
+                "plasmid": ('BOOLEAN', {'default': False, 'description': 'Allow circular DNA. Only the restriction map uses it (format 7 or 8, or R in things), and REBASE data for that is not in the package'}),
+                "methylation": ('BOOLEAN', {'default': False, 'description': 'Use methylation data. Only the restriction map uses it (format 7 or 8, or R in things), and REBASE data for that is not in the package'}),
+                "commercial": ('BOOLEAN', {'default': True, 'description': 'Only use restriction enzymes with suppliers. Only the restriction map uses it (format 7 or 8, or R in things), and REBASE data for that is not in the package'}),
+                "limit": ('BOOLEAN', {'default': True, 'description': 'Limits RE hits to one isoschizomer. Only the restriction map uses it (format 7 or 8, or R in things), and REBASE data for that is not in the package'}),
                 "orfminsize": ('INT', {'min': 0, 'default': 0, 'description': 'Minimum size of ORFs'}),
                 "threeletter": ('BOOLEAN', {'default': False, 'description': 'Display protein sequences in three-letter code'}),
                 "number": ('BOOLEAN', {'default': False, 'description': 'Number the sequences'}),
@@ -85,18 +86,32 @@ class EmbossShowseqNode(EmbossBase):
                 "description": ('BOOLEAN', {'default': True, 'description': 'Show description'}),
                 "offset": ('INT', {'default': 1, 'description': 'Offset to start numbering the sequence from'}),
                 "html": ('BOOLEAN', {'default': False, 'description': 'Use HTML formatting'}),
-                'mfile': ("FILE", {"description": 'Restriction enzyme methylation data file'}),
+                'mfile': ("FILE", {"description": 'Restriction enzyme methylation data file. Only the restriction map uses it (format 7 or 8, or R in things), and REBASE data for that is not in the package'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        for name, choices in cls.VALUE_LISTS.items():
+            given = inputs.get(name)
+            if given in (None, ""):
+                continue
+            for part in str(given).split(","):
+                part = part.strip()
+                if part and part not in choices:
+                    return f"{name}: '{part}' is not one of: " + ", ".join(choices)
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['showseq']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

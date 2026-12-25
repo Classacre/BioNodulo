@@ -28,9 +28,11 @@ class EmbossSirnaNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['sirna']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-context'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/sirna.html"
     PATH_INPUTS = ('sequence',)
     REQUIRED_PATH_INPUTS = ('sequence',)
+    OPTION_NAMES = {'show_context': 'context'}
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/sirna',
@@ -43,14 +45,14 @@ class EmbossSirnaNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'sequence': ((("FASTA", "FILE")), {"description": 'mRNA sequence to scan, one record per file: with more than one the program stops after the first'}),
             },
             "optional": {
                 "poliii": ('BOOLEAN', {'default': False, 'description': 'Select probes for Pol III expression vectors'}),
                 "aa": ('BOOLEAN', {'default': False, 'description': 'Select only regions that start with AA'}),
                 "tt": ('BOOLEAN', {'default': False, 'description': 'Select only regions that end with TT'}),
                 "polybase": ('BOOLEAN', {'default': True, 'description': 'Allow regions with 4 repeats of a base'}),
-                "context": ('BOOLEAN', {'default': False, 'description': 'Show the two bases before the output 21 base probe'}),
+                "show_context": ('BOOLEAN', {'default': False, 'description': 'Show the two bases before the output 21 base probe. The program calls this option -context'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -60,8 +62,10 @@ class EmbossSirnaNode(EmbossBase):
         command = ['sirna']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file
@@ -92,11 +96,11 @@ class EmbossSirnaNode(EmbossBase):
                     continue
                 default = spec[1].get("default") if isinstance(spec, tuple) and len(spec) > 1 else None
                 if declared == "BOOLEAN":
-                    command.extend([f"-{name}", "Y" if value else "N"])
+                    command.extend([f"-{cls.OPTION_NAMES.get(name, name)}", "Y" if value else "N"])
                     continue
                 if value == default:
                     continue
-                command.extend([f"-{name}", str(value)])
+                command.extend([f"-{cls.OPTION_NAMES.get(name, name)}", str(value)])
         # EMBOSS prompts for confirmation on some programs; -auto makes it
         # non-interactive, which is required in a batch runner.
         command.append("-auto")

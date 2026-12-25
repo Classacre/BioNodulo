@@ -55,7 +55,7 @@ class EmbossEst2genomeNode(EmbossBase):
                 "minscore": ('INT', {'default': 30, 'description': 'Minimum accepted score'}),
                 "reverse": ('BOOLEAN', {'description': 'Reverse orientation'}),
                 "usesplice": ('BOOLEAN', {'default': True, 'description': 'Use donor and acceptor splice sites'}),
-                "mode": ('STRING', {'options': ['both', 'forward', 'reverse'], 'default': 'both', 'description': 'Comparison mode'}),
+                "mode": ('STRING', {'options': ['both', 'forward', 'reverse'], 'default': 'both', 'description': 'Comparison mode. Values: both = Both strands, forward = Forward strand only, reverse = Reverse strand only'}),
                 "best": ('BOOLEAN', {'default': True, 'description': 'Print out only best alignment'}),
                 "space": ('FLOAT', {'default': 10.0, 'description': 'Space threshold (in megabytes)'}),
                 "shuffle": ('INT', {'description': 'Shuffle'}),
@@ -71,8 +71,10 @@ class EmbossEst2genomeNode(EmbossBase):
         command = ['est2genome']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

@@ -30,7 +30,7 @@ whether it stays.
 | --- | --- | --- | --- |
 | `generate_subcommand_nodes.py` | One node per subcommand from cobra `--help` flag tables (csvtk, seqkit, seqfu, taxonkit, unikmer). `--required-dir` supplies probed required flags | operator | tests (regenerates the committed nodes) |
 | `generate_vcflib_nodes.py` | Nodes for the vcflib binaries from their `--help` pages | operator | tests (same) |
-| `generate_emboss_nodes.py` | EMBOSS nodes from the suite's ACD parameter definitions | operator | [findings](../reports/node-expansion/EMBOSS-EXPANSION-FINDINGS.md) |
+| `generate_emboss_nodes.py` | EMBOSS nodes from the suite's ACD parameter definitions, with the per-node entries of `emboss_corrections/` | operator | tests (regenerates the committed nodes) |
 | `dump_tool_help.py` | Captures the `--help` pages the generators read, from a digest-pinned image | operator | `generate_vcflib_nodes.py` |
 | `solve_env_lock.py` | Solves one workflow environment and publishes its lock to the shared cache | operator | by hand |
 | `solve_macos_locks.py` | Records which platforms each committed environment solves for, in `bionodulo/environments/platform_support.py`; `--check` reports a stale table | operator | by hand |

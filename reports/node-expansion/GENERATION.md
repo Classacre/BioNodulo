@@ -68,6 +68,11 @@ python -m scripts.generate_vcflib_nodes --help-dir "$generatorBundle/artifacts/v
 python -m pytest tests/test_generated_manifests.py tests/test_node_generator_checks.py
 ```
 
+The EMBOSS run also reads `scripts/emboss_corrections`, where a fault the ACD
+cannot tell is entered per node; its docstring lists the entries. A node file
+edited by hand is lost at the next run, and
+`tests/test_node_generator_checks.py` generates every family again and compares.
+
 The EMBOSS parser discovers ten additional split-bracket ACD programs that are
 explicitly marked `skipped_pending_contract_review`. The vcflib generator also
 excludes the unsupported `bgziptabix` shell wrapper. These exclusions keep the

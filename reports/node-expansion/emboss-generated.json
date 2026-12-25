@@ -1139,10 +1139,7 @@
       "input_files": [
         "infile"
       ],
-      "output_files": [
-        "posticks",
-        "posblocks"
-      ],
+      "output_files": [],
       "graphs": [
         "graphout"
       ],
@@ -1152,6 +1149,8 @@
         "ruler",
         "blocktype",
         "originangle",
+        "posticks",
+        "posblocks",
         "intersymbol",
         "intercolour",
         "interticks",
@@ -5307,9 +5306,7 @@
       "input_files": [
         "infile"
       ],
-      "output_files": [
-        "intersymbol"
-      ],
+      "output_files": [],
       "graphs": [
         "graphout"
       ],
@@ -5318,6 +5315,7 @@
         "maxlabels",
         "ruler",
         "blocktype",
+        "intersymbol",
         "intercolour",
         "interticks",
         "gapsize",
@@ -9451,6 +9449,9 @@
       },
       "source_sha256": "ef3397485b3a5685219ef1da8eecf5017fa3eaba839c4eeb5d288cfbd9a447f8",
       "stdout_only": false,
+      "flags_renamed": {
+        "context": "show_context"
+      },
       "status": "generated"
     },
     {
