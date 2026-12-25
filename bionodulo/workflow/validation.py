@@ -187,7 +187,8 @@ def validate_workflow(
        folding (see :func:`node_id_errors`), and node types are registered
        (``subgraph`` nodes instead carry an embedded workflow that is
        validated recursively with these same rules; UI-only nodes such as
-       notes and group frames are never executed and are skipped).
+       notes and group frames are never executed and are skipped). A step
+       that will run and whose type was withdrawn is a warning with the reason.
     3. Links join nodes and ports that exist; two links into an input that
        takes one value are a warning, and so is a link from an output its
        node does not make with its settings.
@@ -300,6 +301,15 @@ def _check_level(
         if registry is not None and node_class is None:
             report.node(node_id, "unregistered_type", f"Node '{node_id}' uses unregistered type '{node_type}'")
             continue
+        if (
+            getattr(node_class, "DEPRECATED", False)
+            and fed_inputs is not None
+            and not _does_not_run(node)
+            and not _held_by_a_part_that_does_not_run(graph, node_id)
+        ):
+            # The editor finds the step and the reason in this sentence (web/src/features/issues/engineIssues.ts).
+            reason = str(getattr(node_class, "DEPRECATION_MESSAGE", "") or "").strip()
+            report.warnings.append(f"Node '{node_id}' ({node_type}) was withdrawn" + (f": {reason}" if reason else ""))
         saved_version = _saved_node_version(node)
         registry_version = _registry_node_version(node_class)
         if saved_version and registry_version and saved_version != registry_version:

@@ -1,5 +1,5 @@
 // The Issues panel: what would stop a run of the open workflow, and what
-// stopped its last one, in five sections. Each row names the node (or the
+// stopped its last one, in six sections. Each row names the node (or the
 // tool) and the problem; Locate brings the node on screen at its level, Fix
 // does what can be done from here, and a failed node of the last run offers
 // its log and its reason to copy.
@@ -20,12 +20,19 @@ import '../../i18n/locales/en-surfaces/issues';
 const SECTION_KEYS: Record<IssueKind, string> = {
   connection: 'issues.sections.connection',
   value: 'issues.sections.value',
+  withdrawn: 'issues.sections.withdrawn',
   tools: 'issues.sections.tools',
   host: 'issues.sections.host',
   run: 'issues.sections.run',
 };
 
-function IssueRow({ issue, installing, place }: { issue: Issue; installing: boolean; place: readonly string[] }) {
+function IssueRow({ issue, installing, place, sameReason }: {
+  issue: Issue;
+  installing: boolean;
+  place: readonly string[];
+  /** The row above gives the reason this step was withdrawn for. */
+  sameReason: boolean;
+}) {
   const { t } = useTranslation();
   const located = issueViewId(issue) !== null;
   const nodes = issue.neededBy?.join(', ');
@@ -39,12 +46,13 @@ function IssueRow({ issue, installing, place }: { issue: Issue; installing: bool
         <Icon name={issue.severity === 'blocker' ? 'warning' : 'info'} size={12} />
         <span>
           {issue.title && <strong className="issue-title">{issue.title}</strong>}{issue.title && ' '}
-          <span className="issue-message">{t(issue.message.key, issue.message.values)}</span>
+          <span className="issue-message">{sameReason ? t('issues.withdrawnToo') : t(issue.message.key, issue.message.values)}</span>
         </span>
       </p>
       {place.length > 0 && <p className="issue-meta">{t('issues.inSubgraph', { path: place.join(' › ') })}</p>}
       {nodes && <p className="issue-meta">{t('issues.neededBy', { nodes })}</p>}
-      {issue.detail && <p className="issue-detail">{issue.detail}</p>}
+      {/* A run's log holds the whole of what it said; the reason of a withdrawn step stands nowhere else in the panel, so it is not cut. */}
+      {issue.detail && !sameReason && <p className={issue.kind === 'withdrawn' ? 'issue-meta' : 'issue-detail'}>{issue.detail}</p>}
       {issue.stale && <p className="issue-meta">{t('issues.run.stale')}</p>}
       <div className="issue-actions">
         {located && (
@@ -114,8 +122,14 @@ export default function IssuesPanel({ onClose }: { onClose: () => void }) {
               <span className="issues-count">{items.length}</span>
             </h3>
             <ul className="issues-list">
-              {items.map(issue => (
-                <IssueRow key={issue.id} issue={issue} installing={installing} place={issueSubgraphTitles(issue, workflow, objectInfo)} />
+              {items.map((issue, index) => (
+                <IssueRow
+                  key={issue.id}
+                  issue={issue}
+                  installing={installing}
+                  place={issueSubgraphTitles(issue, workflow, objectInfo)}
+                  sameReason={kind === 'withdrawn' && Boolean(issue.detail) && issue.detail === items[index - 1]?.detail}
+                />
               ))}
             </ul>
             {kind === 'host' && optional.length > 0 && (
