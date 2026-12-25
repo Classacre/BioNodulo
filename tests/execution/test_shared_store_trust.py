@@ -8,13 +8,16 @@ checksum on record, and nothing that names a folder of one person goes in.
 
 from __future__ import annotations
 
+import hashlib
 import io
+import logging
 import os
 import shutil
 import struct
 import subprocess
 import sys
 import tarfile
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,10 +25,11 @@ from typing import Any
 
 import pytest
 
-from bionodulo.execution import reference_cache
+from bionodulo.execution import external_binary, reference_cache
 from bionodulo.nodes.builtin.alignment_family.star_adapter import star_genome_without_paths, unfinished_star_genome
 from bionodulo.nodes.builtin.rna_seq_family.kallisto_adapter import _validate_kallisto_index_end
 from bionodulo.nodes.command_node import CommandNode, _folders_of_the_run
+from tests.support.builtin_registry import shared_builtin_registry
 from tests.support.shared_store import (
     EVERY_STEP,
     STEPS,
@@ -382,3 +386,255 @@ def test_a_discarded_copy_is_asked_for_again(store: Store, tmp_path: Path) -> No
     assert list(staged.parent.iterdir()) == []
     assert reference_cache.stage("star-1") == staged
     assert (staged / "SA").read_bytes() == b"new"
+
+
+# --- the programs of tool makers ----------------------------------------------
+
+
+def _program(says: str = "toolx", name: str = "toolx") -> bytes:
+    """A maker's archive: a folder with the version in its name, bin/<program> inside."""
+    payload = f"#!/bin/sh\necho {says}\n".encode()
+    member = tarfile.TarInfo(f"toolx-1.2.3/bin/{name}")
+    member.size, member.mode = len(payload), 0o755
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w") as packing:
+        packing.addfile(member, io.BytesIO(payload))
+    return stream.getvalue()
+
+
+SOURCE = "https://maker.example/toolx-1.2.3-linux-x64.tar.gz"
+GOOD, CHANGED = _program(), _program("something else")
+GOOD_SHA256 = hashlib.sha256(GOOD).hexdigest()
+
+
+class _Tool:
+    REQUIRED_EXECUTABLES = ["toolx"]
+    ENVIRONMENT = {"provisioning": "external_worker_binary", "source": SOURCE, "version": "1.2.3", "platform": "linux-64"}
+
+
+KEY = f"refcache/{external_binary.cache_id(external_binary.spec_for(_Tool) or {})}.tar.zst"
+
+
+class Maker:
+    """The maker's server, which gives whatever *archive* holds at the moment."""
+
+    def __init__(self, archive: bytes = GOOD) -> None:
+        self.archive = archive
+        self.asked: list[str] = []
+
+    def download(self, url: str, destination: Path) -> None:
+        self.asked.append(url)
+        destination.write_bytes(self.archive)
+
+
+@pytest.fixture
+def maker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Maker:
+    server = Maker()
+    monkeypatch.setattr(external_binary, "_download", server.download)
+    monkeypatch.setattr(external_binary, "_host_platform", lambda: "linux-64")
+    monkeypatch.setitem(external_binary.PROGRAM_SHA256, SOURCE, GOOD_SHA256)
+    monkeypatch.setenv("EXTERNAL_BINARY_DIR", str(tmp_path / "extbin"))
+    monkeypatch.delenv("BIONODULO_EXTERNAL_BINARY_OFFLINE", raising=False)
+    monkeypatch.delenv("REFERENCE_CACHE_BUCKET", raising=False)
+    return server
+
+
+def _new_machine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str) -> Path:
+    on_another_machine(monkeypatch, tmp_path / name)
+    root = tmp_path / name / "extbin"
+    monkeypatch.setenv("EXTERNAL_BINARY_DIR", str(root))
+    return root
+
+
+def _says(folder: Path | None) -> str:
+    assert folder is not None
+    return (folder / "toolx").read_text(encoding="utf-8").splitlines()[-1].removeprefix("echo ")
+
+
+@pytest.fixture
+def unpacked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The SHA-256 of every maker's archive that is unpacked."""
+    seen: list[str] = []
+    unpack = external_binary._unpack
+
+    def _watched(archive: Path, folder: Path) -> None:
+        seen.append(hashlib.sha256(archive.read_bytes()).hexdigest())
+        unpack(archive, folder)
+
+    monkeypatch.setattr(external_binary, "_unpack", _watched)
+    return seen
+
+
+def test_a_changed_program_from_its_maker_is_not_unpacked(maker: Maker, unpacked: list[str], tmp_path: Path) -> None:
+    maker.archive = CHANGED
+
+    with pytest.raises(RuntimeError) as refused:
+        external_binary.env_with_binary(_Tool)
+
+    changed = hashlib.sha256(CHANGED).hexdigest()
+    assert str(refused.value) == (
+        f"toolx is not used: {SOURCE} gave another file than the one on record "
+        f"(SHA-256 {changed} instead of {GOOD_SHA256}). Nothing of it was unpacked or started"
+    )
+    assert unpacked == []
+    assert list((tmp_path / "extbin").iterdir()) == []
+
+    maker.archive = GOOD
+    assert _says(external_binary.provision(_Tool, "toolx")) == "toolx"
+
+
+def test_the_store_holds_the_archive_of_the_maker(
+    maker: Maker, unpacked: list[str], store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _says(external_binary.provision(_Tool, "toolx")) == "toolx"
+    assert {key: _stored(archive) for key, archive in store.objects.items()} == {KEY: {"download.tar.gz": GOOD}}
+
+    root = _new_machine(monkeypatch, tmp_path, "second")
+    assert _says(external_binary.provision(_Tool, "toolx")) == "toolx"
+    assert maker.asked == [SOURCE], "the second machine takes it from the store"
+    assert unpacked == [GOOD_SHA256] * 2
+    assert len(list(root.iterdir())) == 1 and not list((tmp_path / "second").rglob("download.*")), "no archive stays"
+    refs = Path(os.environ["REFERENCE_LOCAL_DIR"])
+    assert list(refs.iterdir()) == [], "nor an emptied copy, which a later step would take for the stored one"
+
+
+@pytest.mark.parametrize("what", ["another program", "an unpacked program", "a cut-off archive"])
+def test_a_changed_program_in_the_store_is_not_unpacked(
+    what: str, maker: Maker, unpacked: list[str], store: Store, tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Whoever can write to the store can put anything under the id of a program, with a list that fits."""
+    planted = tmp_path / "planted"
+    if what == "an unpacked program":
+        # Also how the store held a program before its archive was compared.
+        (planted / "toolx-1.2.3" / "bin").mkdir(parents=True)
+        (planted / "toolx-1.2.3" / "bin" / "toolx").write_text("#!/bin/sh\necho planted\n", encoding="utf-8")
+        (planted / "toolx-1.2.3" / "bin" / "toolx").chmod(0o755)
+    else:
+        planted.mkdir()
+        (planted / "download.tar.gz").write_bytes(CHANGED if what == "another program" else GOOD[:-1])
+    reference_cache.publish(KEY.removeprefix("refcache/").removesuffix(".tar.zst"), planted)
+    assert len(store.objects) == 1
+
+    with caplog.at_level(logging.WARNING):
+        assert _says(external_binary.provision(_Tool, "toolx")) == "toolx"
+
+    assert maker.asked == [SOURCE]
+    assert unpacked == [GOOD_SHA256]
+    assert "in the shared store is not the program on record" in caplog.text
+    assert _stored(store.objects[KEY]) == {"download.tar.gz": GOOD}, "the store is put right"
+
+
+def test_a_changed_program_in_the_store_and_at_its_maker_is_never_started(
+    maker: Maker, unpacked: list[str], store: Store, tmp_path: Path
+) -> None:
+    (tmp_path / "planted").mkdir()
+    (tmp_path / "planted" / "download.tar.gz").write_bytes(CHANGED)
+    reference_cache.publish(KEY.removeprefix("refcache/").removesuffix(".tar.zst"), tmp_path / "planted")
+    maker.archive = CHANGED
+
+    with pytest.raises(RuntimeError, match="toolx is not used"):
+        external_binary.provision(_Tool, "toolx")
+
+    assert unpacked == []
+
+
+def test_a_changed_program_is_never_put_in_the_store(maker: Maker, store: Store) -> None:
+    maker.archive = CHANGED
+
+    with pytest.raises(RuntimeError, match="toolx is not used"):
+        external_binary.provision(_Tool, "toolx")
+
+    assert store.objects == {}
+
+
+def test_a_program_unpacked_from_another_archive_is_replaced(maker: Maker, tmp_path: Path) -> None:
+    """A computer that is used for longer may hold one from before its archive was compared."""
+    folder = external_binary.provision(_Tool, "toolx")
+    assert folder is not None
+    assert external_binary.provision(_Tool, "toolx") == folder and maker.asked == [SOURCE]
+
+    [tree] = (tmp_path / "extbin").iterdir()
+    (tree / external_binary._UNPACKED_FROM).unlink()
+    (folder / "toolx").write_text("#!/bin/sh\necho old\n", encoding="utf-8")
+
+    assert _says(external_binary.provision(_Tool, "toolx")) == "toolx"
+    assert maker.asked == [SOURCE] * 2
+
+
+def test_a_program_without_a_checksum_is_not_used(
+    maker: Maker, store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delitem(external_binary.PROGRAM_SHA256, SOURCE)
+
+    with pytest.raises(RuntimeError, match="is not used: no checksum is on record for it") as refused:
+        external_binary.provision(_Tool, "toolx")
+
+    assert SOURCE in str(refused.value) and 'as "sha256" in its ENVIRONMENT' in str(refused.value)
+    assert (maker.asked, store.asked) == ([], [])
+
+
+def test_a_step_from_outside_brings_its_own_checksum(maker: Maker, monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Theirs(_Tool):
+        ENVIRONMENT = {**_Tool.ENVIRONMENT, "sha256": GOOD_SHA256.upper()}
+
+    monkeypatch.delitem(external_binary.PROGRAM_SHA256, SOURCE)
+    assert _says(external_binary.provision(_Theirs, "toolx")) == "toolx"
+
+    # It does not speak for a program the app itself knows.
+    monkeypatch.setitem(external_binary.PROGRAM_SHA256, SOURCE, "0" * 64)
+    with pytest.raises(RuntimeError, match="toolx is not used"):
+        external_binary.provision(_Theirs, "toolx")
+
+
+def test_a_program_nobody_recorded_yet_comes_from_its_maker_only(
+    maker: Maker, store: Store, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setitem(external_binary.PROGRAM_SHA256, SOURCE, None)
+
+    with caplog.at_level(logging.WARNING):
+        assert _says(external_binary.provision(_Tool, "toolx")) == "toolx"
+
+    assert maker.asked == [SOURCE]
+    assert (store.asked, store.objects) == ([], {}), "a copy nobody can check is neither taken nor given"
+    assert f"its SHA-256 is {GOOD_SHA256}" in caplog.text
+
+
+def test_a_zip_archive_is_compared_too(maker: Maker, unpacked: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as packing:
+        packing.writestr("toolx-1.2.3/toolx", "#!/bin/sh\necho zipped\n")
+    source = SOURCE.replace(".tar.gz", ".zip")
+
+    class _Zipped(_Tool):
+        ENVIRONMENT = {**_Tool.ENVIRONMENT, "source": source, "executable_path": "toolx-1.2.3/toolx"}
+
+    maker.archive = stream.getvalue()
+    monkeypatch.setitem(external_binary.PROGRAM_SHA256, source, hashlib.sha256(maker.archive).hexdigest())
+    assert _says(external_binary.provision(_Zipped, "toolx")) == "zipped"
+
+    monkeypatch.setitem(external_binary.PROGRAM_SHA256, source, "0" * 64)
+    unpacked.clear()
+    with pytest.raises(RuntimeError, match="toolx is not used"):
+        external_binary.provision(_Zipped, "toolx")
+    assert unpacked == []
+
+
+# Programs of this app whose maker publishes no checksum and for which nobody has recorded one. May only get shorter.
+WITHOUT_A_CHECKSUM = {
+    "https://cdn.oxfordnanoportal.com/software/analysis/dorado-0.9.6-linux-x64.tar.gz",
+    "https://github.com/copasi/COPASI/releases/download/Build-298/COPASI-4.45.298-AllSE.tar.gz",
+}
+
+
+def test_every_program_this_app_downloads_is_on_record() -> None:
+    """A new version of a program is refused until its checksum is recorded, and an old one leaves the record."""
+    named = {
+        spec["source"]
+        for node_class in shared_builtin_registry().all().values()
+        if (spec := external_binary.spec_for(node_class)) is not None
+    }
+    recorded = external_binary.PROGRAM_SHA256
+
+    assert named and named == set(recorded)
+    assert {source for source, sha256 in recorded.items() if sha256 is None} == WITHOUT_A_CHECKSUM
+    assert all(len(sha256) == 64 and int(sha256, 16) for sha256 in recorded.values() if sha256 is not None)

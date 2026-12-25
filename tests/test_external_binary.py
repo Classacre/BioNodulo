@@ -54,6 +54,8 @@ def _isolated_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # The specs below are linux-64 tarballs; provision them as a linux-64 host
     # would, whatever this machine is.
     monkeypatch.setattr(external_binary, "_host_platform", lambda: "linux-64")
+    # What an archive must hold is tested in tests/execution/test_shared_store_trust.py.
+    monkeypatch.setitem(external_binary.PROGRAM_SHA256, _Vendor.ENVIRONMENT["source"], None)
     return root
 
 
