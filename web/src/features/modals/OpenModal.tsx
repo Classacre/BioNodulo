@@ -10,10 +10,14 @@ import { logError } from '../../state/logging';
 import { useRuns } from '../../state/runs';
 import { nodeCatalogAtom, openWorkflowAtom } from '../../state/openTab';
 import { browserStorageScopeAtom } from '../../state/ownership';
-import type { ObjectInfo, Workflow } from '../../types';
+import { subgraphNavAtom } from '../../state/subgraphNav';
+import type { ObjectInfo, Workflow, WorkflowNode } from '../../types';
 import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
+import { viewPrefix, writeLevelBack } from '../../utils/subgraphView';
+import { levelOnScreen } from '../canvasInput/createNode';
 import { locateNode } from '../issues/locateNode';
 import { useOlderRuns } from '../runs/useOlderRuns';
+import { linkedInputs } from './bulkParams';
 import { closeModal, MODALS, type ModalArgs, type OpenModal } from './modalRegistry';
 import { useBulkParamApply } from './useBulkParamApply';
 import { useRestoreVersion } from './useRestoreVersion';
@@ -34,12 +38,26 @@ function OutputDiff({ args, onClose }: { args?: ModalArgs['outputDiff']; onClose
   return <Modal runs={runs} initialLeftRunId={args?.leftRunId} initialRightRunId={args?.rightRunId} onClose={onClose} />;
 }
 
+/** Edits the nodes selected on the level the canvas shows: inside a group, the steps of that group. */
 function BulkParams({ workflow, objectInfo, args, onClose }: {
   workflow: Workflow; objectInfo: ObjectInfo; args: ModalArgs['bulkParams']; onClose: () => void;
 }) {
-  const { nodes, apply } = useBulkParamApply(workflow, args.nodeIds, next => editor('editNodes')(next.nodes));
+  const nav = useAtomValue(subgraphNavAtom);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- levelOnScreen reads the navigation itself
+  const level = useMemo(() => levelOnScreen(workflow), [workflow, nav]);
+  const linked = useMemo(() => linkedInputs(level), [level]);
+  // Inside a group the canvas names a node after the level it is on.
+  const prefix = viewPrefix(level.path);
+  const nodeIds = useMemo(() => (
+    args.nodeIds.filter(id => id.startsWith(prefix)).map(id => id.slice(prefix.length))), [args.nodeIds, prefix]);
+  const commit = (nodes: WorkflowNode[]) => {
+    if (level.path.length === 0) return editor('editNodes')(nodes);
+    const next = writeLevelBack(workflow.nodes, workflow.edges, level.path, nodes, level.edges);
+    return editor('editNodes')(next.nodes, next.edges);
+  };
+  const { nodes, apply } = useBulkParamApply(level.nodes, nodeIds, commit);
   const Modal = MODALS.bulkParams.component;
-  return <Modal nodes={nodes} objectInfo={objectInfo} onApply={apply} onClose={onClose} />;
+  return <Modal nodes={nodes} objectInfo={objectInfo} linked={linked} onApply={apply} onClose={onClose} />;
 }
 
 /** The saved versions of the shared workflow; restoring one replaces the open workflow for everyone in the room. */

@@ -20,6 +20,7 @@ export default addSurfaceStrings({
     notABoolean: 'Enter true or false',
     notAChoice: 'Enter one of: {{options}}',
     notChoices: 'Enter one or more, separated by commas: {{options}}',
+    linkedOn: 'Set by a link on {{nodes}}: not changed there',
     appliedTitle: 'Bulk edit applied',
     appliedParamCount_one: '{{count}} param',
     appliedParamCount_other: '{{count}} params',

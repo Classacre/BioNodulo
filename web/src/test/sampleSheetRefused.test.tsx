@@ -59,6 +59,18 @@ describe('the run gate and a sample sheet', () => {
     expect(store.get(openPanelsAtom)).not.toContain('issues');
   });
 
+  it.each(['local', 'cloud'] as const)('sends nothing while a cell is no value of its input, and quotes no more than its start: %s', async mode => {
+    const h = host();
+    const text = 'x'.repeat(60);
+    const wrong = { ...sample(1, 's2', '/data/2.fq'), refused: [{ column: 'threads', text, reason: 'Aligner: Enter a whole number' }] };
+    const started = await submitWorkflowRun({ mode, workflow: base, samples: [sample(0, 's1', '/data/1.fq'), wrong] }, h);
+    expect(started).toEqual([]);
+    expect(h.submit).not.toHaveBeenCalled();
+    const gate = getNotificationsSnapshot().find(note => note.id === 'run-gate');
+    expect(gate?.title).toBe('Fix 1 row of the sheet before running');
+    expect(gate?.message).toBe(`Row 2 (s2): column "threads" holds "${'x'.repeat(40)}...". Aligner: Enter a whole number`);
+  });
+
   it('counts rows, and lists a problem of the workflow itself in Issues as before', async () => {
     const emptyBase: Workflow = { ...base, nodes: [{ ...base.nodes[0], params: { reads: '' } }] };
     store.set(issueSourcesAtom, { workflow: emptyBase, objectInfo, resolveReport: null, localHost: false, hostChecks: false });

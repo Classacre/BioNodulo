@@ -77,6 +77,8 @@ class BBToolsBBDukNode(CommandNode):
     SHELL = True
     # BBDuk stops on a larger value.
     MAXIMA = {"hammingdistance": 3, "qhdist": 3, "editdistance": 2}
+    # The references that come with BBDuk, by the names ref= knows them by.
+    REFERENCE_KEYWORDS = ("adapters", "artifacts", "phix", "lambda", "pjet", "mtst", "kapa")
 
     STAT_OUTPUTS = {
         "stats": ("stats", "stats.tsv"),
@@ -270,8 +272,17 @@ class BBToolsBBDukNode(CommandNode):
             return "reference is not used while reference_type is no_reference; set it to files or keywords, or clear reference"
         if reference_type == "files" and not _as_list(inputs.get("reference")):
             return "at least one reference FASTA is required when reference_type is files"
-        if reference_type == "keywords" and not _as_list(inputs.get("reference")):
-            return "at least one reference keyword is required when reference_type is keywords"
+        if reference_type == "keywords":
+            references = _as_list(inputs.get("reference"))
+            if not references:
+                return "at least one reference keyword is required when reference_type is keywords"
+            for name in ",".join(references).split(","):
+                # BBDuk takes a file here as well, so only a bare name that is none of its own is wrong.
+                if name and name.lower() not in cls.REFERENCE_KEYWORDS and not re.search(r"[/\\.]", name):
+                    return (
+                        f"BBDuk has no reference named {name!r}; it knows {', '.join(cls.REFERENCE_KEYWORDS)}. "
+                        "For a FASTA file set reference_type to files"
+                    )
         if not cls._selected(inputs, "outputs_select"):
             return "at least one read output must be selected"
         for key in ("k", "minkmerhits", "entropywindow", "entropyk", "threads"):
@@ -334,8 +345,12 @@ class BBToolsBBDukNode(CommandNode):
                     "STRING_LIST",
                     {
                         "default": [],
-                        "options": ["adapters", "artifacts", "phix", "lambda", "pjet", "mtst", "kapa"],
-                        "description": "Reference FASTA paths or BBDuk keyword references",
+                        "options": list(cls.REFERENCE_KEYWORDS),
+                        "options_when": {"reference_type": ["keywords"]},
+                        "description": (
+                            "FASTA files, separated by commas, when reference_type is files; "
+                            "BBDuk's own references when it is keywords"
+                        ),
                     },
                 ),
                 "outputs_select": (

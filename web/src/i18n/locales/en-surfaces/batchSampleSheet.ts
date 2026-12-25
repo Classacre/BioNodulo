@@ -18,6 +18,8 @@ export default addSurfaceStrings({
     columnCount_other: '{{count}} columns',
     columnMapping: 'Column mapping',
     columnFallback: '(column {{index}})',
+    emptyCells: 'An empty cell clears the parameter in that row, as emptying its field on the step does. If the step needs a value there, no run is started.',
+    emptyWorkflowCells: 'A workflow parameter keeps the value it has in the workflow.',
     skip: 'Skip',
     useAsRunName: 'Use as run name',
     preview: 'Preview ({{shown}} of {{total}})',

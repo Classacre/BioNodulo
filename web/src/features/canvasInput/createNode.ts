@@ -86,13 +86,13 @@ export interface ActiveWorkflowTarget {
  * workflow itself. A path that no longer resolves (its subgraph was removed)
  * falls back to its deepest part that does, as the canvas does.
  */
-function levelOnScreen(workflow: ActiveWorkflowTarget['activeWorkflowRef']['current']) {
+export function levelOnScreen(workflow: ActiveWorkflowTarget['activeWorkflowRef']['current']) {
   let path = navStackFor(getDefaultStore().get(subgraphNavAtom), workflow.id ?? null).map(level => level.nodeId);
   for (; path.length > 0; path = path.slice(0, -1)) {
     const level = resolveLevel(workflow.nodes, workflow.edges, path);
-    if (level) return { path, nodes: level.nodes, edges: level.edges };
+    if (level) return { path, nodes: level.nodes, edges: level.edges, inputPorts: level.inputPorts };
   }
-  return { path, nodes: workflow.nodes, edges: workflow.edges };
+  return { path, nodes: workflow.nodes, edges: workflow.edges, inputPorts: [] };
 }
 
 /**

@@ -111,5 +111,21 @@ describe('an edit of the open workflow', () => {
     act(() => getCommandContext()!.services.redo());
     await settle();
     expect(values()).toEqual(['edited again', '2']);
+
+    // So is one inside a group, which hands over the links as well.
+    act(() => {
+      const services = getCommandContext()!.services;
+      const { nodes } = services.getActiveWorkflow();
+      services.editNodes(nodes.map(node => ({ ...node, params: { value: 'both' } })), [
+        { id: 'link', from: { node: 'first', output: 'value' }, to: { node: 'second', input: 'value' } },
+      ]);
+    });
+    await settle();
+    expect(values()).toEqual(['both', 'both']);
+    expect(getCommandContext()!.services.getActiveWorkflow().edges).toHaveLength(1);
+    act(() => getCommandContext()!.services.undo());
+    await settle();
+    expect(values()).toEqual(['edited again', '2']);
+    expect(getCommandContext()!.services.getActiveWorkflow().edges).toHaveLength(0);
   });
 });
