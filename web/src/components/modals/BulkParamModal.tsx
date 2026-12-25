@@ -14,28 +14,31 @@
 // declared input's business on each node (features/modals/bulkParams.ts). A
 // field typed in and emptied again unsets the parameter, as emptying it on the
 // node does, and says so; a text that is no value for one of the nodes gets
-// its reason under the field, and nothing is applied until it is right.
+// its reason under the field, and nothing is applied until it is right. A
+// parameter that a link feeds on some of the nodes is not changed there, and
+// says so; one that a link feeds on all of them is not offered.
 
 import { useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Dialog } from '../ui/Dialog';
-import { fieldErrorText } from '../canvas/paramField';
-import { sharedParams, typedValue, type BulkError, type BulkField, type BulkParam } from '../../features/modals/bulkParams';
+import {
+  sharedParams, typedErrorText, typedTogether, type BulkParam, type TypedValue,
+} from '../../features/modals/bulkParams';
 import type { BulkParamChange } from '../../features/modals/useBulkParamApply';
-import type { InputSpec, ObjectInfo, WorkflowNode } from '../../types';
-import { gathersLinks } from '../../utils/inputLinks';
+import type { ObjectInfo, WorkflowNode } from '../../types';
 import '../../i18n/locales/en-surfaces/paramBulk';
 
 interface BulkParamModalProps {
   nodes: WorkflowNode[];                            // the selected nodes
   objectInfo: ObjectInfo;
+  /** The inputs of the open level that a link feeds (linkedInputs). */
+  linked?: ReadonlySet<string>;
   onApply: (changes: BulkParamChange[]) => void;
   onClose: () => void;
 }
 
-/** A reason names at most this many choices of a list. */
-const NAMED_CHOICES = 8;
+const NONE_LINKED: ReadonlySet<string> = new Set();
 
 function describeValue(value: unknown): string {
   if (value === undefined || value === null || value === '') return '';
@@ -51,32 +54,33 @@ function placeholderOf({ fields }: BulkParam, t: TFunction): string {
   return unset ? t('canvas.field.useToolDefault') : shown[0];
 }
 
-function errorText(t: TFunction, error: BulkError, spec: InputSpec | undefined): string {
-  if (error === 'not-a-boolean') return t('paramBulk.notABoolean');
-  if (error === 'not-a-choice') {
-    const choices = (spec?.options ?? []).map(String).filter(option => option.trim() !== '');
-    const named = choices.slice(0, NAMED_CHOICES).join(', ');
-    const options = choices.length > NAMED_CHOICES ? `${named}, ...` : named;
-    return t(gathersLinks(spec) ? 'paramBulk.notChoices' : 'paramBulk.notAChoice', { options });
+type Results = ReadonlyMap<string, TypedValue>;
+
+/** What the text typed for each changed parameter is on each node, by parameter and node id: read with the node's other changes. */
+function readDrafts(nodes: readonly WorkflowNode[], edited: readonly BulkParam[], drafts: Readonly<Record<string, string>>): Map<string, Results> {
+  const read = new Map(edited.map(({ key }) => [key, new Map<string, TypedValue>()]));
+  for (const { id } of nodes) {
+    const given = edited.flatMap(({ key, fields }) => fields.filter(field => field.nodeId === id).map(field => ({ field, text: drafts[key] })));
+    typedTogether(given).forEach((typed, index) => read.get(given[index].field.key)?.set(id, typed));
   }
-  return fieldErrorText(t, error, spec ?? {});
+  return read;
 }
 
 /** Why the text is no value for the selection, or null when every node takes it. It names the node when others take it. */
-function reasonAgainst(fields: readonly BulkField[], text: string, t: TFunction): string | null {
+function reasonAgainst({ fields }: BulkParam, read: Results, t: TFunction): string | null {
   const reasons = fields.map(field => {
-    const typed = typedValue(field, text);
-    return 'error' in typed ? errorText(t, typed.error, field.spec) : null;
+    const typed = read.get(field.nodeId);
+    return typed && 'error' in typed ? typedErrorText(t, typed.error, field.spec) : null;
   });
   const first = reasons.findIndex(reason => reason !== null);
   if (first < 0) return null;
   return reasons.every(reason => reason === reasons[first]) ? reasons[first] : `${fields[first].title}: ${reasons[first]}`;
 }
 
-export default function BulkParamModal({ nodes, objectInfo, onApply, onClose }: BulkParamModalProps) {
+export default function BulkParamModal({ nodes, objectInfo, linked = NONE_LINKED, onApply, onClose }: BulkParamModalProps) {
   const { t } = useTranslation();
   const id = useId();
-  const shared = useMemo(() => sharedParams(nodes, objectInfo), [nodes, objectInfo]);
+  const shared = useMemo(() => sharedParams(nodes, objectInfo, linked), [nodes, objectInfo, linked]);
   const listRef = useRef<HTMLDivElement>(null);
 
   // The parameters to change, with the text typed for each.
@@ -85,7 +89,8 @@ export default function BulkParamModal({ nodes, objectInfo, onApply, onClose }: 
   const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
   const isTouched = (key: string) => Object.prototype.hasOwnProperty.call(drafts, key);
   const edited = shared.filter(param => isTouched(param.key));
-  const reasons = new Map(edited.map(({ key, fields }) => [key, reasonAgainst(fields, drafts[key], t)]));
+  const read = readDrafts(nodes, edited, drafts);
+  const reasons = new Map(edited.map(param => [param.key, reasonAgainst(param, read.get(param.key) ?? new Map(), t)]));
 
   const settle = (keys: readonly string[]) => setSettled(prev => (
     keys.every(key => prev.has(key)) ? prev : new Set([...prev, ...keys])));
@@ -102,12 +107,9 @@ export default function BulkParamModal({ nodes, objectInfo, onApply, onClose }: 
       Array.from(listRef.current?.querySelectorAll('input') ?? []).find(input => input.name === wrong.key)?.focus();
       return;
     }
-    onApply(edited.map(({ key, fields }) => ({
+    onApply(edited.map(({ key }) => ({
       key,
-      values: new Map(fields.flatMap(field => {
-        const typed = typedValue(field, drafts[key]);
-        return 'error' in typed ? [] : [[field.nodeId, typed.value] as const];
-      })),
+      values: new Map([...read.get(key) ?? []].flatMap(([nodeId, typed]) => ('error' in typed ? [] : [[nodeId, typed.value] as const]))),
     })));
     onClose();
   };
@@ -178,6 +180,11 @@ export default function BulkParamModal({ nodes, objectInfo, onApply, onClose }: 
                   >×</button>
                 ) : <span />}
                 {reason && <span id={reasonId} role="alert" className="bio-field-error" style={{ gridColumn: '2 / 3' }}>{reason}</span>}
+                {param.linked.length > 0 && (
+                  <span style={{ gridColumn: '2 / 3', fontSize: 11, color: 'var(--text-muted)', overflowWrap: 'anywhere' }}>
+                    {t('paramBulk.linkedOn', { nodes: param.linked.join(', ') })}
+                  </span>
+                )}
               </div>
             );
           })}

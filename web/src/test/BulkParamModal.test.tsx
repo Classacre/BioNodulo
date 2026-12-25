@@ -6,7 +6,8 @@ import { closeModal, openModal } from '../features/modals/modalRegistry';
 import { setLanguage } from '../i18n';
 import { dismissAllNotifications } from '../state/notifications';
 import { nodeCatalogAtom, openWorkflowAtom } from '../state/openTab';
-import type { InputSpec, NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
+import { enterSubgraphAtom, resetSubgraphNavAtom } from '../state/subgraphNav';
+import type { InputSpec, NodeMetadata, ObjectInfo, Workflow, WorkflowEdge, WorkflowNode } from '../types';
 import { installTestCommands, type TestCommands } from './helpers/commands';
 
 function node(partial: Partial<WorkflowNode> & Pick<WorkflowNode, 'id' | 'params'>): WorkflowNode {
@@ -99,6 +100,10 @@ const catalogue: ObjectInfo = {
     outputs: { type: 'STRING_LIST', default: ['tsv', 'gff3'], options: ['tsv', 'gff3', 'gbff', 'plot'] },
     panels: { type: 'STRING', multiple: true, options: ['fusion', 'circos', 'a, b'] },
     start: { type: '*' },
+    groups: { type: 'STRING', multiple: true },
+    counts: { type: 'INT', multiple: true, min: 1 },
+    source: { type: 'STRING', default: 'none', options: ['none', 'files', 'keywords'] },
+    reference: { type: 'STRING_LIST', default: [], options: ['adapters', 'phix'], options_when: { source: ['keywords'] } },
   }),
   sort: type('sort', { threads: { type: 'INT', default: 1, max: 16 }, quality: { type: 'STRING' }, ratio: { type: 'INT' } }),
 };
@@ -114,16 +119,17 @@ describe('a bulk edit of the open workflow', () => {
   afterEach(() => {
     act(() => { closeModal('bulkParams'); dismissAllNotifications(); });
     commands.dispose();
+    getDefaultStore().set(resetSubgraphNavAtom);
     getDefaultStore().set(openWorkflowAtom, null);
     getDefaultStore().set(nodeCatalogAtom, {});
   });
 
   /** Opens the dialog for all of these nodes. */
-  async function open(nodes: WorkflowNode[]) {
-    const workflow: Workflow = { id: 'wf', version: '2.0', app: 'bionodulo', name: 'W', description: '', nodes, edges: [], outputs: {} };
+  async function open(nodes: WorkflowNode[], edges: WorkflowEdge[] = [], nodeIds = nodes.map(({ id }) => id)) {
+    const workflow: Workflow = { id: 'wf', version: '2.0', app: 'bionodulo', name: 'W', description: '', nodes, edges, outputs: {} };
     getDefaultStore().set(openWorkflowAtom, workflow);
     render(<ModalHost />);
-    act(() => openModal('bulkParams', { nodeIds: nodes.map(({ id }) => id) }));
+    act(() => openModal('bulkParams', { nodeIds }));
     await screen.findByRole('dialog', { name: 'Bulk parameter edit' });
   }
   const aligners = (...params: Array<Record<string, unknown>>) => params.map((values, index) => node({ id: `n${index}`, type: 'align', params: values }));
@@ -272,11 +278,11 @@ describe('a bulk edit of the open workflow', () => {
   it('reads yes/no values and JSON by their declaration, and unsets text as the field of the node does', async () => {
     const values = { strict: true, config: { a: 1 }, extra: 'x', note: 'x', reads: 'x' };
     await open(aligners({ strict: undefined }, values, values).map(item => ({ ...item, params: { config: '', extra: '', note: '', reads: '', ...item.params } })));
-    enter('strict', 'yes');
+    enter('strict', 'maybe');
     enter('config', '{"a": 2');
     apply();
     expect(screen.getAllByRole('alert').map(alert => alert.textContent)).toEqual(['Enter valid JSON', 'Enter true or false']);
-    enter('strict', 'false');
+    enter('strict', 'No');
     enter('config', '{"a": 2}');
     for (const key of ['extra', 'note', 'reads']) enter(key, 'y', '');
     apply();
@@ -285,6 +291,101 @@ describe('a bulk edit of the open workflow', () => {
     expect(saved('extra')).toEqual([undefined, undefined, undefined]);
     expect(saved('note')).toEqual(['', '', '']);
     expect(saved('reads')).toEqual(['', '', '']);
+  });
+
+  it('stores a list that is typed as one where the input takes several values', async () => {
+    await open(aligners({ groups: ['a'], counts: [1] }, {}));
+    enter('groups', '["a", "b"');
+    enter('counts', '[2, 0]');
+    apply();
+    expect(screen.getAllByRole('alert').map(alert => alert.textContent)).toEqual(['Must be at least 1', 'Enter valid JSON']);
+    enter('groups', '["a", "b"]');
+    enter('counts', '[2, 3]');
+    apply();
+    expect(saved('groups')).toEqual([['a', 'b'], ['a', 'b']]);
+    expect(saved('counts')).toEqual([[2, 3], [2, 3]]);
+  });
+
+  it.each([
+    ['a file, with the source set in the same edit', { source: 'keywords' }, 'files', '/ref/a.fa', ['/ref/a.fa']],
+    ['two files', { source: 'files' }, null, '/ref/a.fa, /ref/b.fa', ['/ref/a.fa', '/ref/b.fa']],
+    ['one of the names, where only names count', { source: 'keywords' }, null, 'phix', ['phix']],
+  ])('takes a text beside the options where they are not all the input takes: %s', async (_name, held, source, text, expected) => {
+    await open(aligners(held, held));
+    if (source) enter('source', source);
+    enter('reference', text);
+    apply();
+    expect(saved('reference')).toEqual([expected, expected]);
+  });
+
+  it('refuses a wrong name where only the options count, also when that is set in the same edit', async () => {
+    await open(aligners({ source: 'files' }, { source: 'files' }));
+    enter('reference', 'phx');
+    enter('source', 'keywords');
+    apply();
+    expect(commands.services.editNodes).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter one or more, separated by commas: adapters, phix');
+  });
+
+  it('leaves out a parameter that a link feeds, and says where it does so on some nodes only', async () => {
+    const feeds = (id: string, input: string): WorkflowEdge => ({ id: `${id}-${input}`, from: { node: 'x', output: 'o' }, to: { node: id, input } });
+    const nodes = aligners({ threads: 2, seed: 1 }, { threads: 4, seed: 1 }).map((item, index) => ({ ...item, ui: { title: `Align ${index + 1}` } }));
+    await open(nodes, [feeds('n0', 'seed'), feeds('n1', 'seed'), feeds('n1', 'threads')]);
+    expect(screen.queryByRole('textbox', { name: 'seed' })).not.toBeInTheDocument();
+    expect(field('threads').placeholder).toBe('2');
+    expect(screen.getByText('Set by a link on Align 2: not changed there')).toBeInTheDocument();
+    enter('threads', '8');
+    apply();
+    expect(saved('threads')).toEqual([8, 4]);
+  });
+
+  describe('inside a group', () => {
+    const group = (id: string, nodes: WorkflowNode[], more: Record<string, unknown> = {}) => node({
+      id, type: 'subgraph', params: { workflow: { name: id, nodes, edges: [{ id: 'e', from: { node: 'n0', output: 'o' }, to: { node: 'n1', input: 'reads' } }] }, input_ports: [], output_ports: [], ...more },
+    });
+    const enterGroup = (...path: string[]) => path.forEach(nodeId => (
+      getDefaultStore().set(enterSubgraphAtom, { owner: 'wf', level: { nodeId, title: nodeId } })));
+    const inner = (host: WorkflowNode) => (host.params.workflow as { nodes: WorkflowNode[] }).nodes;
+    const outside: WorkflowEdge[] = [{ id: 'out', from: { node: 'a', output: 'o' }, to: { node: 'g', input: 'seed' } }];
+
+    it('changes the steps selected there and nothing else, in one update of the workflow', async () => {
+      const steps = aligners({ threads: 2 }, { threads: 4 }, { threads: 6 });
+      const nodes = [node({ id: 'n0', type: 'align', params: { threads: 1 } }), group('g', steps)];
+      enterGroup('g');
+      await open(nodes, outside, ['g.n0', 'g.n1']);
+      expect(screen.getByRole('button', { name: 'Apply to 2 nodes' })).toBeInTheDocument();
+      enter('threads', '8');
+      apply();
+      expect(commands.services.editNodes).toHaveBeenCalledTimes(1);
+      const [next, edges] = commands.services.editNodes.mock.calls[0] as [WorkflowNode[], WorkflowEdge[]];
+      expect(edges).toEqual(outside);
+      expect(next[0]).toBe(nodes[0]);
+      expect(inner(next[1]).map(({ id, params }) => [id, params.threads])).toEqual([['n0', 8], ['n1', 8], ['n2', 6]]);
+      expect(next[1]).toEqual(group('g', inner(next[1])));
+    });
+
+    it('works in a group inside a group', async () => {
+      const deep = group('deep', aligners({ threads: 2 }, { threads: 4 }));
+      enterGroup('g', 'deep');
+      await open([group('g', [deep, ...aligners({ threads: 1 })])], [], ['g.deep.n0', 'g.deep.n1']);
+      enter('threads', '');
+      enter('threads', '1', '');
+      apply();
+      const [next] = commands.services.editNodes.mock.calls[0] as [WorkflowNode[]];
+      const [host, beside] = inner(next[0]);
+      expect(inner(host).map(({ params }) => params)).toEqual([{ threads: undefined }, { threads: undefined }]);
+      expect(beside.params).toEqual({ threads: 1 });
+    });
+
+    it('leaves out what the outside of the group feeds', async () => {
+      const ports = { input_ports: [{ name: 'in_seed', type: 'INT', innerNodeId: 'n0', innerSlot: 'seed' }] };
+      enterGroup('g');
+      await open([group('g', aligners({ threads: 2, seed: 1 }, { threads: 2, seed: 1 }), ports)], outside, ['g.n0', 'g.n1']);
+      enter('seed', '9');
+      apply();
+      const [next] = commands.services.editNodes.mock.calls[0] as [WorkflowNode[]];
+      expect(inner(next[0]).map(({ params }) => params.seed)).toEqual([1, 9]);
+    });
   });
 
   it('gives nodes that declare the same name differently each their own type, and names the one that refuses', async () => {
