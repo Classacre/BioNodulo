@@ -1,4 +1,4 @@
-"""EMBOSS cutgextract: Extract codon usage tables from CUTG database.
+"""EMBOSS cutgextract: Extract codon usage tables from CUTG, returned in 'tables'; 'outfile' is the log.
 
 Generated from the suite's own ACD definition for cutgextract in the pinned
 emboss==6.6.0 image. ACD SHA-256: 4df2ec03cd4d3c88980edbaa77c1ce69c2905f5f9dc9962ca90040d8e0a6ffb4
@@ -9,28 +9,31 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
 
 
 class EmbossCutgextractNode(EmbossBase):
-    """Extract codon usage tables from CUTG database"""
+    """Extract codon usage tables from CUTG, returned in 'tables'; 'outfile' is the log"""
 
     NODE_ID = 'emboss_cutgextract'
     DISPLAY_NAME = 'EMBOSS cutgextract'
     CATEGORY = "emboss"
-    DESCRIPTION = 'Extract codon usage tables from CUTG database'
+    DESCRIPTION = "Extract codon usage tables from CUTG, returned in 'tables'; 'outfile' is the log"
     SEARCH_ALIASES = ["emboss", 'cutgextract']
-    RETURN_TYPES = ('FILE',)
-    RETURN_NAMES = ('outfile',)
-    OUTPUT_FILENAMES = ('outfile.out',)
+    RETURN_TYPES = ('FILE', 'DIRECTORY')
+    RETURN_NAMES = ('outfile', 'tables')
+    OUTPUT_FILENAMES = ('outfile.out', 'CODONS')
     REQUIRED_EXECUTABLES = ['cutgextract']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-tables'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/cutgextract.html"
     PATH_INPUTS = ('directory',)
     REQUIRED_PATH_INPUTS = ('directory',)
+    OUTPUT_FOLDERS = ('CODONS',)
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/cutgextract',
@@ -43,7 +46,7 @@ class EmbossCutgextractNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'directory': ("FILE", {"description": 'Codon usage directories'}),
+                'directory': ("FILE", {"description": 'Full path of the folder that holds the CUTG *.codon files (a folder, not a file)'}),
             },
             "optional": {
                 "release": ('STRING', {'description': 'CUTG release'}),
@@ -56,12 +59,39 @@ class EmbossCutgextractNode(EmbossBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        import os
+        directory = str(inputs.get("directory") or "")
+        if os.path.isfile(directory):
+            return f"directory: {directory} is a file; give the folder that holds the *.codon files"
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put a prepared data file where the program looks, and make the folder it writes into."""
+        folder = cls.output_dir(inputs)
+        for name in cls.OUTPUT_FOLDERS:
+            (folder / name).mkdir(parents=True, exist_ok=True)
+
+    # The conda package starts this program through a script that sets EMBOSS_DATA to its
+    # own folder, so the program behind the script (_name) is started when it is there.
+    INTO_DATA_FOLDER = (
+        'data=$1; folder=$2; program=$3; shift 3; mkdir -p "$data/$folder" || exit 1; '
+        'real=$(command -v "_$program"); '
+        'if [ -n "$real" ]; then export EMBOSS_ACDROOT="$(dirname "$real")/../share/EMBOSS/acd/"; '
+        'program=$real; fi; '
+        'EMBOSS_DATA="$data/" exec "$program" "$@"'
+    )
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['cutgextract']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file
@@ -100,4 +130,5 @@ class EmbossCutgextractNode(EmbossBase):
         # EMBOSS prompts for confirmation on some programs; -auto makes it
         # non-interactive, which is required in a batch runner.
         command.append("-auto")
+        command = ["sh", "-c", cls.INTO_DATA_FOLDER, "sh", str(output_dir), "CODONS", *command]
         return command

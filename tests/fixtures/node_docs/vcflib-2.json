@@ -1,0 +1,449 @@
+[
+ {
+  "finding": "N0738",
+  "node": "vcflib_vcfglbound",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "bound": -5
+  },
+  "has": [
+   "vcfglbound\n--bound\n-5\n"
+  ],
+  "lacks": [
+   "--exclude-broken"
+  ],
+  "why": "The tool stops without a bound, and the node had no input for it.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfglbound.cpp"
+ },
+ {
+  "finding": "N0738",
+  "node": "vcflib_vcfglbound",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "exclude_broken": true
+  },
+  "has": [
+   "--bound\n-10.0\n",
+   "\n--exclude-broken\n"
+  ],
+  "why": "The bound the tool suggests is passed also when it is not changed.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfglbound.cpp"
+ },
+ {
+  "finding": "N0738",
+  "node": "vcflib_vcfglbound",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "bound": 0
+  },
+  "refuses": "Input 'bound' is 0; use a number below 0",
+  "why": "The tool reads 0 as no bound and stops.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfglbound.cpp"
+ },
+ {
+  "finding": "N0745",
+  "node": "vcflib_vcfnullgenofields",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "ploidy": "3"
+  },
+  "has": [
+   "vcfnullgenofields --ploidy 3 < "
+  ],
+  "lacks": [
+   "3 {tmp}"
+  ],
+  "why": "The tool reads standard input only and never opened the file.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfnullgenofields.cpp"
+ },
+ {
+  "finding": "N0747",
+  "node": "vcflib_vcfjoincalls",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "vcfjoincalls does not work in vcflib 1.0.15",
+  "why": "Without its five arguments the script printed its usage as the result; with them it needs vt and a bgziptabix that reads standard input.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/scripts/vcfjoincalls"
+ },
+ {
+  "finding": "N0748",
+  "node": "vcflib_vcfregionreduce",
+  "inputs": {
+   "input": "{tmp}/regions.txt",
+   "directory": "{tmp}/calls"
+  },
+  "has": [
+   "vcfregionreduce\n{tmp}/regions.txt\n{tmp}/calls"
+  ],
+  "files": [
+   "calls.vcf.gz",
+   "calls.vcf.gz.tbi"
+  ],
+  "why": "The script needs the region file and the folder, and writes files named after the folder.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/scripts/vcfregionreduce"
+ },
+ {
+  "finding": "N0748",
+  "node": "vcflib_vcfregionreduce",
+  "inputs": {
+   "input": "{tmp}/regions.txt",
+   "directory": "{tmp}/my calls"
+  },
+  "refuses": "holds a space",
+  "why": "The script does not quote its paths, so a space splits them and the result is empty.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/scripts/vcfregionreduce"
+ },
+ {
+  "finding": "N0749",
+  "node": "vcflib_vcfregionreduce_and_cut",
+  "inputs": {
+   "input": "{tmp}/regions.txt",
+   "directory": "{tmp}/calls"
+  },
+  "has": [
+   "vcfregionreduce_and_cut\n{tmp}/regions.txt\n{tmp}/calls"
+  ],
+  "files": [
+   "calls.vcf.gz",
+   "calls.vcf.gz.tbi",
+   "calls.sites.vcf.gz",
+   "calls.sites.vcf.gz.tbi"
+  ],
+  "why": "The script needs the region file and the folder, and writes files named after the folder.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/scripts/vcfregionreduce_and_cut"
+ },
+ {
+  "finding": "N0749",
+  "node": "vcflib_vcfregionreduce_and_cut",
+  "inputs": {
+   "input": "{tmp}/regions.txt",
+   "directory": "{tmp}/my calls"
+  },
+  "refuses": "holds a space",
+  "why": "The script does not quote its paths, so a space splits them and the result is empty.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/scripts/vcfregionreduce_and_cut"
+ },
+ {
+  "finding": "N0751",
+  "node": "vcflib_vcfregionreduce_uncompressed",
+  "inputs": {
+   "input": "{tmp}/regions.txt",
+   "directory": "{tmp}/calls"
+  },
+  "has": [
+   "vcfregionreduce_uncompressed\n{tmp}/regions.txt\n{tmp}/calls"
+  ],
+  "files": [
+   "calls.vcf.gz",
+   "calls.vcf.gz.tbi"
+  ],
+  "why": "The script needs the region file and the folder, and writes files named after the folder.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/scripts/vcfregionreduce_uncompressed"
+ },
+ {
+  "finding": "N0751",
+  "node": "vcflib_vcfregionreduce_uncompressed",
+  "inputs": {
+   "input": "{tmp}/regions.txt",
+   "directory": "{tmp}/my calls"
+  },
+  "refuses": "holds a space",
+  "why": "The script does not quote its paths, so a space splits them and the result is empty.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/scripts/vcfregionreduce_uncompressed"
+ },
+ {
+  "finding": "N0750",
+  "node": "vcflib_vcfregionreduce_pipe",
+  "inputs": {
+   "input": "{tmp}/my regions.txt",
+   "directory": "{tmp}/calls"
+  },
+  "refuses": "holds a space",
+  "why": "The script does not quote its paths, so a space splits them and the result is empty.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/scripts/vcfregionreduce_pipe"
+ },
+ {
+  "finding": "N0762",
+  "node": "vcflib_vcfld",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0",
+   "background": "1",
+   "type": "GL",
+   "window": "50",
+   "derived": "yes"
+  },
+  "has": [
+   "--type\nGL"
+  ],
+  "lacks": [
+   "--window",
+   "\n-d\n",
+   "--derived"
+  ],
+  "why": "The tool reads both options and uses neither.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfld.cpp"
+ },
+ {
+  "finding": "N0763",
+  "node": "vcflib_vcfrandom",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "has": [
+   "vcfrandom"
+  ],
+  "lacks": [
+   "a.vcf"
+  ],
+  "why": "The tool reads no file.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfrandom.cpp"
+ },
+ {
+  "finding": "N0765",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "refuses": "One of these inputs is needed: bed, region, intersect_vcf, union_vcf",
+  "why": "Without a region or a second file the tool writes a header and no records.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfintersect.cpp"
+ },
+ {
+  "finding": "N0766",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "bed": "{tmp}/b.bed",
+   "intersect_vcf": "{tmp}/b.vcf",
+   "reference": "{tmp}/r.fa"
+  },
+  "refuses": "bed and intersect_vcf cannot be used together",
+  "why": "The regions win and the second VCF file is ignored.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfintersect.cpp"
+ },
+ {
+  "finding": "N0766",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "union_vcf": "{tmp}/c.vcf",
+   "intersect_vcf": "{tmp}/b.vcf",
+   "reference": "{tmp}/r.fa"
+  },
+  "refuses": "intersect_vcf and union_vcf cannot be used together",
+  "why": "Both options store their file in one place, so the first is lost.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfintersect.cpp"
+ },
+ {
+  "finding": "N0766",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "bed": "{tmp}/b.bed",
+   "region": "chr1:1-10"
+  },
+  "refuses": "bed and region cannot be used together",
+  "why": "The regions replace the BED intervals of the same sequence.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0766",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "union_vcf": "{tmp}/c.vcf"
+  },
+  "refuses": "Input 'union_vcf' works only together with 'reference'",
+  "why": "The tool stops without a reference.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfintersect.cpp"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1:1-10, chr2:5-20\nchr3"
+  },
+  "has": [
+   "--region\nchr1:1-10\n--region\nchr2:5-20\n--region\nchr3\n"
+  ],
+  "why": "One option takes one region; the rest of the text was dropped.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1:1,000-2,000"
+  },
+  "refuses": "write positions without commas",
+  "why": "The tool reads a position up to the first comma.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0775",
+  "node": "vcflib_vcfroc",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "truth_vcf": "{tmp}/t.vcf",
+   "reference": "{tmp}/r.fa",
+   "window_size": "10"
+  },
+  "has": [
+   "--truth-vcf\n"
+  ],
+  "lacks": [
+   "--window-size"
+  ],
+  "why": "The tool stores the number and always compares within 50 bp.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfroc.cpp"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1: 10-20\nchr1:10 - 20, chr2 : 5 .. 9"
+  },
+  "has": [
+   "vcfintersect\n--region\nchr1:10-20\n--region\nchr1:10-20\n--region\nchr2:5..9\n{tmp}/a.vcf"
+  ],
+  "why": "Blanks beside ':' and '-' do not end a region; the tool read these texts as one.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1:10,chr1:30-,chr2:5..,HLA-B 2"
+  },
+  "has": [
+   "vcfintersect\n--region\nchr1:10\n--region\nchr1:30-\n--region\nchr2:5..\n--region\nHLA-B\n--region\n2\n{tmp}/a.vcf"
+  ],
+  "why": "A single position, an open end and a name with '-' are regions too.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1:1,000..2,000"
+  },
+  "refuses": "write positions without commas",
+  "why": "The tool reads '..' as a range as well, and a position up to the first comma.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1:10-20;chr2:1-5"
+  },
+  "refuses": "holds 'chr1:10-20;chr2:1-5'",
+  "why": "The tool reads the end up to the ';' and drops chr2.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1;chr2"
+  },
+  "refuses": "holds 'chr1;chr2'",
+  "why": "The tool looks for a sequence of this name and finds none.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1:10-20-30"
+  },
+  "refuses": "holds 'chr1:10-20-30'",
+  "why": "The tool drops the third number.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1:start-20"
+  },
+  "refuses": "holds 'chr1:start-20'",
+  "why": "The tool reads a word as position 0.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1 10-20"
+  },
+  "refuses": "holds '10-20'",
+  "why": "The tool would take all of chr1 and look for a sequence named 10-20.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0765",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": " , "
+  },
+  "refuses": "holds no region",
+  "why": "A text without a region gives a header and no records.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0742",
+  "node": "vcflib_vcfremovesamples",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "samples": " , "
+  },
+  "refuses": "Input 'samples' is ' , ', which holds no name",
+  "why": "Without a name the tool returns every sample.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfremovesamples.cpp"
+ },
+ {
+  "finding": "N0739",
+  "node": "vcflib_vcfkeepgeno",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "fields": ","
+  },
+  "refuses": "Input 'fields' is ',', which holds no name",
+  "why": "Without a name the tool drops all genotypes.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfkeepgeno.cpp"
+ },
+ {
+  "finding": "N0745",
+  "node": "vcflib_vcfnullgenofields",
+  "inputs": {
+   "input": "{tmp}/a.vcf.gz"
+  },
+  "refuses": "use an uncompressed VCF file",
+  "why": "The tool reads standard input as plain text and finds no header in a compressed file.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/Variant.h"
+ },
+ {
+  "finding": "N0745",
+  "node": "vcflib_vcfnullgenofields",
+  "inputs": {
+   "input": "{tmp}/a.vcf.bgz"
+  },
+  "refuses": "use an uncompressed VCF file",
+  "why": "The tool reads standard input as plain text and finds no header in a compressed file.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/Variant.h"
+ }
+]

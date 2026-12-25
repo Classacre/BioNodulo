@@ -17,6 +17,7 @@ class BEDToolsMultiCovNode(BEDToolsStdoutNode):
     OUTPUT_FILENAMES = ("multicov.bed",)
     DOCUMENTATION_URL = "https://bedtools.readthedocs.io/en/latest/content/tools/multicov.html"
     UPSTREAM_SOURCE = "src/multiBamCov/multiBamCov.cpp"
+    CACHE_VERSION = "2.31.1-splitoverlap"
     REQUIRED_PATH_INPUTS = ("input",)
     REQUIRED_PATH_LIST_INPUTS = ("bams", "bam_indexes")
 
@@ -30,7 +31,7 @@ class BEDToolsMultiCovNode(BEDToolsStdoutNode):
             },
             "optional": {
                 "strand": ("STRING", {"default": "", "options": ["", "same", "opposite"]}),
-                "overlap": ("FLOAT", {"default": "", "min": 0, "max": 1}),
+                "overlap": ("FLOAT", {"default": "", "min": 0, "max": 1, "description": "Minimum overlap as a fraction of each interval; with split it is the fraction of the read's aligned bases, which the overlap must exceed"}),
                 "reciprocal": ("BOOLEAN", {"default": False}),
                 "split": ("BOOLEAN", {"default": False}),
                 "q": ("INT", {"default": 0, "min": 0, "max": 255}),
@@ -57,6 +58,8 @@ class BEDToolsMultiCovNode(BEDToolsStdoutNode):
             return validation
         if inputs.get("reciprocal") and inputs.get("overlap") in (None, ""):
             return "overlap is required for reciprocal mode"
+        if inputs.get("split") and inputs.get("overlap") == 1:
+            return "overlap=1 counts no read when split is on, because BEDTools asks for more than this fraction; use a value below 1, such as 0.99"
         q = inputs.get("q", 0)
         validation = cls.validate_int(q, "q", minimum=0)
         if validation is not True:

@@ -38,6 +38,7 @@ class SamtoolsFastxNode(SamtoolsCommandNode):
     CITATION_URLS = SAMTOOLS_GALAXY_CITATION_URLS
     CITATION_TEXT = SAMTOOLS_GALAXY_CITATION_TEXT
     VERSION = "1.23.1"
+    CACHE_VERSION = "1.23.1-pipeflags"
     SHELL = True
     OUTPUT_FILENAMES = (
         "reads.fasta",
@@ -70,6 +71,10 @@ class SamtoolsFastxNode(SamtoolsCommandNode):
             fastx_input = input_path
         else:
             cmd = [
+                "set",
+                "-o",
+                "pipefail",
+                "&&",
                 "samtools",
                 "collate",
                 "-@",
@@ -86,8 +91,10 @@ class SamtoolsFastxNode(SamtoolsCommandNode):
             _add_if_value(cmd, "-v", inputs.get("default_quality"))
             if inputs.get("output_quality"):
                 cmd.append("-O")
-            if inputs.get("illumina_casava"):
-                cmd.append("-i")
+        # samtools takes -i for fasta as well: the Casava field goes into the
+        # name line both formats share.
+        if inputs.get("illumina_casava"):
+            cmd.append("-i")
         if inputs.get("copy_tags"):
             cmd.append("-t")
         _add_if_value(cmd, "-T", inputs.get("copy_arbitrary_tags"))
@@ -112,7 +119,9 @@ class SamtoolsFastxNode(SamtoolsCommandNode):
             cmd.extend(["-f", str(required_flags)])
         if include_any_flags:
             cmd.extend(["--rf", str(include_any_flags)])
-        if skipped_flags:
+        # -F 0 is the documented way to keep secondary and supplementary
+        # records, so send the mask whenever the input holds a value.
+        if inputs.get("skipped_flags") not in (None, "", []):
             cmd.extend(["-F", str(skipped_flags)])
         if skipped_flags_all:
             cmd.extend(["-G", str(skipped_flags_all)])
@@ -228,7 +237,11 @@ class SamtoolsFastxNode(SamtoolsCommandNode):
                     {
                         "default": ["other"],
                         "options": ["other", "read1", "read2", "singletons", "nonspecific"],
-                        "description": "Read subsets to split into dedicated files",
+                        "description": (
+                            "Read subsets to split into dedicated files. A subset that is not selected here "
+                            "leaves its output an empty file; the reads that are left always go to 'reads', "
+                            "whether or not 'other' is selected. Index reads need write_index_reads"
+                        ),
                     },
                 ),
                 "default_quality": (
@@ -270,7 +283,15 @@ class SamtoolsFastxNode(SamtoolsCommandNode):
                 ),
                 "skipped_flags": (
                     "STRING",
-                    {"default": "", "description": "Comma-separated SAM flags to exclude", "advanced": True},
+                    {
+                        "default": "",
+                        "description": (
+                            "Comma-separated SAM flags to exclude. This list replaces the samtools default "
+                            "SECONDARY,SUPPLEMENTARY (2304), so name those two as well to keep leaving them "
+                            "out; 0 keeps every record"
+                        ),
+                        "advanced": True,
+                    },
                 ),
                 "skipped_flags_all": (
                     "STRING",

@@ -49,7 +49,7 @@ class MinigraphNode(PangenomicsCommandContract):
         validation = _positive_int(inputs.get("threads", 8), "threads", 8)
         if isinstance(validation, str):
             return validation
-        preset = str(inputs.get("preset", "ggs" if mode == "construct" else "asm") or "")
+        preset = str(inputs.get("preset") or ("ggs" if mode == "construct" else "asm"))
         if mode == "construct":
             if preset != "ggs":
                 return "construct mode requires the documented ggs preset"
@@ -115,7 +115,11 @@ class MinigraphNode(PangenomicsCommandContract):
                 "query_fasta": ("FASTA", {"description": "Query FASTA (for align mode)"}),
                 "preset": (
                     "STRING",
-                    {"default": "ggs", "options": ["ggs", "asm", "lr"], "description": "ggs for construction; asm/lr for mapping"},
+                    {
+                        "default": "",
+                        "options": ["", "ggs", "asm", "lr"],
+                        "description": "ggs for construction; asm/lr for mapping; empty takes ggs or asm by mode",
+                    },
                 ),
             },
             "hidden": {

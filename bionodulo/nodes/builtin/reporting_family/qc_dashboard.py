@@ -26,18 +26,56 @@ def _optional_path(value: Any, *, label: str, directory: bool = False) -> Path |
 
 
 def _parse_flagstat_metrics(path: Path) -> dict[str, str]:
+    """Read samtools flagstat.
+
+    The "in total" line counts every record, secondary and supplementary ones
+    included, so the reads are taken from the "primary" line and the percentage
+    beside them from "primary mapped", which has the same denominator.
+    """
     metrics: dict[str, str] = {}
+    counts: dict[str, float] = {}
+    mapped_percent = ""
     for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
         stripped = line.strip()
+        if not stripped:
+            continue
+        percent = stripped.split("(", 1)[1].split("%", 1)[0] + "%" if "(" in stripped else ""
         if " in total" in stripped:
-            metrics["Total Reads"] = stripped.split()[0]
+            counts["total"] = _flagstat_count(stripped)
+        elif " primary mapped (" in stripped:
+            metrics["Primary mapped %"] = percent
         elif " mapped (" in stripped:
-            metrics["Mapped %"] = stripped.split("(", 1)[1].split("%", 1)[0] + "%"
-        elif " properly paired" in stripped and "(" in stripped:
-            metrics["Properly Paired"] = stripped.split("(", 1)[1].split("%", 1)[0] + "%"
+            mapped_percent = percent
+        elif stripped.endswith(" primary"):
+            counts["primary"] = _flagstat_count(stripped)
+        elif stripped.endswith(" secondary"):
+            counts["secondary"] = _flagstat_count(stripped)
+        elif stripped.endswith(" supplementary"):
+            counts["supplementary"] = _flagstat_count(stripped)
+        elif " properly paired" in stripped and percent:
+            metrics["Properly Paired"] = percent
+    reads = counts.get("primary")
+    if reads is None and "total" in counts:
+        reads = counts["total"] - counts.get("secondary", 0.0) - counts.get("supplementary", 0.0)
+    if reads is not None:
+        metrics["Total Reads"] = str(int(reads))
+    if "Primary mapped %" not in metrics and mapped_percent:
+        metrics["Mapped %"] = mapped_percent
     if not metrics:
         raise ValueError(f"Alignment stats do not contain recognizable flagstat metrics: {path}")
-    return metrics
+    return _ordered_flagstat(metrics)
+
+
+def _flagstat_count(line: str) -> float:
+    try:
+        return float(line.split()[0])
+    except (IndexError, ValueError):
+        return 0.0
+
+
+def _ordered_flagstat(metrics: dict[str, str]) -> dict[str, str]:
+    order = ("Total Reads", "Primary mapped %", "Mapped %", "Properly Paired")
+    return {key: metrics[key] for key in order if key in metrics}
 
 
 def _parse_variant_metrics(path: Path) -> dict[str, str]:
@@ -81,7 +119,8 @@ def _first_numeric_metric(metrics: dict[str, str], *keys: str) -> float | None:
 
 
 def _add_read_retention(metrics: dict[str, str]) -> None:
-    raw = _first_numeric_metric(metrics, "raw_reads", "total_reads", "input_reads", "reads_before")
+    # Not total_reads: flagstat counts alignment records there, not raw reads.
+    raw = _first_numeric_metric(metrics, "raw_reads", "input_reads", "reads_before")
     retained = _first_numeric_metric(metrics, "trimmed_reads", "filtered_reads", "retained_reads", "reads_after")
     if raw is None or retained is None or raw <= 0:
         return
@@ -91,7 +130,8 @@ def _add_read_retention(metrics: dict[str, str]) -> None:
     metrics.setdefault("Read Loss", f"{100 - retention:.2f}%")
 
 
-def _coverage_rows(path: Path, *, max_rows: int = 100) -> list[tuple[str, str, float]]:
+def _coverage_rows(path: Path, *, max_rows: int | None = None) -> list[tuple[str, str, float]]:
+    """Every depth bin of the table: a histogram cut short would misstate the tail."""
     header, body = read_table_rows(path, max_body_rows=max_rows)
     normalized = [cell.strip().lower() for cell in header]
     if "depth" not in normalized or "count" not in normalized:
@@ -120,6 +160,7 @@ class QCDashboardNode(ReportingNode):
     """Render common QC metrics with strict JSON and coverage parsing."""
 
     NODE_ID = "qc_dashboard"
+    CACHE_VERSION = "1.0.0-flagstat"
     DISPLAY_NAME = "QC Dashboard"
     DESCRIPTION = "Generate QC dashboards from alignment, variant, coverage, and custom statistics."
     SEARCH_ALIASES = [
@@ -142,12 +183,26 @@ class QCDashboardNode(ReportingNode):
         return {
             "required": {"run_name": ("STRING", {"default": "Run"})},
             "optional": {
-                "fastqc_dir": ("QC_REPORT_DIR", {"default": "", "advanced": True}),
+                "fastqc_dir": (
+                    "QC_REPORT_DIR",
+                    {
+                        "default": "",
+                        "advanced": True,
+                        "description": "Listed under Input Sources by name; no metric is read from it",
+                    },
+                ),
                 "alignment_stats": (
                     "FILE",
                     {"default": "", "advanced": True, "description": "Text report of samtools flagstat"},
                 ),
-                "insert_size": ("FILE", {"default": "", "advanced": True}),
+                "insert_size": (
+                    "FILE",
+                    {
+                        "default": "",
+                        "advanced": True,
+                        "description": "Listed under Input Sources by name; no metric is read from it",
+                    },
+                ),
                 "variant_stats": (
                     "FILE",
                     {

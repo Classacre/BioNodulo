@@ -303,7 +303,12 @@ def test_leaving_out_an_empty_number_never_changes_a_builtin_command(tmp_path: P
             continue
         assert with_the_text == without_it, node_id
         compared += 1
-    assert compared > 100
+    # Every node that still shows the empty text as the default of an optional
+    # number is read here. CP-153 counted 146 of them; that number falls as the
+    # shown default is replaced with the tool's own (CP-160 did so for 36 nodes,
+    # CP-165 for one more), so this floor follows it down. It is a floor on the
+    # reach of the test, not on the fault: 96 nodes are compared now.
+    assert compared > 90, compared
 
 
 @pytest.mark.parametrize("values", [[50, 90], (50, 90), [], 50])

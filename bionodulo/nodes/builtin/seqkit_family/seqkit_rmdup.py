@@ -13,11 +13,12 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.core.paths import step_path_refusal
+from bionodulo.nodes.builtin._generated_inputs import ExtraFiles, input_refusal
 
 from .adapter import SeqkitBase
 
 
-class SeqkitRmdupNode(SeqkitBase):
+class SeqkitRmdupNode(ExtraFiles, SeqkitBase):
     """remove duplicated sequences by ID/name/sequence"""
 
     NODE_ID = 'seqkit_rmdup'
@@ -25,9 +26,12 @@ class SeqkitRmdupNode(SeqkitBase):
     SUBCOMMAND = 'rmdup'
     DESCRIPTION = 'remove duplicated sequences by ID/name/sequence'
     SEARCH_ALIASES = ['seqkit', 'rmdup']
-    RETURN_TYPES = ("FILE",)
-    RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('seqkit_rmdup.out',)
+    RETURN_TYPES = ("FILE", "FILE", "FILE")
+    RETURN_NAMES = ("output", "dup_num_file", "dup_seqs_file")
+    OUTPUT_FILENAMES = ('seqkit_rmdup.out', 'seqkit_rmdup.dup_num_file', 'seqkit_rmdup.dup_seqs_file')
+    CACHE_VERSION = '2.13.0-files'
+    EXTRA_FILES = ('dup_num_file', 'dup_seqs_file')
+    INPUT_RULES = (('only_one', 'by_name', 'by_seq'), ('needs', 'only_positive_strand', 'by_seq'))
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -64,6 +68,9 @@ class SeqkitRmdupNode(SeqkitBase):
             refusal = step_path_refusal(name, str(value))
             if refusal is not None:
                 return refusal
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
         return True
 
     @classmethod
@@ -75,7 +82,7 @@ class SeqkitRmdupNode(SeqkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('sequence',):
+                if name in ('sequence', 'dup_num_file', 'dup_seqs_file'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -90,6 +97,10 @@ class SeqkitRmdupNode(SeqkitBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
+        if inputs.get('dup_num_file'):
+            command.extend(['--dup-num-file', str(output_dir / str(inputs['dup_num_file']))])
+        if inputs.get('dup_seqs_file'):
+            command.extend(['--dup-seqs-file', str(output_dir / str(inputs['dup_seqs_file']))])
         command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('sequence', "")))
         return command

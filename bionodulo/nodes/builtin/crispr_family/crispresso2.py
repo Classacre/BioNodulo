@@ -160,12 +160,13 @@ class CRISPRESSO2Node(CrisprCommandNode):
             command.extend(["-r2", path_value(inputs["r2"])])
         if inputs.get("guide_seq") not in (None, ""):
             command.extend(["-g", str(inputs["guide_seq"])])
+        # Joined with "=": argparse reads a separate value that starts with a
+        # minus sign and is not a plain negative number, such as the documented
+        # list "-3,-17", as another option and stops.
         command.extend(
             [
-                "-wc",
-                str(inputs.get("quant_window_center", "-3")),
-                "-w",
-                str(inputs.get("quant_window_size", "1")),
+                f"--quantification_window_center={inputs.get('quant_window_center', '-3')}",
+                f"--quantification_window_size={inputs.get('quant_window_size', '1')}",
             ]
         )
         return command

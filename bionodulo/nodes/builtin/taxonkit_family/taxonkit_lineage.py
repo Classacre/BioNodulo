@@ -45,7 +45,7 @@ class TaxonkitLineageNode(TaxonkitBase):
                 "show_rank": ('BOOLEAN', {'description': 'appending rank of taxids', 'default': False}),
                 "show_status_code": ('BOOLEAN', {'description': 'show status code before lineage', 'default': False}),
                 "taxid_field": ('INT', {'description': 'field index of taxid. input data should be tab-separated', 'default': 1}),
-                "data_dir": ('STRING', {'description': 'directory containing nodes.dmp and names.dmp'}),
+                "data_dir": ('STRING', {'description': 'folder with nodes.dmp, names.dmp, merged.dmp and delnodes.dmp of the NCBI taxonomy. Needed unless the machine has them in ~/.taxonkit or TAXONKIT_DB names their folder. Give the full path of the folder.'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

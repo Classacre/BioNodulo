@@ -34,7 +34,7 @@ class UnikmerSplitNode(UnikmerBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input k-mer file (.unik) or FASTA/Q file'}),
+                'input': ("FILE", {"description": 'Input k-mer file (.unik)'}),
 
             },
             "optional": {
@@ -42,6 +42,7 @@ class UnikmerSplitNode(UnikmerBase):
                 "force": ('BOOLEAN', {'description': 'overwrite output directory', 'default': False}),
                 "repeated": ('BOOLEAN', {'description': 'split for further printing duplicate k-mers', 'default': False}),
                 "unique": ('BOOLEAN', {'description': 'split for further removing duplicate k-mers', 'default': False}),
+                "data_dir": ('DIRECTORY', {'description': 'Folder with nodes.dmp and merged.dmp of the NCBI taxonomy, for k-mers with TaxIds. Without it the tool looks in ~/.unikmer or the folder UNIKMER_DB names'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

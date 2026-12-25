@@ -658,7 +658,7 @@ def test_beagle_renders_phasing_imputation_command_outputs_and_validation(tmp_pa
         "ln",
         "-s",
         "reference panel.vcf.gz",
-        "/work/beagle/ref.vcf_bgzip",
+        "/work/beagle/ref.vcf.gz",
         "&&",
         "ln",
         "-s",
@@ -667,7 +667,7 @@ def test_beagle_renders_phasing_imputation_command_outputs_and_validation(tmp_pa
         "&&",
         "beagle",
         "gt=/work/beagle/tmp.gz",
-        "ref=/work/beagle/ref.vcf_bgzip",
+        "ref=/work/beagle/ref.vcf.gz",
         "map=plink genetic.map",
         "chrom=22:100-",
         "excludesamples=excluded samples.txt",
@@ -728,6 +728,11 @@ def test_beagle_renders_phasing_imputation_command_outputs_and_validation(tmp_pa
         "/work/beagle/out.vcf.gz",
         "/work/beagle/phased_imputed.vcf.gz",
     ]
+
+    # An uncompressed panel keeps its name, whatever an older workflow stored for its format.
+    for chosen in ("vcf", "vcf_bgzip"):
+        plain = node_class.render_command({"gt": "study.vcf", "ref": "panel.vcf", "ref_ext": chosen, "output": "/work/beagle"})
+        assert "ref=/work/beagle/ref.vcf" in plain
 
     assert node_class.PLAN_OUTPUTS({"out_format": "vcf_bgzip", "output_log": True}, tmp_path) == [
         tmp_path / "beagle" / "phased_imputed.vcf.gz",
@@ -794,18 +799,14 @@ def test_breseq_renders_detect_annotate_commands_outputs_and_validation(tmp_path
         "/work/breseq/results/output/output.gd",
         "/work/breseq/output.gd",
         "&&",
-        "cp",
-        "/work/breseq/results/output/index.html",
-        "/work/breseq/report.html",
-        "&&",
         "mkdir",
         "-p",
-        "/work/breseq/report_extra_files",
+        "/work/breseq/report",
         "&&",
         "cp",
         "-R",
         "/work/breseq/results/output/.",
-        "/work/breseq/report_extra_files",
+        "/work/breseq/report",
         "&&",
         "tar",
         "-zcf",
@@ -872,7 +873,7 @@ def test_breseq_renders_detect_annotate_commands_outputs_and_validation(tmp_path
     ]
 
     assert node_class.PLAN_OUTPUTS({"mode": "detect", "formats": ["html", "log", "gd", "zip"]}, tmp_path) == [
-        tmp_path / "breseq" / "report.html",
+        tmp_path / "breseq" / "report" / "index.html",
         tmp_path / "breseq" / "output.gd",
         tmp_path / "breseq" / "results.tar.gz",
         tmp_path / "breseq" / "log.txt",

@@ -387,8 +387,24 @@ class DataValidatorNode(WorkflowEnhancementContract):
                 ),
                 "min_size_bytes": ("INT", {"default": 0, "min": 0}),
                 "max_size_bytes": ("INT", {"default": 0, "min": 0}),
-                "required_fields": ("STRING", {"default": "", "description": "Comma-separated required fields"}),
-                "min_records": ("INT", {"default": 0, "min": 0}),
+                "required_fields": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": "Comma-separated required fields; csv, tsv, json and yaml only",
+                    },
+                ),
+                "min_records": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "description": (
+                            "Smallest number of records the file must hold: sequences, variants, table rows or "
+                            "lines of text. Formats without records, such as bam and directory, cannot be checked"
+                        ),
+                    },
+                ),
                 "checksum_expected": ("STRING", {"default": "", "description": "Expected SHA-256 checksum"}),
                 "fail_on_error": ("BOOLEAN", {"default": True}),
             },
@@ -429,10 +445,7 @@ class DataValidatorNode(WorkflowEnhancementContract):
                 required_fields,
             )
             if passed and min_records > 0:
-                records = self._record_count(report)
-                if records < min_records:
-                    report["errors"].append(f"Too few records: {records} (min: {min_records})")
-                    passed = False
+                passed = self._check_min_records(report, min_records, expected_format)
             if passed and checksum_expected:
                 report["errors"].append("Checksum validation is not supported for multiple inputs")
                 passed = False
@@ -446,10 +459,7 @@ class DataValidatorNode(WorkflowEnhancementContract):
                 if passed and checksum_expected:
                     passed = self._verify_checksum(path, checksum_expected, report)
                 if passed and min_records > 0:
-                    records = self._record_count(report)
-                    if records < min_records:
-                        report["errors"].append(f"Too few records: {records} (min: {min_records})")
-                        passed = False
+                    passed = self._check_min_records(report, min_records, expected_format)
                 if passed and required_fields:
                     passed = self._check_required_fields(path, expected_format, required_fields, report)
 
@@ -487,10 +497,26 @@ class DataValidatorNode(WorkflowEnhancementContract):
             and all(isinstance(item, (str, Path)) for item in data)
         )
 
+    @classmethod
+    def _check_min_records(cls, report: dict[str, Any], min_records: int, expected_format: str) -> bool:
+        records = cls._record_count(report)
+        if records is None:
+            fmt = report.get("checks", {}).get("detected_format", expected_format)
+            report["errors"].append(f"min_records cannot be checked for {fmt}: it has no record count")
+            return False
+        if records < min_records:
+            report["errors"].append(f"Too few records: {records} (min: {min_records})")
+            return False
+        return True
+
     @staticmethod
-    def _record_count(report: dict[str, Any]) -> int:
+    def _record_count(report: dict[str, Any]) -> int | None:
+        """The number of records the format counts, or None when it counts none."""
         checks = report.get("checks", {})
-        return int(checks.get("record_count", checks.get("row_count", checks.get("variant_count", 0))) or 0)
+        for key in ("record_count", "row_count", "variant_count", "line_count"):
+            if key in checks:
+                return int(checks[key] or 0)
+        return None
 
     def _materialize_input(self, data: Any, context: Any) -> Path | None:
         if data is None:
@@ -538,7 +564,7 @@ class DataValidatorNode(WorkflowEnhancementContract):
             report["warnings"].extend(f"Input {index} ({path}): {warning}" for warning in file_report["warnings"])
 
             total_size += int(file_report["checks"].get("file_size_bytes", 0) or 0)
-            total_records += self._record_count(file_report)
+            total_records += self._record_count(file_report) or 0
             file_reports.append(file_report)
 
         report["checks"]["file_count"] = len(paths)
@@ -651,10 +677,10 @@ class DataValidatorNode(WorkflowEnhancementContract):
         return True
 
     @staticmethod
-    def _open_text(path: Path) -> Any:
+    def _open_text(path: Path, newline: str | None = None) -> Any:
         if path.suffix.lower() == ".gz":
-            return gzip.open(path, "rt", encoding="utf-8", errors="replace")
-        return path.open("r", encoding="utf-8", errors="replace")
+            return gzip.open(path, "rt", encoding="utf-8", errors="replace", newline=newline)
+        return path.open("r", encoding="utf-8", errors="replace", newline=newline)
 
     @classmethod
     def _read_text_lines(cls, path: Path) -> list[str]:
@@ -724,13 +750,21 @@ class DataValidatorNode(WorkflowEnhancementContract):
     def _validate_vcf(self, path: Path, report: dict[str, Any]) -> bool:
         header_lines = 0
         variant_count = 0
+        first_line = ""
+        column_header = False
         for line in self._read_text_lines(path):
+            if not first_line and line.strip():
+                first_line = line
             if line.startswith("#"):
                 header_lines += 1
+                column_header = column_header or line.startswith("#CHROM")
             elif line.strip():
                 variant_count += 1
-        if header_lines == 0:
-            report["errors"].append("VCF: no header lines found")
+        if not first_line.startswith("##fileformat=VCF"):
+            report["errors"].append("VCF: the file must start with a ##fileformat=VCFv4.x line")
+            return False
+        if not column_header:
+            report["errors"].append("VCF: the #CHROM column header line is missing")
             return False
         report["checks"]["header_lines"] = header_lines
         report["checks"]["variant_count"] = variant_count
@@ -743,9 +777,19 @@ class DataValidatorNode(WorkflowEnhancementContract):
         if magic == b"BAM\1":
             report["checks"]["bam_container"] = "uncompressed"
         elif magic.startswith(b"\x1f\x8b"):
+            try:
+                with gzip.open(path, "rb") as handle:
+                    inner = handle.read(4)
+            except OSError as exc:
+                report["errors"].append(f"BAM validation error: {exc}")
+                return False
+            if inner != b"BAM\1":
+                report["errors"].append("BAM: the compressed file does not start with a BAM header")
+                return False
             report["checks"]["bam_container"] = "bgzf_or_gzip"
         else:
-            report["warnings"].append("BAM: file does not start with recognized BAM or BGZF magic; cannot deeply validate here")
+            report["errors"].append("BAM: file does not start with BAM or BGZF magic")
+            return False
         report["checks"]["format_valid"] = True
         return True
 
@@ -757,9 +801,9 @@ class DataValidatorNode(WorkflowEnhancementContract):
 
     def _validate_delimited(self, path: Path, report: dict[str, Any], *, delimiter: str, label: str) -> bool:
         try:
-            with path.open(newline="", encoding="utf-8", errors="replace") as handle:
+            with self._open_text(path, newline="") as handle:
                 rows = list(csv.reader(handle, delimiter=delimiter))
-        except csv.Error as exc:
+        except (csv.Error, OSError) as exc:
             report["errors"].append(f"{label}: {exc}")
             return False
         if not rows:
@@ -772,8 +816,9 @@ class DataValidatorNode(WorkflowEnhancementContract):
 
     def _validate_json(self, path: Path, report: dict[str, Any]) -> bool:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
+            with self._open_text(path) as handle:
+                data = json.loads(handle.read())
+        except (json.JSONDecodeError, OSError) as exc:
             report["errors"].append(f"JSON validation error: {exc}")
             return False
         if isinstance(data, list):
@@ -786,7 +831,8 @@ class DataValidatorNode(WorkflowEnhancementContract):
     def _validate_yaml(self, path: Path, report: dict[str, Any]) -> bool:
         import yaml
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            with self._open_text(path) as handle:
+                data = yaml.safe_load(handle.read())
         except Exception as exc:
             report["errors"].append(f"YAML validation error: {exc}")
             return False
@@ -823,18 +869,27 @@ class DataValidatorNode(WorkflowEnhancementContract):
         fields: set[str] = set()
         if fmt in {"csv", "tsv"}:
             delimiter = "\t" if fmt == "tsv" else ","
-            with path.open(newline="", encoding="utf-8", errors="replace") as handle:
+            with self._open_text(path, newline="") as handle:
                 rows = csv.reader(handle, delimiter=delimiter)
                 fields = set(next(rows, []))
-        elif fmt == "json":
-            data = json.loads(path.read_text(encoding="utf-8"))
+        elif fmt in {"json", "yaml"}:
+            with self._open_text(path) as handle:
+                text = handle.read()
+            if fmt == "json":
+                data = json.loads(text)
+            else:
+                import yaml
+
+                data = yaml.safe_load(text)
             if isinstance(data, dict):
                 fields = set(data.keys())
             elif isinstance(data, list) and data and isinstance(data[0], dict):
                 fields = set(data[0].keys())
         else:
-            report["warnings"].append(f"Required fields are not supported for {fmt}")
-            return True
+            report["errors"].append(
+                f"Required fields can only be checked for csv, tsv, json and yaml, not for {fmt}"
+            )
+            return False
 
         missing = [field for field in required_fields if field not in fields]
         if missing:

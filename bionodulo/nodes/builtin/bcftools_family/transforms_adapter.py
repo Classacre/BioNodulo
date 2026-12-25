@@ -201,6 +201,26 @@ class BCFtoolsNormNode(CoreFixedVcfOutputNode):
         optional = dict(COMMON_FILTER_INPUTS)
         optional.update(
             {
+                "include": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "Normalize only the records that match; the others stay in the output unchanged "
+                            "(use filter or view to remove records)"
+                        ),
+                    },
+                ),
+                "exclude": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "Do not normalize the records that match; they stay in the output unchanged "
+                            "(use filter or view to remove records)"
+                        ),
+                    },
+                ),
                 "reference": ("FASTA", {"default": "", "description": "Reference used for left alignment"}),
                 "reference_index": ("FASTA_INDEX", {"default": "", "description": "Exact <reference>.fai"}),
                 "check_ref": ("STRING", {"default": "", "options": ["", "e", "w", "x", "s", "wx", "ws"]}),
@@ -436,6 +456,13 @@ class BCFtoolsConcatNode(CoreFixedVcfOutputNode):
             return "ligate_force and ligate_warn require ligate"
         if naive and (ligate or inputs.get("allow_overlaps")):
             return "naive mode cannot be combined with ligation or overlap processing"
+        if naive:
+            for name in as_list(inputs.get("input_files")):
+                if name.lower().endswith((".vcf", ".bcf", ".bcf.gz")):
+                    return (
+                        f"{name} cannot be used in naive mode: it copies compressed blocks into a VCF.gz "
+                        "output, so give .vcf.gz inputs or turn naive and naive_force off"
+                    )
         if inputs.get("allow_overlaps") and ligate:
             return "allow_overlaps and ligate modes are mutually exclusive"
         if inputs.get("ligate_force") and inputs.get("ligate_warn"):
@@ -561,7 +588,7 @@ class BCFtoolsIsecNode(CoreFixedVcfOutputNode):
 
     LEGACY_NODE_ID = "bcftools_isec"
     DISPLAY_NAME = "BCFtools Isec"
-    DESCRIPTION = "Create a selected compressed-VCF intersection, union, or complement"
+    DESCRIPTION = "Write the records of one VCF that are shared with, or missing from, the other VCFs"
     SEARCH_ALIASES = ["BioNodulo builtin", "bcftools", "isec", "VCF intersection", "VCF complement"]
     RETURN_NAMES = ("isec_vcf",)
     OUTPUT_FILENAME = "isec.vcf.gz"
@@ -576,9 +603,25 @@ class BCFtoolsIsecNode(CoreFixedVcfOutputNode):
                 "input_indexes": ("VCF_INDEX", {"multiple": True, "description": "One colocated index per VCF"}),
             },
             "optional": {
-                "nfiles": ("STRING", {"default": "", "description": "[+-=]N or ~BITMAP selection"}),
+                "nfiles": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": "[+-=]N or ~BITMAP: in how many or which inputs a site must be; default all",
+                    },
+                ),
                 "complement": ("BOOLEAN", {"default": False}),
-                "write": ("INT", {"default": 1, "min": 1}),
+                "write": (
+                    "INT",
+                    {
+                        "default": 1,
+                        "min": 1,
+                        "description": (
+                            "Number of the input whose records are written; records it does not have are not "
+                            "in the output"
+                        ),
+                    },
+                ),
                 "collapse": (
                     "STRING",
                     {"default": "none", "options": ["snps", "indels", "both", "all", "some", "none", "id"]},
@@ -617,6 +660,8 @@ class BCFtoolsIsecNode(CoreFixedVcfOutputNode):
             return "write must select exactly one existing input file"
         if inputs.get("complement") and inputs.get("nfiles"):
             return "complement and nfiles are mutually exclusive"
+        if inputs.get("complement") and write != 1:
+            return f"complement cannot be combined with write {write}: bcftools isec can then only write input 1"
         return True
 
     @classmethod

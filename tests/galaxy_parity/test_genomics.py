@@ -210,9 +210,9 @@ def test_roary_renders_default_command_and_outputs(tmp_path: Path) -> None:
         "-g 50000 -t 11 -iv 1.5 sample_one.gff sample-two.gff"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
-        tmp_path / "roary" / "summary_statistics.txt",
-        tmp_path / "roary" / "core_gene_alignment.aln",
-        tmp_path / "roary" / "gene_presence_absence.csv",
+        tmp_path / "roary" / "out" / "summary_statistics.txt",
+        tmp_path / "roary" / "out" / "core_gene_alignment.aln",
+        tmp_path / "roary" / "out" / "gene_presence_absence.csv",
     ]
 
 
@@ -241,13 +241,13 @@ def test_roary_renders_split_paralogs_and_optional_outputs(tmp_path: Path) -> No
         {"outputs": ["abg_fa", "abg_nw", "accgraph", "pangenomeref"]},
         tmp_path,
     ) == [
-        tmp_path / "roary" / "summary_statistics.txt",
-        tmp_path / "roary" / "core_gene_alignment.aln",
-        tmp_path / "roary" / "gene_presence_absence.csv",
-        tmp_path / "roary" / "accessory_binary_genes.fa",
-        tmp_path / "roary" / "accessory_binary_genes.fa.newick",
-        tmp_path / "roary" / "accessory_graph.dot",
-        tmp_path / "roary" / "pan_genome_reference.fa",
+        tmp_path / "roary" / "out" / "summary_statistics.txt",
+        tmp_path / "roary" / "out" / "core_gene_alignment.aln",
+        tmp_path / "roary" / "out" / "gene_presence_absence.csv",
+        tmp_path / "roary" / "out" / "accessory_binary_genes.fa",
+        tmp_path / "roary" / "out" / "accessory_binary_genes.fa.newick",
+        tmp_path / "roary" / "out" / "accessory_graph.dot",
+        tmp_path / "roary" / "out" / "pan_genome_reference.fa",
     ]
 
 

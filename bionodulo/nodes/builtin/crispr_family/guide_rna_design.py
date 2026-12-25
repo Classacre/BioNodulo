@@ -78,6 +78,7 @@ class GuideRNADesignNode(BaseNode):
     """Run BioNodulo's bounded pure-Python guide and candidate off-target scan."""
 
     NODE_ID = "guide_rna_design"
+    CACHE_VERSION = "1.0.0-minusstrand"
     DISPLAY_NAME = "Guide RNA Design"
     CATEGORY = "crispr"
     DESCRIPTION = "Design candidate CRISPR/Cas9 guides with BioNodulo's internal sequence scanner."
@@ -250,8 +251,12 @@ class GuideRNADesignNode(BaseNode):
             guide_start = int(guide["start"])
             for contig, sequence in records.items():
                 for offset in range(0, len(sequence) - guide_length - pam_length + 1):
-                    candidate = sequence[offset : offset + guide_length].upper()
-                    candidate_pam = sequence[offset + guide_length : offset + guide_length + pam_length].upper()
+                    window = sequence[offset : offset + guide_length + pam_length].upper()
+                    candidate = window[:guide_length]
+                    candidate_pam = window[guide_length:]
+                    # Read on the other strand the whole window turns around, so
+                    # the PAM of a minus-strand site lies at its left end here.
+                    reverse = _reverse_complement(window)
                     cls._append_off_target(
                         off_targets,
                         guide,
@@ -276,8 +281,8 @@ class GuideRNADesignNode(BaseNode):
                         guide_start,
                         contig,
                         offset,
-                        _reverse_complement(candidate),
-                        _reverse_complement(candidate_pam),
+                        reverse[:guide_length],
+                        reverse[guide_length:],
                         pam,
                         "-",
                         guide_length,

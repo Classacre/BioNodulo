@@ -46,19 +46,27 @@ class EmbossCutseqNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "from": ('INT', {'description': 'Start of region to delete'}),
-                "to": ('INT', {'description': 'End of region to delete'}),
+                "from": ('INT', {'min': 1, 'description': 'First position of the region to remove; left empty, the start of the sequence'}),
+                "to": ('INT', {'min': 1, 'description': 'Last position of the region to remove; left empty, the end of the sequence'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if inputs.get("from") in (None, "") and inputs.get("to") in (None, ""):
+            return "from and to are both empty, which cuts away the whole sequence: give one or both of them"
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['cutseq']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

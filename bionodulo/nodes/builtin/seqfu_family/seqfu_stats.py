@@ -54,7 +54,7 @@ class SeqfuStatsNode(SeqfuBase):
             },
             "optional": {
                 "threads": ("INT", {"default": 4, "min": 1, "max": 64}),
-                "gc": ("BOOLEAN", {"default": False, "description": "Also print %GC"}),
+                "gc": ("BOOLEAN", {"default": False, "description": "Also print the GC content (column %GC, a fraction from 0 to 1)"}),
                 "index": (
                     "BOOLEAN",
                     {"default": False, "description": "Also print contig index (L50, L90)"},

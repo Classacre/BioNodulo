@@ -9,6 +9,9 @@ from .adapter import EMBOSS_VERSION, EmbossBase
 # EMBOSS transeq -frame accepts the three forward frames, the three reverse
 # frames, and 6 for all six.  Reject anything else before it reaches the tool.
 TRANSEQ_FRAMES = ("1", "2", "3", "-1", "-2", "-3", "6")
+# transeq.acd lists its genetic codes one by one and leaves 7, 8 and 17 to 20 out,
+# so those numbers stop the program instead of translating anything.
+TRANSEQ_TABLES = (0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16, 21, 22, 23)
 
 
 class EmbossTranseqNode(EmbossBase):
@@ -70,7 +73,10 @@ class EmbossTranseqNode(EmbossBase):
                         "default": 0,
                         "min": 0,
                         "max": 23,
-                        "description": "EMBOSS/NCBI genetic code table number (0 = Standard)",
+                        "description": (
+                            "EMBOSS/NCBI genetic code table number (0 = Standard); "
+                            "0 to 6, 9 to 16 and 21 to 23"
+                        ),
                     },
                 ),
                 "trim": (
@@ -80,6 +86,21 @@ class EmbossTranseqNode(EmbossBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        table = inputs.get("table")
+        if table not in (None, ""):
+            try:
+                code = int(table)
+            except (TypeError, ValueError):
+                code = None
+            if code is not None and code not in TRANSEQ_TABLES:
+                return (
+                    f"table {code} is not a genetic code transeq knows; use 0 to 6, "
+                    "9 to 16 or 21 to 23."
+                )
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

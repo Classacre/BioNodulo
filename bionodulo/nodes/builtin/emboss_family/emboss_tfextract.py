@@ -1,4 +1,4 @@
-"""EMBOSS tfextract: Process TRANSFAC transcription factor database for use by tfscan.
+"""EMBOSS tfextract: Process TRANSFAC transcription factor database for use by tfscan. Returns an empty file.
 
 Generated from the suite's own ACD definition for tfextract in the pinned
 emboss==6.6.0 image. ACD SHA-256: 5e03e2f605ea981a10a563b1cbf2a607e4ac7794472d5350563e3ea13163b705
@@ -15,12 +15,12 @@ from .adapter import EMBOSS_VERSION, EmbossBase
 
 
 class EmbossTfextractNode(EmbossBase):
-    """Process TRANSFAC transcription factor database for use by tfscan"""
+    """Process TRANSFAC transcription factor database for use by tfscan. Returns an empty file"""
 
     NODE_ID = 'emboss_tfextract'
     DISPLAY_NAME = 'EMBOSS tfextract'
     CATEGORY = "emboss"
-    DESCRIPTION = 'Process TRANSFAC transcription factor database for use by tfscan'
+    DESCRIPTION = 'Process TRANSFAC transcription factor database for use by tfscan. Returns an empty file'
     SEARCH_ALIASES = ["emboss", 'tfextract']
     RETURN_TYPES = ('FILE',)
     RETURN_NAMES = ('stdout',)
@@ -44,7 +44,7 @@ class EmbossTfextractNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'infile': ("FILE", {"description": 'Transfac database sites file'}),
+                'infile': ("FILE", {"description": "Transfac database sites file. The tables made from it go into the data folder of the environment, where a later tfscan finds them; this node returns only the program's screen output, and that is empty"}),
             },
             "optional": {
 
@@ -57,8 +57,10 @@ class EmbossTfextractNode(EmbossBase):
         command = ['tfextract']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

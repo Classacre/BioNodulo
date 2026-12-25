@@ -43,6 +43,7 @@ class SamtoolsSamToBamNode(SamtoolsCommandNode):
     CITATION_URLS = SAMTOOLS_GALAXY_CITATION_URLS
     CITATION_TEXT = SAMTOOLS_GALAXY_CITATION_TEXT
     VERSION = "1.23.1"
+    CACHE_VERSION = "1.23.1-pipefail"
     SHELL = True
     OUTPUT_FILENAMES = ("output.bam",)
     UPSTREAM_MANPAGE = "doc/samtools-view.1"
@@ -56,6 +57,10 @@ class SamtoolsSamToBamNode(SamtoolsCommandNode):
         reference_index = str(inputs.get("reference_index", ""))
         addthreads = str(_additional_threads(inputs))
         return [
+            "set",
+            "-o",
+            "pipefail",
+            "&&",
             "samtools",
             "view",
             "-b",
@@ -101,7 +106,12 @@ class SamtoolsSamToBamNode(SamtoolsCommandNode):
             "optional": {
                 "memory_mb": (
                     "INT",
-                    {"default": 768, "min": 1, "description": "Memory per sort thread in MB", "advanced": True},
+                    {
+                        "default": 768,
+                        "min": 1,
+                        "description": "Memory budget per thread in MB; samtools sort gets 75% of it",
+                        "advanced": True,
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},

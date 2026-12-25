@@ -9,6 +9,7 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
@@ -46,22 +47,50 @@ class EmbossJaspscanNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "menu": ('STRING', {'options': ['C'], 'default': 'C', 'description': 'Matrix set'}),
+                "menu": ('STRING', {'options': ['C', 'F', 'P', 'N', 'O', 'S'], 'default': 'C', 'description': 'Matrix set. Values: C = Core, F = Fam, P = Phylofacts, N = CNE, O = POLII, S = SPLICE'}),
                 "matrices": ('STRING', {'default': 'all', 'description': 'Comma separated matrix list'}),
                 "threshold": ('FLOAT', {'default': 80.0, 'description': 'Threshold percentage'}),
                 "exclude": ('STRING', {'description': 'Comma separated matrix list for exclusion'}),
                 "both": ('BOOLEAN', {'default': False, 'description': 'Scan both strands'}),
+                'jaspar_data': ('DIRECTORY', {"description": 'Folder of JASPAR matrices as jaspextract writes it, holding JASPAR_CORE and the other sets. The EMBOSS package brings none: left empty, the run stops unless jaspextract was run on the installation'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    # EMBOSSRC names the folder EMBOSS reads an .embossrc from: the step's own.
+    ENV_VARS = {"EMBOSSRC": "."}
+    RUN_IN_NODE_OUTPUT_DIR = True
+    JASPAR_FOLDERS = {
+        "C": "JASPAR_CORE", "F": "JASPAR_FAM", "P": "JASPAR_PHYLOFACTS",
+        "N": "JASPAR_CNE", "O": "JASPAR_POLII", "S": "JASPAR_SPLICE",
+    }
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Name the folder of jaspar_data as the data folder of this run."""
+        settings = outputs[0].parent / ".embossrc"
+        settings.unlink(missing_ok=True)
+        given = str(inputs.get("jaspar_data") or "").strip()
+        if not given:
+            return
+        folder = Path(given).expanduser().resolve()
+        matrix_list = f"{cls.JASPAR_FOLDERS[str(inputs.get('menu') or 'C')]}/matrix_list.txt"
+        if not (folder / matrix_list).is_file() or '"' in str(folder):
+            raise ValueError(
+                f"jaspar_data: {folder} holds no {matrix_list}. Give the folder jaspextract wrote the "
+                "matrices into, or choose another matrix set in menu."
+            )
+        settings.write_text(f'set emboss_data "{folder.as_posix()}/"\n', encoding="utf-8")
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['jaspscan']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file
@@ -83,6 +112,8 @@ class EmbossJaspscanNode(EmbossBase):
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
                 if name in cls.PATH_INPUTS:
+                    continue
+                if name in ('jaspar_data',):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):

@@ -1,4 +1,4 @@
-"""``bFst ``: bFst is a Bayesian approach to Fst.  Importantly bFst accounts for genotype unce.
+"""``bFst ``: bFst is a Bayesian approach to Fst that accounts for genotype uncertainty by usi.
 
 Generated from the tool's own --help output in the pinned bFst 1.0.15 image.
 Help page SHA-256: a828ade1a7d76352223d5ba1ba5e1deebf5a84644962184dcc6efc4094de9674
@@ -11,15 +11,17 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import VcflibBase
 
 
 class VcflibBfstNode(VcflibBase):
-    """bFst is a Bayesian approach to Fst.  Importantly bFst accounts for genotype uncertainty in the model using genotype likelihoods."""
+    """bFst is a Bayesian approach to Fst that accounts for genotype uncertainty by using genotype likelihoods. In 1.0.15 columns 3 and 4 of its table hold t"""
 
     NODE_ID = 'vcflib_bfst'
     DISPLAY_NAME = 'bFst'
-    DESCRIPTION = 'bFst is a Bayesian approach to Fst.  Importantly bFst accounts for genotype uncertainty in the model using genotype likelihoods.'
+    DESCRIPTION = 'bFst is a Bayesian approach to Fst that accounts for genotype uncertainty by using genotype likelihoods. In 1.0.15 columns 3 and 4 of its table hold the background group and columns 5 and 6 the target group.'
     SEARCH_ALIASES = ['bFst']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -45,6 +47,16 @@ class VcflibBfstNode(VcflibBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['bFst']
         # Required flags must be rendered too. Iterating only "optional" silently
@@ -67,5 +79,5 @@ class VcflibBfstNode(VcflibBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
-        command.append(str(inputs.get('input', "")))
+        command.extend(['--file', str(inputs.get('input', ""))])
         return command

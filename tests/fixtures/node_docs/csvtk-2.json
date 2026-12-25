@@ -1,0 +1,265 @@
+[
+ {
+  "finding": "N0235",
+  "node": "csvtk_plot",
+  "inputs": {
+   "table": "{tmp}/t.tsv"
+  },
+  "has": [
+   "csvtk\nplot\nhist\n",
+   "/csvtk_plot/csvtk_plot.png"
+  ],
+  "files": [
+   "csvtk_plot.png"
+  ],
+  "why": "plot alone only prints help and writes no file; the histogram is the default plot, saved as PNG.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/plot.go"
+ },
+ {
+  "finding": "N0235",
+  "node": "csvtk_plot",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "plot_type": "box",
+   "data_field": "score",
+   "group_field": "sample"
+  },
+  "has": [
+   "csvtk\nplot\nbox\n",
+   "--data-field\nscore",
+   "--group-field\nsample"
+  ],
+  "why": "box plots the data field by group.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/box.go"
+ },
+ {
+  "finding": "N0235",
+  "node": "csvtk_plot",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "plot_type": "line",
+   "data_field_x": "pos",
+   "data_field_y": "depth"
+  },
+  "has": [
+   "csvtk\nplot\nline\n",
+   "--data-field-x\npos",
+   "--data-field-y\ndepth"
+  ],
+  "lacks": [
+   "--data-field\n"
+  ],
+  "why": "line needs its two columns and has no data field.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/line.go"
+ },
+ {
+  "finding": "N0235",
+  "node": "csvtk_plot",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "plot_type": "line",
+   "data_field_x": "pos"
+  },
+  "refuses": "data_field_y",
+  "why": "line stops without -y.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/line.go"
+ },
+ {
+  "finding": "N0235",
+  "node": "csvtk_plot",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "group_field": "sample",
+   "data_field_x": "pos"
+  },
+  "has": [
+   "csvtk\nplot\nhist\n"
+  ],
+  "lacks": [
+   "--group-field",
+   "--data-field-x"
+  ],
+  "why": "hist ignores the group column and does not know the line columns.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/hist.go"
+ },
+ {
+  "finding": "N0235",
+  "node": "csvtk_plot",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "format": "svg"
+  },
+  "has": [
+   "/csvtk_plot/csvtk_plot.svg"
+  ],
+  "lacks": [
+   "--format"
+  ],
+  "files": [
+   "csvtk_plot.svg"
+  ],
+  "why": "With an out file the image format comes from the file name.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/hist.go"
+ },
+ {
+  "finding": "N0235",
+  "node": "csvtk_plot",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "format": "bmp"
+  },
+  "refuses": "'format'",
+  "why": "The tool stops on a format it cannot write.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/plot.go"
+ },
+ {
+  "finding": "N0243",
+  "node": "csvtk_stats",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "columns": "x",
+   "operations": "argmax,median"
+  },
+  "refuses": "argmax",
+  "why": "With a quantile the values are sorted first and argmax is the number of values.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/summary.go"
+ },
+ {
+  "finding": "N0243",
+  "node": "csvtk_stats",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "columns": "x",
+   "operations": "min,argmin,q3"
+  },
+  "refuses": "argmin",
+  "why": "The same sorting makes argmin 1.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/summary.go"
+ },
+ {
+  "finding": "N0256",
+  "node": "csvtk_stats",
+  "inputs": {
+   "table": "{tmp}/a.csv",
+   "columns": "x",
+   "delimiter": "comma"
+  },
+  "has": [
+   "csvtk\nsummary\n-T\n"
+  ],
+  "lacks": [
+   "\n-t\n"
+  ],
+  "why": "The output is typed TSV, so a comma input still needs -T.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/summary.go"
+ },
+ {
+  "finding": "N0249",
+  "node": "csvtk_watch",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "field": "a",
+   "print_freq": 0
+  },
+  "refuses": "'print_freq' is 0",
+  "why": "With 0 the tool divides by zero.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/watch.go"
+ },
+ {
+  "finding": "N0251",
+  "node": "csvtk_split",
+  "inputs": {
+   "table": "{tmp}/data/peaks.tsv"
+  },
+  "has": [
+   "--out-prefix\npeaks-\n"
+  ],
+  "files": [
+   "csvtk_split.out",
+   "csvtk_split.out"
+  ],
+  "why": "Without a prefix the whole input path is repeated under the output folder.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/split.go"
+ },
+ {
+  "finding": "N0251",
+  "node": "csvtk_split",
+  "inputs": {
+   "table": "{tmp}/data/peaks.tsv.gz"
+  },
+  "has": [
+   "--out-prefix\npeaks-\n"
+  ],
+  "why": "The tool takes .gz off together with the extension before it.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/helper.go"
+ },
+ {
+  "finding": "N0260",
+  "node": "csvtk_sep",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "names": "a,b",
+   "sep": ":",
+   "drop": true,
+   "merge": true
+  },
+  "refuses": "drop and merge",
+  "why": "sep stops when both are given.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/sep.go"
+ },
+ {
+  "finding": "N0265",
+  "node": "csvtk_cut",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "columns": "a",
+   "comment_char": "$"
+  },
+  "has": [
+   "--comment-char\n$\n"
+  ],
+  "why": "A header that starts with '#' is skipped unless another character marks comments.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/root.go"
+ },
+ {
+  "finding": "N0265",
+  "node": "csvtk_headers",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "comment_char": "$"
+  },
+  "has": [
+   "--comment-char\n$\n"
+  ],
+  "why": "A header that starts with '#' is skipped unless another character marks comments.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/root.go"
+ },
+ {
+  "finding": "N0265",
+  "node": "csvtk_stats",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "columns": "a",
+   "comment_char": "$"
+  },
+  "has": [
+   "--comment-char\n$\n"
+  ],
+  "why": "A header that starts with '#' is skipped unless another character marks comments.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/root.go"
+ },
+ {
+  "finding": "N0265",
+  "node": "csvtk_convert",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "to": "json",
+   "comment_char": "$"
+  },
+  "has": [
+   "--comment-char\n$\n"
+  ],
+  "why": "A header that starts with '#' is skipped unless another character marks comments.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/root.go"
+ }
+]

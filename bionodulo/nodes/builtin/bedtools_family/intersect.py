@@ -18,13 +18,14 @@ class BEDToolsIntersectNode(BEDToolsStdoutNode):
     OUTPUT_FILENAMES = ("intersection.bed",)
     DOCUMENTATION_URL = "https://bedtools.readthedocs.io/en/latest/content/tools/intersect.html"
     UPSTREAM_SOURCE = "src/intersectFile/intersectFile.cpp"
+    CACHE_VERSION = "2.31.1-bedoutput"
     REQUIRED_PATH_INPUTS = ("a", "b")
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "a": ("BED", {"description": "Primary BED/GFF/VCF/BAM intervals"}),
+                "a": ("BED", {"description": "Primary BED/GFF/VCF/BAM intervals; hits from a BAM file are written as BED"}),
                 "b": ("BED", {"description": "Comparison BED/GFF/VCF/BAM intervals"}),
             },
             "optional": {
@@ -63,6 +64,8 @@ class BEDToolsIntersectNode(BEDToolsStdoutNode):
         for key, flag in (("sorted", "-sorted"), ("v", "-v"), ("s", "-s"), ("wo", "-wo")):
             if inputs.get(key):
                 command.append(flag)
+        if str(inputs["a"]).lower().endswith(".bam"):
+            command.append("-bed")
         return command
 
 

@@ -73,9 +73,10 @@ class NormalizeDataNode(PythonDataTransformNode):
         "log10",
         "log1p",
         "cpm",
-        "tpm_from_counts",
         "clr",
     ]
+    #: Not offered: TPM needs feature lengths this node does not have. A saved
+    #: workflow that stored the choice still gets the explanation in run().
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -110,6 +111,12 @@ class NormalizeDataNode(PythonDataTransformNode):
         input_delim = "," if input_path.suffix.lower() == ".csv" else "\t"
         fieldnames, rows = self._read_table(input_path, input_delim)
         method = str(kwargs.get("method", "z_score") or "z_score")
+        if method == "tpm_from_counts":
+            # Saved workflows may still carry this choice; say why it cannot run.
+            raise ValueError(
+                "TPM requires gene or effective transcript lengths; tpm_from_counts without lengths is unsupported. "
+                "Use a length-aware quantifier or choose cpm explicitly."
+            )
         if method not in self._METHODS:
             raise ValueError(f"Unsupported normalization method: {method}")
 
@@ -133,11 +140,6 @@ class NormalizeDataNode(PythonDataTransformNode):
             normalised = self._log_transform(matrix, method, float(kwargs.get("pseudocount", 1.0) or 0.0))
         elif method == "cpm":
             normalised = self._cpm(matrix)
-        elif method == "tpm_from_counts":
-            raise ValueError(
-                "TPM requires gene or effective transcript lengths; tpm_from_counts without lengths is unsupported. "
-                "Use a length-aware quantifier or choose cpm explicitly."
-            )
         elif method == "clr":
             normalised = self._clr(matrix, axis, float(kwargs.get("pseudocount", 1.0) or 1.0))
         else:

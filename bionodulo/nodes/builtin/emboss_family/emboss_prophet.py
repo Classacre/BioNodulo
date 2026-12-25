@@ -44,7 +44,7 @@ class EmbossProphetNode(EmbossBase):
         return {
             "required": {
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
-                'infile': ("FILE", {"description": 'Profile or weight matrix file'}),
+                'infile': ("FILE", {"description": 'Gribskov or Henikoff profile, as prophecy writes with type G or H'}),
             },
             "optional": {
                 "gapopen": ('FLOAT', {'default': 1.0, 'description': 'Gap opening coefficient'}),
@@ -58,8 +58,10 @@ class EmbossProphetNode(EmbossBase):
         command = ['prophet']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

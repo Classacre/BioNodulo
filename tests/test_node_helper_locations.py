@@ -159,6 +159,10 @@ COMMAND_CASES: dict[str, tuple[str, dict[str, Any], str, str]] = {
 }
 
 
+# A node that also runs without its helper, giving one output less: it starts none then, rather than stopping.
+OPTIONAL_HELPERS = {"exonerate"}
+
+
 def _step_output(workspace: Path, node_id: str) -> Path:
     output = workspace / "runs" / "run-1" / "step_1" / node_id
     output.mkdir(parents=True, exist_ok=True)
@@ -215,6 +219,9 @@ def test_without_a_helper_the_node_stops_before_any_command_and_names_it(
 ) -> None:
     case = SCRIPT_CASES[case_id]
     node_class, given = _given(registry, tmp_path, case)
+    if case_id in OPTIONAL_HELPERS:
+        assert case[3] not in _text(render_command_for_run(node_class, given)[0])
+        return
 
     with pytest.raises(NodeConfigError) as refused:
         render_command_for_run(node_class, given)
@@ -232,6 +239,9 @@ def test_the_declared_default_name_and_an_empty_value_both_mean_no_helper(
 ) -> None:
     case = SCRIPT_CASES[case_id]
     node_class, given = _given(registry, tmp_path, case, **{case[2]: case[3] if value == "DEFAULT" else value})
+    if case_id in OPTIONAL_HELPERS:
+        assert case[3] not in _text(render_command_for_run(node_class, given)[0])
+        return
 
     with pytest.raises(NodeConfigError, match=f"needs the helper script {re.escape(case[3])}"):
         render_command_for_run(node_class, given)
@@ -568,8 +578,11 @@ def test_a_file_planted_under_the_helper_name_is_never_started(
     for place in (step, tmp_path):
         _plant(place, case[3])
 
-    with pytest.raises(NodeConfigError):
-        render_command_for_run(node_class, given)
+    if case_id in OPTIONAL_HELPERS:
+        assert case[3] not in _text(render_command_for_run(node_class, given)[0])
+    else:
+        with pytest.raises(NodeConfigError):
+            render_command_for_run(node_class, given)
 
     assert _markers(tmp_path) == []
 

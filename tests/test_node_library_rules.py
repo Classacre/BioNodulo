@@ -70,6 +70,8 @@ REASONS = {
     "a place argument of its own script",
     "starts without an input this setting needs",
     "passes an optional text on when it is empty",
+    # every node starts
+    "the tool cannot run at this version, the node says so",
     # each file stands under its output
     "one output holds several files",
     "the mode decides which output this file is",
@@ -79,6 +81,7 @@ REASONS = {
     "only the run can know this output",
     "no choice makes this output, to be repaired with its node",
     "the tool writes no file for this output, and it may not be removed",
+    "the tool cannot make this output, it stays for saved workflows",
     # no folder is made before the tool runs
     "FastQC requires --outdir to exist before the process starts",
     "CheckM 1.2.5 was read, it does not mind the folder",

@@ -1,4 +1,4 @@
-"""``vcffixup ``: Generates a VCF stream where AC and NS have been generated for each record using.
+"""``vcffixup ``: Counts the genotypes of the samples and writes AC, AF, AN and NS into each recor.
 
 Generated from the tool's own --help output in the pinned vcffixup 1.0.15 image.
 Help page SHA-256: 075d4536dfb184e09ed28746b954ab4485a248295655b445094aca0cdf94a7aa
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcffixupNode(VcflibBase):
-    """Generates a VCF stream where AC and NS have been generated for each record using sample genotypes"""
+    """Counts the genotypes of the samples and writes AC, AF, AN and NS into each record. Values that are already there are replaced."""
 
     NODE_ID = 'vcflib_vcffixup'
     DISPLAY_NAME = 'vcffixup'
-    DESCRIPTION = 'Generates a VCF stream where AC and NS have been generated for each record using sample genotypes'
+    DESCRIPTION = 'Counts the genotypes of the samples and writes AC, AF, AN and NS into each record. Values that are already there are replaced.'
     SEARCH_ALIASES = ['vcffixup']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

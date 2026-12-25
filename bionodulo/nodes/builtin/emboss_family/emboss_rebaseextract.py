@@ -1,4 +1,4 @@
-"""EMBOSS rebaseextract: Process the REBASE database for use by restriction enzyme applications.
+"""EMBOSS rebaseextract: Process REBASE for the enzyme programs; it lands in the EMBOSS data folder, not this step.
 
 Generated from the suite's own ACD definition for rebaseextract in the pinned
 emboss==6.6.0 image. ACD SHA-256: 58717f67d11f4a1304d2bf29c16db04dc3f7df6e28701cd989e34ebba8dbb293
@@ -15,12 +15,12 @@ from .adapter import EMBOSS_VERSION, EmbossBase
 
 
 class EmbossRebaseextractNode(EmbossBase):
-    """Process the REBASE database for use by restriction enzyme applications"""
+    """Process REBASE for the enzyme programs; it lands in the EMBOSS data folder, not this step"""
 
     NODE_ID = 'emboss_rebaseextract'
     DISPLAY_NAME = 'EMBOSS rebaseextract'
     CATEGORY = "emboss"
-    DESCRIPTION = 'Process the REBASE database for use by restriction enzyme applications'
+    DESCRIPTION = 'Process REBASE for the enzyme programs; it lands in the EMBOSS data folder, not this step'
     SEARCH_ALIASES = ["emboss", 'rebaseextract']
     RETURN_TYPES = ('FILE',)
     RETURN_NAMES = ('stdout',)
@@ -58,8 +58,10 @@ class EmbossRebaseextractNode(EmbossBase):
         command = ['rebaseextract']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

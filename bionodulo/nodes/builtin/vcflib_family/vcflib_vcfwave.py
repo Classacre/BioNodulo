@@ -1,4 +1,4 @@
-"""``vcfwave ``: Realign reference and alternate alleles with WFA, parsing out the.
+"""``vcfwave ``: Realign reference and alternate alleles with WFA, parsing out the 'primitive' al.
 
 Generated from the tool's own --help output in the pinned vcfwave 1.0.15 image.
 Help page SHA-256: b2744125dd9a67cc625bf87ff30a30d1e25fa3ecb45e2cd36bc6f424433d09fb
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfwaveNode(VcflibBase):
-    """Realign reference and alternate alleles with WFA, parsing out the"""
+    """Realign reference and alternate alleles with WFA, parsing out the 'primitive' alleles into multiple VCF records. New records have IDs that reference t"""
 
     NODE_ID = 'vcflib_vcfwave'
     DISPLAY_NAME = 'vcfwave'
-    DESCRIPTION = 'Realign reference and alternate alleles with WFA, parsing out the'
+    DESCRIPTION = "Realign reference and alternate alleles with WFA, parsing out the 'primitive' alleles into multiple VCF records. New records have IDs that reference the source record ID.  Genotypes/samples are handled correctly. Deletions generate haploid/missing genotypes at overlapping sites."
     SEARCH_ALIASES = ['vcfwave']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -37,12 +37,12 @@ class VcflibVcfwaveNode(VcflibBase):
 
             },
             "optional": {
-                "wf_params": ('STRING', {'description': 'use the given BiWFA params (default: 0,19,39,3,81,1) format=match,mismatch,gap1-open,gap1-ext,gap2-open,gap2-ext', 'default': ''}),
-                "tag_parsed": ('STRING', {'description': 'Annotate decomposed records with the source record position (default: ORIGIN).', 'default': ''}),
+                "wf_params": ('STRING', {'description': 'use the given BiWFA params format=match,mismatch,gap1-open,gap1-ext,gap2-open,gap2-ext', 'default': '0,19,39,3,81,1'}),
+                "tag_parsed": ('STRING', {'description': 'Annotate decomposed records with the source record position', 'default': 'ORIGIN'}),
                 "max_length": ('STRING', {'description': 'Do not manipulate records in which either the ALT or REF is longer than LEN (default: unlimited).', 'default': ''}),
-                "inv_kmer": ('STRING', {'description': 'Length of k-mer to use for inversion detection sketching (default: 17).', 'default': ''}),
-                "inv_min": ('STRING', {'description': 'Minimum allele length to consider for inverted alignment (default: 64).', 'default': ''}),
-                "threads": ('STRING', {'description': 'Use this many threads for variant decomposition For most datasets threading may actually slow vcfwave down.', 'default': 'default is 1'}),
+                "inv_kmer": ('STRING', {'description': 'Length of k-mer to use for inversion detection sketching', 'default': '17'}),
+                "inv_min": ('STRING', {'description': 'Minimum allele length to consider for inverted alignment', 'default': '64'}),
+                "threads": ('STRING', {'description': 'Use this many threads for variant decomposition For most datasets threading may actually slow vcfwave down.', 'default': '1'}),
                 "debug": ('BOOLEAN', {'description': 'Debug mode.', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -50,6 +50,22 @@ class VcflibVcfwaveNode(VcflibBase):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        inputs = dict(inputs)
+        # 'default: 0,19,39,3,81,1' is how the page spells the default.
+        if inputs.get('wf_params') == 'default: 0,19,39,3,81,1':
+            inputs['wf_params'] = ""
+        # 'default: ORIGIN' is how the page spells the default.
+        if inputs.get('tag_parsed') == 'default: ORIGIN':
+            inputs['tag_parsed'] = ""
+        # 'default: 17' is how the page spells the default.
+        if inputs.get('inv_kmer') == 'default: 17':
+            inputs['inv_kmer'] = ""
+        # 'default: 64' is how the page spells the default.
+        if inputs.get('inv_min') == 'default: 64':
+            inputs['inv_min'] = ""
+        # 'default is 1' is how the page spells the default.
+        if inputs.get('threads') == 'default is 1':
+            inputs['threads'] = ""
         command = ['vcfwave']
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).

@@ -43,7 +43,7 @@ class EmbossTaxgetupNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'taxons': ("FILE", {"description": 'Primary input file'}),
+                'taxons': ("FILE", {"description": 'Taxon to read: a query on the taxon database that comes with EMBOSS, such as taxon:9606, or a file of taxon records in NCBI format. A list of queries needs an @ in front of the file name. A record read from a plain file carries no database name, so the taxons around it cannot be looked up.'}),
             },
             "optional": {
                 "hidden": ('BOOLEAN', {'default': False, 'description': 'Show taxons hidden in GenBank'}),
@@ -56,8 +56,10 @@ class EmbossTaxgetupNode(EmbossBase):
         command = ['taxgetup']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

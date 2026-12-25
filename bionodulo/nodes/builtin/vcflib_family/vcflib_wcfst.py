@@ -11,15 +11,17 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import VcflibBase
 
 
 class VcflibWcfstNode(VcflibBase):
-    """wcFst is Weir & Cockerham's Fst for two populations.  Negative values are VALID,"""
+    """wcFst is Weir & Cockerham's Fst for two populations.  Negative values are VALID, they are sites which can be treated as zero Fst. For more information"""
 
     NODE_ID = 'vcflib_wcfst'
     DISPLAY_NAME = 'wcFst'
-    DESCRIPTION = "wcFst is Weir & Cockerham's Fst for two populations.  Negative values are VALID,"
+    DESCRIPTION = "wcFst is Weir & Cockerham's Fst for two populations.  Negative values are VALID, they are sites which can be treated as zero Fst. For more information see Evolution, Vol. 38 N. 6 Nov 1984."
     SEARCH_ALIASES = ['wcFst']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -44,6 +46,16 @@ class VcflibWcfstNode(VcflibBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

@@ -30,7 +30,7 @@ class EmbossMakeprotseqNode(EmbossBase):
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/makeprotseq.html"
     PATH_INPUTS = ('pepstatsfile',)
-    REQUIRED_PATH_INPUTS = ('pepstatsfile',)
+    REQUIRED_PATH_INPUTS = ()
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/makeprotseq',
@@ -43,14 +43,15 @@ class EmbossMakeprotseqNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'pepstatsfile': ("FILE", {"description": 'Pepstats program output file (optional)'}),
+
             },
             "optional": {
                 "amount": ('INT', {'min': 1, 'default': 100, 'description': 'Number of sequences created'}),
                 "length": ('INT', {'min': 1, 'default': 100, 'description': 'Length of each sequence'}),
-                "useinsert": ('STRING', {'default': 'N', 'description': 'Do you want to make an insert'}),
+                "useinsert": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Do you want to make an insert'}),
                 "insert": ('STRING', {'description': 'Inserted string'}),
                 "start": ('INT', {'min': 1, 'default': 1, 'description': 'Start point of inserted sequence'}),
+                'pepstatsfile': ("FILE", {"description": 'Pepstats report whose composition the sequences follow; left empty, all amino acids are equally likely'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -60,8 +61,10 @@ class EmbossMakeprotseqNode(EmbossBase):
         command = ['makeprotseq']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file
