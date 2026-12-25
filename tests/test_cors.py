@@ -1,4 +1,10 @@
-"""The CLI must preserve the server's CORS policy and operator overrides."""
+"""The CORS policy of the server and of the CLI, and how the CLI starts the server.
+
+Who may call the API from a browser: the loopback address the desktop app uses,
+the cloud origin, and whatever an operator configures or overrides on the
+command line. The last two cases pin how the CLI reaches the server at all,
+because the policy only holds if the CLI starts the one app the factory builds.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +14,21 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+
+from server import create_app
+
+
+def test_loopback_and_cloud_allowed(monkeypatch, tmp_path):
+    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
+    monkeypatch.setenv("BIONODULO_CORS_ORIGINS", "https://cloud.bionodulo.com")
+    monkeypatch.setenv("BIONODULO_CORS_ALLOW_LOOPBACK", "1")
+    app = create_app()
+    client = TestClient(app)
+    r = client.options("/api/config", headers={
+        "Origin": "http://127.0.0.1:53211",
+        "Access-Control-Request-Method": "GET",
+    })
+    assert r.headers.get("access-control-allow-origin") == "http://127.0.0.1:53211"
 
 
 @pytest.mark.parametrize(
