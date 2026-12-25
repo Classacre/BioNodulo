@@ -1,5 +1,5 @@
 import { SECRET_SHAPE_PATTERN, SECRET_TEXT_KEYWORD, URL_SIGNATURE_PARTS } from '@bionodulo/contract';
-import { isSecretKey, parseContainer, REDACTED, redactSecrets } from './redaction';
+import { holdsMembers, isSecretKey, parseContainer, REDACTED, redactSecrets } from './redaction';
 
 // A credential inside an ordinary value: the password of a URL, a token in a
 // command, a member of a request body. One rule with the backend
@@ -52,11 +52,19 @@ const NAMED_VALUES = [
   new RegExp(String.raw`${BEFORE}(?<name>${OPTION}(?:=|\s+(?!-))|${ASSIGNED})${NAMED_VALUE}`, 'gi'),
   new RegExp(String.raw`${BEFORE}(?<name>${CAMEL_CASE_OPTION}(?:=|\s+(?!-)))${NAMED_VALUE}`, 'g'),
 ];
-// {"pin_password": 1234, "a": 1}: a number that is the value of a JSON member, and the punctuation of the JSON behind it,
-// which the bare word above takes in.
+// {"pin_password": 1234, "a": 1}, {"password": [1, 2], "a": 1}: numbers that are the value of a member, and the
+// punctuation around them, which the bare word above takes in. The same stands behind a text that ends in a secret's name
+// (["password:", 1], "a"): the quote that closes that text is no opening one. In Python a call may stand there too, up to
+// the quote of its first argument: {'password': SecretStr('x')}. A line end may be written as \n. A number right behind a
+// closing bracket is no member of anything, and the bare word is masked as one.
 const JSON_NUMBER = String.raw`NaN|-?(?:Infinity|(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)`;
-const JSON_MEMBER_NAME = /"[ \t]*:[ \t]*$/;
-const JSON_NUMBER_VALUE = new RegExp(String.raw`^(?:${JSON_NUMBER})([,[\]{}]+)$`);
+const MEMBER_NAME_END = /["'][ \t]*:[ \t]*$/;
+const PRINTED_NUMBER = String.raw`(?:${JSON_NUMBER}|true|false|null|True|False|None)(?![A-Za-z0-9_.+-])`;
+const PRINTED_NUMBERS = new RegExp(PRINTED_NUMBER, 'g');
+const BETWEEN = String.raw`(?:[ \t\r,:([{]|[)\]}](?![ \t]*[A-Za-z0-9*-])|\\+[nrt]|\*\*\*|${PRINTED_NUMBER})`;
+const BETWEEN_TEXTS = new RegExp(`^${BETWEEN}+$`);
+const BEHIND_A_TEXT = new RegExp(String.raw`^(?<quote>["']?)(?<between>[ \t\r]*[,\])}]${BETWEEN}*)$`);
+const CALL = /^[A-Za-z_][A-Za-z0-9_.]*\($/;
 // {\"pin_password\": 1234}: such a value ends where its member does.
 const BARE_MEMBER = new RegExp(String.raw`${BEFORE}(?<name>${SECRET_NAME}\\+["'][ \t]*[=:][ \t]*)`
   + String.raw`(?<value>${REFERENCE}(?=[\s;&"',}\]\\]|$)|[^\s;&"',}\]\\]+)`, 'gi');
@@ -180,22 +188,65 @@ const JSON_ITEM: Readonly<Record<string, RegExp>> = {
   '}': new RegExp(`${JSON_BLANK}${JSON_STRING}"${JSON_BLANK}:${JSON_VALUE}`, 'y'),
 };
 const JSON_NEXT = new RegExp(String.raw`${JSON_BLANK}([,\]}])`, 'y');
+const NO_JSON_BEHIND = new RegExp(String.raw`${JSON_BLANK}[^\s,\]}]`, 'y');
 const JSON_START = new RegExp(String.raw`\{(?=${JSON_BLANK}")|\[(?=${JSON_BLANK}["[{])`, 'g');
+
+// An object that a program prints in another way than as JSON on one line: as a Python dictionary, as JSON in escaped
+// quotes, over several lines, or with a raw tab in a string. What it holds is read loosely (a comma may stand behind the
+// last member, two strings behind each other are one, a value may be a call such as PosixPath('/x')), and masked in its
+// place, so everything around a value and the number of the lines stay. A line end may be written as \n.
+const PRINTED_BLANK = String.raw`(?:[ \t\r\n]|\\+[nrt])*`;
+const PRINTED_OBJECT = new RegExp(String.raw`\{(?=${PRINTED_BLANK}\\*["'])`, 'g');
+const PRINTED_PART = new RegExp(
+  String.raw`(?<blank>${PRINTED_BLANK})(?:(?<mark>[[{(\])},:])|(?:[A-Za-z]{1,2}|\*\*\*)?(?<slashes>\\*)(?<quote>["'])`
+  + String.raw`|(?<word><[^<>"'\n]*(?:'[^'\n]*'[^<>"'\n]*)*>|[^\s\\"'[\]{}(),:]+)(?<call>[([])?)`, 'y');
+const PRINTED_NUMBER_START = /^[+-]?\.?[0-9]/;
+// The names in front of the values that are no mask yet, wherever the quotes of the text pair up. A string that goes on
+// behind a mask ('***' 'x') is none: Python prints a long text in pieces, of which the text rule masks the first.
+const PRINTED_NAME = new RegExp(String.raw`(?=(["'])([^"'\\\n]*)\\*\1${PRINTED_BLANK}:`
+  + String.raw`(?!${PRINTED_BLANK}(?:\\*["']\*\*\*\\*["'](?!${PRINTED_BLANK}\\*["'])|\*\*\*(?!["'(]))))["']`, 'g');
+const PRINTED_CLOSERS: Readonly<Record<string, string>> = { '[': ']', '{': '}', '(': ')' };
+// The first line of a log may be one in the middle of such an object, whose beginning is on the page before.
+const PRINTED_MEMBER = new RegExp(String.raw`^${PRINTED_BLANK}(?:"[^"\\\n]*"|'[^'\\\n]*')[ \t]*:`);
 
 // The brackets of a JSON text and of the JSON texts inside it count together (parseContainer allows a text as many).
 const JSON_MAX_DEPTH = 100;
+
+// A text that holds no secret whatever the rules are: one word shorter than any token known by its shape, or no letter and
+// no digit (and no brackets that may be nested too deep to read). Most texts of a JSON object are, and the rules take
+// their time over each.
+const NOTHING_TO_HIDE = /^(?:[\w.-]{0,14}|[^\w[{]*|[^\w[\]{}]*[[{][^\w[\]{}]*)$/;
 
 /**
  * A text value as a reader without the right to its credentials sees it; JSON text is masked member by member, and reads
  * `***` as a whole when it names a member twice and holds a credential: written anew it would lose a member. `levels` is
  * given for a text inside a JSON text only: how many brackets deep it may still be. JSON that needs more reads `***`. Of a
- * JSON object inside another text only a name/value pair is read as well: the text rule knows `"api_key": "x"` by itself,
- * and `{"key": "gene_id"}` in a script is data.
+ * JSON object inside another text, or a Python dictionary, only a name/value pair is read as well: the text rule knows
+ * `"api_key": "x"` by itself, and `{"key": "gene_id"}` in a script is data.
  */
 export function redactSecretText(text: string, levels?: number): string {
+  return maskedValueText(text, levels, false);
+}
+
+/** The text of a log masked: an object or a list inside a line, or printed over several, is read member by member. */
+export function redactLogText(text: string): string {
+  if (!text.includes('{') || parseContainer(text)) return maskedValueText(text, undefined, true);
+  const masked = maskJsonInside(text, json => redactSecretText(json));
+  // A text that comes back as it was has been read by the text rule, and every JSON object in it by both.
+  return masked === text ? maskPrintedObjects(text, true) : maskedValueText(masked, undefined, true);
+}
+
+/** `redactSecretText`; `everyMember` says that a printed object in the text is read by the name rule in full. */
+function maskedValueText(text: string, levels: number | undefined, everyMember: boolean): string {
+  if (NOTHING_TO_HIDE.test(text)) return text;
   const parsed = parseContainer(text);
   if (levels !== undefined && (parsed ? isNestedDeeper(parsed, levels) : isJson(text))) return REDACTED;
-  if (!parsed) return maskText(maskJsonInside(text, maskPairsOfJson));
+  if (!parsed) {
+    const shown = maskJsonInside(text, maskPairsOfJson);
+    // A text that comes back as it was has been read by the text rule there, which found nothing in it. The printed
+    // objects last: what is hidden there comes on top of what the other rules hide, and takes nothing from them.
+    return maskPrintedObjects(shown !== text || !text.includes('{') ? maskText(shown) : shown, everyMember);
+  }
   const every = readEveryMember(text);
   const masked = JSON.stringify(redactInlineSecrets(redactSecrets(every ?? parsed), levels ?? JSON_MAX_DEPTH));
   if (every) return masked === JSON.stringify(every) && maskText(text) === text ? text : REDACTED;
@@ -239,7 +290,7 @@ function namesASecret(name: string, item: unknown): boolean {
  * something that is no JSON, is read up to its last whole value, and what is missing there is missing in the answer. A list
  * that does not close may as well be a bracket of the text ("[ 12 %"): what stands in it is read by itself.
  */
-export function maskJsonInside(given: string, mask: (json: string) => string): string {
+function maskJsonInside(given: string, mask: (json: string) => string): string {
   // A list without an object holds nothing that the rules for any text do not see.
   if (!given.includes('{')) return given;
   // The text rule reads the text first, because masking JSON may take away what it goes by. A string that ends too early, at
@@ -257,8 +308,16 @@ export function maskJsonInside(given: string, mask: (json: string) => string): s
     const start = opening.index;
     position = start + 1;
     if (read.has(start)) continue;
-    const { end, missing, brackets } = jsonFrom(text, start);
+    const { brackets, ...found } = jsonFrom(text, start);
+    let { end, missing } = found;
     for (const bracket of brackets) read.add(bracket);
+    if (missing && text[end - 1] === '"' && matchAt(NO_JSON_BEHIND, text, end)) {
+      // The last string may have ended too early as well, at the quote of an object it holds ("a {"name":"b"}"): a bracket
+      // in front of that quote stays, and is read next.
+      const inside = text.slice(start, end - 1);
+      const opens = lengthWithout(inside, '[{ \t');
+      if (inside.slice(opens).includes('{')) [end, missing] = [start + opens, `"${missing}`];
+    }
     let json = text.slice(start, end) + missing;
     if (!json.includes('{')) continue;
     // JSON.parse reads neither NaN nor Infinity nor a mask without quotes: they are handed on as texts.
@@ -345,6 +404,202 @@ function maskPairs(value: unknown): unknown {
     [name, isPair && name.toLowerCase() === 'value' && mayBeACredential(item) ? REDACTED : maskPairs(item)])));
 }
 
+type Hides = '' | 'text' | 'whole' | 'inside';
+/**
+ * Where a value stands in a printed text, the places of what stands in it (by name in an object, in their order in a list),
+ * and what a mask may take the place of: the text of a string, whose quotes stay, a number, an object or a list, or only
+ * what stands in it (a call). A true, a None and code hide nothing.
+ */
+interface Place { start: number; end: number; hides: Hides; inside?: Readonly<Record<string, Place>> | readonly Place[] }
+/** An object, a list or the arguments of a call that is read: `last` is a name itself when a colon follows it. */
+interface Bracket {
+  closer: string; start: number; hides: Hides;
+  members: [name: string, value: unknown, place: Place][];
+  name?: string;
+  last?: [value: unknown, place: Place];
+}
+
+/**
+ * A text with the credentials of the objects printed in it masked in their places. `everyMember` reads them by the name rule
+ * in full, as the lines of a log are read. Of any other text only the value beside a secret's name is hidden, and only where
+ * it is one: `str(key)` in a script is code.
+ */
+function maskPrintedObjects(text: string, everyMember: boolean): string {
+  const starts = Array.from(text.matchAll(PRINTED_OBJECT), opening => opening.index);
+  if (everyMember && PRINTED_MEMBER.test(text)) starts.unshift(-1);
+  if (!starts.length) return text;
+  // Most objects name no secret, and in JSON on one line it is hidden already. Behind the last name of one nothing is left
+  // to find.
+  const names = new Map(Array.from(text.matchAll(PRINTED_NAME), ({ 2: name, index }) => [name, index]));
+  let lastName = -1;
+  for (const [name, at] of names) {
+    if (at > lastName && (name.toLowerCase() === 'value' || (everyMember && (isSecretKey(name) || holdsMembers(name))))) lastName = at;
+  }
+  const found: { start: number; end: number; quote: string }[] = [];
+  // The objects a reading came by, which would read the same again. The others begin inside a string of it, where the
+  // quotes pair up in another way, so that a part of the text is read a few times at most.
+  const read = new Set<number>();
+  for (const start of starts) {
+    if (read.has(start)) continue;
+    if (start >= lastName) break;
+    const { value, place, quote } = readPrinted(text, start, everyMember, read);
+    for (const { start: from, end, hides } of hiddenPlaces(value, everyMember ? redactSecrets(value) : maskPairs(value), place)) {
+      found.push({ start: from, end, quote: hides === 'text' ? '' : quote });
+    }
+  }
+  if (!found.length) return text;
+  let masked = '';
+  let copied = 0;
+  const hidden: typeof found = [];
+  for (const next of found.sort((one, other) => one.start - other.start || one.end - other.end)) {
+    const before = hidden[hidden.length - 1];
+    if (before && next.start < before.end) before.end = Math.max(before.end, next.end);
+    else hidden.push(next);
+  }
+  for (const { start, end, quote } of hidden) {
+    // As many lines as before, so that each line of a log keeps its place.
+    const lines = `\n${REDACTED}`.repeat(text.slice(start, end).split('\n').length - 1);
+    masked += text.slice(copied, start) + quote + REDACTED + quote + lines;
+    copied = end;
+  }
+  return masked + text.slice(copied);
+}
+
+/** The places to mask of the values that differ between `value` and its masked copy. */
+function hiddenPlaces(value: unknown, masked: unknown, place: Place): Place[] {
+  const { inside } = place;
+  if (inside && masked && typeof masked === 'object' && Array.isArray(inside) === Array.isArray(masked)) {
+    const [items, maskedItems] = [value, masked] as Record<string, unknown>[];
+    return Object.entries(inside).flatMap(([name, item]) => hiddenPlaces(items[name], maskedItems[name], item as Place));
+  }
+  return masked === value ? [] : placesToMask(place);
+}
+
+function placesToMask(place: Place): Place[] {
+  if (place.hides === 'inside') return Object.values(place.inside ?? {}).flatMap(placesToMask);
+  return place.hides ? [place] : [];
+}
+
+/**
+ * The object at the bracket at `start`, up to its end or to where it can be read no further, its place and its quotes. A
+ * string and a mask are themselves, a number is 1 and any other word null: only a text and a number can be a credential.
+ * `calls` says that one may stand in a call.
+ */
+function readPrinted(text: string, start: number, calls: boolean, read: Set<number>): { value: unknown; place: Place; quote: string } {
+  const brackets: Bracket[] = [{ closer: '}', start, hides: 'whole', members: [] }];
+  read.add(start);
+  let position = start + 1;
+  let quote = '';
+  // How the texts around the object write a backslash of it.
+  let backslashes = 1;
+  const endLast = (end: number) => {
+    const [value, place] = ended(brackets.pop() as Bracket, end);
+    if (brackets.length) brackets[brackets.length - 1].last = [value, place];
+    return { value, place, quote: quote || '"' };
+  };
+  for (let part = matchAt(PRINTED_PART, text, position); part; part = matchAt(PRINTED_PART, text, position)) {
+    const bracket = brackets[brackets.length - 1];
+    const { blank = '', mark, word, call, slashes = '', quote: opening = '' } = part.groups as Groups;
+    let end = part.index + part[0].length;
+    const beginsAValue = mark === undefined || mark in PRINTED_CLOSERS;
+    // A mask without quotes may have taken the comma behind it along.
+    if (beginsAValue && bracket.last?.[0] === REDACTED && !bracket.last[1].hides) endMember(bracket);
+    if (mark === ',') {
+      endMember(bracket);
+    } else if (mark === ':') {
+      if (bracket.closer !== '}' || !bracket.last || bracket.name !== undefined) break;
+      const place = bracket.last[1];
+      bracket.name = place.inside ? '' : text.slice(place.start, place.end);
+      bracket.last = undefined;
+    } else if (mark === bracket.closer) {
+      const whole = endLast(end);
+      if (!brackets.length) return whole;
+    } else if (mark || call) {
+      if (!beginsAValue || bracket.last || brackets.length === JSON_MAX_DEPTH) break;
+      if (mark === '{') read.add(end - 1);
+      const hides = mark ? 'whole' : calls && call === '(' ? 'inside' : '';
+      brackets.push({ closer: PRINTED_CLOSERS[text[end - 1]], start: end - 1 - (word?.length ?? 0), hides, members: [] });
+    } else if (word !== undefined) {
+      // The name of an argument: EnvVar(name='API_KEY').
+      if (!word.endsWith('=') || bracket.closer !== ')') {
+        if (bracket.last) break;
+        const isNumber = PRINTED_NUMBER_START.test(word);
+        bracket.last = [isNumber ? 1 : word === REDACTED ? REDACTED : null, { start: end - word.length, end, hides: isNumber ? 'whole' : '' }];
+      }
+    } else {
+      if (!quote) {
+        quote = slashes + opening;
+        // A line end written as \n says it too, also where the texts around have quotes of the other kind.
+        const lineEnd = /\\+/.exec(blank);
+        backslashes = lineEnd ? 2 * lineEnd[0].length : slashes.length + 1;
+      }
+      // Another run of backslashes belongs to a text around this one, or to one inside it.
+      if (slashes.length !== quote.length - 1 || backslashes & (backslashes - 1) || backslashes > 32) break;
+      const string = matchAt(printedString(opening, slashes.length, backslashes), text, end) as RegExpExecArray;
+      const { inside = '', end: closing } = string.groups as Groups;
+      const [before, place] = bracket.last ?? [''];
+      if (typeof before !== 'string') break;
+      const value = before + unescaped(inside, backslashes);
+      const hides = closing === undefined && value.startsWith(REDACTED) ? '' : 'text';
+      bracket.last = [value, { start: place?.start ?? end, end: end + inside.length, hides }];
+      end += string[0].length;
+      if (closing === undefined) {
+        position = end;
+        break;
+      }
+    }
+    position = end;
+  }
+  while (brackets.length > 1) endLast(position);
+  return endLast(position);
+}
+
+function endMember(bracket: Bracket): void {
+  // An item of a set has no name.
+  if (bracket.last) bracket.members.push([bracket.name ?? '', ...bracket.last]);
+  bracket.name = bracket.last = undefined;
+}
+
+/** What a bracket holds that ends at `end`, and its place. */
+function ended(bracket: Bracket, end: number): [value: unknown, place: Place] {
+  endMember(bracket);
+  const { closer, start, hides, members } = bracket;
+  const placed = (value: unknown, inside: Place['inside']): [unknown, Place] => [value, { start, end, hides, inside }];
+  if (closer !== '}') return placed(members.map(([, value]) => value), members.map(([, , place]) => place));
+  const valuesOf = (some: Bracket['members']) => Object.fromEntries(some.map(([name, value]) => [name, value]));
+  const placesOf = (some: Bracket['members']) => Object.fromEntries(some.map(([name, , place]) => [name, place]));
+  if (new Set(members.map(([name]) => name)).size === members.length) return placed(valuesOf(members), placesOf(members));
+  // A name that stands twice: one object for each member, as in readEveryMember.
+  const named = members.find(([name, value]) => namesASecret(name, value));
+  const pairs = members.map(member => (named ? [named, member] : [member]));
+  return placed(pairs.map(valuesOf), pairs.map(pair => ({ start: 0, end: 0, hides: '', inside: placesOf(pair) })));
+}
+
+const printedStrings = new Map<string, RegExp>();
+
+/**
+ * The inside of a string whose quotes stand behind `slashes` backslashes, and the quote that ends it. `one` is how many write
+ * a backslash of the string: every text around it doubles them, and adds one in front of a quote of its own kind. Where \"
+ * ends the string, \\\" is a quote in it and \\\\ a backslash. A shorter run ends the text around the string, and the string
+ * is cut off there, as at the end of its line.
+ */
+function printedString(quote: string, slashes: number, one: number): RegExp {
+  const key = `${slashes} ${one} ${quote}`;
+  const known = printedStrings.get(key);
+  if (known) return known;
+  const escape = String.raw`(?:\\{${2 * one}}(?=\\{${slashes}})|\\{${one + slashes}}${quote}|\\{1,${3 * one}}(?![\\${quote}]))`;
+  const pattern = new RegExp(String.raw`(?<inside>[^\\${quote}\n]*(?:${escape}[^\\${quote}\n]*)*)(?<end>\\{${slashes}}${quote})?`, 'y');
+  printedStrings.set(key, pattern);
+  return pattern;
+}
+
+/** The text of a string in which `one` backslashes write one. */
+function unescaped(inside: string, one: number): string {
+  let text = inside;
+  if (text.includes('\\')) for (let depth = one; depth > 0; depth >>= 1) text = withoutEscapes(text);
+  return text;
+}
+
 /** Whether the value of such a pair can be one: no yes or no, nothing empty and no variable. */
 function mayBeACredential(value: unknown): boolean {
   return typeof value === 'string' ? isCredential(value) : value !== null && typeof value !== 'boolean';
@@ -424,7 +679,9 @@ function maskText(text: string): string {
     });
   }
   masked = maskMatches(maskNamedValues(masked), BARE_MEMBER, ({ name = '', value = '' }) => (
-    isNoSecret(name, value) || !isCredential(value) ? undefined : name + REDACTED)).replace(URL_TEXT, maskUrl);
+    // The brackets of a list stay, whose end is not masked with its first item: {\"password\": [1, 2], \"a\": 1}.
+    isNoSecret(name, value) || !isCredential(value) ? undefined : name + (/^[[(]+/.exec(value)?.[0] ?? '') + REDACTED
+  )).replace(URL_TEXT, maskUrl);
   // Last, because these mask a whole word or header, and with it what the rules above go by.
   if (/authorization/i.test(masked)) {
     for (const quoted of QUOTED_AUTHORIZATIONS) masked = maskMatches(masked, quoted, maskQuotedAuthorization);
@@ -574,9 +831,14 @@ function maskNamedValues(text: string): string {
     if (isNoSecret(name, escaped ?? value)) return undefined;
     // A command substitution may hold a credential itself: $(get --token x).
     if (escaped !== undefined && !isCredential(escaped) && maskNamedValues(escaped) === escaped) return undefined;
-    // What stands behind the number is still read by its members (JSON_VALUE takes the mask for a value).
-    const number = JSON_MEMBER_NAME.test(name) ? JSON_NUMBER_VALUE.exec(value) : null;
-    if (number) return `${name}${REDACTED}${number[1]}`;
+    // What stands behind a number is still read by its members (JSON_VALUE takes the mask for a value).
+    if (MEMBER_NAME_END.test(name)) {
+      if (BETWEEN_TEXTS.test(value)) return name + value.replace(PRINTED_NUMBERS, REDACTED);
+      if (CALL.test(value)) return `${name}${REDACTED}(`;
+    } else {
+      const behind = BEHIND_A_TEXT.exec(escaped ?? value)?.groups;
+      if (behind) return name + (escaped === undefined ? behind.quote : `${esc}${quote}`) + behind.between.replace(PRINTED_NUMBERS, REDACTED);
+    }
     const opening = escaped === undefined ? /^["']/.exec(value)?.[0] ?? '' : `${esc}${quote}`;
     return `${name}${opening}${REDACTED}`;
   }), text);
@@ -597,6 +859,8 @@ function isHeaderCredential(word: string): boolean {
 
 /** The mask of a bare word, with the punctuation behind it. */
 function maskWord(word: string): string {
+  // A list of numbers in a printed object: {"Authorization": [1, 2], "a": 1}.
+  if (/^[[(]/.test(word) && BETWEEN_TEXTS.test(word)) return word.replace(PRINTED_NUMBERS, REDACTED);
   return REDACTED + word.slice(lengthWithout(word, '.,:;!?)]}'));
 }
 
@@ -763,7 +1027,11 @@ function maskPrintedLists(text: string): string {
 }
 
 function printedValue(literal: string): string {
-  return literal.slice(1, -1).replace(/\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|([^\n]))/g,
+  return withoutEscapes(literal.slice(1, -1));
+}
+
+function withoutEscapes(text: string): string {
+  return text.replace(/\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|([^\n]))/g,
     (escape, x?: string, u?: string, long?: string, character?: string) => {
       if (character !== undefined) return PRINTED_ESCAPES.get(character) ?? (`\\'"/`.includes(character) ? character : escape);
       const code = parseInt(x ?? u ?? long ?? '', 16);

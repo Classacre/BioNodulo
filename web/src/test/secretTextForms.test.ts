@@ -294,6 +294,8 @@ function expectLinear(textOf: (count: number) => string) {
   expect(cost(160_000)).toBeLessThanOrEqual(24 * Math.max(cost(20_000), 3));
 }
 
+const LAST_NAME = "} {'n': 1, 'value': 1}";
+
 describe('a text built against the rule', () => {
   const LONG: Record<string, (count: number) => string> = {
     'flags of curl inside each other': n => `curl x; -u a:\\${'\\ -ua:'.repeat(n)}`,
@@ -352,6 +354,15 @@ describe('a text built against the rule', () => {
     'objects of a name and its value': n => `INFO ${'{"name":"API_KEY","value":"aaaa1111"} '.repeat(n)}`,
     'a cut-off object with many members': n => `INFO {${'"a":1,'.repeat(n)}`,
     'a cut-off text in an object': n => `{"a":"${'b'.repeat(n)}`,
+    // The reader of dictionaries and the like stops behind the last secret name, so each of these has one at its end.
+    'dictionaries': n => "{'name': 'API_KEY', 'value': 'aaaa1111'} ".repeat(n),
+    'dictionaries that never close': n => `${"{'a':".repeat(n)}${LAST_NAME}`,
+    'brackets in quotes of two kinds': n => `{${`'{':'{"',`.repeat(n)}${LAST_NAME}`,
+    'brackets in quotes of three kinds': n => `${String.raw`{'{"{\"`.repeat(n)}${LAST_NAME}`,
+    'quotes in angle brackets': n => `{${`"{'a':'":<',>,`.repeat(n)}${LAST_NAME}`,
+    'backslashes in a dictionary': n => `{'a':'${'\\'.repeat(n)}${LAST_NAME}`,
+    'objects in escaped quotes that never close': n => `${String.raw`{\"a\":`.repeat(n)}${LAST_NAME}`,
+    'numbers under the name of a password': n => `{"password":[${'1,'.repeat(n)}"x"]`,
   };
 
   it.each(Object.entries(LONG))('takes no longer for %s than its length asks', (_name, textOf) => {

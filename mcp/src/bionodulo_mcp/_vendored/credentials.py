@@ -114,7 +114,17 @@ def is_secret_key(key: Any) -> bool:
     provider's keys (``aws_keys``) and a password called ``pass``. A key that
     selects a column (``sort_key``, ``key_col``) is not.
     """
-    words = _name_words(key)
+    name = str(key)
+    return _is_secret_name(name) if len(name) <= _REMEMBERED_NAME_LENGTH else _is_secret_name.__wrapped__(name)
+
+
+# The objects of a log repeat the same few names in every row, and reading one is most of the time an object takes.
+_REMEMBERED_NAME_LENGTH = 100
+
+
+@lru_cache(maxsize=4096)
+def _is_secret_name(name: str) -> bool:
+    words = _name_words(name)
     if not words:
         return False
     if len(words) > 1 and words[-1] in _COUNT_NAME_ENDINGS:
@@ -191,7 +201,13 @@ def _names_a_secret(mapping: dict[Any, Any]) -> bool:
 
 def holds_members(key: Any) -> bool:
     """Whether a name holds name-value members (``headers``, ``query_params``): contract rule 9."""
-    words = tuple(_name_words(key))
+    name = str(key)
+    return _holds_members(name) if len(name) <= _REMEMBERED_NAME_LENGTH else _holds_members.__wrapped__(name)
+
+
+@lru_cache(maxsize=4096)
+def _holds_members(name: str) -> bool:
+    words = tuple(_name_words(name))
     return any(words[-len(ending):] == ending for ending in _MEMBER_LIST_WORDS)
 
 
@@ -357,6 +373,12 @@ def redact_tree(
     return value
 
 
+# A text that holds no secret whatever the rules are: one word shorter than any token known by its shape, or no letter
+# and no digit (and no brackets that may be nested too deep to read). Most texts of a JSON object are, and the rules
+# take their time over each.
+_NOTHING_TO_HIDE_RE = re.compile(r"[\w.-]{0,14}|[^\w\[{]*|[^\w\[\]{}]*[\[{][^\w\[\]{}]*")
+
+
 def redact_value_text(text: str, *, levels: int | None = None) -> str:
     """A text value as a reader without the right to its credentials sees it.
 
@@ -365,19 +387,32 @@ def redact_value_text(text: str, *, levels: int | None = None) -> str:
     signed query, a request body, a shell command) is masked here by the text
     itself: JSON of an object or array member by member, any other text by
     :func:`redact_error_text`, so a checksum and a plain query stay readable.
-    Of a JSON object inside such a text only a name/value pair is read as well:
-    the text rule knows ``"api_key": "x"`` by itself, and ``{"key": "gene_id"}``
-    in a script is data.
+    Of a JSON object inside such a text, or a Python dictionary, only a
+    name/value pair is read as well: the text rule knows ``"api_key": "x"`` by
+    itself, and ``{"key": "gene_id"}`` in a script is data.
     JSON that names a member twice reads ``***`` as a whole when anything in it
     is a credential: written anew it would lose a member. A text without a
     credential is returned as it is, its formatting included, and masking a
     masked text changes nothing. ``levels`` is that of :func:`redact_tree`.
     """
+    return _masked_value_text(text, levels, every_member=False)
+
+
+def _masked_value_text(text: str, levels: int | None, *, every_member: bool) -> str:
+    """:func:`redact_value_text`; ``every_member`` says that a printed object in it is read by the name rule in full."""
+    if _NOTHING_TO_HIDE_RE.fullmatch(text):
+        return text
     parsed = _read_json_container(text, levels)
     if parsed is _TOO_DEEP and levels is not None:
         return REDACTED
     if parsed is None or parsed is _TOO_DEEP:
-        return redact_error_text(_mask_json_inside(text, _mask_pairs_of_json))
+        shown = _mask_json_inside(text, _mask_pairs_of_json)
+        # A text that comes back as it was has been read by the text rule there, which found nothing in it.
+        if shown != text or "{" not in text:
+            shown = redact_error_text(shown)
+        # The printed objects last: what is hidden there comes on top of what the other rules hide, and takes nothing
+        # from them.
+        return _mask_printed_objects(shown, every_member)
     depth = _JSON_MAX_DEPTH if levels is None else levels
     every = read_every_member(text)
     masked = redact_value_tree(redact_tree(parsed if every is None else every, keep_empty=True, levels=depth), levels=depth)
@@ -432,7 +467,8 @@ def redact_log_lines(lines: Sequence[str]) -> list[str]:
     end or in pages, so a key may begin before the first line: when a key ends
     here that did not begin here, everything up to its last line reads ``***``.
     The text of a log is no JSON where one of its lines holds some, so an object
-    or a list inside a line is read member by member on its own.
+    or a list inside a line is read member by member on its own, and so is an
+    object printed over several lines or as a Python dictionary.
 
     Every line of the answer is a line of the masked text, or ``***`` where
     the text has fewer lines than came in. A line that holds a mask may stand
@@ -443,11 +479,9 @@ def redact_log_lines(lines: Sequence[str]) -> list[str]:
     end = _KEY_END_RE.search(text)
     if end and not _KEY_BEGIN_RE.search(text, 0, end.start()):
         text = REDACTED + text[end.end() :]
-    if parse_json_container(text) is None:
-        text = _mask_json_inside(text, redact_value_text)
     shown = [REDACTED] * len(given)
     place = 0
-    for line in redact_value_text(text).split("\n"):
+    for line in _masked_log_text(text).split("\n"):
         if REDACTED not in line:
             # The text rule leaves this line as it was: its place is the next one that holds it.
             while place < len(given) and given[place] != line:
@@ -464,6 +498,16 @@ def redact_log_lines(lines: Sequence[str]) -> list[str]:
         answer.append("\n".join(shown[place:after]))
         place = after
     return answer
+
+
+def _masked_log_text(text: str) -> str:
+    if "{" in text and parse_json_container(text) is None:
+        masked = _mask_json_inside(text, redact_value_text)
+        if masked == text:
+            # The text rule and every JSON object have been read, and hold nothing that the rules below would find.
+            return _mask_printed_objects(text, every_member=True)
+        text = masked
+    return _masked_value_text(text, None, every_member=True)
 
 
 # JSON inside a line of a longer text, read as its grammar has it: in a list a
@@ -488,6 +532,7 @@ _JSON_ITEM_RES = {
 }
 _JSON_STRING_OR_MASK_RE = re.compile(rf'{_JSON_STRING}"|{re.escape(REDACTED)}')
 _JSON_NEXT_RE = re.compile(rf"{_JSON_BLANK}([,\]}}])")
+_NO_JSON_BEHIND_RE = re.compile(rf"{_JSON_BLANK}[^\s,\]}}]")
 _JSON_START_RE = re.compile(rf"""\{{(?={_JSON_BLANK}")|\[(?={_JSON_BLANK}["\[{{])""")
 
 
@@ -523,6 +568,12 @@ def _mask_json_inside(text: str, mask: Callable[[str], str]) -> str:
             continue
         end, missing, brackets = _json_from(text, start)
         read.update(brackets)
+        if missing and text.endswith('"', start, end) and _NO_JSON_BEHIND_RE.match(text, end):
+            # The last string may have ended too early as well, at the quote of an object it holds ("a {"name":"b"}"):
+            # a bracket in front of that quote stays, and is read next.
+            opens = len(text[start : end - 1].rstrip("[{ \t")) + start
+            if "{" in text[opens : end - 1]:
+                end, missing = opens, f'"{missing}'
         json_text = text[start:end] + missing
         if "{" not in json_text:
             continue
@@ -616,6 +667,255 @@ def _mask_pairs(value: Any) -> Any:
 def _may_be_a_credential(value: Any) -> bool:
     """Whether the value of such a pair can be one: no yes or no, nothing empty and no variable."""
     return _is_credential(value) if isinstance(value, str) else value is not None and not isinstance(value, bool)
+
+
+# An object that a program prints in another way than as JSON on one line: as a
+# Python dictionary, as JSON in escaped quotes, over several lines, or with a
+# raw tab in a string. What it holds is read loosely (a comma may stand behind
+# the last member, two strings behind each other are one, a value may be a call
+# such as PosixPath('/x')), and masked in its place, so everything around a
+# value and the number of the lines stay. A line end may be written as \n.
+_PRINTED_BLANK = r"(?:[ \t\r\n]|\\+[nrt])*+"
+_PRINTED_OBJECT_RE = re.compile(rf"""\{{(?={_PRINTED_BLANK}\\*["'])""")
+_PRINTED_PART_RE = re.compile(
+    rf"""(?P<blank>{_PRINTED_BLANK})(?:(?P<mark>[\[{{(\])}},:])|(?:[A-Za-z]{{1,2}}|{re.escape(REDACTED)})?(?P<slashes>\\*+)(?P<quote>["'])"""
+    rf"""|(?P<word><[^<>"'\n]*(?:'[^'\n]*'[^<>"'\n]*)*>|[^\s\\"'\[\]{{}}(),:]+)(?P<call>[(\[])?)"""
+)
+_BACKSLASHES_RE = re.compile(r"\\+")
+_PRINTED_NUMBER_START_RE = re.compile(r"[+-]?\.?[0-9]")
+# The names in front of the values that are no mask yet, wherever the quotes of the text pair up. A string that goes on
+# behind a mask ('***' 'x') is none: Python prints a long text in pieces, of which the text rule masks the first.
+_PRINTED_NAME_RE = re.compile(
+    rf"""(?=(["'])(?P<name>[^"'\\\n]*+)\\*+\1{_PRINTED_BLANK}:"""
+    rf"""(?!{_PRINTED_BLANK}(?:\\*["']\*\*\*\\*["'](?!{_PRINTED_BLANK}\\*["'])|\*\*\*(?!["'(]))))["']"""
+)
+_PRINTED_CLOSERS = {"{": "}", "[": "]", "(": ")"}
+# The first line of a log may be one in the middle of such an object, whose beginning is on the page before.
+_PRINTED_MEMBER_RE = re.compile(rf"""{_PRINTED_BLANK}(?:"[^"\\\n]*"|'[^'\\\n]*')[ \t]*:""")
+
+
+class _Place(NamedTuple):
+    """Where a value stands in a printed text, and the places of what stands in it."""
+
+    start: int
+    end: int
+    # What a mask may take the place of: the text of a string, whose quotes stay ("text"), a number, an object or a
+    # list ("whole"), or only what stands in it (a call, "inside"). A true, a None and code hide nothing.
+    hides: str = ""
+    # By name in an object, in their order in a list.
+    inside: Any = None
+
+
+class _Bracket:
+    """An object, a list or the arguments of a call in a printed text that is read, as far as it is known."""
+
+    __slots__ = ("closer", "start", "hides", "names", "values", "places", "name", "last")
+
+    def __init__(self, closer: str, start: int, hides: str = "whole") -> None:
+        self.closer, self.start, self.hides = closer, start, hides
+        self.names: list[str] = []
+        self.values: list[Any] = []
+        self.places: list[_Place] = []
+        # The name in front of the last colon (an item of a set has none), and the last value: a name itself when a
+        # colon follows.
+        self.name: str | None = None
+        self.last: tuple[Any, _Place] | None = None
+
+    def end_member(self) -> None:
+        if self.last is not None:
+            self.names.append(self.name or "")
+            self.values.append(self.last[0])
+            self.places.append(self.last[1])
+        self.name = self.last = None
+
+    def ended(self, end: int) -> tuple[Any, _Place]:
+        self.end_member()
+        value: Any = self.values
+        inside: Any = self.places
+        if self.closer == "}":
+            value, inside = dict(zip(self.names, self.values)), dict(zip(self.names, self.places))
+            if len(value) < len(self.names):
+                # A name that stands twice: one object for each member, as in read_every_member.
+                members = list(zip(self.names, self.values, self.places))
+                named = next((member for member in members if _names_a_secret({member[0]: member[1]})), None)
+                pairs = [(member,) if named is None else (named, member) for member in members]
+                value = [{name: item for name, item, _place in pair} for pair in pairs]
+                inside = [_Place(0, 0, inside={name: place for name, _item, place in pair}) for pair in pairs]
+        return value, _Place(self.start, end, self.hides, inside)
+
+
+def _mask_printed_objects(text: str, every_member: bool) -> str:
+    """*text* with the credentials of the objects printed in it masked in their places.
+
+    ``every_member`` reads them by the name rule in full, as the lines of a log
+    are read. Of any other text only the value beside a secret's name is
+    hidden, and only where it is one: ``str(key)`` in a script is code.
+    """
+    starts = [found.start() for found in _PRINTED_OBJECT_RE.finditer(text)]
+    if every_member and _PRINTED_MEMBER_RE.match(text):
+        starts.insert(0, -1)
+    if not starts:
+        return text
+    # Most objects name no secret, and in JSON on one line it is hidden already. Behind the last name of one nothing
+    # is left to find.
+    names = {found["name"]: found.start() for found in _PRINTED_NAME_RE.finditer(text)}
+    last_name = max((
+        at for name, at in names.items()
+        if name.lower() == _PAIR_VALUE_KEY or (every_member and (is_secret_key(name) or holds_members(name)))
+    ), default=-1)
+    found: list[tuple[int, int, str]] = []
+    # The objects a reading came by, which would read the same again. The others begin inside a string of it, where
+    # the quotes pair up in another way, so that a part of the text is read a few times at most.
+    read: set[int] = set()
+    for start in starts:
+        if start in read:
+            continue
+        if start >= last_name:
+            break
+        value, place, quote = _read_printed(text, start, every_member, read)
+        masked = redact_tree(value, keep_empty=True) if every_member else _mask_pairs(value)
+        found += [(at.start, at.end, "" if at.hides == "text" else quote) for at in _hidden_places(value, masked, place)]
+    if not found:
+        return text
+    hidden: list[tuple[int, int, str]] = []
+    for start, end, quote in sorted(found):
+        if hidden and start < hidden[-1][1]:
+            hidden[-1] = hidden[-1][0], max(end, hidden[-1][1]), hidden[-1][2]
+        else:
+            hidden.append((start, end, quote))
+    pieces: list[str] = []
+    copied = 0
+    for start, end, quote in hidden:
+        # As many lines as before, so that each line of a log keeps its place.
+        pieces += (text[copied:start], quote, REDACTED, quote, f"\n{REDACTED}" * text.count("\n", start, end))
+        copied = end
+    return "".join((*pieces, text[copied:]))
+
+
+def _hidden_places(value: Any, masked: Any, place: _Place) -> Iterator[_Place]:
+    """The places to mask of the values that differ between *value* and its masked copy."""
+    if isinstance(place.inside, dict) and isinstance(masked, dict):
+        for name, inside in place.inside.items():
+            yield from _hidden_places(value[name], masked[name], inside)
+    elif isinstance(place.inside, list) and isinstance(masked, list):
+        for item, masked_item, inside in zip(value, masked, place.inside):
+            yield from _hidden_places(item, masked_item, inside)
+    elif masked != value:
+        yield from _places_to_mask(place)
+
+
+def _places_to_mask(place: _Place) -> Iterator[_Place]:
+    if place.hides == "inside":
+        for argument in place.inside:
+            yield from _places_to_mask(argument)
+    elif place.hides:
+        yield place
+
+
+def _read_printed(text: str, start: int, calls: bool, read: set[int]) -> tuple[Any, _Place, str]:
+    """The object at the bracket at *start*, up to its end or to where it can be read no further, its place and its quotes.
+
+    A string and a mask are themselves, a number is 1 and any other word None:
+    only a text and a number can be a credential. ``calls`` says that one may
+    stand in a call.
+    """
+    brackets = [_Bracket("}", start)]
+    read.add(start)
+    position = start + 1
+    quote: str | None = None
+    # How the texts around the object write a backslash of it.
+    backslashes = 1
+    while part := _PRINTED_PART_RE.match(text, position):
+        bracket = brackets[-1]
+        mark, word, call = part.group("mark", "word", "call")
+        after = part.end()
+        begins_a_value = mark is None or mark in _PRINTED_CLOSERS
+        if begins_a_value and bracket.last is not None and bracket.last[0] == REDACTED and not bracket.last[1].hides:
+            # A mask without quotes may have taken the comma behind it along.
+            bracket.end_member()
+        if mark == ",":
+            bracket.end_member()
+        elif mark == ":":
+            if bracket.closer != "}" or bracket.last is None or bracket.name is not None:
+                break
+            place = bracket.last[1]
+            bracket.name, bracket.last = text[place.start : place.end] if place.inside is None else "", None
+        elif mark and mark == bracket.closer:
+            ended = brackets.pop().ended(after)
+            if not brackets:
+                return *ended, quote or '"'
+            brackets[-1].last = ended
+        elif word and word.endswith("=") and not call and bracket.closer == ")":
+            # The name of an argument: EnvVar(name='API_KEY').
+            pass
+        elif mark or call:
+            if not begins_a_value or bracket.last is not None or len(brackets) == _JSON_MAX_DEPTH:
+                break
+            opens = after - 1
+            if mark == "{":
+                read.add(opens)
+            hides = "whole" if not call else "inside" if calls and call == "(" else ""
+            brackets.append(_Bracket(_PRINTED_CLOSERS[text[opens]], part.start("word") if call else opens, hides))
+        elif word:
+            if bracket.last is not None:
+                break
+            is_number = _PRINTED_NUMBER_START_RE.match(word) is not None
+            value = 1 if is_number else REDACTED if word == REDACTED else None
+            bracket.last = value, _Place(part.start("word"), after, "whole" if is_number else "")
+        else:
+            slashes = len(part["slashes"])
+            if quote is None:
+                quote = part["slashes"] + part["quote"]
+                # A line end written as \n says it too, also where the texts around have quotes of the other kind.
+                line_end = _BACKSLASHES_RE.search(part["blank"])
+                backslashes = 2 * len(line_end.group()) if line_end else slashes + 1
+            # Another run of backslashes belongs to a text around this one, or to one inside it.
+            if slashes != len(quote) - 1 or backslashes & (backslashes - 1) or backslashes > 32:
+                break
+            string = _printed_string_re(part["quote"], slashes, backslashes).match(text, after)
+            assert string is not None
+            begins, ends = string.span("inside")
+            shown = _unescaped(string["inside"], backslashes)
+            if bracket.last is not None:
+                before, place = bracket.last
+                if not isinstance(before, str):
+                    break
+                shown, begins = before + shown, place.start
+            is_cut = string["end"] is None
+            bracket.last = shown, _Place(begins, ends, "" if is_cut and shown.startswith(REDACTED) else "text")
+            after = string.end()
+            if is_cut:
+                position = after
+                break
+        position = after
+    while len(brackets) > 1:
+        ended = brackets.pop().ended(position)
+        brackets[-1].last = ended
+    return *brackets.pop().ended(position), quote or '"'
+
+
+@lru_cache(maxsize=32)
+def _printed_string_re(quote: str, slashes: int, one: int) -> re.Pattern[str]:
+    r"""The inside of a string whose quotes stand behind *slashes* backslashes, and the quote that ends it.
+
+    *one* is how many write a backslash of the string: every text around it
+    doubles them, and adds one in front of a quote of its own kind. Where ``\"``
+    ends the string, ``\\\"`` is a quote in it and ``\\\\`` a backslash. A shorter run
+    ends the text around the string, and the string is cut off there, as at the
+    end of its line.
+    """
+    escape = (
+        rf"(?:\\{{{2 * one}}}(?=\\{{{slashes}}})|\\{{{one + slashes}}}{quote}|\\{{1,{3 * one}}}(?![\\{quote}]))"
+    )
+    return re.compile(rf"(?P<inside>[^\\{quote}\n]*+(?:{escape}[^\\{quote}\n]*+)*+)(?P<end>\\{{{slashes}}}{quote})?")
+
+
+def _unescaped(inside: str, one: int) -> str:
+    """The text of a string in which *one* backslashes write one."""
+    if "\\" in inside:
+        for _ in range(one.bit_length()):
+            inside = _PRINTED_ESCAPE_RE.sub(_printed_character, inside)
+    return inside
 
 
 # A bearer or basic credential masked together with its scheme.
@@ -1187,10 +1487,20 @@ _KEYWORD_VALUE_RE = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
-# {"pin_password": 1234, "a": 1}: a number that is the value of a JSON member,
-# and the punctuation of the JSON behind it, which the bare word above takes in.
-_JSON_MEMBER_NAME_RE = re.compile(r'"[ \t]*:[ \t]*\Z')
-_JSON_NUMBER_VALUE_RE = re.compile(rf"(?:{_JSON_NUMBER})(?P<behind>[,\[\]{{}}]+)")
+# {"pin_password": 1234, "a": 1}, {"password": [1, 2], "a": 1}: numbers that are the value of a member, and the
+# punctuation around them, which the bare word above takes in. The same stands behind a text that ends in a secret's
+# name (["password:", 1], "a"): the quote that closes that text is no opening one. In Python a call may stand there too,
+# up to the quote of its first argument: {'password': SecretStr('x')}. A line end may be written as \n. A number right
+# behind a closing bracket is no member of anything, and the bare word is masked as one.
+_MEMBER_NAME_END_RE = re.compile(r"""["'][ \t]*:[ \t]*\Z""")
+_PRINTED_NUMBER = rf"(?:{_JSON_NUMBER}|true|false|null|True|False|None)(?![A-Za-z0-9_.+-])"
+_PRINTED_NUMBER_RE = re.compile(_PRINTED_NUMBER)
+_BETWEEN_TEXTS = (
+    rf"(?:[ \t\r,:(\[{{]|[)\]}}](?![ \t]*[A-Za-z0-9*-])|\\+[nrt]|{re.escape(REDACTED)}|{_PRINTED_NUMBER})"
+)
+_BETWEEN_TEXTS_RE = re.compile(rf"{_BETWEEN_TEXTS}++")
+_BEHIND_A_TEXT_RE = re.compile(rf"(?P<quote>[\"']?)(?P<between>[ \t\r]*[,\])}}]{_BETWEEN_TEXTS}*+)")
+_CALL_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*\(")
 # {\"pin_password\": 1234}: such a value ends where its member does.
 _BARE_MEMBER_RE = re.compile(
     rf"""(?P<name>(?<![A-Za-z0-9_./\\-]){_SECRET_NAME}\\+["'][ \t]*[=:][ \t]*)"""
@@ -1721,6 +2031,9 @@ def _mask_bare_authorization(match: re.Match[str]) -> str:
 
 def _mask_word(word: str) -> str:
     """The mask of a bare word, with the punctuation behind it."""
+    if word.startswith(("[", "(")) and _BETWEEN_TEXTS_RE.fullmatch(word):
+        # A list of numbers in a printed object: {"Authorization": [1, 2], "a": 1}.
+        return _PRINTED_NUMBER_RE.sub(REDACTED, word)
     return REDACTED + word[len(word.rstrip(".,:;!?)]}")) :]
 
 
@@ -1999,9 +2312,15 @@ def _mask_keyword_value(match: re.Match[str]) -> str:
     # A command substitution may hold a credential itself: $(get --token x).
     if escaped and not _is_credential(escaped) and _KEYWORD_VALUE_RE.sub(_mask_keyword_value, escaped) == escaped:
         return match.group(0)
-    # What stands behind the number is still read by its members (_JSON_VALUE takes the mask for a value).
-    if value and _JSON_MEMBER_NAME_RE.search(name) and (number := _JSON_NUMBER_VALUE_RE.fullmatch(value)):
-        return f"{name}{REDACTED}{number['behind']}"
+    # What stands behind a number is still read by its members (_JSON_VALUE takes the mask for a value).
+    if _MEMBER_NAME_END_RE.search(name):
+        if value and _BETWEEN_TEXTS_RE.fullmatch(value):
+            return name + _PRINTED_NUMBER_RE.sub(REDACTED, value)
+        if value and _CALL_RE.fullmatch(value):
+            return f"{name}{REDACTED}("
+    elif behind := _BEHIND_A_TEXT_RE.fullmatch(value or escaped):
+        opening = backslashes + quote if escaped else behind["quote"]
+        return name + opening + _PRINTED_NUMBER_RE.sub(REDACTED, behind["between"])
     # A quoted value is masked up to its closing quote, which stays.
     opening = backslashes + quote if escaped else value[0] if value[0] in "\"'" else ""
     return f"{name}{opening}{REDACTED}"
@@ -2009,7 +2328,11 @@ def _mask_keyword_value(match: re.Match[str]) -> str:
 
 def _mask_bare_member(match: re.Match[str]) -> str:
     name, value = match.groups()
-    return match.group(0) if _is_no_secret(name, value) or not _is_credential(value) else name + REDACTED
+    if _is_no_secret(name, value) or not _is_credential(value):
+        return match.group(0)
+    # The brackets of a list stay, whose end is not masked with its first item: {\"password\": [1, 2], \"a\": 1}.
+    opening = value[: len(value) - len(value.lstrip("[("))]
+    return name + opening + REDACTED
 
 
 def _mask_opaque_run(match: re.Match[str]) -> str:
