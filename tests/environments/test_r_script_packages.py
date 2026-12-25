@@ -125,7 +125,7 @@ def test_a_script_without_named_packages_keeps_its_key_and_environment(
     params: dict[str, Any], builtin_registry: NodeRegistry, tmp_path: Path
 ) -> None:
     node, node_class = _script(**params), builtin_registry.get("r_script")
-    executor: Any = SimpleNamespace(cache=CacheStore(tmp_path / "cache"), settings=None)
+    executor: Any = SimpleNamespace(cache=CacheStore(tmp_path / "cache"), settings=None, workspace_dir=tmp_path)
 
     def key(step: dict[str, Any]) -> str | None:
         return node_cache_key(

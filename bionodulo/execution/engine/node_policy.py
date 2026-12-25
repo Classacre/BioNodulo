@@ -163,6 +163,7 @@ def node_cache_key(
     # Imported here because inputs.py imports this module.
     from bionodulo.execution.engine.inputs import values_read_for_key
 
+    params, inputs = (without_unnamed_packages(node_class, values) for values in (params, inputs))
     read_params = values_read_for_key(executor.workspace_dir, node_type, node_class, params)
     read_inputs = values_read_for_key(executor.workspace_dir, node_type, node_class, inputs)
     if read_params is None or read_inputs is None:
@@ -181,7 +182,6 @@ def node_cache_key(
         if isinstance(value, float) and math.isnan(value):
             return None
         is_changed = str(value)
-    params, inputs = (without_unnamed_packages(node_class, values) for values in (params, inputs))
     # A workflow's value for the step's folder or the run's context never
     # reaches the node, so it does not make a different key either.
     return executor.cache.compute_key(
