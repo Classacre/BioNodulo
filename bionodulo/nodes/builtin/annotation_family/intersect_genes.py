@@ -29,16 +29,18 @@ def _table_dialect(path: Path, sample: str) -> csv.Dialect:
 
 
 def _read_query(path: Path, column: str, case_sensitive: bool) -> list[tuple[str, str]]:
-    raw = path.read_text(encoding="utf-8").splitlines()
+    raw = path.read_text(encoding="utf-8-sig").splitlines()
     if not raw:
         return []
     if column:
-        with path.open(newline="", encoding="utf-8") as handle:
+        with path.open(newline="", encoding="utf-8-sig") as handle:
             sample = handle.read(4096)
             handle.seek(0)
             reader = csv.DictReader(handle, dialect=_table_dialect(path, sample))
             if reader.fieldnames is None or column not in reader.fieldnames:
                 raise ValueError(f"Column {column!r} not found in gene input")
+            if list(reader.fieldnames).count(column) > 1:
+                raise ValueError(f"The gene input has more than one column {column!r}")
             values = [row.get(column, "") for row in reader]
     else:
         values = raw
@@ -67,7 +69,7 @@ def _database_format(path: Path, requested: str) -> str:
 def _read_gene_sets(path: Path, requested_format: str, case_sensitive: bool) -> dict[str, list[str]]:
     database_format = _database_format(path, requested_format)
     if database_format == "json":
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(payload, dict):
             raise ValueError("JSON gene set database must map set names to gene lists")
         gene_sets: dict[str, list[str]] = {}
@@ -81,7 +83,7 @@ def _read_gene_sets(path: Path, requested_format: str, case_sensitive: bool) -> 
 
     delimiter = "," if database_format == "csv" else "\t"
     gene_sets = {}
-    with path.open(newline="", encoding="utf-8") as handle:
+    with path.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle, delimiter=delimiter)
         if reader.fieldnames is None or not {"gene_set", "gene"}.issubset(reader.fieldnames):
             raise ValueError("Table gene set database must contain gene_set and gene columns")
@@ -110,6 +112,7 @@ class IntersectGenesNode(BaseNode):
     REQUIRED_EXECUTABLES: list[str] = []
     REQUIRED_CONDA_PACKAGES: list[str] = []
     VERSION = "1.0.0"
+    CACHE_VERSION = "1.0.0-marked-files"
     GIT_URL = "https://github.com/Classacre/BioNodulo.git"
     GIT_COMMIT = "ca74cf20800257fe98db3f8b4787885f6815b8fb"
     DOCUMENTATION_URL = "https://github.com/Classacre/BioNodulo"
@@ -209,7 +212,7 @@ class IntersectGenesNode(BaseNode):
             base_dir = getattr(context, "node_dir", ".")
         outputs = self.__class__.PLAN_OUTPUTS(kwargs, base_dir or ".")
         with outputs[0].open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=["gene", "gene_set"], delimiter="\t")
+            writer = csv.DictWriter(handle, fieldnames=["gene", "gene_set"], delimiter="\t", lineterminator="\n")
             writer.writeheader()
             writer.writerows(overlap_rows)
         outputs[1].write_text(

@@ -1,14 +1,14 @@
 """Group-by aggregation utility node."""
 from __future__ import annotations
 
-import csv
 import math
 import statistics
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
-from .adapter import PythonDataTransformNode
+from .adapter import PythonDataTransformNode, check_unique, read_table, split_fields, write_table
+from .table_rows import table_mark
 
 
 class AggregateNode(PythonDataTransformNode):
@@ -40,6 +40,7 @@ class AggregateNode(PythonDataTransformNode):
     RETURN_NAMES = ("aggregated_table",)
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "1.0.0"
+    CACHE_VERSION = "1.0.0-cells-as-they-are"
     PRODUCT_SOURCE_COMMIT = "45518cfd3754b40ae44304bd65bc17d5ee6e2816"
     PRODUCT_SOURCE_PATH = "bionodulo/nodes/builtin/data_transform_family/aggregate.py"
     PRODUCT_SOURCE_SYMBOL = "AggregateNode"
@@ -88,8 +89,8 @@ class AggregateNode(PythonDataTransformNode):
         context = kwargs.pop("context", None)
         input_path = Path(str(kwargs["table"]))
         input_delim = "," if input_path.suffix.lower() == ".csv" else "\t"
-        fieldnames, rows = self._read_table(input_path, input_delim)
-        group_columns = self._split_csv(str(kwargs.get("group_columns", "")))
+        fieldnames, rows = read_table(input_path, input_delim, fill=True)
+        group_columns = list(dict.fromkeys(split_fields(kwargs.get("group_columns", ""))))
         if not group_columns:
             raise ValueError("At least one group column is required")
         self._require_columns(fieldnames, group_columns, "Group column")
@@ -101,6 +102,7 @@ class AggregateNode(PythonDataTransformNode):
             str(kwargs.get("agg_column_2", "")),
             str(kwargs.get("agg_function_2", "")),
         )
+        check_unique(fieldnames, [*group_columns, *(column for column, _func in aggregations)])
 
         groups: OrderedDict[tuple[str, ...], list[dict[str, str]]] = OrderedDict()
         for row in rows:
@@ -117,7 +119,7 @@ class AggregateNode(PythonDataTransformNode):
 
         output_delim, extension = self._output_format(str(kwargs.get("output_type", "AUTO") or "AUTO"), input_path)
         output_path = self._output_dir(context) / f"{input_path.stem}.aggregated{extension}"
-        self._write_table(output_path, output_fields, output_rows, output_delim)
+        write_table(output_path, output_fields, output_rows, output_delim, mark=table_mark(input_path))
         return (str(output_path),)
 
     @classmethod
@@ -141,7 +143,8 @@ class AggregateNode(PythonDataTransformNode):
                 raise ValueError(f"Aggregate column {column!r} not found")
             if func not in cls._FUNCTIONS:
                 raise ValueError(f"Unsupported aggregation function: {func}")
-            specs.append((column, func))
+            if (column, func) not in specs:
+                specs.append((column, func))
         if not specs:
             raise ValueError("At least one aggregation column and function is required")
         return specs
@@ -159,6 +162,8 @@ class AggregateNode(PythonDataTransformNode):
             return len(set(values))
 
         numbers = [cls._as_number(value) for value in values]
+        if any(math.isnan(number) for number in numbers):
+            return math.nan
         if func == "sum":
             return sum(numbers)
         if func == "mean":
@@ -166,35 +171,14 @@ class AggregateNode(PythonDataTransformNode):
         if func == "median":
             return statistics.median(numbers) if numbers else 0
         if func == "min":
-            return min(numbers)
+            return values[numbers.index(min(numbers))]
         if func == "max":
-            return max(numbers)
+            return values[numbers.index(max(numbers))]
         if func == "std":
             return statistics.stdev(numbers) if len(numbers) > 1 else 0
         if func == "var":
             return statistics.variance(numbers) if len(numbers) > 1 else 0
         raise ValueError(f"Unsupported aggregation function: {func}")
-
-    @staticmethod
-    def _read_table(path: Path, delimiter: str) -> tuple[list[str], list[dict[str, str]]]:
-        with path.open(newline="", encoding="utf-8") as fh:
-            reader = csv.DictReader(fh, delimiter=delimiter)
-            if reader.fieldnames is None:
-                raise ValueError(f"Table has no header row: {path}")
-            return list(reader.fieldnames), [dict(row) for row in reader]
-
-    @staticmethod
-    def _write_table(path: Path, fieldnames: list[str], rows: list[dict[str, Any]], delimiter: str) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w", newline="", encoding="utf-8") as fh:
-            writer = csv.DictWriter(fh, fieldnames=fieldnames, delimiter=delimiter, extrasaction="ignore")
-            writer.writeheader()
-            for row in rows:
-                writer.writerow({field: AggregateNode._format_scalar(row.get(field, "")) for field in fieldnames})
-
-    @staticmethod
-    def _split_csv(value: str) -> list[str]:
-        return [item.strip() for item in value.split(",") if item.strip()]
 
     @staticmethod
     def _require_columns(fieldnames: list[str], columns: list[str], label: str) -> None:
@@ -205,16 +189,6 @@ class AggregateNode(PythonDataTransformNode):
     @staticmethod
     def _as_number(value: str) -> float:
         return float(str(value).strip())
-
-    @staticmethod
-    def _format_scalar(value: Any) -> str:
-        if value is None:
-            return ""
-        if isinstance(value, float):
-            if math.isfinite(value) and value.is_integer():
-                return str(int(value))
-            return str(value)
-        return str(value)
 
     @classmethod
     def _output_dir(cls, context: Any) -> Path:
