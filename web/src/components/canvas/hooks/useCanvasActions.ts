@@ -21,6 +21,7 @@ import { GROUP_DEFAULT_COLOR } from '../../../utils/nodeColor';
 import { NODE_WIDTH } from '../../../utils/nodeLayout';
 import { ADD_PORT_HANDLE, boundaryEdgePort, isIOPanelNodeId, unwirePort, viewPrefix, wirePort, writeViewBack } from '../../../utils/subgraphView';
 import type { CanvasActions, FlowPoint } from '../canvasModel';
+import { portFeedingInput, REFUSAL_TOAST_ID } from '../connectionRules';
 import { startTitleEdit } from '../InlineTitle';
 import { applyDeletion, deletionPlan, settleFrames } from '../model/groups';
 import { groupAround } from '../model/layout';
@@ -208,6 +209,17 @@ export function useCanvasActions({
     const prefix = viewPrefix(path);
     const from = refs.nodes.current.find(n => n.id === pending?.nodeId);
     const gathers = pending?.handleType === 'target' && inputGathers(from, from && nodeMeta(from, objectInfo), pending.handleId);
+    // Inside a subgraph, an inner input one of its own ports already feeds
+    // takes the port's value and ignores a link: the same refusal as when a
+    // link is let go of on that port (useConnections).
+    if (pending?.handleType === 'target' && from) {
+      const fedBy = portFeedingInput(refs.edges.current, path, pending.nodeId, pending.handleId, gathers);
+      if (fedBy) {
+        const target = from.ui?.title || nodeMeta(from, objectInfo)?.display_name || from.type || from.id;
+        toast.warning(tRef.current('canvas.connection.refused.subgraphPort', { port: fedBy, target }), { id: REFUSAL_TOAST_ID });
+        return;
+      }
+    }
     const { node, edges, port, link } = nodeForLink(meta, request.flow, pending, { prefix, edges: refs.edges.current, gathers });
     const nodes = settleFrames([...refs.nodes.current, node], new Set([node.id]), n => newNodeSize(n, n.node_info, linkedInputs(edges, n.id)));
     let taken = false;
