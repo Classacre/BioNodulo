@@ -67,6 +67,9 @@ const WHOLE: ReadonlyArray<readonly [string, string]> = [
     'private_key: |\n  ***\nuser: ada'],
   ['user: ada\npass: aaaa1111\n\nuser: bob\npass: 12\npwd: aaaa1111',
     'user: ada\npass: ***\n\nuser: bob\npass: 12\npwd: ***'],
+  // Without a blank behind the colon nothing tells the next setting from a password with a colon in it (hunter2:extra),
+  // so the line is hidden.
+  ['password:\nother:x', 'password:\n***'],
 ];
 const STAY = [
   'secret:\n  secretName: team',
@@ -121,7 +124,6 @@ const STAY = [
   // value of the name above it.
   'port:\n8080',
   'password:\nother: x',
-  'password:\nother:x',
   'password:\nOTHER=x',
 ];
 // A JSON text that names a member twice reads *** as a whole when any of its members holds a credential.

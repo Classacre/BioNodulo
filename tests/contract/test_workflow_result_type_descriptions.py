@@ -35,6 +35,13 @@ def _inside(entry: Any, name: str = "api_key") -> Any:
         {"type": "STRING|INT"},
         {"type": "FASTA,FASTQ"},
         {"type": "*"},
+        # The engine reads a type in any case, with blanks around the names of a union.
+        {"type": "file"},
+        {"type": "String"},
+        {"type": "fasta_index"},
+        {"type": "FILE | STRING"},
+        {"type": " fasta , FASTQ |"},
+        {"type": "file", "value": ""},
     ],
     ids=lambda entry: str(entry),
 )
@@ -46,6 +53,9 @@ def test_a_type_description_is_kept(entry: dict[str, Any]) -> None:
     "written",
     [
         "Kq7fake",
+        "hunter2",
+        "FILE | Kq7fake",
+        "|",
         "AKIAIOSFODNN7EXAMPLE",
         "ghp_aaaabbbbccccddddeeeeffff0000111122",
         "A" * 33,

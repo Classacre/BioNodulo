@@ -345,6 +345,13 @@ describe('a text built against the rule', () => {
     'curl quotes that end at sshpass': n => `curl x${String.raw` -u \"a: sshpass -p`.repeat(n)}`,
     'words of sshpass in quotes of curl': n => `curl -u \\"a:${'sshpass '.repeat(n)}\\"x`,
     'objects that name a member twice': n => `[${Array.from({ length: n }, () => '{"a": 1, "a": 2}').join(', ')}]`,
+    'objects that never close': n => '{"a":'.repeat(n),
+    'lists that never close': n => '['.repeat(n),
+    'brackets in quotes in lists that never close': n => '["{",'.repeat(n),
+    'brackets in quotes that pair up in two ways': n => `{${'"{":"{",'.repeat(n)}`,
+    'objects of a name and its value': n => `INFO ${'{"name":"API_KEY","value":"aaaa1111"} '.repeat(n)}`,
+    'a cut-off object with many members': n => `INFO {${'"a":1,'.repeat(n)}`,
+    'a cut-off text in an object': n => `{"a":"${'b'.repeat(n)}`,
   };
 
   it.each(Object.entries(LONG))('takes no longer for %s than its length asks', (_name, textOf) => {
