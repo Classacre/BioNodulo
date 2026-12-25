@@ -178,15 +178,42 @@ export class WorkflowYjsBridge {
     }, 'local');
   }
 
+  /**
+   * The inner workflow the room holds for an entry right now: `null` where the
+   * entry is not there or is not a subgraph node, `undefined` where it cannot
+   * be read.
+   */
+  private _innerInRoom(yNodes: Y.Map<unknown>, key: string): InnerLevel | null | undefined {
+    const raw = yNodes.get(key);
+    if (raw === undefined) return null;
+    try {
+      return innerLevel({ ...deserializeNode(raw), id: key });
+    } catch {
+      return undefined;
+    }
+  }
+
   // Local changes from canvas → Yjs
   onNodesChanged(nodes: WorkflowNode[]) {
     if (!this._isApplyingRemote) {
+      // Read before the write below: the room still holds what it had when
+      // this hand-in was made.
+      const yNodes = this.ydoc.getMap('nodes');
       const held = new Set<string>();
       for (const node of nodes) {
         const inner = innerLevel(node);
         if (!inner || !validId(node.id)) continue;
         held.add(node.id);
-        this._innerHandedIn.set(node.id, stableJson(inner));
+        const handed = stableJson(inner);
+        // Only a hand-in that really changes the inside can have work inside to
+        // lose. One that leaves the inside as the room already holds it (a
+        // move or a rename of the subgraph node, or any edit elsewhere on the
+        // sheet, hands every subgraph node up again) is not recorded, or a
+        // colleague's LATER edit inside would be read as a loss of work this
+        // tab never did.
+        const inRoom = this._innerInRoom(yNodes, node.id);
+        if (inRoom && stableJson(inRoom) === handed) this._innerHandedIn.delete(node.id);
+        else this._innerHandedIn.set(node.id, handed);
       }
       for (const id of this._innerHandedIn.keys()) if (!held.has(id)) this._innerHandedIn.delete(id);
     }
@@ -276,10 +303,14 @@ export class WorkflowYjsBridge {
    * silent by construction. What was applied then takes the recorded entry's
    * place, so the same overwrite is not reported twice.
    *
-   * Known limit: a colleague who deliberately deletes something this tab put
-   * inside a subgraph later also fails the containment test and produces the
-   * notice. Telling that apart from a concurrent loss needs Yjs's own item
-   * order and is not done here.
+   * Only a subgraph this tab really changed the inside of is recorded (see
+   * `onNodesChanged`), so an edit that touches nothing inside one says nothing
+   * however the colleague then changes it.
+   *
+   * Known limit: a colleague who deliberately deletes or overwrites something
+   * this tab put inside a subgraph later also fails the containment test and
+   * produces the notice. Telling that apart from a concurrent loss needs Yjs's
+   * own item order and is not done here.
    */
   private _subgraphsReplaced(event: Y.YMapEvent<unknown>, yNodes: Y.Map<unknown>): string[] {
     if (this._isApplyingRemote || event.transaction.origin === 'local') return [];
@@ -292,12 +323,10 @@ export class WorkflowYjsBridge {
         this._innerHandedIn.delete(key);
         return;
       }
-      let applied: InnerLevel | null = null;
-      try {
-        applied = innerLevel({ ...deserializeNode(yNodes.get(key)), id: key });
-      } catch {
-        return;
-      }
+      const applied = this._innerInRoom(yNodes, key);
+      // Unreadable: nothing can be said about it, and the record stays for a
+      // later change that can be read.
+      if (applied === undefined) return;
       if (!applied) {
         this._innerHandedIn.delete(key);
         return;

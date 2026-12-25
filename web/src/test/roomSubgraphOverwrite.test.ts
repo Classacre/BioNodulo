@@ -69,6 +69,43 @@ function person(clientId: number, tab: Workflow, known: Partial<RoomHost> = {}) 
       sync.bridge!.onNodesChanged(nodes);
       state.tab = normalizeWorkflow({ ...state.tab, nodes });
     },
+    /** Changes a value of one step inside the subgraph and hands the nodes up. */
+    editInside(stepId: string, params: Record<string, unknown>) {
+      const nodes = state.tab.nodes.map(item => {
+        if (item.id !== 'sub') return item;
+        const inner = item.params.workflow as Workflow;
+        return {
+          ...item,
+          params: {
+            ...item.params,
+            workflow: {
+              ...inner,
+              nodes: inner.nodes.map(step => (
+                step.id === stepId ? { ...step, params: { ...step.params, ...params } } : step
+              )),
+            },
+          },
+        };
+      });
+      sync.bridge!.onNodesChanged(nodes);
+      state.tab = normalizeWorkflow({ ...state.tab, nodes });
+    },
+    /** Removes a link from inside the subgraph and hands the nodes up. */
+    eraseInside(linkId: string) {
+      const nodes = state.tab.nodes.map(item => {
+        if (item.id !== 'sub') return item;
+        const inner = item.params.workflow as Workflow;
+        return {
+          ...item,
+          params: {
+            ...item.params,
+            workflow: { ...inner, edges: inner.edges.filter(edge => edge.id !== linkId) },
+          },
+        };
+      });
+      sync.bridge!.onNodesChanged(nodes);
+      state.tab = normalizeWorkflow({ ...state.tab, nodes });
+    },
   };
 }
 type Person = ReturnType<typeof person>;
@@ -97,6 +134,12 @@ function late(doc: Y.Doc): Workflow {
 const inside = (tab: Workflow): string => {
   const sub = tab.nodes.find(item => item.id === 'sub')!;
   return (sub.params.workflow as Workflow).edges.map(edge => edge.id).join(' ');
+};
+
+/** One step inside the subgraph of a tab. */
+const step = (tab: Workflow, id: string): WorkflowNode => {
+  const sub = tab.nodes.find(item => item.id === 'sub')!;
+  return (sub.params.workflow as Workflow).nodes.find(item => item.id === id)!;
 };
 
 /** Two people in one room that holds this subgraph, each with the same workflow in their tab. */
@@ -159,6 +202,34 @@ describe('a change that loses nobody anything', () => {
     send(two.doc, one.doc);
 
     expect(inside(one.state.tab)).toBe('m d b');
+    expect(one.told).toEqual([]);
+    expect(two.told).toEqual([]);
+  });
+
+  it('says nothing to a tab that only moved the subgraph when a colleague edits a step inside it', () => {
+    const [one, two] = together(1, 2, room([link('m')]));
+    // An edit anywhere on the sheet hands every subgraph node up again; this
+    // one leaves the inside exactly as the room holds it.
+    one.editOutside({ position: [120, 40] });
+    send(one.doc, two.doc);
+
+    two.editInside('d', { text: 'ACGT' });
+    send(two.doc, one.doc);
+
+    expect(one.told).toEqual([]);
+    expect(two.told).toEqual([]);
+    expect(step(one.state.tab, 'd').params.text).toBe('ACGT');
+  });
+
+  it('says nothing to a tab that only moved the subgraph when a colleague deletes a link inside it', () => {
+    const [one, two] = together(1, 2, room([link('m'), link('b')]));
+    one.editOutside({ ui: { title: 'Trimming' } });
+    send(one.doc, two.doc);
+
+    two.eraseInside('b');
+    send(two.doc, one.doc);
+
+    expect(inside(one.state.tab)).toBe('m');
     expect(one.told).toEqual([]);
     expect(two.told).toEqual([]);
   });
