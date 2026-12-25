@@ -49,6 +49,7 @@ export function mergeRunRecord(previous: RunRecord | undefined, incoming: Incomi
     execution_plan: plan,
     node_outputs: { ...previous?.node_outputs, ...incoming.node_outputs },
     previews: { ...previous?.previews, ...incoming.previews },
+    ...(incoming.preview_places && { preview_places: { ...previous?.preview_places, ...incoming.preview_places } }),
     artifacts: { ...previous?.artifacts, ...incoming.artifacts },
     start_time: incoming.status === 'pending' && previous?.start_time
       ? previous.start_time : incoming.start_time ?? previous?.start_time,
@@ -120,6 +121,22 @@ export function addRun(run: RunRecord): void {
 
 export function updateRun(runId: string, patch: Partial<RunRecord>): void {
   setRuns(previous => upsertRun(previous, { ...patch, run_id: runId }));
+}
+
+/**
+ * The step at `place` is tried again: what it and the steps inside it showed
+ * is of the attempt that failed, and the engine deletes the files of that one.
+ * A step that had finished in it is not run again and shows its preview anew.
+ */
+export function forgetPreviews(runId: string, place: string): void {
+  setRuns(previous => previous.map(run => {
+    if (run.run_id !== runId) return run;
+    const kept = Object.entries(run.previews ?? {}).filter(([nodeId]) => {
+      const at = run.preview_places?.[nodeId] ?? nodeId;
+      return at !== place && !at.startsWith(`${place}/`);
+    });
+    return { ...run, previews: Object.fromEntries(kept) };
+  }));
 }
 
 type NormalizedNodeStatus = Pick<NodeStatus, 'status'> & { skip_reason?: NodeSkipReason };

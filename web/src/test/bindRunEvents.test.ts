@@ -298,3 +298,38 @@ describe('a bypassed node', () => {
     expect(trim).toMatchObject({ skip_reason: 'bypassed', passed: {}, why_nothing_passed: 'no input of type FASTQ' });
   });
 });
+
+describe('previews of a step that is tried again', () => {
+  const previews = () => getRuns()[0].previews;
+  const show = (nodeId: string, path: string, scoped_id?: string) => send('preview', { run_id: 'r1', node_id: nodeId, path, ...(scoped_id && { scoped_id }) });
+  const retry = (nodeId: string, scoped_id?: string) => send('node_retry', { run_id: 'r1', node_id: nodeId, attempt: 2, ...(scoped_id && { scoped_id }) });
+
+  beforeEach(() => setRuns([record({ run_id: 'r1' }), record({ run_id: 'r2', previews: { plot: 'other.png' } })]));
+
+  it('forgets the plot of the failed attempt at once and shows the next one', () => {
+    show('plot', '/runs/r1/plot/a.png');
+    show('table', '/runs/r1/table/t.tsv');
+    retry('plot');
+    expect(previews()).toEqual({ table: '/runs/r1/table/t.tsv' });
+    show('plot', '/runs/r1/plot/b.png');
+    expect(previews()).toEqual({ plot: '/runs/r1/plot/b.png', table: '/runs/r1/table/t.tsv' });
+    expect(getRuns()[1].previews).toEqual({ plot: 'other.png' });
+  });
+
+  it('forgets what the steps inside a retried group showed, and nothing of a step beside it', () => {
+    show('plot', '/runs/r1/A/plot/p.png', 'A/plot');
+    show('deep', '/runs/r1/A/loop/iterations/0001/deep/p.png', 'A/loop@0001/deep');
+    show('beside', '/runs/r1/AB/beside/p.png', 'AB/beside');
+    show('AB', '/runs/r1/AB/report.html');
+    retry('A');
+    expect(Object.keys(previews())).toEqual(['beside', 'AB']);
+  });
+
+  it('keeps the plot of another pass when one pass of a loop tries its step again', () => {
+    show('plot', '/runs/r1/loop/iterations/0001/plot/p.png', 'loop@0001/plot');
+    retry('plot', 'loop@0002/plot');
+    expect(previews()).toEqual({ plot: '/runs/r1/loop/iterations/0001/plot/p.png' });
+    retry('plot', 'loop@0001/plot');
+    expect(previews()).toEqual({});
+  });
+});
