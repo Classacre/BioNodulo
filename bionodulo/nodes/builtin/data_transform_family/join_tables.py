@@ -18,6 +18,7 @@ from .adapter import (
     validate_choice,
     write_table,
 )
+from .table_rows import table_mark
 
 
 JOIN_MODES = ("inner", "left", "right", "outer")
@@ -40,6 +41,7 @@ class JoinTablesNode(PythonDataTransformNode):
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("joined_table",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/csv.html"
+    CACHE_VERSION = "2.0.0-cells-as-they-are"
     UPSTREAM_SOURCE = "Lib/csv.py; ordered dict insertion semantics"
     PRODUCT_ORIGIN_COMMIT = "c9191042c21e18a38500aba29517ff0ede13271c"
     EXIT_SEMANTICS = (
@@ -109,6 +111,7 @@ class JoinTablesNode(PythonDataTransformNode):
                 self._empty_join_header(fields_a, fields_b, join_keys, left_suffix, right_suffix),
                 [],
                 "\t",
+                mark=table_mark(table_a),
             )
             append_table_footer(
                 output_path,
@@ -144,7 +147,7 @@ class JoinTablesNode(PythonDataTransformNode):
             )
         )
         output_path = node_output_dir(self, context) / "joined.tsv"
-        write_table(output_path, output_fields, output_rows, "\t")
+        write_table(output_path, output_fields, output_rows, "\t", mark=table_mark(table_a))
         return (str(output_path),)
 
     @staticmethod
