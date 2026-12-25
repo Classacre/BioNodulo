@@ -148,6 +148,8 @@ LISTED: dict[str, tuple[dict[str, Any], str, dict[str, str]]] = {
     "cat_contigs": ({"db_src": "history", "cat_db": "{data}/cat_db.txt"}, "CAT_database/a.dmnd", {"cat_db.txt": "CAT"}),
     "generic_command": ({"command": "cat a.tsv", "working_dir": "{data}"}, "a.tsv", {}),
     "pangenome_gene": ({"annotations": "{data}/list.txt"}, "one.gff", {"list.txt": "{data}/one.gff\n{data}/two.gff\n"}),
+    # The second file of a pair, which the tool finds by the name of the first.
+    "seqfu_trim": ({"r1": "{data}/x_R1.fastq"}, "x_R2.fastq", {"x_R1.fastq": "@r\nA\n+\nI\n"}),
     "platypus": ({"bam": "{data}/bams.txt"}, "one.bam.bai", {"bams.txt": "{data}/one.bam\n"}),
     "emboss_seqret": ({"sequence": "@{data}/list.txt"}, "b.fa", {"list.txt": "{data}/a.fa\nfasta::{data}/b.fa:s\n"}),
 }

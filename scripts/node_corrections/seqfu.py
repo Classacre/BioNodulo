@@ -325,6 +325,17 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         # A pair is returned as output_r1 and output_r2, a single file as output.
         "members": """
             @classmethod
+            def OTHER_FILES_READ(cls, inputs: dict[str, Any]) -> list[str]:
+                # Without r2 the tool takes the file beside r1 whose name holds the tag of the reverse reads.
+                first = Path(str(inputs.get("r1") or "").strip())
+                if not first.name or inputs.get("r2"):
+                    return []
+                tags = [(str(inputs.get("for_tag") or "auto"), str(inputs.get("rev_tag") or "auto"))]
+                if "auto" in tags[0]:
+                    tags = [("_R1_", "_R2_"), ("_R1.", "_R2."), ("_1.", "_2.")]
+                return [str(first.with_name(first.name.replace(*pair))) for pair in tags]
+
+            @classmethod
             def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
                 planned = super().PLAN_OUTPUTS(inputs, output_dir)
                 # The tool names the two files of a pair itself: the base it is given, then the suffix.
