@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+from bionodulo.environments.tool_versions import TOOL_ENVIRONMENT_VERSIONS
+
 # Aliases for conda package names that nodes commonly declare under their
 # Python-import / pip name. The conda-forge/bioconda package name differs, so a
 # raw REQUIRED_CONDA_PACKAGES entry like "torch" must be normalised to "pytorch"
@@ -595,11 +597,11 @@ PACKAGE_CHANNELS: dict[str, str] = {
     "argparse": "bioconda",
 }
 
-# Versions of the packages in one named Pixi environment, by the name a node's
-# ENVIRONMENT gives it; they replace those of PACKAGE_MIN_VERSIONS there. For
+# Versions of the packages in one named Pixi environment that a node asks for
+# in its own ENVIRONMENT; they replace those of PACKAGE_MIN_VERSIONS there. For
 # tools that cannot be installed with the versions the other nodes share. The
 # versions are the ones the nodes' Galaxy wrappers name.
-ENVIRONMENT_PACKAGE_VERSIONS: dict[str, dict[str, str]] = {
+CLASS_NAMED_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
     "anndata2ri": {"anndata": "0.10.9", "r-base": "4.3.*"},
     "annotatemyids": {"r-base": "4.3.*"},
     "b2btools": {"python": "3.9.*"},
@@ -639,4 +641,13 @@ ENVIRONMENT_PACKAGE_VERSIONS: dict[str, dict[str, str]] = {
     },
     "hap-py": {"hap.py": "0.3.15", "samtools": "1.18"},
     "hyphy-stasis": {"numpy": "1.26.4", "scipy": "1.13.1"},
+}
+
+# Every named environment, by the name the plan gives it: those a node asks for
+# itself and those a node is put in because of the version of its tool it names
+# (tool_versions). The two sets of names are disjoint, so neither loses an
+# entry here.
+ENVIRONMENT_PACKAGE_VERSIONS: dict[str, dict[str, str]] = {
+    **CLASS_NAMED_ENVIRONMENT_VERSIONS,
+    **TOOL_ENVIRONMENT_VERSIONS,
 }

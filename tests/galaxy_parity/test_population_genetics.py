@@ -224,7 +224,7 @@ def test_angsd_exposes_galaxy_metadata_and_citation() -> None:
     assert info["output_name"] == ["internal_counts"]
     assert info["required_executables"] == ["angsd", "samtools"]
     assert info["required_conda_packages"] == ["angsd", "samtools", "python"]
-    assert info["documentation_url"] == "http://www.popgen.dk/angsd/index.php/ANGSD"
+    assert info["documentation_url"] == "https://github.com/ANGSD/angsd"
     assert info["citation_dois"] == ["10.1186/s12859-014-0356-4", "10.7717/peerj.10947"]
     assert info["citation_urls"] == [
         "https://doi.org/10.1186/s12859-014-0356-4",

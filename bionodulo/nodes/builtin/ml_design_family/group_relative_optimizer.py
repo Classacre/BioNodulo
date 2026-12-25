@@ -74,7 +74,7 @@ class GroupRelativeOptimizerNode(MLDesignNode):
                 "top_k": ("INT", {"default": 8, "min": 1, "max": 1000}),
                 "learning_rate": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 10.0}),
                 "temperature": ("FLOAT", {"default": 1.0, "min": 0.01, "max": 10.0}),
-                "epsilon": ("FLOAT", {"default": 0.01, "min": 0.0001, "max": 0.5, "description": "Minimum probability kept on each synonymous codon"}),
+                "epsilon": ("FLOAT", {"default": 0.01, "min": 0.0001, "max": 0.5, "description": "Probability floor for each synonymous codon, applied before the table is renormalised, so a floored codon can end slightly below it"}),
                 "ref_strength": ("FLOAT", {"default": 0.1, "min": 0.0, "max": 1.0, "description": "Mixing toward the reference policy table"}),
             },
             "hidden": {},

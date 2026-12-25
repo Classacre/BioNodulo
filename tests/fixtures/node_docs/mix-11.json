@@ -1,0 +1,301 @@
+[
+  {
+    "finding": "N1175",
+    "node": "amas_concat",
+    "why": "AMAS writes the concatenated alignment and the partition file under exactly the names it is given, so the node must give the planned paths; it gave bare names that landed beside the step folder and never matched.",
+    "source": "https://github.com/marekborowiec/AMAS",
+    "make": {
+      "tools/check_interleaved.py": "# helper\n"
+    },
+    "inputs": {
+      "input_files": [
+        "a.fasta",
+        "b.fasta"
+      ],
+      "data_type": "dna",
+      "out_format": "phylip",
+      "part_format": "raxml",
+      "tool_directory": "{tmp}/tools"
+    },
+    "has": [
+      "--concat-part",
+      "/run/amas_concat/partitions.txt",
+      "--concat-out",
+      "/run/amas_concat/concatenated.phy"
+    ],
+    "lacks": [
+      "concatenated.out"
+    ]
+  },
+  {
+    "finding": "N1175",
+    "node": "amas_concat",
+    "why": "The nexus partition block is written into the partition file name that is given, so the planned .nex name must be the one passed.",
+    "source": "https://github.com/marekborowiec/AMAS",
+    "make": {
+      "tools/check_interleaved.py": "# helper\n"
+    },
+    "inputs": {
+      "input_files": [
+        "a.fasta",
+        "b.fasta"
+      ],
+      "data_type": "dna",
+      "out_format": "nexus",
+      "part_format": "nexus",
+      "tool_directory": "{tmp}/tools"
+    },
+    "has": [
+      "--concat-part",
+      "/run/amas_concat/partitions.nex",
+      "--concat-out",
+      "/run/amas_concat/concatenated.nex"
+    ]
+  },
+  {
+    "finding": "N1176",
+    "node": "amas_summary",
+    "why": "AMAS summary wrote summary.txt into the working folder, one level above the step folder where the result is expected.",
+    "source": "https://github.com/marekborowiec/AMAS",
+    "make": {
+      "tools/check_interleaved.py": "# helper\n"
+    },
+    "inputs": {
+      "input_files": [
+        "a.fasta"
+      ],
+      "data_type": "dna",
+      "tool_directory": "{tmp}/tools"
+    },
+    "has": [
+      "--summary-out",
+      "/run/amas_summary/summary.txt"
+    ]
+  },
+  {
+    "finding": "N1178",
+    "node": "hybpiper",
+    "why": "fix_targetfile writes its three result files into the working folder, one level above the step folder where the node expects them, so the run always ended with missing outputs.",
+    "source": "https://github.com/mossmatters/HybPiper/wiki/Subcommands",
+    "inputs": {
+      "targetfile_dna": "{tmp}/targets.fasta",
+      "hybpiper_job": "check_and_fix_targetfile"
+    },
+    "has": [
+      "cp target_file_fixed.fasta hybpiper.ctl fix_targetfile_report.tsv"
+    ]
+  },
+  {
+    "finding": "N1201",
+    "node": "angsd",
+    "why": "ANGSD stops with 'iCounts only for single chromosomes and single samples' when -iCounts is used with more than one BAM, and it exits without an error code, so the run only failed later on the missing output.",
+    "source": "https://github.com/ANGSD/angsd/blob/0.940/abcCounts.cpp",
+    "inputs": {
+      "input_bams": [
+        "{tmp}/a.bam",
+        "{tmp}/b.bam"
+      ],
+      "region": "chr1"
+    },
+    "refuses": "single sample"
+  },
+  {
+    "finding": "N1174",
+    "node": "phyml",
+    "why": "PhyML writes <input>_phyml_tree.txt and <input>_phyml_stats.txt into the working folder; nothing moved them to output_tree.nwk and output_stats.txt, so every run ended with missing outputs.",
+    "source": "https://github.com/stephaneguindon/phyml/blob/v3.3.20220408/src/cl.c",
+    "make": {
+      "seq.phy": " 2 4\nA   ACGT\nB   ACGA\n"
+    },
+    "inputs": {
+      "input": "{tmp}/seq.phy"
+    },
+    "has": [
+      "cp seq_phy_phyml_tree.txt",
+      "/output_tree.nwk",
+      "cp seq_phy_phyml_stats.txt",
+      "/output_stats.txt"
+    ]
+  },
+  {
+    "finding": "N1207",
+    "node": "quicktree",
+    "why": "Quicktree stops with 'You can only use kimura when giving an aligment' when it is given a distance matrix and -kimura.",
+    "source": "https://github.com/khowe/quicktree/blob/v2.5/src/quicktree.c",
+    "inputs": {
+      "input_file": "{tmp}/m.dist",
+      "format": "dist",
+      "kimura": true
+    },
+    "refuses": "kimura"
+  },
+  {
+    "finding": "N1207",
+    "node": "quicktree",
+    "why": "Quicktree stops with 'You can't do bootstrapping in matrix mode' when the input is a distance matrix and -boot is given.",
+    "source": "https://github.com/khowe/quicktree/blob/v2.5/src/quicktree.c",
+    "inputs": {
+      "input_file": "{tmp}/m.dist",
+      "format": "dist",
+      "boot": 10
+    },
+    "refuses": "boot"
+  },
+  {
+    "finding": "N1207",
+    "node": "quicktree",
+    "why": "Quicktree stops with 'You can't do bootstrapping in matrix mode' also when the output is a matrix.",
+    "source": "https://github.com/khowe/quicktree/blob/v2.5/src/quicktree.c",
+    "inputs": {
+      "input_file": "{tmp}/a.sto",
+      "format": "align",
+      "output_type": "dist_out",
+      "boot": 10
+    },
+    "refuses": "boot"
+  },
+  {
+    "finding": "N1199",
+    "node": "rapidnj",
+    "why": "rapidNJ stops with 'Cannot perform bootstrapping with a distance matrix input' whenever --bootstrap is given with a PHYLIP distance matrix.",
+    "source": "https://github.com/somme89/rapidNJ/blob/master/src/main.cpp",
+    "inputs": {
+      "alignments": "{tmp}/m.phy",
+      "input_format": "phylip",
+      "bootstrap": 100
+    },
+    "refuses": "bootstrap"
+  },
+  {
+    "finding": "N1198",
+    "node": "rapidnj",
+    "why": "The node always passed --alignment-type p, so DNA was read as protein; rapidNJ works out the type itself when the option is left out.",
+    "source": "https://github.com/somme89/rapidNJ/blob/master/src/main.cpp",
+    "inputs": {
+      "alignments": "{tmp}/a.fa",
+      "alignment_type": "auto"
+    },
+    "has": [
+      "rapidnj"
+    ],
+    "lacks": [
+      "--alignment-type"
+    ]
+  },
+  {
+    "finding": "N1195",
+    "node": "modeltest_ng",
+    "why": "--asc-bias needs a correction argument (lewis, felsenstein or stamatakis); the node could not pass one, so ascertainment_bias always refused the run.",
+    "source": "https://github.com/ddarriba/modeltest/blob/2d069962282cb3696c0021d298df044623bf5e38/src/meta.cpp",
+    "inputs": {
+      "alignment": "{tmp}/a.fa",
+      "ascertainment_bias": true,
+      "ascertainment_algorithm": "lewis"
+    },
+    "has": [
+      "-a",
+      "lewis"
+    ]
+  },
+  {
+    "finding": "N1195",
+    "node": "modeltest_ng",
+    "why": "ModelTest-NG stops when felsenstein comes without the weight of the dummy sites, and the node has no input for it.",
+    "source": "https://github.com/ddarriba/modeltest/blob/2d069962282cb3696c0021d298df044623bf5e38/src/meta.cpp",
+    "inputs": {
+      "alignment": "{tmp}/a.fa",
+      "ascertainment_bias": true,
+      "ascertainment_algorithm": "felsenstein"
+    },
+    "refuses": "'felsenstein' needs site weights"
+  },
+  {
+    "finding": "N1195",
+    "node": "modeltest_ng",
+    "why": "stamatakis reads one weight per state after a colon and does not check that they are there; the node has no input for them.",
+    "source": "https://github.com/ddarriba/modeltest/blob/2d069962282cb3696c0021d298df044623bf5e38/src/meta.cpp",
+    "inputs": {
+      "alignment": "{tmp}/a.fa",
+      "ascertainment_bias": true,
+      "ascertainment_algorithm": "stamatakis"
+    },
+    "refuses": "'stamatakis' needs site weights"
+  },
+  {
+    "finding": "N1197",
+    "node": "raxml_ng",
+    "why": "Turning tree_search off always stopped the run, because --evaluate needs a tree and the node had no input for one.",
+    "source": "https://github.com/amkozlov/raxml-ng/wiki/Tutorial",
+    "inputs": {
+      "alignment": "{tmp}/a.fa",
+      "tree_search": false,
+      "tree": "{tmp}/t.nwk",
+      "bootstrap_replicates": 0
+    },
+    "has": [
+      "--evaluate",
+      "--tree"
+    ],
+    "lacks": [
+      "--search",
+      "--all"
+    ]
+  },
+  {
+    "finding": "N1197",
+    "node": "raxml_ng",
+    "why": "Evaluating without a tree cannot work.",
+    "source": "https://github.com/amkozlov/raxml-ng/wiki/Tutorial",
+    "inputs": {
+      "alignment": "{tmp}/a.fa",
+      "tree_search": false,
+      "bootstrap_replicates": 0
+    },
+    "refuses": "set the input 'tree'"
+  },
+  {
+    "finding": "N1196",
+    "node": "raxml_ng",
+    "why": "With --all RAxML-NG also writes the tree with bootstrap support values (.raxml.support), which the node did not return.",
+    "source": "https://github.com/amkozlov/raxml-ng/wiki/Tutorial",
+    "inputs": {
+      "alignment": "{tmp}/a.fa"
+    },
+    "files": [
+      "raxml_ng.raxml.bestTree",
+      "raxml_ng.raxml.bootstraps",
+      "raxml_ng.raxml.support"
+    ]
+  },
+  {
+    "finding": "N1193",
+    "node": "muscle",
+    "why": "MUSCLE 5.3 accepts -maxiters but never reads it when aligning, so the number of refinement iterations asked for had no effect; -refineiters is the option that sets it.",
+    "source": "https://github.com/rcedgar/muscle/blob/v5.3/src/align.cpp",
+    "make": {
+      "s.fa": ">a\nAC\n"
+    },
+    "inputs": {
+      "sequences": "{tmp}/s.fa",
+      "maxiters": 5
+    },
+    "has": [
+      "-refineiters",
+      "5"
+    ],
+    "lacks": [
+      "-maxiters"
+    ]
+  },
+  {
+    "finding": "N1194",
+    "node": "muscle",
+    "why": "-diags is not an option of MUSCLE 5.3; the run is refused with a sentence that says so.",
+    "source": "https://github.com/rcedgar/muscle/blob/v5.3/src/myopts.h",
+    "inputs": {
+      "sequences": "{tmp}/s.fa",
+      "diags": true
+    },
+    "refuses": "turn it off"
+  }
+]

@@ -84,6 +84,19 @@ class Manta(_Tool):
     PROGRAM = "configManta.py"
 
 
+class Vsearch(_Tool):
+    """A step whose node names no version: the environment installs whatever the day offers."""
+
+    REQUIRED_CONDA_PACKAGES = ["vsearch"]
+    PROGRAM = "vsearch"
+
+
+class VsearchPinned(Vsearch):
+    """The same tool, named at the release the node was written for."""
+
+    PACKAGE_CONSTRAINT = "vsearch==2.8.3"
+
+
 class Declarative(_Tool):
     """A declarative CWL step: it brings its own verified runtime."""
 
@@ -117,6 +130,8 @@ class _Registry:
         "samtools": Samtools,
         "bwa": Bwa,
         "manta": Manta,
+        "vsearch": Vsearch,
+        "vsearch_pinned": VsearchPinned,
         "declarative": Declarative,
         "plain": Plain,
         "asks_model": AsksModel,
@@ -391,6 +406,46 @@ async def test_a_changed_pin_or_named_environment_changes_the_key(
     monkeypatch.setattr(Manta, "ENVIRONMENT", {"type": "pixi", "name": "callers"})
     await engine.run(workflow, "always", status="failed")
     assert engine.keys["sv"] != before["sv"]
+
+
+@pytest.mark.asyncio
+async def test_a_result_of_a_free_version_is_not_replayed_once_the_node_names_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A result stored under "*" does not say which version made it, so it is made once more.
+
+    That holds even where the free solve happened to pick the version the node
+    names: the key records the constraint, not what was installed.
+    """
+    engine = _Engine(tmp_path)
+    workflow = _workflow(_step("cluster", "vsearch"))
+    _install(tmp_path, workflow)
+    assert await engine.run(workflow) == [("cluster", ENVIRONMENT)]
+    assert await engine.run(workflow) == []
+    before = dict(engine.keys)
+
+    monkeypatch.setattr(Vsearch, "PACKAGE_CONSTRAINT", "vsearch==2.8.3", raising=False)
+    assert node_environment_identity({"type": "vsearch"}, _Registry()) == {
+        "name": "vsearch",
+        "packages": {"vsearch": "==2.8.3"},
+    }
+    _install(tmp_path, workflow)
+
+    assert await engine.run(workflow) == [("cluster", ENVIRONMENT)]
+    assert engine.keys["cluster"] != before["cluster"]
+
+
+@pytest.mark.asyncio
+async def test_the_same_pinned_step_in_two_workflows_shares_its_result(tmp_path: Path) -> None:
+    engine = _Engine(tmp_path)
+    alone = _workflow(_step("cluster", "vsearch_pinned"))
+    beside = _workflow(_step("cluster", "vsearch_pinned"), _step("index", "bwa"))
+    _install(tmp_path, alone)
+    _install(tmp_path, beside)
+    assert await engine.run(alone) == [("cluster", ENVIRONMENT)]
+
+    assert await engine.run(beside) == [("index", ENVIRONMENT)]
+    assert await engine.run(alone) == []
 
 
 @pytest.mark.asyncio

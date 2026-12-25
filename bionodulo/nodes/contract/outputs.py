@@ -539,6 +539,19 @@ class _OpenedChild:
     mutation_watch: _DirectoryMutationWatch | None
 
 
+# The descriptor-relative capture path below is POSIX-only. Windows carries none of
+# these flags, so name them once per platform instead of reading them off ``os`` at
+# every call: _require_descriptor_primitives still refuses the platform, with the
+# message a caller expects, before any of these values reaches os.open.
+if sys.platform == "win32":
+    _O_CLOEXEC = _O_DIRECTORY = _O_NOFOLLOW = _O_NONBLOCK = 0
+else:
+    _O_CLOEXEC = os.O_CLOEXEC
+    _O_DIRECTORY = os.O_DIRECTORY
+    _O_NOFOLLOW = os.O_NOFOLLOW
+    _O_NONBLOCK = os.O_NONBLOCK
+
+
 def _require_descriptor_primitives() -> None:
     required_flags = ("O_CLOEXEC", "O_DIRECTORY", "O_EXCL", "O_NOFOLLOW", "O_NONBLOCK")
     if any(not hasattr(os, flag) for flag in required_flags):
@@ -560,7 +573,7 @@ def _open_root(root: str | os.PathLike[str]) -> int:
     components = () if root_path == "/" else tuple(root_path.split("/")[1:])
     if any(component in ("", ".", "..") for component in components):
         raise OutputRootError("output root must be an existing absolute non-symlink directory")
-    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
+    flags = os.O_RDONLY | _O_CLOEXEC | _O_DIRECTORY | _O_NOFOLLOW
     try:
         root_fd = os.open("/", flags)
     except OSError as error:
@@ -700,7 +713,7 @@ def _open_parent(
     current_fd = os.dup(root_fd)
     try:
         for index, component in enumerate(components[:-1]):
-            flags = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
+            flags = os.O_RDONLY | _O_CLOEXEC | _O_DIRECTORY | _O_NOFOLLOW
             try:
                 next_fd = os.open(component, flags, dir_fd=current_fd)
             except FileNotFoundError:
@@ -732,7 +745,7 @@ def _open_child(
     port_id: str,
     relative_path: str,
 ) -> _OpenedChild | None:
-    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
+    flags = os.O_RDONLY | _O_CLOEXEC | _O_NOFOLLOW | _O_NONBLOCK
     try:
         child_fd = os.open(name, flags, dir_fd=parent_fd)
     except FileNotFoundError:
@@ -1141,7 +1154,7 @@ def _create_stdout_artifact(
                 collector.relative_path,
                 "platform does not support safe anonymous stdout staging",
             )
-        flags = os.O_RDWR | os.O_CLOEXEC | os.O_TMPFILE
+        flags = os.O_RDWR | _O_CLOEXEC | os.O_TMPFILE
         try:
             artifact_fd = os.open(".", flags, 0o600, dir_fd=parent_fd)
         except OSError as error:

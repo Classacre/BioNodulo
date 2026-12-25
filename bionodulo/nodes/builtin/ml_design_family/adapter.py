@@ -22,10 +22,7 @@ STRATEGIES = ("synonymous_uniform", "synonymous_weighted", "gc_jitter")
 # override DOCUMENTATION_URL with that library's documentation.
 BIO_NODULO_GIT_URL = "https://github.com/Classacre/BioNodulo.git"
 BIO_NODULO_BASELINE_COMMIT = "a32a426c03ce4c925bf7dcdbd2cf08fbdedd55e9"
-ML_DESIGN_DOCUMENTATION_URL = (
-    "https://github.com/Classacre/BioNodulo/tree/"
-    f"{BIO_NODULO_BASELINE_COMMIT}/bionodulo/nodes/builtin/ml_design_family"
-)
+ML_DESIGN_DOCUMENTATION_URL = f"https://github.com/Classacre/BioNodulo/tree/{BIO_NODULO_BASELINE_COMMIT}"
 
 CODON_AMINO_ACID: dict[str, str] = {
     "TTT": "F", "TTC": "F", "TTA": "L", "TTG": "L",
