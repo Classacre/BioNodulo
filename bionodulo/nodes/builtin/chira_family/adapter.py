@@ -149,8 +149,13 @@ class _CheRRIEvalContract(CheRRIContractNode):
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        out = Path(output_dir) / cls.NODE_ID / cls.NODE_ID / "evaluation"
-        out.mkdir(parents=True, exist_ok=True)
+        node_dir = Path(output_dir) / cls.NODE_ID
+        node_dir.mkdir(parents=True, exist_ok=True)
+        # CheRRI eval makes both folders itself and minds neither: bin/cherri at b85f6e6 writes
+        # "if not os.path.exists(out_path): os.mkdir(out_path)" for -o/-on (lines 331-338) and the
+        # same for its evaluation/ folder (lines 461-463). The command cd's into node_dir first, so
+        # the plain os.mkdir of each always has its parent.
+        out = node_dir / cls.NODE_ID / "evaluation"
         return [out / "evaluation_results_eval_rri.csv"]
 
     @classmethod

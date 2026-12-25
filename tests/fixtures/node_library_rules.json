@@ -427,7 +427,7 @@
    }
   },
   "no folder is made before the tool runs": {
-   "at_most": 54,
+   "at_most": 53,
    "nodes": {
     "BayeScan": "not checked against the tool yet",
     "amas_remove": "not checked against the tool yet",
@@ -462,7 +462,6 @@
     "checkm_qa": "CheckM 1.2.5 was read, it does not mind the folder",
     "checkm_taxonomy_wf": "CheckM 1.2.5 was read, it does not mind the folder",
     "checkm_tree": "CheckM 1.2.5 was read, it does not mind the folder",
-    "cherri_eval": "not checked against the tool yet",
     "cnvkit_batch": "not checked against the tool yet",
     "das_tool": "not checked against the tool yet",
     "fasplit": "not checked against the tool yet",
