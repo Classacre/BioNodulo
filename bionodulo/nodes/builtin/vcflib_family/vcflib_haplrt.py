@@ -1,4 +1,4 @@
-"""``hapLrt ``: HapLRT is a likelihood ratio test for haplotype lengths.  The lengths are modele.
+"""``hapLrt ``: HapLRT is a likelihood ratio test for haplotype lengths. The lengths are modeled.
 
 Generated from the tool's own --help output in the pinned hapLrt 1.0.15 image.
 Help page SHA-256: e83635d09ed1f08349709bb387327732f21dbf757ce1eb85bf64547970113d78
@@ -11,22 +11,23 @@ from __future__ import annotations
 
 from typing import Any
 
-from bionodulo.nodes.builtin._generated_inputs import input_refusal
-
 from .adapter import VcflibBase
 
 
 class VcflibHaplrtNode(VcflibBase):
-    """HapLRT is a likelihood ratio test for haplotype lengths.  The lengths are modeled with an exponential distribution."""
+    """HapLRT is a likelihood ratio test for haplotype lengths. The lengths are modeled with an exponential distribution. Does not work in vcflib 1.0.15."""
 
     NODE_ID = 'vcflib_haplrt'
     DISPLAY_NAME = 'hapLrt'
-    DESCRIPTION = 'HapLRT is a likelihood ratio test for haplotype lengths.  The lengths are modeled with an exponential distribution.'
+    DESCRIPTION = 'HapLRT is a likelihood ratio test for haplotype lengths. The lengths are modeled with an exponential distribution. Does not work in vcflib 1.0.15.'
     SEARCH_ALIASES = ['hapLrt']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_haplrt.out',)
     STDOUT_OUTPUT_INDEX = 0
+    DEPRECATED = True
+    DEPRECATION_MESSAGE = 'hapLrt cannot give a right result: vcflib 1.0.13 to 1.0.15 lose the second haplotype of every sample, so it never ends or writes a table without p-values.'
+    CACHE_VERSION = '1.0.15-refused'
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['hapLrt']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -48,13 +49,7 @@ class VcflibHaplrtNode(VcflibBase):
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        validation = super().VALIDATE_INPUTS(inputs)
-        if validation is not True:
-            return validation
-        refusal = input_refusal(cls, inputs)
-        if refusal is not None:
-            return refusal
-        return True
+        return cls.DEPRECATION_MESSAGE
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

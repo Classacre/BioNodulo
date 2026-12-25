@@ -1,4 +1,4 @@
-"""``normalize-iHS ``: normalizes iHS or XP-EHH scores..
+"""``normalize-iHS ``: normalizes iHS or XP-EHH scores. BioNodulo has no step that makes them: iHS of v.
 
 Generated from the tool's own --help output in the pinned normalize-iHS 1.0.15 image.
 Help page SHA-256: 48cae4e1fb22bd242c89663e2d28662305f669360a4a71c55735a99efaec41cb
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibNormalizeIhsNode(VcflibBase):
-    """normalizes iHS or XP-EHH scores."""
+    """normalizes iHS or XP-EHH scores. BioNodulo has no step that makes them: iHS of vcflib 1.0.15 does not work, so the table has to come from elsewhere."""
 
     NODE_ID = 'vcflib_normalize_ihs'
     DISPLAY_NAME = 'normalize-iHS'
-    DESCRIPTION = 'normalizes iHS or XP-EHH scores.'
+    DESCRIPTION = 'normalizes iHS or XP-EHH scores. BioNodulo has no step that makes them: iHS of vcflib 1.0.15 does not work, so the table has to come from elsewhere.'
     SEARCH_ALIASES = ['normalize-iHS']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

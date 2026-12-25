@@ -11,22 +11,23 @@ from __future__ import annotations
 
 from typing import Any
 
-from bionodulo.nodes.builtin._generated_inputs import input_refusal
-
 from .adapter import VcflibBase
 
 
 class VcflibIhsNode(VcflibBase):
-    """iHS calculates the integrated ratio of haplotype decay between the reference and non-reference allele."""
+    """iHS calculates the integrated ratio of haplotype decay between the reference and non-reference allele. Does not work in vcflib 1.0.15."""
 
     NODE_ID = 'vcflib_ihs'
     DISPLAY_NAME = 'iHS'
-    DESCRIPTION = 'iHS calculates the integrated ratio of haplotype decay between the reference and non-reference allele.'
+    DESCRIPTION = 'iHS calculates the integrated ratio of haplotype decay between the reference and non-reference allele. Does not work in vcflib 1.0.15.'
     SEARCH_ALIASES = ['iHS']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_ihs.out',)
     STDOUT_OUTPUT_INDEX = 0
+    DEPRECATED = True
+    DEPRECATION_MESSAGE = 'iHS cannot give a right result: vcflib 1.0.13 to 1.0.15 lose the second haplotype of every sample, so it crashes.'
+    CACHE_VERSION = '1.0.15-refused'
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['iHS']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -49,13 +50,7 @@ class VcflibIhsNode(VcflibBase):
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        validation = super().VALIDATE_INPUTS(inputs)
-        if validation is not True:
-            return validation
-        refusal = input_refusal(cls, inputs)
-        if refusal is not None:
-            return refusal
-        return True
+        return cls.DEPRECATION_MESSAGE
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
