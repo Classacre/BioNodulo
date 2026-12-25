@@ -24,6 +24,7 @@ import { fieldErrorText } from '../canvas/paramField';
 import { sharedParams, typedValue, type BulkError, type BulkField, type BulkParam } from '../../features/modals/bulkParams';
 import type { BulkParamChange } from '../../features/modals/useBulkParamApply';
 import type { InputSpec, ObjectInfo, WorkflowNode } from '../../types';
+import { gathersLinks } from '../../utils/inputLinks';
 import '../../i18n/locales/en-surfaces/paramBulk';
 
 interface BulkParamModalProps {
@@ -55,7 +56,8 @@ function errorText(t: TFunction, error: BulkError, spec: InputSpec | undefined):
   if (error === 'not-a-choice') {
     const choices = (spec?.options ?? []).map(String).filter(option => option.trim() !== '');
     const named = choices.slice(0, NAMED_CHOICES).join(', ');
-    return t('paramBulk.notAChoice', { options: choices.length > NAMED_CHOICES ? `${named}, ...` : named });
+    const options = choices.length > NAMED_CHOICES ? `${named}, ...` : named;
+    return t(gathersLinks(spec) ? 'paramBulk.notChoices' : 'paramBulk.notAChoice', { options });
   }
   return fieldErrorText(t, error, spec ?? {});
 }

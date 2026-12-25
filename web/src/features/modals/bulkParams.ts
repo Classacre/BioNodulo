@@ -8,6 +8,7 @@
 import { nodeMeta } from '../../components/canvas/model/toGraphNode';
 import type { FieldError } from '../../components/canvas/paramField';
 import type { InputSpec, ObjectInfo, WorkflowNode } from '../../types';
+import { gathersLinks } from '../../utils/inputLinks';
 import { chosenValue, getInteractiveWidgetEntries, parseJsonWidgetValue } from '../../utils/nodeLayout';
 import { isBlankValue, validateNumber } from '../../utils/paramValidation';
 import { nodeTitleOf } from '../issues/graphChecks';
@@ -87,18 +88,45 @@ function jsonValue(text: string): TypedValue {
   }
 }
 
+/**
+ * The options a text names for an input that takes several of them: one name,
+ * names between commas, or the JSON list the field shows. Always a list, as
+ * the catalogue gives their defaults; "[]" is none of them.
+ */
+function chosenValues(spec: InputSpec, text: string): TypedValue {
+  if (isBlankValue(text)) return { value: undefined };
+  // An option may hold a comma itself, so the whole text goes first.
+  const one = chosenValue(spec, text.trim());
+  if (one !== undefined) return { value: [one] };
+  let names: unknown[] = text.split(/[,\n]/).map(name => name.trim()).filter(Boolean);
+  if (/^\s*\[/.test(text)) {
+    const typed = jsonValue(text);
+    if ('error' in typed) return typed;
+    names = typed.value as unknown[];
+  } else if (names.length === 0) return { error: 'not-a-choice' };
+  const chosen = names.map(name => (typeof name === 'object' ? undefined : chosenValue(spec, String(name))));
+  return chosen.includes(undefined) ? { error: 'not-a-choice' } : { value: chosen };
+}
+
 /** What `text` is as a value of this field, or why it is none. An undefined value leaves the parameter unset. */
 export function typedValue({ spec, optional, sample }: BulkField, text: string): TypedValue {
-  const type = spec?.type ?? { number: 'FLOAT', boolean: 'BOOLEAN' }[typeof sample as string];
+  const stored = { number: 'FLOAT', boolean: 'BOOLEAN' }[typeof sample as string];
+  // An input that takes anything keeps a number a number and a yes/no a yes/no; any other text is a value of it too.
+  if (spec?.type === '*' && stored) {
+    const typed = stored === 'BOOLEAN' ? booleanValue(text) : validateNumber(text, { type: stored });
+    return 'error' in typed ? { value: text } : typed;
+  }
+  const type = spec?.type ?? stored;
   if (type === 'BOOLEAN') return booleanValue(text);
   if (spec?.options?.length) {
+    if (gathersLinks(spec)) return chosenValues(spec, text);
     // An option can be a blank itself (a separator), so the text as typed goes first.
     const value = chosenValue(spec, text) ?? chosenValue(spec, text.trim());
     return value === undefined && !isBlankValue(text) ? { error: 'not-a-choice' } : { value };
   }
   if (type === 'INT' || type === 'FLOAT') return validateNumber(text, { ...spec, type });
   if (type === 'JSON') return optional && isBlankValue(text) ? { value: undefined } : jsonValue(text);
-  // A list or an object is shown as JSON and stays one; a single path may take the place of a list.
+  // Outside a text input, a list or an object is shown as JSON and stays one; a single path may take the place of a list.
   if (type !== 'STRING' && typeof sample === 'object' && sample !== null) {
     if (isBlankValue(text)) return { value: undefined };
     if (/^\s*[[{]/.test(text)) return jsonValue(text);

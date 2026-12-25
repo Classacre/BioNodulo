@@ -96,6 +96,9 @@ const catalogue: ObjectInfo = {
     note: { type: 'STRING', default: '' },
     separator: { type: 'STRING', options: ['\t', ',', 'space'] },
     config: { type: 'JSON' },
+    outputs: { type: 'STRING_LIST', default: ['tsv', 'gff3'], options: ['tsv', 'gff3', 'gbff', 'plot'] },
+    panels: { type: 'STRING', multiple: true, options: ['fusion', 'circos', 'a, b'] },
+    start: { type: '*' },
   }),
   sort: type('sort', { threads: { type: 'INT', default: 1, max: 16 }, quality: { type: 'STRING' }, ratio: { type: 'INT' } }),
 };
@@ -216,6 +219,54 @@ describe('a bulk edit of the open workflow', () => {
     apply();
     expect(saved('phred')).toEqual([64, 64]);
     expect(saved('separator')).toEqual(['\t', '\t']);
+  });
+
+  it('takes one or several choices where the input gathers them, by name or as the list the field shows', async () => {
+    const values = { outputs: ['plot'], panels: ['fusion'] };
+    await open(aligners(values, { outputs: ['plot'] }));
+    expect(field('outputs').placeholder).toBe('["plot"]');
+    enter('outputs', 'tsv, gff4');
+    enter('panels', '["fusion", "circle"]');
+    apply();
+    expect(commands.services.editNodes).not.toHaveBeenCalled();
+    expect(screen.getAllByRole('alert').map(alert => alert.textContent)).toEqual([
+      'Enter one or more, separated by commas: tsv, gff3, gbff, plot',
+      'Enter one or more, separated by commas: fusion, circos, a, b',
+    ]);
+    enter('outputs', '["tsv", "gff3"');
+    expect(screen.getAllByRole('alert')[0]).toHaveTextContent('Enter valid JSON');
+    enter('outputs', 'tsv, gff3');
+    enter('panels', '["fusion", "circos"]');
+    apply();
+    expect(saved('outputs')).toEqual([['tsv', 'gff3'], ['tsv', 'gff3']]);
+    expect(saved('panels')).toEqual([['fusion', 'circos'], ['fusion', 'circos']]);
+  });
+
+  it.each([
+    ['one name', 'circos', ['circos']],
+    ['a name with a comma in it', 'a, b', ['a, b']],
+    ['none of them', '[]', []],
+    ['an emptied field', '', undefined],
+  ])('stores choices as a list: %s', async (_name, text, expected) => {
+    await open(aligners({ panels: ['fusion'] }, { panels: ['circos'] }));
+    enter('panels', 'x', text);
+    apply();
+    expect(saved('panels')).toEqual([expected, expected]);
+  });
+
+  it.each([
+    ['a number', 0, '5', 5],
+    ['a number, emptied', 4, '', undefined],
+    ['a number, and a word is typed', 0, 'sum', 'sum'],
+    ['yes or no', true, 'false', false],
+    ['yes or no, emptied', true, '', undefined],
+    ['yes or no, and a word is typed', true, 'maybe', 'maybe'],
+    ['text', 'a', '5', '5'],
+  ])('keeps the kind of value an input that takes anything holds: %s', async (_name, held, text, expected) => {
+    await open(aligners({ start: null }, { start: held }));
+    enter('start', 'x', text);
+    apply();
+    expect(saved('start')).toEqual([expected, expected]);
   });
 
   it('reads yes/no values and JSON by their declaration, and unsets text as the field of the node does', async () => {

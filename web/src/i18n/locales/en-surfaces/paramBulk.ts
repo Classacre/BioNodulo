@@ -19,6 +19,7 @@ export default addSurfaceStrings({
     clearedPlaceholder: '[cleared]',
     notABoolean: 'Enter true or false',
     notAChoice: 'Enter one of: {{options}}',
+    notChoices: 'Enter one or more, separated by commas: {{options}}',
     appliedTitle: 'Bulk edit applied',
     appliedParamCount_one: '{{count}} param',
     appliedParamCount_other: '{{count}} params',

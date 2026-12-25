@@ -2512,6 +2512,7 @@ const es = {
     clearedPlaceholder: '[vacío]',
     notABoolean: 'Introduce true o false',
     notAChoice: 'Introduce una de estas opciones: {{options}}',
+    notChoices: 'Introduce una o más opciones, separadas por comas: {{options}}',
     appliedTitle: 'Edición masiva aplicada',
     appliedParamCount_one: '{{count}} parámetro',
     appliedParamCount_other: '{{count}} parámetros',
