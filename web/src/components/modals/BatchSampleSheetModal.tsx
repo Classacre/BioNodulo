@@ -391,10 +391,10 @@ export default function BatchSampleSheetModal({ workflow, objectInfo = NO_CATALO
               {t('batchSampleSheet.emptyCells')}
               {(workflow.parameters?.length ?? 0) > 0 && ` ${t('batchSampleSheet.emptyWorkflowCells')}`}
             </p>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
               {parsed.headers.map((header, index) => (
                 <div key={`${header}-${index}`} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{header || t('batchSampleSheet.columnFallback', { index: index + 1 })}</span>
+                  <span style={{ fontSize: 11, color: 'var(--text-muted)', overflowWrap: 'anywhere' }}>{header || t('batchSampleSheet.columnFallback', { index: index + 1 })}</span>
                   <select
                     value={columnMap[index] ?? SKIP_VALUE}
                     onChange={event => setColumnMap(prev => ({ ...prev, [index]: event.target.value }))}
