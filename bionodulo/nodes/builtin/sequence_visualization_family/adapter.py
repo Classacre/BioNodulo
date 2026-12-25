@@ -2390,22 +2390,17 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
             return outputs
         if mode == "assemble":
             return [out / "assemble.tgz"]
+        # denovo.py 2.3.8 makes each of these folders itself: --output (default denovo), --abs and --as.
         outputs = [
-            out / "combined_ref.txt",
-            out / "circularRNA_full.txt",
-            out / "annotated_circ.txt",
-            out / "novel_circ.txt",
+            out / "denovo" / name
+            for name in ("combined_ref.txt", "circularRNA_full.txt", "annotated_circ.txt", "novel_circ.txt")
         ]
         if cls._bool_flag(inputs.get("abs", False)):
-            outputs.extend([out / "a5bs.txt", out / "a3bs.txt"])
+            outputs.extend(out / "abs" / name for name in ("a5bs.txt", "a3bs.txt"))
         if str(inputs.get("as_option", "disabled") or "disabled") == "enabled":
             outputs.extend(
-                [
-                    out / "all_exon_info.txt",
-                    out / "all_intron_info.txt",
-                    out / "all_A5SS_info.txt",
-                    out / "all_A3SS_info.txt",
-                ]
+                out / "as" / name
+                for name in ("all_exon_info.txt", "all_intron_info.txt", "all_A5SS_info.txt", "all_A3SS_info.txt")
             )
         return outputs
 
@@ -2506,7 +2501,8 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
                     {
                         "default": "disabled",
                         "options": ["disabled", "enabled"],
-                        "description": "Alternative splicing; cannot be enabled, it needs two TopHat folders",
+                        "description": "Alternative splicing; cannot be enabled, it needs two TopHat folders, so "
+                        "denovo_all_exon, denovo_all_intron, denovo_a5ss and denovo_a3ss are never filled",
                     },
                 ),
                 "type_mapping": (

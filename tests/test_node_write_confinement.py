@@ -903,7 +903,9 @@ def test_an_honest_job_store_on_a_scratch_disk_is_passed_as_given(registry: Node
 
     command = _render(_node(registry, "minigraph_cactus"), inputs)
 
-    assert command[0] == "cactus-pangenome" and Path(command[1]) == Path(store)
+    assert command[:4] == ["bash", "-o", "pipefail", "-c"]
+    words = shlex.split(command[-1].splitlines()[1])
+    assert words[0] == "cactus-pangenome" and Path(words[1]) == Path(store)
 
 
 # --- W2: S3 Download -------------------------------------------------------------------------------

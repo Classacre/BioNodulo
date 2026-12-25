@@ -101,10 +101,23 @@ class AssemblyStatsNode(CommandNode):
             "optional": {
                 "output_format": (
                     "STRING",
-                    {"default": "html", "options": ["html", "json"], "description": "Galaxy output format"},
+                    {
+                        "default": "html",
+                        "options": ["html", "json"],
+                        "description": "html draws the page and needs the two files of tool_directory; json needs nothing more",
+                    },
+                ),
+                # Without a default: one would enter the cache key of every step that does not name a folder.
+                "tool_directory": (
+                    "STRING",
+                    {
+                        "advanced": True,
+                        "description": "Absolute path of a folder outside the workspace with d3-tip.js and "
+                        "assembly-stats.html of the Galaxy wrapper, which BioNodulo does not ship; needed for html",
+                    },
                 ),
             },
-            "hidden": {"output": ("STRING", {}), "tool_directory": ("STRING", {})},
+            "hidden": {"output": ("STRING", {})},
         }
 
 pin_contract(AssemblyStatsNode)
