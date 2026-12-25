@@ -35,7 +35,7 @@ class CsvtkXlsx2csvNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input XLSX workbook'}),
+                'table': ("FILE", {"description": 'Input XLSX workbook. Cells come as the workbook stores them, not as Excel shows them: every digit of a number, but 45000 for the date 2023-03-15 and 1 for TRUE.'}),
 
             },
             "optional": {
@@ -82,3 +82,5 @@ class CsvtkXlsx2csvNode(CsvtkBase):
                 command.extend([token, str(value)])
         command.append(str(inputs.get('table', "")))
         return command
+
+    HANDS_ON_CELLS = False

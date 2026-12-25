@@ -3,6 +3,7 @@
     "bionodulo.nodes.builtin.rna_seq_family.featurecounts"
   ],
   "bionodulo.nodes.builtin.csvtk_family": [
+    "bionodulo.nodes.builtin.csvtk_family._rewritten_cells",
     "bionodulo.nodes.builtin.csvtk_family._round_cells"
   ],
   "bionodulo.nodes.builtin.data_transform_family": [

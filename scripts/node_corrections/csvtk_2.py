@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from .csvtk_1 import NO_CELLS, say_what_happens_to_quotes
+
 CORRECTIONS: dict[str, dict[str, Any]] = {
     "csvtk_mutate3": {
         "inputs": {
@@ -12,6 +14,8 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         },
         "rules": (("only_one", "after", "before", "at"),),
     },
+    "csvtk_ncol": {"members": NO_CELLS},
+    "csvtk_nrow": {"members": NO_CELLS},
     "csvtk_plot": {
         # plot by itself has no Run function: it prints its help and writes nothing.
         "description": "plot a histogram, box plot or line plot of table columns",
@@ -64,6 +68,8 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
                 command.extend(["--group-field", str(inputs["group_field"])])
         """,
         "members": """
+            HANDS_ON_CELLS = False
+
             @classmethod
             def plot_file(cls, inputs: dict[str, Any]) -> str:
                 return f"csvtk_plot.{inputs.get('format') or 'png'}"
@@ -74,6 +80,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         """,
     },
     "csvtk_pretty": {
+        "members": NO_CELLS,
         # The flag's own help says "right"; the long help and cmd/pretty.go centre these columns.
         "inputs": {
             "align_center": {
@@ -128,8 +135,12 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     },
     "csvtk_space2tab": {
         "delimited": False,
+        "members": NO_CELLS,
         "inputs": {
-            "table": {"note": "Lines that start with '#' are skipped, a header too; see comment_char"},
+            "table": {
+                "note": "Lines that start with '#' are skipped, a header too; see comment_char. Quotes are taken for "
+                        "text, so a blank between two of them divides the columns too",
+            },
             "delimiter": {"no_effect": "every line is split at spaces and tabs, and the output has tabs"},
             "comment_char": {
                 "description": "character that marks a line to skip. Give one no line starts with, such as $, to keep "
@@ -167,6 +178,8 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "output": {"file": "csvtk_splitxlsx.xlsx"},
         "more_outputs": ({"name": "sheets", "file": "csvtk_splitxlsx.sheets.tsv", "from": "stdout"},),
         "members": """
+            HANDS_ON_CELLS = False
+
             @classmethod
             def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
                 return outputs[1:] if inputs.get("list_sheets") else outputs
@@ -196,8 +209,13 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     },
     "csvtk_xlsx2csv": {
         "delimited": False,
+        "members": NO_CELLS,
         "inputs": {
-            "table": {"description": "Input XLSX workbook"},
+            "table": {
+                "description": "Input XLSX workbook",
+                "note": "Cells come as the workbook stores them, not as Excel shows them: every digit of a number, but "
+                        "45000 for the date 2023-03-15 and 1 for TRUE",
+            },
             "delimiter": {"description": "Delimiter of the output: tab, or comma for a CSV file"},
             "list_sheets": {"description": "return a list of the sheets instead of a table"},
         },
@@ -206,3 +224,8 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "cache": "0.31.0-sheets",
     },
 }
+
+say_what_happens_to_quotes(CORRECTIONS, (
+    "mutate3", "rename", "rename2", "replace", "round", "sample", "sep", "sort", "split", "spread", "transpose", "unfold",
+    "uniq", "watch",
+))

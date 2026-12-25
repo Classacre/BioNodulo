@@ -91,3 +91,5 @@ class CsvtkPrettyNode(CsvtkBase):
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('table', "")))
         return command
+
+    HANDS_ON_CELLS = False
