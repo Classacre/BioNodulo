@@ -38,7 +38,8 @@ def test_amas_summary_renders_checked_multi_alignment_command_and_outputs(tmp_pa
         "mkdir -p amas_inputs && "
         "ln -sfn 'alignments/gene one.fas' amas_inputs/gene_one.fas && "
         "ln -sfn gene2.nex amas_inputs/gene2.nex && "
-        f"{AMAS_START} summary --by-taxon --in-files amas_inputs/gene_one.fas amas_inputs/gene2.nex "
+        f"{AMAS_START} summary --summary-out /work/amas_summary/summary.txt --by-taxon "
+        "--in-files amas_inputs/gene_one.fas amas_inputs/gene2.nex "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
         "mkdir -p /work/amas_summary/taxon_summaries && "
         "find amas_inputs -maxdepth 1 -name '*-seq-summary.txt' -exec mv {} /work/amas_summary/taxon_summaries/ \\;"
@@ -80,7 +81,7 @@ def test_amas_summary_renders_minimal_command_and_summary_output(
         "gene1.fasta --format fasta) && "
         "mkdir -p amas_inputs && "
         "ln -sfn gene1.fasta amas_inputs/gene1.fasta && "
-        f"{AMAS_START} summary --in-files amas_inputs/gene1.fasta "
+        f"{AMAS_START} summary --summary-out /work/amas_summary/summary.txt --in-files amas_inputs/gene1.fasta "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}"'
     )
 
@@ -119,7 +120,8 @@ def test_amas_concat_renders_partitioned_concat_command_and_outputs(tmp_path: Pa
         "mkdir -p amas_inputs && "
         "ln -sfn 'gene A.fasta' amas_inputs/gene_A.fasta && "
         "ln -sfn geneB.fasta amas_inputs/geneB.fasta && "
-        f"{AMAS_START} concat --concat-part partitions.txt --concat-out concatenated.out "
+        f"{AMAS_START} concat --concat-part /work/amas_concat/partitions.nex "
+        "--concat-out /work/amas_concat/concatenated.phy "
         "--part-format nexus --out-format phylip --in-files amas_inputs/gene_A.fasta amas_inputs/geneB.fasta "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align'
     )

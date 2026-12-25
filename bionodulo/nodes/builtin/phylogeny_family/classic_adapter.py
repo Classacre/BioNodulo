@@ -282,6 +282,12 @@ class QuicktreeNode(CommandNode):
                 return "boot must be an integer"
             if boot < 0:
                 return "boot must be >= 0"
+            if boot > 0 and str(inputs.get("format", "align")) == "dist":
+                return "boot cannot be used with format 'dist': Quicktree cannot bootstrap a distance matrix, it needs an alignment"
+            if boot > 0 and str(inputs.get("output_type", "tree_out")) == "dist_out":
+                return "boot cannot be used with output_type 'dist_out': Quicktree cannot bootstrap when it writes a distance matrix"
+        if inputs.get("kimura") and str(inputs.get("format", "align")) == "dist":
+            return "kimura cannot be used with format 'dist': Quicktree applies the Kimura translation only to an alignment"
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation
@@ -303,8 +309,21 @@ class QuicktreeNode(CommandNode):
             },
             "optional": {
                 "upgma": ("BOOLEAN", {"default": False, "description": "Use UPGMA instead of neighbor joining"}),
-                "kimura": ("BOOLEAN", {"default": False, "description": "Apply Kimura translation to pairwise distances"}),
-                "boot": ("INT", {"default": "", "min": 0, "description": "Bootstrap iterations"}),
+                "kimura": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Apply Kimura translation to pairwise distances (alignment input only)",
+                    },
+                ),
+                "boot": (
+                    "INT",
+                    {
+                        "default": "",
+                        "min": 0,
+                        "description": "Bootstrap iterations (alignment input and tree output only)",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -346,7 +365,7 @@ class RapidNJNode(CommandNode):
     }
     OUTPUT_FORMAT_OPTIONS = ["t", "m"]
     EVOLUTION_MODEL_OPTIONS = ["kim", "jc"]
-    ALIGNMENT_TYPE_OPTIONS = ["p", "d"]
+    ALIGNMENT_TYPE_OPTIONS = ["p", "d", "auto"]
 
     @classmethod
     def _input_format(cls, inputs: dict[str, Any]) -> str:
@@ -390,7 +409,9 @@ class RapidNJNode(CommandNode):
         ]
         if inputs.get("bootstrap") not in (None, ""):
             cmd.extend(["--bootstrap", str(inputs.get("bootstrap"))])
-        cmd.extend(["--alignment-type", str(inputs.get("alignment_type", "p") or "p")])
+        alignment_type = str(inputs.get("alignment_type", "p") or "p")
+        if alignment_type != "auto":
+            cmd.extend(["--alignment-type", alignment_type])
         if inputs.get("no_negative_length"):
             cmd.append("--no-negative-length")
         cmd.extend([">", cls._output_path(inputs)])
@@ -431,6 +452,11 @@ class RapidNJNode(CommandNode):
                 return "bootstrap must be an integer"
             if bootstrap < 0:
                 return "bootstrap must be >= 0"
+            if input_format == "phylip":
+                return (
+                    "bootstrap cannot be used with input_format 'phylip': RapidNJ reads PHYLIP as a distance "
+                    "matrix and cannot bootstrap it; leave bootstrap empty"
+                )
         try:
             threads = int(inputs.get("threads", 1) or 1)
         except (TypeError, ValueError):
@@ -443,7 +469,7 @@ class RapidNJNode(CommandNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "alignments": ("ALIGNMENT", {"description": "FASTA, Stockholm, or PHYLIP alignment/distance input"}),
+                "alignments": ("ALIGNMENT", {"description": "FASTA or Stockholm alignment, or a PHYLIP distance matrix"}),
             },
             "optional": {
                 "input_format": (
@@ -451,7 +477,7 @@ class RapidNJNode(CommandNode):
                     {
                         "default": "fasta",
                         "options": cls.INPUT_FORMAT_OPTIONS,
-                        "description": "Input format: FASTA, Stockholm, or PHYLIP distance/alignment",
+                        "description": "Input format: FASTA or Stockholm alignment, or PHYLIP distance matrix (RapidNJ cannot read PHYLIP alignments)",
                     },
                 ),
                 "output_format": (
@@ -459,7 +485,7 @@ class RapidNJNode(CommandNode):
                     {
                         "default": "t",
                         "options": cls.OUTPUT_FORMAT_OPTIONS,
-                        "description": "Output a Newick/NHX tree or distance matrix",
+                        "description": "Output a Newick/NHX tree (t) or a PHYLIP distance matrix (m, written to distances.tsv)",
                     },
                 ),
                 "evolution_model": (
@@ -469,7 +495,11 @@ class RapidNJNode(CommandNode):
                 "bootstrap": ("INT", {"default": "", "min": 0, "description": "Bootstrap samples"}),
                 "alignment_type": (
                     "STRING",
-                    {"default": "p", "options": cls.ALIGNMENT_TYPE_OPTIONS, "description": "Protein or DNA alignment"},
+                    {
+                        "default": "p",
+                        "options": cls.ALIGNMENT_TYPE_OPTIONS,
+                        "description": "Protein (p) or DNA (d) alignment; auto lets RapidNJ detect it. p is passed unless changed",
+                    },
                 ),
                 "no_negative_length": (
                     "BOOLEAN",
@@ -599,6 +629,9 @@ class PhyMLNode(CommandNode):
             cmd.extend(["--r_seed", str(inputs.get("numStartSeed"))])
         cmd.extend(["--no_memory_check", "|", "tee", f"{_out(inputs)}/output_stdout.txt"])
         commands.append(_shell_join(cmd))
+        # PhyML names its results after the input file, in the working folder.
+        commands.append(_shell_join(["cp", f"{staged_input}_phyml_tree.txt", f"{_out(inputs)}/output_tree.nwk"]))
+        commands.append(_shell_join(["cp", f"{staged_input}_phyml_stats.txt", f"{_out(inputs)}/output_stats.txt"]))
         return " && ".join(commands)
 
     @classmethod

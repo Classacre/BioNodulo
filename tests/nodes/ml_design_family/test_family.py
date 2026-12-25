@@ -618,13 +618,25 @@ async def test_bedmethyl_builder_aggregates_per_transcript(tmp_path: Path) -> No
 
 
 @pytest.mark.asyncio
-async def test_bedmethyl_builder_groups_by_chrom_and_scales_thousands(tmp_path: Path) -> None:
+async def test_bedmethyl_builder_m6a_means_code_a_and_1000_is_refused(tmp_path: Path) -> None:
+    bedmethyl, _, _ = _bedmethyl_fixture(tmp_path)
+    context = _context(tmp_path)
+    _features, summary = await BedmethylFeatureBuilderNode().run(
+        bedmethyl=bedmethyl, mod_codes="m6A", context=context
+    )
+    payload = json.loads(Path(summary).read_text(encoding="utf-8"))
+    assert payload["mod_codes_used"] == ["a"]
+    assert payload["n_sites_matched"] == 1
+    refusal = BedmethylFeatureBuilderNode.VALIDATE_INPUTS({"bedmethyl": str(bedmethyl), "percent_scale": "1000"})
+    assert "percent_scale '1000'" in str(refusal)
+
+
+@pytest.mark.asyncio
+async def test_bedmethyl_builder_groups_by_chrom(tmp_path: Path) -> None:
     bedmethyl, _, _ = _bedmethyl_fixture(tmp_path)
     context = _context(tmp_path)
 
-    features, summary = await BedmethylFeatureBuilderNode().run(
-        bedmethyl=bedmethyl, percent_scale="1000", context=context
-    )
+    features, summary = await BedmethylFeatureBuilderNode().run(bedmethyl=bedmethyl, context=context)
     lines = Path(features).read_text(encoding="utf-8").splitlines()
     header = lines[0].split("\t")
     rows = {row["transcript_id"]: row for row in (dict(zip(header, line.split("\t"), strict=True)) for line in lines[1:])}
@@ -632,10 +644,15 @@ async def test_bedmethyl_builder_groups_by_chrom_and_scales_thousands(tmp_path: 
     assert float(rows["chr2"]["mean_mod_fraction"]) == pytest.approx(1.0)
     assert json.loads(Path(summary).read_text(encoding="utf-8"))["n_unassigned_sites"] == 0
 
-    with pytest.raises(ValueError, match="at least 10"):
+    with pytest.raises(ValueError, match="at least 11"):
         short = tmp_path / "short.bed"
         short.write_text("chr1\t100\t101\n", encoding="utf-8")
         await BedmethylFeatureBuilderNode().run(bedmethyl=short, context=context)
+
+    ten_columns = tmp_path / "ten.bed"
+    ten_columns.write_text("chr1\t100\t101\tm\t900\t+\t100\t101\t255,0,0\t10\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="at least 11"):
+        await BedmethylFeatureBuilderNode().run(bedmethyl=ten_columns, context=context)
 
     bad_bed = tmp_path / "bad.bed"
     bad_bed.write_text("chr1\t1\t1000\tTX\textra\nchr1\t5\t1\tTX2\n", encoding="utf-8")

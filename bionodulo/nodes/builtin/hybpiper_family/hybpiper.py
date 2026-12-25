@@ -18,5 +18,5 @@ class HybPiperNode(_HybPiperContract):
         "supercontig_sequences": "supercontig_sequences",
         "namelist.txt": "dummy_output",
     }
-    CACHE_VERSION = "outputs-by-name"
+    CACHE_VERSION = "outputs-by-name-namelist"
     UPSTREAM_SYMBOL = "HybPiperNode"

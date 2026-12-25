@@ -225,7 +225,7 @@ class PairedStatsNode(MLDesignNode):
             "optional": {
                 "test": ("STRING", {"default": "wilcoxon_signed_rank", "options": list(TESTS)}),
                 "alternative": ("STRING", {"default": "two_sided", "options": list(ALTERNATIVES)}),
-                "alpha": ("FLOAT", {"default": 0.05, "min": 0.0, "max": 1.0, "description": "Significance threshold"}),
+                "alpha": ("FLOAT", {"default": 0.05, "min": 0.0, "max": 1.0, "description": "Significance threshold, strictly between 0 and 1"}),
                 "seed": ("INT", {"default": 1301, "min": 0, "description": "Bootstrap RNG seed"}),
             },
             "hidden": {},
