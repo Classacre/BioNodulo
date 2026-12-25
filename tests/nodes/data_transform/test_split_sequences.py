@@ -225,3 +225,106 @@ async def test_sequences_that_are_called_a_table_stay_whole(
     tmp_path: Path, name: str, text: str, lines: int, output_type: str, split_mode: str
 ) -> None:
     _assert_whole(await _chunks(tmp_path, name, text.encode(), split_mode=split_mode, output_type=output_type), text, lines)
+
+
+# --- Tables ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", [*FASTA_ENDINGS, *FASTQ_ENDINGS])
+async def test_a_table_named_like_a_sequence_file_is_split_by_its_rows(tmp_path: Path, ending: str) -> None:
+    header, *rows = ["name\tscore\n", *(f"S{number}\t{number}\n" for number in range(30))]
+    table = "".join([header, *rows]).encode()
+
+    by_count = await _chunks(tmp_path, f"scores{ending}", table, split_mode="by_record_count")
+    assert [chunk.read_text(encoding="utf-8") for chunk in by_count] == [header + "".join(rows[n : n + 2]) for n in range(0, 30, 2)]
+
+    (tmp_path / "by_size").mkdir()
+    by_size = await _chunks(tmp_path / "by_size", f"scores{ending}.gz", gzip.compress(table), split_mode="by_file_size")
+    parts = [chunk.read_bytes() for chunk in by_size]
+    assert len(parts) > 2 and b"".join(parts) == table
+    assert all(len(part) <= 40 and part.endswith(b"\n") for part in parts)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("split_mode", BOTH_MODES)
+async def test_a_fastq_that_begins_in_the_middle_of_a_record_is_no_table(tmp_path: Path, split_mode: str) -> None:
+    with pytest.raises(ValueError, match="line 1 does not fit a FASTQ file with four lines per record"):
+        await _chunks(tmp_path, "reads.fastq", FASTQ.partition("\n")[2].encode(), split_mode=split_mode)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("split_mode", BOTH_MODES)
+async def test_an_empty_sequence_file_gives_no_chunk(tmp_path: Path, split_mode: str) -> None:
+    assert await _chunks(tmp_path, "proteins.faa", b"", split_mode=split_mode) == []
+
+
+GTF = [
+    'chr1\tx\texon\t1\t5\t.\t+\t.\tgene_id "A"; gene_name "B";\n',
+    'chr2\tx\texon\t7\t9\t.\t+\t.\tgene_id "C";\n',
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("split_mode", ["by_line_count", "by_record_count"])
+@pytest.mark.parametrize(
+    ("name", "rows"),
+    [
+        ("genes.gtf", GTF),
+        ("names.txt", ['"Smith, J",5\n', '5" pipe,"6"\n']),
+        ("names.csv", ['"Smith, J",5\n', '"plain",6\n']),
+        # A line end inside a cell ends no row.
+        ("notes.csv", ['"two\nlines",5\n', "x,6\n"]),
+    ],
+)
+async def test_a_row_is_written_as_it_was(tmp_path: Path, name: str, rows: list[str], split_mode: str) -> None:
+    """Written anew, the attributes of a GTF file got quotes around them and doubled ones inside, which no reader takes."""
+    content = "".join(rows).encode()
+    settings = {"split_mode": split_mode, "has_header": False, "lines_per_chunk": 1, "records_per_chunk": 1}
+
+    chunks = await _chunks(tmp_path, name, content, **settings)
+
+    assert [chunk.read_bytes().decode() for chunk in chunks] == rows
+
+
+@pytest.mark.asyncio
+async def test_a_quality_line_that_begins_with_a_quote_ends_where_it_ends(tmp_path: Path) -> None:
+    reads = ['@a\nACGT\n+\n"III\n', '@b\nACGT\n+\nII"I\n']
+
+    chunks = await _chunks(
+        tmp_path, "reads.fastq", "".join(reads).encode(), split_mode="by_line_count", lines_per_chunk=4, has_header=False
+    )
+    assert [chunk.read_bytes().decode() for chunk in chunks] == reads
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "output_type", "given", "written"),
+    [
+        ("a.csv", "TSV", b'k,v\r\n"a\tb",1\r\n"c,d",2\r\n', b'k\tv\n"a\tb"\t1\nc,d\t2\n'),
+        ("a.tsv", "CSV", b"k\tv\na,b\t1\n", b'k,v\n"a,b",1\n'),
+        ("a.tab", "CSV", b"k\tv\na\t1\n", b"k,v\na,1\n"),
+    ],
+)
+async def test_another_table_format_divides_the_columns_anew(
+    tmp_path: Path, name: str, output_type: str, given: bytes, written: bytes
+) -> None:
+    (chunk,) = await _chunks(tmp_path, name, given, split_mode="by_line_count", output_type=output_type)
+    assert chunk.read_bytes() == written
+
+
+@pytest.mark.asyncio
+async def test_a_split_by_value_keeps_every_row_as_it_was(tmp_path: Path) -> None:
+    """Values that give one file name used to overwrite each other's rows, and the lines ended like on Windows."""
+    table = b'group\tattributes\na/b\tgene_id "A";\na_b\tgene_id "B";\nA_B\tx\n\n\ty\na/b\tz\nshort\n'
+
+    chunks = await _chunks(tmp_path, "t.tsv", table, split_mode="by_column_value", split_column="group")
+
+    header = "group\tattributes\n"
+    assert {chunk.name: chunk.read_bytes().decode() for chunk in chunks} == {
+        "t.a_b.tsv": header + 'a/b\tgene_id "A";\na/b\tz\n',
+        "t.a_b_2.tsv": header + 'a_b\tgene_id "B";\n',
+        "t.A_B_3.tsv": header + "A_B\tx\n",
+        "t.blank.tsv": header + "\ty\n",
+        "t.short.tsv": header + "short\n",
+    }

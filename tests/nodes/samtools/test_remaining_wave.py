@@ -9,7 +9,9 @@ from bionodulo.nodes.builtin.samtools_family.adapter import (
     SAMTOOLS_VERSION,
     TOOLS_IUC_GIT_COMMIT,
 )
+from bionodulo.nodes.planned_outputs import outputs_by_name
 from bionodulo.nodes.registry import NodeRegistry
+from bionodulo.workflow.validation import validate_workflow
 from tests.support.paths import posix
 
 
@@ -244,7 +246,7 @@ def test_calmd_and_ampliconclip_match_reference_and_output_contracts() -> None:
     assert command[-2:] == ["-o", "/work/clip/clipped.bam"]
 
 
-def test_fastx_uses_collate_pipeline_and_prepares_fixed_ports(tmp_path: Path) -> None:
+def test_fastx_uses_collate_pipeline_and_plans_what_it_writes(tmp_path: Path) -> None:
     fastx = _node("samtools_fastx")
     inputs = {
         "input": "reads.bam",
@@ -276,20 +278,16 @@ def test_fastx_uses_collate_pipeline_and_prepares_fixed_ports(tmp_path: Path) ->
     assert command[-1] == "-"
     assert "--i1" in command
     assert "--i2" not in command
-    assert fastx.STDOUT_OUTPUT_INDEX == 0
 
     outputs = fastx.PLAN_OUTPUTS(inputs, tmp_path)
-    fastx.PREPARE_EXECUTION(inputs, outputs)
     assert [path.name for path in outputs] == [
-        "reads.fastq",
         "read1.fastq",
         "read2.fastq",
         "singletons.fastq",
         "nonspecific.fastq",
         "index1.fastq",
-        "index2.fastq",
     ]
-    assert all(path.exists() for path in outputs)
+    assert not any(path.exists() for path in outputs)
 
     casava = {
         "input": "reads.bam",
@@ -327,10 +325,73 @@ def test_fastx_uses_collate_pipeline_and_prepares_fixed_ports(tmp_path: Path) ->
     )
 
 
+@pytest.mark.parametrize(
+    ("settings", "made"),
+    [
+        ({}, ["reads"]),
+        ({"outputs": []}, ["reads"]),
+        ({"outputs": ["other"]}, ["reads"]),
+        ({"outputs": ["read1"]}, ["reads", "read1"]),
+        ({"outputs": ["read2"]}, ["reads", "read2"]),
+        ({"outputs": ["singletons"]}, ["reads", "singletons"]),
+        ({"outputs": ["nonspecific"]}, ["reads", "nonspecific"]),
+        ({"outputs": ["read1", "read2"]}, ["reads", "read1", "read2"]),
+        # samtools has a file for every read then, and writes nothing to its standard output.
+        ({"outputs": ["read1", "read2", "nonspecific"]}, ["read1", "read2", "nonspecific"]),
+        (
+            {"outputs": ["other", "read1", "read2", "singletons", "nonspecific"]},
+            ["read1", "read2", "singletons", "nonspecific"],
+        ),
+        ({"write_index_reads": True, "index_format": "i8i8"}, ["reads", "index1", "index2"]),
+        ({"write_index_reads": True, "index_format": "i8", "write_i2": False}, ["reads", "index1"]),
+        # The two switches alone write no index reads.
+        ({"write_i1": True, "write_i2": True}, ["reads"]),
+        ({"illumina_casava": True, "index_format": "i8"}, ["reads"]),
+    ],
+)
+@pytest.mark.parametrize("output_format", ["fasta", "fastq"])
+def test_fastx_plans_the_outputs_its_settings_fill_and_no_other(
+    tmp_path: Path, settings: dict[str, object], made: list[str], output_format: str
+) -> None:
+    fastx = _node("samtools_fastx")
+    inputs = {"input": "in.bam", "threads": 1, "output_format": output_format, "output": "/work/fastx", **settings}
+    assert fastx.VALIDATE_INPUTS(inputs) is True
+
+    planned = fastx.PLAN_OUTPUTS(inputs, tmp_path)
+
+    assert not any((tmp_path / "samtools_fastx").iterdir())
+    folder = tmp_path / "samtools_fastx"
+    assert outputs_by_name(fastx, planned) == {name: str(folder / f"{name}.{output_format}") for name in made}
+    # The command writes these files and names no other of its outputs.
+    command = posix(fastx.render_command(inputs))
+    written = {word.removeprefix("/work/fastx/") for word in command if word.startswith("/work/fastx/")}
+    assert written == {f"{name}.{output_format}" for name in made}
+    assert (command[-2:] == [">", f"/work/fastx/reads.{output_format}"]) is ("reads" in made)
+
+
+def test_a_link_from_a_read_file_fastx_was_not_asked_for_is_warned_about() -> None:
+    registry = NodeRegistry.create_isolated()
+    registry.load_builtin_nodes()
+
+    def warnings(outputs: list[str]) -> list[str]:
+        workflow = {
+            "nodes": [
+                {"id": "fastx", "type": "samtools_fastx", "params": {"input": "in.bam", "outputs": outputs}},
+                {"id": "next", "type": "seqkit_stats", "params": {}},
+            ],
+            "edges": [{"from": {"node": "fastx", "output": "read1"}, "to": {"node": "next", "input": "input"}}],
+        }
+        return [warning for warning in validate_workflow(workflow, registry).warnings if "does not make" in warning]
+
+    (warning,) = warnings(["other"])
+    assert "does not make its output 'read1'" in warning and warning.endswith("it makes: reads")
+    assert warnings(["read1"]) == []
+
+
 def test_fastx_says_what_an_unselected_port_and_the_flag_list_do() -> None:
     optional = _node("samtools_fastx").INPUT_TYPES()["optional"]
 
-    assert "empty file" in optional["outputs"][1]["description"]
+    assert "its output hands on nothing" in optional["outputs"][1]["description"]
     assert "2304" in optional["skipped_flags"][1]["description"]
 
 

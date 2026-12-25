@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.graph_files import readable_graph
 from bionodulo.nodes.scripts import script_path
 
 from .common import _non_negative_int, _path_value
@@ -29,7 +30,7 @@ class PangenomeStatsNode(PangenomicsCommandContract):
     CITATION_URLS = [f"https://doi.org/{doi}" for doi in CITATION_DOIS]
     CITATION_TEXT = "Panacus: fast and exact pangenome growth and core size estimation."
     VERSION = "0.3.3"
-    CACHE_VERSION = "0.3.3-histogram"
+    CACHE_VERSION = "0.3.3-plaingfa"
     SHELL = True
     ADAPTER_OUTPUT_POLICY = (
         "Panacus writes its growth table with the coverage histogram; BioNodulo's "
@@ -94,10 +95,13 @@ class PangenomeStatsNode(PangenomicsCommandContract):
         table = rarefaction if include_hist else out_dir / "histgrowth.tsv"
         threads = int(inputs.get("threads", 0) or 0)
 
+        # Panacus unpacks what is called .gz and nothing else, and takes a file it cannot unpack for an empty graph.
+        graph = readable_graph(inputs.get("graph", ""), out_dir, tool_goes_by_name=True)
         cmd = [
+            *graph.shell_start,
             "panacus",
             "histgrowth",
-            str(inputs.get("graph", "")),
+            graph.path,
             "--count",
             str(inputs.get("count", "node") or "node"),
             "--coverage",
@@ -146,7 +150,7 @@ class PangenomeStatsNode(PangenomicsCommandContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "graph": ("GFA", {"description": "Input pangenome graph in GFA format"}),
+                "graph": ("GFA", {"description": "Input pangenome graph in GFA format; one packed with gzip is unpacked first"}),
             },
             "optional": {
                 "core_threshold": (

@@ -6,6 +6,8 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.graph_files import readable_graph
+
 from .odgi_adapter import ODGICommandNode, bash_pipeline, validate_input_file, validate_positive_int
 
 
@@ -31,7 +33,7 @@ class ODGIVisualizeNode(ODGICommandNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "gfa_graph": ("GFA", {"description": "Readable GFAv1 graph"}),
+                "gfa_graph": ("GFA", {"description": "Readable GFAv1 graph; one packed with gzip is unpacked first"}),
             },
             "optional": {
                 "width": ("INT", {"default": 1500, "min": 1}),
@@ -74,7 +76,8 @@ class ODGIVisualizeNode(ODGICommandNode):
         image_2d = output / "graph_2d.png"
         threads = str(inputs.get("threads", 1))
 
-        build = ["odgi", "build", "-g", str(inputs.get("gfa_graph", "")), "-o", str(graph), "-O", "-t", threads]
+        given = readable_graph(inputs.get("gfa_graph", ""), output)
+        build = ["odgi", "build", "-g", given.path, "-o", str(graph), "-O", "-t", threads]
         viz = [
             "odgi",
             "viz",
@@ -107,4 +110,5 @@ class ODGIVisualizeNode(ODGICommandNode):
         if inputs.get("color_paths", True):
             draw.append("-C")
         draw.extend(["-t", threads])
-        return bash_pipeline([shlex.join(command) for command in (build, viz, sort, layout_command, draw)])
+        commands = [shlex.join(command) for command in (build, viz, sort, layout_command, draw)]
+        return bash_pipeline([*given.script_start, *commands])
