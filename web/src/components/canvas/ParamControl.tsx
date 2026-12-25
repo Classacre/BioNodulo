@@ -190,13 +190,25 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
       edited.current = true;
       commit(!severalChoices || chosen === undefined ? chosen : isHeld(chosen) ? others : [...others, chosen]);
     };
+    // On a closed list an arrow or a letter chooses at once, which would add and
+    // remove choices on the way through it: it opens the list instead.
+    const onKeyDown = (event: KeyboardEvent<HTMLSelectElement>) => {
+      leaveOnEscape(event);
+      if (!severalChoices || event.altKey || event.ctrlKey || event.metaKey || !/^(Arrow(Up|Down)|Page(Up|Down)|Home|End|\S)$/.test(event.key)) return;
+      event.preventDefault();
+      try {
+        event.currentTarget.showPicker();
+      } catch {
+        // A browser without it, or the editor in a frame of another site: Space and Enter open the list.
+      }
+    };
     return field(
       <select
         className={look.control}
         value={!severalChoices ? String(external ?? '') : heldText === null ? '' : HELD}
         {...(markRequired ? { 'aria-required': true } : {})}
         {...invalidProps}
-        onKeyDown={leaveOnEscape}
+        onKeyDown={onKeyDown}
         onChange={e => choose(e.target.value)}
       >
         {!choices.includes('') && (

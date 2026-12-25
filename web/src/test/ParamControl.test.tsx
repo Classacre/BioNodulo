@@ -301,6 +301,20 @@ describe('a choice of several', () => {
       cleanup();
     }
   });
+
+  it('opens on an arrow or a letter, which would add or remove a choice of a closed list', () => {
+    const { field } = control(outputs, { value: ['tsv'], optional: true, pKey: 'outputs' });
+    const showPicker = vi.fn();
+    Object.assign(field, { showPicker });
+    for (const key of ['ArrowDown', 'Home', 'p']) expect(fireEvent.keyDown(field, { key })).toBe(false);
+    expect(showPicker).toHaveBeenCalledTimes(3);
+    // The browser opens the list on these itself, and Tab leaves it.
+    for (const init of [{ key: ' ' }, { key: 'Enter' }, { key: 'Tab' }, { key: 'ArrowDown', altKey: true }]) expect(fireEvent.keyDown(field, init)).toBe(true);
+    expect(showPicker).toHaveBeenCalledTimes(3);
+    cleanup();
+    const one = control({ ...outputs, type: 'STRING', default: 'tsv' }, { pKey: 'outputs' }).field;
+    expect(fireEvent.keyDown(one, { key: 'ArrowDown' })).toBe(true);
+  });
 });
 
 describe('a field for several values', () => {
