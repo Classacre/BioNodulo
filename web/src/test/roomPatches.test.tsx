@@ -32,7 +32,7 @@ import { roomHost, syncFrom, syncTo, workflow } from './helpers/roomHost';
 import type { Comment } from '../collab/types';
 import '../i18n';
 
-const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'local' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
+const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'local' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example', ROOM_PROTOCOL: 2 }));
 vi.mock('../collab/config', () => transport);
 
 // The room's connection for the editor with its collaboration unit: what

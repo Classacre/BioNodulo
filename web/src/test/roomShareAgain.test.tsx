@@ -23,7 +23,7 @@ import {
 } from './helpers/roomHost';
 import '../i18n';
 
-vi.mock('../collab/config', () => ({ COLLAB_TRANSPORT: 'local', CLOUD_COLLAB_HOST: 'rooms.example' }));
+vi.mock('../collab/config', () => ({ COLLAB_TRANSPORT: 'local', CLOUD_COLLAB_HOST: 'rooms.example', ROOM_PROTOCOL: 2 }));
 vi.mock('../collab/useCollab', async () => ({ useCollab: (await import('./helpers/roomConnection')).useRoomConnection }));
 vi.mock('../hooks/collab/useCollabPolling', () => ({ useCollabPolling: () => undefined }));
 // The backend says that nobody is in any of its rooms: the host is alone.

@@ -14,7 +14,7 @@ import {
   IDLE_COLLAB_SESSION, NO_COLLAB_CONNECTION, type CollabConnection, type CollabRoomSync,
 } from '../state/collabSession';
 
-const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'local' as 'local' | 'cloud', CLOUD_COLLAB_HOST: '' }));
+const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'local' as 'local' | 'cloud', CLOUD_COLLAB_HOST: '', ROOM_PROTOCOL: 2 }));
 vi.mock('../collab/config', () => transport);
 vi.mock('../api/client', () => ({
   ApiError: class ApiError extends Error {},
@@ -148,7 +148,7 @@ describe('the collaboration button', () => {
     expect(label()).toHaveTextContent('Live · 1');
   });
 
-  it('shows the same connection states in the hosted editor, where only the idle label differs', () => {
+  it('shows the same connection states in the hosted editor, where the idle and the offline labels differ', () => {
     transport.COLLAB_TRANSPORT = 'cloud';
     store.set(cloudConfigAtom, hostedEditor);
     render(<CollabBadge currentWorkflowId="workflow-1" />);
@@ -156,12 +156,27 @@ describe('the collaboration button', () => {
 
     act(() => inSession({ connecting: true, reconnectAttempt: 1 }));
     expect(label()).toHaveTextContent('Reconnecting (1)');
+    // Nothing of a hosted session is stored on this computer: what is written
+    // while the line is down waits in the page.
     act(() => inSession({ offline: true }));
-    expect(badge()).toHaveAttribute('title', 'Collaboration: Offline - changes saved locally');
+    expect(badge()).toHaveAttribute(
+      'title', 'Collaboration: Offline - your changes are sent when the connection is back. Keep this page open.',
+    );
     act(() => inSession({ error: 'Your access to this shared workflow has ended. Ask for a new link.' }));
     expect(badge()).toHaveAttribute('title', 'Collaboration: Your access to this shared workflow has ended. Ask for a new link.');
     act(() => inSession({ connected: true, synced: true }));
     expect(label()).toHaveTextContent('Live · 1');
+  });
+
+  it('says it in Spanish too', async () => {
+    transport.COLLAB_TRANSPORT = 'cloud';
+    store.set(cloudConfigAtom, hostedEditor);
+    await setLanguage('es');
+    render(<CollabBadge currentWorkflowId="workflow-1" />);
+    act(() => inSession({ offline: true }));
+    expect(badge()).toHaveAttribute(
+      'title', 'Colaboración: Sin conexión: tus cambios se envían cuando vuelva la conexión. Mantén esta página abierta.',
+    );
   });
 });
 

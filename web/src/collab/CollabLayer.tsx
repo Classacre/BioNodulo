@@ -14,13 +14,14 @@ import { toast } from '../components/ui';
 import { foreignContent, noteForeignContent } from '../features/runs/foreignContent';
 import { workflowDocuments } from '../features/workflow/documents';
 import { newestOf } from '../features/workflow/newest';
+import { workflowSaveKey } from '../features/workflow/openWorkflow';
 import { useCollabPolling } from '../hooks/collab/useCollabPolling';
 import i18n from '../i18n';
 import { getMcpRuntime } from '../mcp/runtime';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom } from '../state/appAtoms';
 import {
-  collabConnectionAtom, collabPresenceAtom, collabRoom, collabRoomIdAtom, collabSessionAtom, collabUnansweredAtom,
-  NO_COLLAB_CONNECTION, requestCollab,
+  collabConnectionAtom, collabGuestWorkAtom, collabPresenceAtom, collabRoom, collabRoomIdAtom, collabSessionAtom,
+  collabUnansweredAtom, NO_COLLAB_CONNECTION, requestCollab,
   type CollabRoomSync,
 } from '../state/collabSession';
 import { logError } from '../state/logging';
@@ -31,6 +32,7 @@ import { getRoster, useRoster } from './awarenessStore';
 import type { WorkflowYjsBridge } from './bridge';
 import { COLLAB_TRANSPORT } from './config';
 import type { RoomRole } from './firstSync';
+import type { RoomDelivery } from './roomDelivery';
 import { RoomDocs } from './roomDocs';
 import { askRoomQuestion } from './roomQuestions';
 import { isBlank, RoomSync, rowBase, workflowOfSaveKey, type RoomHost } from './roomSync';
@@ -109,10 +111,15 @@ function CollabLayer({
   ));
   const workflowIdRef = useRef(workflowId);
   workflowIdRef.current = workflowId;
+  // Where a share-link guest's work is (collabGuestWorkAtom), set below.
+  const guestWork = useRef<(id: string, delivery: RoomDelivery, beside: boolean) => void>(() => undefined);
   // The room documents of this session, one per open tab whose room was opened.
   // A room of the app's backend has no revisions to tell a tab's age by, so
   // what each tab last shared with its room is remembered in this browser.
-  const [docs] = useState(() => new RoomDocs(COLLAB_TRANSPORT === 'local'));
+  const [docs] = useState(() => new RoomDocs(
+    COLLAB_TRANSPORT === 'local',
+    (id, delivery, dropped) => guestWork.current(id, delivery, dropped),
+  ));
   // A document holds what one person has not sent yet, and what is remembered
   // is that person's: neither outlives them. This is the first effect of the
   // unit, so nothing reads the documents of whoever was here before.
@@ -238,6 +245,7 @@ function CollabLayer({
         openedWith.delete(id);
         return content;
       },
+      handedRevision: () => guestOf()?.rowRevision ?? undefined,
       applyRemote: change => shellRef.current.applyRemoteTab(id, change),
       onRemoteFill: () => shellRef.current.frameWorkflow(id),
       role,
@@ -302,6 +310,32 @@ function CollabLayer({
   roleOf.current = id => hostOf(id).role();
   const sessionIdRef = useRef(localSessionId);
   sessionIdRef.current = localSessionId;
+
+  // A share-link guest's work lives in their tab and in the room, nowhere
+  // else: no row is theirs to save to and the editor stores nothing of it. So
+  // the room is the only thing that can say whether their work left the page,
+  // and it says it here (useWorkflow reads the atom and marks the tab, asks
+  // before it is closed and offers a downloaded copy).
+  // `beside`: the tab is not in the room - its document is not bound yet, or is
+  // gone - so what the room holds of it is all it will ever hold, and the tab
+  // is judged against that from here on by what it holds.
+  guestWork.current = (id, delivery, beside) => {
+    if (COLLAB_TRANSPORT !== 'cloud') return;
+    const host = hostOf(id);
+    if (host.role() !== 'cloudGuest' || !host.canWrite()) return;
+    const tab = tabOf(id);
+    if (!tab) return;
+    getDefaultStore().set(collabGuestWorkAtom, beside
+      ? (delivery.carried ? { id, key: workflowSaveKey(tab) } : { id, sent: false })
+      : { id, sent: !delivery.unsent });
+  };
+  // Nothing of a guest's is followed once their session is not theirs any more.
+  const guestWorkflowId = guest?.workflowId ?? null;
+  useEffect(() => {
+    if (guestWorkflowId) return;
+    getDefaultStore().set(collabGuestWorkAtom, null);
+  }, [guestWorkflowId]);
+  useEffect(() => () => getDefaultStore().set(collabGuestWorkAtom, null), []);
 
   // A team member writes into the room which saved revision it holds: whoever
   // opens the room later reads from that stamp whether the room or their row
@@ -389,7 +423,22 @@ function CollabLayer({
     const { delivery } = entry;
     // Until a connection says otherwise.
     if (!host.canWrite()) delivery.accepted = false;
-    entry.sync = new RoomSync(room.doc, room.workflowId, { ...host, delivered: () => delivery.settled });
+    // The app's own backend answers only the one who asked, so it is known
+    // exactly what the room holds; a cloud room answers every socket in it, so
+    // the most that can be told there is that nothing was left behind.
+    const delivered = () => (COLLAB_TRANSPORT === 'cloud' ? delivery.carried : delivery.settled);
+    // Until the first sync a guest's tab is beside the room: their work is
+    // what it holds beyond the content the invitation handed over. Only at
+    // that opening - a guest who comes back keeps what was noted at the drop.
+    if (openedWith.has(room.workflowId)) guestWork.current(room.workflowId, delivery, true);
+    entry.sync = new RoomSync(room.doc, room.workflowId, {
+      ...host,
+      delivered,
+      onBound: () => {
+        host.onBound?.();
+        guestWork.current(room.workflowId, delivery, false);
+      },
+    });
     // Goes with the document when that is dropped.
     room.doc.getMap('meta').observe(event => {
       if (event.keysChanged.has('saved')) roomSeen.current(room.workflowId);

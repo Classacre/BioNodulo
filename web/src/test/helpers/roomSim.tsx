@@ -48,6 +48,17 @@ function jsonb(value: unknown): unknown {
 
 interface Row { id: string; name: string; description: string | null; definition: Record<string, unknown>; updatedAt: string; requestId?: string }
 
+/** The room protocols the stand-in website mints for, as the real one has them. */
+const PROTOCOLS = [1, 2];
+
+/** The room name the website answers for a workflow and a protocol. */
+export function roomOfProtocol(workflowId: string, protocol = 1): string {
+  return protocol === 1 ? `team_${workflowId}` : `team_${workflowId}_p${protocol}`;
+}
+
+/** The room the editor of this build is put into: it names ROOM_PROTOCOL in every request. */
+export const ROOM = roomOfProtocol('wf', 2);
+
 export class Sim {
   rows = new Map<string, Row>();
   rooms = new Map<string, Room>();
@@ -55,6 +66,12 @@ export class Sim {
   log: string[] = [];
   tokenLife = 15 * 60;
   worker: 'new' | 'old' = 'new';
+  /**
+   * What a join answer names as the revision of the content it hands over: the
+   * row's own, another one a case sets, or nothing at all (null, a website
+   * from before it said).
+   */
+  joinRevision: string | null | undefined = undefined;
   saves = 0;
   /** Told of every save the website stored, with who sent it. */
   onSaved: ((who: Client | undefined) => void) | null = null;
@@ -92,20 +109,35 @@ export class Sim {
     const ok = (data: unknown) => ({ status: 200, body: { success: true, data } });
     const no = (status: number, error: string) => ({ status, body: { success: false, error } });
     const guest = who?.kind === 'guest' || who?.kind === 'viewer';
+    // The room is named by the protocol the caller asks for, and a protocol
+    // this website does not mint for is refused.
+    const protocol = body?.protocol === undefined || body?.protocol === null ? 1 : body.protocol;
     const token = (extra = {}) => {
       const role = who?.kind === 'viewer' ? 'viewer' : 'editor';
       const exp = Math.floor(Date.now() / 1000) + this.tokenLife;
-      return { room: `team_${String(body?.workflowId ?? 'wf')}`, token: `${exp}.${role}.${who?.key}`, host: 'rooms.test', expiresAt: exp, ...extra };
+      return {
+        room: roomOfProtocol(String(body?.workflowId ?? 'wf'), protocol as number),
+        token: `${exp}.${role}.${who?.key}`, host: 'rooms.test', expiresAt: exp, ...extra,
+      };
     };
+    const badProtocol = !PROTOCOLS.includes(protocol as number);
     if (path === '/collab/token') {
+      if (badProtocol) return no(400, `protocol must be one of ${PROTOCOLS.join(', ')}`);
       if (who?.removed) return no(guest ? 404 : 403, 'removed');
       if (!this.rows.has(String(body?.workflowId))) return no(400, 'workflowId must be a workflow UUID');
       return ok(token(guest ? { renewalToken: 'bns_x', runToken: 'bns_x' } : {}));
     }
     if (path === '/collab/join') {
+      if (badProtocol) return no(400, `protocol must be one of ${PROTOCOLS.join(', ')}`);
       const row = this.rows.get('wf')!;
-      return ok({ member: false, role: who?.kind === 'viewer' ? 'viewer' : 'editor', identity: { name: who!.key, kind: 'guest' },
-        workflow: { id: row.id, name: row.name, definition: jsonb(row.definition) }, ...token({ renewalToken: 'bns_x', runToken: 'bns_x' }) });
+      return ok({
+        member: false, role: who?.kind === 'viewer' ? 'viewer' : 'editor', identity: { name: who!.key, kind: 'guest' },
+        workflow: {
+          id: row.id, name: row.name, definition: jsonb(row.definition),
+          ...(this.joinRevision === null ? {} : { updatedAt: this.joinRevision ?? row.updatedAt }),
+        },
+        ...token({ renewalToken: 'bns_x', runToken: 'bns_x' }),
+      });
     }
     if (guest && !who?.account) return no(401, 'signed out');
     // A guest with an account of another team: none of this team's rows exist for them.

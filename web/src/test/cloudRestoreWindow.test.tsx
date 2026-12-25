@@ -327,7 +327,7 @@ describe('the workflow a signed-in share-link guest follows', () => {
     const { store, wrapper } = editorStore(true);
     const invite: CloudInviteSession = {
       workflowId: 'shared-by-another-team', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
-      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, renewalToken: null, name: 'Guest',
+      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, renewalToken: null, rowRevision: null, name: 'Guest',
     };
     store.set(cloudInviteSessionAtom, invite);
     const { result } = renderHook(() => useWorkflow(), { wrapper });
@@ -354,7 +354,7 @@ describe('the workflow a share-link guest follows, when the guest signs in', () 
     const { store, wrapper } = editorStore(false);
     const invite: CloudInviteSession = {
       workflowId: 'shared-by-another-team', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
-      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, renewalToken: null, name: 'Guest',
+      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, renewalToken: null, rowRevision: null, name: 'Guest',
     };
     store.set(cloudInviteSessionAtom, invite);
     const { result } = renderHook(() => useWorkflow(), { wrapper });

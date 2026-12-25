@@ -95,3 +95,15 @@ export function roomAnswers(docs: RoomDocs, workflowId: string): void {
   delivery.requested();
   delivery.answered();
 }
+
+/**
+ * The room's content arrived over a connection and the room has said something
+ * since: nothing written into this document is known to be only here, which is
+ * all a cloud room can say (RoomDelivery.carried). For a test that drives the
+ * connection itself.
+ */
+export function roomCarried(docs: RoomDocs, workflowId: string): void {
+  const { delivery } = docs.get(workflowId)!;
+  delivery.arrived();
+  delivery.heard();
+}
