@@ -55,9 +55,9 @@ export function useWorkflowValidation(isCurrentOwner: () => boolean) {
       const data = await apiPost<WorkflowValidation>('/workflow/validate', part ? { workflow: wf, target_nodes: targetNodes } : { workflow: wf });
       if (!isCurrentOwner()) return ownerChanged;
       if (requestId === validateRequestId.current) {
-        // Of the warnings only those about an address are listed.
+        // Of the warnings only those about an address or a withdrawn step are listed.
         if (Object.keys(data.node_errors ?? {}).length > 0 || data.graph_errors?.length
-          || data.warnings?.some(text => text.includes('holds an address'))) {
+          || data.warnings?.some(text => /holds an address| was withdrawn/.test(text))) {
           const { publishEngineErrors } = await import('../../features/issues/engineIssues');
           if (!isCurrentOwner()) return ownerChanged;
           if (requestId === validateRequestId.current) publishEngineErrors(wf, data, { part });

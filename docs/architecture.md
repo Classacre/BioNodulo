@@ -1024,7 +1024,9 @@ since a few tools open an address themselves. An input step from outside the
 application is never judged. The sentence names the scheme, not the address,
 which can hold a key. The editor turns the sentence into a row of its own
 (`addressIssue` in `web/src/features/issues/engineIssues.ts`);
-`tests/fixtures/address_messages.json` keeps the two in step.
+`tests/fixtures/address_messages.json` keeps the two in step. A step whose type
+was withdrawn (`DEPRECATED`) becomes a row the same way (`withdrawnIssue`,
+`tests/fixtures/withdrawn_steps.json`), always as a warning.
 
 In the hosted editor every row of a sample sheet is saved into the tab's own
 cloud workflow and submitted against that revision. `CloudSaveQueue.hold` keeps

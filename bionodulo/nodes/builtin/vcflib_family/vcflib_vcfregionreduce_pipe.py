@@ -25,6 +25,7 @@ class VcflibVcfregionreducePipeNode(VcflibBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_vcfregionreduce_pipe.out',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '1.0.15-every-region'
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['vcfregionreduce_pipe']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -34,7 +35,7 @@ class VcflibVcfregionreducePipeNode(VcflibBase):
         return {
             "required": {
                 'input': ("FILE", {"description": 'Region file: one region name per line'}),
-                'directory': ("DIRECTORY", {"description": 'Folder with one bgzipped VCF file per region'}),
+                'directory': ("DIRECTORY", {"description": 'Folder with one file [region].vcf.gz per region'}),
 
             },
             "optional": {
@@ -80,3 +81,5 @@ class VcflibVcfregionreducePipeNode(VcflibBase):
         command.append(str(inputs.get('input', "")))
         command.append(str(inputs.get('directory', "")))
         return command
+
+    REGION_FILE_ENDING = '.vcf.gz'

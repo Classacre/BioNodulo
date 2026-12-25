@@ -30,7 +30,8 @@ class SeqkitShuffleNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_shuffle.out',)
-    INPUT_RULES = (('needs', 'keep_temp', 'two_pass'), ('needs', 'update_faidx', 'two_pass'), ('only_one', 'non_deterministic', 'rand_seed'))
+    CACHE_VERSION = '2.13.0-new-index'
+    INPUT_RULES = (('needs', 'keep_temp', 'two_pass'), ('only_one', 'non_deterministic', 'rand_seed'))
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -48,7 +49,7 @@ class SeqkitShuffleNode(SeqkitBase):
                 "rand_seed": ('INT', {'description': 'rand seed for shuffle', 'default': 23}),
                 "tmp_dir": ('STRING', {'description': 'tmp directory for saving temporary FASTA and .fai file when using 2-pass mode', 'default': './'}),
                 "two_pass": ('BOOLEAN', {'description': 'two-pass mode read files twice to lower memory usage. (only for FASTA format)', 'default': False}),
-                "update_faidx": ('BOOLEAN', {'description': 'update the fasta index file if it exists. Use this if you are not sure whether the fasta file changed', 'default': False}),
+                "update_faidx": ('BOOLEAN', {'description': 'update the fasta index file if it exists. Use this if you are not sure whether the fasta file changed. No effect: the step always makes a new index in its own folder.', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -93,7 +94,7 @@ class SeqkitShuffleNode(SeqkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('sequence',):
+                if name in ('sequence', 'update_faidx'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -109,5 +110,7 @@ class SeqkitShuffleNode(SeqkitBase):
                     continue
                 command.extend([token, str(value)])
         command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
+        if inputs.get("two_pass"):
+            command, inputs = cls.with_its_own_index(command, inputs)
         command.append(str(inputs.get('sequence', "")))
         return command

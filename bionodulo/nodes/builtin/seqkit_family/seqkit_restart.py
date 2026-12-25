@@ -41,7 +41,7 @@ class SeqkitRestartNode(SeqkitBase):
             "optional": {
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case when searching the custom starting subsequence', 'default': False}),
                 "max_mismatch": ('INT', {'description': 'max mismatch when searching the custom starting subsequence'}),
-                "start_with": ('STRING', {'description': 'rotate the genome to make it starting with the given subsequence. A record without it, or with it more than once, is left out.', 'default': ''}),
+                "start_with": ('STRING', {'description': 'rotate the genome to make it starting with the given subsequence. A record without it, or with it more than once, is left out. new_start is then not used.', 'default': ''}),
             },
             "hidden": {"output": ("STRING", {})},
         }

@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from bionodulo.execution.engine.node_policy import cache_version
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.artifact_semantics import ArtifactValidationError, validate_artifact_semantics
 from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
@@ -54,10 +55,19 @@ def test_nodes_that_act_or_measure_are_never_replayed_from_the_cache(node_id: st
     assert getattr(builtin_node_class(node_id), "EXECUTOR_CACHE_POLICY", "cacheable") == "always_run"
 
 
-@pytest.mark.parametrize("node_id", ["compare_results", "data_validator", "validate_semantic_artifact"])
-def test_nodes_whose_answer_changed_do_not_replay_old_results(node_id: str) -> None:
+@pytest.mark.parametrize(
+    ("node_id", "revision"),
+    [
+        ("compare_results", "1.0.0-content"),
+        ("data_validator", "1.0.0-formats-last-suffix"),
+        ("validate_semantic_artifact", "1.0.0-cds-phase"),
+    ],
+)
+def test_nodes_whose_answer_changed_do_not_replay_old_results(node_id: str, revision: str) -> None:
+    # What the cache key takes from the class the registry serves. A revision raised on a
+    # class below it, while the node's own file assigns one too, never gets there.
     node_class = builtin_node_class(node_id)
-    assert str(getattr(node_class, "CACHE_VERSION", "")).startswith(f"{node_class.VERSION}-")
+    assert json.loads(cache_version(node_class) or "null") == [node_class.VERSION, revision]
 
 
 # --- descriptions say what the node does ------------------------------------

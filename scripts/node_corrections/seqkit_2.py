@@ -2,8 +2,16 @@
 
 from typing import Any
 
+from scripts.node_corrections.seqkit_1 import ALWAYS_A_NEW_INDEX
+
 _ONE_SEED = ("only_one", "non_deterministic", "rand_seed")
-_TWO_PASS_ONLY = (("needs", "keep_temp", "two_pass"), ("needs", "update_faidx", "two_pass"))
+_TWO_PASS_ONLY = ("needs", "keep_temp", "two_pass")
+# Only the second pass reads through an index, and without it the tool refuses --update-faidx.
+_TWO_PASS_INDEX = """
+    if inputs.get("two_pass"):
+        command, inputs = cls.with_its_own_index(command, inputs)
+"""
+_SPLIT_BY = ("by_size", "by_part", "by_id", "by_region")
 _WATCHING = "it is only used while a folder is watched, and this node reads the files that are there and ends"
 _NUMBER = {"required": False, "default": 0, "description": "sample by number; 0 when proportion is given instead"}
 
@@ -12,7 +20,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         # cmd/restart.go looks whether --new-start was given, not at its value.
         "inputs": {
             "new_start": {"always": True},
-            "start_with": {"note": "A record without it, or with it more than once, is left out"},
+            "start_with": {"note": "A record without it, or with it more than once, is left out. new_start is then not used"},
         },
         # It also goes on searching each record at the place where it stopped in the one before,
         # so with start_with every record is cut in a run of its own.
@@ -82,12 +90,21 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         # cmd/shuffle.go of 2.13.0, two-pass mode with an input that is not plain FASTA: it writes
         # <tmp-dir>/<input name>.fastx and its index without looking first and removes them when done.
         "scratch_files": ("{name}.fastx", "{name}.fastx.seqkit.fai"),
-        "rules": (*_TWO_PASS_ONLY, _ONE_SEED),
+        "inputs": {"update_faidx": {"no_effect": ALWAYS_A_NEW_INDEX}},
+        "rules": (_TWO_PASS_ONLY, _ONE_SEED),
+        "extra": _TWO_PASS_INDEX,
+        "cache": "2.13.0-new-index",
     },
     "seqkit_split": {
         "output": {"type": "DIRECTORY", "from": "--out-dir"},
-        "inputs": {"dry_run": {"no_effect": "the files are the result of this node, so they are always made"}},
-        "rules": _TWO_PASS_ONLY,
+        "inputs": {
+            "dry_run": {"no_effect": "the files are the result of this node, so they are always made"},
+            "update_faidx": {"no_effect": ALWAYS_A_NEW_INDEX},
+        },
+        # cmd/split.go looks for these four in this order and does only the first one it finds.
+        "rules": (_TWO_PASS_ONLY, ("any_of", *_SPLIT_BY), ("only_one", *_SPLIT_BY)),
+        "extra": _TWO_PASS_INDEX,
+        "cache": "2.13.0-new-index",
     },
     "seqkit_subseq": {
         "inputs": {
@@ -95,6 +112,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
             "bed": {"path": "file"},
             "gtf": {"path": "file"},
             "only_flank": {"note": "A feature that starts at the first base has nothing on that side and is left out there"},
+            "update_faidx": {"no_effect": ALWAYS_A_NEW_INDEX},
         },
         "rules": (
             ("any_of", "region", "bed", "gtf"), ("only_one", "region", "bed", "gtf"),
@@ -116,22 +134,36 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
                 # The tool cuts Windows line ends off as well; the strand can be the last column.
                 program = f'BEGIN {{print "#"}} {{sub(/\\\\r+$/, "")}} {keep}'
                 command[:0] = ["bash", "-c", cls.SELECT_FEATURES, "select", features, program, inputs[kind]]
+            command, inputs = cls.with_its_own_index(command, inputs)
         """,
         "members": """
             SELECT_FEATURES = (
                 'set -euo pipefail; gzip -cdf "$1" | awk -F "\\\\t" "$2" > "$3"; shift 3; "$@"'
             )
         """,
-        "cache": "2.13.0-flanks",
+        "cache": "2.13.0-new-index",
     },
     "seqkit_sum": {
-        "inputs": {"rna2dna": {"note": "The sequences are then read as DNA"}},
+        "inputs": {
+            "rna2dna": {"note": "The sequences are then read as DNA"},
+            "circular": {"description": "the file contains a single circular genome sequence, DNA or RNA, of kmer_size bases "
+                                        "or more"},
+            "kmer_size": {"note": "The genome needs at least as many bases"},
+        },
         # cmd/sum.go of 2.13.0 converts only what it does not take for RNA.
         "extra": """
             if inputs.get("rna2dna"):
                 command.extend(["--seq-type", "dna"])
         """,
-        "cache": "2.13.0-dna",
+        # It leaves out a file it cannot use, says why on stderr and ends as if all were well.
+        "members": """
+            @classmethod
+            def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+                super().VERIFY_OUTPUTS(inputs, outputs)
+                if outputs[0].stat().st_size == 0:
+                    raise RuntimeError(f"seqkit sum wrote no digest: {cls.last_complaint(outputs)}")
+        """,
+        "cache": "2.13.0-digest",
     },
     "seqkit_tab2fx": {
         "inputs": {"sequence": {"description": "Tab-separated file: name, sequence and, for FASTQ, quality"}},

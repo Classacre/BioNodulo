@@ -15,6 +15,7 @@ bucket would bury the other tools in it.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -69,6 +70,8 @@ class SeqkitBase(CommandNode):
     SHELL = False
 
     OUTPUT_FILENAMES: ClassVar[tuple[str, ...]] = ()
+    # It opens the file first, so that a wrong path is named as it was given and not as the link.
+    READ_A_LINK: ClassVar[str] = ': < "$1" && ln -sfn "$1" "$2" && shift 2 && "$@"'
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -77,6 +80,30 @@ class SeqkitBase(CommandNode):
         if cls.RETURN_TYPES == ("DIRECTORY",) and not cls.OUTPUT_FILENAMES:
             return [node_out]
         return [node_out / filename for filename in cls.OUTPUT_FILENAMES]
+
+    @classmethod
+    def with_its_own_index(
+        cls, command: list[str], inputs: dict[str, Any], folder: str | Path = "."
+    ) -> tuple[list[str], dict[str, Any]]:
+        """Let *command* read ``sequence`` through a link in the step's folder and an index made in this run.
+
+        SeqKit leaves the index beside the file it reads and trusts the one it finds there, also when the file has
+        changed since. The link keeps the name of the file: a compressed one is told by it, and split names its parts
+        after it.
+        """
+        source = str(inputs.get("sequence", ""))
+        link = f"{folder}/{Path(source).name}"
+        command = ["bash", "-c", cls.READ_A_LINK, "link", source, link, *command, "--update-faidx"]
+        return command, {**inputs, "sequence": link}
+
+    @staticmethod
+    def last_complaint(outputs: list[Path]) -> str:
+        """What seqkit said last on stderr about a file it did not use."""
+        log = outputs[0].parent.parent / "stderr.log"
+        text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+        # The two words are coloured, also in a file.
+        said = re.findall(r"\[(?:ERRO|WARN)\](?:\x1b\[0m)? (.+)", text)
+        return said[-1] if said else "its log gives no reason"
 
     @classmethod
     def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:

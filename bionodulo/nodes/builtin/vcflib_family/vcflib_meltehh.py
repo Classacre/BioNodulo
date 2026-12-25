@@ -11,8 +11,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from bionodulo.nodes.builtin._generated_inputs import input_refusal
-
 from .adapter import VcflibBase
 
 
@@ -21,13 +19,15 @@ class VcflibMeltehhNode(VcflibBase):
 
     NODE_ID = 'vcflib_meltehh'
     DISPLAY_NAME = 'meltEHH'
-    DESCRIPTION = 'meltEHH provides the data to plot extended haplotype homozygosity (EHH) curves around one variant. The columns of its table are position, EHH, allele (0 is the reference) and direction.'
+    DESCRIPTION = 'meltEHH provides the data to plot extended haplotype homozygosity (EHH) curves around one variant. The columns of its table are position, EHH, allele (0 is the reference) and direction. Does not work in vcflib 1.0.15.'
     SEARCH_ALIASES = ['meltEHH']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_meltehh.out',)
     STDOUT_OUTPUT_INDEX = 0
-    CACHE_VERSION = '1.0.15-position'
+    DEPRECATED = True
+    DEPRECATION_MESSAGE = 'meltEHH cannot give a right result: vcflib 1.0.13 to 1.0.15 lose the second haplotype of every sample, so it crashes or writes a wrong table.'
+    CACHE_VERSION = '1.0.15-refused'
     FLAG_TOKENS = {'position': '--pos'}
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['meltEHH']
@@ -51,13 +51,7 @@ class VcflibMeltehhNode(VcflibBase):
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        validation = super().VALIDATE_INPUTS(inputs)
-        if validation is not True:
-            return validation
-        refusal = input_refusal(cls, inputs)
-        if refusal is not None:
-            return refusal
-        return True
+        return cls.DEPRECATION_MESSAGE
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

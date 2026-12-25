@@ -2368,6 +2368,7 @@ const es = {
     sections: {
       connection: 'Conexiones',
       value: 'Valores',
+      withdrawn: 'Pasos retirados',
       tools: 'Herramientas que faltan',
       host: 'Este equipo',
       run: 'Última ejecución',
@@ -2378,6 +2379,8 @@ const es = {
     empty: 'Sin incidencias. Listo para ejecutar.',
     engine: '{{text}}',
     cycle: 'Conexión en círculo: {{nodes}}. Quita uno de los enlaces entre ellos.',
+    withdrawn: 'Este paso se ha retirado y puede no funcionar.',
+    withdrawnToo: 'Este paso se ha retirado por el mismo motivo.',
     address: {
       s3Input: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso no puede descargarla: descarga http, https y ftp. Usa S3 Download en su lugar.',
       input: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso no puede descargarla: descarga http, https y ftp. Elige un archivo o indica una dirección https.',
