@@ -60,14 +60,17 @@ def test_cellranger_mkref_rejects_non_ascii_or_path_like_names() -> None:
 
 def test_cellranger_mkref_output_and_cache_include_reference_identity(tmp_path: Path) -> None:
     node_class = builtin_node_class("cellranger_mkref")
+    for name in ("genome.fa", "genes.gtf"):
+        (tmp_path / name).write_text(name, encoding="utf-8")
     inputs = {
-        "fasta": "genome.fa",
-        "gtf": "genes.gtf",
+        "fasta": str(tmp_path / "genome.fa"),
+        "gtf": str(tmp_path / "genes.gtf"),
         "genome_name": "custom_ref",
         "ref_version": "v1",
     }
     assert node_class.PLAN_OUTPUTS(inputs, tmp_path) == [tmp_path / "cellranger_mkref" / "custom_ref"]
-    first = node_class.reference_cache_id(inputs)
-    second = node_class.reference_cache_id({**inputs, "genome_name": "custom_ref_2"})
-    third = node_class.reference_cache_id({**inputs, "ref_version": "v2"})
+    first = node_class.reference_cache_id(inputs, "9.0.1")
+    second = node_class.reference_cache_id({**inputs, "genome_name": "custom_ref_2"}, "9.0.1")
+    third = node_class.reference_cache_id({**inputs, "ref_version": "v2"}, "9.0.1")
+    assert None not in {first, second, third}
     assert len({first, second, third}) == 3

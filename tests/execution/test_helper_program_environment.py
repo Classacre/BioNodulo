@@ -113,7 +113,11 @@ def test_curl_gets_no_credentials(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
 
 def test_the_unpacking_tar_gets_no_credentials(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(reference_cache, "_s3", Storage().make)
-    helper = _stand_in(monkeypatch, reference_cache, lambda _command: None)
+    listing = json.dumps({"id": "star-abc", "contents": {}})
+    helper = _stand_in(
+        monkeypatch, reference_cache,
+        lambda command: Path(command[-1], reference_cache._CONTENTS_NAME).write_text(listing, encoding="utf-8"),
+    )
 
     staged = reference_cache.stage("star-abc")
 
