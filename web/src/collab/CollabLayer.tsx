@@ -21,7 +21,7 @@ import { getMcpRuntime } from '../mcp/runtime';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom } from '../state/appAtoms';
 import {
   collabConnectionAtom, collabGuestWorkAtom, collabPresenceAtom, collabRoom, collabRoomIdAtom, collabSessionAtom,
-  collabUnansweredAtom, NO_COLLAB_CONNECTION, requestCollab,
+  collabUnansweredAtom, NO_COLLAB_CONNECTION, requestCollab, sessionSharesRoom,
   type CollabRoomSync,
 } from '../state/collabSession';
 import { logError } from '../state/logging';
@@ -496,10 +496,12 @@ function CollabLayer({
       canWrite: () => hostOf(roomId).canWrite(),
       // The session says who this person joined it as. An invitation is known
       // beyond the session it opened, and speaks of its own workflow only.
-      // A workflow of their own they made a link for is theirs in it too.
+      // Every workflow of their own they made a link for is theirs in it too,
+      // the earlier ones as well as the last.
       viewerOfSession: () => {
-        const { joined, invite: link } = getDefaultStore().get(collabSessionAtom);
-        const sharesIt = link?.workflowId === roomId && joined?.workflowId !== roomId;
+        const session = getDefaultStore().get(collabSessionAtom);
+        const sharesIt = sessionSharesRoom(session, roomId);
+        const { joined } = session;
         return !hostOf(roomId).canWrite() || Boolean(joined && !sharesIt && !WRITE_ROLES.has(joined.role));
       },
       othersPresent: () => getRoster().length > 0,

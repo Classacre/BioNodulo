@@ -101,6 +101,21 @@ describe('desktop OAuth session lifecycle', () => {
       expect([getToken(), getAuthUser(), store.get(authUserAtom)]).toEqual(['OWN', grace, grace]);
     });
 
+    it('keeps no session beside an account the provider gave no identity', () => {
+      // Without an id_token the account is stored under "me", which a second
+      // such account in this browser would share, and with it the sign-in the
+      // own backend issued to the guest before.
+      signOutOAuth();
+      setAuthUser(grace);
+      setAuthSession({ token: 'OWN', user: grace });
+      setToken('OWN');
+
+      applyTokens(oauth, { access_token: 'first-access', refresh_token: 'refresh', expires_in: 3600 });
+
+      expect(getAuthUser()).toMatchObject({ id: 'me', kind: 'account' });
+      expect(ownSession()).toBeNull();
+    });
+
     it('ends both when the session is at another machine\'s host, which has a token of its own', () => {
       store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', host: { base: 'https://x.trycloudflare.com', guest: null } });
       signOutOAuth();

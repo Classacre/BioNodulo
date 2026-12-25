@@ -330,6 +330,25 @@ describe('before anything leaves this computer', () => {
     expect(leaving()).toEqual([]);
   });
 
+  it('names the parameter a hidden field points at, whatever that parameter is called', async () => {
+    // The field says it holds a secret, the parameter's own name says nothing:
+    // only the reference between them tells that a password is sent.
+    const key: WorkflowNode = { id: 's3', type: 's3_download', position: [0, 0], params: { secret_key: '{{foo}}' } };
+    const holder = {
+      id: 'in', type: 'subgraph', position: [0, 0], ui: { title: 'Fetch' },
+      params: { workflow: { nodes: [key], edges: [], parameters: [
+        { name: 'foo', type: 'STRING', value: 'hunter4-hunter4' }, { name: 'bar', type: 'STRING', default: '' },
+      ] } },
+    } as WorkflowNode;
+    await open([holder]);
+    press();
+    await until(question, 'the question');
+    const text = questionText().join();
+    expect(text).toContain('It holds a password (Fetch: Foo), which is sent with it.');
+    expect(text).not.toContain('Bar');
+    expect(text).not.toMatch(/hunter/);
+  });
+
   it('starts a run without files and passwords at once', async () => {
     await open([input('a', 'https://example.org/reads.fq')]);
     press();

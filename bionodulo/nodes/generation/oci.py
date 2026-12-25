@@ -6,7 +6,8 @@ import hashlib
 import http.client
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from email.message import Message
 from typing import Any
 from urllib.parse import quote, urlencode, urljoin, urlsplit
@@ -97,6 +98,25 @@ def _get(url: str, headers: dict[str, str]) -> tuple[int, Message, bytes]:
         raise OciResolutionError(f"OCI registry network error: {type(error).__name__}") from error
 
 
+@contextmanager
+def _readable_address() -> Iterator[None]:
+    """Turn a malformed address the registry sent into a refusal of this image only.
+
+    ``urlsplit`` and ``urljoin`` raise a plain ValueError for an address such as
+    ``https://[bad``, which an audit over many images does not catch where it
+    calls us, so one broken registry ended the whole run. The address is never
+    named in the refusal: a token address holds a credential.
+    """
+    try:
+        yield
+    except OciResolutionError:
+        raise
+    except ValueError as error:
+        raise OciResolutionError(
+            f"OCI registry sent an address that cannot be read ({type(error).__name__})"
+        ) from error
+
+
 def _public_fetch(url: str, accept: str) -> bytes:
     """Fetch bounded public metadata, authenticating anonymously if challenged.
 
@@ -110,7 +130,8 @@ def _public_fetch(url: str, accept: str) -> bytes:
         for _ in range(_MAX_REDIRECTS + 1):
             # The token is for the registry that asked for it, not for the
             # storage host a blob request is redirected to.
-            same_host = urlsplit(current).netloc == urlsplit(request_url).netloc
+            with _readable_address():
+                same_host = urlsplit(current).netloc == urlsplit(request_url).netloc
             sent = dict(headers, Authorization=authorization) if authorization and same_host else headers
             status, received, payload = _get(current, sent)
             if status not in _REDIRECTS:
@@ -120,7 +141,8 @@ def _public_fetch(url: str, accept: str) -> bytes:
             location = received.get("Location")
             if not location:
                 raise OciResolutionError(f"OCI registry returned HTTP {status} without a Location")
-            current = urljoin(current, location)
+            with _readable_address():
+                current = urljoin(current, location)
         raise OciResolutionError("OCI registry redirected too often")
 
     status, received, payload = read(url)
