@@ -492,6 +492,84 @@ async def test_variant_interpretations_follow_their_variant_id_not_their_place(
     assert second["source_variant"]["gene"] == "BRCA2"
 
 
+async def _interpret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, table: str, answers: list[Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """The JSON the step writes for *table* when the model gives *answers*, and its warnings."""
+    (tmp_path / "variants.csv").write_text(table, encoding="utf-8")
+    warnings: list[str] = []
+
+    async def fake_call(*_args: Any, **_kwargs: Any) -> LLMResponse:
+        return LLMResponse(content=json.dumps({"interpretations": answers}))
+
+    monkeypatch.setattr(ai_variant_interpretation, "call_llm", fake_call)
+    step = context(tmp_path)
+    step.log = lambda level, message: warnings.append(f"{level}: {message}")
+    result = await ai_variant_interpretation.AIVariantInterpretationNode().run(
+        variant_table=str(tmp_path / "variants.csv"), provider="litellm", context=step
+    )
+    return json.loads(Path(result["outputs"]["interpretation_json"]).read_text(encoding="utf-8")), warnings
+
+
+@pytest.mark.asyncio
+async def test_a_number_that_is_a_variants_id_is_never_read_as_a_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    benign = {"variant_id": 1, "pathogenicity": "Benign", "confidence": 0.9}
+    payload, warnings = await _interpret(tmp_path, monkeypatch, "id,hgvs\n2,c.68_69del\n1,c.4837A>G\n", [benign])
+
+    assert [(item["variant_id"], item["pathogenicity"]) for item in payload["interpretations"]] == [
+        ("2", "Unable to interpret"), ("1", "Benign"),
+    ]
+    assert payload["unmatched_answers"] == []
+    assert warnings == ["warn: 1 of 2 variants got no answer from the model and read 'Unable to interpret'"]
+
+
+@pytest.mark.asyncio
+async def test_a_place_number_still_counts_where_no_variant_has_it_as_its_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers = [{"variant_id": "2", "pathogenicity": "Benign"}, {"variant_id": "1", "pathogenicity": "Pathogenic"}]
+    payload, warnings = await _interpret(tmp_path, monkeypatch, "id,gene\nrs1,BRCA1\nrs2,BRCA2\n", answers)
+
+    assert [item["pathogenicity"] for item in payload["interpretations"]] == ["Pathogenic", "Benign"]
+    assert payload["unmatched_answers"] == [] and warnings == []
+
+
+TWO_VARIANTS = "chrom,pos,ref,alt\n17,43124028,CT,C\n7,117559590,ATCT,A\n"
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_names_no_variant_is_kept_and_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = {"variant_id": "chr17:43124028 CT>C", "pathogenicity": "Pathogenic", "confidence": 0.97}
+    nameless = {"id": "7:117559590", "pathogenicity": "Pathogenic"}
+    known = {"variant_id": "7:117559590:ATCT>A", "pathogenicity": "Pathogenic"}
+    payload, warnings = await _interpret(tmp_path, monkeypatch, TWO_VARIANTS, [other, nameless, known, "text"])
+
+    assert [item["pathogenicity"] for item in payload["interpretations"]] == ["Unable to interpret", "Pathogenic"]
+    assert payload["unmatched_answers"] == [other, nameless, "text"]
+    assert warnings[0].startswith(
+        "warn: 3 answer(s) of the model name no variant of the table (chr17:43124028 CT>C, None, text)."
+    )
+    assert "1 of 2 variants got no answer" in warnings[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answers", [[], [{"variant_id": "chr17:43124028 CT>C", "pathogenicity": "Pathogenic"}]])
+async def test_the_step_fails_when_no_answer_belongs_to_a_variant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: list[Any]
+) -> None:
+    with pytest.raises(ValueError, match="None of the model's answers could be matched to a variant") as refused:
+        await _interpret(tmp_path, monkeypatch, TWO_VARIANTS, answers)
+    if answers:
+        # What was paid for can still be read.
+        assert "chr17:43124028 CT>C" in str(refused.value)
+        written = next(tmp_path.rglob("interpretation_json.json"))
+        assert json.loads(written.read_text(encoding="utf-8"))["unmatched_answers"] == answers
+
+
 @pytest.mark.asyncio
 async def test_llm_decision_returns_the_label_as_the_user_wrote_it(monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_call(*_args: Any, **_kwargs: Any) -> LLMResponse:
