@@ -829,7 +829,9 @@ def test_hybpiper_renders_check_fix_and_assemble_commands_and_outputs(tmp_path: 
         "ln -s 'targets/test targets.fasta.gz' ./target_file.fasta && "
         "hybpiper check_targetfile --targetfile_dna target_file.fasta && "
         "mv fix_targetfile*.ctl hybpiper.ctl && "
-        "hybpiper fix_targetfile --targetfile_dna target_file.fasta --allow_gene_removal hybpiper.ctl"
+        "hybpiper fix_targetfile --targetfile_dna target_file.fasta --allow_gene_removal hybpiper.ctl && "
+        "mkdir -p /work/hybpiper && "
+        "cp target_file_fixed.fasta hybpiper.ctl fix_targetfile_report.tsv /work/hybpiper"
     )
 
     assert node_class.PLAN_OUTPUTS({"hybpiper_job": "check_and_fix_targetfile"}, tmp_path) == [

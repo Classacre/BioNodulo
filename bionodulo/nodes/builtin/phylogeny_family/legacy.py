@@ -347,9 +347,22 @@ class _MUSCLEContract(CommandNode):
                 "sequences": ("FASTA", {"description": "Input sequences FASTA"}),
             },
             "optional": {
-                "maxiters": ("INT", {"default": 0, "min": 0, "description": "Maximum refinement iterations; 0 uses MUSCLE default"}),
-                "diags": ("BOOLEAN", {"default": False, "description": "Use diagonal optimization for similar sequences"}),
-                "stable": ("BOOLEAN", {"default": False, "description": "Preserve input sequence order in output"}),
+                "maxiters": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "description": "Number of refinement iterations (MUSCLE -refineiters); 0 uses the MUSCLE default",
+                    },
+                ),
+                "diags": (
+                    "BOOLEAN",
+                    {"default": False, "description": "MUSCLE 5 has no such option; a run with it on is refused."},
+                ),
+                "stable": (
+                    "BOOLEAN",
+                    {"default": False, "description": "MUSCLE 5 has no such option; a run with it on is refused."},
+                ),
             },
             "hidden": {
                 "output": ("STRING", {}),
@@ -366,7 +379,7 @@ class _MUSCLEContract(CommandNode):
             f"{inputs.get('output', '.')}/alignment.aln.fasta",
         ]
         if inputs.get("maxiters"):
-            cmd.extend(["-maxiters", str(inputs["maxiters"])])
+            cmd.extend(["-refineiters", str(inputs["maxiters"])])
         if inputs.get("diags"):
             cmd.append("-diags")
         if inputs.get("stable"):
@@ -411,8 +424,20 @@ class _TrimAlContract(CommandNode):
                         "description": "trimAl automated trimming strategy",
                     },
                 ),
-                "fasta_output": ("BOOLEAN", {"default": True, "description": "Write FASTA-formatted trimmed alignment"}),
-                "htmlout": ("BOOLEAN", {"default": False, "description": "Also write an HTML trimming report"}),
+                "fasta_output": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "description": "Write the trimmed alignment as FASTA; off keeps the input format under the same file name",
+                    },
+                ),
+                "htmlout": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Also write an HTML trimming report; nothing is written for the stats output unless this is on",
+                    },
+                ),
             },
             "hidden": {
                 "output": ("STRING", {}),
@@ -552,7 +577,16 @@ class _RAxMLContract(CommandNode):
         return {
             "required": {
                 "alignment": ("ALIGNMENT", {"description": "Phylip-formatted alignment"}),
-                "threads": ("INT", {"default": 4, "min": 1, "max": 64, "display": "slider"}),
+                "threads": (
+                    "INT",
+                    {
+                        "default": 4,
+                        "min": 1,
+                        "max": 64,
+                        "display": "slider",
+                        "description": "CPU threads; the threaded RAxML needs at least 2, so 1 runs with 2",
+                    },
+                ),
                 "model": ("STRING", {"default": "GTRGAMMA", "description": "Substitution model"}),
                 "prefix": ("STRING", {"default": "tree"}),
             },
@@ -588,8 +622,8 @@ class _RAxMLNGContract(CommandNode):
     CATEGORY = "phylogeny"
     DESCRIPTION = "Maximum likelihood phylogenetic tree inference with RAxML-NG."
     SEARCH_ALIASES = ["raxml-ng", "raxml", "maximum likelihood", "phylogeny", "bootstrap"]
-    RETURN_TYPES = ("NEWICK", "FILE")
-    RETURN_NAMES = ("tree", "bootstrap")
+    RETURN_TYPES = ("NEWICK", "FILE", "NEWICK")
+    RETURN_NAMES = ("tree", "bootstrap", "support")
     REQUIRED_EXECUTABLES = ["raxml-ng"]
     REQUIRED_CONDA_PACKAGES = ["raxml-ng"]
     DOCUMENTATION_URL = "https://github.com/amkozlov/raxml-ng"
@@ -614,7 +648,21 @@ class _RAxMLNGContract(CommandNode):
                 "seed": ("INT", {"default": 1, "min": 0, "advanced": True}),
                 "bootstrap_replicates": ("INT", {"default": 100, "min": 0, "max": 10000, "step": 100}),
                 "outgroup": ("STRING", {"default": "", "description": "Comma-separated outgroup taxa", "advanced": True}),
-                "tree_search": ("BOOLEAN", {"default": True, "description": "Run ML tree search; disable for evaluation only"}),
+                "tree_search": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "description": "Run ML tree search; disable to only evaluate the tree given in tree",
+                    },
+                ),
+                "tree": (
+                    "NEWICK",
+                    {
+                        "default": "",
+                        "description": "Newick tree: the tree to evaluate when tree_search is off, otherwise a starting tree",
+                        "advanced": True,
+                    },
+                ),
             },
             "hidden": {
                 "output": ("STRING", {}),
@@ -643,6 +691,8 @@ class _RAxMLNGContract(CommandNode):
                 cmd.extend(["--bs-trees", str(inputs["bootstrap_replicates"])])
         else:
             cmd.append("--evaluate")
+        if inputs.get("tree"):
+            cmd.extend(["--tree", str(inputs["tree"])])
         if inputs.get("outgroup"):
             cmd.extend(["--outgroup", str(inputs["outgroup"])])
         return cmd
@@ -654,6 +704,7 @@ class _RAxMLNGContract(CommandNode):
         return [
             Path(f"{prefix}.raxml.bestTree"),
             Path(f"{prefix}.raxml.bootstraps"),
+            Path(f"{prefix}.raxml.support"),
         ]
 
 
@@ -692,7 +743,26 @@ class _ModelTestNGContract(CommandNode):
                 "template": ("STRING", {"default": "", "options": ["", "raxml", "phyml", "mrbayes", "paup"]}),
                 "models": ("STRING", {"default": "", "description": "Optional comma-separated model subset"}),
                 "schemes": ("INT", {"default": 0, "min": 0, "advanced": True}),
-                "ascertainment_bias": ("BOOLEAN", {"default": False, "advanced": True}),
+                "ascertainment_bias": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "advanced": True,
+                        "description": "Correct for ascertainment bias; needs ascertainment_algorithm",
+                    },
+                ),
+                "ascertainment_algorithm": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", "lewis"],
+                        "advanced": True,
+                        "description": (
+                            "Correction used when ascertainment_bias is on. Only lewis is offered: "
+                            "felsenstein and stamatakis need site weights, which this node does not take"
+                        ),
+                    },
+                ),
             },
             "hidden": {
                 "output": ("STRING", {}),
@@ -723,7 +793,7 @@ class _ModelTestNGContract(CommandNode):
         if inputs.get("schemes"):
             cmd.extend(["-s", str(inputs["schemes"])])
         if inputs.get("ascertainment_bias"):
-            cmd.append("--asc-bias")
+            cmd.extend(["-a", str(inputs.get("ascertainment_algorithm", ""))])
 
         best_model_payload = f"'best_model\\tSee {output_prefix}.out\\n'"
         model_stats_payload = (

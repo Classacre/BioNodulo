@@ -38,7 +38,7 @@ class CampaignConfigBuilderNode(MLDesignNode):
         "target (lines like 'target_id<TAB>data/target.fasta', newline or semicolon "
         "separated; repo-relative paths resolve against the working directory) and "
         "emits the full target x seed cross-product as pairs.tsv (pair_id = "
-        "'{target_id}__s{seed}', one uppercase cleaned CDS per row) plus a campaign "
+        "'{target_id}__s{seed}', one uppercase CDS per row with trailing stop codons removed) plus a campaign "
         "config JSON (iterations, batch_size, top_k, evaluator weights, seeds, "
         "targets metadata) and the weights JSON for direct port wiring into "
         "multi_objective_scorer. Loop-friendly JSONL siblings are emitted alongside: "

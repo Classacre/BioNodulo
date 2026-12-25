@@ -122,6 +122,16 @@ class _HybPiperContract(ToolsIUCCommandContract):
                             "hybpiper.ctl",
                         ]
                     ),
+                    _shell_join(["mkdir", "-p", _out(inputs)]),
+                    _shell_join(
+                        [
+                            "cp",
+                            "target_file_fixed.fasta",
+                            "hybpiper.ctl",
+                            "fix_targetfile_report.tsv",
+                            _out(inputs),
+                        ]
+                    ),
                 ]
             )
             return " && ".join(commands)

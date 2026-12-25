@@ -31,6 +31,8 @@ def _sha256_file(path: Path) -> str:
 
 
 def _parse_fetch_date(text: str) -> str | None:
+    if len(text) != 10 or text[4] != "-" or text[7] != "-":
+        return None
     try:
         return dt.date.fromisoformat(text).isoformat()
     except ValueError:
@@ -72,12 +74,14 @@ class AccessionGateNode(MLDesignNode):
     """Validate an accession manifest TSV and optionally verify file hashes."""
 
     NODE_ID = "accession_gate"
+    CACHE_VERSION = "1.0.0-fetch-date"
     DISPLAY_NAME = "Accession Gate"
     DESCRIPTION = (
         "Validate a manifest TSV (columns accession, resolved_version, feature_used, fetch_date, "
         "sha256, file, notes): header present, at least one row, every row has non-empty accession, "
-        "sha256, and file, and fetch_date parses as YYYY-MM-DD. With require_files_exist (default "
-        "true) each file path is resolved (relative paths tried against base_dir when set, then the "
+        "sha256, and file, and fetch_date parses as YYYY-MM-DD. A reference-only row (sha256 starting "
+        "with not_downloaded, file n/a, or file an s3, http, https or ftp address) is accepted without "
+        "a file or hash check. With require_files_exist (default true) each file path is resolved (relative paths tried against base_dir when set, then the "
         "manifest directory, then the working directory) and its sha256 recomputed and compared "
         "case-insensitively. base_dir exists so workspace-staged runs can pin the repo/workspace "
         "root regardless of the worker's working directory. Writes manifest_status.json with passed "

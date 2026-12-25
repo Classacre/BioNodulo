@@ -46,7 +46,11 @@ class AMASSummaryNode(CommandNode):
     DISPLAY_NAME = "AMAS Summary"
     REQUIRED_CONDA_PACKAGES = ["amas"]
     CATEGORY = "phylogeny"
-    DESCRIPTION = "Calculate alignment summary statistics and optional per-taxon summaries with AMAS."
+    DESCRIPTION = (
+        "Calculate alignment summary statistics and optional per-taxon summaries with AMAS. "
+        "Needs the helper check_interleaved.py from the Galaxy AMAS wrapper in a folder outside the "
+        "workspace; give its path in the environment variable BIONODULO_AMAS_TOOL_DIR."
+    )
     SEARCH_ALIASES = [
         BIONODULO_BUILTIN_ALIAS,
         "AMAS",
@@ -158,7 +162,7 @@ class AMASSummaryNode(CommandNode):
         input_format = cls._input_format(inputs)
         parts = ["set -eu", cls._in_format_command(inputs, files, input_format), *cls._stage_inputs(files, safe_names)]
 
-        amas_parts = [*AMAS_MODULE, "summary"]
+        amas_parts = [*AMAS_MODULE, "summary", "--summary-out", f"{_out(inputs)}/summary.txt"]
         if inputs.get("by_taxon"):
             amas_parts.append("--by-taxon")
         amas_parts.append("--in-files")
@@ -251,7 +255,11 @@ class AMASConcatNode(AMASSummaryNode):
 
     LEGACY_NODE_ID = "amas_concat"
     DISPLAY_NAME = "AMAS Concat"
-    DESCRIPTION = "Concatenate multiple pre-aligned sequence files and emit a partition map with AMAS."
+    DESCRIPTION = (
+        "Concatenate multiple pre-aligned sequence files and emit a partition map with AMAS. "
+        "Needs the helper check_interleaved.py from the Galaxy AMAS wrapper in a folder outside the "
+        "workspace; give its path in the environment variable BIONODULO_AMAS_TOOL_DIR."
+    )
     SEARCH_ALIASES = [
         BIONODULO_BUILTIN_ALIAS,
         "AMAS",
@@ -286,6 +294,10 @@ class AMASConcatNode(AMASSummaryNode):
         }[cls._out_format(inputs)]
 
     @classmethod
+    def _partition_suffix(cls, inputs: dict[str, Any]) -> str:
+        return ".nex" if cls._part_format(inputs) == "nexus" else ".txt"
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         files = _as_list(inputs.get("input_files"))
         safe_names = cls._safe_input_names(inputs)
@@ -297,9 +309,9 @@ class AMASConcatNode(AMASSummaryNode):
             *AMAS_MODULE,
             "concat",
             "--concat-part",
-            "partitions.txt",
+            f"{_out(inputs)}/partitions{cls._partition_suffix(inputs)}",
             "--concat-out",
-            "concatenated.out",
+            f"{_out(inputs)}/concatenated{cls._alignment_suffix(inputs)}",
             "--part-format",
             cls._part_format(inputs),
             "--out-format",
@@ -322,10 +334,9 @@ class AMASConcatNode(AMASSummaryNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        partition_suffix = ".nex" if cls._part_format(inputs) == "nexus" else ".txt"
         return [
             out / f"concatenated{cls._alignment_suffix(inputs)}",
-            out / f"partitions{partition_suffix}",
+            out / f"partitions{cls._partition_suffix(inputs)}",
         ]
 
     @classmethod
@@ -391,7 +402,11 @@ class AMASSplitNode(AMASSummaryNode):
 
     LEGACY_NODE_ID = "amas_split"
     DISPLAY_NAME = "AMAS Split"
-    DESCRIPTION = "Split a concatenated sequence alignment into per-partition alignment files with AMAS."
+    DESCRIPTION = (
+        "Split a concatenated sequence alignment into per-partition alignment files with AMAS. "
+        "Needs the helper check_interleaved.py from the Galaxy AMAS wrapper in a folder outside the "
+        "workspace; give its path in the environment variable BIONODULO_AMAS_TOOL_DIR."
+    )
     SEARCH_ALIASES = [
         BIONODULO_BUILTIN_ALIAS,
         "AMAS",
@@ -556,7 +571,11 @@ class AMASRemoveNode(AMASConcatNode):
 
     LEGACY_NODE_ID = "amas_remove"
     DISPLAY_NAME = "AMAS Remove"
-    DESCRIPTION = "Remove named taxa from one or more sequence alignments with AMAS."
+    DESCRIPTION = (
+        "Remove named taxa from one or more sequence alignments with AMAS. "
+        "Needs the helper check_interleaved.py from the Galaxy AMAS wrapper in a folder outside the "
+        "workspace; give its path in the environment variable BIONODULO_AMAS_TOOL_DIR."
+    )
     SEARCH_ALIASES = [
         BIONODULO_BUILTIN_ALIAS,
         "AMAS",
@@ -682,7 +701,11 @@ class AMASReplicateNode(AMASConcatNode):
 
     LEGACY_NODE_ID = "amas_replicate"
     DISPLAY_NAME = "AMAS Replicate"
-    DESCRIPTION = "Generate replicate alignment datasets by sampling loci from multiple alignments with AMAS."
+    DESCRIPTION = (
+        "Generate replicate alignment datasets by sampling loci from multiple alignments with AMAS. "
+        "Needs the helper check_interleaved.py from the Galaxy AMAS wrapper in a folder outside the "
+        "workspace; give its path in the environment variable BIONODULO_AMAS_TOOL_DIR."
+    )
     SEARCH_ALIASES = [
         BIONODULO_BUILTIN_ALIAS,
         "AMAS",
