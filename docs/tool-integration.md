@@ -69,6 +69,14 @@ So, to give a node another release of its tool:
    version of its own, with the reason above it) and run
    `python scripts/check_node_environments.py --write-names`.
 
+A step that runs a person's own R script has an input for the packages the
+script loads, because `library()` finds only what stands in the environment the
+script runs in, and a tool with a version of its own does not stand there. The
+class names that input in `R_PACKAGES_INPUT`, and the plan adds the packages
+typed in it to the step's own (`conda_packages_for_r` in
+`bionodulo/environments/constants.py`). An empty one changes neither the
+environment nor the cache key.
+
 A node whose tool no channel has is marked `DEPRECATED` with a message that
 says so, never removed. A node whose version a tool's channel no longer offers
 is named by the weekly check.

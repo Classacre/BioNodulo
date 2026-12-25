@@ -112,6 +112,14 @@ def without_run_plumbing(node_class: Any, values: dict[str, Any]) -> dict[str, A
     return {key: value for key, value in values.items() if key not in RUN_PLUMBING or key in declared}
 
 
+def without_unnamed_packages(node_class: Any, values: dict[str, Any]) -> dict[str, Any]:
+    """``values`` without a list of R packages that names none: it asks for nothing, like one that was never there."""
+    field = getattr(node_class, "R_PACKAGES_INPUT", "")
+    if not field or field not in values or str(values[field] or "").strip():
+        return values
+    return {key: value for key, value in values.items() if key != field}
+
+
 def cache_hash_mode(settings: Any) -> str:
     """Input-file fingerprint mode for cache keys: 'fast', 'strong', or 'off'.
 
@@ -164,6 +172,7 @@ def node_cache_key(
         if isinstance(value, float) and math.isnan(value):
             return None
         is_changed = str(value)
+    params, inputs = (without_unnamed_packages(node_class, values) for values in (params, inputs))
     # A workflow's value for the step's folder or the run's context never
     # reaches the node, so it does not make a different key either.
     return executor.cache.compute_key(

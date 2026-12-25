@@ -24,6 +24,7 @@ from bionodulo.environments.constants import (
     PACKAGE_MIN_VERSIONS,
     R_PACKAGE_TO_CONDA_PACKAGE,
     conda_package_for_program,
+    conda_packages_for_r,
     normalize_conda_package,
 )
 from bionodulo.environments.platform_support import ENVIRONMENT_PLATFORMS
@@ -219,12 +220,36 @@ def _nodes_from_level(workflow: dict[str, Any], depth: int) -> Iterator[Any]:
             yield from _nodes_from_level(inner_workflow, depth + 1)
 
 
+def _packages_for_script(node: Any, node_class: Any) -> tuple[str, ...]:
+    """The packages a person named in the step, for the R script it runs.
+
+    The class says in which of its inputs (``R_PACKAGES_INPUT``). Only what is
+    typed there counts: a link or a workflow parameter gets its value when the
+    run is under way, and by then the environment is made. Raises
+    ``ValueError`` for a text that is no list of R packages.
+    """
+    field = getattr(node_class, "R_PACKAGES_INPUT", "")
+    if not field:
+        return ()
+    for holder in ("widgets", "params"):
+        values = node.get(holder) if isinstance(node, dict) else getattr(node, holder, None)
+        if isinstance(values, dict) and field in values:
+            node_id = node.get("id", "") if isinstance(node, dict) else getattr(node, "id", "")
+            try:
+                return conda_packages_for_r(str(values[field] or ""))
+            except ValueError as exc:
+                raise ValueError(f"Node '{node_id}', {field}: {exc}") from exc
+    return ()
+
+
 def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any | None]:
     """The conda packages *node* needs, and its node class when the registry knows its type.
 
     A program the table in ``constants`` lists brings its package. One it does
     not list comes with a package the node names; only a node that names none
-    is taken to need the package its program is called after.
+    is taken to need the package its program is called after. A step that runs
+    a person's own R script also needs the packages named in it; ``ValueError``
+    says which name is none.
     """
     node_type = _node_type(node)
     if not node_type:
@@ -260,6 +285,7 @@ def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any
             package = conda_package_for_program(executable)
         if package:
             packages.add(package)
+    packages.update(_packages_for_script(node, node_class))
     if any(package.startswith("r-") or package.startswith("bioconductor-") for package in packages):
         packages.add("r-base")
     environment = node_environment_name(node_class, packages)
