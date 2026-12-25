@@ -1,13 +1,13 @@
 """Statistical normalization node for tabular data."""
 from __future__ import annotations
 
-import csv
 import math
 import statistics
 from pathlib import Path
 from typing import Any
 
-from .adapter import PythonDataTransformNode
+from .adapter import PythonDataTransformNode, check_unique, read_table, split_fields, write_table
+from .table_rows import table_mark
 
 
 class NormalizeDataNode(PythonDataTransformNode):
@@ -37,6 +37,7 @@ class NormalizeDataNode(PythonDataTransformNode):
     RETURN_NAMES = ("normalized_table",)
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "1.0.1"
+    CACHE_VERSION = "1.0.1-cells-as-they-are"
     PRODUCT_SOURCE_COMMIT = "45518cfd3754b40ae44304bd65bc17d5ee6e2816"
     PRODUCT_SOURCE_PATH = "bionodulo/nodes/builtin/data_transform_family/normalize_data.py"
     PRODUCT_SOURCE_SYMBOL = "NormalizeDataNode"
@@ -86,7 +87,10 @@ class NormalizeDataNode(PythonDataTransformNode):
                 "method": ("STRING", {"default": "z_score", "options": cls._METHODS}),
             },
             "optional": {
-                "id_columns": ("STRING", {"default": ""}),
+                "id_columns": (
+                    "STRING",
+                    {"default": "", "description": "Comma-separated columns to hand on as they are; they come first in the output"},
+                ),
                 "axis": (
                     "STRING",
                     {
@@ -109,7 +113,8 @@ class NormalizeDataNode(PythonDataTransformNode):
         context = kwargs.pop("context", None)
         input_path = Path(str(kwargs["table"]))
         input_delim = "," if input_path.suffix.lower() == ".csv" else "\t"
-        fieldnames, rows = self._read_table(input_path, input_delim)
+        fieldnames, rows = read_table(input_path, input_delim, fill=True)
+        check_unique(fieldnames, fieldnames)
         method = str(kwargs.get("method", "z_score") or "z_score")
         if method == "tpm_from_counts":
             # Saved workflows may still carry this choice; say why it cannot run.
@@ -120,7 +125,7 @@ class NormalizeDataNode(PythonDataTransformNode):
         if method not in self._METHODS:
             raise ValueError(f"Unsupported normalization method: {method}")
 
-        id_columns = self._split_csv(str(kwargs.get("id_columns", "")))
+        id_columns = list(dict.fromkeys(split_fields(kwargs.get("id_columns", ""))))
         missing_ids = [column for column in id_columns if column not in fieldnames]
         if missing_ids:
             raise ValueError(f"ID column(s) not found: {', '.join(missing_ids)}")
@@ -154,25 +159,8 @@ class NormalizeDataNode(PythonDataTransformNode):
 
         output_delim, extension = self._output_format(str(kwargs.get("output_type", "AUTO") or "AUTO"), input_path)
         output_path = self._output_dir(context) / f"{input_path.stem}.norm_{method}{extension}"
-        self._write_table(output_path, id_columns + numeric_columns, output_rows, output_delim)
+        write_table(output_path, id_columns + numeric_columns, output_rows, output_delim, mark=table_mark(input_path))
         return (str(output_path),)
-
-    @staticmethod
-    def _read_table(path: Path, delimiter: str) -> tuple[list[str], list[dict[str, str]]]:
-        with path.open(newline="", encoding="utf-8") as fh:
-            reader = csv.DictReader(fh, delimiter=delimiter)
-            if reader.fieldnames is None:
-                raise ValueError(f"Table has no header row: {path}")
-            return list(reader.fieldnames), [dict(row) for row in reader]
-
-    @staticmethod
-    def _write_table(path: Path, fieldnames: list[str], rows: list[dict[str, Any]], delimiter: str) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w", newline="", encoding="utf-8") as fh:
-            writer = csv.DictWriter(fh, fieldnames=fieldnames, delimiter=delimiter, extrasaction="ignore")
-            writer.writeheader()
-            for row in rows:
-                writer.writerow({field: NormalizeDataNode._format_scalar(row.get(field, "")) for field in fieldnames})
 
     @classmethod
     def _min_max(cls, matrix: list[list[float]], axis: str, range_value: str) -> list[list[float]]:
@@ -297,25 +285,11 @@ class NormalizeDataNode(PythonDataTransformNode):
         return [log_value - mean_log for log_value in logs]
 
     @staticmethod
-    def _split_csv(value: str) -> list[str]:
-        return [item.strip() for item in value.split(",") if item.strip()]
-
-    @staticmethod
     def _as_number(value: str) -> float:
         number = float(str(value).strip())
         if not math.isfinite(number):
             raise ValueError("Normalization requires finite numeric values")
         return number
-
-    @staticmethod
-    def _format_scalar(value: Any) -> str:
-        if value is None:
-            return ""
-        if isinstance(value, float):
-            if math.isfinite(value) and value.is_integer():
-                return str(int(value))
-            return str(value)
-        return str(value)
 
     @classmethod
     def _output_dir(cls, context: Any) -> Path:

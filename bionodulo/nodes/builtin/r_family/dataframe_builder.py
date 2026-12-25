@@ -31,6 +31,7 @@ class DataFrameBuilderNode(BaseNode):
     RETURN_NAMES = ("csv",)
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "1.0.0"
+    CACHE_VERSION = "1.0.0-plain-line-ends"
     GIT_URL = "https://github.com/Classacre/BioNodulo.git"
     GIT_COMMIT = _PRODUCT_SOURCE_COMMIT
     PRODUCT_SOURCE_COMMIT = _PRODUCT_SOURCE_COMMIT
@@ -134,7 +135,7 @@ class DataFrameBuilderNode(BaseNode):
         group_values = _csv_values(kwargs.get("group_values", "") or "") if group_column else []
 
         with output_path.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.writer(handle)
+            writer = csv.writer(handle, lineterminator="\n")
             writer.writerow([x_column, y_column, *([group_column] if group_column else [])])
             for index, (x_value, y_value) in enumerate(zip(x_values, y_values, strict=True)):
                 row = [x_value, y_value]

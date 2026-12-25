@@ -190,6 +190,8 @@ class SalmonIndexNode(_SalmonCommandNode):
     RETURN_NAMES = ("index",)
     UPSTREAM_SOURCE = "crates/salmon-index/src/lib.rs"
     INDEX_DIRECTORY = "index"
+    TOOL_VERSION_COMMAND = ("salmon", "--version")
+    TOOL_VERSION_PATTERN = r"^salmon (\S+)"
     INFO_FILENAME = "info.json"
     MIN_READABLE_INDEX_VERSION = 1
     REQUIRED_INDEX_FILES = (
@@ -281,17 +283,14 @@ class SalmonIndexNode(_SalmonCommandNode):
         ]
 
     @classmethod
-    def reference_cache_id(cls, inputs: dict[str, Any]) -> Optional[str]:
+    def reference_cache_id(cls, inputs: dict[str, Any], tool_version: Optional[str]) -> Optional[str]:
         from bionodulo.execution import reference_cache as _rc
 
-        transcripts = _path_list(inputs.get("transcripts"), "transcripts")
         return _rc.compute_ref_id(
             "salmon",
-            [
-                *(_rc.file_identity(path) for path in transcripts),
-                f"salmon-{cls.VERSION}",
-                f"k{inputs.get('kmer', 31)}",
-            ],
+            files=_path_list(inputs.get("transcripts"), "transcripts"),
+            tool_version=tool_version,
+            settings={"kmer": inputs.get("kmer", 31)},
         )
 
     async def run(self, **kwargs: Any) -> Any:

@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import bz2
-import csv
 import gzip
-import io
 import lzma
 import re
 from collections.abc import Callable, Iterator
@@ -13,6 +11,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from .adapter import PythonDataTransformNode
+from .table_rows import read_rows, row_text, take_mark
 
 _SEQUENCE_ENDINGS = {
     **dict.fromkeys((".fa", ".fasta", ".fna", ".faa", ".ffn", ".frn", ".fas", ".fsa", ".pep"), "FASTA"),
@@ -42,6 +41,16 @@ class _Source:
 
     def open(self, mode: str, **options: Any) -> IO[Any]:
         return self.opener(self.path, mode, **options)
+
+    def separator(self, output_type: str, output_separator: str) -> str:
+        """What divides the columns of a table: its ending tells, and otherwise it is taken for the format of the output."""
+        known = {".csv": ",", ".tsv": "\t", ".tab": "\t"}.get(self.name.suffix.lower())
+        if known is not None or output_type != "CSV":
+            return known or output_separator
+        # A GTF, a BED or a text file that is to become CSV can be divided by tabs. A file with a zero byte is no table.
+        with self.open("rb") as lines:
+            first = next((line for line in lines if not line.startswith(b"#")), b"")
+        return "\t" if b"\t" in first and b"\0" not in first else ","
 
     def starts_record(self, number: int, line: str | bytes) -> bool:
         """Whether *line*, the one at *number* from 0, begins a record. Raises where a FASTQ record is not four lines."""
@@ -88,7 +97,7 @@ class SplitFileNode(PythonDataTransformNode):
     RETURN_NAMES = ("chunks_dir",)
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "1.0.0"
-    CACHE_VERSION = "1.0.0-rows-as-they-are"
+    CACHE_VERSION = "1.0.0-rows-and-line-ends-as-they-are"
     PRODUCT_SOURCE_COMMIT = "45518cfd3754b40ae44304bd65bc17d5ee6e2816"
     PRODUCT_SOURCE_PATH = "bionodulo/nodes/builtin/data_transform_family/split_file.py"
     PRODUCT_SOURCE_SYMBOL = "SplitFileNode"
@@ -164,13 +173,14 @@ class SplitFileNode(PythonDataTransformNode):
         source = self._source(Path(str(kwargs["file"])), output_type, split_mode)
         output_dir = self._chunks_dir(source.name, context)
         output_dir.mkdir(parents=True, exist_ok=True)
-        separator, extension = self._output_format(output_type, source.name)
+        output_separator, extension = self._output_format(output_type, source.name)
+        separators = source.separator(output_type, output_separator), output_separator
 
         if split_mode == "by_line_count":
             self._split_by_line_count(
                 source,
                 output_dir,
-                separator,
+                separators,
                 extension,
                 int(kwargs.get("lines_per_chunk", 1000) or 1000),
                 bool(kwargs.get("has_header", True)),
@@ -179,7 +189,7 @@ class SplitFileNode(PythonDataTransformNode):
             self._split_by_column_value(
                 source,
                 output_dir,
-                separator,
+                separators,
                 extension,
                 str(kwargs.get("split_column", "") or ""),
                 bool(kwargs.get("has_header", True)),
@@ -188,6 +198,7 @@ class SplitFileNode(PythonDataTransformNode):
             self._split_by_file_size(
                 source,
                 output_dir,
+                separators,
                 extension,
                 float(kwargs.get("max_size_mb", 100.0) or 100.0),
             )
@@ -195,7 +206,7 @@ class SplitFileNode(PythonDataTransformNode):
             self._split_by_record_count(
                 source,
                 output_dir,
-                separator,
+                separators,
                 extension,
                 int(kwargs.get("records_per_chunk", 1000) or 1000),
                 bool(kwargs.get("has_header", True)),
@@ -219,7 +230,8 @@ class SplitFileNode(PythonDataTransformNode):
         ending and a choice can both be wrong about it, and a FASTQ quality
         line may begin with '>'. A file that does not begin like sequences do
         is a table, whatever its ending, unless output_type says otherwise or
-        its first record only comes after some lines of comment.
+        its first record only comes after some lines of comment. Columns before
+        that record tell a table in which a later row begins like one.
         """
         name = Path(path.stem) if path.suffix.lower() in _PACKED_ENDINGS else path
         said = output_type if output_type in {"FASTA", "FASTQ"} else _SEQUENCE_ENDINGS.get(name.suffix.lower())
@@ -238,7 +250,9 @@ class SplitFileNode(PythonDataTransformNode):
         with opener(path, "rb") as handle:
             start = handle.read(4096).lstrip(b"\xef\xbb\xbf \t\r\n")
         kind = {b">": "FASTA", b"@": "FASTQ"}.get(start[:1])
-        if kind is None and (output_type == said or not start or output_type == "AUTO" and _FIRST_RECORD[said] in start):
+        before, begins, _rest = start.partition(_FIRST_RECORD[said])
+        columns = any(b"\t" in line and line[:1] not in (b"#", b";", b"+") for line in before.split(b"\n"))
+        if kind is None and (output_type == said or not start or output_type == "AUTO" and begins and not columns):
             kind = said
         return _Source(path, name, opener, kind)
 
@@ -257,51 +271,38 @@ class SplitFileNode(PythonDataTransformNode):
         return "\t", suffix if suffix in _SEQUENCE_ENDINGS else ".tsv"
 
     @staticmethod
-    def _input_separator(name: Path, output_separator: str) -> str:
-        return {".csv": ",", ".tsv": "\t", ".tab": "\t"}.get(name.suffix.lower(), output_separator)
-
-    @staticmethod
-    def _rows(lines: IO[str], separator: str, output_separator: str) -> Iterator[tuple[list[str], str]]:
+    def _rows(lines: IO[str], separators: tuple[str, str], *, strict: bool = False) -> Iterator[tuple[list[str], str]]:
         """Each row of a table: its cells, and the text it is written as.
 
         That is the text it has in the file, unless another character has to
-        divide its columns: written anew, a cell like the attributes of a GTF
-        file would get quotes it never had.
+        divide its columns. A quote that is not closed is an error then, since
+        other rows would become a part of the cell; with *strict* it always is.
         """
-        taken: list[str] = []
-
-        def each_line() -> Iterator[str]:
-            for line in lines:
-                taken.append(line)
-                yield line
-
-        for cells in csv.reader(each_line(), delimiter=separator):
-            text = "".join(taken)
-            taken.clear()
-            if separator != output_separator:
-                written = io.StringIO()
-                csv.writer(written, delimiter=output_separator, lineterminator="\n").writerow(cells)
-                text = written.getvalue()
-            yield cells, text.rstrip("\r\n") + "\n"
+        separator, output_separator = separators
+        mark = take_mark(lines)
+        for row in read_rows(lines, separator, open_quotes=separator == output_separator and not strict):
+            text = row.text if separator == output_separator else row_text(row.cells, output_separator)
+            yield row.cells, mark + text
+            mark = ""
 
     def _split_by_line_count(
         self,
         source: _Source,
         output_dir: Path,
-        output_separator: str,
+        separators: tuple[str, str],
         extension: str,
         lines_per_chunk: int,
         has_header: bool,
     ) -> None:
         if lines_per_chunk < 1:
             raise ValueError("lines_per_chunk must be at least 1")
-        input_separator = self._input_separator(source.name, output_separator)
         stem = source.name.stem
+        rows: Iterator[str]
         with source.open("rt", newline="", encoding="utf-8") as fh:
             if source.records is None:
-                rows = (text for _cells, text in self._rows(fh, input_separator, output_separator))
+                rows = (text for _cells, text in self._rows(fh, separators))
             else:  # A quality line may begin with a quote, which would make a cell of it and the lines after it.
-                rows = (line.rstrip("\r\n") + "\n" for line in fh)
+                rows = fh
             header = next(rows, "") if has_header else ""
             chunk: list[str] = []
             index = 1
@@ -318,7 +319,7 @@ class SplitFileNode(PythonDataTransformNode):
         self,
         source: _Source,
         output_dir: Path,
-        output_separator: str,
+        separators: tuple[str, str],
         extension: str,
         split_column: str,
         has_header: bool,
@@ -328,9 +329,8 @@ class SplitFileNode(PythonDataTransformNode):
         if not split_column.strip():
             raise ValueError("split_column is required for by_column_value")
 
-        input_separator = self._input_separator(source.name, output_separator)
         with source.open("rt", newline="", encoding="utf-8") as fh:
-            rows = self._rows(fh, input_separator, output_separator)
+            rows = self._rows(fh, separators, strict=True)
             columns, header = next(rows, (None, ""))
             if columns is None:
                 raise ValueError(f"Table has no header row: {source.path}")
@@ -354,14 +354,23 @@ class SplitFileNode(PythonDataTransformNode):
             taken.add(name.casefold())
             self._write_rows(output_dir / f"{source.name.stem}.{name}{extension}", header, texts)
 
-    @staticmethod
-    def _split_by_file_size(source: _Source, output_dir: Path, extension: str, max_size_mb: float) -> None:
+    def _split_by_file_size(
+        self,
+        source: _Source,
+        output_dir: Path,
+        separators: tuple[str, str],
+        extension: str,
+        max_size_mb: float,
+    ) -> None:
         max_bytes = max(1, int(max_size_mb * 1024 * 1024))
         index = 1
         current_size = 0
         out_fh = None
+        # The bytes of the file stay what they are, unless the columns of a table have to be divided anew.
+        anew = source.records is None and separators[0] != separators[1]
         try:
-            with source.open("rb") as lines:
+            with source.open("rt", newline="", encoding="utf-8") if anew else source.open("rb") as handle:
+                lines = (text.encode() for _cells, text in self._rows(handle, separators)) if anew else handle
                 for number, line in enumerate(lines):
                     at_record_start = source.starts_record(number, line)
                     if out_fh is None or (at_record_start and current_size > 0 and current_size + len(line) > max_bytes):
@@ -380,7 +389,7 @@ class SplitFileNode(PythonDataTransformNode):
         self,
         source: _Source,
         output_dir: Path,
-        output_separator: str,
+        separators: tuple[str, str],
         extension: str,
         records_per_chunk: int,
         has_header: bool,
@@ -388,7 +397,7 @@ class SplitFileNode(PythonDataTransformNode):
         if records_per_chunk < 1:
             raise ValueError("records_per_chunk must be at least 1")
         if source.records is None:
-            self._split_by_line_count(source, output_dir, output_separator, extension, records_per_chunk, has_header)
+            self._split_by_line_count(source, output_dir, separators, extension, records_per_chunk, has_header)
             return
 
         def write_chunk() -> None:

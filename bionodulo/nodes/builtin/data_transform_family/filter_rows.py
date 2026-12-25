@@ -16,11 +16,11 @@ from .adapter import (
     node_output_dir,
     output_delimiter_and_extension,
     path_value,
-    read_table,
+    read_checked_table,
     split_fields,
     validate_choice,
-    write_table,
 )
+from .table_rows import Row
 
 
 FILTER_OPERATORS = (
@@ -72,6 +72,7 @@ class FilterRowsNode(PythonDataTransformNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("filtered_table",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/re.html"
+    CACHE_VERSION = "2.0.0-rows-as-they-are"
     UPSTREAM_SOURCE = "Lib/csv.py; Lib/re; built-in string and float comparisons"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
@@ -146,7 +147,8 @@ class FilterRowsNode(PythonDataTransformNode):
 
         table = Path(path_value(kwargs["table"])).expanduser()
         delimiter = delimiter_for(kwargs.get("delimiter", "auto"), table)
-        fieldnames, rows = read_table(table, delimiter)
+        whole = read_checked_table(table, delimiter)
+        fieldnames = whole.columns
         column = str(kwargs["column"]).strip()
         if column not in fieldnames:
             raise ValueError(f"Column {column!r} not found in table")
@@ -158,17 +160,19 @@ class FilterRowsNode(PythonDataTransformNode):
         logical_op = str(kwargs.get("logical_op", "AND") or "AND")
         case_sensitive = bool(kwargs.get("case_sensitive", True))
         invert = bool(kwargs.get("invert", False))
-        filtered: list[dict[str, str]] = []
-        for row in rows:
+        place = fieldnames.index(column)
+        place_2 = fieldnames.index(column_2) if operator_2 else 0
+        filtered: list[Row] = []
+        for row in whole.rows:
             passed = self.matches(
-                row.get(column, ""),
+                row.cells[place],
                 str(kwargs.get("operator", "equals")),
                 str(kwargs.get("value", "")),
                 case_sensitive,
             )
             if operator_2:
                 second = self.matches(
-                    row.get(column_2, ""),
+                    row.cells[place_2],
                     operator_2,
                     str(kwargs.get("value_2", "")),
                     case_sensitive,
@@ -181,7 +185,7 @@ class FilterRowsNode(PythonDataTransformNode):
 
         output_delimiter, extension = output_delimiter_and_extension(kwargs.get("output_type", "AUTO"), table)
         output_path = node_output_dir(self, context) / f"{table.stem}.filtered{extension}"
-        write_table(output_path, fieldnames, filtered, output_delimiter)
+        whole.write(output_path, filtered, output_delimiter)
         return (str(output_path),)
 
     @staticmethod
