@@ -296,6 +296,28 @@ def test_bbtools_bbduk_renders_filtering_command_and_outputs(tmp_path: Path) -> 
     assert node_class.VALIDATE_INPUTS({"input_type": "single", "read1": "reads.fq", "outputs_select": "outu"}) is True
 
 
+def test_bbtools_bbduk_takes_its_own_references_or_files() -> None:
+    node_class = _node_class("bbtools_bbduk")
+    reads = {"input_type": "single", "read1": "reads.fq", "outputs_select": ["outu"], "output": "/work/bbduk"}
+
+    # The editor offers the names as the only choices while reference_type is keywords, and a text field otherwise.
+    spec = node_class.INPUT_TYPES()["optional"]["reference"][1]
+    assert spec["options_when"] == {"reference_type": ["keywords"]}
+    assert "phix" in spec["options"]
+
+    files = {**reads, "reference_type": "files", "reference": ["/ref/a.fa", "/ref/b.fa"]}
+    assert node_class.VALIDATE_INPUTS(files) is True
+    assert "ref=/work/bbduk/a.fa.fa,/work/bbduk/b.fa.fa" in node_class.render_command(files)
+
+    for held in (["adapters", "phix"], "adapters,phix", "PHIX", ["phix", "/ref/a.fa"], "/ref/a.fa"):
+        assert node_class.VALIDATE_INPUTS({**reads, "reference_type": "keywords", "reference": held}) is True
+    for held in ("phx", ["adapters", "phx"], "adapters,phx"):
+        assert node_class.VALIDATE_INPUTS({**reads, "reference_type": "keywords", "reference": held}) == (
+            "BBDuk has no reference named 'phx'; it knows adapters, artifacts, phix, lambda, pjet, mtst, kapa. "
+            "For a FASTA file set reference_type to files"
+        )
+
+
 def test_bbtools_bbmerge_exposes_galaxy_metadata_and_citation() -> None:
     node_info = shared_builtin_registry().object_info()["bbtools_bbmerge"]
 
