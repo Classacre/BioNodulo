@@ -51,6 +51,21 @@ def test_a_step_that_cannot_give_a_right_result_says_so_and_starts_nothing(
     assert reason in str(refusal.value)
 
 
+@pytest.mark.parametrize(
+    ("node_id", "words"),
+    [
+        ("vcflib_normalize_ihs", "BioNodulo has no step that makes them"),
+        ("vcflib_segmentihs", "BioNodulo has no step that makes the scores"),
+        ("vcflib_vcfwave", "Split records with several ALT alleles first"),
+        ("vcf_decompose", "split records with several ALT alleles first"),
+        ("vcflib_vcfallelicprimitives", "use vcfwave, which writes every substitution as a record of its own"),
+        ("vcflib_wcfst", "fewer than five samples with a genotype is left out"),
+    ],
+)
+def test_a_person_reads_what_the_program_cannot_do(node_id: str, words: str, builtin_registry: Any) -> None:
+    assert words in builtin_registry.get(node_id).DESCRIPTION
+
+
 REGION_STEPS = [
     ("vcflib_vcfregionreduce", ".vcf.gz"),
     ("vcflib_vcfregionreduce_and_cut", ".vcf.gz"),

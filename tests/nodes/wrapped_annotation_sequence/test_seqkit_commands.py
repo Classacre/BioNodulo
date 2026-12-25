@@ -158,6 +158,11 @@ def test_a_changed_file_is_read_as_it_is_now(
         assert (mine / name).read_text(encoding="utf-8") == text
 
 
+def test_restart_says_which_of_two_starts_it_uses(builtin_registry: Any) -> None:
+    inputs = builtin_registry.get("seqkit_restart").INPUT_TYPES()
+    assert "new_start is then not used" in inputs["optional"]["start_with"][1]["description"]
+
+
 @pytest.mark.parametrize("name", ["ref.fa", "mine/ref.fa"])
 def test_a_file_that_is_not_there_is_named_as_it_was_given(name: str, tmp_path: Path) -> None:
     done = _run(SeqkitSubseqNode, tmp_path, {"sequence": name, "bed": "r.bed"}, INDEXED)
