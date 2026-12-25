@@ -4,14 +4,15 @@ import { toast } from '../../state/notifications';
 import type { Workflow, WorkflowNode } from '../../types';
 import '../../i18n/locales/en-surfaces/paramBulk';
 
+/** The new value of one parameter for each node that gets one, by node id; undefined leaves it unset there. */
 export interface BulkParamChange {
   key: string;
-  value: unknown;
+  values: ReadonlyMap<string, unknown>;
 }
 
 /**
  * The nodes the bulk parameter dialog edits, and how its changes land: each
- * changed parameter is set on every one of those nodes that has it, in one
+ * changed parameter is set on the nodes the change has a value for, in one
  * workflow update.
  */
 export function useBulkParamApply(
@@ -31,9 +32,8 @@ export function useBulkParamApply(
     const nextNodes = workflow.nodes.map(node => {
       if (!ids.has(node.id)) return node;
       const nextParams = { ...node.params };
-      for (const { key, value } of changes) {
-        if (!Object.prototype.hasOwnProperty.call(nextParams, key)) continue;
-        nextParams[key] = value;
+      for (const { key, values } of changes) {
+        if (values.has(node.id)) nextParams[key] = values.get(node.id);
       }
       return { ...node, params: nextParams };
     });

@@ -73,7 +73,7 @@ function editValue(nodeId: string, value: string) {
 }
 
 describe('an edit of the open workflow', () => {
-  it('draws neither the top bar nor the rail, and the tab strip only for the tab\'s save state', async () => {
+  it('draws neither the top bar nor the rail, and the tab strip only for the tab\'s save state, and each edit can be undone', async () => {
     render(createElement(App));
     await waitFor(() => expect(document.querySelector('.react-flow__pane')).not.toBeNull(), { timeout: 10_000 });
     await waitFor(() => expect(getCommandContext()?.services.getActiveWorkflow().id).toBe('wf-renders'));
@@ -99,5 +99,17 @@ describe('an edit of the open workflow', () => {
     await settle();
     expect(getCommandContext()!.services.getActiveWorkflow().nodes[1].params.value).toBe('also edited');
     expect(drawn).toEqual(afterFirst);
+
+    // Each edit a dialog hands over is one undo step.
+    const values = () => getCommandContext()!.services.getActiveWorkflow().nodes.map(node => node.params.value);
+    act(() => getCommandContext()!.services.undo());
+    await settle();
+    expect(values()).toEqual(['edited again', '2']);
+    act(() => getCommandContext()!.services.undo());
+    await settle();
+    expect(values()).toEqual(['edited', '2']);
+    act(() => getCommandContext()!.services.redo());
+    await settle();
+    expect(values()).toEqual(['edited again', '2']);
   });
 });

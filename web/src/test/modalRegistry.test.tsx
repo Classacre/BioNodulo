@@ -37,9 +37,12 @@ vi.mock('../components/modals/BulkParamModal', async () => {
   loaded.bulk();
   const { createElement } = await import('react');
   return {
-    default: ({ nodes, onApply }: { nodes: Workflow['nodes']; onApply: (changes: Array<{ key: string; value: unknown }>) => void }) => createElement('div', { role: 'dialog', 'aria-label': 'Bulk stub' },
+    default: ({ nodes, onApply }: { nodes: Workflow['nodes']; onApply: (changes: Array<{ key: string; values: Map<string, unknown> }>) => void }) => createElement('div', { role: 'dialog', 'aria-label': 'Bulk stub' },
       createElement('span', null, nodes.map(node => node.id).join(',')),
-      createElement('button', { type: 'button', onClick: () => onApply([{ key: 'threads', value: 8 }, { key: 'absent', value: 1 }]) }, 'Apply')),
+      createElement('button', { type: 'button', onClick: () => onApply([
+        { key: 'threads', values: new Map(nodes.map(node => [node.id, 8])) },
+        { key: 'seed', values: new Map([['c', 1], ['b', 1]]) },
+      ]) }, 'Apply')),
   };
 });
 
@@ -114,7 +117,8 @@ describe('modal registry', () => {
     expect(editNodes).toHaveBeenCalledTimes(1);
     const nodes = editNodes.mock.calls[0][0] as Workflow['nodes'];
     expect(nodes.map(node => node.params.threads)).toEqual([8, 2, 8]);
-    expect(nodes.every(node => !('absent' in node.params))).toBe(true);
+    // Only the nodes a change has a value for, and none that was not selected.
+    expect(nodes.map(node => 'seed' in node.params)).toEqual([false, false, true]);
     expect(getNotificationsSnapshot()[0]?.tone).toBe('success');
   });
 });

@@ -1,7 +1,7 @@
 // What the engine's check of a workflow found, as rows of the issue list: the
 // answer of POST /workflow/validate, and the refusal of POST /runs, name the
-// errors by node. Loaded when the engine first finds an error, or an address
-// in a step that most likely cannot open it.
+// errors by node. Loaded when the engine first finds an error, an address in a
+// step that most likely cannot open it, or a step that was withdrawn.
 
 import { getDefaultStore } from 'jotai';
 import type { GraphError, NodeError, ValidationErrorCode } from '@bionodulo/contract';
@@ -12,7 +12,7 @@ import { issueId, nodeTitleOf } from './graphChecks';
 import '../../i18n/locales/en-surfaces/issues';
 import { contentOf, engineIssuesAtom, issueSourcesAtom, type EngineIssue, type Issue, type IssueSeverity } from './issuesStore';
 
-/** The errors of an answer, by node and for the workflow as a whole, and its warnings, of which only those about an address are shown. */
+/** The errors of an answer, by node and for the workflow as a whole, and its warnings, of which only those about an address or a withdrawn step are shown. */
 export interface EngineErrors {
   node_errors?: Record<string, NodeError[]>;
   graph_errors?: GraphError[];
@@ -83,6 +83,43 @@ function addressIssue(text: string, severity: IssueSeverity, workflow: Workflow,
   };
 }
 
+/** A step whose type was withdrawn, as the engine words it (_check_level in bionodulo/workflow/validation.py). */
+const WITHDRAWN = /^((?:Subgraph '[^']*': )*)Node '([^']*)' \([^)]*\) was withdrawn(?:: ([^]*))?$/;
+
+/** The end of the reason when the step can only fail (_ALWAYS_FAILS in bionodulo/workflow/validation.py). */
+const ALWAYS_FAILS = / ?This step always fails: the run will stop there, unless the workflow goes on after a failed step\.$/;
+
+/**
+ * A step whose type was withdrawn: it may still work where its tool was
+ * installed by hand, or the row says that the run will stop there. It is a
+ * warning either way, because the step may stand in a branch that never runs.
+ * The row leads to the step, also inside a subgraph. Null for any other text,
+ * and when the node is not there.
+ */
+function withdrawnIssue(text: string, workflow: Workflow, objectInfo: ObjectInfo): EngineIssue | null {
+  const [, hosts, nodeId, reason] = WITHDRAWN.exec(text) ?? [];
+  if (nodeId === undefined) return null;
+  const path = [...hosts.matchAll(/'([^']*)'/g)].map(host => host[1]);
+  const step = nodeNamed([...path, nodeId].join('/'), workflow, objectInfo);
+  if (!step) return null;
+  const inside = path.length > 0;
+  const detail = reason?.replace(ALWAYS_FAILS, '');
+  return {
+    issue: {
+      id: issueId('withdrawn', path, nodeId),
+      kind: 'withdrawn',
+      severity: 'warning',
+      nodeId: step.nodeId,
+      ...(inside ? { path } : {}),
+      title: step.title,
+      message: { key: detail === reason ? 'issues.withdrawn' : 'issues.withdrawnFails' },
+      ...(detail ? { detail } : {}),
+    },
+    foundIn: contentOf(workflow, inside ? undefined : step.nodeId),
+    ...(inside ? { whole: true } : {}),
+  };
+}
+
 /**
  * Nodes wired in a circle, by their titles in the order they are linked. Null
  * when the engine did not say which (an older one), or a node is not there:
@@ -147,6 +184,9 @@ export function publishEngineErrors(workflow: Workflow, errors: EngineErrors, { 
     ...Object.entries(errors.node_errors ?? {}).flatMap(([nodeId, list]) => list.map(error => engineIssue(error, workflow, objectInfo, nodeId))),
     ...(errors.graph_errors ?? []).map(error => engineIssue(error, workflow, objectInfo)),
     ...(errors.warnings ?? []).flatMap(text => addressIssue(text, 'warning', workflow, objectInfo) ?? []),
+    // Steps withdrawn for one reason stand together: the panel gives the reason once.
+    ...(errors.warnings ?? []).flatMap(text => withdrawnIssue(text, workflow, objectInfo) ?? [])
+      .sort((a, b) => (a.issue.detail ?? '').localeCompare(b.issue.detail ?? '')),
   ];
   const workflowId = workflow.id ?? null;
   store.set(engineIssuesAtom, previous => {

@@ -78,8 +78,13 @@ typed in it to the step's own (`conda_packages_for_r` in
 environment nor the cache key.
 
 A node whose tool no channel has is marked `DEPRECATED` with a message that
-says so, never removed. A node whose version a tool's channel no longer offers
-is named by the weekly check.
+says so, never removed. The workflow check adds that message as a warning for
+each such step that will run, and the editor lists it under "Withdrawn steps"
+in Issues; it never stops a run. A node that no installed version can make
+work returns the message from `VALIDATE_INPUTS` too, whatever it is given: it
+fails before its tool starts, and the warning then says that the run will stop
+there. A node whose version a tool's channel no longer offers is named by the
+weekly check.
 
 `python scripts/check_node_environments.py --write-names` asks the solver
 whether every node can get its packages, and whether every named environment

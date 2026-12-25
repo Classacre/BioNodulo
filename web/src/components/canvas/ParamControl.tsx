@@ -27,7 +27,7 @@ import { useId, type ChangeEvent, type FocusEvent, type KeyboardEvent, type Reac
 import { useTranslation } from 'react-i18next';
 import type { InputSpec } from '../../types';
 import {
-  formatJsonWidgetValue, isColorParam, parseJsonWidgetValue, parseNumericWidgetValue, toHexColor,
+  chosenValue, formatJsonWidgetValue, isColorParam, parseJsonWidgetValue, parseNumericWidgetValue, toHexColor,
 } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
 import { isBlankValue, requiredParamUnset, stepNumber, validateNumber } from '../../utils/paramValidation';
@@ -147,7 +147,7 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
         className={look.control}
         value={String(external ?? '')}
         onKeyDown={leaveOnEscape}
-        onChange={e => onCommit(e.target.value === '' && !spec.options?.includes('') ? undefined : e.target.value)}
+        onChange={e => onCommit(chosenValue(spec, e.target.value))}
       >
         {!spec.options.includes('') && (
           <option value="">{optional ? t('canvas.field.useToolDefault') : t('canvas.field.chooseValue')}</option>

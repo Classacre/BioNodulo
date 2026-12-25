@@ -701,7 +701,7 @@ class BBToolsBBNormNode(CommandNode):
         "count-min sketch",
         "read downsampling",
     ]
-    RETURN_TYPES = ("FASTQ", "FASTQ", "FASTQ", "FASTQ", "TSV", "TSV")
+    RETURN_TYPES = ("FASTQ", "FASTQ", "FASTQ_LIST", "FASTQ", "TSV", "TSV")
     RETURN_NAMES = (
         "normalised_R1",
         "normalised_R2",
@@ -962,7 +962,8 @@ class BBToolsBBNormNode(CommandNode):
                     {
                         "default": "PE_2files",
                         "options": ["single_end", "PE_1file", "PE_2files", "paired"],
-                        "description": "Galaxy input mode",
+                        "description": "How the reads come. PE_2files and paired fill normalised_R1, normalised_R2 and, "
+                        "with both files, normalised_pair; single_end and PE_1file fill normalised_R1 only",
                     },
                 ),
             },

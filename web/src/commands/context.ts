@@ -91,8 +91,8 @@ export interface CommandServices {
   runSampleSheet(samples: SampleSheetRun[]): Promise<readonly string[]>;
   /**
    * The open workflow's nodes after an edit made from them as shown: what it
-   * changed is applied, also to the open room, and a node that changed
-   * meanwhile keeps its change.
+   * changed is applied as one undo step, also to the open room, and a node
+   * that changed meanwhile keeps its change.
    */
   editNodes(nodes: WorkflowNode[]): void;
   /** Puts this workflow into the open tab in place of what it holds (a restored version). */

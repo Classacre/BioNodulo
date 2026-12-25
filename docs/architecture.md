@@ -323,13 +323,33 @@ where they are or when they were written. A file is keyed by its size and a
 hash of its first, middle and last MiB (`fast`, the default) or of all its
 bytes (`strong`).
 
+The files are the ones the step opens, not the ones the text of an input
+names from the folder the app was started in (the desktop app starts the
+engine beside its program files, a cloud worker in the folder of the run).
+`node_cache_key` in `bionodulo/execution/engine/node_policy.py`, which the run
+and the dry run both ask, gets them from `values_read_for_key` in
+`bionodulo/execution/engine/inputs.py`, and that resolves a file input with
+the `resolve_file_paths` the run itself calls: a relative path from the
+workspace first, then from the start folder. So `uploads/t.csv` and the full
+path of that file give one key. `~/x` is read below the home folder, as the
+steps that work in the app's own Python do. When a file input holds a relative
+path that leads nowhere, the step gets no key: it runs, and what it says about
+the missing file is never replaced by an older result.
+
+A value that is not itself a path stands in the key as it is written. The key
+does not see a file that is named inside a longer text (a list with commas in
+one text field, JSON text, `table.tsv:column`, a command line), one that is
+named in a file the step reads, or one that lies beside an input (an index
+next to a BAM file): when only such a file changed, force the step.
+
 A folder is keyed by a sorted manifest: the relative name and size of each
 file, the first 20,000 files listed and the number of files counted, with the
 walk stopping after 200,000 entries. A sub-folder counts only through the
 files in it, so a folder that differs from another only by an empty
 sub-folder has the same key: a checkpoint in object storage holds files only,
 and a folder restored from it after a spot reclaim comes back without its
-empty sub-folders. In `fast` mode the first 1,000 files of
+empty sub-folders. A link to a folder is walked like a sub-folder, except one
+that leads back to a folder it lies in. In `fast` mode the first 1,000 files of
 the walk are also sampled like a single file, within 32 MiB of reads; in
 `strong` mode every listed file is hashed whole. Modification times are not
 used, so a folder downloaded again with the same bytes (a cloud run retried
@@ -778,7 +798,10 @@ The lines of a log are masked as the one text they are, not one by one
 the body of a private key say nothing about themselves. The lines of one step
 and stream belong together, and as many come back as went in; a line that holds
 a mask may stand a line or two earlier than it was. A key that ends in lines
-whose beginning was cut off is hidden up to its end. This holds for what the
+whose beginning was cut off is hidden up to its end. A JSON object or list
+inside a line (`2026-01-01 INFO {"name": "API_KEY", "value": "x"}`) is read
+member by member with the name rule, also one that is cut off, and what stands
+around it stays as it is. This holds for what the
 assistant's model reads of a log and for what an MCP host reads of a run
 (`mask_run`, below); the person sees the lines as the tool printed them. Three
 limits: a value whose name stands on the page before is shown; so is a page
@@ -1031,7 +1054,9 @@ since a few tools open an address themselves. An input step from outside the
 application is never judged. The sentence names the scheme, not the address,
 which can hold a key. The editor turns the sentence into a row of its own
 (`addressIssue` in `web/src/features/issues/engineIssues.ts`);
-`tests/fixtures/address_messages.json` keeps the two in step.
+`tests/fixtures/address_messages.json` keeps the two in step. A step whose type
+was withdrawn (`DEPRECATED`) becomes a row the same way (`withdrawnIssue`,
+`tests/fixtures/withdrawn_steps.json`), always as a warning.
 
 In the hosted editor every row of a sample sheet is saved into the tab's own
 cloud workflow and submitted against that revision. `CloudSaveQueue.hold` keeps
@@ -1351,7 +1376,10 @@ query parameters are masked one by one, and the Notification node's
 `secret_key` shows the name of the stored secret it refers to. Then
 `redact_value_tree` masks a credential inside a larger value: every text goes
 through `redact_error_text` (above), JSON text member by member with the name
-rule as well, a list of texts as an argument list. A JSON text that names a
+rule as well, a list of texts as an argument list. Of a JSON object inside
+another text (a script, the body of a request in a command) only the `value`
+beside a secret's `name` is masked by its members: `{"key": "gene_id"}` in a
+script is data. A JSON text that names a
 member twice (`{"password": "x", "password": ""}`) reads `***` as a whole when any
 of its members holds a credential (`read_every_member`): a parser keeps only the
 last one, and written anew the text would lose the other. JSON texts inside each

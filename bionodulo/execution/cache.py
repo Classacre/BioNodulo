@@ -167,6 +167,18 @@ def _sampled_digest(content: _Content) -> str:
     return digest.hexdigest()[:24]
 
 
+def _named_place(value: str) -> str:
+    """*value* as the path it names: ``~/x`` below the person's home folder, any other text as it is.
+
+    The nodes that open a file in the app's own Python expand it, so a
+    changed file under the home folder must change the key as well. A text
+    that only begins with ``~`` (a formula) is no path.
+    """
+    if value.startswith("~") and ("/" in value or os.sep in value):
+        return os.path.expanduser(value)
+    return value
+
+
 def _is_directory_input(value: str) -> bool:
     """Return whether *value* is written as a path and names an existing directory.
 
@@ -199,8 +211,10 @@ def _fingerprint_directory(path: str, mode: str) -> str:
     one is not seen. A checkpoint in object storage holds files only, and a
     folder restored from it after a spot reclaim comes back without its empty
     sub-directories; it keeps its fingerprint all the same. A link to a
-    directory is listed like a file and not followed. Hidden entries count
-    like any other, as a hidden file given as an input does.
+    directory is listed like a file and then walked like a sub-directory,
+    because a tool that reads the directory reads what is behind the link
+    too; one that leads back to a directory it lies in is only listed. Hidden
+    entries count like any other, as a hidden file given as an input does.
 
     Modification times are not part of it: a folder downloaded again with the
     same bytes (a cloud run retried after its machine was reclaimed restores
@@ -222,14 +236,16 @@ def _fingerprint_directory(path: str, mode: str) -> str:
     walked = 0
     sampled_files = 0
     sampled_bytes = 0
-    pending = [("", path)]
+    # The third part names the real directories the walk is in: the one it
+    # began with and the target of every link it followed on the way.
+    pending: list[tuple[str, str, tuple[str, ...]]] = [("", path, (os.path.realpath(path),))]
 
     def fits(size: int) -> bool:
         cost = min(size, 3 * _SAMPLE_BLOCK)
         return sampled_files < DIRECTORY_SAMPLED_FILES and sampled_bytes + cost <= DIRECTORY_SAMPLED_BYTES
 
     while pending and walked < DIRECTORY_COUNT_CEILING:
-        relative, directory = pending.pop()
+        relative, directory, inside = pending.pop()
         try:
             with os.scandir(directory) as scan:
                 entries = sorted(scan, key=lambda entry: entry.name)
@@ -241,7 +257,7 @@ def _fingerprint_directory(path: str, mode: str) -> str:
         except OSError:
             digest.update(f"unreadable {relative}\n".encode("utf-8", "surrogateescape"))
             continue
-        children: list[tuple[str, str]] = []
+        children: list[tuple[str, str, tuple[str, ...]]] = []
         for entry in entries:
             if walked >= DIRECTORY_COUNT_CEILING:
                 break
@@ -252,7 +268,7 @@ def _fingerprint_directory(path: str, mode: str) -> str:
             except OSError:
                 is_directory = False
             if is_directory:
-                children.append((name, entry.path))
+                children.append((name, entry.path, inside))
                 continue
             counted += 1
             if listed >= DIRECTORY_MANIFEST_MAX_ENTRIES:
@@ -279,6 +295,10 @@ def _fingerprint_directory(path: str, mode: str) -> str:
                                 sampled_files += 1
                                 sampled_bytes += min(content.size, 3 * _SAMPLE_BLOCK)
                                 line += f" {_sampled_digest(content)}"
+                elif stat.S_ISDIR(status.st_mode):
+                    target = os.path.realpath(entry.path)
+                    if not any(_holds_directory(target, directory_above) for directory_above in inside):
+                        children.append((name, entry.path, (*inside, target)))
             except OSError:
                 line = f"unreadable {name}"
             digest.update(line.encode("utf-8", "surrogateescape") + b"\n")
@@ -286,6 +306,11 @@ def _fingerprint_directory(path: str, mode: str) -> str:
     total = f"{counted}+" if walked >= DIRECTORY_COUNT_CEILING else str(counted)
     digest.update(f"entries {total}".encode("utf-8"))
     return f"dir:{digest.hexdigest()[:24]}"
+
+
+def _holds_directory(directory: str, other: str) -> bool:
+    """Whether the real path *other* is *directory* or lies in it."""
+    return os.path.join(other, "").startswith(os.path.join(directory, ""))
 
 
 def _sha256_content(content: _Content) -> str:
@@ -324,6 +349,8 @@ class CacheStore:
         hash_mode: str = "fast",
         is_changed: str | None = None,
         node_class: Any = None,
+        read_params: dict[str, Any] | None = None,
+        read_inputs: dict[str, Any] | None = None,
     ) -> str:
         """Return the cache key for one node execution.
 
@@ -333,11 +360,20 @@ class CacheStore:
         *inputs* and *params*. It reads files, so the executor calls it off the
         event loop. *node_class* may correct which of its directory parameters
         are places it writes to (see :func:`directory_input_roles`).
+
+        *read_params* and *read_inputs* are the same values with every path
+        written as the node will open it; the files are read from there. A
+        value that names no file or folder stands in the key as *params* and
+        *inputs* hold it. Without them each path is read as it is written.
         """
         written, read = directory_input_roles(node_type, node_class)
         seen: dict[str, str | None] = {}
-        input_fingerprints = self.fingerprint_inputs(inputs, hash_mode, seen=seen, written=written, read=read)
-        param_fingerprints = self.fingerprint_inputs(params, hash_mode, seen=seen, written=written, read=read)
+        input_fingerprints = self.fingerprint_inputs(
+            inputs if read_inputs is None else read_inputs, hash_mode, seen=seen, written=written, read=read
+        )
+        param_fingerprints = self.fingerprint_inputs(
+            params if read_params is None else read_params, hash_mode, seen=seen, written=written, read=read
+        )
         return self.cache_key_for_node(
             node_id="",
             node_type=node_type,
@@ -480,16 +516,17 @@ class CacheStore:
                 # content inputs.
                 if value and len(value) < 4096:
                     if value not in known:
+                        place = _named_place(value)
                         try:
-                            if os.path.isfile(value):
-                                known[value] = _fingerprint(value)
+                            if os.path.isfile(place):
+                                known[value] = _fingerprint(place)
                             elif not directories:
                                 # Not looked at as a directory under this
                                 # name; another parameter may still give it
                                 # as an input.
                                 return
-                            elif _is_directory_input(value):
-                                known[value] = _fingerprint_directory(value, mode)
+                            elif _is_directory_input(place):
+                                known[value] = _fingerprint_directory(place, mode)
                             else:
                                 known[value] = None
                         except (OSError, ValueError):

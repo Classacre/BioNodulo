@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ from bionodulo.core.paths import file_name_refusal, is_absolute_name, scratch_pl
 
 from .common import _path_value, _positive_int, _safe_output_name, _split_path_list, _stage_file
 from .evidence import PangenomicsCommandContract
+from .odgi_adapter import bash_pipeline
 
 
 class MinigraphCactusNode(PangenomicsCommandContract):
@@ -36,6 +38,7 @@ class MinigraphCactusNode(PangenomicsCommandContract):
     REQUIRED_CONDA_PACKAGES = ["cactus", "vg", "hal2vg", "gfaffix", "vcfbub", "odgi", "mash"]
     DOCUMENTATION_URL = "https://github.com/ComparativeGenomicsToolkit/cactus/blob/master/doc/pangenome.md"
     VERSION = "2.9.0"
+    CACHE_VERSION = "2.9.9-plaingfa"
     SIDECAR_POLICY = (
         "Every FASTA path referenced by the Cactus seqFile is an explicit assemblies input; "
         "BioNodulo stages the files and rewrites a node-local seqFile before execution."
@@ -194,7 +197,11 @@ class MinigraphCactusNode(PangenomicsCommandContract):
         for flag in cls._OUTPUT_FLAGS:
             if cls._enabled(inputs, flag):
                 cmd.append(f"--{flag}")
-        return cmd
+        if not cls._enabled(inputs, "gfa"):
+            return cmd
+        # Cactus packs its GFA graph, and odgi build reads one without unpacking it, so it would find no line it knows.
+        gfa = str(out_dir / f"{cls._out_name(inputs)}.gfa")
+        return bash_pipeline([shlex.join(cmd), f"{shlex.join(['gzip', '-dc', f'{gfa}.gz'])} > {shlex.quote(gfa)}"])
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -208,7 +215,7 @@ class MinigraphCactusNode(PangenomicsCommandContract):
             vcf = node_out / f"{out_name}.vcf.gz"
             outputs.extend([vcf, Path(f"{vcf}.tbi")])
         if cls._enabled(inputs, "gfa"):
-            outputs.append(node_out / f"{out_name}.gfa.gz")
+            outputs.append(node_out / f"{out_name}.gfa")
         if cls._enabled(inputs, "odgi"):
             outputs.append(node_out / f"{out_name}.full.og")
         return outputs
@@ -252,7 +259,7 @@ class MinigraphCactusNode(PangenomicsCommandContract):
                 port = "variants_vcf_index"
             elif name.endswith(".vcf.gz"):
                 port = "variants_vcf"
-            elif name.endswith(".gfa.gz"):
+            elif name.endswith(".gfa"):
                 port = "graph_gfa"
             elif name.endswith(".full.og"):
                 port = "graph_odgi"

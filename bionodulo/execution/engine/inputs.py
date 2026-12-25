@@ -449,12 +449,23 @@ def resolve_file_paths(
     return resolved
 
 
+def _is_looked_for(path_str: str) -> bool:
+    """Whether :func:`resolve_single_path` looks for *path_str* instead of handing it on as written.
+
+    It leaves alone an address, a path under ``/`` or ``~``, and a name with
+    no folder in front of it: the default of many file inputs is one that the
+    tool finds by itself (``BLOSUM62``, ``column_maker.py``), and a file of
+    that name in the workspace must not take its place. Windows also writes a
+    relative path with backslashes; an absolute one written so is handed on.
+    """
+    if not path_str or path_str.startswith(("/", "~")) or "://" in path_str:
+        return False
+    return "/" in path_str or (os.sep in path_str and not Path(path_str).anchor)
+
+
 def resolve_single_path(workspace_dir: Path, path_str: str) -> str:
     """Convert a relative path to absolute against the workspace root."""
-    if not path_str or path_str.startswith("/") or path_str.startswith("~"):
-        return path_str
-    # Leave URLs and simple names alone
-    if "://" in path_str or "/" not in path_str:
+    if not _is_looked_for(path_str):
         return path_str
     # Try workspace_dir first
     abs_path = (workspace_dir / path_str).resolve()
@@ -465,6 +476,68 @@ def resolve_single_path(workspace_dir: Path, path_str: str) -> str:
     if cwd_path.exists():
         return str(cwd_path)
     return path_str
+
+
+def _leads_nowhere(value: Any) -> bool:
+    """Whether a file input that :func:`resolve_file_paths` has seen still holds a relative path: no such file is there.
+
+    Data written into the field itself (JSON, several lines) is no path.
+    """
+    return any(
+        isinstance(text, str)
+        and _is_looked_for(text)
+        and not Path(text).is_absolute()
+        and "\n" not in text
+        and text.lstrip()[:1] not in ("[", "{")
+        for text in (value if isinstance(value, (list, tuple)) else (value,))
+    )
+
+
+def values_read_for_key(
+    workspace_dir: Path, node_type: str, node_class: Any, values: dict[str, Any]
+) -> dict[str, Any] | None:
+    """*values* with each file and folder where the step will open it, for its cache key; None for no key.
+
+    The files are found by :func:`resolve_file_paths`, which the run calls
+    before it hands the step its values, so the key holds the content of the
+    very file the step reads, whatever folder the app was started in. A
+    folder input that holds a bare name is read from the start folder, where a
+    step that works in the app's own Python opens it.
+
+    None when a file input holds a relative path that leads nowhere, or that
+    cannot be looked up. Without the file the key could only hold its name,
+    and a result found or stored under that would say nothing about the file:
+    it may be there a moment later, and it may have been there before. The
+    step runs, and says itself what it misses. A folder the node writes to
+    need not be there.
+    """
+    try:
+        read = dict(resolve_file_paths(workspace_dir, node_class, values))
+    except (OSError, RuntimeError, ValueError):
+        # RuntimeError: a link that leads in a circle, before Python 3.13.
+        return None
+    roles = directory_input_roles(node_type, node_class)
+    if any(
+        _leads_nowhere(read.get(name)) and not writes_to_directory(name, *roles)
+        for name in file_parameter_names(node_class)
+    ):
+        return None
+    declared = declared_input_types(node_class) or {}
+    for section in ("required", "optional", "hidden"):
+        for name, declaration in (declared.get(section) or {}).items():
+            if name not in read or not _is_folder_type(_type_token(declaration)):
+                continue
+            value = read[name]
+            if isinstance(value, str):
+                read[name] = _bare_folder_as_path(value)
+            elif isinstance(value, (list, tuple)):
+                read[name] = [_bare_folder_as_path(item) if isinstance(item, str) else item for item in value]
+    return read
+
+
+def _bare_folder_as_path(text: str) -> str:
+    """``./db`` for ``db`` when the start folder has a folder of that name; any other text as it is."""
+    return os.path.join(os.curdir, text) if _is_plain_name(text) and os.path.isdir(text) else text
 
 
 def note_ignored_run_plumbing(ctx: ExecutionContext, names: list[str]) -> None:
@@ -631,13 +704,34 @@ def with_defaults(
     return params
 
 
+# A number as the editor writes a choice: "33", "0.5", "1e-7".
+_CHOICE_TEXT = re.compile(r"-?\d+(\.\d+)?(e[+-]\d+)?", re.ASCII)
+
+
+def _chosen_number(choices: Any, text: str) -> int | float | None:
+    """The number among *choices* that *text* names, or None.
+
+    A whole number is named by its digits only. For one with a fraction the
+    value counts, because the editor writes 1.0 as "1" and 0.00001 in full.
+    """
+    for choice in choices if isinstance(choices, (list, tuple)) else ():
+        if isinstance(choice, float):
+            if _CHOICE_TEXT.fullmatch(text) and float(text) == choice:
+                return choice
+        elif isinstance(choice, int) and not isinstance(choice, bool) and text == str(choice):
+            return choice
+    return None
+
+
 def without_empty_numbers(node_class: Any, values: dict[str, Any]) -> dict[str, Any]:
     """*values* as a node gets them: an empty text where it takes a number is no number given.
 
     Such an input gets its declared default when that is a number, and is
     left out when it is optional. A required one without such a default keeps
-    the empty text, for the node's own check to refuse. Any other value, also
-    a blank or a text that is no number, stays what it is.
+    the empty text, for the node's own check to refuse. A text that names one
+    of the numbers the input lets a person choose from is that number: the
+    editor used to store a choice as text. Any other value, also a blank, a
+    text that is no number and a number that is no choice, stays what it is.
 
     Called where a step's values are handed to its node, in the run and in
     the dry run, and never before the cache key: the key of a step says what
@@ -649,14 +743,19 @@ def without_empty_numbers(node_class: Any, values: dict[str, Any]) -> dict[str, 
     for section in ("required", "optional"):
         for name, declaration in (input_types.get(section) or {}).items():
             value = given.get(name)
-            if _type_token(declaration) not in ("INT", "FLOAT") or not isinstance(value, str) or value:
+            if _type_token(declaration) not in ("INT", "FLOAT") or not isinstance(value, str):
+                continue
+            options = declaration[1] if isinstance(declaration, (list, tuple)) and len(declaration) > 1 else None
+            if not isinstance(options, dict):
+                options = {}
+            number = _chosen_number(options.get("options"), value) if value else options.get("default")
+            is_number = isinstance(number, (int, float)) and not isinstance(number, bool)
+            if value and not is_number:
                 continue
             if given is values:
                 given = dict(values)
-            options = declaration[1] if isinstance(declaration, (list, tuple)) and len(declaration) > 1 else None
-            default = options.get("default") if isinstance(options, dict) else None
-            if isinstance(default, (int, float)) and not isinstance(default, bool):
-                given[name] = default
+            if is_number:
+                given[name] = number
             elif section == "optional":
                 del given[name]
     return given

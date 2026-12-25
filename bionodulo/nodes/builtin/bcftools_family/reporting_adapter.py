@@ -179,13 +179,14 @@ class BCFtoolsConsensusNode(CoreBCFtoolsCommandNode):
     DISPLAY_NAME = "BCFtools Consensus"
     DESCRIPTION = "Apply indexed VCF genotypes or alleles to a reference FASTA"
     SEARCH_ALIASES = ["BioNodulo builtin", "bcftools", "consensus", "consensus FASTA", "apply variants"]
-    RETURN_TYPES = ("FASTA",)
-    RETURN_NAMES = ("consensus_fasta",)
+    RETURN_TYPES = ("FASTA", "TXT")
+    RETURN_NAMES = ("consensus_fasta", "chain")
     OUTPUT_FILENAMES = ("consensus.fa",)
+    OUTPUT_NAME_BY_BASENAME = {"consensus.fa": "consensus_fasta", "consensus.chain": "chain"}
     STDOUT_OUTPUT_INDEX = 0
     DOCUMENTATION_URL = "https://www.htslib.org/doc/bcftools.html#consensus"
     UPSTREAM_SOURCE = "consensus.c"
-    CACHE_VERSION = "1.24-iupac-optin"
+    CACHE_VERSION = "1.24-chain-output"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -220,7 +221,10 @@ class BCFtoolsConsensusNode(CoreBCFtoolsCommandNode):
                 "mark_del": ("STRING", {"default": ""}),
                 "mark_ins": ("STRING", {"default": ""}),
                 "mark_snv": ("STRING", {"default": ""}),
-                "chain": ("BOOLEAN", {"default": False}),
+                "chain": (
+                    "BOOLEAN",
+                    {"default": False, "description": "Write the chain file for a liftover to the consensus, on the output chain"},
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

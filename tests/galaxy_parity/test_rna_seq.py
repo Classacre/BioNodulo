@@ -1960,17 +1960,18 @@ def test_circexplorer2_renders_module_commands_outputs_and_validation(tmp_path: 
         tmp_path / "circexplorer2" / "low_conf_circularRNA_known.txt",
     ]
     assert node_class.PLAN_OUTPUTS({"mode": "assemble"}, tmp_path) == [tmp_path / "circexplorer2" / "assemble.tgz"]
+    # The program writes into its default folder denovo and into the folders named behind --abs and --as.
     assert node_class.PLAN_OUTPUTS({"mode": "denovo", "abs": True, "as_option": "enabled"}, tmp_path) == [
-        tmp_path / "circexplorer2" / "combined_ref.txt",
-        tmp_path / "circexplorer2" / "circularRNA_full.txt",
-        tmp_path / "circexplorer2" / "annotated_circ.txt",
-        tmp_path / "circexplorer2" / "novel_circ.txt",
-        tmp_path / "circexplorer2" / "a5bs.txt",
-        tmp_path / "circexplorer2" / "a3bs.txt",
-        tmp_path / "circexplorer2" / "all_exon_info.txt",
-        tmp_path / "circexplorer2" / "all_intron_info.txt",
-        tmp_path / "circexplorer2" / "all_A5SS_info.txt",
-        tmp_path / "circexplorer2" / "all_A3SS_info.txt",
+        tmp_path / "circexplorer2" / "denovo" / "combined_ref.txt",
+        tmp_path / "circexplorer2" / "denovo" / "circularRNA_full.txt",
+        tmp_path / "circexplorer2" / "denovo" / "annotated_circ.txt",
+        tmp_path / "circexplorer2" / "denovo" / "novel_circ.txt",
+        tmp_path / "circexplorer2" / "abs" / "a5bs.txt",
+        tmp_path / "circexplorer2" / "abs" / "a3bs.txt",
+        tmp_path / "circexplorer2" / "as" / "all_exon_info.txt",
+        tmp_path / "circexplorer2" / "as" / "all_intron_info.txt",
+        tmp_path / "circexplorer2" / "as" / "all_A5SS_info.txt",
+        tmp_path / "circexplorer2" / "as" / "all_A3SS_info.txt",
     ]
 
     assert node_class.VALIDATE_INPUTS({"mode": "bad"}) == "mode must be one of: align, parse, annotate, assemble, denovo"

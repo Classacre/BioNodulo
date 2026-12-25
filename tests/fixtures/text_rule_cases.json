@@ -1,0 +1,754 @@
+{
+ "about": [
+  "Texts with a credential that every copy of the text rule hides, and texts that it leaves as they are.",
+  "A case with nothing under hidden comes back unchanged. around is what stands in front of and behind the JSON in the text, and comes back unchanged too.",
+  "reader: text is a parameter, a script or an error, log is the lines of a log; a case without it is read as both.",
+  "The application holds this file as tests/fixtures/text_rule_cases.json and the website as apps/web/__tests__/__fixtures__/text-rule-cases.json: change both.",
+  "The secrets repeat a few characters, so that no scanner takes one for real."
+ ],
+ "cases": [
+  {
+   "why": "a password with a colon in it below its name",
+   "text": "password:\nhunter2:extra",
+   "hidden": [
+    "hunter2",
+    "extra"
+   ],
+   "kept": [
+    "password:\n"
+   ]
+  },
+  {
+   "why": "the same with an equals sign",
+   "text": "password:\nhunter2=extra\nuser: ada",
+   "hidden": [
+    "hunter2",
+    "extra"
+   ],
+   "kept": [
+    "password:\n",
+    "\nuser: ada"
+   ]
+  },
+  {
+   "why": "a key in base64, whose padding is no value of a setting",
+   "text": "api_key:\naaaa1111QUJD==",
+   "hidden": [
+    "aaaa1111",
+    "QUJD"
+   ],
+   "kept": [
+    "api_key:\n"
+   ]
+  },
+  {
+   "why": "a key in capitals with the same padding",
+   "text": "secret:\nAAAA1111BBBB=",
+   "hidden": [
+    "AAAA1111"
+   ],
+   "kept": [
+    "secret:\n"
+   ]
+  },
+  {
+   "why": "the same at the end of a Windows line",
+   "text": "secret:\r\nAAAA1111BBBB=\r\ndone",
+   "hidden": [
+    "AAAA1111"
+   ],
+   "kept": [
+    "secret:\r\n",
+    "\r\ndone"
+   ]
+  },
+  {
+   "why": "a password without a colon",
+   "text": "password:\naaaa1111",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "password:\n"
+   ]
+  },
+  {
+   "why": "a real next setting",
+   "text": "password:\nhost: example.org",
+   "hidden": [],
+   "kept": [
+    "password:\nhost: example.org"
+   ]
+  },
+  {
+   "why": "a next setting without a value",
+   "text": "password:\nhost:\n  - a",
+   "hidden": [],
+   "kept": [
+    "password:\nhost:\n  - a"
+   ]
+  },
+  {
+   "why": "a next setting with blanks around its equals sign",
+   "text": "password:\nhost = example.org",
+   "hidden": [],
+   "kept": [
+    "password:\nhost = example.org"
+   ]
+  },
+  {
+   "why": "the next variable of an environment, in capitals",
+   "text": "password:\nHOST=example.org",
+   "hidden": [],
+   "kept": [
+    "password:\nHOST=example.org"
+   ]
+  },
+  {
+   "why": "host:x without a blank may be the next setting or a password; nothing tells them apart, so it is hidden",
+   "text": "password:\nhost:example.org",
+   "hidden": [
+    "example.org"
+   ],
+   "kept": [
+    "password:\n"
+   ]
+  },
+  {
+   "why": "a name in small letters with an equals sign may be either as well, and is hidden",
+   "text": "password:\nother=x1y2",
+   "hidden": [
+    "x1y2"
+   ],
+   "kept": [
+    "password:\n"
+   ]
+  },
+  {
+   "why": "a path below a password's name stays hidden",
+   "text": "password:\n/usr/local/bin",
+   "hidden": [
+    "/usr/local/bin"
+   ],
+   "kept": [
+    "password:\n"
+   ]
+  },
+  {
+   "why": "more than one word is a sentence",
+   "text": "password:\nread from the vault",
+   "hidden": [],
+   "kept": [
+    "password:\nread from the vault"
+   ]
+  },
+  {
+   "why": "an ordinary name above such a line",
+   "text": "port:\nhunter2:extra",
+   "hidden": [],
+   "kept": [
+    "port:\nhunter2:extra"
+   ]
+  },
+  {
+   "why": "a name and its value in an object behind a time and a level",
+   "text": "2026-01-01 INFO {\"name\":\"API_KEY\",\"value\":\"aaaa1111\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    ""
+   ]
+  },
+  {
+   "why": "the same object alone on its line",
+   "text": "{\"name\":\"API_KEY\",\"value\":\"aaaa1111\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "",
+    ""
+   ]
+  },
+  {
+   "why": "text on both sides, blanks included",
+   "text": "  >> \t{\"name\":\"API_KEY\",\"value\":\"aaaa1111\"}  took 3 ms, 12 % ",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "  >> \t",
+    "  took 3 ms, 12 % "
+   ]
+  },
+  {
+   "why": "the value in front of the name, and a member between them",
+   "text": "2026-01-01 INFO {\"value\":\"aaaa1111\",\"type\":\"env\",\"name\":\"API_KEY\"} ok",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY",
+    "env"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    " ok"
+   ]
+  },
+  {
+   "why": "two objects on one line",
+   "text": "a {\"name\":\"API_KEY\",\"value\":\"aaaa1111\"} then {\"name\":\"API_KEY\",\"value\":\"bbbb2222\"} z",
+   "hidden": [
+    "aaaa1111",
+    "bbbb2222"
+   ],
+   "kept": [
+    " then "
+   ],
+   "around": [
+    "a ",
+    " z"
+   ]
+  },
+  {
+   "why": "an object with nothing to hide in front of one with a password",
+   "text": "a {\"step\": 1, \"n\": [1, 2]} {\"name\":\"API_KEY\",\"value\":\"aaaa1111\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "a {\"step\": 1, \"n\": [1, 2]} "
+   ],
+   "around": [
+    "a ",
+    ""
+   ]
+  },
+  {
+   "why": "brackets inside a quoted text",
+   "text": "2026-01-01 INFO {\"note\":\"a } b { c ] \\\" }\",\"name\":\"API_KEY\",\"value\":\"aaaa1111\"} end",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "a } b { c ]"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "a list of objects",
+   "text": "2026-01-01 INFO [{\"name\":\"THREADS\",\"value\":\"4\"},{\"name\":\"API_KEY\",\"value\":\"aaaa1111\"}] end",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "THREADS"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "an object deep in another",
+   "text": "2026-01-01 INFO {\"spec\":{\"env\":[{\"name\":\"DB_PASSWORD\",\"value\":\"aaaa1111\"}]}} end",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "DB_PASSWORD"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "a number as the value",
+   "text": "2026-01-01 INFO {\"name\":\"PIN_PASSWORD\",\"value\":48151623} end",
+   "hidden": [
+    "48151623"
+   ],
+   "kept": [
+    "PIN_PASSWORD"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "a quote and a bracket in the text in front",
+   "text": "5\" pipe [x {y {\"name\":\"API_KEY\",\"value\":\"aaaa1111\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "5\" pipe [x {y ",
+    ""
+   ]
+  },
+  {
+   "why": "a text whose quote opens in front of the object",
+   "text": "run[\"x {\"name\":\"API_KEY\",\"value\":\"aaaa1111\"} end",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "run[\"x ",
+    " end"
+   ]
+  },
+  {
+   "why": "a bracket in front that never closes and is no list",
+   "text": "[ 12 % {\"name\":\"API_KEY\",\"value\":\"aaaa1111\"} | [ {\"name\":\"API_KEY\",\"value\":\"bbbb2222\"} | end",
+   "hidden": [
+    "aaaa1111",
+    "bbbb2222"
+   ],
+   "kept": [
+    "} | [ {"
+   ],
+   "around": [
+    "[ 12 % ",
+    "} | end"
+   ]
+  },
+  {
+   "why": "an object that the end of the line cuts off inside its value",
+   "text": "2026-01-01 INFO {\"name\":\"API_KEY\",\"value\":\"aaaa1111",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    ""
+   ]
+  },
+  {
+   "why": "the same behind a backslash",
+   "text": "2026-01-01 INFO {\"name\":\"API_KEY\",\"value\":\"aaaa1111\\",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    ""
+   ]
+  },
+  {
+   "why": "cut off behind the value",
+   "text": "2026-01-01 INFO {\"name\":\"API_KEY\",\"value\":\"aaaa1111\",\"image\":\"ubu",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY",
+    "ubu"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    ""
+   ]
+  },
+  {
+   "why": "cut off with more brackets open",
+   "text": "2026-01-01 INFO {\"env\":[{\"name\":\"API_KEY\",\"value\":\"aaaa1111\"},{\"na",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    ",{\"na"
+   ]
+  },
+  {
+   "why": "cut off, and another line below it",
+   "text": "2026-01-01 INFO {\"name\":\"API_KEY\",\"value\":\"aaaa1111\nnext: line",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    "\nnext: line"
+   ]
+  },
+  {
+   "why": "shortened by the program that wrote it",
+   "text": "2026-01-01 INFO {\"name\":\"API_KEY\",\"value\":\"aaaa1111\", ... (12 more)} end",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    ", ... (12 more)} end"
+   ]
+  },
+  {
+   "why": "a printed argument list behind a quote that opens too early",
+   "text": "{\"password\":\"two:[\"--password\",\"aaaa1111\"] end",
+   "hidden": [
+    "two",
+    "aaaa1111"
+   ],
+   "kept": [
+    "--password"
+   ],
+   "around": [
+    "{",
+    " end"
+   ]
+  },
+  {
+   "why": "a string that ends too early at a quote nobody escaped, with a password behind it",
+   "text": "{\"credentials\":\"user=bob password=\"aaaa1111\" x\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "credentials"
+   ]
+  },
+  {
+   "why": "the same behind a level",
+   "text": "INFO {\"credentials\":\"user=bob password=\"aaaa1111\" x\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "INFO ",
+    "credentials"
+   ]
+  },
+  {
+   "why": "the same with an option of a command",
+   "text": "INFO {\"key\":\"--password \"aaaa1111\" run\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "INFO ",
+    "key"
+   ]
+  },
+  {
+   "why": "the same with a header",
+   "text": "INFO {\"auth\":\"Authorization: Bearer \"aaaa1111aaaa1111\"\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "INFO ",
+    "auth"
+   ]
+  },
+  {
+   "why": "the same with the login of a curl command",
+   "text": "INFO {\"secret\":\"curl -u \"bob:aaaa1111\" http://h\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "INFO ",
+    "secret"
+   ]
+  },
+  {
+   "why": "the same in the value beside a secret's name",
+   "text": "INFO {\"name\":\"API_KEY\",\"value\":\"token=\"aaaa1111\"\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "INFO ",
+    "API_KEY"
+   ]
+  },
+  {
+   "why": "a number under a secret's name in front of the pair",
+   "text": "INFO {\"password\":12345678,\"name\":\"API_KEY\",\"value\":\"aaaa1111\"} end",
+   "hidden": [
+    "12345678",
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "the same in the object in front of it",
+   "text": "INFO [{\"password\":12345678},{\"name\":\"API_KEY\",\"value\":\"aaaa1111\"}] end",
+   "hidden": [
+    "12345678",
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "no password in the object in front of it",
+   "text": "INFO [{\"password\":null},{\"name\":\"API_KEY\",\"value\":\"aaaa1111\"}] end",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "null",
+    "API_KEY"
+   ],
+   "around": [
+    "INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "no password at the end of an object",
+   "text": "INFO {\"n\":1,\"password\":null} end",
+   "hidden": [],
+   "kept": [
+    "INFO {\"n\":1,\"password\":null} end"
+   ]
+  },
+  {
+   "why": "a command behind such a number",
+   "text": "INFO [{\"password\": 12345678},\"mysql -u bob -paaaa1111 db\"]{",
+   "hidden": [
+    "12345678",
+    "aaaa1111"
+   ],
+   "kept": [
+    "password",
+    "mysql"
+   ],
+   "around": [
+    "INFO [{\"password\": ",
+    "{"
+   ]
+  },
+  {
+   "why": "a pair behind a member that is masked already",
+   "text": "INFO {\"password\":***,\"name\":\"API_KEY\",\"value\":\"aaaa1111\"} end",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "a member that is masked already with nothing else to hide",
+   "text": "INFO {\"password\":***, \"n\":1} end",
+   "hidden": [],
+   "kept": [
+    "INFO {\"password\":***, \"n\":1} end"
+   ]
+  },
+  {
+   "why": "a comma too many",
+   "text": "2026-01-01 INFO {\"name\":\"API_KEY\",\"value\":\"aaaa1111\",} end",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    ",} end"
+   ]
+  },
+  {
+   "why": "a number that JSON does not have, as Python writes it",
+   "text": "2026-01-01 INFO {\"loss\":NaN,\"name\":\"API_KEY\",\"value\":\"aaaa1111\"} end",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "a member written twice hides the whole object",
+   "text": "2026-01-01 INFO {\"name\":\"API_KEY\",\"value\":\"aaaa1111\",\"value\":\"\"} end",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "***"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "a member the rule for any text knows by its name",
+   "text": "2026-01-01 INFO {\"api_key\":\"aaaa1111\"} end",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "api_key"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "nothing to hide: the exact text stays",
+   "text": "2026-01-01 INFO {\"step\":1,  \"name\" : \"align\", \"value\": \"x\"} end",
+   "hidden": [],
+   "kept": [
+    "2026-01-01 INFO {\"step\":1,  \"name\" : \"align\", \"value\": \"x\"} end"
+   ]
+  },
+  {
+   "why": "a member written twice with nothing to hide",
+   "text": "2026-01-01 INFO {\"filter\":\"a\", \"filter\":\"b\"} end",
+   "hidden": [],
+   "kept": [
+    "2026-01-01 INFO {\"filter\":\"a\", \"filter\":\"b\"} end"
+   ]
+  },
+  {
+   "why": "brackets that are no JSON",
+   "text": "process {x} [y] {'a': 1} {\"b\" 2} [\"c\" {",
+   "hidden": [],
+   "kept": [
+    "process {x} [y] {'a': 1} {\"b\" 2} [\"c\" {"
+   ]
+  },
+  {
+   "why": "a variable where the credential would be, in a script or a parameter",
+   "text": "curl -d '{\"name\":\"API_KEY\",\"value\":\"$API_KEY\"}' x",
+   "reader": "text",
+   "hidden": [],
+   "kept": [
+    "curl -d '{\"name\":\"API_KEY\",\"value\":\"$API_KEY\"}' x"
+   ]
+  },
+  {
+   "why": "a short name in a script or a parameter is data",
+   "text": "rows = [{\"key\": \"gene_id\", \"auth\": \"none\"}]",
+   "reader": "text",
+   "hidden": [],
+   "kept": [
+    "rows = [{\"key\": \"gene_id\", \"auth\": \"none\"}]"
+   ]
+  },
+  {
+   "why": "in a log every member is read, as in an object alone on its line",
+   "text": "2026-01-01 INFO {\"auth\":\"aaaa1111\",\"n\":1} end",
+   "reader": "log",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "auth"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "in a log also a group under a secret's name",
+   "text": "2026-01-01 INFO {\"credentials\":{\"id\":\"aaaa1111\"},\"n\":1} end",
+   "reader": "log",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "credentials"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "in a log also a JSON text inside the object",
+   "text": "2026-01-01 INFO {\"body\":\"{\\\"dsn\\\":\\\"aaaa1111\\\"}\"} end",
+   "reader": "log",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "body"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "in a log also behind a member that the other rules hide",
+   "text": "2026-01-01 INFO {\"password\":\"bbbb2222\",\"name\":\"API_KEY\",\"value\":\"aaaa1111\"} token=bbbb2222 end",
+   "reader": "log",
+   "hidden": [
+    "aaaa1111",
+    "bbbb2222"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "2026-01-01 INFO ",
+    " end"
+   ]
+  }
+ ]
+}
