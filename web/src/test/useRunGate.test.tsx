@@ -14,6 +14,13 @@ import { dismissAllNotifications, getNotificationsSnapshot } from '../state/noti
 import { runQuestionOpenAtom } from '../state/runAtoms';
 import { setRuns } from '../state/runs';
 import type { ObjectInfo, ResolveReport, RunRecord, Workflow } from '../types';
+// A press loads these when it is first refused, first lacks a tool, first goes to the cloud
+// and first reports a dry run. They are loaded here: a question that comes later than a case
+// waits for it stays unanswered, and while a press waits for its answer no other is taken.
+import '../features/issues/gateRefusal';
+import '../features/issues/toolsGate';
+import '../features/runs/hostedInputs';
+import '../utils/redaction';
 
 const install = vi.hoisted(() => ({ environment: vi.fn(async () => true) }));
 vi.mock('../hooks/workflow/useDependencyInstall', async importOriginal => ({
