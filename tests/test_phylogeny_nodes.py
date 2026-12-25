@@ -22,6 +22,24 @@ def _context(tmp_path: Path, name: str) -> SimpleNamespace:
     return SimpleNamespace(node_dir=node_dir)
 
 
+def _write_trees(folder: Path, trees: list[str]) -> list[str]:
+    paths = []
+    for number, text in enumerate(trees):
+        path = folder / f"t{number}.nwk"
+        path.write_text(text + "\n", encoding="utf-8")
+        paths.append(str(path))
+    return paths
+
+
+def _clade_support(tree: Any) -> dict[frozenset[str], float]:
+    """The leaf names under every clade of a consensus tree that has support, with its figure."""
+    return {
+        frozenset(leaf.name for leaf in clade.get_terminals()): clade.confidence
+        for clade in tree.get_nonterminals()
+        if clade.confidence is not None
+    }
+
+
 def test_muscle_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
     info = builtin_registry.object_info()
 
@@ -1102,16 +1120,14 @@ async def test_phylogenetic_tree_builder_writes_consensus_and_manifest(tmp_path:
 async def test_phylogenetic_tree_builder_majority_counts_clades_not_identical_strings(tmp_path: Path) -> None:
     # No two trees are identical (different branch lengths and child order), yet the clade (A,B)
     # is in all three, so the majority-rule consensus holds it; (C,D) is in one of three and is left out.
-    trees = [
-        "(((A:0.1,B:0.1):0.2,C:0.3):0.1,D:0.4);",
-        "(((B:0.2,A:0.1):0.1,D:0.3):0.1,C:0.4);",
-        "((A:0.3,B:0.2):0.2,(C:0.1,D:0.1):0.1);",
-    ]
-    paths = []
-    for number, text in enumerate(trees):
-        path = tmp_path / f"t{number}.nwk"
-        path.write_text(text + "\n", encoding="utf-8")
-        paths.append(str(path))
+    paths = _write_trees(
+        tmp_path,
+        [
+            "(((A:0.1,B:0.1):0.2,C:0.3):0.1,D:0.4);",
+            "(((B:0.2,A:0.1):0.1,D:0.3):0.1,C:0.4);",
+            "((A:0.3,B:0.2):0.2,(C:0.1,D:0.1):0.1);",
+        ],
+    )
 
     consensus_path, manifest_path = await builtin_node_class("phylogenetic_tree_builder")().run(
         tree_files="\n".join(paths), consensus_method="majority", context=_context(tmp_path, "phylo_builder")
@@ -1130,12 +1146,10 @@ async def test_phylogenetic_tree_builder_majority_counts_clades_not_identical_st
 
 @pytest.mark.asyncio
 async def test_phylogenetic_tree_builder_majority_keeps_a_clade_in_exactly_half_of_the_trees(tmp_path: Path) -> None:
+    # (A,B) is in the first two trees of four, so it is reported at 50 per cent; the fourth
+    # tree lists its leaves as C,D,A,B,E, which must not make its (C,D) count as (A,B).
     trees = ["((A,B),C,D,E);", "((A,B),C,D,E);", "(A,B,C,D,E);", "((C,D),A,B,E);"]
-    paths = []
-    for number, text in enumerate(trees):
-        path = tmp_path / f"t{number}.nwk"
-        path.write_text(text + "\n", encoding="utf-8")
-        paths.append(str(path))
+    paths = _write_trees(tmp_path, trees)
 
     node_class = builtin_node_class("phylogenetic_tree_builder")
     consensus_path, _manifest_path = await node_class().run(
@@ -1145,9 +1159,65 @@ async def test_phylogenetic_tree_builder_majority_keeps_a_clade_in_exactly_half_
     from Bio import Phylo
 
     consensus = Phylo.read(consensus_path, "newick")
-    clades = {frozenset(leaf.name for leaf in clade.get_terminals()) for clade in consensus.get_nonterminals()}
-    assert clades == {frozenset("ABCDE"), frozenset("AB")}
+    assert _clade_support(consensus) == {frozenset("AB"): pytest.approx(50.0)}
     assert "at least half of the trees" in node_class.DESCRIPTION
+
+
+@pytest.mark.asyncio
+async def test_phylogenetic_tree_builder_majority_ignores_the_order_the_files_list_their_leaves(
+    tmp_path: Path,
+) -> None:
+    # One and the same tree, written three times with its leaves and children in another order.
+    # Biopython's majority_consensus reads every tree's clades against the first tree's leaf
+    # order, which made these three disagree; the node counts clades by their leaf names.
+    spellings = ["((A,B),(C,D),E);", "(E,(D,C),(B,A));", "((C,D),E,(A,B));"]
+    node_class = builtin_node_class("phylogenetic_tree_builder")
+
+    async def consensus_of(folder: Path, trees: list[str]) -> Any:
+        from Bio import Phylo
+
+        folder.mkdir()
+        paths = _write_trees(folder, trees)
+        consensus_path, _manifest = await node_class().run(
+            tree_files="\n".join(paths), consensus_method="majority", context=_context(folder, "phylo_builder")
+        )
+        return Phylo.read(consensus_path, "newick")
+
+    mixed = await consensus_of(tmp_path / "mixed", spellings)
+    plain = await consensus_of(tmp_path / "plain", [spellings[0]] * 3)
+
+    expected = {frozenset("AB"): pytest.approx(100.0), frozenset("CD"): pytest.approx(100.0)}
+    assert _clade_support(mixed) == expected
+    assert _clade_support(plain) == expected
+
+
+@pytest.mark.asyncio
+async def test_phylogenetic_tree_builder_majority_reports_no_clade_that_no_tree_holds(tmp_path: Path) -> None:
+    # Three trees of five leaves that share no clade at all: a consensus may hold none of
+    # their groupings, so the answer is the star tree, not two clades at full support.
+    paths = _write_trees(tmp_path, ["((A,B),(C,D),E);", "((A,C),(B,D),E);", "((A,D),(B,C),E);"])
+
+    consensus_path, _manifest = await builtin_node_class("phylogenetic_tree_builder")().run(
+        tree_files="\n".join(paths), consensus_method="majority", context=_context(tmp_path, "phylo_builder")
+    )
+
+    from Bio import Phylo
+
+    consensus = Phylo.read(consensus_path, "newick")
+    assert _clade_support(consensus) == {}
+    assert sorted(leaf.name for leaf in consensus.get_terminals()) == ["A", "B", "C", "D", "E"]
+
+
+@pytest.mark.asyncio
+async def test_phylogenetic_tree_builder_majority_refuses_a_repeated_leaf_name(tmp_path: Path) -> None:
+    # Both files hold the same leaf names, so the taxa check passes; counting clades by leaf
+    # name cannot tell the two A leaves apart, so such a tree is refused by name.
+    paths = _write_trees(tmp_path, ["((A,A),C);", "(A,(A,C));"])
+
+    with pytest.raises(ValueError, match="names the same leaf more than once"):
+        await builtin_node_class("phylogenetic_tree_builder")().run(
+            tree_files="\n".join(paths), consensus_method="majority", context=_context(tmp_path, "phylo_builder")
+        )
 
 
 @pytest.mark.asyncio

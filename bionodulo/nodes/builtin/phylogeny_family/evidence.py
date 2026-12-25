@@ -141,11 +141,15 @@ NODE_EVIDENCE = {
             "https://github.com/biopython/biopython/tree/"
             "7a9c76cce8c6a58db791be2b12a135af210cedf2"
         ),
-        source_paths=("Bio/Phylo/__init__.py", "Bio/Phylo/NewickIO.py", "Bio/Phylo/Consensus.py"),
+        source_paths=("Bio/Phylo/__init__.py", "Bio/Phylo/NewickIO.py"),
         package_constraints=("biopython==1.87",),
         caveats=(
-            "consensus_method majority builds a majority-rule clade consensus with Bio.Phylo.Consensus "
-            "(cutoff 0.5); first returns the first tree. support_count only counts identical trees.",
+            "consensus_method majority builds a majority-rule clade consensus in this node (cutoff 0.5), "
+            "counting each tree's clades by the names of the leaves below them; "
+            "Bio.Phylo.Consensus.majority_consensus is not used, because it reads every tree's clades "
+            "against the first tree's leaf order and so adds up trees whose files list their leaves "
+            "differently. Bio.Phylo reads and writes the trees. first returns the first tree. "
+            "support_count only counts identical trees.",
         ),
     ),
 }

@@ -22,16 +22,100 @@ def _canonical_newick(path: Path) -> str:
     return handle.getvalue().strip()
 
 
+MAJORITY_CUTOFF = 0.5
+
+
+def _leaf_names(tree: Any) -> list[str]:
+    return [leaf.name or "" for leaf in tree.get_terminals()]
+
+
+def _clades_of(tree: Any) -> dict[frozenset[str], float | None]:
+    """The leaf-name set of every branching clade of one tree, with its branch length.
+
+    A clade is named by the leaves below it, so the same clade is found whatever
+    order the file lists its leaves or its children in. Clades of one leaf and the
+    repeat of a leaf set (a clade with a single child) add no branching and are left
+    out, so no clade is counted twice for one tree.
+    """
+    found: dict[frozenset[str], float | None] = {}
+    for clade in tree.find_clades(terminal=False):
+        names = frozenset(leaf.name or "" for leaf in clade.get_terminals())
+        if len(names) < 2 or names in found:
+            continue
+        found[names] = clade.branch_length
+    return found
+
+
+def _mean_length(lengths: list[float | None], over: int) -> float:
+    """The average branch length over the trees that hold the clade, a missing one counting zero."""
+    return sum(length for length in lengths if length is not None) / over
+
+
 def _majority_consensus_newick(paths: list[Path]) -> str:
     from Bio import Phylo
-    from Bio.Phylo import Consensus
+    from Bio.Phylo import BaseTree
 
     trees = [Phylo.read(str(path), "newick") for path in paths]
-    taxa = [sorted(leaf.name or "" for leaf in tree.get_terminals()) for tree in trees]
-    if any(names != taxa[0] for names in taxa[1:]):
+    for path, tree in zip(paths, trees):
+        leaves = _leaf_names(tree)
+        if len(set(leaves)) != len(leaves):
+            repeated = sorted({leaf for leaf in leaves if leaves.count(leaf) > 1})
+            raise ValueError(
+                f"{path} names the same leaf more than once ({', '.join(repeated)}), "
+                "so its clades cannot be compared with the other trees"
+            )
+    taxa = [sorted(_leaf_names(tree)) for tree in trees]
+    if any(listed != taxa[0] for listed in taxa[1:]):
         raise ValueError("The trees do not all have the same taxa, so a majority-rule consensus cannot be built")
+
+    everything = frozenset(taxa[0])
+    counts: dict[frozenset[str], list[float | None]] = {}
+    for tree in trees:
+        for names, length in _clades_of(tree).items():
+            counts.setdefault(names, []).append(length)
+
+    # Most supported first, then the widest, then by name, so that the choice between
+    # two clades that cannot both stand does not depend on the files' leaf order.
+    candidates = sorted(
+        (names for names in counts if names != everything),
+        key=lambda names: (len(counts[names]), len(names), tuple(sorted(names))),
+        reverse=True,
+    )
+    kept: list[frozenset[str]] = []
+    for names in candidates:
+        if len(counts[names]) < MAJORITY_CUTOFF * len(trees):
+            break
+        if all(names <= taken or taken <= names or not (names & taken) for taken in kept):
+            kept.append(names)
+
+    inside = sorted(kept, key=len, reverse=True)
+    children: dict[frozenset[str], list[frozenset[str]]] = {everything: []}
+    children.update({names: [] for names in inside})
+    for names in inside:
+        holder = min((other for other in children if names < other), key=len)
+        children[holder].append(names)
+
+    gathered: dict[str, list[float | None]] = {name: [] for name in everything}
+    for tree in trees:
+        for leaf in tree.get_terminals():
+            gathered[leaf.name or ""].append(leaf.branch_length)
+    leaf_lengths = {name: _mean_length(lengths, len(trees)) for name, lengths in gathered.items()}
+
+    def build(names: frozenset[str]) -> Any:
+        clade = BaseTree.Clade()
+        inner = sorted(children[names], key=lambda part: (-len(part), tuple(sorted(part))))
+        clade.clades.extend(build(part) for part in inner)
+        covered = frozenset().union(*inner) if inner else frozenset()
+        clade.clades.extend(
+            BaseTree.Clade(name=name, branch_length=leaf_lengths[name]) for name in sorted(names - covered)
+        )
+        if names != everything:
+            clade.confidence = 100.0 * len(counts[names]) / len(trees)
+            clade.branch_length = _mean_length(counts[names], len(counts[names]))
+        return clade
+
     handle = StringIO()
-    Phylo.write(Consensus.majority_consensus(trees, 0.5), handle, "newick")
+    Phylo.write(BaseTree.Tree(root=build(everything)), handle, "newick")
     return handle.getvalue().strip()
 
 
@@ -44,8 +128,10 @@ class PhylogeneticTreeBuilderNode(BaseNode):
     CATEGORY = "phylogeny"
     DESCRIPTION = (
         "Build phylogenetic trees using multiple methods with consensus from existing Newick outputs. "
-        "majority builds the majority-rule consensus (clades in at least half of the trees; all trees "
-        "need the same taxa); first returns the first tree."
+        "majority builds the majority-rule consensus (clades in at least half of the trees, written as "
+        "the percentage of trees that hold them; all trees need the same taxa and no repeated leaf name); "
+        "first returns the first tree. support_count in the manifest counts trees identical to this one, "
+        "not clade support."
     )
     SEARCH_ALIASES = [
         "phylo tree builder",
@@ -60,7 +146,7 @@ class PhylogeneticTreeBuilderNode(BaseNode):
     REQUIRED_CONDA_PACKAGES = ["biopython"]
     DOCUMENTATION_URL = "https://biopython.org/wiki/Phylo"
     VERSION = "1.0.0"
-    CACHE_VERSION = "1.0.0-clade-consensus"
+    CACHE_VERSION = "1.0.0-clade-consensus-by-name"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
