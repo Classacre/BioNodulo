@@ -58,6 +58,11 @@ describe('i18n lint', () => {
     expect([...result.prefixes].sort()).toEqual(['collab.role.', 'console.status.']);
   });
 
+  // This case reads every source file and both locales of the editor: about
+  // eight seconds here, where the other cases are a hundredth of that. Its own
+  // limit, well above the file's, guards against a scan that never ends rather
+  // than measuring how busy the machine is, which is what made it time out once
+  // while another suite had the computer.
   it('finds no problem in the shipped locales and source', () => {
     const { problems, unused } = lint();
     expect(problems).toEqual({
@@ -65,7 +70,7 @@ describe('i18n lint', () => {
       startUpUsesPart: [], partOnStartUp: [], partImports: [], startUpKeyOnlyLate: [], partLayout: [],
     });
     expect(unused).toEqual([]);
-  });
+  }, 120_000);
 });
 
 // A small editor: main.tsx draws Shell at start-up and loads Panel (with Rows) and Other on first use.
