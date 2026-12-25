@@ -9,7 +9,11 @@ import pytest
 
 from bionodulo.nodes.builtin.alignment_family.minimap2_align import Minimap2AlignNode
 from bionodulo.nodes.builtin.alignment_family.minimap2_index import Minimap2IndexNode
-from bionodulo.nodes.builtin.alignment_family.star_adapter import STAR_INDEX_MARKERS
+from bionodulo.nodes.builtin.alignment_family.star_adapter import (
+    STAR_ANNOTATED_GENOME_FILES,
+    STAR_INDEX_MARKERS,
+    STAR_JUNCTION_LIST,
+)
 from bionodulo.nodes.builtin.alignment_family.star_align import STARAlignNode
 from bionodulo.nodes.builtin.alignment_family.star_index import STARIndexNode
 from scripts.gen_node_index import build_index
@@ -148,7 +152,8 @@ async def test_star_index_fake_execution_requires_complete_bundle(tmp_path: Path
 
         async def run_command(self, command: list[str], **kwargs: Any) -> dict[str, Any]:
             index_dir = Path(command[command.index("--genomeDir") + 1])
-            _star_index(index_dir)
+            for name in (*STAR_ANNOTATED_GENOME_FILES, STAR_JUNCTION_LIST):
+                (index_dir / name).write_text(name, encoding="ascii")
             return {"returncode": 0, "stdout": "", "stderr": ""}
 
     result = await STARIndexNode().run(reference=reference, gtf=gtf, threads=1, context=Context())

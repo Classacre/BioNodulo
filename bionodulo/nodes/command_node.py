@@ -576,9 +576,47 @@ def _stage_cached_reference(refcache: Any, ref_id: str, node_out: Path) -> list[
     return created
 
 
-def _publish_reference(refcache: Any, ref_id: str, node_out: Path) -> None:
+def _discard_staged(refcache: Any, ref_id: str, staged: list[Path]) -> None:
+    """Remove an unusable reference from the step's folder and from this machine's copies."""
+    _remove_paths(staged)
     with _io_lock(f"reference:{ref_id}"):
-        refcache.publish(ref_id, node_out)
+        refcache.discard(ref_id)
+
+
+def _publish_reference(
+    refcache: Any, ref_id: str, node_out: Path, instead: dict[str, bytes | None], private: list[str]
+) -> None:
+    with _io_lock(f"reference:{ref_id}"):
+        refcache.publish(ref_id, node_out, instead=instead, private=private)
+
+
+def _folders_of_the_run(inputs: dict[str, Any], *folders: Any) -> list[str]:
+    """How a path in a folder of this run or of one of its input files begins.
+
+    Only the person who runs the step knows these folders; a shared result may
+    not name them.
+    """
+    places = {str(folder) for folder in folders if folder}
+    places.update(os.path.dirname(text) for text in _texts(list(inputs.values())) if os.path.isabs(text))
+    # A tool may note the place a link leads to.
+    places.update([os.path.realpath(place) for place in places])
+    return sorted(
+        os.path.join(place, "") for place in places if os.path.isabs(place) and place != os.path.dirname(place)
+    )
+
+
+def _check_outputs(node_class: type[CommandNode], inputs: dict[str, Any], outputs: list[Path]) -> None:
+    """Raise unless every required output is there and the node finds them usable.
+
+    Existence is not correctness: a bowtie2 index directory can exist and
+    still lack a complete sibling set.
+    """
+    missing = [path for path in node_class.REQUIRED_OUTPUT_PATHS(inputs, outputs) if not path.exists()]
+    if missing:
+        raise RuntimeError(
+            f"Command completed but did not create expected output(s): {', '.join(str(path) for path in missing)}"
+        )
+    node_class.VERIFY_OUTPUTS(inputs, outputs)
 
 
 def _remove_paths(paths: list[Path]) -> None:
@@ -769,10 +807,22 @@ class CommandNode(BaseNode):
         return None
 
     @classmethod
+    def SHARED_CHANGES(cls, inputs: dict[str, Any], node_out: Path) -> dict[str, bytes | None]:
+        """Files of the result that others get with another content, or not at all (None).
+
+        For a node with a :meth:`reference_cache_id` whose tool writes the
+        paths it was given into its result. The names are relative to
+        ``node_out``, which stays as it is: the change goes into the shared
+        store only. A result that still names a folder of the run is not shared.
+        """
+        return {}
+
+    @classmethod
     def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
         """Assert the produced outputs are actually usable. Raise if they are not.
 
-        Runs after the existence check and before the reference cache is written.
+        Runs after the existence check and before the reference cache is written,
+        and on what comes out of that cache, which is built again when this raises.
         Override when existence is weaker than correctness — an index directory
         can exist while missing half its sibling files. A node that publishes to
         the shared cache should verify here rather than after `run()` returns,
@@ -835,6 +885,8 @@ class CommandNode(BaseNode):
         ref_id, tool_version = await _shared_reference_id(
             self.__class__, kwargs, context, Path(output_dir or ".")
         )
+        # PREPARE_EXECUTION may point an input at a copy in the step's own folder.
+        given_inputs = dict(kwargs)
         if ref_id:
             try:
                 from bionodulo.execution import reference_cache as _refcache
@@ -871,13 +923,13 @@ class CommandNode(BaseNode):
             # poisoned before this check existed, without any manual purge.
             if staged_from_cache:
                 try:
-                    self.__class__.VERIFY_OUTPUTS(kwargs, outputs)
+                    await asyncio.to_thread(_check_outputs, self.__class__, kwargs, outputs)
                 except Exception as exc:  # noqa: BLE001 — bad entry → rebuild
                     logger.warning(
                         "[%s] cached reference %s is unusable (%s); rebuilding",
                         self.__class__.NODE_ID, ref_id, exc,
                     )
-                    await asyncio.to_thread(_remove_paths, staged_paths)
+                    await asyncio.to_thread(_discard_staged, _refcache, ref_id, staged_paths)
                     staged_paths = []
                     staged_from_cache = False
             stdout_output_index = self.__class__.STDOUT_OUTPUT_INDEX
@@ -1009,21 +1061,13 @@ class CommandNode(BaseNode):
                     f"Command failed (exit {result.get('returncode')}): {stderr[:500]}"
                 )
 
-            required_outputs = self.__class__.REQUIRED_OUTPUT_PATHS(kwargs, outputs)
-            missing_outputs = [path for path in required_outputs if not path.exists()]
-            if missing_outputs:
-                missing = ", ".join(str(path) for path in missing_outputs)
-                raise RuntimeError(f"Command completed but did not create expected output(s): {missing}")
-
-            # Node-specific sufficiency check. Existence is not correctness: a
-            # bowtie2 index directory can exist and still lack a complete sibling
-            # set. Runs before publishing so a node can veto its own result.
-            self.__class__.VERIFY_OUTPUTS(kwargs, outputs)
+            # Runs before publishing so a node can veto its own result.
+            _check_outputs(self.__class__, kwargs, outputs)
 
             # Publish a freshly-built reference to the shared cache so every later
             # run (any user) stages it instead of rebuilding. Best-effort.
             #
-            # This MUST stay after both checks above. A cache entry is shared by
+            # This MUST stay after the checks above. A cache entry is shared by
             # every user, and staging one skips the build entirely — so an entry
             # that does not hold a usable reference poisons every later run, and
             # the damage is self-perpetuating because those runs skip the build
@@ -1040,7 +1084,13 @@ class CommandNode(BaseNode):
 
                     built_from = await asyncio.to_thread(self.__class__.reference_cache_id, kwargs, tool_version)
                     if built_from == ref_id:
-                        await asyncio.to_thread(_publish_reference, _refcache, ref_id, node_out)
+                        await asyncio.to_thread(
+                            _publish_reference, _refcache, ref_id, node_out,
+                            self.__class__.SHARED_CHANGES(kwargs, node_out),
+                            _folders_of_the_run(
+                                given_inputs, output_dir, real_output_dir, getattr(context, "workspace_dir", None)
+                            ),
+                        )
                     else:
                         logger.warning(
                             "[%s] an input changed while the reference was built; it is not shared",
