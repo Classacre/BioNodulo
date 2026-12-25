@@ -20,7 +20,7 @@ export interface DynamicOutputSpec {
 export interface InputSpec {
   type: string;
   default?: unknown;
-  options?: string[];
+  options?: Array<string | number>;
   tooltip?: string;
   description?: string;
   min?: number;

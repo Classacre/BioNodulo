@@ -83,6 +83,17 @@ export interface ParamControlProps {
   variant: ParamControlVariant;
 }
 
+/**
+ * The option a choice names, as the catalogue gives it: the browser hands over
+ * its text. A parameter that is a number gets a number also where the
+ * catalogue writes its options as text; the empty choice is no value.
+ */
+function chosenValue(spec: InputSpec, text: string): string | number | undefined {
+  const chosen = spec.options?.find(option => String(option) === text);
+  if (typeof chosen !== 'string' || (spec.type !== 'INT' && spec.type !== 'FLOAT')) return chosen;
+  return parseNumericWidgetValue(chosen, spec.type) ?? chosen;
+}
+
 export default function ParamControl({ pKey, spec, value, optional, onCommit, variant }: ParamControlProps) {
   const { t } = useTranslation();
   const look = LOOKS[variant];
@@ -147,7 +158,7 @@ export default function ParamControl({ pKey, spec, value, optional, onCommit, va
         className={look.control}
         value={String(external ?? '')}
         onKeyDown={leaveOnEscape}
-        onChange={e => onCommit(e.target.value === '' && !spec.options?.includes('') ? undefined : e.target.value)}
+        onChange={e => onCommit(chosenValue(spec, e.target.value))}
       >
         {!spec.options.includes('') && (
           <option value="">{optional ? t('canvas.field.useToolDefault') : t('canvas.field.chooseValue')}</option>

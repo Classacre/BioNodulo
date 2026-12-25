@@ -631,13 +631,34 @@ def with_defaults(
     return params
 
 
+# A number as the editor writes a choice: "33", "0.5", "1e-7".
+_CHOICE_TEXT = re.compile(r"-?\d+(\.\d+)?(e[+-]\d+)?", re.ASCII)
+
+
+def _chosen_number(choices: Any, text: str) -> int | float | None:
+    """The number among *choices* that *text* names, or None.
+
+    A whole number is named by its digits only. For one with a fraction the
+    value counts, because the editor writes 1.0 as "1" and 0.00001 in full.
+    """
+    for choice in choices if isinstance(choices, (list, tuple)) else ():
+        if isinstance(choice, float):
+            if _CHOICE_TEXT.fullmatch(text) and float(text) == choice:
+                return choice
+        elif isinstance(choice, int) and not isinstance(choice, bool) and text == str(choice):
+            return choice
+    return None
+
+
 def without_empty_numbers(node_class: Any, values: dict[str, Any]) -> dict[str, Any]:
     """*values* as a node gets them: an empty text where it takes a number is no number given.
 
     Such an input gets its declared default when that is a number, and is
     left out when it is optional. A required one without such a default keeps
-    the empty text, for the node's own check to refuse. Any other value, also
-    a blank or a text that is no number, stays what it is.
+    the empty text, for the node's own check to refuse. A text that names one
+    of the numbers the input lets a person choose from is that number: the
+    editor used to store a choice as text. Any other value, also a blank, a
+    text that is no number and a number that is no choice, stays what it is.
 
     Called where a step's values are handed to its node, in the run and in
     the dry run, and never before the cache key: the key of a step says what
@@ -649,14 +670,19 @@ def without_empty_numbers(node_class: Any, values: dict[str, Any]) -> dict[str, 
     for section in ("required", "optional"):
         for name, declaration in (input_types.get(section) or {}).items():
             value = given.get(name)
-            if _type_token(declaration) not in ("INT", "FLOAT") or not isinstance(value, str) or value:
+            if _type_token(declaration) not in ("INT", "FLOAT") or not isinstance(value, str):
+                continue
+            options = declaration[1] if isinstance(declaration, (list, tuple)) and len(declaration) > 1 else None
+            if not isinstance(options, dict):
+                options = {}
+            number = _chosen_number(options.get("options"), value) if value else options.get("default")
+            is_number = isinstance(number, (int, float)) and not isinstance(number, bool)
+            if value and not is_number:
                 continue
             if given is values:
                 given = dict(values)
-            options = declaration[1] if isinstance(declaration, (list, tuple)) and len(declaration) > 1 else None
-            default = options.get("default") if isinstance(options, dict) else None
-            if isinstance(default, (int, float)) and not isinstance(default, bool):
-                given[name] = default
+            if is_number:
+                given[name] = number
             elif section == "optional":
                 del given[name]
     return given
