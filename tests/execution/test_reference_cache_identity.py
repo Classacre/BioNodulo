@@ -422,6 +422,23 @@ def test_an_archive_that_was_cut_off_is_a_miss(
     assert list(refs.iterdir()) == [], "nothing of it stays for a later step"
 
 
+def test_an_archive_with_other_bytes_is_a_miss(store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """zstd finds that the check sum is wrong after every file has been written in its full size."""
+    played = PlayedTar()
+    monkeypatch.setattr(reference_cache, "subprocess", SimpleNamespace(run=played.run))
+    reference_cache.publish("star-1", _make_index(tmp_path / "built"))
+    refs = _on_another_machine(monkeypatch, tmp_path)
+
+    def _wrong_check_sum(command: list[str], **_kwargs: Any) -> SimpleNamespace:
+        played.run(command)
+        return SimpleNamespace(returncode=2, stdout="", stderr="Restored data doesn't match checksum")
+
+    monkeypatch.setattr(reference_cache, "subprocess", SimpleNamespace(run=_wrong_check_sum))
+
+    assert reference_cache.stage("star-1") is None
+    assert list(refs.iterdir()) == []
+
+
 def test_an_archive_that_ends_between_two_files_is_a_miss(
     store: Store, tar: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -549,6 +566,26 @@ def test_two_workers_on_one_machine_stage_the_same_index_at_once(
     assert others == [staged] == [refs / "star-1"]
     assert _files(refs / "star-1") == {**_files(built), ".staged": b""}
     assert [path.name for path in refs.iterdir()] == ["star-1"]
+
+
+def test_a_staged_folder_is_not_written_again_while_another_worker_reads_it(
+    store: Store, tar: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other worker finishes while this one still unpacks: what it copies from must stay as it is."""
+    reference_cache.publish("star-1", _make_index(tmp_path / "built"))
+    refs = _on_another_machine(monkeypatch, tmp_path)
+    read = refs / "star-1" / "index" / "SA"
+
+    def _slow_tar(command: list[str], **kwargs: Any) -> Any:
+        monkeypatch.setattr(reference_cache, "subprocess", SimpleNamespace(run=tar.run))
+        assert reference_cache.stage("star-1") == refs / "star-1"
+        read.write_text("the other worker reads this", encoding="utf-8")
+        return tar.run(command, **kwargs)
+
+    monkeypatch.setattr(reference_cache, "subprocess", SimpleNamespace(run=_slow_tar))
+
+    assert reference_cache.stage("star-1") == refs / "star-1"
+    assert read.read_text(encoding="utf-8") == "the other worker reads this"
 
 
 def test_two_workers_that_store_the_same_index_at_once_both_store_a_whole_one(
@@ -771,8 +808,9 @@ async def test_the_genome_is_read_off_the_event_loop(
 @EVERY_STEP
 @pytest.mark.asyncio
 async def test_an_index_whose_file_changed_during_the_build_is_not_stored(
-    step: Step, store: Store, tmp_path: Path
+    step: Step, store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(reference_cache, "subprocess", SimpleNamespace(run=PlayedTar().run))
     for name in step.files:
         inputs = _inputs(step, tmp_path / name)
         path = _file_of(inputs, name)
@@ -818,7 +856,8 @@ async def test_an_index_that_could_not_be_copied_whole_is_built(
         raise OSError("No space left on device")
 
     left: list[bool] = []
-    monkeypatch.setattr(command_node, "shutil", SimpleNamespace(copytree=_full_disk, rmtree=shutil.rmtree))
+    copying = SimpleNamespace(copytree=_full_disk, copy2=shutil.copy2, rmtree=shutil.rmtree)
+    monkeypatch.setattr(command_node, "shutil", copying)
     machine = Machine(step)
     # mkref refuses to start when the folder it is to make is there already.
     machine.while_building = lambda: left.append((tmp_path / "run2" / step.node.NODE_ID / "custom_ref").exists())
