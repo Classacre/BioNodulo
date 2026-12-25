@@ -78,7 +78,7 @@ class TestAutoScaleThreads:
         with patch.dict(os.environ, {"BIONODULO_MAX_THREADS": "8"}):
             with sharing_cores(2):
                 with sharing_cores(2):
-                    assert threads_for_pass(given) == {"threads": 2}
-                assert threads_for_pass(given) == {"threads": 4}
-            assert threads_for_pass(given) == {"threads": 8}
+                    assert threads_for_pass(None, given) == {"threads": 2}
+                assert threads_for_pass(None, given) == {"threads": 4}
+            assert threads_for_pass(None, given) == {"threads": 8}
         assert given == {"threads": 1}
