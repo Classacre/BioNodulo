@@ -100,7 +100,13 @@ function isRefusal(err: unknown): boolean {
   return err instanceof WebsiteApiError && (err.status === 401 || err.status === 403 || err.status === 404);
 }
 
-type Renewal = { token: string; expiresAt: number | null };
+/**
+ * `room`: the room the new token opens. It can differ from the one the open
+ * connection is in - the website was rolled back to a build from before room
+ * protocols while pages were open, or forward again - and a token opens only
+ * the room it names.
+ */
+type Renewal = { token: string; expiresAt: number | null; room: string };
 
 /**
  * A fresh room token for the cloud transport. A guest renews with the session
@@ -125,10 +131,10 @@ async function renewRoomToken(workflowId: string): Promise<Renewal> {
         renewalToken: renewed.renewalToken ?? guest.renewalToken,
       });
     }
-    return { token: renewed.token, expiresAt };
+    return { token: renewed.token, expiresAt, room: renewed.room };
   }
   const minted = await getCollabClientToken(workflowId);
-  return { token: minted.token, expiresAt: roomExpiryMs(minted.expiresAt) };
+  return { token: minted.token, expiresAt: roomExpiryMs(minted.expiresAt), room: minted.room };
 }
 
 async function cloudRoomAccess(workflowId: string, sessionId: string): Promise<RoomAccess> {
@@ -262,6 +268,9 @@ export function useCollab(
     let renewing = false;
     let renewedAt = 0;
     let expiresAt: number | null = null;
+    // The room the open connection is in, and what it counts as delivered.
+    let roomName: string | null = null;
+    let delivery: RoomDelivery | null = null;
     let refusedRenewals = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let retryWhenOnline: (() => void) | null = null;
@@ -280,10 +289,9 @@ export function useCollab(
       setRoom(null);
     };
 
-    // The room as it was opened may go on showing what the person wrote as an
-    // editor and the backend refuses for good. It is met anew with the role
-    // they have: the tab takes the room, and what was theirs stays as a copy.
-    const meetAsViewer = () => {
+    // Opens this workflow's room once more, with a document of its own: the
+    // tab meets it with a first sync, and nothing the tab holds is lost.
+    const meetAgain = () => {
       if (!provider) return;
       provider.disconnect();
       docs.get(workflowId)?.sync?.closeQuestion();
@@ -292,6 +300,11 @@ export function useCollab(
       setConnecting(true);
       openAgain();
     };
+
+    // The room as it was opened may go on showing what the person wrote as an
+    // editor and the backend refuses for good. It is met anew with the role
+    // they have: the tab takes the room, and what was theirs stays as a copy.
+    const meetAsViewer = meetAgain;
 
     const saySynced = () => {
       if (!arrived || roleTimer !== undefined) return;
@@ -353,6 +366,13 @@ export function useCollab(
       try {
         const renewed = await renewRoomToken(workflowId);
         if (cancelled || !provider) return;
+        // The website now names another room for this workflow: a token for it
+        // would not open the room this provider is in, and renewals would go
+        // on asking for tokens that never fit. The other room is met afresh.
+        if (roomName !== null && renewed.room && renewed.room !== roomName) {
+          meetAgain();
+          return;
+        }
         provider.params = { ...provider.params, token: renewed.token };
         expiresAt = renewed.expiresAt;
         renewedAt = Date.now();
@@ -439,7 +459,9 @@ export function useCollab(
       if (cancelled) return;
       const [yjs, { WebsocketProvider: Provider }, { Awareness }] = modules;
 
-      const { doc: ydoc, delivery } = docs.entry(workflowId, () => createWorkflowDoc(yjs.Doc));
+      const { doc: ydoc, delivery: counted } = docs.entry(workflowId, () => createWorkflowDoc(yjs.Doc));
+      delivery = counted;
+      roomName = access.room;
       const awareness = new Awareness(ydoc);
       detachAwareness = attachAwareness(awareness, awarenessUserRef.current);
       destroyAwareness = () => awareness.destroy();
@@ -461,7 +483,7 @@ export function useCollab(
         params: access.params,
       });
       provider = p;
-      if (COLLAB_TRANSPORT === 'local') confirming = confirmDelivery(p, delivery, yjs.encodeStateVector);
+      if (COLLAB_TRANSPORT === 'local') confirming = confirmDelivery(p, counted, yjs.encodeStateVector);
       expiresAt = access.expiresAt;
       renewedAt = Date.now();
       setRoom({ doc: ydoc, workflowId });
@@ -484,16 +506,20 @@ export function useCollab(
           // seen leave until theirs has moved on, up to 15 seconds later.
           awareness.setLocalState(awareness.getLocalState());
           nextConnection();
-          askRoleNow(delivery);
+          askRoleNow(counted);
         }
       });
       onRoomArrived(p, yjs, () => {
         if (provider !== p) return;
+        // The room's content is here, which carried out everything that was
+        // written while no connection had it.
+        counted.arrived();
         arrived = true;
         saySynced();
-      });
+      }, () => counted.heard());
       p.on('connection-close', (event: CloseEvent | null) => {
         if (provider !== p) return;
+        counted.closed();
         nextConnection();
         setConnected(false);
         setSynced(false);
@@ -531,6 +557,10 @@ export function useCollab(
       if (retryWhenOnline) window.removeEventListener('online', retryWhenOnline);
       stopWaitingForRole();
       confirming?.stop();
+      // Before the provider goes: its close event is not listened to by then
+      // (provider is null), so a tab that leaves the screen or a session that
+      // is stopped would go on counting what it wrote as delivered.
+      delivery?.closed();
       const closing = provider;
       provider = null;
       if (closing) {

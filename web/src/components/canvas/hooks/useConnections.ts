@@ -18,7 +18,7 @@ import type { ObjectInfo, WorkflowEdge } from '../../../types';
 import { inputGathers, joinInput, sameInput, sameLink } from '../../../utils/inputLinks';
 import { ADD_PORT_HANDLE, IO_INPUTS_TYPE, IO_OUTPUTS_TYPE, isIOPanelNode, viewPrefix, wirePort } from '../../../utils/subgraphView';
 import type { FlowPoint } from '../canvasModel';
-import { REFUSAL_TOAST_ID, explainRefusal, type LinkAttempt, type LinkGraph, type Refusal } from '../connectionRules';
+import { REFUSAL_TOAST_ID, explainRefusal, portFeedingInput, type LinkAttempt, type LinkGraph, type Refusal } from '../connectionRules';
 import { adjacencyOf, connectionTypeWarning } from '../model/connections';
 import { nodeMeta } from '../model/toGraphNode';
 import { REPLACED_TOAST_ID, noteSecondLink, noteSecondPanelLink } from './secondLink';
@@ -85,17 +85,9 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
     return inputGathers(node, node && nodeMeta(node, objectInfo), input);
   }, [refs, objectInfo]);
 
-  // The subgraph port that already feeds an inner input which takes one value,
-  // if one does. The run uses the port's value and ignores a second link there,
-  // and unpacking the subgraph used to swap the two silently, so such a link is
-  // refused rather than drawn. An input that gathers keeps taking both.
-  const portFeeding = useCallback((nodeId: string, input: string): string | null => {
-    const path = refs.path.current;
-    if (path.length === 0 || gathers(nodeId, input)) return null;
-    const inputsId = `${viewPrefix(path)}${IO_INPUTS_TYPE}`;
-    const fed = refs.edges.current.find(e => e.from.node === inputsId && e.to.node === nodeId && e.to.input === input);
-    return fed ? fed.from.output : null;
-  }, [refs, gathers]);
+  const portFeeding = useCallback((nodeId: string, input: string): string | null => (
+    portFeedingInput(refs.edges.current, refs.path.current, nodeId, input, gathers(nodeId, input))
+  ), [refs, gathers]);
 
   // What the message about an input's second link needs (secondLink).
   const host = useMemo(() => ({ refs, emitEdges, objectInfo, onPushHistory, t }), [refs, emitEdges, objectInfo, onPushHistory, t]);

@@ -2350,6 +2350,8 @@ const es = {
     inviteTitle: 'Invitar colaborador',
     joinedAsEditor: 'Te has unido: puedes editar y ejecutar este flujo de trabajo.',
     joinedAsViewer: 'Te has unido como lector (solo lectura).',
+    tabUnsent: 'Aún no está en la sesión compartida: este trabajo solo está en esta página. Se envía mientras estás en la sesión y con conexión.',
+    badgeOfflineHosted: 'Sin conexión: tus cambios se envían cuando vuelva la conexión. Mantén esta página abierta.',
   },
   resolveReport: {
     checkFailed: 'No se pudieron comprobar las dependencias del flujo de trabajo. Vuelve a intentarlo antes de ejecutar.',

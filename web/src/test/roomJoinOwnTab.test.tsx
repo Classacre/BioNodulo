@@ -28,7 +28,7 @@ import { EditorWithRoom, type Editor } from './helpers/editorWithRoom';
 import { node, roomAnswers, syncFrom, tabNodes, workflow } from './helpers/roomHost';
 import '../i18n';
 
-const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'local' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
+const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'local' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example', ROOM_PROTOCOL: 2 }));
 vi.mock('../collab/config', () => transport);
 
 // The room's connection, driven by the test: what useCollab reports.

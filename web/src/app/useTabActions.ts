@@ -22,10 +22,14 @@ import { createWorkflowId } from '../utils/workflowId';
 /**
  * Whether closing a tab keeps it as a downloaded copy: anything this browser
  * cannot keep once closed. A local tab is stored as it is edited unless its
- * write is still waiting; a cloud tab is kept when its row holds it.
+ * write is still waiting; a cloud tab is kept when its row holds it. The tab
+ * of a workflow a share link let this person into has no row of theirs: work
+ * the shared session does not hold can only be kept as a file.
  */
 export function keptAsDownload(editorMode: boolean) {
-  return (state: TabSaveState, unkept: boolean) => (editorMode ? unkept && state === 'saved' : state !== 'pending');
+  return (state: TabSaveState, unkept: boolean) => (editorMode
+    ? state === 'unsent' || (unkept && state === 'saved')
+    : state !== 'pending');
 }
 
 export interface TabActionsHost {
@@ -108,9 +112,16 @@ export function useTabActions(input: TabActionsHost): TabActions {
         await saveLocalCopy(wf);
         return;
       }
+      // The row of a workflow a share link let this person into belongs to
+      // another team: a save would be refused every time, so Ctrl+S keeps the
+      // work the session does not hold as a file instead.
+      const state = saveStateOf(id);
+      if (state === 'unsent') {
+        await saveLocalCopy(wf);
+        return;
+      }
       // What a save cannot do now is said instead: nobody is signed in, or
       // the row was overtaken or deleted (its tab menu has the way out).
-      const state = saveStateOf(id);
       if (state === 'signedOut' || state === 'conflict' || state === 'gone') {
         toast.warning(t(state === 'signedOut' ? 'workflowTabs.save.signedOut'
           : state === 'conflict' ? 'workflowTabs.save.conflict' : 'workflowTabs.save.gone'));

@@ -552,12 +552,19 @@ class ComputeEstimate(ContractModel):
     rates: ComputeRates | None = None
 
 
+_ROOM_PROTOCOL_HELP = (
+    "The room protocol of the editor that asks. Editors with different numbers get rooms of their own "
+    "for the same workflow. Absent: 1, the editors from before the number existed."
+)
+
+
 class CollabTokenRequest(ContractModel):
     """Body of POST /api/collab/token. A guest may leave it out."""
 
-    model_config = example({"workflowId": _UUID})
+    model_config = example({"workflowId": _UUID, "protocol": 2})
 
     workflowId: str | None = None
+    protocol: int | None = Field(default=None, description=_ROOM_PROTOCOL_HELP)
 
 
 class CollabToken(ContractModel):
@@ -590,10 +597,11 @@ class CollabToken(ContractModel):
 class CollabJoinRequest(ContractModel):
     """Body of POST /api/collab/join."""
 
-    model_config = example({"invite": "bni_8c2d4e6f8a0b1c3d5e7f9a1b", "name": "Ada"})
+    model_config = example({"invite": "bni_8c2d4e6f8a0b1c3d5e7f9a1b", "name": "Ada", "protocol": 2})
 
     invite: str
     name: str | None = Field(default=None, description="The name a guest wants to be shown as.")
+    protocol: int | None = Field(default=None, description=_ROOM_PROTOCOL_HELP)
 
 
 class CollabGuest(ContractModel):
@@ -608,11 +616,21 @@ class CollabGuest(ContractModel):
 class CollabWorkflow(ContractModel):
     """The workflow an invite opens."""
 
-    model_config = example({"id": _UUID, "name": "Read quality", "definition": _WORKFLOW_DEFINITION})
+    model_config = example({
+        "id": _UUID, "name": "Read quality", "definition": _WORKFLOW_DEFINITION,
+        "updatedAt": "2026-11-20T09:12:44.000Z",
+    })
 
     id: str
     name: str
     definition: Workflow
+    updatedAt: str | None = Field(
+        default=None,
+        description=(
+            "The revision of the saved workflow this content is, as GET /api/workflows/{id} names it. "
+            "Absent from a website that does not say."
+        ),
+    )
 
 
 class CollabJoin(ContractModel):
@@ -626,7 +644,10 @@ class CollabJoin(ContractModel):
         "member": False,
         "role": "editor",
         "identity": {"name": "Guest 4821", "kind": "guest"},
-        "workflow": {"id": _UUID, "name": "Read quality", "definition": _WORKFLOW_DEFINITION},
+        "workflow": {
+            "id": _UUID, "name": "Read quality", "definition": _WORKFLOW_DEFINITION,
+            "updatedAt": "2026-11-20T09:12:44.000Z",
+        },
         "room": f"team:{_TEAM}:workflow:{_UUID}",
         "token": "1763631000.editor.c2lnbmF0dXJl",
         "host": "collab.example.org",

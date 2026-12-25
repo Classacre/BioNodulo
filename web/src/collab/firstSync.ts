@@ -64,7 +64,14 @@ export interface FirstSyncFacts {
   hasBase: boolean;
   /** What the room says it was last saved as. */
   stamp: RoomStamp | null;
-  /** The revision of the row the tab was loaded from or last saved to (a team member). */
+  /**
+   * The revision of the saved workflow this tab's content is: the row it was
+   * loaded from or last saved to (a team member), or the one the invitation
+   * handed it over as (a cloud guest, at the opening that followed the join).
+   * Undefined where nothing says, which is every tab on the app's own backend,
+   * a guest whose website named no revision, and a guest who comes back after
+   * a pause.
+   */
   tabRevision: string | undefined;
 }
 
@@ -99,9 +106,14 @@ export interface FirstSyncFacts {
  *    entry, since that work was made from the row. With nobody in the room an
  *    unstamped room is abandoned and the row wins, and a stamped one asks.
  *
- * A guest of a cloud room has no row. A room that is exactly a saved revision,
- * with nobody in it, and differs from what the invitation just handed over is
- * older than the row: it takes the tab. Any other room is taken.
+ * A guest of a cloud room has no row of their own, but the invitation named the
+ * revision of the saved workflow it handed over, so the same rule decides
+ * (newestOf): a room that is exactly a saved revision older than that one, with
+ * nobody in it, is the older side and takes the tab. Any other room is taken,
+ * and so is an emptied room that was saved after the invitation. Where no
+ * revision was named - a website from before it said, or a guest who comes back
+ * after a pause, whose tab is of unknown age - nothing shows the room to be the
+ * older side, and the guest takes every room that holds something.
  *
  * On the app's own backend there are no revisions. A tab that still holds what
  * it held when it last matched the room takes the room. A tab changed since:
@@ -121,12 +133,19 @@ export interface FirstSyncFacts {
  */
 export function decideFirstSync(facts: FirstSyncFacts): FirstSyncOutcome {
   const takeRoom = (): FirstSyncOutcome => (!facts.tabChanged ? 'adopt' : facts.hasBase ? 'merge' : 'askSession');
-  // The stamp of a room a team member can compare with a row, and what the comparison says.
+  const cloud = facts.role === 'cloudMember' || facts.role === 'cloudGuest';
+  // Which of the room and the tab's own saved revision is the newer side. On
+  // the app's own backend there are no revisions, so nothing says.
+  const newest = cloud ? newestOf(facts.tabRevision, facts.stamp, facts.roomContent) : 'unknown';
+  // The stamp of a room a team member can compare with a row.
   const stamp = facts.role === 'cloudMember' && facts.tabRevision !== undefined ? facts.stamp : null;
-  const newest = newestOf(facts.tabRevision, stamp, facts.roomContent);
   if (facts.roomEmpty) {
     if (facts.tabBlank || !facts.canWrite) return 'bind';
     if (newest === 'room') return takeRoom();
+    // A guest against a room that was emptied and saved as it is: only a tab
+    // the invitation named a newer revision for goes into it. A room nobody
+    // can name a save of (no stamp, or markRoomUnsaved) is filled as before.
+    if (facts.role === 'cloudGuest' && facts.stamp?.content === facts.roomContent && newest !== 'row') return takeRoom();
     if (facts.others === 0) return 'push';
     if (!facts.waited) return 'wait';
     const guest = facts.role === 'cloudGuest' || facts.role === 'localGuest';
@@ -142,7 +161,7 @@ export function decideFirstSync(facts: FirstSyncFacts): FirstSyncOutcome {
       if (stamp) return 'askSaved';
       return facts.tabBlank ? 'adopt' : 'push';
     case 'cloudGuest':
-      if (facts.others === 0 && facts.stamp?.content === facts.roomContent && !facts.tabBlank) return 'push';
+      if (facts.others === 0 && newest === 'row' && !facts.tabBlank) return 'push';
       return facts.tabBlank ? 'adopt' : takeRoom();
     case 'localHost':
     case 'localGuest':

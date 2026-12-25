@@ -32,7 +32,7 @@ import {
 } from './helpers/roomHost';
 import '../i18n';
 
-const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'cloud' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
+const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'cloud' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example', ROOM_PROTOCOL: 2 }));
 vi.mock('../collab/config', () => transport);
 
 // The room's connection, driven by the test: what useCollab reports. Like the
@@ -140,6 +140,20 @@ describe('the decision at first sync, one case per row', () => {
     ['guest of a cloud room: a room without a stamp is taken', { role: 'cloudGuest' }, 'adopt'],
     ['guest of a cloud room: edits typed before the room arrived are applied onto it',
       { role: 'cloudGuest', others: 1, tabChanged: true }, 'merge'],
+    ['guest of a cloud room: a room saved at the revision the invitation named is the newer side',
+      { role: 'cloudGuest', stamp: { revision: R2, content: 'other' } }, 'adopt'],
+    ['guest of a cloud room: a room saved after it is too, and unsaved edits of the guest are applied onto it',
+      { role: 'cloudGuest', stamp: { revision: R3, content: 'other' }, tabChanged: true }, 'merge'],
+    ['guest of a cloud room: without a revision nothing shows the room to be older, so it is taken',
+      { role: 'cloudGuest', tabRevision: undefined, stamp: { revision: R1, content: 'room' } }, 'adopt'],
+    ['guest of a cloud room: an emptied room that was saved as it is, with a newer revision in hand, takes the tab',
+      { role: 'cloudGuest', roomEmpty: true, roomContent: 'empty', stamp: { revision: R1, content: 'empty' } }, 'push'],
+    ['guest of a cloud room: the same emptied room without a revision in hand is taken',
+      { role: 'cloudGuest', roomEmpty: true, roomContent: 'empty', tabRevision: undefined, stamp: { revision: R1, content: 'empty' } },
+      'adopt'],
+    ['guest of a cloud room: an empty room nobody can name a save of is filled by the tab',
+      { role: 'cloudGuest', roomEmpty: true, roomContent: 'empty', tabRevision: undefined, stamp: { revision: R1, content: 'unsaved' } },
+      'push'],
 
     ['host: a tab changed outside the session replaces a room nobody is in',
       { role: 'localHost', tabChanged: true, hasBase: false }, 'push'],
@@ -220,6 +234,62 @@ describe('a room that outlived its last session (a team member)', () => {
     sync.start(true);
 
     expect(written).toEqual(['a']);
+    sync.stop();
+  });
+});
+
+// A guest has no row, so nothing else ever stamps the room they filled, and no
+// stamp at all means something else: a room without one that nobody is in
+// counts as abandoned, and the next member's saved row replaces it unasked.
+describe('what a guest\'s own content leaves in the room', () => {
+  const handed = workflow('wf', 'Shared', [node('a')]);
+  const typed = workflow('wf', 'Shared', [node('a'), node('typed')]);
+  const guest = (tab: TabRef, over: Parameters<typeof roomHost>[1] = {}) => roomHost(tab, {
+    role: () => 'cloudGuest',
+    openedWith: () => handed,
+    handedRevision: () => R2,
+    ...over,
+  });
+
+  it('names the revision the invitation did, of the content it handed over', () => {
+    const tab: TabRef = { current: typed };
+    const doc = new Y.Doc();
+    const sync = new RoomSync(doc, 'wf', guest(tab));
+    sync.start(true);
+
+    expect(sync.bound).toBe(true);
+    expect(roomNodes(doc)).toEqual([['a', {}], ['typed', {}]]);
+    // That revision plus what the guest typed since, which the content says.
+    expect(readRoomStamp(doc)).toEqual({ revision: R2, content: roomContentId(handed) });
+    sync.stop();
+  });
+
+  it('names no revision at all when the website named none', () => {
+    const tab: TabRef = { current: handed };
+    const doc = new Y.Doc();
+    const sync = new RoomSync(doc, 'wf', guest(tab, { handedRevision: () => undefined }));
+    sync.start(true);
+
+    const stamp = readRoomStamp(doc);
+    expect(stamp?.content).toBe('unsaved');
+    expect(Date.parse(stamp!.revision)).toBe(0);
+    sync.stop();
+  });
+
+  it('names no revision when a guest who came back keeps their own version', async () => {
+    const tab: TabRef = { current: typed };
+    const doc = arrived(roomOf(workflow('wf', 'Shared', [node('a'), node('theirs')]), { revision: R1 }));
+    const sync = new RoomSync(doc, 'wf', roomHost(tab, {
+      role: () => 'cloudGuest',
+      countOthers: () => 1,
+      ask: async () => 'mine',
+    }));
+    sync.start(true);
+    await act(async () => { await Promise.resolve(); });
+
+    expect(sync.bound).toBe(true);
+    expect(roomNodes(doc)).toEqual([['a', {}], ['typed', {}]]);
+    expect(readRoomStamp(doc)?.content).toBe('unsaved');
     sync.stop();
   });
 });

@@ -13,20 +13,9 @@ const clock = vi.hoisted(() => {
 });
 import { act } from '@testing-library/react';
 import type { Workflow } from '../types';
-import { Client, nodesOf, rng, roomNodesOf, rowNodesOf, seedRow, Sim, startClock, installSim } from './helpers/roomSim';
+import { Client, nodesOf, rng, ROOM, roomNodesOf, rowNodesOf, seedRow, Sim, startClock, installSim } from './helpers/roomSim';
 
 vi.mock('../state/logging', () => ({ logError: () => undefined }));
-// A share-link guest who comes back alone still writes an old tab into a room
-// that is exactly a saved revision; the members then take it over their saved
-// work. That defect is known and has a repair of its own: it is taken out
-// here, so that these runs show everything else. This mock goes with that repair.
-vi.mock('../collab/firstSync', async original => {
-  const real = await original<typeof import('../collab/firstSync')>();
-  return { ...real, decideFirstSync: (facts: import('../collab/firstSync').FirstSyncFacts) => {
-    const outcome = real.decideFirstSync(facts);
-    return facts.role === 'cloudGuest' && outcome === 'push' && !facts.roomEmpty ? (facts.tabChanged ? 'merge' : 'adopt') : outcome;
-  } };
-});
 const [from, count] = (process.env.ROOM_SEEDS ?? '150:10').split(':').map(Number);
 const steps = Number(process.env.ROOM_STEPS ?? 40);
 
@@ -80,7 +69,7 @@ async function run(seed: number): Promise<string[]> {
       const [dialog] = c.dialogs();
       if (!dialog) continue;
       const mine = nodesOf(c.tab);
-      const theirs = roomNodesOf(sim.room('team_wf'));
+      const theirs = roomNodesOf(sim.room(ROOM));
       for (const id of new Set([...Object.keys(mine), ...Object.keys(theirs)])) if (mine[id] !== theirs[id]) asked.add(id);
       const values = (dialog.choices ?? []).map(choice => choice.value);
       const value = values.includes('both') ? 'both' : dialog.choices?.find(choice => choice.primary)?.value ?? null;
@@ -169,8 +158,8 @@ async function run(seed: number): Promise<string[]> {
       sim.say(`${c.key} looks at another tab`);
       act(() => { if (c.api.current!.workflows.length > 1) c.api.current!.setActiveIndex(c.api.current!.workflows.findIndex(w => w.id !== 'wf')); else c.api.current!.addTab(); });
     } else if (pick === 'back' && !c.onScreen) { sim.say(`${c.key} comes back`); act(() => c.api.current!.setActiveIndex(c.api.current!.workflows.findIndex(w => w.id === 'wf'))); }
-    else if (pick === 'hibernate') { sim.say('room rebuilt over its sockets'); sim.room('team_wf').restart(true); }
-    else if (pick === 'evict') { sim.say('room restarted, sockets closed'); sim.room('team_wf').restart(false); }
+    else if (pick === 'hibernate') { sim.say('room rebuilt over its sockets'); sim.room(ROOM).restart(true); }
+    else if (pick === 'evict') { sim.say('room restarted, sockets closed'); sim.room(ROOM).restart(false); }
     else if (pick === 'third' && people.length < 3) await (third === 'window' ? start('ann-2', 'member', 'ann') : start('gus', third));
     else if (pick === 'rename' && c.onScreen && writer && r.next() < 0.3) { sim.say(`${c.key} renames ${v}`); act(() => c.api.current!.editWorkflow(c.api.current!.activeIndex, { name: `Name ${v}` })); }
     else ops -= 1;
@@ -199,7 +188,7 @@ async function run(seed: number): Promise<string[]> {
   for (const c of people) if (c.save?.phase === 'error' && !c.save.conflict) { sim.say(`${c.key} presses Retry`); act(() => c.api.current!.retryCloudSave('wf')); }
   await sim.step(3000);
   for (let i = 0; i < 200 && people.some(c => !c.connection.synced || c.save?.phase === 'pending' || c.save?.phase === 'saving'); i += 1) await sim.step(100);
-  const room = roomNodesOf(sim.room('team_wf'));
+  const room = roomNodesOf(sim.room(ROOM));
   const show = (o: unknown) => JSON.stringify(o);
   for (const c of people) {
     const tab = nodesOf(c.tab);

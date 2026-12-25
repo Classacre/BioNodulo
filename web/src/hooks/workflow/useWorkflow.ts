@@ -24,7 +24,7 @@ import i18n from '../../i18n';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { cloudConfigAtom } from '../../state/appAtoms';
-import { collabRoom, collabRoomIdAtom } from '../../state/collabSession';
+import { collabGuestWorkAtom, collabRoom, collabRoomIdAtom, type CollabGuestWork } from '../../state/collabSession';
 import { toast } from '../../state/notifications';
 import { forgetNodeStatusAtoms } from '../../state/runs';
 import type { Workflow } from '../../types';
@@ -37,6 +37,17 @@ import { rebaseEdit } from './rebaseEdit';
 import { useWorkflowValidation } from './useWorkflowValidation';
 
 const NO_SAVES: ReadonlyMap<string, TabSave> = new Map();
+
+/**
+ * Whether the work in a share-link guest's tab is not in the shared session.
+ * Either the room said so while the tab was bound to it, or the tab holds
+ * something else than what it and the room last agreed on. Nothing else in the
+ * editor knows: the tab has no row of its own and nothing of it is stored here.
+ */
+export function guestWorkUnsent(work: CollabGuestWork | null, wf: Workflow): boolean {
+  if (!work || work.id !== wf.id) return false;
+  return 'sent' in work ? !work.sent : work.key !== workflowSaveKey(wf);
+}
 
 /**
  * The open workflow tabs: which are open, which one is on screen, and the
@@ -166,9 +177,17 @@ export function useWorkflow() {
   // editor without a known account nothing can be saved, so every tab that
   // holds work is unsaved.
   useSyncExternalStore(workflowDocuments.subscribe, workflowDocuments.getVersion);
-  const dirtyKey = (cloud.signedOutWork ? workflows.filter(cloud.signedOutWork).map(wf => wf.id)
+  // A guest's tab of the workflow a share link let them into is the team's, saved by its team.
+  const inviteSession = useAtomValue(cloudInviteSessionAtom);
+  const guestRoomId = inviteSession && !inviteSession.member ? inviteSession.workflowId : null;
+  // Work of theirs the shared session does not hold is unsaved like any other.
+  const guestWork = useAtomValue(collabGuestWorkAtom);
+  const unsentGuestTab = editorMode && guestRoomId
+    ? workflows.find(wf => wf.id === guestRoomId && guestWorkUnsent(guestWork, wf))?.id ?? null : null;
+  const dirtyKey = [...(cloud.signedOutWork ? workflows.filter(cloud.signedOutWork).map(wf => wf.id)
     : editorMode ? Object.keys(cloud.saveStates)
-      : workflows.filter(wf => workflowDocuments.savedKey(wf.id) !== workflowSaveKey(wf)).map(wf => wf.id)).join('\n');
+      : workflows.filter(wf => workflowDocuments.savedKey(wf.id) !== workflowSaveKey(wf)).map(wf => wf.id)),
+  ...(unsentGuestTab ? [unsentGuestTab] : [])].join('\n');
   const dirtyIds = useMemo<ReadonlySet<string>>(() => new Set(dirtyKey ? dirtyKey.split('\n') : []), [dirtyKey]);
 
   // What each tab says about its work (see saveState.ts).
@@ -177,13 +196,11 @@ export function useWorkflow() {
   // Built anew only when some tab's state changed, not on every edit.
   const savesKey = JSON.stringify(workflows.map(wf => [
     wf.id,
-    editorMode ? cloudSaveState(cloudStates[wf.id], Boolean(signedOutWork?.(wf)))
-      : localSaveState(dirtyIds.has(wf.id), workflowDocuments.localSaveStatus(), workflowDocuments.isConflicted(wf.id)),
+    wf.id === unsentGuestTab ? 'unsent'
+      : editorMode ? cloudSaveState(cloudStates[wf.id], Boolean(signedOutWork?.(wf)))
+        : localSaveState(dirtyIds.has(wf.id), workflowDocuments.localSaveStatus(), workflowDocuments.isConflicted(wf.id)),
     workflowDocuments.savedAt(wf.id) ?? null,
   ]));
-  // A guest's tab of the workflow a share link let them into is the team's, saved by its team.
-  const inviteSession = useAtomValue(cloudInviteSessionAtom);
-  const guestRoomId = inviteSession && !inviteSession.member ? inviteSession.workflowId : null;
   const tabSaves = useMemo<ReadonlyMap<string, TabSave>>(() => new Map(
     (JSON.parse(savesKey) as Array<[string, TabSaveState, number | null]>).map(([id, state, savedAt]) => [id, {
       state, where: !editorMode ? 'local' : id === guestRoomId ? 'shared' : 'cloud', savedAt: savedAt ?? undefined,
@@ -192,12 +209,16 @@ export function useWorkflow() {
 
   // The save state of a tab as it is now, not as last rendered: what closing
   // a tab and leaving the page read after a flush.
-  const live = useRef({ editorMode, queue: cloud.queue, signedOutWork });
-  live.current = { editorMode, queue: cloud.queue, signedOutWork };
+  const live = useRef({ editorMode, queue: cloud.queue, signedOutWork, guestRoomId });
+  live.current = { editorMode, queue: cloud.queue, signedOutWork, guestRoomId };
   const saveStateOf = useCallback((id: string): TabSaveState => {
     const wf = current.current.find(item => item.id === id);
     if (!wf) return 'saved';
     const now = live.current;
+    // From the store, not from the last render: it has to be true at the
+    // moment the tab is closed or the page is left.
+    if (now.editorMode && id === now.guestRoomId
+      && guestWorkUnsent(getDefaultStore().get(collabGuestWorkAtom), wf)) return 'unsent';
     if (now.editorMode) return cloudSaveState(now.queue.getStates()[id], Boolean(now.signedOutWork?.(wf)));
     return localSaveState(workflowDocuments.savedKey(id) !== workflowSaveKey(wf), workflowDocuments.localSaveStatus(),
       workflowDocuments.isConflicted(id));
