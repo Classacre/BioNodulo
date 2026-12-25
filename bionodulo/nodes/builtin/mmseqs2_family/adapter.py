@@ -207,7 +207,6 @@ class _MMseqs2EasyClusterContract(MMseqs2ContractNode):
     CITATION_URLS = _MMseqs2EasySearchContract.CITATION_URLS
     CITATION_TEXT = _MMseqs2EasySearchContract.CITATION_TEXT
     VERSION = _MMseqs2EasySearchContract.VERSION
-    CACHE_VERSION = "17-b804f-tooldefaults"
     SHELL = True
 
     @classmethod
@@ -1340,7 +1339,6 @@ class _MMseqs2EasyTaxonomyContract(MMseqs2ContractNode):
     CITATION_URLS = [f"{DOI_URL}10.1093/bioinformatics/btab184"]
     CITATION_TEXT = "Fast and sensitive taxonomic assignment to metagenomic contigs."
     VERSION = _MMseqs2EasySearchContract.VERSION
-    CACHE_VERSION = "17-b804f-tooldefaults"
     SHELL = True
 
     @classmethod
@@ -1633,7 +1631,6 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
     CITATION_URLS = [f"{DOI_URL}10.1093/bioinformatics/btab184"]
     CITATION_TEXT = "Fast and sensitive taxonomic assignment to metagenomic contigs."
     VERSION = _MMseqs2EasySearchContract.VERSION
-    CACHE_VERSION = "17-b804f-tooldefaults"
     SHELL = True
 
     @classmethod

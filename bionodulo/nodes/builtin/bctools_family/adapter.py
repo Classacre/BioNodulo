@@ -449,11 +449,11 @@ class _BctoolsRemoveTailContract(_BctoolsBaseContract):
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
-            "required": {"reads_fastq": ("FASTQ", {"description": "FASTQ reads"})},
-            "optional": {
-                "length": ("INT", {"min": 1, "description": "Required: number of 3-prime bases to remove, 1 or more"}),
-                "script_path": cls._script_input(),
+            "required": {
+                "reads_fastq": ("FASTQ", {"description": "FASTQ reads"}),
+                "length": ("INT", {"min": 1, "description": "Number of 3-prime bases to remove, 1 or more"}),
             },
+            "optional": {"script_path": cls._script_input()},
             "hidden": {"output": ("STRING", {})},
         }
 

@@ -9,6 +9,7 @@ import pytest
 from tests.galaxy_parity._helpers import _galaxy_helper, _node_class
 from tests.support.builtin_registry import shared_builtin_registry
 from bionodulo.execution.posix_shell import posix_shell_program
+from bionodulo.workflow.validation import validate_workflow
 from tests.support.paths import posix
 
 
@@ -627,11 +628,29 @@ def test_bctools_remaining_wrappers_expose_galaxy_metadata_and_doi() -> None:
     ] is False
     assert object_info["bctools_extract_barcodes"]["input"]["optional"]["barcode_pattern"][1]["default"] == ""
     assert object_info["bctools_extract_barcodes"]["input"]["optional"]["barcode_pattern"][1]["pattern"] == "^N*X[XN]*$"
-    assert object_info["bctools_remove_tail"]["input"]["optional"]["length"][1].get("default") is None
-    assert object_info["bctools_remove_tail"]["input"]["optional"]["length"][1]["min"] == 1
+    # Without a default: one would be part of the cache key of every stored workflow.
+    remove_tail = object_info["bctools_remove_tail"]["input"]
+    assert "length" not in remove_tail["optional"]
+    assert "default" not in remove_tail["required"]["length"][1] and remove_tail["required"]["length"][1]["min"] == 1
     assert object_info["bctools_remove_spurious_events"]["input"]["optional"]["threshold"][1]["default"] == 0.1
     assert object_info["bctools_remove_spurious_events"]["input"]["optional"]["threshold"][1]["min"] == 0
     assert object_info["bctools_remove_spurious_events"]["input"]["optional"]["threshold"][1]["max"] == 1
+
+
+def test_bctools_remove_tail_says_that_it_needs_a_length() -> None:
+    node_class = _node_class("bctools_remove_tail")
+    for missing in ({}, {"length": None}, {"length": ""}):
+        assert node_class.VALIDATE_INPUTS({"reads_fastq": "reads.fastq", **missing}) == (
+            "length is required: give the number of 3-prime bases to remove"
+        )
+    assert node_class.VALIDATE_INPUTS({"reads_fastq": "reads.fastq", "length": 3}) is True
+
+    # The editor marks the step before a run is started.
+    step = {"id": "tail", "type": "bctools_remove_tail", "params": {"reads_fastq": "reads.fastq"}}
+    report = validate_workflow({"nodes": [step], "edges": []}, shared_builtin_registry())
+    assert [(issue["code"], issue["input"]) for issue in report.node_errors["tail"]] == [
+        ("missing_required_value", "length")
+    ]
 
 
 def test_bctools_remaining_wrappers_render_commands_and_outputs(tmp_path: Path) -> None:
