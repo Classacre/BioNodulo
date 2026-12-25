@@ -15,7 +15,7 @@
 // rendered after every case, and the editor is rendered once, in a hook.
 import { createElement } from 'react';
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react/pure';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildMenuItems } from '../components/canvas/canvasMenus';
 import type { MenuItem } from '../components/ui/Menu';
 import { getCommandContext } from '../commands/context';
@@ -115,6 +115,12 @@ function onlyStartUpStrings(): string[] {
 
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
 const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+
+// One editor serves every case, but the global afterEach clears localStorage
+// between them, so the language the editor started in is set again for each:
+// a component that began to read it late would otherwise fail a later case as
+// if the product were at fault.
+beforeEach(() => localStorage.setItem('bionodulo.language', 'en'));
 
 beforeAll(async () => {
   Element.prototype.scrollIntoView = vi.fn();

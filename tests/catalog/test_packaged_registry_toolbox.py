@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from bionodulo.nodes.generation.biotools_build import verify_catalog
+from bionodulo.nodes import registry_catalog
 from bionodulo.nodes.registry_catalog import DEFAULT_CATALOG, RegistryCatalog
 
 
@@ -49,15 +50,33 @@ def test_search_of_the_shipped_catalog_answers_what_its_table_would(query: str) 
     assert [entry["accession"] for entry in result["entries"]] == accessions
 
 
-def test_a_warm_search_of_the_shipped_catalog_is_quick() -> None:
+def _quickest_search(reader: RegistryCatalog, query: str, rounds: int, *, cold: bool = False) -> float:
+    """The shortest of `rounds` searches, each with the held columns dropped first if `cold`."""
+    best = float("inf")
+    for _ in range(rounds):
+        if cold:
+            registry_catalog._SEARCH_ROWS = None
+        started = time.perf_counter()
+        reader.search(query)
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+def test_a_warm_search_of_the_shipped_catalog_reads_the_table_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A search answers from the columns the first one read, not from the whole table again.
+
+    The two halves are compared with each other rather than with a number of
+    milliseconds: a computer busy with other work slows both of them together,
+    while losing the held columns shows up as the difference collapsing. It is
+    about eightfold here, so a threefold difference is asked for.
+    """
+    monkeypatch.setattr(registry_catalog, "_SEARCH_ROWS", None)
     reader = RegistryCatalog(DEFAULT_CATALOG)
     reader.search("warm up")
 
     for query in ("bwa", "alignment", "sequence", "a", "no such tool anywhere"):
-        best = float("inf")
-        for _ in range(15):
-            started = time.perf_counter()
-            reader.search(query)
-            best = min(best, time.perf_counter() - started)
-        # Reading the whole table for one query takes four times this.
-        assert best < 0.05, f"{query!r} took {best * 1000:.0f} ms at best"
+        warm = _quickest_search(reader, query, 15)
+        cold = _quickest_search(reader, query, 5, cold=True)
+        assert warm * 3 < cold, (
+            f"{query!r} took {warm * 1000:.0f} ms warm against {cold * 1000:.0f} ms having to read the table"
+        )
