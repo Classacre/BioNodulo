@@ -125,6 +125,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     },
     "csvtk_sort": {
         "inputs": {"levels": {"note": "Give the full path of each level file"}},
+        "members": 'FILES_IN_TEXT = {"levels": "name:path"}',
     },
     "csvtk_space2tab": {
         "delimited": False,

@@ -770,6 +770,7 @@ class _CiteSeqCountContract(_MappedOutputContract):
         "UMI and read counts",
         "raw FASTQ CITE-seq",
     ]
+    FILES_IN_TEXT = {"input_collection": "json"}
     RETURN_TYPES = ("YAML", "TSV", "TSV", "FILE", "TSV", "TSV", "FILE", "TSV", "CSV")
     RETURN_NAMES = (
         "report",
@@ -1802,6 +1803,7 @@ class _ChromapContract(_MappedOutputContract):
         "TagAlign",
         "4DN pairs",
     ]
+    FILES_IN_TEXT = {"paired_collection": "json"}
     RETURN_TYPES = ("BED", "TXT")
     RETURN_NAMES = ("mapping_out", "summary_out")
     REQUIRED_EXECUTABLES = ["chromap"]

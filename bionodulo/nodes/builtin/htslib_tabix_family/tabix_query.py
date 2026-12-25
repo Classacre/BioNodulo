@@ -23,6 +23,7 @@ class TabixQueryNode(HtslibTabixBase):
         "interval",
         "htslib",
     ]
+    FILES_BESIDE = {"bgzf": (".tbi", ".csi")}
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("records",)
     OUTPUT_FILENAMES = ("records.tsv",)

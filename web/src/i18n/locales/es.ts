@@ -1419,8 +1419,8 @@ const es = {
       runRetention: 'Ejecuciones terminadas que se conservan',
       runRetentionDescription: 'Cuántas ejecuciones terminadas quedan en el historial. 0 las conserva todas. Las más antiguas salen de él para siempre y sus carpetas de resultados siguen en el disco; antes de la primera eliminación se hace una copia del historial.',
       contentHashing: 'Huella de caché',
-      contentHashingDescription: 'Cómo se identifican los archivos de entrada para la caché de resultados',
-      contentHashingFast: 'Rápida (tamaño + muestras del contenido)',
+      contentHashingDescription: 'Cómo nota un paso que un archivo de entrada ha cambiado. Rápida lee enteros los archivos de hasta 64 MiB, 1 GiB en total por paso. De un archivo mayor, y de los archivos de una carpeta, lee el tamaño y tres muestras, así que no ve un cambio entre las muestras que conserve el tamaño. Fuerte lee cada byte.',
+      contentHashingFast: 'Rápida (archivos enteros hasta 64 MiB, muestras por encima)',
       contentHashingStrong: 'Fuerte (hash del contenido)',
       contentHashingOff: 'Desactivada (solo ruta)',
       envIsolation: 'Aislamiento de entorno',
@@ -2382,6 +2382,7 @@ const es = {
     withdrawn: 'Este paso se ha retirado y puede no funcionar.',
     withdrawnFails: 'Este paso se ha retirado y siempre falla. La ejecución se detendrá aquí, salvo que el flujo de trabajo continúe tras un paso fallido.',
     withdrawnToo: 'Este paso se ha retirado por el mismo motivo.',
+    textForNumber: '{{input}} contiene un texto donde este paso espera un número, y el paso lo rechaza. La ejecución se detendrá aquí, salvo que el flujo de trabajo continúe tras un paso fallido. Vuelve a escribir el número.',
     address: {
       s3Input: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso no puede descargarla: descarga http, https y ftp. Usa S3 Download en su lugar.',
       input: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso no puede descargarla: descarga http, https y ftp. Elige un archivo o indica una dirección https.',

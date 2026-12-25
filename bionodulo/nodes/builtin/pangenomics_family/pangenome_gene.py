@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.files_read import listed_in
 from bionodulo.nodes.scripts import script_path
 
 from .common import _positive_int, _repeated_stems, _split_path_list
@@ -68,6 +69,14 @@ class PangenomeGeneNode(PangenomicsCommandContract):
         if not 0 <= core_threshold <= 1:
             return "Core threshold must be between 0 and 1"
         return True
+
+    @classmethod
+    def OTHER_FILES_READ(cls, inputs: dict[str, Any]) -> list[str]:
+        """The annotation files a text file lists, which Panaroo reads in place of a single annotation file."""
+        annotations = _split_path_list(inputs.get("annotations"))
+        if len(annotations) != 1 or Path(annotations[0]).suffix.lower() in cls._ANNOTATION_SUFFIXES:
+            return []
+        return listed_in(annotations[0])
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

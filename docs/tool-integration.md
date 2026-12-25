@@ -87,6 +87,27 @@ names and the exact versions it found; the tests in
 about is offered for `linux-64` only, so a pin added here takes nothing away on
 macOS: outside the shipped templates the app installs nothing natively there.
 
+## Files a node reads
+
+A stored result is used again as long as every file the node read is unchanged.
+The engine knows the files whose path is the value of a file input. A node that
+reads any other file declares it, or a changed file gives the old result:
+
+- `FILES_IN_TEXT = {"values": "path:column"}` for an input that holds a path
+  inside a longer text. The second word is the shape of the text; the shapes are
+  listed in `bionodulo/core/files_read.py`, and an unknown one is refused when
+  the node is registered.
+- `FILES_BESIDE = {"bam": ALIGNMENT_INDEX}` for files the tool looks for next to
+  an input. Leave out an index the tool makes itself when it is missing.
+- `OTHER_FILES_READ(inputs)`, a class method, for the files a sheet or a settings
+  file names; `listed_in` reads them.
+
+A relative path in a file input or in such a text is looked for in the
+workspace, whatever the type of the input is called: a type of your own counts
+as a file as well, unless it is one of the plain ones or `ANY`. Every built-in
+node with a declaration has a case in
+`tests/execution/test_files_named_in_text.py`.
+
 ## Acceptance and further work
 
 A generated executable integration needs discovery through the ordinary API,

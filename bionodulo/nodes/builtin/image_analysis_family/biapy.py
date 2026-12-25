@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.files_read import listed_in
 from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.command_node import NodeConfigError
@@ -52,6 +53,11 @@ class BiaPyNode(CommandNode):
     PHASES = ["train_test", "train", "test"]
     MODEL_SOURCES = ["biapy", "biapy_pretrained", "bmz_pretrained"]
     OUTPUT_OPTIONS = ["raw", "post_proc", "metrics", "tcharts", "tlogs", "checkpoint"]
+
+    @classmethod
+    def OTHER_FILES_READ(cls, inputs: dict[str, Any]) -> list[str]:
+        """The images, folders and models a configuration of the person's own names."""
+        return listed_in(inputs.get("config_path"))
 
     @classmethod
     def _phase(cls, inputs: dict[str, Any]) -> str:

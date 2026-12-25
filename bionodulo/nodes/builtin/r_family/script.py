@@ -19,6 +19,7 @@ class RScriptNode(CommandNode):
     CATEGORY = "r"
     DESCRIPTION = "Execute an R script with Rscript --vanilla and expose its working directory."
     SEARCH_ALIASES = ["BioNodulo builtin", "R", "Rscript", "custom script"]
+    FILES_IN_TEXT = {"args": "words"}
     RETURN_TYPES = ("DIRECTORY",)
     RETURN_NAMES = ("output_dir",)
     REQUIRED_EXECUTABLES = ["Rscript"]

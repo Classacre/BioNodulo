@@ -3,6 +3,10 @@
 The expected digests below were captured from the engine before the key
 computation was reworked. Existing cache entries on users' machines (and in
 restored cloud cache snapshots) stay valid only while these stay identical.
+
+They changed once on purpose: in the fast mode a file between 2 MiB and
+``WHOLE_FILE_LIMIT`` is read whole, as the reference below is. A larger file
+keeps the key it had (:data:`KEYS_OF_A_LARGE_FILE`).
 """
 
 from __future__ import annotations
@@ -18,7 +22,7 @@ from bionodulo.execution.cache import CacheStore
 from bionodulo.execution.executor import WorkflowExecutor
 
 EXPECTED_STORE_KEYS: dict[tuple[str, str], str] = {
-    ("align", "fast"): "22dc5800bd38504f397aebeb03e7332c9db1779dcc265617bfdc515dda33aae5",
+    ("align", "fast"): "bbc2bebb360380f740473413b8763414f17a0fb0153f1a18d9d827b3d8633e2b",
     ("nested", "fast"): "310f0ac636c564f4442aafa1f77e903309399a2e53f9e04c8d21209de032e800",
     ("mixed", "fast"): "85e486d3dc20c5b365b2eb8d49a433e5e067937d09e499ad7313576e172e48f9",
     ("align", "strong"): "8b0673840e793bcd87171874c004c1ad9bf9905e027c9568f036c957b459b26e",
@@ -30,10 +34,17 @@ EXPECTED_STORE_KEYS: dict[tuple[str, str], str] = {
 # write its file with the line ending of the system, so they held only on Windows.
 # These are the ones the unchanged engine had given on Linux all along.
 EXPECTED_RUN_KEYS: dict[tuple[str, str], str] = {
-    ("src", "fast"): "044f36d3570a665c2f8941d30bdb1feb5dc7a595c90cf4b0b30e46e30bf27f7d",
-    ("dst", "fast"): "319f7cb0a88a41063edc6350315d67ddb55bfc093bc391b25807b017ba10db62",
+    ("src", "fast"): "a1e2d0d29c440b5344c3ed588b7cfa519f359693fce9f3ca27c4e12600f422a9",
+    ("dst", "fast"): "d14d6914df13a23a8e28c14f6791d5cbea37895d9779047710d8e810715fb10a",
     ("src", "strong"): "a1e2d0d29c440b5344c3ed588b7cfa519f359693fce9f3ca27c4e12600f422a9",
     ("dst", "strong"): "7f67bcaa6b07783131191e8079a0318c46767a62d4067b1b21a815409ba308c3",
+}
+
+# With the reference above the limit for whole files: the keys of all releases.
+KEYS_OF_A_LARGE_FILE = {
+    "align": "22dc5800bd38504f397aebeb03e7332c9db1779dcc265617bfdc515dda33aae5",
+    "src": "044f36d3570a665c2f8941d30bdb1feb5dc7a595c90cf4b0b30e46e30bf27f7d",
+    "dst": "319f7cb0a88a41063edc6350315d67ddb55bfc093bc391b25807b017ba10db62",
 }
 
 
@@ -196,6 +207,23 @@ def test_compute_key_matches_the_captured_keys(tmp_path: Path, name: str, mode: 
         assert key == _composed_key(store, fixture, mode)
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_a_file_above_the_limit_keeps_its_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    files = _write_fixture_files(tmp_path / "files")
+    monkeypatch.setattr("bionodulo.execution.cache.WHOLE_FILE_LIMIT", Path(files["reference"]).stat().st_size - 1)
+    executor = WorkflowExecutor(
+        workspace_dir=tmp_path / "ws", cache_dir=tmp_path / "cache", registry=Registry(), settings=_settings("fast"),
+    )
+    fixture = _fixtures(files)["align"]
+
+    nodes = (await executor.execute("run", _workflow(files["reference"])))["metadata"]["nodes"]
+
+    assert {name: nodes[name]["cache_key"] for name in ("src", "dst")} | {
+        "align": executor.cache.compute_key(**fixture, hash_mode="fast"),
+    } == KEYS_OF_A_LARGE_FILE
+    executor.cache.close()
 
 
 @pytest.mark.parametrize("name", ["align", "nested", "mixed"])

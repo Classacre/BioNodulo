@@ -150,10 +150,12 @@ def node_cache_key(
     It reads the input files to fingerprint them, so callers run it in a
     worker thread. The run and the dry run both ask here, and the files are
     the ones the run hands the node (see
-    :func:`~bionodulo.execution.engine.inputs.values_read_for_key`).
+    :func:`~bionodulo.execution.engine.inputs.values_read_for_key`) and the
+    ones it reads besides
+    (:func:`~bionodulo.execution.engine.inputs.files_read_besides`).
     """
     # Imported here because inputs.py imports this module.
-    from bionodulo.execution.engine.inputs import values_read_for_key
+    from bionodulo.execution.engine.inputs import files_read_besides, values_read_for_key
 
     read_params = values_read_for_key(executor.workspace_dir, node_type, node_class, params)
     read_inputs = values_read_for_key(executor.workspace_dir, node_type, node_class, inputs)
@@ -173,14 +175,22 @@ def node_cache_key(
         if isinstance(value, float) and math.isnan(value):
             return None
         is_changed = str(value)
+    read_params = without_run_plumbing(node_class, read_params)
+    read_inputs = without_run_plumbing(node_class, read_inputs)
+    try:
+        also_read = files_read_besides(node_class, {**read_inputs, **read_params})
+    except Exception:
+        logger.warning("Could not list the files %s reads; running it without the cache", node_type, exc_info=True)
+        return None
     # A workflow's value for the step's folder or the run's context never
     # reaches the node, so it does not make a different key either.
     return executor.cache.compute_key(
         node_type=node_type,
         params=without_run_plumbing(node_class, params),
         inputs=without_run_plumbing(node_class, inputs),
-        read_params=without_run_plumbing(node_class, read_params),
-        read_inputs=without_run_plumbing(node_class, read_inputs),
+        read_params=read_params,
+        read_inputs=read_inputs,
+        also_read=also_read,
         upstream_keys=upstream_keys,
         tool_version=cache_version(node_class),
         hash_mode=cache_hash_mode(executor.settings),

@@ -616,6 +616,8 @@ class BCFtoolsROHNode(CoreBCFtoolsCommandNode):
     DISPLAY_NAME = "BCFtools RoH"
     DESCRIPTION = "Detect runs of homozygosity with the bcftools HMM"
     SEARCH_ALIASES = ["BioNodulo builtin", "bcftools", "roh", "runs of homozygosity", "autozygosity"]
+    # af_file_index may be left empty when the index lies beside the file.
+    FILES_BESIDE = {"af_file": (".tbi", ".csi")}
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("roh_table",)
     OUTPUT_FILENAMES = ("roh.tsv",)

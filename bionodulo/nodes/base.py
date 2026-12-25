@@ -5,9 +5,11 @@ import abc
 import json
 import hashlib
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, ClassVar, Optional, Union
 
+from bionodulo.core.files_read import TEXT_SHAPES, text_shapes
 from bionodulo.nodes.types import file_extension_for
 
 
@@ -60,6 +62,13 @@ class BaseNode(abc.ABC):
     ENVIRONMENT: ClassVar[dict[str, Any]] = {}
     GIT_URL: ClassVar[str] = ""  # Required for custom nodes: source repository
     GIT_COMMIT: ClassVar[str] = ""  # Optional: pinned commit hash
+    # The files a node reads that no input is the path of, so that a change of
+    # one is noticed; see bionodulo/core/files_read.py for the shapes and endings.
+    # Inputs that hold a path inside a longer text, each with the shape of the text.
+    FILES_IN_TEXT: ClassVar[dict[str, str]] = {}
+    # Inputs next to whose file the node reads others, each with their endings.
+    FILES_BESIDE: ClassVar[dict[str, tuple[str, ...]]] = {}
+
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         """Declare input ports: required, optional, hidden."""
@@ -93,6 +102,11 @@ class BaseNode(abc.ABC):
         """Return a hash representing current input state for cache invalidation."""
         serialized = cls._serialize_inputs(inputs)
         return hashlib.sha256(serialized.encode()).hexdigest()[:16]
+
+    @classmethod
+    def OTHER_FILES_READ(cls, inputs: dict[str, Any]) -> Iterable[str | Path]:
+        """Further files the node reads with these *inputs*, such as those a sheet lists; one that is not there is ignored."""
+        return ()
 
     @classmethod
     def reference_cache_id(cls, inputs: dict[str, Any]) -> Optional[str]:
@@ -144,6 +158,11 @@ class BaseNode(abc.ABC):
             from bionodulo.nodes.knowledge import validate_knowledge
 
             validate_knowledge(cls.KNOWLEDGE, node_id=cls.NODE_ID)
+        for name, shape in text_shapes(cls).items():
+            if shape not in TEXT_SHAPES:
+                raise ValueError(
+                    f"{cls.NODE_ID or cls.__name__}.FILES_IN_TEXT[{name!r}] must be one of: {', '.join(TEXT_SHAPES)}"
+                )
         if not isinstance(cls.VERSION, str) or not cls.VERSION:
             raise ValueError(f"{cls.NODE_ID or cls.__name__}.VERSION must be a non-empty string")
         if not isinstance(cls.PREVIOUS_VERSIONS, list) or not all(
