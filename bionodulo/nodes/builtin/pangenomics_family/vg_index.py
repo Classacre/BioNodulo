@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.core.paths import scratch_place_refusal
+from bionodulo.nodes.graph_files import readable_graph
 
 from .common import _path_value, _positive_int, _safe_output_name, _safe_output_stem
 from .evidence import PangenomicsCommandContract
@@ -80,13 +81,16 @@ class VGIndexNode(PangenomicsCommandContract):
         gbz_index = f"{prefix}.giraffe.gbz"
         xg_index = f"{prefix}.xg"
 
+        # vg reads a GFA file as plain text and only warns about lines it does not know.
+        graph = readable_graph(inputs.get("graph_gfa", ""), out_dir)
         cmd = [
+            *graph.shell_start,
             "vg",
             "autoindex",
             "--workflow",
             workflow,
             "--gfa",
-            str(inputs.get("graph_gfa", "")),
+            graph.path,
         ]
         cmd.extend([
             "--prefix",
@@ -147,7 +151,7 @@ class VGIndexNode(PangenomicsCommandContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "graph_gfa": ("GFA", {"description": "Input pangenome graph in GFA format"}),
+                "graph_gfa": ("GFA", {"description": "Input pangenome graph in GFA format; one packed with gzip is unpacked first"}),
             },
             "optional": {
                 "workflow": ("STRING", {"default": "giraffe", "options": ["giraffe"]}),

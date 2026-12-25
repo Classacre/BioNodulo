@@ -6,6 +6,8 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.graph_files import readable_graph
+
 from .odgi_adapter import (
     ODGICommandNode,
     bash_pipeline,
@@ -43,7 +45,7 @@ class ODGIBuildNode(ODGICommandNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "gfa_graph": ("GFA", {"description": "Readable GFAv1 graph"}),
+                "gfa_graph": ("GFA", {"description": "Readable GFAv1 graph; one packed with gzip is unpacked first"}),
             },
             "optional": {
                 "threads": ("INT", {"default": 1, "min": 1}),
@@ -94,11 +96,12 @@ class ODGIBuildNode(ODGICommandNode):
     def build_argv(cls, inputs: dict[str, Any]) -> list[str]:
         output = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         graph_odgi, _stats = cls._planned_paths(inputs, output)
+        # odgi does not unpack: it finds no line it knows in a packed file and builds an empty graph with exit 0.
         command = [
             "odgi",
             "build",
             "-g",
-            str(inputs.get("gfa_graph", "")),
+            readable_graph(inputs.get("gfa_graph", ""), output).path,
             "-o",
             str(graph_odgi),
         ]
@@ -112,7 +115,10 @@ class ODGIBuildNode(ODGICommandNode):
         output = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         graph_odgi, stats = cls._planned_paths(inputs, output)
         threads = int(inputs.get("threads", 1))
-        commands = [shlex.join(cls.build_argv(inputs))]
+        commands = [
+            *readable_graph(inputs.get("gfa_graph", ""), output).script_start,
+            shlex.join(cls.build_argv(inputs)),
+        ]
         if inputs.get("validate", False):
             commands.append(shlex.join(["odgi", "validate", "-i", str(graph_odgi), "-t", str(threads)]))
         commands.append(stats_json_pipeline(graph_odgi, stats, threads))

@@ -306,6 +306,7 @@
    {"input_selector": "paired", "reads": ["@a_1.fastq", "@a_2.fastq"]},
    {"input_selector": "aligned", "aligned_input": "@a.bam", "aligned_input_index": "@a.bam.bai", "subsample_type": "coverage", "coverage": 10}
   ],
+  "samtools_fastx": [{"write_index_reads": true, "index_format": "i8i8"}],
   "seqkit_split2": [{"input_type": "paired_collection", "input_1": "@reads_1.fastq", "input_2": "@reads_2.fastq"}],
   "star_align": [{"chim_segment_min": 15}],
   "taxpasta": [{"output_format": "BIOM", "action": "merge", "infile": ["@one.tsv", "@two.tsv"]}]
@@ -446,7 +447,7 @@
    }
   },
   "no folder is made before the tool runs": {
-   "at_most": 48,
+   "at_most": 47,
    "nodes": {
     "BayeScan": "not checked against the tool yet",
     "ancombc": "not checked against the tool yet",
@@ -462,7 +463,6 @@
     "bcftools_cnv": "not checked against the tool yet",
     "bcftools_convert_from_vcf": "not checked against the tool yet",
     "bellavista_prepare": "not checked against the tool yet",
-    "biapy": "not checked against the tool yet",
     "bigscape": "not checked against the tool yet",
     "bin_refiner": "not checked against the tool yet",
     "binette": "not checked against the tool yet",
