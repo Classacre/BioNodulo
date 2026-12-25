@@ -34,10 +34,12 @@ function OutputDiff({ args, onClose }: { args?: ModalArgs['outputDiff']; onClose
   return <Modal runs={runs} initialLeftRunId={args?.leftRunId} initialRightRunId={args?.rightRunId} onClose={onClose} />;
 }
 
-function BulkParams({ workflow, args, onClose }: { workflow: Workflow; args: ModalArgs['bulkParams']; onClose: () => void }) {
+function BulkParams({ workflow, objectInfo, args, onClose }: {
+  workflow: Workflow; objectInfo: ObjectInfo; args: ModalArgs['bulkParams']; onClose: () => void;
+}) {
   const { nodes, apply } = useBulkParamApply(workflow, args.nodeIds, next => editor('editNodes')(next.nodes));
   const Modal = MODALS.bulkParams.component;
-  return <Modal nodes={nodes} onApply={apply} onClose={onClose} />;
+  return <Modal nodes={nodes} objectInfo={objectInfo} onApply={apply} onClose={onClose} />;
 }
 
 /** The saved versions of the shared workflow; restoring one replaces the open workflow for everyone in the room. */
@@ -62,7 +64,7 @@ function ExclusiveModal({ open, workflow, objectInfo }: { open: OpenModal; workf
     case 'outputDiff':
       return <OutputDiff args={open.args as ModalArgs['outputDiff'] | undefined} onClose={close} />;
     case 'bulkParams':
-      return <BulkParams workflow={workflow} args={open.args as ModalArgs['bulkParams']} onClose={close} />;
+      return <BulkParams workflow={workflow} objectInfo={objectInfo} args={open.args as ModalArgs['bulkParams']} onClose={close} />;
     case 'doctor': {
       const Modal = MODALS.doctor.component;
       return (

@@ -384,7 +384,7 @@ function hostViewIds(issue: Pick<Issue, 'path'>): string[] {
 }
 
 function sameIssues(a: readonly Issue[], b: readonly Issue[]): boolean {
-  return a.length === b.length && a.every((issue, index) => issue.id === b[index].id && issue.stale === b[index].stale);
+  return a.length === b.length && a.every((issue, index) => issue.id === b[index].id && issue.title === b[index].title && issue.stale === b[index].stale);
 }
 
 // One atom per node on the canvas, kept while a node shows it: nodes come and

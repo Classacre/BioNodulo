@@ -2,13 +2,14 @@
 // input nothing fills, on the node or, for a subgraph node, inside it. A value
 // that will most likely fail there, without being sure to, gets the quieter
 // mark of a warning, and so does a step that was withdrawn, with the reason.
-// Its name says what to do; the Issues panel lists the same.
+// Its name says what to do, on a subgraph node with the title of the node
+// inside; the Issues panel lists the same.
 
 import '../../styles/ux/issues.css';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../../components/ui/Icon';
-import { useNodeIssues } from './issuesStore';
+import { issueViewId, useNodeIssues } from './issuesStore';
 
 /** The inputs of a node (by its canvas id) that need a link before the workflow can run. */
 export function useNodeIssueInputs(viewId: string): ReadonlySet<string> {
@@ -26,8 +27,12 @@ export default function NodeIssueMark({ nodeId }: { nodeId: string }) {
   const shown = blockers.length > 0 ? blockers : issues.filter(issue => issue.kind === 'value' || issue.kind === 'withdrawn');
   if (shown.length === 0) return null;
   const { severity } = shown[0];
-  const label = shown
-    .map(issue => [t(issue.message.key, issue.message.values), issue.kind === 'withdrawn' && issue.detail].filter(Boolean).join(' ')).join('; ');
+  // Of steps withdrawn for one reason, which stand together, the last gives it.
+  const label = shown.map((issue, index) => [
+    issueViewId(issue) !== nodeId && issue.title && `${issue.title}:`,
+    t(issue.message.key, issue.message.values),
+    issue.kind === 'withdrawn' && issue.detail !== shown[index + 1]?.detail && issue.detail,
+  ].filter(Boolean).join(' ')).join('; ').replace(/\.; /g, '. ');
   return (
     <span className="bio-node-issue-mark" data-severity={severity} role="img" aria-label={label} title={label}>
       <Icon name={severity === 'blocker' ? 'warning' : 'info'} size={11} />

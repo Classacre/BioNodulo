@@ -1,7 +1,7 @@
 // A step whose type was withdrawn, as a row of the issue list. The sentences
 // are the engine's own: tests/test_withdrawn_steps.py asserts that validation
 // writes exactly those of the fixture both sides read.
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fixture from '../../../tests/fixtures/withdrawn_steps.json';
@@ -88,9 +88,47 @@ describe('a withdrawn step', () => {
       const { container, unmount } = render(<NodeIssueMark nodeId={nodeId} />);
       const mark = container.querySelector<HTMLElement>('.bio-node-issue-mark');
       expect(mark?.dataset.severity).toBe('warning');
-      expect(mark?.title).toMatch(/^This step was withdrawn and may not run\. No conda channel /);
+      expect(mark?.title).toMatch(nodeId === 'calling'
+        ? /^DeepVariant: This step was withdrawn and may not run\. No conda channel /
+        : /^This step was withdrawn and may not run\. No conda channel /);
       unmount();
     }
+  });
+
+  it('is named by the mark of its subgraph node, which gives a reason that several steps share once', () => {
+    const inner = (id: string, type: string, title: string) => ({ id, type, position: [0, 0], params: {}, ui: { title } });
+    const group = (steps: ReturnType<typeof inner>[]): Workflow => ({
+      ...workflow,
+      nodes: [{ id: 'calling', type: 'subgraph', position: [0, 0], params: { workflow: { nodes: steps, edges: [] } } }] as unknown as WorkflowNode[],
+    });
+    const quiet = Object.fromEntries(['deepvariant', 'emboss_eprimer32'].map(type => [type, { ...catalogue[type], input_types: {} }]));
+    const open = group([inner('a', 'deepvariant', 'Call tumour'), inner('p', 'emboss_eprimer32', 'Primers'), inner('b', 'deepvariant', 'Call normal')]);
+    show(open, quiet);
+    const warning = (id: string, type: string, reason: string) => `Subgraph 'calling': Node '${id}' (${type}) was withdrawn: ${reason}`;
+    publishEngineErrors(open, { warnings: [
+      warning('a', 'deepvariant', 'No program.'), warning('p', 'emboss_eprimer32', 'Old release.'), warning('b', 'deepvariant', 'No program.'),
+    ] });
+    const { container } = render(<NodeIssueMark nodeId="calling" />);
+    const title = () => container.querySelector<HTMLElement>('.bio-node-issue-mark')?.title;
+    expect(title()).toBe('Call tumour: This step was withdrawn and may not run. Call normal: This step was withdrawn and may not run. No program. '
+      + 'Primers: This step was withdrawn and may not run. Old release.');
+  });
+
+  it('is named by the title it has now when an input is missing inside the subgraph', () => {
+    const inside = (title: string): Workflow => ({
+      ...workflow,
+      nodes: [{
+        id: 'calling', type: 'subgraph', position: [0, 0],
+        params: { workflow: { nodes: [{ id: 'a', type: 'needy', position: [0, 0], params: {}, ui: { title } }], edges: [] } },
+      }] as unknown as WorkflowNode[],
+    });
+    const needy = { needy: { id: 'needy', display_name: 'Needy', category: '', input_types: { required: { reads: { type: 'FASTQ' } } } } } as unknown as ObjectInfo;
+    show(inside('First'), needy);
+    const { container } = render(<NodeIssueMark nodeId="calling" />);
+    const title = () => container.querySelector<HTMLElement>('.bio-node-issue-mark')?.title;
+    expect(title()).toBe('First: Connect Reads');
+    act(() => show(inside('Second'), needy));
+    expect(title()).toBe('Second: Connect Reads');
   });
 
   it('is gone with its step, says no more than the engine did, and is left out for a step that is not there', () => {
