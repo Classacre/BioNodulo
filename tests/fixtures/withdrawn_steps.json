@@ -23,5 +23,19 @@
     "Node 'primers' (emboss_eprimer32) was withdrawn: eprimer32 starts the program primer32_core, which is primer3 2.2.3 under another name. No conda channel has that version, and the emboss package does not bring it. Use EMBOSS eprimer3 instead.",
     "Node 'call_b' (deepvariant) was withdrawn: No conda channel has the program run_deepvariant: the deepvariant package installs only dv_make_examples.py, dv_call_variants.py and dv_postprocess_variants.py, which take other options. The step works only on a computer where run_deepvariant was installed by hand.",
     "Subgraph 'calling': Node 'call_c' (deepvariant) was withdrawn: No conda channel has the program run_deepvariant: the deepvariant package installs only dv_make_examples.py, dv_call_variants.py and dv_postprocess_variants.py, which take other options. The step works only on a computer where run_deepvariant was installed by hand."
-  ]
+  ],
+  "always_fails": {
+    "workflow": {
+      "nodes": [
+        {"id": "scan", "type": "vcflib_ihs", "params": {"input": "calls.vcf.gz", "target": "0,1", "region": "chr1", "type": "GT"}},
+        {"id": "call_a", "type": "deepvariant", "params": {}},
+        {"id": "off", "type": "vcflib_ihs", "params": {}, "ui": {"muted": true}}
+      ],
+      "edges": []
+    },
+    "warnings": [
+      "Node 'scan' (vcflib_ihs) was withdrawn: iHS cannot give a right result: vcflib 1.0.13 to 1.0.15 lose the second haplotype of every sample, so it crashes. This step always fails: the run will stop there, unless the workflow goes on after a failed step.",
+      "Node 'call_a' (deepvariant) was withdrawn: No conda channel has the program run_deepvariant: the deepvariant package installs only dv_make_examples.py, dv_call_variants.py and dv_postprocess_variants.py, which take other options. The step works only on a computer where run_deepvariant was installed by hand."
+    ]
+  }
 }

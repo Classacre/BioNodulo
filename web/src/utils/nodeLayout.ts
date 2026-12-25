@@ -101,6 +101,17 @@ export function parseNumericWidgetValue(value: string, type: string): number | u
 }
 
 /**
+ * The option a choice names, as the catalogue gives it: the browser hands over
+ * its text. A parameter that is a number gets a number also where the
+ * catalogue writes its options as text; the empty choice is no value.
+ */
+export function chosenValue(spec: InputSpec, text: string): string | number | undefined {
+  const chosen = spec.options?.find(option => String(option) === text);
+  if (typeof chosen !== 'string' || (spec.type !== 'INT' && spec.type !== 'FLOAT')) return chosen;
+  return parseNumericWidgetValue(chosen, spec.type) ?? chosen;
+}
+
+/**
  * Input File is a source node: users must be able to type/paste its path even
  * though `file` remains a FILE port so workspace drops and graph links work.
  * Keep this exception narrow; ordinary FILE inputs should be supplied by an

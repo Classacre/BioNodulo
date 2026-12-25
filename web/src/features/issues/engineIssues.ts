@@ -86,10 +86,15 @@ function addressIssue(text: string, severity: IssueSeverity, workflow: Workflow,
 /** A step whose type was withdrawn, as the engine words it (_check_level in bionodulo/workflow/validation.py). */
 const WITHDRAWN = /^((?:Subgraph '[^']*': )*)Node '([^']*)' \([^)]*\) was withdrawn(?:: ([^]*))?$/;
 
+/** The end of the reason when the step can only fail (_ALWAYS_FAILS in bionodulo/workflow/validation.py). */
+const ALWAYS_FAILS = / ?This step always fails: the run will stop there, unless the workflow goes on after a failed step\.$/;
+
 /**
  * A step whose type was withdrawn: it may still work where its tool was
- * installed by hand, so nothing stops the run. The row leads to the step, also
- * inside a subgraph. Null for any other text, and when the node is not there.
+ * installed by hand, or the row says that the run will stop there. It is a
+ * warning either way, because the step may stand in a branch that never runs.
+ * The row leads to the step, also inside a subgraph. Null for any other text,
+ * and when the node is not there.
  */
 function withdrawnIssue(text: string, workflow: Workflow, objectInfo: ObjectInfo): EngineIssue | null {
   const [, hosts, nodeId, reason] = WITHDRAWN.exec(text) ?? [];
@@ -98,6 +103,7 @@ function withdrawnIssue(text: string, workflow: Workflow, objectInfo: ObjectInfo
   const step = nodeNamed([...path, nodeId].join('/'), workflow, objectInfo);
   if (!step) return null;
   const inside = path.length > 0;
+  const detail = reason?.replace(ALWAYS_FAILS, '');
   return {
     issue: {
       id: issueId('withdrawn', path, nodeId),
@@ -106,8 +112,8 @@ function withdrawnIssue(text: string, workflow: Workflow, objectInfo: ObjectInfo
       nodeId: step.nodeId,
       ...(inside ? { path } : {}),
       title: step.title,
-      message: { key: 'issues.withdrawn' },
-      ...(reason ? { detail: reason } : {}),
+      message: { key: detail === reason ? 'issues.withdrawn' : 'issues.withdrawnFails' },
+      ...(detail ? { detail } : {}),
     },
     foundIn: contentOf(workflow, inside ? undefined : step.nodeId),
     ...(inside ? { whole: true } : {}),

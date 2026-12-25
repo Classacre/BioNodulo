@@ -2380,6 +2380,7 @@ const es = {
     engine: '{{text}}',
     cycle: 'Conexión en círculo: {{nodes}}. Quita uno de los enlaces entre ellos.',
     withdrawn: 'Este paso se ha retirado y puede no funcionar.',
+    withdrawnFails: 'Este paso se ha retirado y siempre falla. La ejecución se detendrá aquí, salvo que el flujo de trabajo continúe tras un paso fallido.',
     withdrawnToo: 'Este paso se ha retirado por el mismo motivo.',
     address: {
       s3Input: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso no puede descargarla: descarga http, https y ftp. Usa S3 Download en su lugar.',
@@ -2509,6 +2510,10 @@ const es = {
     applyToNodes_other: 'Aplicar a {{count}} nodos',
     resetFieldTitle: 'No cambiar este parámetro',
     variesPlaceholder: '[varios]',
+    clearedPlaceholder: '[vacío]',
+    notABoolean: 'Introduce true o false',
+    notAChoice: 'Introduce una de estas opciones: {{options}}',
+    notChoices: 'Introduce una o más opciones, separadas por comas: {{options}}',
     appliedTitle: 'Edición masiva aplicada',
     appliedParamCount_one: '{{count}} parámetro',
     appliedParamCount_other: '{{count}} parámetros',
