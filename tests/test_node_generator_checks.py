@@ -14,11 +14,14 @@ what an EMBOSS node offers.
 
 from __future__ import annotations
 
+import ast
+import re
 import runpy
 import shutil
 import sys
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -607,3 +610,121 @@ def test_a_correction_that_fits_nothing_stops_the_generator(
         generator.build_node(  # type: ignore[attr-defined]
             "tool", "make", page, "0" * 64, "v1",
             options={"base_class": "ToolBase", "input_port": "input", "tabular": False, "output_mode": "none"})
+
+
+def test_a_flag_named_like_an_argument_of_the_engine_gets_another_name() -> None:
+    """The executor calls run(context=ctx, **values): an input called context would end every run."""
+    from bionodulo.execution.engine.node_policy import RUN_PLUMBING
+
+    generator = _generator()
+    options = {"base_class": "ToolBase", "input_port": "input", "tabular": False, "output_mode": "none"}
+    flags = "".join(f"      --{name.replace('_', '-')} int  a number\n" for name in sorted(RUN_PLUMBING))
+    page = generator.parse_help(f"find things\n\nUsage:\n  tool grep [flags]\n\nFlags:\n{flags}")  # type: ignore[attr-defined]
+
+    body, info = generator.build_node("tool", "grep", page, "0" * 64, "v1", options=options)  # type: ignore[attr-defined]
+
+    class ToolBase:
+        pass
+
+    names: dict[str, Any] = {"Any": Any, "ToolBase": ToolBase, "__name__": "tool_grep"}
+    source = body.replace("from .adapter import ToolBase\n", "").replace("from __future__ import annotations\n", "")
+    exec(compile(source, "tool_grep.py", "exec"), names)
+    node = names["ToolGrepNode"]
+    declared = {name for section in node.INPUT_TYPES().values() for name in section}
+
+    assert declared & RUN_PLUMBING == set()
+    assert info["flags_renamed"] == {name.replace("_", "-"): f"{name}_flag" for name in RUN_PLUMBING}
+    # The tool still gets its own option.
+    assert node.render_command({"input": "a.txt", "context_flag": 3}) == ["tool", "grep", "--context", "3", "a.txt"]
+
+
+def test_a_correction_of_a_renamed_flag_reaches_the_input_under_its_new_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    generator = _generator()
+    monkeypatch.setitem(generator.CORRECTIONS, "tool_grep", {"inputs": {"context": {"whole": True}}})  # type: ignore[attr-defined]
+    page = generator.parse_help(  # type: ignore[attr-defined]
+        "find things\n\nUsage:\n  tool grep [flags]\n\nFlags:\n      --context float  lines around a hit\n")
+
+    body, _info = generator.build_node(  # type: ignore[attr-defined]
+        "tool", "grep", page, "0" * 64, "v1",
+        options={"base_class": "ToolBase", "input_port": "input", "tabular": False, "output_mode": "none"})
+
+    assert "    WHOLE_NUMBERS = ('context_flag',)\n" in body
+    assert "'context'" not in body
+
+
+@pytest.mark.parametrize("correction", [
+    {"inputs": {"context": {"type": "INT", "description": "lines around a hit"}}},
+    {"arguments": ("input", "output_dir"), "inputs": {"output_dir": {"type": "STRING", "description": "a folder"}}},
+])
+def test_an_added_input_named_like_an_argument_of_the_engine_stops_the_generator(
+    correction: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    generator = _generator()
+    monkeypatch.setitem(generator.CORRECTIONS, "tool_grep", correction)  # type: ignore[attr-defined]
+    page = generator.parse_help(  # type: ignore[attr-defined]
+        "find things\n\nUsage:\n  tool grep [flags]\n\nFlags:\n      --name string  sample name\n")
+
+    with pytest.raises(ValueError, match="is a name the engine hands the node itself"):
+        generator.build_node(  # type: ignore[attr-defined]
+            "tool", "grep", page, "0" * 64, "v1",
+            options={"base_class": "ToolBase", "input_port": "input", "tabular": False, "output_mode": "none"})
+
+
+def test_the_emboss_generator_knows_every_name_the_engine_hands_a_node() -> None:
+    from bionodulo.execution.engine.node_policy import RUN_PLUMBING
+
+    assert set(_emboss().ENGINE_OWN_ARGUMENTS) == RUN_PLUMBING  # type: ignore[attr-defined]
+
+
+def _described(entry: dict[str, object], monkeypatch: pytest.MonkeyPatch, information: str = "Codes to show") -> str:
+    """The text the generator writes for a list of forty named codes, with this correction."""
+    generator = _emboss()
+    monkeypatch.setitem(generator.CORRECTIONS, "emboss_lister", entry)  # type: ignore[attr-defined]
+    values = ";".join(f"{number}:Genetic code number {number}" for number in range(40))
+    program = generator.parse_acd("\n".join([  # type: ignore[attr-defined]
+        "application: lister [", '  documentation: "List things"', "]",
+        "section: input [", '  type: "page"', "]",
+        "  seqall: sequence [", '    parameter: "Y"', "  ]",
+        "  list: table [", f'    information: "{information}"', '    default: "0"', f'    values: "{values}"', "  ]",
+        "endsection: input"]))
+    body, _info = generator.generate("lister", program, set(), set(), "0" * 64, "emboss 6.6.0")  # type: ignore[attr-defined]
+    line = next(line for line in body.splitlines() if line.strip().startswith('"table":'))
+    return ast.literal_eval(line.strip().rstrip(",").split(": ", 1)[1])[1]["description"]
+
+
+REMARK = "The table of the sequence itself wins over this one " + "whenever the entry names it, " * 3 + "so look there first"
+
+
+@pytest.mark.parametrize("entry", [
+    {"note": REMARK},
+    {"no_effect": REMARK},
+    {"note": REMARK, "no_effect": "the program reads it and drops it"},
+])
+def test_what_a_correction_adds_leaves_the_values_whole(entry: dict[str, object], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The values were fitted to the room first and the remark, added after them, was cut mid-word."""
+    description = _described({"inputs": {"table": entry}}, monkeypatch)
+
+    assert len(description) <= 300
+    assert description.startswith("Codes to show. Values: 0 = Genetic code number 0, ")
+    assert description.endswith(str(entry.get("no_effect") or entry["note"]))
+    values, remark = description.split(" ...", 1)
+    assert re.fullmatch(r"Codes to show\. Values:( \d+ = Genetic code number \d+,)+", values)
+    assert remark.startswith((" The table", " Has no effect: "))
+
+
+def test_a_list_without_room_for_one_value_names_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = "Codes to show " + "in the report " * 18
+    assert _described({}, monkeypatch, information=text.strip()) == text.strip()
+
+
+@pytest.mark.parametrize("entry", [
+    {"inputs": {"table": {"note": "word " * 60}}},
+    {"inputs": {"table": {"description": "word " * 61}}},
+    {"inputs": {"extra": {"type": "FILE", "description": "word " * 61}}},
+    {"description": "word " * 61},
+])
+def test_a_text_that_does_not_fit_stops_the_generator(entry: dict[str, object], monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(SystemExit) as refusal:
+        _described(entry, monkeypatch)
+
+    assert "where 300 fit" in str(refusal.value)

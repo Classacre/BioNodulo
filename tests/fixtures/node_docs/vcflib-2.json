@@ -164,7 +164,7 @@
   "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/scripts/vcfregionreduce_pipe"
  },
  {
-  "finding": "N0762",
+  "finding": "cp6-690",
   "node": "vcflib_vcfld",
   "inputs": {
    "input": "{tmp}/a.vcf",
@@ -174,16 +174,9 @@
    "window": "50",
    "derived": "yes"
   },
-  "has": [
-   "--type\nGL"
-  ],
-  "lacks": [
-   "--window",
-   "\n-d\n",
-   "--derived"
-  ],
-  "why": "The tool reads both options and uses neither.",
-  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfld.cpp"
+  "refuses": "lose the second haplotype of every sample",
+  "why": "src/phase.cpp appends both alleles of a genotype to the first haplotype of the sample, so the second one stays empty.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/phase.cpp"
  },
  {
   "finding": "N0763",
@@ -445,5 +438,72 @@
   "refuses": "use an uncompressed VCF file",
   "why": "The tool reads standard input as plain text and finds no header in a compressed file.",
   "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/Variant.h"
+ },
+ {
+  "finding": "cp6-694",
+  "node": "vcflib_wcfst",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0,1,2,3",
+   "background": "4,5,6,7,8",
+   "type": "GT"
+  },
+  "refuses": "Input 'target' names 4 samples",
+  "why": "The tool leaves out every site where a group has fewer than five samples, so the table was empty.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/wcFst.cpp"
+ },
+ {
+  "finding": "cp6-694",
+  "node": "vcflib_wcfst",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0,1,2,3,4",
+   "background": "5",
+   "type": "GT"
+  },
+  "refuses": "Input 'background' names 1 sample,",
+  "why": "The tool leaves out every site where a group has fewer than five samples, so the table was empty.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/wcFst.cpp"
+ },
+ {
+  "finding": "cp6-694",
+  "node": "vcflib_wcfst",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0, 1,2,3,3",
+   "background": "4,5,6,7,8",
+   "type": "GT"
+  },
+  "refuses": "Input 'target' names 4 samples",
+  "why": "The tool counts a number that is given twice once.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/wcFst.cpp"
+ },
+ {
+  "finding": "cp6-694",
+  "node": "vcflib_wcfst",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0-4",
+   "background": "5,6,7,8,9",
+   "type": "GT"
+  },
+  "refuses": "Input 'target' names 0 samples",
+  "why": "The tool knows no ranges: it reads the first number only.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/wcFst.cpp"
+ },
+ {
+  "finding": "cp6-694",
+  "node": "vcflib_wcfst",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0, 1,2,3,4",
+   "background": "5,6,7,8,9",
+   "type": "GT"
+  },
+  "has": [
+   "--background\n5,6,7,8,9"
+  ],
+  "why": "Five samples in each group are enough.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/wcFst.cpp"
  }
 ]

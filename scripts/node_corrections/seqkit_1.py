@@ -2,6 +2,9 @@
 
 from typing import Any
 
+# The input update_faidx of the commands that read through an index.
+ALWAYS_A_NEW_INDEX = "the step always makes a new index in its own folder"
+
 CORRECTIONS: dict[str, dict[str, Any]] = {
     "seqkit_amplicon": {
         "inputs": {"primer_file": {"path": "file"}},
@@ -16,6 +19,8 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
             "exclude_ids": {"path": "file"},
             "range_min": {"note": "0, the shown default, sets no limit"},
             "range_max": {"note": "0, the shown default, sets no limit"},
+            "tool": {"note": "AlnContext reads its Ref file through the index <Ref>.seqkit.fai, which it leaves beside that "
+                             "file and uses again: delete the index after the file has changed"},
         },
         # cmd/bam.go prints tables, histograms and statistics to stderr; its -o file only gets BAM records or
         # names the bundle folder, and the toolbox opens it only for reading.
@@ -75,23 +80,17 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
             "region_file": {"path": "file", "note": "Without it the result is the FASTA index"},
             "ignore_case": {"note": "Only used with region_file"},
             "use_regexp": {"note": "Only used with region_file"},
+            "update_faidx": {"no_effect": ALWAYS_A_NEW_INDEX},
         },
         # cmd/faidx.go writes the index next to the file it reads, and with no region that is all it does.
         "extra": """
-            if not inputs.get("region_file"):
-                # It reads a link in the step's own folder, so the index lands there and is the result.
-                source = str(inputs.get("sequence", ""))
-                link = str(output_dir / Path(source).name)
-                command = command[:-2]
-                if not inputs.get("update_faidx"):
-                    # An index left by an earlier run of this step must not be read again.
-                    command.append("--update-faidx")
-                command = ["ln", "-sfn", source, link, "&&", *command]
-                inputs = {**inputs, "sequence": link}
+            if inputs.get("region_file"):
+                command, inputs = cls.with_its_own_index(command, inputs)
+            else:
+                # The index is the result, so the link stands in the folder of the results.
+                command, inputs = cls.with_its_own_index(command[:-2], inputs, output_dir)
         """,
         "members": """
-            SHELL = True
-
             @classmethod
             def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
                 planned = super().PLAN_OUTPUTS(inputs, output_dir)
@@ -101,7 +100,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
                 suffix = ".seqkit.fai" if inputs.get("full_head") else ".fai"
                 return [planned[0].with_name(f"{Path(str(inputs.get('sequence') or '')).name}{suffix}")]
         """,
-        "cache": "2.13.0-index",
+        "cache": "2.13.0-new-index",
     },
     "seqkit_fish": {
         # cmd/fish.go prints the hits to stderr; its out file only gets the records of --pass.

@@ -1782,43 +1782,6 @@
   "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/smoother.cpp"
  },
  {
-  "finding": "N0761",
-  "node": "vcflib_vcfld",
-  "inputs": {
-   "input": "{tmp}/a.vcf",
-   "target": "0",
-   "background": "1",
-   "type": "GL",
-   "external": "yes"
-  },
-  "has": [
-   "\n-e\n"
-  ],
-  "lacks": [
-   "--external",
-   "yes"
-  ],
-  "why": "The option is a switch; its long form swallows or ignores a value.",
-  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfld.cpp"
- },
- {
-  "finding": "N0761",
-  "node": "vcflib_vcfld",
-  "inputs": {
-   "input": "{tmp}/a.vcf",
-   "target": "0",
-   "background": "1",
-   "type": "GL",
-   "external": "target"
-  },
-  "lacks": [
-   "\n-e\n",
-   "--external"
-  ],
-  "why": "The option is a switch, so any text turned it on.",
-  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfld.cpp"
- },
- {
   "finding": "N0757",
   "node": "vcflib_vcfroc",
   "inputs": {

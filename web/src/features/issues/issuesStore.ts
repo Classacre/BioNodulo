@@ -23,7 +23,7 @@ import { runContentKey } from '../runs/foreignContent';
 import type { PanelBadge } from '../panels/panelRegistry';
 import { checkGraph, nodeTitleOf } from './graphChecks';
 
-export type IssueKind = 'connection' | 'value' | 'tools' | 'host' | 'run';
+export type IssueKind = 'connection' | 'value' | 'withdrawn' | 'tools' | 'host' | 'run';
 export type IssueSeverity = 'blocker' | 'warning';
 
 /** A text as a locale key and the values it is filled with. */
@@ -54,7 +54,7 @@ export interface Issue {
   /** The bold part of the row: the node's title, or the tool's name. */
   title: string;
   message: IssueText;
-  /** What a run or a tool said, shown as it came. */
+  /** What a run or a tool said, or why a step was withdrawn, shown as it came. */
   detail?: string;
   /** A tool issue: the titles of the nodes that need the tool. */
   neededBy?: string[];
@@ -66,7 +66,7 @@ export interface Issue {
 }
 
 /** The order the panel's sections and the next-issue command follow. */
-export const ISSUE_KINDS: readonly IssueKind[] = ['connection', 'value', 'tools', 'host', 'run'];
+export const ISSUE_KINDS: readonly IssueKind[] = ['connection', 'value', 'withdrawn', 'tools', 'host', 'run'];
 
 /** The kinds the run gate stops at. */
 export const GATED_KINDS: ReadonlySet<IssueKind> = new Set(['connection', 'value']);
@@ -401,7 +401,7 @@ export function issuesForNodeAtomFamily(viewId: string): Atom<Issue[]> {
   if (cached) return cached.atom;
   const created = selectAtom(
     issuesAtom,
-    issues => issues.filter(issue => (issue.kind === 'connection' || issue.kind === 'value' || issue.kind === 'run')
+    issues => issues.filter(issue => issue.kind !== 'tools' && issue.kind !== 'host'
       && (issueViewId(issue) === viewId || hostViewIds(issue).includes(viewId))),
     sameIssues,
   );

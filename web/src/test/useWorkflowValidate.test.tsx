@@ -94,6 +94,18 @@ describe('useWorkflow validate', () => {
     expect(listed()).toEqual([]);
   });
 
+  it('lists a withdrawn step of an answer that finds nothing else', async () => {
+    const { result } = renderHook(() => useWorkflow());
+    const calling: Workflow = { ...workflow, nodes: [{ id: 'call', type: 'deepvariant', position: [0, 0], params: {} }] };
+    clientMocks.apiPost.mockResolvedValueOnce({
+      valid: true, errors: [], warnings: ["Node 'call' (deepvariant) was withdrawn: No channel has it."], node_errors: {}, graph_errors: [],
+    });
+    await act(async () => { await expect(result.current.validate(calling)).resolves.toMatchObject({ valid: true }); });
+    expect(getDefaultStore().get(engineIssuesAtom).found.map(({ issue }) => issue)).toEqual([
+      expect.objectContaining({ kind: 'withdrawn', severity: 'warning', nodeId: 'call', detail: 'No channel has it.' }),
+    ]);
+  });
+
   it('says what is wrong with a required value that holds only asterisks, and asks for one that is not set', async () => {
     const { result } = renderHook(() => useWorkflow());
     const answer = (message: string) => ({

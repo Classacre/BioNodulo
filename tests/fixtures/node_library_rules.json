@@ -221,6 +221,7 @@
   "seqkit_sample2": {"number": 10},
   "seqkit_sliding": {"step": 5, "window": 10},
   "seqkit_sort": {"input": "@reads.fastq"},
+  "seqkit_split": {"by_size": 10},
   "seqkit_subseq": {"region": "1:12"},
   "seqsero2": {"read1": "@", "read2": "@"},
   "snippy": {"fastq_input1": "@", "fastq_input2": "@"},
@@ -242,10 +243,10 @@
   "ucsc_wigtobigwig": {"index_len_path": "/data/hg38.len"},
   "unicycler": {"unpaired": "@"},
   "unikmer_grep": {"query": "ACGT"},
-  "vcflib_meltehh": {"position": 100},
   "vcflib_vcfentropy": {"window_size": "10"},
   "vcflib_vcffilter": {"info_filter": "DP > 10"},
   "vcflib_vcfintersect": {"region": "chr1:1-10"},
+  "vcflib_wcfst": {"target": "0,1,2,3,4", "background": "5,6,7,8,9"},
   "vep": {"cache_dir": {"@113_GRCh38/": ["info.txt"]}},
   "vep_annotate": {"cache_dir": {"@113_GRCh38/": ["info.txt"]}},
   "vg_map": {"gbz_index": "@", "minimizer_index": "@", "distance_index": "@", "zipcode_index": "@"},
@@ -315,14 +316,19 @@
  },
  "exceptions": {
   "every node starts": {
-   "at_most": 6,
+   "at_most": 11,
    "nodes": {
     "kallisto_quant": "needs real file content",
     "proteinmpnn_design": "needs real file content",
     "salmon_quant": "needs real file content",
     "tximport_salmon": "needs real file content",
     "tximport_stringtie": "needs real file content",
-    "vcflib_vcfjoincalls": "the tool cannot run at this version, the node says so"
+    "vcflib_haplrt": "the tool cannot run at this version, the node says so",
+    "vcflib_ihs": "the tool cannot run at this version, the node says so",
+    "vcflib_meltehh": "the tool cannot run at this version, the node says so",
+    "vcflib_sequencediversity": "the tool cannot run at this version, the node says so",
+    "vcflib_vcfjoincalls": "the tool cannot run at this version, the node says so",
+    "vcflib_vcfld": "the tool cannot run at this version, the node says so"
    }
   },
   "no argument without a value": {

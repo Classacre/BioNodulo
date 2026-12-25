@@ -159,6 +159,29 @@ describe('labels and choices', () => {
     }
   });
 
+  it.each<[string, InputSpec, string, unknown]>([
+    ['a whole number', { type: 'INT', default: 33, options: [33, 64] }, '64', 64],
+    ['a number with a fraction', { type: 'FLOAT', default: 1, options: [0.5, 1] }, '0.5', 0.5],
+    ['a number the catalogue writes as text', { type: 'INT', default: 1, options: ['1', '4'] }, '4', 4],
+    ['zero', { type: 'INT', default: 1, options: [0, 1] }, '0', 0],
+    ['a word in place of a number', { type: 'INT', default: 1, options: ['auto', '1'] }, 'auto', 'auto'],
+    ['a text that looks like a number', { type: 'STRING', default: '1', options: ['1', '2'] }, '2', '2'],
+    ['an empty text that is a choice', { type: 'STRING', default: 'a', options: ['', 'a'] }, '', ''],
+    ['no choice', { type: 'INT', default: 33, options: [33, 64] }, '', undefined],
+  ])('commits %s as the catalogue gives it', (_name, spec, picked, expected) => {
+    for (const variant of ['node', 'inspector'] as const) {
+      const { onCommit, field } = control(spec, { optional: true, variant });
+      fireEvent.change(field, { target: { value: picked } });
+      expect(onCommit).toHaveBeenCalledExactlyOnceWith(expected);
+      cleanup();
+    }
+  });
+
+  it('shows a choice of a number that is stored as text', () => {
+    const { field } = control({ type: 'INT', default: 33, options: [33, 64] }, { value: '64' });
+    expect(field).toHaveValue('64');
+  });
+
   it('shows a JSON error under the field and commits nothing', () => {
     const { onCommit, field } = control({ type: 'JSON' }, { pKey: 'record' });
     type(field, '{broken');

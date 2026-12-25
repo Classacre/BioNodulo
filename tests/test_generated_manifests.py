@@ -15,9 +15,12 @@ from __future__ import annotations
 
 import importlib
 import json
+import zipfile
 from pathlib import Path
 
 import pytest
+
+from scripts.generate_vcflib_nodes import parse_vcflib
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MANIFESTS = REPO_ROOT / "reports" / "node-expansion"
@@ -238,4 +241,7 @@ def test_generated_nodes_have_source_descriptions_not_help_banners() -> None:
     assert by_id["vcflib_vcfallelicprimitives"]["description"].startswith(
         "Realign reference and alternate alleles"
     )
-    assert by_id["vcflib_vcfld"]["description"] == "Compute LD"
+    # The page of vcfld has its usage line under the heading of the description.
+    with zipfile.ZipFile(MANIFESTS / "generator-inputs.zip") as archive:
+        page = archive.read("artifacts/vcflib-help/vcfld.txt").decode("utf-8", "replace")
+    assert parse_vcflib(page)[0]["description"] == "Compute LD"

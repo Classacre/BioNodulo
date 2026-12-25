@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from scripts.node_corrections.vcflib_1 import LOST_HAPLOTYPE
+
 _ONE_STATISTIC = ("only_one", "average", "median", "min", "max")
 
 
@@ -46,13 +48,16 @@ def _joined_regions(description: str, extension: str, *more: tuple[str, str],
         "more_outputs": [{"name": name, "file": file} for name, file in (("index", "regions.vcf.gz.tbi"), *more)],
         "check": _NO_SPACES,
         "in_output_dir": True,
-        "members": """
+        "members": f"""
+            REGION_FILE_ENDING = {extension!r}
+
             @classmethod
             def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
                 name = Path(str(inputs.get("directory") or "regions")).name
                 planned = super().PLAN_OUTPUTS(inputs, output_dir)
                 return [path.with_name(path.name.replace("regions", name, 1)) for path in planned]
         """,
+        "cache": "1.0.15-every-region",
     }
 
 
@@ -158,17 +163,8 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     # the errors of vt.
     "vcflib_vcfjoincalls": {
         "description": "Overlays two VCF files, using the QUAL and GT of the second. Does not work in vcflib 1.0.15.",
-        "members": """
-            DEPRECATED = True
-            DEPRECATION_MESSAGE = (
-                "vcfjoincalls does not work in vcflib 1.0.15: its script needs the program vt, which vcflib does not bring, "
-                "and calls bgziptabix in a way that fails. Use vcfintersect with union_vcf to join two VCF files."
-            )
-
-            @classmethod
-            def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-                return cls.DEPRECATION_MESSAGE
-        """,
+        "refused": "vcfjoincalls does not work in vcflib 1.0.15: its script needs the program vt, which vcflib does not "
+                   "bring, and calls bgziptabix in a way that fails. Use vcfintersect with union_vcf to join two VCF files.",
     },
     "vcflib_vcfkeepgeno": _listed_names(
         "Input VCF file", "fields", "FORMAT fields to keep, such as GT,DP", cache="1.0.15-fields",
@@ -176,6 +172,8 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     "vcflib_vcfkeepinfo": _listed_names("Input VCF file", "fields", "INFO fields to keep, such as DP,AF"),
     "vcflib_vcfkeepsamples": _listed_names("Input VCF file", "samples", "names of the samples to keep"),
     "vcflib_vcfld": {
+        "description": "Computes the linkage disequilibrium (LD) between the variants. Does not work in vcflib 1.0.15.",
+        "refused": f"vcfld {LOST_HAPLOTYPE} crashes.",
         "inputs": {
             "input": {"description": "Input VCF file; every sequence in it needs at least 100 variants"},
             "window": {"no_effect": "vcfld 1.0.15 always averages over 100 variants"},
@@ -252,9 +250,11 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "arguments": ("input", "directory"),
         "inputs": {
             "input": {"description": "Region file: one region name per line"},
-            "directory": {"type": "DIRECTORY", "description": "Folder with one bgzipped VCF file per region"},
+            "directory": {"type": "DIRECTORY", "description": "Folder with one file [region].vcf.gz per region"},
         },
         "check": _NO_SPACES,
+        "members": "REGION_FILE_ENDING = '.vcf.gz'",
+        "cache": "1.0.15-every-region",
     },
     "vcflib_vcfremap": {
         "description": "For each alternate allele, attempt to realign against the reference with lowered gap open penalty. "
@@ -301,5 +301,33 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     "vcflib_vcfuniqalleles": {
         "description": "For each record, remove any duplicate alternate alleles that may have resulted from merging separate "
                        "VCF files.",
+    },
+    # src/vcfwave.cpp takes the whole genotype of a sample away where one of its haplotypes has a deletion, and gives a
+    # change that two ALT alleles share the genotypes of one of them.
+    "vcflib_vcfwave": {
+        "description": "Realign reference and alternate alleles with WFA, parsing out the 'primitive' alleles into multiple "
+                       "VCF records. New records have IDs that reference the source record ID. Split records with several ALT "
+                       "alleles first, with BCFtools Norm and multiallelics -any. From such a record vcfwave 1.0.15 can write "
+                       "a wrong genotype: .|. for a sample with the change on one haplotype and a deletion on the other, and "
+                       "0|0 for a sample that has the change when two ALT alleles share it.",
+    },
+    "vcflib_wcfst": {
+        "description": "wcFst is Weir & Cockerham's Fst for two populations. Negative values are VALID, they are sites which "
+                       "can be treated as zero Fst. For more information see Evolution, Vol. 38 N. 6 Nov 1984. A site where a "
+                       "group has fewer than five samples with a genotype is left out.",
+        "inputs": {
+            "target": {"note": "At least five samples"},
+            "background": {"note": "At least five samples"},
+        },
+        "check": """
+            for name in ("target", "background"):
+                samples = {int(item) for item in str(inputs[name]).split(",") if item.strip().isdecimal()}
+                if len(samples) < 5:
+                    return (
+                        f"Input '{name}' names {len(samples)} {'sample' if len(samples) == 1 else 'samples'}, and wcFst leaves "
+                        "out every site where a group has fewer than five; give five or more sample numbers, such as 0,1,2,3,4"
+                    )
+        """,
+        "cache": "1.0.15-groups",
     },
 }

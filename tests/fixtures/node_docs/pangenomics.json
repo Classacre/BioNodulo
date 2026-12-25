@@ -247,7 +247,7 @@
       "bgzip -dc /d/x.vcf.gz | vcfwave --threads 1 |"
     ],
     "why": "vcflib opens a .gz file only with an index beside it; without one the node gave an empty VCF.",
-    "source": "https://github.com/vcflib/vcflib/blob/fa6831e9c83059f1c2dc71218bb5b390c5fe917a/src/Variant.h"
+    "source": "https://github.com/vcflib/vcflib/blob/beef6694d3b12bb9ccbc1f1f1c3657a51e48ae3c/src/Variant.h"
   },
   {
     "finding": "N0434",
@@ -257,10 +257,10 @@
       "mode": "decompose"
     },
     "has": [
-      "bgzip -dc /d/x.vcf.gz | vcfallelicprimitives |"
+      "bgzip -dc /d/x.vcf.gz | vcfallelicprimitives --use-mnps |"
     ],
     "why": "vcflib opens a .gz file only with an index beside it; without one the node gave an empty VCF.",
-    "source": "https://github.com/vcflib/vcflib/blob/fa6831e9c83059f1c2dc71218bb5b390c5fe917a/src/Variant.h"
+    "source": "https://github.com/vcflib/vcflib/blob/beef6694d3b12bb9ccbc1f1f1c3657a51e48ae3c/src/Variant.h"
   },
   {
     "finding": "N0454",
@@ -271,8 +271,8 @@
     "has": [
       "set -o pipefail && vcfwave --threads 1 /d/x.vcf |"
     ],
-    "why": "vcfwave stops at a record without INFO AC, AF, AN or AT; the VCF was cut short there and passed as complete.",
-    "source": "https://github.com/vcflib/vcflib/blob/fa6831e9c83059f1c2dc71218bb5b390c5fe917a/src/vcfwave.cpp"
+    "why": "Where vcfwave stops in the middle, the VCF was cut short there and passed as complete.",
+    "source": "https://github.com/vcflib/vcflib/blob/beef6694d3b12bb9ccbc1f1f1c3657a51e48ae3c/src/vcfwave.cpp"
   },
   {
     "finding": "N0433",
@@ -287,7 +287,22 @@
       "bcftools"
     ],
     "why": "The pieces of one record can lie behind the start of the next, and tabix refuses a VCF that is not sorted.",
-    "source": "https://github.com/vcflib/vcflib/blob/fa6831e9c83059f1c2dc71218bb5b390c5fe917a/src/vcfwave.cpp"
+    "source": "https://github.com/vcflib/vcflib/blob/beef6694d3b12bb9ccbc1f1f1c3657a51e48ae3c/src/vcfwave.cpp"
+  },
+  {
+    "finding": "cp6-705",
+    "node": "vcf_decompose",
+    "inputs": {
+      "vcf": "/d/x.vcf",
+      "mode": "decompose",
+      "keep_info": true,
+      "max_length": 5
+    },
+    "has": [
+      "vcfallelicprimitives --use-mnps --keep-info --max-length 5 /d/x.vcf |"
+    ],
+    "why": "Without --use-mnps the tool leaves out every substitution of a record it splits.",
+    "source": "https://github.com/vcflib/vcflib/blob/beef6694d3b12bb9ccbc1f1f1c3657a51e48ae3c/src/vcfallelicprimitives.cpp"
   },
   {
     "finding": "N0452",

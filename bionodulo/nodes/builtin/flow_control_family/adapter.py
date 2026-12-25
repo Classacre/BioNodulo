@@ -23,6 +23,10 @@ CPYTHON_TIME_DOCUMENTATION_URL = "https://docs.python.org/3.12/library/time.html
 CPYTHON_ASYNCIO_SOURCE_URL = f"https://github.com/python/cpython/blob/{CPYTHON_GIT_COMMIT}/Lib/asyncio/tasks.py"
 CPYTHON_TIME_SOURCE_URL = f"https://github.com/python/cpython/blob/{CPYTHON_GIT_COMMIT}/Modules/timemodule.c"
 
+# The shortest pause between two looks at a condition. A poll interval of 0 would
+# otherwise ask without a pause and keep the event loop from every other step.
+MIN_POLL_PAUSE_SECONDS = 0.005
+
 
 class FlowControlNode(BaseNode):
     """Pinned source identity shared by BioNodulo's native control nodes."""
@@ -1374,7 +1378,7 @@ class _DelayWaitContract(FlowControlNode):
             sleep_for = poll_interval
             if max_wait > 0:
                 sleep_for = min(sleep_for, max(0.0, max_wait - elapsed))
-            await asyncio.sleep(max(0.0, sleep_for))
+            await asyncio.sleep(max(MIN_POLL_PAUSE_SECONDS, sleep_for))
 
     @staticmethod
     async def _poll_until_async(predicate: Any, poll_interval: float, max_wait: float) -> bool:
@@ -1388,7 +1392,7 @@ class _DelayWaitContract(FlowControlNode):
             sleep_for = poll_interval
             if max_wait > 0:
                 sleep_for = min(sleep_for, max(0.0, max_wait - elapsed))
-            await asyncio.sleep(max(0.0, sleep_for))
+            await asyncio.sleep(max(MIN_POLL_PAUSE_SECONDS, sleep_for))
 
     @staticmethod
     async def _url_available(url: str) -> bool:
@@ -1568,7 +1572,7 @@ class _WaitForContract(FlowControlNode):
             sleep_for = poll_interval
             if timeout > 0:
                 sleep_for = min(sleep_for, max(0.0, timeout - elapsed))
-            await asyncio.sleep(max(0.0, sleep_for))
+            await asyncio.sleep(max(MIN_POLL_PAUSE_SECONDS, sleep_for))
 
 
 class _BreakContinueContract(FlowControlNode):

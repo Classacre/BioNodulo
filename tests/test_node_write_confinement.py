@@ -424,7 +424,9 @@ GENERIC_ROWS: dict[str, tuple[dict[str, Any], str, str, str]] = {
     "seqfu_derep": ({"input": "reads.fa"}, "json", "--json", "place"),
 }
 # What these tools do not run without, besides their file.
-GENERIC_NEEDS = {"seqkit_fish": {"query_sequences": "ACGT"}, "csvtk_watch": {"field": "gene"}}
+GENERIC_NEEDS = {
+    "seqkit_fish": {"query_sequences": "ACGT"}, "csvtk_watch": {"field": "gene"}, "seqkit_split": {"by_size": 10},
+}
 # Nodes with more than one such input: every one of them follows the rule.
 GENERIC_NAMES = {
     "seqkit_split": ["out_prefix", "by_id_prefix", "by_part_prefix", "by_region_prefix", "by_size_prefix"],
@@ -537,7 +539,7 @@ def test_the_end_of_a_generic_output_file_name_carries_no_folder(
     registry: NodeRegistry, place: Place, node_id: str, name: str, value: str, accepted: bool,
 ) -> None:
     port = {"seqfu_trim": "input", "unikmer_grep": "input", "seqkit_split": "sequence"}[node_id]
-    inputs = {port: place.data_file("reads.fq"), "query": "ACGT", name: value}
+    inputs = {port: place.data_file("reads.fq"), "query": "ACGT", **GENERIC_NEEDS.get(node_id, {}), name: value}
 
     validation = _node(registry, node_id).VALIDATE_INPUTS(inputs)
 

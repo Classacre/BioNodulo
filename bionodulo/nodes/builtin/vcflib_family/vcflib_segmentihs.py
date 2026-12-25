@@ -1,4 +1,4 @@
-"""``segmentIhs ``: Creates genomic segments (bed file) for regions with high normalized iHS scores.
+"""``segmentIhs ``: Creates genomic segments (bed file) for regions with high normalized iHS scores..
 
 Generated from the tool's own --help output in the pinned segmentIhs 1.0.15 image.
 Help page SHA-256: 000ce9c575bfbd3bf6540794419ccf8ba67ac500b99e50ebbd2aa560d0044a91
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibSegmentihsNode(VcflibBase):
-    """Creates genomic segments (bed file) for regions with high normalized iHS scores"""
+    """Creates genomic segments (bed file) for regions with high normalized iHS scores. BioNodulo has no step that makes the scores: iHS of vcflib 1.0.15 doe"""
 
     NODE_ID = 'vcflib_segmentihs'
     DISPLAY_NAME = 'segmentIhs'
-    DESCRIPTION = 'Creates genomic segments (bed file) for regions with high normalized iHS scores'
+    DESCRIPTION = 'Creates genomic segments (bed file) for regions with high normalized iHS scores. BioNodulo has no step that makes the scores: iHS of vcflib 1.0.15 does not work, so they have to come from elsewhere.'
     SEARCH_ALIASES = ['segmentIhs']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

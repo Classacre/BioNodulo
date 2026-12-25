@@ -537,7 +537,7 @@ PACKAGE_MIN_VERSIONS: dict[str, str] = {
     "panaroo": "1.5.0",
     "vg": "1.63.1",
     "minigraph": "0.21",
-    "vcflib": "1.0.9",
+    "vcflib": "1.0.15",
     "htslib": "1.23.1",
     "tar": ">=1.34",
     "scanpy": "1.12.2",

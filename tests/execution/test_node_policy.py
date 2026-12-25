@@ -9,6 +9,7 @@ import pytest
 
 from bionodulo.execution.engine import node_policy
 from bionodulo.execution.engine.node_policy import (
+    auto_scale_threads,
     cache_hash_mode,
     cache_policy,
     cache_version,
@@ -20,6 +21,8 @@ from bionodulo.execution.engine.node_policy import (
     node_class_for,
     retry_delay,
     retry_policy_for_node,
+    sharing_cores,
+    threads_for_pass,
     upstream_node_ids,
 )
 from bionodulo.execution.executor import WorkflowExecutor
@@ -233,3 +236,100 @@ def test_input_types_are_asked_once_per_run_and_again_outside_one() -> None:
         node_policy._RUN_INPUT_TYPES.reset(token)
     declared_input_types(Counted)
     assert Counted.asked == 4
+
+
+class Threaded:
+    """A tool that declares how many threads it takes and records how many it was given."""
+
+    RETURN_NAMES = ("report",)
+    LIMITS: dict[str, Any] = {"max": 8}
+    given: list[int] = []
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {}, "optional": {"threads": ("INT", {"default": 1, **cls.LIMITS})}}
+
+    def run(self, context: Any, threads: int) -> dict[str, Any]:
+        Threaded.given.append(threads)
+        return {"outputs": {"report": "done"}}
+
+
+class NoMaximum(Threaded):
+    LIMITS: dict[str, Any] = {"min": 1}
+
+
+@pytest.fixture
+def cores(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Pretend a number of cores, so the machine the test runs on does not matter."""
+    monkeypatch.delenv("BIONODULO_MAX_THREADS", raising=False)
+
+    def pretend(count: int) -> None:
+        monkeypatch.setattr(node_policy, "detected_vcpus", lambda: count)
+
+    return pretend
+
+
+@pytest.mark.parametrize("from_environment", [False, True])
+def test_threads_are_raised_no_further_than_the_declared_maximum(
+    from_environment: bool, cores: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cores(192)
+    if from_environment:
+        cores(2)
+        monkeypatch.setenv("BIONODULO_MAX_THREADS", "192")
+
+    assert auto_scale_threads({"threads": 1}, node_class=Threaded) == {"threads": 8}
+    assert threads_for_pass(Threaded, {"threads": 1}) == {"threads": 8}
+    # What the workflow asks for itself is not lowered.
+    assert auto_scale_threads({"threads": 12}, node_class=Threaded) == {"threads": 12}
+
+
+def test_a_maximum_above_the_cores_changes_nothing(cores: Any) -> None:
+    cores(4)
+    assert auto_scale_threads({"threads": 1}, node_class=Threaded) == {"threads": 4}
+    cores(192)
+    with sharing_cores(48):
+        assert threads_for_pass(Threaded, {"threads": 1}) == {"threads": 4}
+    # The maximum holds for each pass, not for the machine.
+    with sharing_cores(2):
+        assert threads_for_pass(Threaded, {"threads": 1}) == {"threads": 8}
+
+
+@pytest.mark.parametrize(
+    "limits", [{}, {"min": 1}, {"max": None}, {"max": "8"}, {"max": True}, {"max": float("inf")}, {"max": float("nan")}]
+)
+def test_threads_without_a_declared_maximum_take_every_core(limits: dict[str, Any], cores: Any) -> None:
+    cores(192)
+    node_class = type("Tool", (Threaded,), {"LIMITS": limits})
+    assert auto_scale_threads({"threads": 1}, node_class=node_class) == {"threads": 192}
+
+
+@pytest.mark.parametrize("input_types", [None, {}, {"optional": None}, {"required": {"threads": "INT"}}, {"optional": {"threads": ("INT",)}}])
+def test_threads_of_a_type_that_declares_little_take_every_core(input_types: Any, cores: Any) -> None:
+    cores(192)
+    node_class = type("Tool", (), {"INPUT_TYPES": classmethod(lambda cls: input_types)})
+    assert auto_scale_threads({"threads": 1}, node_class=node_class) == {"threads": 192}
+    assert auto_scale_threads({"threads": 1}) == {"threads": 192}
+
+
+@pytest.mark.asyncio
+async def test_a_step_gets_its_declared_maximum_and_keeps_its_stored_result(tmp_path: Any, cores: Any) -> None:
+    """The stored result is found by what the machine has, so a maximum declared later does not lose it."""
+    cores(16)
+    Threaded.given = []
+    registry = _Registry({"tool": NoMaximum})
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=registry)
+    workflow = {"nodes": [{"id": "step", "type": "tool", "params": {"threads": 1}}], "edges": []}
+
+    async def run(run_id: str, force: bool = False) -> None:
+        result = await executor.execute(run_id, workflow, force=force, options={"embed_provenance": False})
+        assert result["status"] == "completed", result["node_results"]
+
+    await run("first")
+    assert Threaded.given == [16]
+
+    registry.classes["tool"] = Threaded
+    await run("again")
+    assert Threaded.given == [16]
+    await run("forced", force=True)
+    assert Threaded.given == [16, 8]
