@@ -24,6 +24,11 @@ const catalogue: ObjectInfo = {
     config: { type: 'JSON' },
     groups: { type: 'STRING', multiple: true, default: ['a'] },
   }),
+  tag: type('tag', {
+    label: { type: 'STRING' },
+    note: { type: 'STRING', default: '' },
+    separator: { type: 'STRING', options: ['', '_'] },
+  }),
   trim: type('trim', { reads: { type: 'FILE' } }, {
     source: { type: 'STRING', default: 'none', options: ['none', 'files', 'keywords'] },
     reference: { type: 'STRING_LIST', default: [], options: ['adapters', 'phix'], options_when: { source: ['keywords'] } },
@@ -76,6 +81,18 @@ describe('a cell of a sample sheet', () => {
   it('names the empty cell of a number the step cannot do without', async () => {
     open(['sample,seed', 's1,7', 's2,'], [align({ seed: 3 })]);
     expect(await refused()).toBe('Row 2 (s2): column "seed" is empty, and Align needs it');
+  });
+
+  it('names the empty cell of a text the step cannot do without, also where the workflow holds one', async () => {
+    open(['sample,label', 's1,case', 's2,'], [{ ...align({ label: 'x', note: 'n', separator: '_' }), type: 'tag' }]);
+    expect(await refused()).toBe('Row 2 (s2): column "label" is empty, and Align needs it');
+  });
+
+  it('keeps an empty text that is the default or one of the choices', async () => {
+    open(['sample,label,note,separator', 's1,case,n,_', 's2,control,,'], [{ ...align({ label: 'x', note: 'n', separator: '_' }), type: 'tag' }]);
+    queue();
+    expect(await sent('note')).toEqual(['n', '']);
+    expect(onSubmit.mock.calls[0][0].map(run => run.workflow.nodes[0].params.separator)).toEqual(['_', '']);
   });
 
   it.each([

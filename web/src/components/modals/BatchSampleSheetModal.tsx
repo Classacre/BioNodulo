@@ -7,7 +7,7 @@ import Icon from '../ui/Icon';
 import { Skeleton } from '../ui/Skeleton';
 import { useComputeTerms } from '../../features/cloudRuns/computeRates';
 import { sheetBlockers, sheetSummary, type RefusedCell } from '../../features/issues/sheetGate';
-import { fieldOf, isLinked, linkedInputs, paramKeys, typedErrorText, typedTogether } from '../../features/modals/bulkParams';
+import { fieldOf, isLinked, linkedInputs, paramKeys, typedErrorText, typedTogether, type BulkField } from '../../features/modals/bulkParams';
 import { cloudConfigAtom, computeSpecAtom } from '../../state/appAtoms';
 import type { ObjectInfo, Workflow, WorkflowNode, WorkflowParameter } from '../../types';
 import { specCreditsPerHour, specLabel } from '../../utils/computeSpec';
@@ -112,6 +112,16 @@ function workflowParameterName(mapping: string): string | null {
 }
 
 /**
+ * Whether an empty text is no answer for an input: the step needs it, nothing
+ * stands in for it, and it is no choice from a list (a blank can be one). The
+ * check for empty inputs passes a stored empty text, so an empty cell of such
+ * an input is left unset, which names it.
+ */
+function needsText({ spec, optional }: BulkField): boolean {
+  return spec !== undefined && !optional && spec.default === undefined && !spec.options?.length;
+}
+
+/**
  * One run for each row of the sheet. A cell is read as a value of the input its
  * column sets, by that input's declaration and together with the other cells
  * of the row (features/modals/bulkParams.ts), never by what the workflow holds
@@ -156,7 +166,7 @@ function runsOf(
       const params = { ...node.params };
       typedTogether(given).forEach((typed, position) => {
         const { field, text } = given[position];
-        if (!('error' in typed)) params[field.key] = typed.value;
+        if (!('error' in typed)) params[field.key] = typed.value === '' && needsText(field) ? undefined : typed.value;
         else if (isBlankValue(text)) params[field.key] = undefined;
         else {
           // Kept as written, so the check for empty inputs does not name the cell a second time.
