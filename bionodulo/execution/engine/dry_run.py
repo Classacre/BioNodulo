@@ -61,6 +61,7 @@ from bionodulo.execution.events import SCOPE_LOOP_BODY, SCOPE_TRY_CATCH
 from bionodulo.nodes.planned_outputs import outputs_by_name, planned_output_paths
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port, listed_edges
 from bionodulo.workflow.ui_nodes import node_flag
+from bionodulo.workflow.workflow_file import ORDINARY_VALUES_UNDER_SECRET_NAMES
 
 if TYPE_CHECKING:
     from bionodulo.execution.executor import WorkflowExecutor
@@ -96,10 +97,13 @@ def dry_run_command(
     return command
 
 
-def redact_command(command: str | list[str] | None, resolved_params: dict[str, Any]) -> str | list[str] | None:
+def redact_command(
+    command: str | list[str] | None, resolved_params: dict[str, Any], node_type: str = "",
+) -> str | list[str] | None:
     if command is None:
         return None
-    known = redact_known_values(command, resolved_params)
+    ordinary = ORDINARY_VALUES_UNDER_SECRET_NAMES.get(node_type, ())
+    known = redact_known_values(command, resolved_params, ordinary=ordinary)
     if isinstance(known, list):
         # Then the argument rules every shown command gets, for the secrets no
         # parameter name gives away: the password after curl -u or sshpass -p,
@@ -412,7 +416,7 @@ async def preview_run(
                 node_class,
                 inputs=_masked_plan_values(resolved_inputs),
                 params=_masked_plan_values(resolved_params),
-                command=redact_command(command, resolved_params),
+                command=redact_command(command, resolved_params, node_type),
                 shell=bool(getattr(node_class, "SHELL", False)) if node_class else False,
                 **requirements,
                 planned_outputs=planned_outputs,
