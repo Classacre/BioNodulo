@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_phylogeny_assembly_family.evidence import pin_contract
@@ -77,6 +78,8 @@ class BBToolsBBDukNode(CommandNode):
     SHELL = True
     # BBDuk stops on a larger value.
     MAXIMA = {"hammingdistance": 3, "qhdist": 3, "editdistance": 2}
+    # The references that come with BBDuk, by the names ref= knows them by.
+    REFERENCE_KEYWORDS = ("adapters", "artifacts", "phix", "lambda", "pjet", "mtst", "kapa")
 
     STAT_OUTPUTS = {
         "stats": ("stats", "stats.tsv"),
@@ -270,8 +273,17 @@ class BBToolsBBDukNode(CommandNode):
             return "reference is not used while reference_type is no_reference; set it to files or keywords, or clear reference"
         if reference_type == "files" and not _as_list(inputs.get("reference")):
             return "at least one reference FASTA is required when reference_type is files"
-        if reference_type == "keywords" and not _as_list(inputs.get("reference")):
-            return "at least one reference keyword is required when reference_type is keywords"
+        if reference_type == "keywords":
+            references = _as_list(inputs.get("reference"))
+            if not references:
+                return "at least one reference keyword is required when reference_type is keywords"
+            for name in ",".join(references).split(","):
+                # BBDuk takes a file here as well, so only a bare name that is none of its own is wrong.
+                if name and name.lower() not in cls.REFERENCE_KEYWORDS and not re.search(r"[/\\.]", name):
+                    return (
+                        f"BBDuk has no reference named {name!r}; it knows {', '.join(cls.REFERENCE_KEYWORDS)}. "
+                        "For a FASTA file set reference_type to files"
+                    )
         if not cls._selected(inputs, "outputs_select"):
             return "at least one read output must be selected"
         for key in ("k", "minkmerhits", "entropywindow", "entropyk", "threads"):
@@ -334,8 +346,12 @@ class BBToolsBBDukNode(CommandNode):
                     "STRING_LIST",
                     {
                         "default": [],
-                        "options": ["adapters", "artifacts", "phix", "lambda", "pjet", "mtst", "kapa"],
-                        "description": "Reference FASTA paths or BBDuk keyword references",
+                        "options": list(cls.REFERENCE_KEYWORDS),
+                        "options_when": {"reference_type": ["keywords"]},
+                        "description": (
+                            "FASTA files, separated by commas, when reference_type is files; "
+                            "BBDuk's own references when it is keywords"
+                        ),
                     },
                 ),
                 "outputs_select": (
@@ -1362,6 +1378,10 @@ class BBToolsBBMapNode(CommandNode):
             return "t" if value.lower() in {"true", "yes", "1"} else "f"
         return "t" if bool(value) else "f"
 
+    @staticmethod
+    def _sort_threads_option(inputs: dict[str, Any]) -> str:
+        return f"-@${{GALAXY_SLOTS:-{sort_threads(inputs.get('threads', 4))}}}"
+
     @classmethod
     def _add_output_sort(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
         out = _out(inputs)
@@ -1389,7 +1409,6 @@ class BBToolsBBMapNode(CommandNode):
                 ]
             )
             return
-        slots = f"${{GALAXY_SLOTS:-{inputs.get('threads', 4)}}}"
         for source, target in (
             ("all_reads.bam", f"{out}/all_reads.bam"),
             ("unmapped_reads.bam", f"{out}/unmapped_reads.bam"),
@@ -1401,7 +1420,7 @@ class BBToolsBBMapNode(CommandNode):
                     "samtools",
                     "sort",
                     "--no-PG",
-                    f"-@{slots}",
+                    cls._sort_threads_option(inputs),
                 ]
             )
             if sort_flag:
@@ -1504,7 +1523,8 @@ class BBToolsBBMapNode(CommandNode):
         cls._add_output_sort(cmd, inputs)
         command = _shell_join(cmd)
         command = command.replace(shlex.quote(f"threads={slots}"), f"threads={slots}")
-        command = command.replace(shlex.quote(f"-@{slots}"), f"-@{slots}")
+        sort_option = cls._sort_threads_option(inputs)
+        command = command.replace(shlex.quote(sort_option), sort_option)
         command = command.replace(shlex.quote("${TMPDIR:-.}"), "${TMPDIR:-.}")
         return " && ".join(setup + [command])
 

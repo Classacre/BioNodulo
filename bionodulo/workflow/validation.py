@@ -25,7 +25,8 @@ invalid_node               a node that is not an object
 missing_node_id            a node without an id
 missing_type               a node without a type
 invalid_type               a node whose type is not text
-invalid_node_values        a node whose params, widgets or inputs is not an object
+invalid_node_values        a node whose params, widgets or inputs is not an object, or a name
+                           that is no R package in the list an R script step brings (``input``)
 unknown_parameter          a ``{{name}}`` no workflow parameter defines
 cycle                      a cycle, in the graph or inside a control node's body (``node_ids``
                            names the nodes of one circle, in link order), or a step inside a loop
@@ -274,6 +275,10 @@ def _check_level(
     parameter_names = _validate_workflow_parameters(workflow.get("parameters", []), report)
 
     # Check 1: All node types exist
+    #
+    # Imported here: the environment plan imports this module.
+    from bionodulo.environments.plan import packages_for_script
+
     subgraph_orders: dict[str, list[str]] = {}
     for node_id, node in nodes.items():
         if node_id in problems_by_node:
@@ -302,6 +307,11 @@ def _check_level(
         if registry is not None and node_class is None:
             report.node(node_id, "unregistered_type", f"Node '{node_id}' uses unregistered type '{node_type}'")
             continue
+        try:
+            packages_for_script({**node, "id": node_id}, node_class)
+        except ValueError as exc:
+            # Also for a step that does not run: the environment is planned for every step of the workflow.
+            report.node(node_id, "invalid_node_values", str(exc), node_class.R_PACKAGES_INPUT)
         if (
             getattr(node_class, "DEPRECATED", False)
             and fed_inputs is not None

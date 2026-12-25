@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
+
 from .adapter import (
     BWA_INDEX_FASTA,
     BwaCommandNode,
@@ -186,7 +188,7 @@ class BWANode(BwaCommandNode):
                 "samtools",
                 "sort",
                 "-@",
-                str(inputs.get("threads", 1)),
+                sort_threads(inputs.get("threads", 1)),
                 "-O",
                 "bam",
                 "-o",

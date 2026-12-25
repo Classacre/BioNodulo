@@ -29,7 +29,7 @@ class EmbossSycoNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['syco']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
-    CACHE_VERSION = '6.6.0-graph'
+    CACHE_VERSION = '6.6.0-limits-graph'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/syco.html"
     PATH_INPUTS = ('sequence', 'cfile')
     REQUIRED_PATH_INPUTS = ('sequence', 'cfile')
@@ -51,7 +51,7 @@ class EmbossSycoNode(EmbossBase):
             "optional": {
                 "window": ('INT', {'default': 30, 'description': 'Averaging window'}),
                 "uncommon": ('BOOLEAN', {'default': False, 'description': 'Mark uncommon codons in the plot: those whose fraction is at or below minimum'}),
-                "minimum": ('FLOAT', {'default': 0.15, 'description': 'Minimum value for a common codon. Only the marks in the plot use it; the table does not change'}),
+                "minimum": ('FLOAT', {'min': 0.0, 'max': 0.99, 'default': 0.15, 'description': 'Minimum value for a common codon. Only the marks in the plot use it; the table does not change'}),
                 "plot": ('STRING', {'options': ['Y', 'N'], 'default': 'Y', 'description': 'Produce plot'}),
             },
             "hidden": {"output": ("STRING", {})},

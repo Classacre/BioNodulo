@@ -28,6 +28,7 @@ class EmbossSupermatcherNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['supermatcher']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/supermatcher.html"
     PATH_INPUTS = ('asequence', 'bsequence', 'datafile')
     REQUIRED_PATH_INPUTS = ('asequence', 'bsequence')
@@ -47,9 +48,9 @@ class EmbossSupermatcherNode(EmbossBase):
                 'bsequence': ((("FASTA", "FILE")), {"description": 'Input file'}),
             },
             "optional": {
-                "minscore": ('FLOAT', {'default': 0.0, 'description': 'Minimum alignment score'}),
-                "gapopen": ('FLOAT', {'description': 'Gap opening penalty'}),
-                "gapextend": ('FLOAT', {'description': 'Gap extension penalty'}),
+                "minscore": ('FLOAT', {'min': 0.0, 'default': 0.0, 'description': 'Minimum alignment score'}),
+                "gapopen": ('FLOAT', {'min': 0.0, 'max': 100.0, 'description': 'Gap opening penalty'}),
+                "gapextend": ('FLOAT', {'min': 0.0, 'max': 10.0, 'description': 'Gap extension penalty'}),
                 "width": ('INT', {'min': 1, 'default': 16, 'description': 'Alignment width'}),
                 "wordlen": ('INT', {'min': 3, 'default': 6, 'description': 'Word length for initial matching'}),
                 'datafile': ("FILE", {"description": 'Matrix file'}),

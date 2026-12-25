@@ -28,6 +28,7 @@ class EmbossInfoalignNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['infoalign']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/infoalign.html"
     PATH_INPUTS = ('sequence', 'matrix')
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -47,8 +48,8 @@ class EmbossInfoalignNode(EmbossBase):
             },
             "optional": {
                 "refseq": ('STRING', {'default': '0', 'description': 'The number or the name of the reference sequence'}),
-                "plurality": ('FLOAT', {'default': 50.0, 'description': 'Plurality check % for consensus'}),
-                "identity": ('FLOAT', {'default': 0.0, 'description': 'Required % of identities at a position fro consensus'}),
+                "plurality": ('FLOAT', {'min': 0.0, 'max': 100.0, 'default': 50.0, 'description': 'Plurality check % for consensus'}),
+                "identity": ('FLOAT', {'min': 0.0, 'max': 100.0, 'default': 0.0, 'description': 'Required % of identities at a position fro consensus'}),
                 "html": ('BOOLEAN', {'default': False, 'description': 'Format output as an HTML table'}),
                 "only": ('BOOLEAN', {'default': False, 'description': 'Display the specified columns'}),
                 "heading": ('BOOLEAN', {'description': 'Display column headings'}),

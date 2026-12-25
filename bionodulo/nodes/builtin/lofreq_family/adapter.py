@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
@@ -694,7 +695,7 @@ class LoFreqViterbiNode(CommandNode):
                 "-T",
                 f"{out}/sort",
                 "-@",
-                str(inputs.get("threads", 1)),
+                sort_threads(inputs.get("threads", 1)),
                 "-O",
                 "BAM",
                 "-o",
@@ -749,7 +750,7 @@ class LoFreqViterbiNode(CommandNode):
                         "min": 1,
                         "max": 128,
                         "display": "slider",
-                        "description": "Threads for samtools sort after realignment",
+                        "description": "Threads for samtools sort after realignment, which uses at most 16",
                     },
                 ),
             },

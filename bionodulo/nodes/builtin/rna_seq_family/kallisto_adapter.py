@@ -147,6 +147,8 @@ class KallistoIndexNode(_KallistoCommandNode):
     RETURN_NAMES = ("index",)
     INDEX_FILENAME = "transcripts.idx"
     INDEX_VERSION = 13
+    TOOL_VERSION_COMMAND = ("kallisto", "version")
+    TOOL_VERSION_PATTERN = r"^kallisto, version (\S+)"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -222,17 +224,14 @@ class KallistoIndexNode(_KallistoCommandNode):
         ]
 
     @classmethod
-    def reference_cache_id(cls, inputs: dict[str, Any]) -> Optional[str]:
+    def reference_cache_id(cls, inputs: dict[str, Any], tool_version: Optional[str]) -> Optional[str]:
         from bionodulo.execution import reference_cache as _rc
 
-        transcripts = _path_list(inputs.get("transcripts"), "transcripts")
         return _rc.compute_ref_id(
             "kallisto",
-            [
-                *(_rc.file_identity(path) for path in transcripts),
-                f"kallisto-{cls.VERSION}",
-                f"k{inputs.get('kmer', 31)}",
-            ],
+            files=_path_list(inputs.get("transcripts"), "transcripts"),
+            tool_version=tool_version,
+            settings={"kmer": inputs.get("kmer", 31)},
         )
 
     async def run(self, **kwargs: Any) -> Any:

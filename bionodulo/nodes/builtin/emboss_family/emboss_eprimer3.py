@@ -28,6 +28,7 @@ class EmbossEprimer3Node(EmbossBase):
     REQUIRED_EXECUTABLES = ['eprimer3']
     REQUIRED_CONDA_PACKAGES = ["emboss", "primer3"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/eprimer3.html"
     PATH_INPUTS = ('sequence', 'mishyblibraryfile', 'mispriminglibraryfile')
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -87,20 +88,20 @@ class EmbossEprimer3Node(EmbossBase):
                 "ogcmax": ('FLOAT', {'default': 80.0, 'description': 'Internal oligo maximum GC'}),
                 "osaltconc": ('FLOAT', {'default': 50.0, 'description': 'Internal oligo salt concentration (mM)'}),
                 "odnaconc": ('FLOAT', {'default': 50.0, 'description': 'Internal oligo DNA concentration (nM)'}),
-                "oanyself": ('FLOAT', {'default': 12.0, 'description': 'Internal oligo maximum self complementarity'}),
-                "oendself": ('FLOAT', {'default': 12.0, 'description': "Internal oligo maximum 3' self complementarity"}),
+                "oanyself": ('FLOAT', {'max': 9999.99, 'default': 12.0, 'description': 'Internal oligo maximum self complementarity'}),
+                "oendself": ('FLOAT', {'max': 9999.99, 'default': 12.0, 'description': "Internal oligo maximum 3' self complementarity"}),
                 "opolyxmax": ('INT', {'min': 0, 'default': 5, 'description': 'Internal oligo maximum polynucleotide repeat'}),
-                "omishybmax": ('FLOAT', {'default': 12.0, 'description': 'Internal oligo maximum mishybridization'}),
+                "omishybmax": ('FLOAT', {'max': 9999.99, 'default': 12.0, 'description': 'Internal oligo maximum mishybridization'}),
                 "explainflag": ('BOOLEAN', {'default': False, 'description': 'Explain flag'}),
                 "fileflag": ('BOOLEAN', {'default': False, 'description': 'Create results files for each sequence'}),
                 "firstbaseindex": ('INT', {'default': 1, 'description': 'First base index'}),
                 "pickanyway": ('BOOLEAN', {'default': False, 'description': 'Pick anyway'}),
-                "maxmispriming": ('FLOAT', {'default': 12.0, 'description': 'Primer maximum mispriming'}),
-                "pairmaxmispriming": ('FLOAT', {'default': 24.0, 'description': 'Primer pair maximum mispriming'}),
+                "maxmispriming": ('FLOAT', {'max': 9999.99, 'default': 12.0, 'description': 'Primer maximum mispriming'}),
+                "pairmaxmispriming": ('FLOAT', {'max': 9999.99, 'default': 24.0, 'description': 'Primer pair maximum mispriming'}),
                 "numnsaccepted": ('INT', {'min': 0, 'default': 0, 'description': 'Maximum Ns accepted in a primer'}),
-                "selfany": ('FLOAT', {'default': 8.0, 'description': 'Maximum self complementarity'}),
-                "selfend": ('FLOAT', {'default': 3.0, 'description': "Maximum 3' self complementarity"}),
-                "maxendstability": ('FLOAT', {'default': 9.0, 'description': "Maximum 3' end stability"}),
+                "selfany": ('FLOAT', {'min': 0.0, 'max': 9999.99, 'default': 8.0, 'description': 'Maximum self complementarity'}),
+                "selfend": ('FLOAT', {'min': 0.0, 'default': 3.0, 'description': "Maximum 3' self complementarity"}),
+                "maxendstability": ('FLOAT', {'max': 999.9999, 'default': 9.0, 'description': "Maximum 3' end stability"}),
                 'mishyblibraryfile': ("FILE", {"description": 'Primer3 internal oligo mishybridizing library file (optional)'}),
                 'mispriminglibraryfile': ("FILE", {"description": 'Primer3 mispriming library file (optional)'}),
             },
