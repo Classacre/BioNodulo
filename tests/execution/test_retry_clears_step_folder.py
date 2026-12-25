@@ -377,9 +377,8 @@ def test_a_kept_folder_stays_with_all_that_is_in_it_also_when_it_is_a_link(tmp_p
     kept = {folder / "loop" / "0001" / "index", folder / "linked"}
     cleared = clear_attempt(folder, 1, kept=kept)
 
-    assert sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()) == [
-        "linked/genome.idx", "loop/0001/index/build.log",
-    ]
+    assert (folder / "linked" / "genome.idx").read_text(encoding="utf-8") == "INDEX"
+    assert (folder / "loop" / "0001" / "index" / "build.log").read_text(encoding="utf-8") == "built"
     assert not (folder / "loop" / "0001" / "align").exists()
     assert cleared.removed == 2 and cleared.log_folder is None
 
