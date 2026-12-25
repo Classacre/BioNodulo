@@ -28,6 +28,7 @@ class EmbossSigcleaveNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['sigcleave']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/sigcleave.html"
     PATH_INPUTS = ('sequence',)
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -46,7 +47,7 @@ class EmbossSigcleaveNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "minweight": ('FLOAT', {'default': 3.5, 'description': 'Minimum weight'}),
+                "minweight": ('FLOAT', {'min': 0.0, 'max': 100.0, 'default': 3.5, 'description': 'Minimum weight'}),
                 "prokaryote": ('BOOLEAN', {'description': 'Use prokaryotic cleavage data'}),
             },
             "hidden": {"output": ("STRING", {})},

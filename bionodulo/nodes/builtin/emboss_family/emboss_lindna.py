@@ -28,6 +28,7 @@ class EmbossLindnaNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['lindna']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/lindna.html"
     PATH_INPUTS = ('infile',)
     REQUIRED_PATH_INPUTS = ('infile',)
@@ -55,14 +56,14 @@ class EmbossLindnaNode(EmbossBase):
                 "interticks": ('BOOLEAN', {'default': False, 'description': 'Horizontal junctions between ticks'}),
                 "gapsize": ('INT', {'min': 0, 'default': 0, 'description': 'Interval between ticks in the ruler'}),
                 "ticklines": ('BOOLEAN', {'default': False, 'description': "Vertical lines at the ruler's ticks"}),
-                "textheight": ('FLOAT', {'default': 1.0, 'description': 'Height of text multiplier'}),
-                "textlength": ('FLOAT', {'default': 1.0, 'description': 'Length of text multiplier'}),
-                "margin": ('FLOAT', {'default': 1.0, 'description': 'Width of left margin multiplier'}),
-                "tickheight": ('FLOAT', {'default': 1.0, 'description': 'Height of ticks multiplier'}),
-                "blockheight": ('FLOAT', {'default': 1.0, 'description': 'Height of blocks multilpier'}),
-                "rangeheight": ('FLOAT', {'default': 1.0, 'description': 'Height of range ends multiplier'}),
-                "gapgroup": ('FLOAT', {'default': 1.0, 'description': 'Space between groups mutliplier'}),
-                "postext": ('FLOAT', {'default': 1.0, 'description': 'Space between text and ticks, blocks, and ranges multiplier'}),
+                "textheight": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Height of text multiplier'}),
+                "textlength": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Length of text multiplier'}),
+                "margin": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Width of left margin multiplier'}),
+                "tickheight": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Height of ticks multiplier'}),
+                "blockheight": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Height of blocks multilpier'}),
+                "rangeheight": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Height of range ends multiplier'}),
+                "gapgroup": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Space between groups mutliplier'}),
+                "postext": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Space between text and ticks, blocks, and ranges multiplier'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

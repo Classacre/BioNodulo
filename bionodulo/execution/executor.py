@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from bionodulo.execution.cache import CacheStore
+from bionodulo.execution.engine.attempts import FinishedSteps
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.dry_run import preview_run
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, resolve_workflow_env
@@ -123,6 +124,7 @@ class WorkflowExecutor:
         _subgraph_path: str = "",
         _scoped_prefix: str = "",
         _workflow_env: WorkflowEnv | None = None,
+        _finished_steps: FinishedSteps | None = None,
     ) -> dict[str, Any]:
         """Execute a workflow.
 
@@ -148,6 +150,9 @@ class WorkflowExecutor:
             _workflow_env: Internal — the environment of the run this
                 execution is nested in (None at the top level, where it is
                 decided from *workflow*).
+            _finished_steps: Internal — where the subgraph node this
+                execution is nested under notes the steps that finished
+                (None at the top level).
 
         Returns:
             Execution result dict with ``status``, ``outputs``, ``previews``,
@@ -202,6 +207,7 @@ class WorkflowExecutor:
             run_root=run_root,
             subgraph_path=_subgraph_path,
             scoped_prefix=_scoped_prefix,
+            finished_steps=_finished_steps,
         )
         await drive_node_scheduler(
             execution_order=plan.order,

@@ -382,24 +382,35 @@ def whole_description(node_id: str, name: str, text: str) -> str:
     return text.replace('"', "'")
 
 
+def limits(param: dict, number: type[int] | type[float]) -> dict:
+    """The ``minimum`` and ``maximum`` of an ACD number; one that EMBOSS works out from other settings is left out."""
+    found: dict = {}
+    for key, name in (("min", "minimum"), ("max", "maximum")):
+        try:
+            value = float(param.get(name) or "")
+        except ValueError:
+            continue
+        if math.isfinite(value):
+            found[key] = number(value)
+    return found
+
+
+def check_default(node_id: str, name: str, meta: dict) -> None:
+    """Stop at a default its own limits refuse: the step could not run as it is offered."""
+    default = meta.get("default")
+    if isinstance(default, bool) or not isinstance(default, (int, float)):
+        return
+    if default < meta.get("min", default) or default > meta.get("max", default):
+        raise SystemExit(f"{node_id}: the default {default} of {name} lies outside its limits")
+
+
 def frontend_type(kind: str, param: dict) -> tuple[str, dict]:
     if kind == "input_file":
         return "FILE", {}
     if kind == "integer":
-        meta: dict = {}
-        if param.get("minimum"):
-            try:
-                meta["min"] = int(float(param["minimum"]))
-            except ValueError:
-                pass
-        if param.get("maximum"):
-            try:
-                meta["max"] = int(float(param["maximum"]))
-            except ValueError:
-                pass
-        return "INT", meta
+        return "INT", limits(param, int)
     if kind == "float":
-        return "FLOAT", {}
+        return "FLOAT", limits(param, float)
     if kind == "boolean":
         return "BOOLEAN", {}
     if kind == "toggle":
@@ -646,6 +657,7 @@ def generate(program_name: str, program: dict, existing: set[str],
     # Required/optional split, skipping the outputs which are handled by plan.
     req_lines, opt_lines = [], []
     no_effect_names: list[str] = []
+    decimal_limits = False
     # A list that takes several values is a text field, so the only thing that can
     # keep a stray value out is a check of its own. The values the ACD declares are
     # kept here and each comma-separated part is held against them; without it
@@ -685,6 +697,8 @@ def generate(program_name: str, program: dict, existing: set[str],
             default = asked["default"]
         if default is not None:
             meta["default"] = default
+        check_default(node_id, name, meta)
+        decimal_limits = decimal_limits or (declared == "FLOAT" and bool({"min", "max"} & meta.keys()))
         meta["description"] = whole_description(node_id, name, description)
         line = f'                "{node_name}": ({declared!r}, {meta!r}),'
         if name in required_input_names or str(param.get("parameter", "")).upper() == "Y":
@@ -746,6 +760,10 @@ def generate(program_name: str, program: dict, existing: set[str],
 
     # A result made with one of these faults must not be replayed from the cache.
     words = [correction["cache"]] if correction.get("cache") else []
+    if decimal_limits:
+        # EMBOSS sets a decimal outside its limits to the limit, so a result
+        # stored before the step refused one belongs to another setting.
+        words.append("limits")
     if gained_a_plot:
         words.append("graph")
     if pattern_files:

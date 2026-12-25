@@ -55,7 +55,6 @@
   "bcftools_query": {"input_indexes": "@"},
   "bcftools_reheader": {"samples": ["sampleA"]},
   "bctools_extract_barcodes": {"barcode_pattern": "XXXNNXXX"},
-  "bctools_remove_tail": {"length": 7},
   "beacon2_analyses": {"identification": "A01"},
   "beacon2_biosamples": {"identification": "S01"},
   "beacon2_cnv": {"gene": "TP53"},

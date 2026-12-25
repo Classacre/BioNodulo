@@ -134,7 +134,9 @@ class CDHitNode(CommandNode):
         if inputs.get("print_alignment_overlap"):
             cmd.extend(["-p", "1"])
         cmd.extend(["-d", str(inputs.get("desclen", 20))])
-        cmd.extend(["-M", "${GALAXY_MEMORY_MB:-0}", "-T", str(inputs.get("threads", 1))])
+        # One thread: without -g 1 a sequence joins the first cluster that fits, and
+        # which one is met first depends on how the threads share out the sequences.
+        cmd.extend(["-M", "${GALAXY_MEMORY_MB:-0}", "-T", "1"])
         return _shell_join(cmd).replace("'${GALAXY_MEMORY_MB:-0}'", "${GALAXY_MEMORY_MB:-0}")
 
     @classmethod
@@ -306,10 +308,6 @@ class CDHitNode(CommandNode):
                     {"default": False, "description": "Print alignment overlap in the .clstr output"},
                 ),
                 "desclen": ("INT", {"default": 20, "min": 0, "description": "Description length for .clstr output"}),
-                "threads": (
-                    "INT",
-                    {"default": 1, "min": 1, "max": 128, "description": "Number of threads (CPU cores) CD-HIT may use"},
-                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

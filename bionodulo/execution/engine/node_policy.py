@@ -112,6 +112,14 @@ def without_run_plumbing(node_class: Any, values: dict[str, Any]) -> dict[str, A
     return {key: value for key, value in values.items() if key not in RUN_PLUMBING or key in declared}
 
 
+def without_unnamed_packages(node_class: Any, values: dict[str, Any]) -> dict[str, Any]:
+    """``values`` without a list of R packages that names none: it asks for nothing, like one that was never there."""
+    field = getattr(node_class, "R_PACKAGES_INPUT", "")
+    if not field or field not in values or str(values[field] or "").strip():
+        return values
+    return {key: value for key, value in values.items() if key != field}
+
+
 def cache_hash_mode(settings: Any) -> str:
     """Input-file fingerprint mode for cache keys: 'fast', 'strong', or 'off'.
 
@@ -155,6 +163,7 @@ def node_cache_key(
     # Imported here because inputs.py imports this module.
     from bionodulo.execution.engine.inputs import values_read_for_key
 
+    params, inputs = (without_unnamed_packages(node_class, values) for values in (params, inputs))
     read_params = values_read_for_key(executor.workspace_dir, node_type, node_class, params)
     read_inputs = values_read_for_key(executor.workspace_dir, node_type, node_class, inputs)
     if read_params is None or read_inputs is None:

@@ -28,6 +28,7 @@ class EmbossHelixturnhelixNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['helixturnhelix']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/helixturnhelix.html"
     PATH_INPUTS = ('sequence',)
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -46,9 +47,9 @@ class EmbossHelixturnhelixNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "mean": ('FLOAT', {'default': 238.71, 'description': 'Mean value'}),
-                "sdvalue": ('FLOAT', {'default': 293.61, 'description': 'Standard Deviation value'}),
-                "minsd": ('FLOAT', {'default': 2.5, 'description': 'Minimum SD'}),
+                "mean": ('FLOAT', {'min': 1.0, 'max': 10000.0, 'default': 238.71, 'description': 'Mean value'}),
+                "sdvalue": ('FLOAT', {'min': 1.0, 'max': 10000.0, 'default': 293.61, 'description': 'Standard Deviation value'}),
+                "minsd": ('FLOAT', {'min': 0.0, 'max': 100.0, 'default': 2.5, 'description': 'Minimum SD'}),
                 "eightyseven": ('BOOLEAN', {'description': 'Use the old (1987) weight data'}),
             },
             "hidden": {"output": ("STRING", {})},

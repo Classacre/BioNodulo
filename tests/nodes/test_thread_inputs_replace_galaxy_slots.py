@@ -8,7 +8,8 @@ that wants the machine's cores needs that input and has to pass its value.
 
 The guard below is for the whole library and stays small on purpose: it does not
 pin which nodes use the variable, only that a node which still renders it has an
-input behind it, or stands in :data:`LEFT` with its reason.
+input behind it, or stands in :data:`LEFT` with its reason. A node in that list
+has no such input, whatever way it writes its number.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from bionodulo.execution.engine.node_policy import auto_scale_threads
 from tests.support.builtin_registry import shared_builtin_registry
 from tests.support.made_up_inputs import made_up_inputs
 
@@ -41,8 +43,6 @@ CONVERTED: dict[str, tuple[int, str]] = {
     "arriba_draw_fusions": (1, "-@"),
     "artic_minion": (1, "--threads"),
     "barrnap": (1, "--threads"),
-    "cd_hit": (1, "-T"),
-    "chopper": (1, "--threads"),
     "falco": (2, "--threads"),
     "mashmap": (1, "--threads"),
     "mlst": (1, "--threads"),
@@ -61,7 +61,10 @@ MORE: dict[str, dict[str, Any]] = {
 # machine decide what a stored workflow computes.
 LEFT: dict[str, str] = {
     "bwameth": "bwa mem sizes its batch by the thread count unless -K is given, so the pair insert size it estimates, and the mapping, change with it",
+    "cd_hit": "without -g 1 a sequence joins the first cluster that fits, and the threads decide which one it meets first",
     "cherri_train": "a model trained with another number of jobs is another model",
+    "chopper": "above one thread it writes the reads in the order its workers finish, another one in every run",
+    "chopper_filter": "above one thread it writes the reads in the order its workers finish, another one in every run",
     "raven": "an assembler: its contigs depend on how many threads assembled them",
     "seqsero2": "its allele workflow assembles the reads, and the assembly depends on the thread count",
     "shovill": "an assembler: its contigs depend on how many threads assembled them",
@@ -78,6 +81,11 @@ def _rendered(node_class: Any, node_id: str, folder: Path, step: Path, extra: di
     inputs["output"] = str(step)
     command = node_class.render_command(inputs)
     return command if isinstance(command, str) else " ".join(str(part) for part in command)
+
+
+def _thread_inputs(node_class: Any) -> set[str]:
+    declared = node_class.INPUT_TYPES() or {}
+    return {name for section in ("required", "optional") for name in (declared.get(section) or {})} & THREAD_INPUT_NAMES
 
 
 def _values_after(command: str, option: str) -> list[str]:
@@ -126,13 +134,7 @@ def test_no_node_renders_a_galaxy_slot_without_an_input_behind_it() -> None:
             continue
         if "GALAXY_SLOTS" not in command:
             continue
-        declared = node_class.INPUT_TYPES() or {}
-        names = {
-            name
-            for section in ("required", "optional")
-            for name in (declared.get(section) or {})
-        }
-        if not names & THREAD_INPUT_NAMES:
+        if not _thread_inputs(node_class):
             without_an_input[node_id] = command
 
     wrong = [
@@ -141,8 +143,20 @@ def test_no_node_renders_a_galaxy_slot_without_an_input_behind_it() -> None:
             for node_id in sorted(without_an_input.keys() - LEFT.keys())
         ),
         *(
-            f"{node_id} no longer needs its place in LEFT, take it out"
-            for node_id in sorted(LEFT.keys() - without_an_input.keys())
+            f"{node_id} has an input for its threads, take it out of LEFT"
+            for node_id in sorted(LEFT)
+            if _thread_inputs(library[node_id])
         ),
     ]
     assert wrong == []
+
+
+@pytest.mark.parametrize(("node_id", "option"), [("cd_hit", "-T"), ("chopper", "--threads"), ("chopper_filter", "--threads")])
+def test_a_tool_whose_result_depends_on_its_threads_gets_one_on_every_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, node_id: str, option: str
+) -> None:
+    monkeypatch.setenv("BIONODULO_MAX_THREADS", "32")
+    node_class = shared_builtin_registry().all()[node_id]
+    # A workflow stored when the node had the input still holds a value for it.
+    stored = auto_scale_threads({"threads": 8}, node_class=node_class)
+    assert _values_after(_rendered(node_class, node_id, tmp_path / "data", tmp_path / "step", stored), option) == ["1"]

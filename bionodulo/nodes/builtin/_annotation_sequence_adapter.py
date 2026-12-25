@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 
 from bionodulo.core.paths import file_name_refusal, helper_script, python_code_start
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._annotation_sequence_contracts import ToolsIUCCommandContract
 from bionodulo.nodes.command_node import NodeConfigError
@@ -1144,6 +1145,10 @@ class _AugustusTrainingContract(ToolsIUCCommandContract):
         }
 
 ARRIBA_PLOT_PANELS = ["fusion", "circos", "domains", "readcounts"]
+# samtools sort takes its memory per thread, and the engine raises the threads to
+# the cores of the machine: the 4 GiB of one thread are shared, at least 512 MiB each.
+ARRIBA_SORT_MEMORY_MB = 4096
+ARRIBA_SORT_THREADS = 8
 
 def _arriba_panels(inputs: dict[str, Any]) -> list[str]:
     """The panels to draw. A plot_panels that is only on or off names none."""
@@ -1413,14 +1418,15 @@ class _ArribaContract(ToolsIUCCommandContract):
         sorted_bam = cls._path(inputs, "Aligned.sortedByCoord.out.bam")
         needs_sorted_bam = bool(inputs.get("output_fusion_bams")) or cls._do_viz(inputs)
         if needs_sorted_bam:
+            threads = min(int(inputs.get("threads", 1)), ARRIBA_SORT_THREADS)
             sort_cmd = _shell_join(
                 [
                     "samtools",
                     "sort",
                     "-@",
-                    str(inputs.get("threads", 1)),
+                    str(threads),
                     "-m",
-                    "4G",
+                    f"{ARRIBA_SORT_MEMORY_MB // threads}M",
                     "-T",
                     "tmp",
                     "-O",
@@ -1627,7 +1633,10 @@ class _ArribaContract(ToolsIUCCommandContract):
                 "panels": ARRIBA_PANELS_SPEC,
                 "threads": (
                     "INT",
-                    {"default": 1, "min": 1, "max": 128, "description": "Number of threads (CPU cores) samtools sort may use"},
+                    {
+                        "default": 1, "min": 1, "max": 128,
+                        "description": "Number of threads (CPU cores) for samtools sort, which uses at most 8",
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},
@@ -1744,7 +1753,7 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
                             "-O",
                             "bam",
                             "-@",
-                            str(inputs.get("threads", 1)),
+                            sort_threads(inputs.get("threads", 1)),
                             "-T",
                             "${TMPDIR:-.}",
                             "-o",
@@ -1771,7 +1780,7 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
                     "-O",
                     "bam",
                     "-@",
-                    str(inputs.get("threads", 1)),
+                    sort_threads(inputs.get("threads", 1)),
                     "-T",
                     "${TMPDIR:-.}",
                     "-o",
@@ -1871,7 +1880,10 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
                 "panels": ARRIBA_PANELS_SPEC,
                 "threads": (
                     "INT",
-                    {"default": 1, "min": 1, "max": 128, "description": "Number of threads (CPU cores) samtools sort may use"},
+                    {
+                        "default": 1, "min": 1, "max": 128,
+                        "description": "Number of threads (CPU cores) for samtools sort, which uses at most 16",
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},

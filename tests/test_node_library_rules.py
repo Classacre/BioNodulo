@@ -561,17 +561,6 @@ def test_a_node_takes_the_threads_the_engine_raises_it_to(
     assert asked > 250
 
 
-# Nodes whose own file writes the revision of the class it builds on and adds to
-# it, with the revision that is hidden by that. The list may only get shorter:
-# raise the one the registry serves, in the node's file, and take the other out.
-HIDDEN_REVISIONS = {
-    "mmseqs2_easy_cluster": ["17-b804f-tooldefaults"],
-    "mmseqs2_easy_linclust_clustering": ["17-b804f-tooldefaults"],
-    "mmseqs2_easy_taxonomy": ["17-b804f-tooldefaults"],
-    "mmseqs2_taxonomy_assignment": ["17-b804f-tooldefaults"],
-}
-
-
 def hidden_revisions(node_class: type) -> list[Any]:
     """The ``CACHE_VERSION`` values below *node_class* that never reach a cache key: another one is served."""
     served = getattr(node_class, "CACHE_VERSION", None)
@@ -580,14 +569,17 @@ def hidden_revisions(node_class: type) -> list[Any]:
 
 
 def test_a_cache_revision_is_not_hidden_by_the_file_of_the_node() -> None:
-    """Raising a hidden revision changes no key, so a wrong stored result would be shown again."""
+    """Raising a hidden revision changes no key, so a wrong stored result would be shown again.
+
+    Keep the one the registry serves, in the node's own file, and take the other out.
+    """
     found = {
         node_id: hidden
         for node_id, node_class in shared_builtin_registry().all().items()
         if (hidden := hidden_revisions(node_class))
     }
 
-    assert found == HIDDEN_REVISIONS
+    assert found == {}
 
 
 def test_a_hidden_cache_revision_is_named() -> None:

@@ -34,6 +34,7 @@ import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { InputSpec, NodeMetadata } from '../../types';
 import { gathersLinks } from '../../utils/inputLinks';
+import { takesFreeText } from '../../utils/nodeInputVisibility';
 import { isInteractiveWidgetSpec, type WidgetEntry } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
 import { drawnParams, type ParamLayers, type ParamsExpanded } from '../../utils/paramVisibility';
@@ -148,6 +149,7 @@ function NodeWidgetsComponent({ nodeId, meta, params, linked, layers, expanded }
         ) : (
           <ParamControl variant="node" pKey={key} spec={spec} value={params[key]}
             optional={Object.prototype.hasOwnProperty.call(meta?.input_types?.optional || {}, key)}
+            freeText={takesFreeText(spec, meta, params)}
             onCommit={value => actions.setParam(nodeId, key, value, true)} />
         )}
       </div>

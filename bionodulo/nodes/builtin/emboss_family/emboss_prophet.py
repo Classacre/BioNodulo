@@ -28,6 +28,7 @@ class EmbossProphetNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['prophet']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/prophet.html"
     PATH_INPUTS = ('sequence', 'infile')
     REQUIRED_PATH_INPUTS = ('sequence', 'infile')
@@ -47,8 +48,8 @@ class EmbossProphetNode(EmbossBase):
                 'infile': ("FILE", {"description": 'Gribskov or Henikoff profile, as prophecy writes with type G or H'}),
             },
             "optional": {
-                "gapopen": ('FLOAT', {'default': 1.0, 'description': 'Gap opening coefficient'}),
-                "gapextend": ('FLOAT', {'default': 1.0, 'description': 'Gap extension coefficient'}),
+                "gapopen": ('FLOAT', {'min': 0.0, 'max': 100.0, 'default': 1.0, 'description': 'Gap opening coefficient'}),
+                "gapextend": ('FLOAT', {'min': 0.0, 'max': 100.0, 'default': 1.0, 'description': 'Gap extension coefficient'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
