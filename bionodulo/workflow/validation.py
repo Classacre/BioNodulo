@@ -203,6 +203,8 @@ def validate_workflow(
     7. The declared data contracts of the links hold.
     8. No step that is sure to run holds an address it cannot fetch; one in a
        tool step, which may open it by itself, is a warning.
+    9. A number field that holds a text the step refuses, such as "50" from an
+       older workflow, is a warning.
     """
     report, graph, sorted_order = _check_level(workflow, registry, frozenset(extra_parameters), depth=0)
     _report_addresses(report, workflow, registry, parameters, uploaded)
@@ -477,6 +479,7 @@ def _check_level(
         if fed_inputs is not None:
             _report_masks(graph, node_id, fed_inputs, report)
             _warn_of_values_without_a_shape(graph, node_id, fed_inputs, report)
+            _warn_of_texts_for_numbers(graph, node_id, fed_inputs, report)
         required = (graph.input_types(node_id) or {}).get("required", {})
         if not isinstance(required, dict) or not required:
             continue
@@ -625,6 +628,127 @@ def _warn_of_values_without_a_shape(
             f"Node '{node_id}' ({graph.node_type(node_id)}): '{name}' holds {held}, so the run hands the step "
             "that entry as it stands and the checks judge nothing about it. Enter a value for this input."
         )
+
+
+def _warn_of_texts_for_numbers(
+    graph: WorkflowGraph, node_id: str, fed_inputs: frozenset[tuple[str, str]], report: _Report,
+) -> None:
+    """A warning for each number field that holds a text on which the run would stop.
+
+    The values are judged as the step gets them: an empty text counts as no
+    number, and a text that names one of the numbers to choose from as that
+    number. ``threads`` may be a number written as text: the engine raises it
+    to the cores of the machine and makes a number of it. Nothing is said
+    about a ``{{parameter}}``, whose value the run brings. It is no error,
+    because the step may stand in a branch that never runs. The editor reads the sentence (web/src/features/issues/engineIssues.ts);
+    tests/fixtures/number_texts.json holds both sides to it.
+    """
+    from bionodulo.execution.engine.inputs import without_empty_numbers
+
+    node_class = graph.node_class(node_id)
+    if node_class is None or graph.is_ui_only(node_id):
+        return
+    types = graph.input_types(node_id) or {}
+    specs = {
+        str(name): spec if isinstance(spec, (list, tuple)) and spec else (spec,)
+        for section in ("required", "optional") if isinstance(types.get(section), dict)
+        for name, spec in types[section].items()
+    }
+    fed = {str(link.ref.target_port) for link in graph.incoming.get(node_id, ())}
+    fed |= {name for inner_id, name in fed_inputs if inner_id == node_id}
+    values = without_empty_numbers(node_class, graph.values_with_defaults(node_id))
+    texts = {
+        name: str(spec[0]) for name, spec in specs.items()
+        if spec[0] in ("INT", "FLOAT") and name not in fed and _holds_a_text(values.get(name))
+        and not (name == "threads" and re.fullmatch(r"\s*\d+\s*", str(values[name])))
+        and not _iter_workflow_parameter_references(values[name], name)
+    }
+    if not texts or not _run_asks_its_check(node_class) or _held_by_a_part_that_does_not_run(graph, node_id):
+        return
+    several = graph.list_input_names(node_id)
+    given = {name: _without_folders(value) for name, value in values.items()}
+    for name in fed & specs.keys():
+        given[name] = [_made_up(specs[name])] if name in several else _made_up(specs[name])
+    for name, kind in texts.items():
+        if _refuses_a_text(node_class, kind, name, given, _made_up(specs[name])):
+            report.warnings.append(
+                f"Node '{node_id}' ({graph.node_type(node_id)}): '{name}' holds a text where this step takes a number, "
+                "and the step refuses it: the run will stop there, unless the workflow goes on after a failed step. "
+                "Enter the number again."
+            )
+
+
+def _holds_a_text(value: Any) -> bool:
+    """Whether a value, or an item of a list, is a text that is not empty (an empty one is a missing number)."""
+    return any(isinstance(item, str) and item for item in (value if isinstance(value, (list, tuple)) else (value,)))
+
+
+def _without_folders(value: Any) -> Any:
+    """*value* with the last part of each path for the path: a step's check may look for a file, and none is looked for before a run."""
+    if isinstance(value, str):
+        return re.split(r"[\\/]", value)[-1]
+    if isinstance(value, (list, tuple)):
+        return [_without_folders(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _without_folders(item) for key, item in value.items()}
+    return value
+
+
+def _made_up(spec: Any) -> Any:
+    """A value an input takes, for one that a link will bring: its default, or a plain one of its type."""
+    options = spec[1] if len(spec) > 1 and isinstance(spec[1], dict) else {}
+    default = options.get("default")
+    if spec[0] == "BOOLEAN":
+        return bool(default)
+    if spec[0] in ("INT", "FLOAT"):
+        is_number = isinstance(default, (int, float)) and not isinstance(default, bool)
+        return default if is_number else options.get("min", 1)
+    return default if default not in (None, "") else "linked"
+
+
+def _refuses_a_text(node_class: Any, kind: str, name: str, given: dict[str, Any], a_number: Any) -> bool:
+    """Whether the step stops on the text that *given* holds for *name*, where it would go on with a number.
+
+    Many steps read a number from a text, so the step's own check is asked,
+    with the text and, where it does not answer in the usual words, with the
+    number the text names (*a_number* when it names none).
+    """
+    def answer(value: Any) -> Any:
+        try:
+            return node_class.VALIDATE_INPUTS({**given, name: value})
+        except Exception as exc:  # noqa: BLE001 - the step would stop on it too
+            return type(exc)
+
+    held = given[name]
+    said = answer(held)
+    if said is True:
+        return False
+    if said == f"Input '{name}' must be {'an integer' if kind == 'INT' else 'a number'}":
+        return True
+    try:
+        number: Any = int(held) if kind == "INT" else float(held)
+    except (TypeError, ValueError):
+        number = a_number
+    return answer(number) is True
+
+
+def _run_asks_its_check(node_class: Any) -> bool:
+    """Whether the node's ``run`` asks ``VALIDATE_INPUTS``: itself, through a function it calls or the ``run`` it extends.
+
+    The engine does not ask it, and some nodes that work in the app's own
+    Python make a number of whatever they are given.
+    """
+    runs = [vars(owner)["run"] for owner in getattr(node_class, "__mro__", ()) if "run" in vars(owner)]
+    for run in runs:
+        code = getattr(run, "__code__", None)
+        if code is None:
+            return False
+        called = (getattr(run, "__globals__", {}).get(name) for name in code.co_names)
+        if any("VALIDATE_INPUTS" in step.co_names for step in (code, *(getattr(item, "__code__", code) for item in called))):
+            return True
+        if "super" not in code.co_names:
+            return False
+    return False
 
 
 def _takes_an_object(spec: Any) -> bool:

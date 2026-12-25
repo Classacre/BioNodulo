@@ -19,6 +19,7 @@ export default addSurfaceStrings({
     withdrawn: 'This step was withdrawn and may not run.',
     withdrawnFails: 'This step was withdrawn and always fails. The run will stop here, unless the workflow goes on after a failed step.',
     withdrawnToo: 'This step was withdrawn for the same reason.',
+    textForNumber: '{{input}} holds a text where this step takes a number, and the step refuses it. The run will stop here, unless the workflow goes on after a failed step. Enter the number again.',
     sections: {
       connection: 'Connections',
       value: 'Values',
