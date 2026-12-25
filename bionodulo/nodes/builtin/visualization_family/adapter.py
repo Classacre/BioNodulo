@@ -9321,7 +9321,6 @@ class _IGVSnapshotContract(VisualizationNode):
     """Create an IGV-style static genome browser snapshot."""
 
     LEGACY_NODE_ID = "igv_snapshot"
-    CACHE_VERSION = "1.0.0-onebased"
     OUTPUT_PATTERNS = ("igv_snapshot.{format}",)
     REQUIRED_CONDA_PACKAGES = ["pysam", "pybigwig"]
     CONDA_PACKAGE_CONSTRAINTS = {

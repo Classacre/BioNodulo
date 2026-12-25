@@ -452,7 +452,6 @@ class DataValidatorNode(WorkflowEnhancementContract):
     RETURN_TYPES = ("ANY", "BOOLEAN", "JSON", "FILE", "FASTQ")
     RETURN_NAMES = ("passthrough", "passed", "validation_report", "report_file", "validated_fastq")
     REQUIRES_EXTERNAL_TOOLS = False
-    CACHE_VERSION = "1.0.0-last-suffix"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
