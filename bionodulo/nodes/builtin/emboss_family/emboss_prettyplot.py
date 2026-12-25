@@ -9,6 +9,7 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
@@ -22,15 +23,17 @@ class EmbossPrettyplotNode(EmbossBase):
     CATEGORY = "emboss"
     DESCRIPTION = 'Draw a sequence alignment with pretty formatting'
     SEARCH_ALIASES = ["emboss", 'prettyplot']
-    RETURN_TYPES = ('FILE',)
-    RETURN_NAMES = ('graph',)
-    OUTPUT_FILENAMES = ('graph.1.png',)
+    RETURN_TYPES = ('FILE', 'DIRECTORY')
+    RETURN_NAMES = ('graph', 'pages')
+    OUTPUT_FILENAMES = ('pages/graph.1.png', 'pages')
     REQUIRED_EXECUTABLES = ['prettyplot']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-pages'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/prettyplot.html"
     PATH_INPUTS = ('sequences', 'matrixfile')
     REQUIRED_PATH_INPUTS = ('sequences',)
+    OUTPUT_FOLDERS = ('pages',)
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/prettyplot',
@@ -66,7 +69,7 @@ class EmbossPrettyplotNode(EmbossBase):
                 "ratio": ('FLOAT', {'default': 0.5, 'description': 'Plurality ratio for a consensus match'}),
                 "consensus": ('BOOLEAN', {'default': False, 'description': 'Display the consensus'}),
                 "collision": ('BOOLEAN', {'default': True, 'description': 'Allow collisions in calculating consensus'}),
-                "alternative": ('STRING', {'options': ['0', '1', '2', '3'], 'default': '0', 'description': 'Use alternative collisions routine'}),
+                "alternative": ('STRING', {'options': ['0', '1', '2', '3'], 'default': '0', 'description': 'Use alternative collisions routine. Values: 0 = Normal collision check. (default), 1 = Compares identical scores with the max score found. So if any other residue matches the identical score then a collision has occurred., ...'}),
                 "showscore": ('INT', {'default': -1, 'description': 'Print residue scores'}),
                 "portrait": ('BOOLEAN', {'default': False, 'description': 'Set page to Portrait'}),
                 'matrixfile': ("FILE", {"description": 'Matrix file'}),
@@ -75,26 +78,36 @@ class EmbossPrettyplotNode(EmbossBase):
         }
 
     @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put a prepared data file where the program looks, and make the folder it writes into."""
+        folder = cls.output_dir(inputs)
+        for name in cls.OUTPUT_FOLDERS:
+            (folder / name).mkdir(parents=True, exist_ok=True)
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['prettyplot']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = 'graph'
+        graph_base = 'pages/graph'
         # A stdout-only program has no output qualifier at all; its planned file
         # is filled by the executor's stdout capture instead.
         declared: list[str] = [] if False else list(['graph'])
         for index, flag in enumerate(declared):
             if flag == graph_flag:
-                command.extend([f"-{flag}", "png", "-goutfile", str(output_dir / flag)])
+                command.extend([f"-{flag}", "png", "-goutfile", str(output_dir / graph_base)])
             else:
                 command.extend([f"-{flag}", str(output_dir / cls.OUTPUT_FILENAMES[index])])
         # Request the plot even when it is not a required output, so EMBOSS does
         # not fall back to an interactive device and hang.
         if graph_flag and graph_flag not in declared:
-            command.extend([f"-{graph_flag}", "png", "-goutfile", str(output_dir / graph_flag)])
+            command.extend([f"-{graph_flag}", "png", "-goutfile", str(output_dir / graph_base)])
         # Required scalar parameters must be rendered too. Emitting only the
         # optional ones silently dropped inputs like fuzznuc's ``-pattern`` and
         # made the tool fail with "Bad value for '-pattern'".

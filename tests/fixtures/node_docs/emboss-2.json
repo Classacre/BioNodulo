@@ -1,0 +1,156 @@
+[
+  {
+    "finding": "N0298",
+    "node": "emboss_jaspscan",
+    "why": "The PBM sets were offered although the program stops on them.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/jaspscan.c",
+    "inputs": {
+      "sequence": "{tmp}/dna.fa",
+      "menu": "B"
+    },
+    "make": {
+      "dna.fa": ">a\nACGTACGTACGTACGT\n"
+    },
+    "refuses": "menu must be one of: C, F, P, N, O, S"
+  },
+  {
+    "finding": "N0302",
+    "node": "emboss_fuzznuc",
+    "why": "An empty pattern passed the check and the program stopped on it.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/fuzznuc.acd",
+    "inputs": {
+      "sequence": "{tmp}/dna.fa",
+      "pattern": "  "
+    },
+    "make": {
+      "dna.fa": ">a\nACGTACGTACGTACGT\n"
+    },
+    "refuses": "pattern is empty"
+  },
+  {
+    "finding": "N0303",
+    "node": "emboss_fuzzpro",
+    "why": "An empty pattern passed the check and the program stopped on it.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/fuzzpro.acd",
+    "inputs": {
+      "sequence": "{tmp}/protein.fa",
+      "pattern": "  "
+    },
+    "make": {
+      "protein.fa": ">p\nMKVLATTWYGHEDRK\n"
+    },
+    "refuses": "pattern is empty"
+  },
+  {
+    "finding": "N0304",
+    "node": "emboss_fuzztran",
+    "why": "An empty pattern passed the check and the program stopped on it.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/fuzztran.acd",
+    "inputs": {
+      "sequence": "{tmp}/dna.fa",
+      "pattern": "  "
+    },
+    "make": {
+      "dna.fa": ">a\nACGTACGTACGTACGT\n"
+    },
+    "refuses": "pattern is empty"
+  },
+  {
+    "finding": "N0305",
+    "node": "emboss_featreport",
+    "why": "An empty feature table passed the check and the program stopped on it.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/featreport.acd",
+    "inputs": {
+      "sequence": "{tmp}/dna.fa",
+      "features": ""
+    },
+    "make": {
+      "dna.fa": ">a\nACGTACGTACGTACGT\n"
+    },
+    "refuses": "features is empty"
+  },
+  {
+    "finding": "N0306",
+    "node": "emboss_infoassembly",
+    "why": "An empty assembly passed the check and the program stopped on it.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/infoassembly.acd",
+    "inputs": {
+      "refsequence": "{tmp}/dna.fa",
+      "assembly": ""
+    },
+    "make": {
+      "dna.fa": ">a\nACGTACGTACGTACGT\n"
+    },
+    "refuses": "assembly is empty"
+  },
+  {
+    "finding": "N0308",
+    "node": "emboss_makenucseq",
+    "why": "A run without a codon usage table was refused although the program does not need one.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/makenucseq.acd",
+    "inputs": {
+      "amount": 3
+    },
+    "lacks": [
+      "-codonfile"
+    ]
+  },
+  {
+    "finding": "N0309",
+    "node": "emboss_makeprotseq",
+    "why": "A run without a pepstats report was refused although the program does not need one.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/makeprotseq.acd",
+    "inputs": {
+      "amount": 3
+    },
+    "lacks": [
+      "-pepstatsfile"
+    ]
+  },
+  {
+    "finding": "N0299",
+    "node": "emboss_mwcontam",
+    "why": "One file gave an empty result and no error; common weights need two files or more.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/mwcontam.c",
+    "inputs": {
+      "files": "{tmp}/a.mw"
+    },
+    "make": {
+      "a.mw": "1000.5\n",
+      "b.mw": "1000.5\n",
+      "weights.list": "a.mw\nb.mw\n"
+    },
+    "refuses": "needs at least two"
+  },
+  {
+    "finding": "N0320",
+    "node": "emboss_mwfilter",
+    "why": "The program cuts the decimals off the tolerance, so 0.5 removed nothing.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/mwfilter.c",
+    "inputs": {
+      "infile": "{tmp}/a.mw",
+      "tolerance": 0.5
+    },
+    "make": {
+      "a.mw": "1000.5\n",
+      "b.mw": "1000.5\n",
+      "weights.list": "a.mw\nb.mw\n"
+    },
+    "refuses": "whole number of ppm"
+  },
+  {
+    "finding": "N0313",
+    "node": "emboss_iep",
+    "why": "With the table and the graph both off the run ended with an empty file.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/iep.c",
+    "inputs": {
+      "sequence": "{tmp}/protein.fa",
+      "report": "N",
+      "plot": "N"
+    },
+    "make": {
+      "protein.fa": ">p\nMKVLATTWYGHEDRK\n"
+    },
+    "refuses": "report is N and plot is N"
+  }
+]

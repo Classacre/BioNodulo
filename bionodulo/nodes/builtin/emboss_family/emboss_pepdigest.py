@@ -46,11 +46,11 @@ class EmbossPepdigestNode(EmbossBase):
                 'seqall': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "menu": ('STRING', {'options': ['1'], 'default': '1', 'description': 'Select number'}),
+                "menu": ('STRING', {'options': ['1', '2', '3', '4', '5', '6', '7', '8'], 'default': '1', 'description': 'Protease or reagent to cut with. Values: 1 = Trypsin, 2 = Lys-C, 3 = Arg-C, 4 = Asp-N, 5 = V8-bicarb, 6 = V8-phosph, 7 = Chymotrypsin, 8 = CNBr'}),
                 "mono": ('BOOLEAN', {'default': False, 'description': 'Use monoisotopic weights'}),
                 "unfavoured": ('BOOLEAN', {'description': 'Allow unfavoured cuts'}),
                 "ragging": ('BOOLEAN', {'description': 'Allow ragging'}),
-                "termini": ('STRING', {'options': ['1'], 'default': '1', 'description': 'Select number'}),
+                "termini": ('STRING', {'options': ['1', '2', '3', '4'], 'default': '1', 'description': 'Which terminal residues may be ragged. Values: 1 = none, 2 = N-terminus, 3 = C-terminus, 4 = N- or C-terminus'}),
                 "overlap": ('BOOLEAN', {'description': 'Show overlapping partials'}),
                 "allpartials": ('BOOLEAN', {'description': 'Show all partials'}),
                 'mwdata': ("FILE", {"description": 'Molecular weights data file'}),
@@ -63,8 +63,10 @@ class EmbossPepdigestNode(EmbossBase):
         command = ['pepdigest']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

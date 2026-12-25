@@ -1,0 +1,121 @@
+[
+  {
+    "finding": "N0326",
+    "node": "emboss_remap",
+    "why": "remap always opens REBASE/embossre.enz and dies 'Cannot locate enzyme file. Run REBASEEXTRACT'. The package brings no such file and the program has no qualifier for one, so the node must ask for it.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/master/emboss/remap.c",
+    "inputs": {"sequence": "{tmp}/dna.fasta"},
+    "refuses": "Required input 'datafile' is missing"
+  },
+  {
+    "finding": "N0326",
+    "node": "emboss_remap",
+    "why": "remap has no -datafile qualifier; the enzyme file is put in REBASE/ beside the run, where EMBOSS looks first, and is not passed on the command line.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/master/ajax/core/ajfiledata.c",
+    "inputs": {"sequence": "{tmp}/dna.fasta", "datafile": "{tmp}/embossre.enz"},
+    "lacks": ["-datafile"],
+    "has": ["{tmp}/dna.fasta"]
+  },
+  {
+    "finding": "N0329",
+    "node": "emboss_recoder",
+    "why": "recoder opens REBASE/embossre.enz and aborts with 'restriction file not found' when it is absent; the package brings none.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/master/emboss/recoder.c",
+    "inputs": {"sequence": "{tmp}/dna.fasta"},
+    "refuses": "Required input 'datafile' is missing"
+  },
+  {
+    "finding": "N0330",
+    "node": "emboss_patmatmotifs",
+    "why": "patmatmotifs opens PROSITE/prosite.lines and dies 'Either EMBOSS_DATA undefined or PROSEXTRACT needs running'; the package brings only a dummy file.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/master/emboss/patmatmotifs.c",
+    "inputs": {"sequence": "{tmp}/protein.fasta"},
+    "refuses": "Required input 'prosite' is missing"
+  },
+  {
+    "finding": "N0330",
+    "node": "emboss_patmatmotifs",
+    "why": "The ACD of patmatmotifs declares sequence, full, prune and outfile and nothing else, so a -prosite qualifier makes EMBOSS stop; the folder is only copied beside the run.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/master/emboss/acd/patmatmotifs.acd",
+    "make": {"PROSITE/prosite.lines": "lines\n"},
+    "inputs": {"sequence": "{tmp}/protein.fasta", "prosite": "{tmp}/PROSITE"},
+    "has": ["-sequence"],
+    "lacks": ["-prosite"]
+  },
+  {
+    "finding": "N0331",
+    "node": "emboss_pscan",
+    "why": "pscan calls embMatPrintsInit, which opens PRINTS/prints.mat and dies 'file not found. Create it with printsextract.'",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/master/nucleus/embmat.c",
+    "inputs": {"sequence": "{tmp}/protein.fasta"},
+    "refuses": "Required input 'prints' is missing"
+  },
+  {
+    "finding": "N0327",
+    "node": "emboss_restrict",
+    "why": "Without -datafile restrict opens REBASE/embossre.enz and dies 'Cannot locate enzyme file. Run REBASEEXTRACT'; the file was optional, so the node started and the tool stopped.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/master/emboss/restrict.c",
+    "inputs": {"sequence": "{tmp}/dna.fasta"},
+    "refuses": "Required input 'datafile' is missing"
+  },
+  {
+    "finding": "N0327",
+    "node": "emboss_restrict",
+    "why": "restrict reads the given file as its enzyme file directly and closes it once, so -datafile is the right way for this program.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/master/emboss/restrict.c",
+    "inputs": {"sequence": "{tmp}/dna.fasta", "datafile": "{tmp}/embossre.enz"},
+    "has": ["-datafile", "{tmp}/embossre.enz"]
+  },
+  {
+    "finding": "N0328",
+    "node": "emboss_restover",
+    "why": "Without enzyme data restover dies 'Cannot locate enzyme file. Run REBASEEXTRACT', so a run without the file must be refused before it starts.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/master/emboss/restover.c",
+    "inputs": {"sequence": "{tmp}/dna.fasta", "seqcomp": "CTAG"},
+    "refuses": "Required input 'datafile' is missing"
+  },
+  {
+    "finding": "N0347",
+    "node": "emboss_restover",
+    "why": "Given -datafile, restover sets enzfile = dfile and closes both at the end, which is the same freed object, so the run ends in exit 134. The file is put in REBASE/ beside the run instead.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/master/emboss/restover.c",
+    "inputs": {"sequence": "{tmp}/dna.fasta", "seqcomp": "CTAG", "datafile": "{tmp}/embossre.enz"},
+    "lacks": ["-datafile"],
+    "has": ["{tmp}/dna.fasta"]
+  },
+  {
+    "finding": "N0322",
+    "node": "emboss_seqretsplit",
+    "why": "outseq is declared ossingle, so each sequence goes to its own file in the working folder and the -outseq name is never written; the node expected that one file and every run failed on it.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/master/emboss/acd/seqretsplit.acd",
+    "inputs": {"sequence": "{tmp}/dna.fasta"},
+    "files": ["outseq.out", "emboss_seqretsplit"]
+  },
+  {
+    "finding": "N0335",
+    "node": "emboss_pepinfo",
+    "why": "pepinfo starts a new graph page between the property plots and the hydropathy plots, so the later pages were left behind; every page now lands in one folder that the node returns.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/master/emboss/pepinfo.c",
+    "inputs": {"sequence": "{tmp}/protein.fasta"},
+    "has": ["{tmp}/run/emboss_pepinfo/pages/graph"],
+    "files": ["outfile.out", "graph.1.png", "pages"]
+  },
+  {
+    "finding": "N0336",
+    "node": "emboss_pepnet",
+    "why": "pepnet starts a new page every 231 residues, so for an ordinary protein the rest of the net was dropped; every page now lands in one folder that the node returns.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/master/emboss/pepnet.c",
+    "inputs": {"sequence": "{tmp}/protein.fasta"},
+    "has": ["{tmp}/run/emboss_pepnet/pages/graph"],
+    "files": ["graph.1.png", "pages"]
+  },
+  {
+    "finding": "N0337",
+    "node": "emboss_prettyplot",
+    "why": "prettyplot starts a new page when one is full and for each further group of sequences, so all but the first were dropped; every page now lands in one folder that the node returns.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/master/emboss/prettyplot.c",
+    "inputs": {"sequences": "{tmp}/alignment.fasta"},
+    "has": ["{tmp}/run/emboss_prettyplot/pages/graph"],
+    "files": ["graph.1.png", "pages"]
+  }
+]

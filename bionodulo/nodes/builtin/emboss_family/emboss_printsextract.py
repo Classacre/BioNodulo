@@ -1,4 +1,4 @@
-"""EMBOSS printsextract: Extract data from PRINTS database for use by pscan.
+"""EMBOSS printsextract: Extract PRINTS data for pscan; it lands in the EMBOSS data folder, not in this step.
 
 Generated from the suite's own ACD definition for printsextract in the pinned
 emboss==6.6.0 image. ACD SHA-256: d1f5100ebdd4b6faecff5d79c4f4dde06f0e21216d82f5cfb3fccd4228488dab
@@ -15,12 +15,12 @@ from .adapter import EMBOSS_VERSION, EmbossBase
 
 
 class EmbossPrintsextractNode(EmbossBase):
-    """Extract data from PRINTS database for use by pscan"""
+    """Extract PRINTS data for pscan; it lands in the EMBOSS data folder, not in this step"""
 
     NODE_ID = 'emboss_printsextract'
     DISPLAY_NAME = 'EMBOSS printsextract'
     CATEGORY = "emboss"
-    DESCRIPTION = 'Extract data from PRINTS database for use by pscan'
+    DESCRIPTION = 'Extract PRINTS data for pscan; it lands in the EMBOSS data folder, not in this step'
     SEARCH_ALIASES = ["emboss", 'printsextract']
     RETURN_TYPES = ('FILE',)
     RETURN_NAMES = ('stdout',)
@@ -57,8 +57,10 @@ class EmbossPrintsextractNode(EmbossBase):
         command = ['printsextract']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

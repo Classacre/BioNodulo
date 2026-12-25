@@ -9,6 +9,7 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
@@ -22,12 +23,13 @@ class EmbossIepNode(EmbossBase):
     CATEGORY = "emboss"
     DESCRIPTION = 'Calculate the isoelectric point of proteins'
     SEARCH_ALIASES = ["emboss", 'iep']
-    RETURN_TYPES = ('FILE',)
-    RETURN_NAMES = ('outfile',)
-    OUTPUT_FILENAMES = ('outfile.out',)
+    RETURN_TYPES = ('FILE', 'FILE')
+    RETURN_NAMES = ('outfile', 'graph')
+    OUTPUT_FILENAMES = ('outfile.out', 'graph.1.png')
     REQUIRED_EXECUTABLES = ['iep']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-graph'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/iep.html"
     PATH_INPUTS = ('sequence', 'pkdata')
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -52,25 +54,38 @@ class EmbossIepNode(EmbossBase):
                 "lysinemodified": ('INT', {'min': 0, 'default': 0, 'description': 'Number of modified lysines'}),
                 "disulphides": ('INT', {'min': 0, 'default': 0, 'description': 'Number of disulphide bridges'}),
                 "step": ('FLOAT', {'default': 0.5, 'description': 'Step value for pH'}),
-                "plot": ('STRING', {'default': 'N', 'description': 'Plot charge vs pH'}),
-                "report": ('STRING', {'default': 'Y', 'description': 'Write results to a file'}),
+                "plot": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Plot charge vs pH. With Y the graph is returned too; only the page of the first sequence is returned'}),
+                "report": ('STRING', {'options': ['Y', 'N'], 'default': 'Y', 'description': 'Write results to a file. With N no table is written and outfile is empty'}),
                 'pkdata': ("FILE", {"description": 'Amino acid pKa data file'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
 
     @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        """The files that must be there. One the settings may leave out, such as a plot, is not."""
+        return [path for path in outputs if path.name not in ('graph.1.png',)]
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if inputs.get("report") == "N" and inputs.get("plot") != "Y":
+            return "report is N and plot is N, so iep would write nothing: set report to Y for the table or plot to Y for the graph"
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['iep']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = 'graph'
         # A stdout-only program has no output qualifier at all; its planned file
         # is filled by the executor's stdout capture instead.
-        declared: list[str] = [] if False else list(['outfile'])
+        declared: list[str] = [] if False else list(['outfile', 'graph'])
         for index, flag in enumerate(declared):
             if flag == graph_flag:
                 command.extend([f"-{flag}", "png", "-goutfile", str(output_dir / flag)])

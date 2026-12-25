@@ -43,11 +43,11 @@ class EmbossMaskfeatNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'sequence': ((("FASTA", "FILE")), {"description": 'Sequence with its feature table (EMBL, GenBank or GFF); a plain FASTA file has no features and comes back unmasked, without a warning'}),
             },
             "optional": {
                 "type": ('STRING', {'default': 'repeat*', 'description': 'Type of feature to mask'}),
-                "tolower": ('STRING', {'default': 'N', 'description': 'Change masked region to lower-case'}),
+                "tolower": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Change masked region to lower-case'}),
                 "maskchar": ('STRING', {'description': 'Character to mask with'}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -58,8 +58,10 @@ class EmbossMaskfeatNode(EmbossBase):
         command = ['maskfeat']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file
