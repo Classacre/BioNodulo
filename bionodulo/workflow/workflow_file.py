@@ -145,9 +145,9 @@ def _put_back_input(node_type: str, name: str, given: Any, masked: Any, default_
     return masked
 
 
-#: A type name as the editor, the importers and the assistant write one: one name, several joined into a union, or "*"
-#: for anything. ``port_types`` reads "|" and "," as the union separators.
-_TYPE_NAME_RE = re.compile(r"\*|[A-Z][A-Z0-9_]*(?:[|,][A-Z][A-Z0-9_]*)*")
+#: One name of a type, or "*" for anything. The engine reads a name in any case (``port_types``); a digit counts only
+#: in one written in capitals (``H5AD``), because ``hunter2`` and ``Kq7fake`` read like a password.
+_TYPE_NAME_RE = re.compile(r"\*|[A-Z][A-Z0-9_]*|[A-Z]?[a-z]+(?:_[a-z]+)*")
 #: Longer than the longest declared type by far; a credential of this length is no name.
 _TYPE_NAME_MAX_LENGTH = 32
 
@@ -155,12 +155,12 @@ _TYPE_NAME_MAX_LENGTH = 32
 def _is_a_type_name(value: Any) -> bool:
     """Whether what stands under ``type`` reads like a type and not like a credential written there.
 
-    The shape alone is not enough: an AWS access key id is upper case from end
-    to end, so the value rule has to leave the text as it is as well.
+    That is one name or several joined into a union, with "|" or "," between
+    them and blanks around them, as ``port_types`` reads it. The shape alone is
+    not enough: an AWS access key id is upper case from end to end, so the value
+    rule has to leave the text as it is as well.
     """
-    return (
-        isinstance(value, str)
-        and len(value) <= _TYPE_NAME_MAX_LENGTH
-        and _TYPE_NAME_RE.fullmatch(value) is not None
-        and redact_value_text(value) == value
-    )
+    if not isinstance(value, str) or len(value) > _TYPE_NAME_MAX_LENGTH:
+        return False
+    names = [name.strip() for name in value.replace(",", "|").split("|") if name.strip()]
+    return bool(names) and all(map(_TYPE_NAME_RE.fullmatch, names)) and redact_value_text(value) == value
