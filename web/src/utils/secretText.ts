@@ -77,6 +77,9 @@ const PAIR_LINE = new RegExp(String.raw`${LINE_START}(?:(?:export|set)[ \t]+)?(?
   + String.raw`[ \t]*[:=][ \t]*(?<value>[^\n]*)$`, 'i');
 const LONE_VALUE = new RegExp(String.raw`(?:"(?<double>${DOUBLE_QUOTED}+)"|'(?<single>(?:[^'\n]|'')+)'|(?<word>[^ \t\r\f\v]+?))`
   + String.raw`[,;]?(?:[ \t]+#[^\n]*)?[ \t]*\r?$`, 'y');
+// A line of one word that is the next setting and not the value of the name above it: a variable in capitals with a value.
+// "=" at the end pads a key in base64.
+const VARIABLE_LINE = /[A-Z_][A-Z0-9_]*=[^=\s]/y;
 const USER_NAME_LINE = /^(?:user(?:_?name)?|login)$/i;
 const PASS_NAME = /^(?:pass|pwd)$/i;
 // What a parser met after "token:", and a yes or no after any name, are no secrets.
@@ -158,18 +161,35 @@ const URL_TEXT = new RegExp(String.raw`\b(${URL_SCHEME})((?:[^\s/?#@'"<>]*@(?!sh
   + String.raw`(\?(?:[^\s#'"<>,;]|[,;](?!${URL_SCHEME}[^\s/?#@'"<>]*@))*)?`, 'g');
 const SIGNATURE_PARTS: ReadonlySet<string> = new Set(URL_SIGNATURE_PARTS);
 
+// JSON inside a line of a longer text, read as its grammar has it: in a list a value, in an object a name and a value; then
+// a comma or a closing bracket. NaN and Infinity are how Python writes such a number. A string that the end of the line
+// cuts off counts as far as it goes, without the rest of an escape. Only a bracket with a string, an object or a list
+// behind it can hold a credential.
+const JSON_BLANK = String.raw`[ \t\r]*`;
+const JSON_STRING = String.raw`"[^"\\\x00-\x1f]*(?:\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4})[^"\\\x00-\x1f]*)*`;
+const JSON_VALUE = String.raw`${JSON_BLANK}(?:(?<opens>[[{])|${JSON_STRING}(?:"|(?<cut>(?:\\(?:u[0-9A-Fa-f]{0,3})?)?(?=[\r\n]|$)))`
+  + String.raw`|(?:true|false|null|NaN|-?(?:Infinity|(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?))(?![A-Za-z0-9_.+-]))`;
+const JSON_ITEM: Readonly<Record<string, RegExp>> = {
+  ']': new RegExp(JSON_VALUE, 'y'),
+  '}': new RegExp(`${JSON_BLANK}${JSON_STRING}"${JSON_BLANK}:${JSON_VALUE}`, 'y'),
+};
+const JSON_NEXT = new RegExp(String.raw`${JSON_BLANK}([,\]}])`, 'y');
+const JSON_START = new RegExp(String.raw`\{(?=${JSON_BLANK}")|\[(?=${JSON_BLANK}["[{])`, 'g');
+
 // The brackets of a JSON text and of the JSON texts inside it count together (parseContainer allows a text as many).
 const JSON_MAX_DEPTH = 100;
 
 /**
  * A text value as a reader without the right to its credentials sees it; JSON text is masked member by member, and reads
  * `***` as a whole when it names a member twice and holds a credential: written anew it would lose a member. `levels` is
- * given for a text inside a JSON text only: how many brackets deep it may still be. JSON that needs more reads `***`.
+ * given for a text inside a JSON text only: how many brackets deep it may still be. JSON that needs more reads `***`. Of a
+ * JSON object inside another text only a name/value pair is read as well: the text rule knows `"api_key": "x"` by itself,
+ * and `{"key": "gene_id"}` in a script is data.
  */
 export function redactSecretText(text: string, levels?: number): string {
   const parsed = parseContainer(text);
   if (levels !== undefined && (parsed ? isNestedDeeper(parsed, levels) : isJson(text))) return REDACTED;
-  if (!parsed) return maskText(text);
+  if (!parsed) return maskText(maskJsonInside(text, maskPairsOfJson));
   const every = readEveryMember(text);
   const masked = JSON.stringify(redactInlineSecrets(redactSecrets(every ?? parsed), levels ?? JSON_MAX_DEPTH));
   if (every) return masked === JSON.stringify(every) && maskText(text) === text ? text : REDACTED;
@@ -195,11 +215,130 @@ export function readEveryMember(text: string): object | undefined {
     const members = Object.entries(value).map(([number, item]) => [names[Number(number)], read(item)] as const);
     if (new Set(members.map(([name]) => name)).size === members.length) return Object.fromEntries(members);
     namedTwice = true;
-    const pairName = members.find(([name, item]) => /^(?:name|key)$/i.test(name) && typeof item === 'string' && isSecretKey(item));
+    const pairName = members.find(([name, item]) => namesASecret(name, item));
     return members.map(member => Object.fromEntries(pairName ? [pairName, member] : [member]));
   };
   const every = read(JSON.parse(numbered)) as object;
   return namedTwice ? every : undefined;
+}
+
+/** Whether a member names what the `value` beside it is, by the name of a secret: {"name": "API_KEY", "value": "x"}. */
+function namesASecret(name: string, item: unknown): boolean {
+  return /^(?:name|key)$/i.test(name) && typeof item === 'string' && isSecretKey(item);
+}
+
+/**
+ * A text with each JSON object or list that stands inside one of its lines as `mask` leaves it. Everything around the JSON
+ * stays as it is, and so does JSON that `mask` leaves alone. An object that is cut off, by the end of the line or by
+ * something that is no JSON, is read up to its last whole value, and what is missing there is missing in the answer. A list
+ * that does not close may as well be a bracket of the text ("[ 12 %"): what stands in it is read by itself.
+ */
+export function maskJsonInside(given: string, mask: (json: string) => string): string {
+  // First, because a text cut off in front of a printed argument list may hide the bracket and the quote that it begins with.
+  const text = maskPrintedLists(given);
+  let masked = '';
+  let copied = 0;
+  let position = 0;
+  // The brackets a reading came by, which would read the same again. That bounds how often a part of the text is read: once
+  // more for what stands in a list that does not close, and as often from a bracket inside a string, where the quotes pair
+  // up the other way round.
+  const read = new Set<number>();
+  for (let opening = matchAt(JSON_START, text, 0); opening; opening = matchAt(JSON_START, text, position)) {
+    const start = opening.index;
+    position = start + 1;
+    if (read.has(start)) continue;
+    const { end, missing, brackets } = jsonFrom(text, start);
+    for (const bracket of brackets) read.add(bracket);
+    let json = text.slice(start, end) + missing;
+    // A list without an object holds nothing that the rules for any text do not see.
+    if (!json.includes('{')) continue;
+    // JSON.parse reads neither NaN nor Infinity: they are handed on as texts.
+    if (/NaN|Infinity/.test(json)) {
+      json = json.replace(/("[^"\\]*(?:\\.[^"\\]*)*")|NaN|-?Infinity/g, (word: string, quoted?: string) => quoted ?? `"${word}"`);
+    }
+    const shown = mask(json);
+    if (shown === json) continue;
+    masked += text.slice(copied, start) + (shown.endsWith(missing) ? shown.slice(0, shown.length - missing.length) : shown);
+    copied = end;
+    position = end;
+  }
+  return masked + text.slice(copied);
+}
+
+/**
+ * How far a text is JSON from the bracket at `start` on: where its last whole value ends (`start` where it has none or is a
+ * list that does not close), what closes the brackets, and a string cut off, that are open there, and where the brackets
+ * stand that need no other reading.
+ */
+function jsonFrom(text: string, start: number): { end: number; missing: string; brackets: number[] } {
+  const closerOf = (opens: string) => (opens === '[' ? ']' : '}');
+  const closers = [closerOf(text[start])];
+  // Where the brackets stand that are open, and where all of them do.
+  const opened = [start];
+  const brackets = [start];
+  let end = start;
+  let position = start + 1;
+  let quote = '';
+  // How many of the brackets are open behind the last whole value.
+  let depth = 0;
+  for (;;) {
+    const item = matchAt(JSON_ITEM[closers[closers.length - 1]], text, position);
+    if (!item) break;
+    const { opens, cut } = item.groups as Groups;
+    position = item.index + item[0].length;
+    if (opens !== undefined) {
+      closers.push(closerOf(opens));
+      opened.push(position - 1);
+      brackets.push(position - 1);
+    } else if (cut !== undefined) {
+      [end, depth, quote] = [position - cut.length, closers.length, '"'];
+      break;
+    } else {
+      [end, depth] = [position, closers.length];
+    }
+    let following = matchAt(JSON_NEXT, text, position);
+    // Behind an opening bracket its first member comes next.
+    if (opens !== undefined && following?.[1] !== closers[closers.length - 1]) continue;
+    while (following && following[1] === closers[closers.length - 1]) {
+      closers.pop();
+      opened.pop();
+      position = following.index + following[0].length;
+      [end, depth] = [position, closers.length];
+      if (!closers.length) return { end, missing: '', brackets };
+      following = matchAt(JSON_NEXT, text, position);
+    }
+    if (following?.[1] !== ',') break;
+    position = following.index + following[0].length;
+  }
+  if (closers[0] === ']') {
+    const lists = closers.indexOf('}');
+    return { end: start, missing: '', brackets: lists < 0 ? opened : opened.slice(0, lists) };
+  }
+  return { end, missing: quote + closers.slice(0, depth).reverse().join(''), brackets };
+}
+
+/** A JSON text with only the values of its name/value pairs masked whose name is a secret's. */
+function maskPairsOfJson(text: string): string {
+  const parsed = parseContainer(text);
+  if (!parsed) return text;
+  const every = readEveryMember(text);
+  const masked = JSON.stringify(maskPairs(every ?? parsed));
+  if (masked === JSON.stringify(every ?? parsed)) return text;
+  return every ? REDACTED : masked;
+}
+
+function maskPairs(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(maskPairs);
+  if (!value || typeof value !== 'object') return value;
+  const members = Object.entries(value);
+  const isPair = members.some(([name, item]) => namesASecret(name, item));
+  return Object.fromEntries(members.map(([name, item]) => (
+    [name, isPair && name.toLowerCase() === 'value' && mayBeACredential(item) ? REDACTED : maskPairs(item)])));
+}
+
+/** Whether the value of such a pair can be one: no yes or no, nothing empty and no variable. */
+function mayBeACredential(value: unknown): boolean {
+  return typeof value === 'string' ? isCredential(value) : value !== null && typeof value !== 'boolean';
 }
 
 /**
@@ -370,8 +509,10 @@ function maskNamedLines(text: string): string {
     if (goesOn || /[#[{&*!|>-]/.test(line[start])) return;
     const lone = loneValue(line, start);
     if (!lone) return;
-    // In the name's own column a "name: value" line of its own is the next setting, not the value of the one above it.
-    if (ownColumn && (NAMED_LINE.test(line) || PAIR_LINE.test(line))) return;
+    // In the name's own column the next setting may stand, which is no value of the one above it: "host: example.org" is no
+    // single word, and HOST=example.org a variable. "hunter2:extra" may be either a setting without its blank or a
+    // password, and is hidden.
+    if (ownColumn && matchAt(VARIABLE_LINE, line, start)) return;
     const holdsOne = PASS_NAME.test(name) ? isPassword : isCredential;
     if (!lone.value.endsWith(':') && !isNoSecret(`${name}: `, lone.value) && holdsOne(lone.value)) shown[below] = lone.masked;
   };
