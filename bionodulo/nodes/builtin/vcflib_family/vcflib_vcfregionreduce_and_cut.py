@@ -28,6 +28,7 @@ class VcflibVcfregionreduceAndCutNode(VcflibBase):
     # The tool is started in the folder of the step, writes its own files
     # there and prints nothing.
     RUN_IN_NODE_OUTPUT_DIR = True
+    CACHE_VERSION = '1.0.15-every-region'
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['vcfregionreduce_and_cut']
     REQUIRED_CONDA_PACKAGES = ['vcflib', 'moreutils']
@@ -83,6 +84,8 @@ class VcflibVcfregionreduceAndCutNode(VcflibBase):
         command.append(str(inputs.get('input', "")))
         command.append(str(inputs.get('directory', "")))
         return command
+
+    REGION_FILE_ENDING = '.vcf.gz'
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:

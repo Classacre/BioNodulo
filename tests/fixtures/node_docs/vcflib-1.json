@@ -1,6 +1,6 @@
 [
  {
-  "finding": "N0691",
+  "finding": "cp6-690",
   "node": "vcflib_meltehh",
   "inputs": {
    "input": "{tmp}/a.vcf",
@@ -9,14 +9,9 @@
    "type": "GT",
    "position": 1234
   },
-  "has": [
-   "--pos\n1234"
-  ],
-  "lacks": [
-   "--position"
-  ],
-  "why": "The option is --pos. The tool ignores --position and writes an empty table.",
-  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/meltEHH.cpp"
+  "refuses": "lose the second haplotype of every sample",
+  "why": "src/phase.cpp appends both alleles of a genotype to the first haplotype of the sample, so the second one stays empty.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/phase.cpp"
  },
  {
   "finding": "N0705",
@@ -263,5 +258,80 @@
   ],
   "why": "Without the switch the table stays the one for each allele.",
   "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcf2tsv.cpp"
+ },
+ {
+  "finding": "cp6-690",
+  "node": "vcflib_ihs",
+  "inputs": {
+   "input": "{tmp}/a.vcf.gz",
+   "target": "0,1",
+   "region": "chr1",
+   "type": "GT"
+  },
+  "refuses": "lose the second haplotype of every sample",
+  "why": "src/phase.cpp appends both alleles of a genotype to the first haplotype of the sample, so the second one stays empty.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/phase.cpp"
+ },
+ {
+  "finding": "cp6-690",
+  "node": "vcflib_ihs",
+  "inputs": {
+   "input": "{tmp}/a.vcf.gz"
+  },
+  "refuses": "lose the second haplotype of every sample",
+  "why": "No other refusal comes first: nothing a person fills in helps.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/phase.cpp"
+ },
+ {
+  "finding": "cp6-690",
+  "node": "vcflib_haplrt",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0,1",
+   "background": "2,3",
+   "type": "GT"
+  },
+  "refuses": "lose the second haplotype of every sample",
+  "why": "src/phase.cpp appends both alleles of a genotype to the first haplotype of the sample, so the second one stays empty.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/phase.cpp"
+ },
+ {
+  "finding": "cp6-690",
+  "node": "vcflib_sequencediversity",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "target": "0,1",
+   "type": "GT"
+  },
+  "refuses": "lose the second haplotype of every sample",
+  "why": "src/phase.cpp appends both alleles of a genotype to the first haplotype of the sample, so the second one stays empty.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/phase.cpp"
+ },
+ {
+  "finding": "cp6-705",
+  "node": "vcflib_vcfallelicprimitives",
+  "inputs": {
+   "input": "{tmp}/a.vcf"
+  },
+  "has": [
+   "vcfallelicprimitives\n--use-mnps\n{tmp}/a.vcf"
+  ],
+  "why": "Without --use-mnps the tool leaves out every substitution of a record it splits.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfallelicprimitives.cpp"
+ },
+ {
+  "finding": "cp6-705",
+  "node": "vcflib_vcfallelicprimitives",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "use_mnps": false,
+   "algorithm": "SW",
+   "keep_info": true
+  },
+  "has": [
+   "--use-mnps"
+  ],
+  "why": "The same with every other setting, and in a workflow that was saved with the switch off.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfallelicprimitives.cpp"
  }
 ]

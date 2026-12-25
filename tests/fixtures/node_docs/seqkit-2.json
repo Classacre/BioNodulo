@@ -626,5 +626,140 @@
   ],
   "why": "The switch is independent of the others.",
   "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/translate.go"
+ },
+ {
+  "finding": "cp6-693",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "bed": "{tmp}/r.bed"
+  },
+  "has": [
+   "link\n{tmp}/a.fa\n./a.fa\nseqkit\nsubseq\n--bed\n{tmp}/r.bed\n-o\n",
+   "\n--update-faidx\n./a.fa"
+  ],
+  "why": "seqkit leaves its index beside the file it reads and uses it again after the file has changed: the bases came from the wrong places.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/helper.go"
+ },
+ {
+  "finding": "cp6-693",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "region": "1:6",
+   "chr": "chr2",
+   "update_faidx": true
+  },
+  "has": [
+   "link\n{tmp}/a.fa\n./a.fa\nseqkit\nsubseq\n",
+   "\n--update-faidx\n./a.fa"
+  ],
+  "lacks": [
+   "--update-faidx\n--update-faidx"
+  ],
+  "why": "seqkit leaves its index beside the file it reads and uses it again after the file has changed: the bases came from the wrong places.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/helper.go"
+ },
+ {
+  "finding": "cp6-693",
+  "node": "seqkit_split",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "by_part": 2,
+   "two_pass": true
+  },
+  "has": [
+   "link\n{tmp}/a.fa\n./a.fa\nseqkit\nsplit\n",
+   "\n--two-pass\n",
+   "\n--update-faidx\n./a.fa"
+  ],
+  "why": "seqkit leaves its index beside the file it reads and uses it again after the file has changed: the bases came from the wrong places.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/helper.go"
+ },
+ {
+  "finding": "cp6-693",
+  "node": "seqkit_shuffle",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "two_pass": true
+  },
+  "has": [
+   "link\n{tmp}/a.fa\n./a.fa\nseqkit\nshuffle\n",
+   "\n--two-pass\n",
+   "\n--update-faidx\n./a.fa"
+  ],
+  "why": "seqkit leaves its index beside the file it reads and uses it again after the file has changed: the bases came from the wrong places.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/helper.go"
+ },
+ {
+  "finding": "cp6-693",
+  "node": "seqkit_shuffle",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "update_faidx": true
+  },
+  "has": [
+   "seqkit\nshuffle\n",
+   "\n{tmp}/a.fa"
+  ],
+  "lacks": [
+   "--update-faidx",
+   "ln -sfn"
+  ],
+  "why": "Without two passes the tool makes no index and refuses -U.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/shuffle.go"
+ },
+ {
+  "finding": "cp6-709",
+  "node": "seqkit_split",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "by_id": true,
+   "by_part": 2
+  },
+  "refuses": "Inputs by_part and by_id cannot be used together",
+  "why": "The tool looks for a size, a number of parts, the IDs and a region in this order and does the first one only.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/split.go"
+ },
+ {
+  "finding": "cp6-709",
+  "node": "seqkit_split",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "by_region": "1:3",
+   "by_size": 1
+  },
+  "refuses": "Inputs by_size and by_region cannot be used together",
+  "why": "The tool looks for a size, a number of parts, the IDs and a region in this order and does the first one only.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/split.go"
+ },
+ {
+  "finding": "cp6-709",
+  "node": "seqkit_split",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "by_size": 0,
+   "by_part": 0
+  },
+  "refuses": "One of these inputs is needed: by_size, by_part, by_id, by_region",
+  "why": "The tool stops when none of the four is given; 0 counts as not given.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/split.go"
+ },
+ {
+  "finding": "cp6-709",
+  "node": "seqkit_split",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "by_id": true,
+   "by_part": 0
+  },
+  "has": [
+   "--by-id"
+  ],
+  "lacks": [
+   "ln -sfn"
+  ],
+  "why": "A 0 is no second way of splitting.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/split.go"
  }
 ]

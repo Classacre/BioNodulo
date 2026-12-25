@@ -28,7 +28,7 @@ class SeqkitSubseqNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_subseq.out',)
-    CACHE_VERSION = '2.13.0-flanks'
+    CACHE_VERSION = '2.13.0-new-index'
     INPUT_RULES = (('any_of', 'region', 'bed', 'gtf'), ('only_one', 'region', 'bed', 'gtf'), ('only_one', 'region', 'up_stream'), ('only_one', 'region', 'down_stream'), ('only_one', 'region', 'only_flank'))
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
@@ -52,7 +52,7 @@ class SeqkitSubseqNode(SeqkitBase):
                 "region": ('STRING', {'description': 'by region. e.g 1:12 for first 12 bases, -12:-1 for last 12 bases, 13:-1 for cutting first 12 bases. type "seqkit subseq -h" for more examples', 'default': ''}),
                 "region_coord": ('BOOLEAN', {'description': 'append coordinates to sequence ID for -r/--region', 'default': False}),
                 "up_stream": ('INT', {'description': 'up stream length'}),
-                "update_faidx": ('BOOLEAN', {'description': 'update the fasta index file if it exists. Use this if you are not sure whether the fasta file changed', 'default': False}),
+                "update_faidx": ('BOOLEAN', {'description': 'update the fasta index file if it exists. Use this if you are not sure whether the fasta file changed. No effect: the step always makes a new index in its own folder.', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -81,7 +81,7 @@ class SeqkitSubseqNode(SeqkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('sequence',):
+                if name in ('sequence', 'update_faidx'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -104,6 +104,7 @@ class SeqkitSubseqNode(SeqkitBase):
             # The tool cuts Windows line ends off as well; the strand can be the last column.
             program = f'BEGIN {{print "#"}} {{sub(/\\r+$/, "")}} {keep}'
             command[:0] = ["bash", "-c", cls.SELECT_FEATURES, "select", features, program, inputs[kind]]
+        command, inputs = cls.with_its_own_index(command, inputs)
         command.append(str(inputs.get('sequence', "")))
         return command
 

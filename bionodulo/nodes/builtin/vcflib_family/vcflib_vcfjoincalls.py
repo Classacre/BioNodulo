@@ -25,6 +25,8 @@ class VcflibVcfjoincallsNode(VcflibBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_vcfjoincalls.out',)
     STDOUT_OUTPUT_INDEX = 0
+    DEPRECATED = True
+    DEPRECATION_MESSAGE = 'vcfjoincalls does not work in vcflib 1.0.15: its script needs the program vt, which vcflib does not bring, and calls bgziptabix in a way that fails. Use vcfintersect with union_vcf to join two VCF files.'
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['vcfjoincalls']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -41,6 +43,10 @@ class VcflibVcfjoincallsNode(VcflibBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        return cls.DEPRECATION_MESSAGE
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -67,13 +73,3 @@ class VcflibVcfjoincallsNode(VcflibBase):
                 command.extend([token, str(value)])
         command.append(str(inputs.get('input', "")))
         return command
-
-    DEPRECATED = True
-    DEPRECATION_MESSAGE = (
-        "vcfjoincalls does not work in vcflib 1.0.15: its script needs the program vt, which vcflib does not bring, "
-        "and calls bgziptabix in a way that fails. Use vcfintersect with union_vcf to join two VCF files."
-    )
-
-    @classmethod
-    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        return cls.DEPRECATION_MESSAGE

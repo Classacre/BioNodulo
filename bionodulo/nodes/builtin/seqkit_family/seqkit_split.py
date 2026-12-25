@@ -29,7 +29,8 @@ class SeqkitSplitNode(SeqkitBase):
     RETURN_TYPES = ("DIRECTORY",)
     RETURN_NAMES = ("output_dir",)
     OUTPUT_FILENAMES = ()
-    INPUT_RULES = (('needs', 'keep_temp', 'two_pass'), ('needs', 'update_faidx', 'two_pass'))
+    CACHE_VERSION = '2.13.0-new-index'
+    INPUT_RULES = (('needs', 'keep_temp', 'two_pass'), ('any_of', 'by_size', 'by_part', 'by_id', 'by_region'), ('only_one', 'by_size', 'by_part', 'by_id', 'by_region'))
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -57,7 +58,7 @@ class SeqkitSplitNode(SeqkitBase):
                 "keep_temp": ('BOOLEAN', {'description': 'keep temporary FASTA and .fai file when using 2-pass mode', 'default': False}),
                 "out_prefix": ('STRING', {'description': 'file prefix (it overrides --by-*-prefix). The placeholder "{read}" is needed for paired-end files.', 'default': ''}),
                 "two_pass": ('BOOLEAN', {'description': 'two-pass mode read files twice to lower memory usage. (only for FASTA format)', 'default': False}),
-                "update_faidx": ('BOOLEAN', {'description': 'update the fasta index file if it exists. Use this if you are not sure whether the fasta file changed', 'default': False}),
+                "update_faidx": ('BOOLEAN', {'description': 'update the fasta index file if it exists. Use this if you are not sure whether the fasta file changed. No effect: the step always makes a new index in its own folder.', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -97,7 +98,7 @@ class SeqkitSplitNode(SeqkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('sequence', 'dry_run'):
+                if name in ('sequence', 'dry_run', 'update_faidx'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -113,5 +114,7 @@ class SeqkitSplitNode(SeqkitBase):
                     continue
                 command.extend([token, str(value)])
         command.extend(['--out-dir', str(output_dir)])
+        if inputs.get("two_pass"):
+            command, inputs = cls.with_its_own_index(command, inputs)
         command.append(str(inputs.get('sequence', "")))
         return command

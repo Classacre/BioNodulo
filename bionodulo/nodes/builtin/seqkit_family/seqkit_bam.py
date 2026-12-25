@@ -69,7 +69,7 @@ class SeqkitBamNode(ExtraFiles, SeqkitBase):
                 "reset": ('BOOLEAN', {'description': 'reset histogram after every report', 'default': False}),
                 "silent_mode": ('BOOLEAN', {'description': 'supress TSV output to stderr', 'default': False}),
                 "stat": ('BOOLEAN', {'description': 'print BAM satistics of the input files', 'default': False}),
-                "tool": ('STRING', {'description': 'invoke toolbox in YAML format (see documentation)', 'default': ''}),
+                "tool": ('STRING', {'description': 'invoke toolbox in YAML format (see documentation). AlnContext reads its Ref file through the index <Ref>.seqkit.fai, which it leaves beside that file and uses again: delete the index after the file has changed.', 'default': ''}),
             },
             "hidden": {"output": ("STRING", {})},
         }

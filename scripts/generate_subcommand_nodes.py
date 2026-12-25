@@ -43,6 +43,12 @@ from bionodulo.execution.engine.node_policy import RUN_PLUMBING
 from scripts.node_corrections import CORRECTIONS, refuse_unused
 
 GENERATED_MARKER = "Generated from the tool's own --help output"
+# The check of a node whose correction says that its tool cannot give a right result.
+REFUSES = """
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        return cls.DEPRECATION_MESSAGE
+"""
 
 FLAG_LINE = re.compile(
     r"^\s+(?:-(?P<short>[A-Za-z0-9]),?\s+)?--(?P<long>[A-Za-z0-9][A-Za-z0-9._-]*)"
@@ -850,6 +856,10 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
     check_imports, needs_os, validate_block = render_checks(
         binary, written, overwrite_switches, input_port, tuple(correction.get("scratch_files", ())),
         checked, correction.get("check", ""))
+    refused = correction.get("refused", "")
+    if refused:
+        # Nothing a person changes in the inputs helps, so no other refusal comes first.
+        check_imports, needs_os, validate_block = [], False, REFUSES
     options_block = "".join(own_lines.values())
     extra_block = _indented(correction.get("extra", ""))
     argument_block = "".join(argument_lines(name, entries[name]) for name in arguments)
@@ -881,6 +891,8 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
     conda_packages = list(correction.get("conda") or (options.get("conda_package") or binary,))
     several = {on_the_node.get(name, name): entry["several"] for name, entry in entries.items() if entry.get("several")}
     declarations = "".join(f"    {name} = {value!r}\n" for name, value in (
+        ("DEPRECATED", bool(refused)),
+        ("DEPRECATION_MESSAGE", refused),
         ("CACHE_VERSION", correction.get("cache")),
         ("FLAG_TOKENS", flag_tokens),
         ("EXTRA_FILES", tuple(extra_files)),

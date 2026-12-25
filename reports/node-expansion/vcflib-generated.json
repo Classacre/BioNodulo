@@ -194,7 +194,7 @@
     {
       "node_id": "vcflib_haplrt",
       "subcommand": "",
-      "description": "HapLRT is a likelihood ratio test for haplotype lengths.  The lengths are modeled with an exponential distribution.",
+      "description": "HapLRT is a likelihood ratio test for haplotype lengths. The lengths are modeled with an exponential distribution. Does not work in vcflib 1.0.15.",
       "flags_total": 5,
       "flags_exposed": [
         "target",
@@ -217,7 +217,7 @@
     {
       "node_id": "vcflib_ihs",
       "subcommand": "",
-      "description": "iHS calculates the integrated ratio of haplotype decay between the reference and non-reference allele.",
+      "description": "iHS calculates the integrated ratio of haplotype decay between the reference and non-reference allele. Does not work in vcflib 1.0.15.",
       "flags_total": 6,
       "flags_exposed": [
         "target",
@@ -241,7 +241,7 @@
     {
       "node_id": "vcflib_meltehh",
       "subcommand": "",
-      "description": "meltEHH provides the data to plot extended haplotype homozygosity (EHH) curves around one variant. The columns of its table are position, EHH, allele (0 is the reference) and direction.",
+      "description": "meltEHH provides the data to plot extended haplotype homozygosity (EHH) curves around one variant. The columns of its table are position, EHH, allele (0 is the reference) and direction. Does not work in vcflib 1.0.15.",
       "flags_total": 6,
       "flags_exposed": [
         "target",
@@ -265,7 +265,7 @@
     {
       "node_id": "vcflib_normalize_ihs",
       "subcommand": "",
-      "description": "normalizes iHS or XP-EHH scores.",
+      "description": "normalizes iHS or XP-EHH scores. BioNodulo has no step that makes them: iHS of vcflib 1.0.15 does not work, so the table has to come from elsewhere.",
       "flags_total": 2,
       "flags_exposed": [
         "f",
@@ -414,7 +414,7 @@
     {
       "node_id": "vcflib_segmentihs",
       "subcommand": "",
-      "description": "Creates genomic segments (bed file) for regions with high normalized iHS scores",
+      "description": "Creates genomic segments (bed file) for regions with high normalized iHS scores. BioNodulo has no step that makes the scores: iHS of vcflib 1.0.15 does not work, so they have to come from elsewhere.",
       "flags_total": 2,
       "flags_exposed": [
         "f",
@@ -433,7 +433,7 @@
     {
       "node_id": "vcflib_sequencediversity",
       "subcommand": "",
-      "description": "The sequenceDiversity program calculates two popular metrics of  haplotype diversity: pi and extended haplotype homozygoisty (eHH).  Pi is calculated using the Nei and Li 1979 formulation.",
+      "description": "The sequenceDiversity program calculates two popular metrics of haplotype diversity: pi and extended haplotype homozygosity (eHH). Pi is calculated using the Nei and Li 1979 formulation. Does not work in vcflib 1.0.15.",
       "flags_total": 6,
       "flags_exposed": [
         "target",
@@ -554,7 +554,7 @@
     {
       "node_id": "vcflib_vcfallelicprimitives",
       "subcommand": "",
-      "description": "Realign reference and alternate alleles with SW or WF, parsing out the primitive alleles into multiple VCF records. New records have IDs that reference the source record ID.  Genotypes are handled. Deletion alleles will result in haploid (missing allele) genotypes. The authors keep this tool for older workflows only and recommend vcfwave instead.",
+      "description": "Realign reference and alternate alleles with SW or WF, parsing out the primitive alleles into multiple VCF records. New records have IDs that reference the source record ID.  Genotypes are handled. Deletion alleles will result in haploid (missing allele) genotypes. All substitutions up to the next insertion or deletion stay together in one record. The authors keep this tool for older workflows only: use vcfwave, which writes every substitution as a record of its own.",
       "flags_total": 6,
       "flags_exposed": [
         "algorithm",
@@ -1203,7 +1203,7 @@
     {
       "node_id": "vcflib_vcfld",
       "subcommand": "",
-      "description": "Compute LD",
+      "description": "Computes the linkage disequilibrium (LD) between the variants. Does not work in vcflib 1.0.15.",
       "flags_total": 7,
       "flags_exposed": [
         "target",
@@ -1706,7 +1706,7 @@
     {
       "node_id": "vcflib_vcfwave",
       "subcommand": "",
-      "description": "Realign reference and alternate alleles with WFA, parsing out the 'primitive' alleles into multiple VCF records. New records have IDs that reference the source record ID.  Genotypes/samples are handled correctly. Deletions generate haploid/missing genotypes at overlapping sites.",
+      "description": "Realign reference and alternate alleles with WFA, parsing out the 'primitive' alleles into multiple VCF records. New records have IDs that reference the source record ID. Split records with several ALT alleles first, with BCFtools Norm and multiallelics -any. From such a record vcfwave 1.0.15 can write a wrong genotype: .|. for a sample with the change on one haplotype and a deletion on the other, and 0|0 for a sample that has the change when two ALT alleles share it.",
       "flags_total": 8,
       "flags_exposed": [
         "wf-params",
@@ -1732,7 +1732,7 @@
     {
       "node_id": "vcflib_wcfst",
       "subcommand": "",
-      "description": "wcFst is Weir & Cockerham's Fst for two populations.  Negative values are VALID, they are sites which can be treated as zero Fst. For more information see Evolution, Vol. 38 N. 6 Nov 1984.",
+      "description": "wcFst is Weir & Cockerham's Fst for two populations. Negative values are VALID, they are sites which can be treated as zero Fst. For more information see Evolution, Vol. 38 N. 6 Nov 1984. A site where a group has fewer than five samples with a genotype is left out.",
       "flags_total": 6,
       "flags_exposed": [
         "target",

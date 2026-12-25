@@ -1,4 +1,4 @@
-"""``vcfld ``: Compute LD.
+"""``vcfld ``: Computes the linkage disequilibrium (LD) between the variants. Does not work in .
 
 Generated from the tool's own --help output in the pinned vcfld 1.0.15 image.
 Help page SHA-256: 8c743f0402cc2afa07fcb81ff13ba8d2f6d5e3c2d462c6e929092cc04722ab98
@@ -11,22 +11,24 @@ from __future__ import annotations
 
 from typing import Any
 
-from bionodulo.nodes.builtin._generated_inputs import input_refusal, switched_on
+from bionodulo.nodes.builtin._generated_inputs import switched_on
 
 from .adapter import VcflibBase
 
 
 class VcflibVcfldNode(VcflibBase):
-    """Compute LD"""
+    """Computes the linkage disequilibrium (LD) between the variants. Does not work in vcflib 1.0.15."""
 
     NODE_ID = 'vcflib_vcfld'
     DISPLAY_NAME = 'vcfld'
-    DESCRIPTION = 'Compute LD'
+    DESCRIPTION = 'Computes the linkage disequilibrium (LD) between the variants. Does not work in vcflib 1.0.15.'
     SEARCH_ALIASES = ['vcfld']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_vcfld.out',)
     STDOUT_OUTPUT_INDEX = 0
+    DEPRECATED = True
+    DEPRECATION_MESSAGE = 'vcfld cannot give a right result: vcflib 1.0.13 to 1.0.15 lose the second haplotype of every sample, so it crashes.'
     CACHE_VERSION = '1.0.15-switch'
     FLAG_TOKENS = {'external': '-e'}
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
@@ -52,13 +54,7 @@ class VcflibVcfldNode(VcflibBase):
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        validation = super().VALIDATE_INPUTS(inputs)
-        if validation is not True:
-            return validation
-        refusal = input_refusal(cls, inputs)
-        if refusal is not None:
-            return refusal
-        return True
+        return cls.DEPRECATION_MESSAGE
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
