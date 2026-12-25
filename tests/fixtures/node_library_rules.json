@@ -385,16 +385,15 @@
    "at_most": 5,
    "nodes": {
     "art_solid output_F3.fq": "the mode decides which output this file is",
-    "bcftools_consensus consensus.chain": "no output is declared for this file",
+    "bbtools_bbnorm normalised_R1.fastq": "the mode decides which output this file is",
     "bmtagger out_pair": "one output holds several files",
     "gffcompare refmap_output": "one output holds several files",
     "gffcompare tmap_output": "one output holds several files"
    }
   },
   "every output is made in some choice": {
-   "at_most": 13,
+   "at_most": 10,
    "nodes": {
-    "bbtools_bbnorm normalised_pair": "no choice makes this output, to be repaired with its node",
     "bg_diamond_view tax_output": "the tool cannot make this output, it stays for saved workflows",
     "cellranger_count possorted_bam_index": "only the run can know this output",
     "circexplorer2 denovo_a3ss": "no choice makes this output, to be repaired with its node",
@@ -403,8 +402,6 @@
     "circexplorer2 denovo_all_intron": "no choice makes this output, to be repaired with its node",
     "shovill skesa_gfa": "the tool writes no file for this output, and it may not be removed",
     "seqkit_translate translated_fastq": "the tool cannot make this output, it stays for saved workflows",
-    "snpeff_build data_dir": "no choice makes this output, to be repaired with its node",
-    "snpeff_build genome": "no choice makes this output, to be repaired with its node",
     "spaceranger possorted_bam_index": "only the run can know this output",
     "spaceranger_count possorted_bam_index": "only the run can know this output"
    }

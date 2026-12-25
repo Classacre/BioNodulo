@@ -408,7 +408,7 @@ def test_bbtools_bbnorm_exposes_galaxy_metadata_and_citation() -> None:
     assert node_info["display_name"] == "BBTools BBNorm"
     assert node_info["category"] == "qc"
     assert node_info["description"].startswith("Normalize sequencing coverage")
-    assert node_info["output"] == ["FASTQ", "FASTQ", "FASTQ", "FASTQ", "TSV", "TSV"]
+    assert node_info["output"] == ["FASTQ", "FASTQ", "FASTQ_LIST", "FASTQ", "TSV", "TSV"]
     assert node_info["output_name"] == [
         "normalised_R1",
         "normalised_R2",
