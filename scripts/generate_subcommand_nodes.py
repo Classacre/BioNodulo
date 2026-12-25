@@ -39,6 +39,7 @@ from pathlib import Path
 import re
 import textwrap
 
+from bionodulo.execution.engine.node_policy import RUN_PLUMBING
 from scripts.node_corrections import CORRECTIONS, refuse_unused
 
 GENERATED_MARKER = "Generated from the tool's own --help output"
@@ -640,10 +641,15 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
     flag_tokens: dict[str, str] = {}
     # A tool flag can be named `output`. The generator owns
     # that name for its own output-directory port, and a collision makes
-    # render_command read the user's chosen file path as the run directory. Rename
-    # the tool's parameter and remember the token it maps back to.
-    reserved_names = {"output", "output_dir", input_port}
+    # render_command read the user's chosen file path as the run directory. A flag
+    # named like something the engine hands the node itself (`context`) would end
+    # every run: the executor calls ``run(context=ctx, **values)`` and Python
+    # refuses two values for one argument. Rename the tool's parameter and remember
+    # the token it maps back to.
+    reserved_names = {"output", input_port, *RUN_PLUMBING}
     renamed: dict[str, str] = {}
+    # The name on the node of each option that is renamed; a correction names the option.
+    on_the_node: dict[str, str] = {}
     exposed: list[str] = []
     written: dict[str, list[str]] = {kind: [] for kind in ("place", "name", "extension", "suffix", "scratch")}
     overwrite_switches: list[str] = []
@@ -654,6 +660,10 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
 
     def declare(name: str, declared: str, meta: dict, entry: dict, required: bool) -> None:
         nonlocal checked
+        # An option is renamed below; an argument or an input a correction adds is
+        # named by hand, so it needs another name there.
+        if name in RUN_PLUMBING:
+            raise ValueError(f"{node_id}: {name} is a name the engine hands the node itself")
         if entry.get("several"):
             meta["multiple"] = True
         for key in ("default", "options", "min", "max"):
@@ -686,7 +696,8 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
         literal = f"-{flag['short']}" if flag.get("short_only") or entry.get("switch") and flag["short"] \
             else f"--{flag['long']}"
         if name in reserved_names:
-            name = f"{name}_flag"
+            on_the_node[name] = f"{name}_flag"
+            name = on_the_node[name]
         token = entry.get("flag", literal)
         if token != f"--{name.replace('_', '-')}":
             flag_tokens[name] = token
@@ -740,7 +751,7 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
         if lines is not None:
             own_lines[name] = lines
 
-    whole = tuple(name for name, entry in entries.items() if entry.get("whole"))
+    whole = tuple(on_the_node.get(name, name) for name, entry in entries.items() if entry.get("whole"))
     if whole:
         prepare += (
             f"        for name in {whole!r}:\n"
@@ -868,14 +879,14 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
     # name (vcflib ships vcfcheck, vcf2tsv, ...), and a script may start a program
     # from a second package.
     conda_packages = list(correction.get("conda") or (options.get("conda_package") or binary,))
-    several = {name: entry["several"] for name, entry in entries.items() if entry.get("several")}
+    several = {on_the_node.get(name, name): entry["several"] for name, entry in entries.items() if entry.get("several")}
     declarations = "".join(f"    {name} = {value!r}\n" for name, value in (
         ("CACHE_VERSION", correction.get("cache")),
         ("FLAG_TOKENS", flag_tokens),
         ("EXTRA_FILES", tuple(extra_files)),
         ("AT_LEAST", several),
         ("WHOLE_NUMBERS", whole),
-        ("BLANK_TEXTS", tuple(name for name, entry in entries.items() if entry.get("blanks"))),
+        ("BLANK_TEXTS", tuple(on_the_node.get(name, name) for name, entry in entries.items() if entry.get("blanks"))),
         ("INPUT_RULES", tuple(correction.get("rules", ()))),
     ) if value)
     if base_class == "CsvtkBase" and (input_port not in arguments or input_port in several):
