@@ -232,8 +232,7 @@
         "min_quality": 7,
         "min_length": 200,
         "headcrop": 0,
-        "tailcrop": 0,
-        "threads": 8
+        "tailcrop": 0
       },
       "ui": {
         "title": "Chopper Filter",

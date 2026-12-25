@@ -8,6 +8,8 @@ from bionodulo.nodes.builtin._reference_sidecars import (
     validate_colocated_reference_index,
 )
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
+
 from .adapter import (
     SamtoolsCommandNode,
     GALAXY_ALIAS,
@@ -75,7 +77,7 @@ class SamtoolsSamToBamNode(SamtoolsCommandNode):
             "-O",
             "bam",
             "-@",
-            addthreads,
+            sort_threads(addthreads),
             "-m",
             _sort_memory(inputs),
             "-o",
@@ -109,7 +111,7 @@ class SamtoolsSamToBamNode(SamtoolsCommandNode):
                     {
                         "default": 768,
                         "min": 1,
-                        "description": "Memory budget per thread in MB; samtools sort gets 75% of it",
+                        "description": "Memory budget per thread in MB; samtools sort gets 75% of it, on at most 16 threads",
                         "advanced": True,
                     },
                 ),

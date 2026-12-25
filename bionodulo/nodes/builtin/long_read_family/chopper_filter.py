@@ -35,6 +35,8 @@ class ChopperFilterNode(LongReadCommandNode):
     REQUIRED_CONDA_PACKAGES = ["chopper"]
     PACKAGE_CONSTRAINT = "chopper = 0.9.2"
     VERSION = "0.9.2"
+    # Results stored before this revision hold the reads in the order the threads finished them.
+    CACHE_VERSION = "0.9.2-reads-in-input-order"
     GIT_URL = "https://github.com/wdecoster/chopper.git"
     GIT_COMMIT = "ca85a03f6c4a8836ab5f163592e24a30b9d3a3c4"
     SOURCE_TAG = "v0.9.2"
@@ -64,7 +66,6 @@ class ChopperFilterNode(LongReadCommandNode):
                 "max_length": ("INT", {"default": None, "min": 0}),
                 "headcrop": ("INT", {"default": 0, "min": 0}),
                 "tailcrop": ("INT", {"default": 0, "min": 0}),
-                "threads": ("INT", {"default": 4, "min": 1, "max": 256}),
                 "contaminant_reference": (
                     "FASTA",
                     {"default": "", "description": "FASTA used by Chopper's contaminant filter"},
@@ -89,7 +90,6 @@ class ChopperFilterNode(LongReadCommandNode):
             ("min_length", 1, 0),
             ("headcrop", 0, 0),
             ("tailcrop", 0, 0),
-            ("threads", 4, 1),
         ):
             validation = validate_int(option_value(inputs, key, default), key, minimum=minimum)
             if validation is not True:
@@ -147,7 +147,8 @@ class ChopperFilterNode(LongReadCommandNode):
         tailcrop = option_value(inputs, "tailcrop", 0)
         if tailcrop:
             command.extend(["--tailcrop", str(tailcrop)])
-        command.extend(["--threads", str(option_value(inputs, "threads", 4))])
+        # With more threads it writes the reads in the order its workers finish, another one in every run.
+        command.extend(["--threads", "1"])
         if inputs.get("contaminant_reference"):
             command.extend(["--contam", path_value(inputs["contaminant_reference"])])
         if option_value(inputs, "inverse", False):

@@ -17,6 +17,7 @@ from bionodulo.execution.engine.artifacts import (
     tag_subgraph_path,
     write_metadata,
 )
+from bionodulo.execution.engine.attempts import FinishedSteps
 from bionodulo.execution.engine.mute_bypass import EmptyOutputs
 from bionodulo.execution.engine.node_policy import continues_on_fail
 from bionodulo.execution.engine.plan import ExecutionPlan, leaves_its_body
@@ -59,6 +60,7 @@ class RunState:
     this state run and are put on their events; *hidden_inputs* holds what a
     loop hands the body nodes that declare it; *node_records* is where the
     nodes' outcomes are kept, ``run_metadata["nodes"]`` for the run itself.
+    *finished_steps* is set inside a subgraph, which may be tried again.
     """
 
     executor: WorkflowExecutor
@@ -89,6 +91,7 @@ class RunState:
     event_tags: dict[str, Any] = field(default_factory=dict)
     hidden_inputs: dict[str, Any] = field(default_factory=dict)
     node_records: dict[str, Any] = field(default_factory=dict)
+    finished_steps: FinishedSteps | None = None
 
     @property
     def in_body(self) -> bool:
@@ -136,6 +139,8 @@ class RunState:
         if node_id in self.node_withheld_outputs:
             result["withheld_outputs"] = self.node_withheld_outputs[node_id]
         self.node_results[node_id] = result
+        if self.finished_steps is not None and result["status"] in ("completed", "cached"):
+            self.finished_steps.add(self.run_root / node_id, stored=cache_key is not None)
         entry: dict[str, Any] = {
             "type": self.plan.nodes.get(node_id, {}).get("type", "unknown"),
             "status": result["status"],
@@ -207,11 +212,13 @@ def start_run(
     run_root: Path,
     subgraph_path: str,
     scoped_prefix: str = "",
+    finished_steps: FinishedSteps | None = None,
 ) -> RunState:
     """Build the state of a planned run and announce its start.
 
-    *scoped_prefix* is set for the inner run of a subgraph: the place of the
-    subgraph's own step, which the events of the inner nodes are named behind.
+    *scoped_prefix* and *finished_steps* are set for the inner run of a
+    subgraph: the place of the subgraph's own step, which the events of the
+    inner nodes are named behind, and where the steps that finish are noted.
     """
     empty_outputs = EmptyOutputs(plan.edges, plan.all_nodes)
     for source, ports in plan.inner_outputs.items():
@@ -277,6 +284,7 @@ def start_run(
         scope=scope,
         scoped_prefix=scoped_prefix,
         node_records=run_metadata["nodes"],
+        finished_steps=finished_steps,
     )
     state.emit(RUN_START, {"run_id": run_id, "total_nodes": len(plan.order)})
     return state

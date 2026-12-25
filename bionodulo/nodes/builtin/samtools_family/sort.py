@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
+
 from .adapter import SAMTOOLS_FORMAT_CITATION_EVIDENCE, SamtoolsCommandNode
 
 
@@ -55,10 +57,22 @@ class SamtoolsSortNode(SamtoolsCommandNode):
                     ("SAM", "BAM"),
                     {"description": "Input SAM or BAM alignment file"},
                 ),
-                "threads": ("INT", {"default": 4, "min": 1, "max": 64}),
+                "threads": (
+                    "INT",
+                    {"default": 4, "min": 1, "max": 64, "description": "CPU threads; samtools sort uses at most 16"},
+                ),
             },
             "optional": {
-                "memory_per_thread": ("STRING", {"default": "768M"}),
+                "memory_per_thread": (
+                    "STRING",
+                    {
+                        "default": "768M",
+                        "description": (
+                            "Memory for each thread, such as 768M or 2G. The app gives the step the cores of the "
+                            "machine, so the whole is up to 16 times this"
+                        ),
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -86,7 +100,7 @@ class SamtoolsSortNode(SamtoolsCommandNode):
             "samtools",
             "sort",
             "-@",
-            str(inputs.get("threads", 4)),
+            sort_threads(inputs.get("threads", 4)),
             "-m",
             str(inputs.get("memory_per_thread", "768M")),
             "-T",

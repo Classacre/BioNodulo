@@ -29,7 +29,7 @@ class EmbossDanNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['dan']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
-    CACHE_VERSION = '6.6.0-graph'
+    CACHE_VERSION = '6.6.0-limits-graph'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/dan.html"
     PATH_INPUTS = ('sequence',)
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -50,17 +50,17 @@ class EmbossDanNode(EmbossBase):
             "optional": {
                 "windowsize": ('INT', {'min': 1, 'max': 100, 'default': 20, 'description': 'Enter window size'}),
                 "shiftincrement": ('INT', {'min': 1, 'default': 1, 'description': 'Enter shift increment'}),
-                "dnaconc": ('FLOAT', {'default': 50.0, 'description': 'Enter DNA concentration (nM)'}),
-                "saltconc": ('FLOAT', {'default': 50.0, 'description': 'Enter salt concentration (mM)'}),
+                "dnaconc": ('FLOAT', {'min': 1.0, 'max': 100000.0, 'default': 50.0, 'description': 'Enter DNA concentration (nM)'}),
+                "saltconc": ('FLOAT', {'min': 1.0, 'max': 1000.0, 'default': 50.0, 'description': 'Enter salt concentration (mM)'}),
                 "product": ('STRING', {'options': ['Y', 'N'], 'description': 'Y uses formamide, mismatch and prodlen in the calculation'}),
-                "formamide": ('FLOAT', {'default': 0.0, 'description': 'Enter percentage of formamide. Used only when product is Y'}),
-                "mismatch": ('FLOAT', {'default': 0.0, 'description': 'Enter percent mismatch. Used only when product is Y'}),
+                "formamide": ('FLOAT', {'min': 0.0, 'max': 100.0, 'default': 0.0, 'description': 'Enter percentage of formamide. Used only when product is Y'}),
+                "mismatch": ('FLOAT', {'min': 0.0, 'max': 100.0, 'default': 0.0, 'description': 'Enter percent mismatch. Used only when product is Y'}),
                 "prodlen": ('INT', {'description': 'Enter the product length. Used only when product is Y'}),
                 "thermo": ('STRING', {'options': ['Y', 'N'], 'description': 'Y adds DeltaG, DeltaH and DeltaS, taken at the temperature below, to the table'}),
-                "temperature": ('FLOAT', {'default': 25.0, 'description': 'Enter temperature. Used only when thermo is Y'}),
+                "temperature": ('FLOAT', {'min': 0.0, 'max': 100.0, 'default': 25.0, 'description': 'Enter temperature. Used only when thermo is Y'}),
                 "rna": ('BOOLEAN', {'description': 'Use RNA data values'}),
                 "plot": ('STRING', {'options': ['Y', 'N'], 'description': 'Produce a plot'}),
-                "mintemp": ('FLOAT', {'default': 55.0, 'description': 'Enter minimum temperature. Changes the plot only'}),
+                "mintemp": ('FLOAT', {'min': 0.0, 'max': 150.0, 'default': 55.0, 'description': 'Enter minimum temperature. Changes the plot only'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

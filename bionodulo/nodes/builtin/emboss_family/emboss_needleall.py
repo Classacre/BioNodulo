@@ -28,6 +28,7 @@ class EmbossNeedleallNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['needleall']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/needleall.html"
     PATH_INPUTS = ('asequence', 'bsequence', 'datafile')
     REQUIRED_PATH_INPUTS = ('asequence', 'bsequence')
@@ -47,12 +48,12 @@ class EmbossNeedleallNode(EmbossBase):
                 'bsequence': ((("FASTA", "FILE")), {"description": 'Input file'}),
             },
             "optional": {
-                "gapopen": ('FLOAT', {'description': 'Gap opening penalty'}),
-                "gapextend": ('FLOAT', {'description': 'Gap extension penalty'}),
+                "gapopen": ('FLOAT', {'min': 0.0, 'max': 100.0, 'description': 'Gap opening penalty'}),
+                "gapextend": ('FLOAT', {'min': 0.0, 'max': 10.0, 'description': 'Gap extension penalty'}),
                 "endweight": ('BOOLEAN', {'default': False, 'description': 'Apply end gap penalties.'}),
-                "endopen": ('FLOAT', {'description': 'End gap opening penalty'}),
-                "endextend": ('FLOAT', {'description': 'End gap extension penalty'}),
-                "minscore": ('FLOAT', {'default': 0.0, 'description': 'Minimum alignment score'}),
+                "endopen": ('FLOAT', {'min': 0.0, 'max': 100.0, 'description': 'End gap opening penalty'}),
+                "endextend": ('FLOAT', {'min': 0.0, 'max': 10.0, 'description': 'End gap extension penalty'}),
+                "minscore": ('FLOAT', {'min': -10.0, 'max': 100.0, 'default': 0.0, 'description': 'Minimum alignment score'}),
                 "brief": ('BOOLEAN', {'default': True, 'description': 'Brief identity and similarity'}),
                 'datafile': ("FILE", {"description": 'Matrix file'}),
             },

@@ -11,6 +11,7 @@ from typing import Any, Callable
 from bionodulo.core.credentials import (
     merge_api_secrets,
 )
+from bionodulo.execution.engine.attempts import FinishedSteps
 from bionodulo.execution.engine.env_prefix import (
     WorkflowEnv,
     missing_environment_reason,
@@ -44,6 +45,8 @@ class ExecutionContext:
             nodes of loop and try/catch bodies and to a subgraph's inner run.
         scope_tags: Where this node runs (``scope``, and ``scoped_id`` when
             it does not run in the run's own graph), as its events say it.
+        finished_steps: What finished below the outermost subgraph this node
+            is or runs in, over all its attempts; handed on to its inner run.
     """
 
     run_id: str
@@ -62,6 +65,7 @@ class ExecutionContext:
     hpc_backend: Any | None = field(default=None, repr=False)
     workflow_env: WorkflowEnv | None = field(default=None, repr=False)
     scope_tags: dict[str, Any] = field(default_factory=dict, repr=False)
+    finished_steps: FinishedSteps = field(default_factory=FinishedSteps, repr=False)
 
     # Mutable state set during execution
     _previews: list[dict[str, Any]] = field(default_factory=list, repr=False)

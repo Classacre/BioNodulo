@@ -290,6 +290,50 @@ R_PACKAGE_TO_CONDA_PACKAGE: dict[str, str] = {
     "tximport": "bioconductor-tximport",
 }
 
+# Packages of Bioconductor besides those in the table above: the ones steps of the
+# library use and a few common ones. For a script a person writes the name R knows.
+_BIOCONDUCTOR_PACKAGES = frozenset({
+    "aldex2", "amplican", "ancombc", "annotationdbi", "bionet", "brew3r.r", "cemitool", "clusterprofiler",
+    "genomicfeatures", "iranges", "msexperiment", "org.at.tair.db", "org.bt.eg.db", "org.dm.eg.db", "org.dr.eg.db",
+    "org.gg.eg.db", "org.hs.eg.db", "org.mm.eg.db", "org.rn.eg.db", "phyloseq", "s4vectors", "singlecellexperiment",
+    "variantannotation",
+})
+# They come with R itself and are in no channel.
+_PACKAGES_OF_R = frozenset({
+    "base", "compiler", "datasets", "graphics", "grdevices", "grid", "methods", "parallel", "splines", "stats", "stats4",
+    "tcltk", "tools", "utils",
+})
+_CONDA_PACKAGE_BY_R_NAME = {name.lower(): package for name, package in R_PACKAGE_TO_CONDA_PACKAGE.items()}
+_R_PACKAGE_RE = re.compile(r"[a-z][a-z0-9.]*[a-z0-9]")
+_R_CONDA_PACKAGE_RE = re.compile(r"(?:r|bioconductor)-[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?")
+
+
+def conda_packages_for_r(names: str) -> tuple[str, ...]:
+    """The conda packages of the R packages a person listed, separated by commas or blanks.
+
+    A name is the one R knows (``DESeq2``, ``data.table``) or that of the
+    conda package (``r-data.table``, ``bioconductor-deseq2``). A name of the
+    first kind the app does not know as a package of Bioconductor counts as
+    one of CRAN. Raises ``ValueError`` for a text that can be neither: the
+    names end up in the manifest of the workflow's environment.
+    """
+    packages: list[str] = []
+    for name in re.split(r"[\s,;]+", names.strip()):
+        lowered = name.lower()
+        if not lowered or lowered in _PACKAGES_OF_R:
+            continue
+        if _R_CONDA_PACKAGE_RE.fullmatch(lowered):
+            package = lowered
+        elif not _R_PACKAGE_RE.fullmatch(lowered):
+            raise ValueError(f"{name!r} is not the name of an R package")
+        elif lowered in _BIOCONDUCTOR_PACKAGES:
+            package = f"bioconductor-{lowered}"
+        else:
+            package = _CONDA_PACKAGE_BY_R_NAME.get(lowered, f"r-{lowered}")
+        if package not in packages:
+            packages.append(package)
+    return tuple(packages)
+
 # Minimum version constraints for critical bioinformatics tools.
 # They are part of an environment's identity and of its manifest (plan.py).
 PACKAGE_MIN_VERSIONS: dict[str, str] = {
@@ -469,15 +513,6 @@ PACKAGE_MIN_VERSIONS: dict[str, str] = {
     "bax2bam": "0.0.11",
     "berokka": "0.2.3",
     "bioconductor-cemitool": "1.34.0",
-    "bioconductor-singlecellexperiment": "1.24.0",
-    "bioconductor-org.hs.eg.db": "3.18.0",
-    "bioconductor-org.mm.eg.db": "3.18.0",
-    "bioconductor-org.dm.eg.db": "3.18.0",
-    "bioconductor-org.dr.eg.db": "3.18.0",
-    "bioconductor-org.rn.eg.db": "3.18.0",
-    "bioconductor-org.at.tair.db": "3.18.0",
-    "bioconductor-org.gg.eg.db": "3.18.0",
-    "bioconductor-org.bt.eg.db": "3.18.0",
     "cd-hit": "4.8.1",
     "celltypist": "1.7.1",
     "coreutils": "9.5",
@@ -488,7 +523,6 @@ PACKAGE_MIN_VERSIONS: dict[str, str] = {
     "loompy": "3.0.8",
     "mlst": "2.22.0",
     "perl-bioperl": "1.7.8",
-    "r-matrix": "1.2-12",
     "scipy": "1.14.0",
     "seqsero2": "1.3.2",
     "ucsc-bedgraphtobigwig": "455",
@@ -602,10 +636,20 @@ PACKAGE_CHANNELS: dict[str, str] = {
 # tools that cannot be installed with the versions the other nodes share. The
 # versions are the ones the nodes' Galaxy wrappers name.
 CLASS_NAMED_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
-    "anndata2ri": {"anndata": "0.10.9", "r-base": "4.3.*"},
-    "annotatemyids": {"r-base": "4.3.*"},
+    "anndata2ri": {"anndata": "0.10.9", "bioconductor-singlecellexperiment": "1.24.0", "r-base": "4.3.*"},
+    "annotatemyids": {
+        "bioconductor-org.at.tair.db": "3.18.0",
+        "bioconductor-org.bt.eg.db": "3.18.0",
+        "bioconductor-org.dm.eg.db": "3.18.0",
+        "bioconductor-org.dr.eg.db": "3.18.0",
+        "bioconductor-org.gg.eg.db": "3.18.0",
+        "bioconductor-org.hs.eg.db": "3.18.0",
+        "bioconductor-org.mm.eg.db": "3.18.0",
+        "bioconductor-org.rn.eg.db": "3.18.0",
+        "r-base": "4.3.*",
+    },
     "b2btools": {"python": "3.9.*"},
-    "charts": {"r-base": "3.4.1", "r-getopt": "1.20.0"},
+    "charts": {"r-base": "3.4.1", "r-getopt": "1.20.0", "r-matrix": "1.2-12"},
     "circos": {
         "bcbiogff": "0.6.6",
         "biopython": "1.79",
