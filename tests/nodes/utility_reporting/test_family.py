@@ -178,6 +178,9 @@ async def test_view_text_file_is_bounded_and_fails_closed(tmp_path: Path) -> Non
     source.write_text("one\ntwo\nthree\n", encoding="utf-8")
 
     assert await ViewTextFileNode().run(file=str(source), max_lines=2) == ("one\ntwo\n... (2 lines shown)",)
+    most = ViewTextFileNode.INPUT_TYPES()["optional"]["max_lines"][1]["max"]
+    assert ViewTextFileNode.VALIDATE_INPUTS({"file": str(source), "max_lines": most}) is True
+    assert ViewTextFileNode.VALIDATE_INPUTS({"file": str(source), "max_lines": most + 1}) is not True
     with pytest.raises(ValueError, match="not found"):
         await ViewTextFileNode().run(file=str(tmp_path / "missing.txt"), max_lines=2)
 
@@ -234,6 +237,25 @@ async def test_table_preview_accepts_headered_bed_as_tabular_text(tmp_path: Path
 
     assert "<th>chrom</th><th>start</th><th>end</th>" in rendered
     assert "<td>chr1</td><td>0</td><td>10</td>" in rendered
+
+
+@pytest.mark.asyncio
+async def test_table_preview_counts_every_bed_interval_as_data(tmp_path: Path) -> None:
+    source = tmp_path / "regions.bed"
+    source.write_text(
+        'track name="regions"\nchr1\t0\t10\tfirst\nchr1\t20\t30\tsecond\nchr2\t5\t15\tthird\n',
+        encoding="utf-8",
+    )
+    context = _context(tmp_path)
+
+    await TablePreviewNode().run(file=str(source), context=context)
+    rendered = Path(context.previews[0][0]).read_text(encoding="utf-8")
+
+    # BED carries no header line, so its first interval is data.
+    assert "<th>chrom</th><th>start</th><th>end</th><th>name</th>" in rendered
+    assert "<td>chr1</td><td>0</td><td>10</td><td>first</td>" in rendered
+    assert "<td>chr2</td><td>5</td><td>15</td><td>third</td>" in rendered
+    assert "track" not in rendered
 
 
 @pytest.mark.parametrize(

@@ -270,16 +270,19 @@ class HUMAnNNode(MetagenomicsCommandNode):
             str(inputs.get("threads", 1)),
             "--taxonomic-profile",
             path_value(inputs.get("taxonomic_profile")),
-            # The profile is supplied, so HUMAnN never runs MetaPhlAn
-            # (humann.py:969 takes the profile branch). --bypass-prescreen only
-            # gates *running* it; the profile still drives the custom nucleotide
-            # database. Without this flag HUMAnN version-checks MetaPhlAn by
-            # reading the LAST line of `metaphlan --version` (config.py
-            # metaphlan_version line:-1 column:2) -- but MetaPhlAn 4.2 prints a
-            # second line there ("No complete MetaPhlAn Bowtie2 database found",
-            # or "Installed databases: ..."), so column 2 is a word and the int()
-            # raises. That aborts the run with "CRITICAL ERROR: Can not call
-            # software version for metaphlan", regardless of the database.
+            # Sent against the tool's intent, and only until the environment can
+            # do without it. With this flag create_custom_database
+            # (humann/search/prescreen.py) adds every file of the ChocoPhlAn
+            # directory and never reads the species of the profile, so the
+            # required profile and --prescreen-threshold do nothing: the search
+            # covers the whole database. Dropping it is the repair, but then
+            # HUMAnN version-checks MetaPhlAn by the LAST line of
+            # `metaphlan --version`, and the metaphlan 4.2.4 this environment
+            # pins prints a database line after the version, so the parse raises
+            # and every run aborts with "CRITICAL ERROR: Can not call software
+            # version for metaphlan". The flag goes once the humann environment
+            # pins metaphlan >=4.0,<4.1.2 (or bioconda humann 3.9 build 2, which
+            # carries that limit itself) and the lock is made again.
             "--bypass-prescreen",
             "--nucleotide-database",
             path_value(inputs.get("nucleotide_database")),

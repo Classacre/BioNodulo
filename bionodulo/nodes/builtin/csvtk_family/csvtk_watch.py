@@ -13,11 +13,12 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.core.paths import step_path_refusal
+from bionodulo.nodes.builtin._generated_inputs import ExtraFiles, input_refusal
 
 from .adapter import CsvtkBase
 
 
-class CsvtkWatchNode(CsvtkBase):
+class CsvtkWatchNode(ExtraFiles, CsvtkBase):
     """monitor the specified fields"""
 
     NODE_ID = 'csvtk_watch'
@@ -25,9 +26,12 @@ class CsvtkWatchNode(CsvtkBase):
     SUBCOMMAND = 'watch'
     DESCRIPTION = 'monitor the specified fields'
     SEARCH_ALIASES = ['csvtk', 'watch']
-    RETURN_TYPES = ("FILE",)
-    RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('csvtk_watch.out',)
+    RETURN_TYPES = ("FILE", "FILE", "FILE")
+    RETURN_NAMES = ("output", "image", "histogram")
+    OUTPUT_FILENAMES = ('csvtk_watch.out', 'csvtk_watch.image', 'csvtk_watch.histogram.txt')
+    STDERR_OUTPUT_INDEX = 2
+    CACHE_VERSION = '0.31.0-rows'
+    EXTRA_FILES = ('image',)
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -36,8 +40,8 @@ class CsvtkWatchNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
-
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
+                "field": ('STRING', {'description': 'field to watch', 'default': ''}),
             },
             "optional": {
                 "delimiter": (
@@ -50,13 +54,13 @@ class CsvtkWatchNode(CsvtkBase):
                 ),
                 "bins": ('INT', {'description': 'number of histogram bins', 'default': -1}),
                 "delay": ('INT', {'description': 'sleep this many seconds after plotting', 'default': 1}),
-                "dump": ('BOOLEAN', {'description': 'print histogram data to stderr instead of plotting', 'default': False}),
-                "field": ('STRING', {'description': 'field to watch', 'default': ''}),
-                "image": ('STRING', {'description': 'save histogram to this PDF/image file', 'default': ''}),
+                "dump": ('BOOLEAN', {'description': "print histogram data to stderr instead of plotting. Without it the output 'histogram' starts with the terminal's clear-screen code.", 'default': False}),
+                "image": ('STRING', {'description': "save the histogram to this PDF or image file, returned as the output 'image'", 'default': ''}),
                 "log": ('BOOLEAN', {'description': 'log10(x+1) transform numeric values', 'default': False}),
-                "pass": ('BOOLEAN', {'description': 'passthrough mode (forward input to output)', 'default': False}),
+                "pass": ('BOOLEAN', {'description': 'return the rows. Rows without a number in the watched field are left out. No effect: the rows are always returned.', 'default': False}),
                 "print_freq": ('INT', {'description': 'print/report after this many records (-1 for print after EOF)', 'default': -1}),
                 "reset": ('BOOLEAN', {'description': 'reset histogram after every report', 'default': False}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -75,6 +79,11 @@ class CsvtkWatchNode(CsvtkBase):
             refusal = step_path_refusal(name, str(value))
             if refusal is not None:
                 return refusal
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        if inputs.get("print_freq") in (0, "0"):
+            return "Input 'print_freq' is 0; use -1 to report once at the end, or 1 or more"
         return True
 
     @classmethod
@@ -89,7 +98,7 @@ class CsvtkWatchNode(CsvtkBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('delimiter', 'table'):
+                if name in ('delimiter', 'table', 'image', 'pass'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -104,6 +113,9 @@ class CsvtkWatchNode(CsvtkBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
+        command.extend(['--pass'])
+        if inputs.get('image'):
+            command.extend(['--image', str(output_dir / str(inputs['image']))])
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('table', "")))
         return command

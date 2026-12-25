@@ -155,7 +155,8 @@ class AutoBIGSCliNode(CommandNode):
                     {
                         "default": "pubmlst",
                         "options": cls.DATABASE_ORIGINS,
-                        "description": "Remote BIGSdb source used to choose the sequence definition database",
+                        "description": "A note on where the database is kept. It has no effect: autoBIGS finds the source "
+                        "from the name in bigsdb",
                     },
                 ),
                 "operation": (
@@ -281,9 +282,18 @@ class MLSTNode(CommandNode):
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
         outputs = [out / "report.tsv"]
-        if inputs.get("novel"):
+        if str(inputs.get("advanced", "simple")) == "advanced" and inputs.get("novel"):
             outputs.append(out / "novel_alleles.fasta")
         return outputs
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        """mlst deletes the file of novel alleles when it found none."""
+        return outputs[:1]
+
+    async def run(self, **kwargs: Any) -> tuple[str, ...]:
+        report, *novel = await super().run(**kwargs)
+        return (report, *(path for path in novel if Path(path).exists()))
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
@@ -325,7 +335,11 @@ class MLSTNode(CommandNode):
                 ),
                 "minid": ("INT", {"default": 95, "min": 0, "max": 100, "advanced": True}),
                 "mincov": ("INT", {"default": 10, "min": 0, "max": 100, "advanced": True}),
-                "novel": ("BOOLEAN", {"default": False, "description": "Write novel alleles to FASTA", "advanced": True}),
+                "novel": ("BOOLEAN", {
+                    "default": False,
+                    "description": "Write novel alleles to FASTA, when there are any; only used when advanced is 'advanced'",
+                    "advanced": True,
+                }),
                 "set_scheme": (
                     "STRING",
                     {"default": "auto", "options": cls.SET_SCHEME_OPTIONS, "description": "Auto-detect, select, or manually set scheme"},
@@ -425,11 +439,12 @@ class SeqSero2Node(CommandNode):
     VERSION = "1.3.2+galaxy0"
     SHELL = True
 
-    INPUT_TYPES_OPTIONS = ("paired", "collection", "assembly", "single", "nanopore")
+    INPUT_TYPES_OPTIONS = ("paired", "collection", "assembly", "single", "nanopore", "interleaved")
     WORKFLOW_OPTIONS = ("a", "k")
     TYPE_VALUES = {
         "paired": "2",
         "collection": "2",
+        "interleaved": "1",
         "single": "3",
         "assembly": "4",
         "nanopore": "5",
@@ -516,9 +531,9 @@ class SeqSero2Node(CommandNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        outputs = [out / "SeqSero_result.tsv"]
+        outputs = [out / "output" / "SeqSero_result.tsv"]
         if inputs.get("logfile"):
-            outputs.append(out / "SeqSero_log.txt")
+            outputs.append(out / "output" / "SeqSero_log.txt")
         return outputs
 
     @classmethod
@@ -549,13 +564,19 @@ class SeqSero2Node(CommandNode):
                     {
                         "default": "paired",
                         "options": list(cls.INPUT_TYPES_OPTIONS),
-                        "description": "Galaxy SeqSero2 input layout",
+                        "description": "Layout of the input. interleaved: one file with the forward and reverse reads in turn",
                     },
                 ),
-                "read1": ("FILE", {"description": "Forward, single/interleaved, assembly, or nanopore input"}),
-                "read2": ("FASTQ", {"description": "Reverse reads for paired input"}),
             },
             "optional": {
+                "read1": (
+                    "FILE",
+                    {
+                        "default": "",
+                        "description": "Forward, interleaved, single, assembly, or nanopore input; not used with a collection",
+                    },
+                ),
+                "read2": ("FASTQ", {"default": "", "description": "Reverse reads, only for paired input"}),
                 "input_collection": (
                     "JSON",
                     {"default": {}, "description": "Paired collection with forward and reverse reads"},

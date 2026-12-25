@@ -34,11 +34,11 @@ class SeqfuTabcheckNode(SeqfuBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input sequence file'}),
+                'input': ("FILE", {"description": 'TSV or CSV table, may be gzipped'}),
 
             },
             "optional": {
-                "separator": ('STRING', {'description': "Character separating the values, 'tab' for tab and 'auto' to try tab or commas [default: auto]", 'default': ''}),
+                "separator": ('STRING', {'description': "Character separating the values, 'tab' for tab and 'auto' to try tab or commas", 'default': 'auto'}),
                 "comment": ('STRING', {'description': 'Comment/Header char', 'default': '#'}),
                 "inspect": ('BOOLEAN', {'description': 'Gather more informations on column content [if valid column]', 'default': False}),
                 "header": ('BOOLEAN', {'description': 'Print a header to the report', 'default': False}),

@@ -13,11 +13,12 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.core.paths import step_path_refusal
+from bionodulo.nodes.builtin._generated_inputs import ExtraFiles, input_refusal
 
 from .adapter import SeqkitBase
 
 
-class SeqkitFishNode(SeqkitBase):
+class SeqkitFishNode(ExtraFiles, SeqkitBase):
     """look for short sequences in larger sequences using local alignment"""
 
     NODE_ID = 'seqkit_fish'
@@ -25,9 +26,14 @@ class SeqkitFishNode(SeqkitBase):
     SUBCOMMAND = 'fish'
     DESCRIPTION = 'look for short sequences in larger sequences using local alignment'
     SEARCH_ALIASES = ['seqkit', 'fish']
-    RETURN_TYPES = ("FILE",)
-    RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('seqkit_fish.out',)
+    RETURN_TYPES = ("FILE", "FILE", "FILE")
+    RETURN_NAMES = ("output", "out_bam", "records")
+    OUTPUT_FILENAMES = ('seqkit_fish.out', 'seqkit_fish.out_bam', 'seqkit_fish.records.out')
+    STDOUT_OUTPUT_INDEX = 2
+    STDERR_OUTPUT_INDEX = 0
+    CACHE_VERSION = '2.13.0-hits'
+    EXTRA_FILES = ('out_bam',)
+    INPUT_RULES = (('any_of', 'query_fastx', 'query_sequences'),)
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -41,14 +47,14 @@ class SeqkitFishNode(SeqkitBase):
             },
             "optional": {
                 "all": ('BOOLEAN', {'description': 'search all', 'default': False}),
-                "aln_params": ('STRING', {'description': 'alignment parameters in format "<match>,<mismatch>,<gap_open>,<gap_extend>" (default "4,-4,-2,-1")', 'default': ''}),
+                "aln_params": ('STRING', {'description': 'alignment parameters in format "<match>,<mismatch>,<gap_open>,<gap_extend>"', 'default': '4,-4,-2,-1'}),
                 "invert": ('BOOLEAN', {'description': 'print out references not matching with any query', 'default': False}),
                 "min_qual": ('FLOAT', {'description': 'minimum mapping quality', 'default': 5.0}),
-                "out_bam": ('STRING', {'description': 'save aligmnets to this BAM file (memory intensive)', 'default': ''}),
-                "pass": ('BOOLEAN', {'description': 'pass through mode (write input to stdout)', 'default': False}),
+                "out_bam": ('STRING', {'description': "save the alignments to this BAM file, returned as the output 'out_bam' (memory intensive)", 'default': ''}),
+                "pass": ('BOOLEAN', {'description': "also return the input records, as the output 'records'", 'default': False}),
                 "print_aln": ('BOOLEAN', {'description': 'print sequence alignments', 'default': False}),
                 "print_desc": ('BOOLEAN', {'description': 'print full sequence header', 'default': False}),
-                "query_fastx": ('STRING', {'description': 'query fasta', 'default': ''}),
+                "query_fastx": ('STRING', {'description': 'query fasta. Give the full path of the file.', 'default': ''}),
                 "query_sequences": ('STRING', {'description': 'query sequences', 'default': ''}),
                 "ranges": ('STRING', {'description': 'target ranges, for example: ":10,30:40,-20:"', 'default': ''}),
                 "stranded": ('BOOLEAN', {'description': 'search + strand only', 'default': False}),
@@ -71,6 +77,9 @@ class SeqkitFishNode(SeqkitBase):
             refusal = step_path_refusal(name, str(value))
             if refusal is not None:
                 return refusal
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
         return True
 
     @classmethod
@@ -82,7 +91,7 @@ class SeqkitFishNode(SeqkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('sequence',):
+                if name in ('sequence', 'out_bam'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -97,6 +106,8 @@ class SeqkitFishNode(SeqkitBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
-        command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
+        command.extend(['--quiet'])
+        if inputs.get('out_bam'):
+            command.extend(['--out-bam', str(output_dir / str(inputs['out_bam']))])
         command.append(str(inputs.get('sequence', "")))
         return command

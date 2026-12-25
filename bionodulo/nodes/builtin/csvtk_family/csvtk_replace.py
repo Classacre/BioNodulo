@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import CsvtkBase
 
 
@@ -26,6 +28,7 @@ class CsvtkReplaceNode(CsvtkBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('csvtk_replace.out',)
+    BLANK_TEXTS = ('pattern',)
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -34,7 +37,7 @@ class CsvtkReplaceNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
                 "pattern": ('STRING', {'description': 'search regular expression', 'default': ''}),
             },
             "optional": {
@@ -46,20 +49,31 @@ class CsvtkReplaceNode(CsvtkBase):
                         "description": "Input delimiter",
                     },
                 ),
-                "fields": ('STRING', {'description': 'select only these fields. e.g -f 1,2 or -f columnA,columnB (default "1")', 'default': ''}),
+                "fields": ('STRING', {'description': 'select only these fields. e.g -f 1,2 or -f columnA,columnB', 'default': '1'}),
                 "fuzzy_fields": ('BOOLEAN', {'description': 'using fuzzy fields, e.g., -F -f "*name" or -F -f "id123*"', 'default': False}),
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case', 'default': False}),
                 "keep_key": ('BOOLEAN', {'description': 'keep the key as value when no value found for the key', 'default': False}),
                 "key_capt_idx": ('INT', {'description': 'capture variable index of key (1-based)', 'default': 1}),
                 "key_miss_repl": ('STRING', {'description': 'replacement for key with no corresponding value', 'default': ''}),
-                "kv_file": ('STRING', {'description': 'tab-delimited key-value file for replacing key with value when using "{kv}" in -r (--replacement)', 'default': ''}),
+                "kv_file": ('STRING', {'description': 'tab-delimited key-value file for replacing key with value when using "{kv}" in -r (--replacement). Give the full path of the file.', 'default': ''}),
                 "kv_file_all_left_columns_as_value": ('BOOLEAN', {'description': 'treat all columns except 1th one as value for kv-file with more than 2 columns', 'default': False}),
-                "nr_width": ('INT', {'description': 'minimum width for {nr} in flag -r/--replacement. e.g., formating "1" to "001" by --nr-width 3 (default 1)', 'default': ''}),
-                "replacement": ('STRING', {'description': 'replacement. supporting capture variables.  e.g. $1 represents the text of the first submatch. ATTENTION: for *nix OS, use SINGLE quote NOT double quotes or use the \\ escape character. Record number i', 'default': ''}),
+                "nr_width": ('INT', {'description': 'minimum width for {nr} in flag -r/--replacement. e.g., formating "1" to "001" by --nr-width 3', 'default': 1}),
+                "replacement": ('STRING', {'description': 'replacement. supporting capture variables.  e.g. $1 represents the text of the first submatch. Record number is also supported by "{nr}".use ${1} instead of $1 when {kv} given!', 'default': ''}),
                 "start_num": ('INT', {'description': 'starting number when using {nr} in replacement', 'default': 1}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

@@ -1,0 +1,167 @@
+[
+  {
+    "finding": "N0216",
+    "node": "csvtk_cut",
+    "inputs": {
+      "table": "{tmp}/a.csv",
+      "columns": "Gene",
+      "delimiter": "comma"
+    },
+    "make": {
+      "a.csv": "Gene,count\nx,1\n"
+    },
+    "has": [
+      "csvtk\ncut\n-T\n-f\nGene"
+    ],
+    "why": "With comma input the selected columns were written with commas into selected.tsv on a TSV port.",
+    "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/cut.go"
+  },
+  {
+    "finding": "N0215",
+    "node": "csvtk_cut",
+    "inputs": {
+      "table": "{tmp}/a.tsv",
+      "columns": "Gene",
+      "ignore_case": true
+    },
+    "make": {
+      "a.tsv": "Gene\tcount\nx\t1\n"
+    },
+    "refuses": "'ignore_case' cannot find the column 'Gene'",
+    "why": "csvtk 0.31.0 lower-cases the typed name only, so a header with a capital is never found.",
+    "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/csv.go"
+  },
+  {
+    "finding": "N0215",
+    "node": "csvtk_cut",
+    "inputs": {
+      "table": "{tmp}/a.tsv",
+      "columns": "gene,count",
+      "ignore_case": true,
+      "allow_missing_col": true
+    },
+    "make": {
+      "a.tsv": "Gene\tcount\nx\t1\n"
+    },
+    "refuses": "'ignore_case' cannot find the column 'gene'",
+    "why": "With allow_missing_col the column whose header has a capital was left out without a word.",
+    "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/csv.go"
+  },
+  {
+    "finding": "N0215",
+    "node": "csvtk_cut",
+    "inputs": {
+      "table": "{tmp}/a.tsv",
+      "columns": "-count",
+      "ignore_case": true
+    },
+    "make": {
+      "a.tsv": "Gene\tcount\nx\t1\n"
+    },
+    "refuses": "'ignore_case' cannot find the column 'Gene'",
+    "why": "When columns are left out by name, -i also drops every kept column whose header has a capital.",
+    "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/csv.go"
+  },
+  {
+    "finding": "N0220",
+    "node": "csvtk_convert",
+    "inputs": {
+      "table": "{tmp}/a.csv",
+      "to": "tab"
+    },
+    "make": {
+      "a.csv": "Gene,count\nx,1\n"
+    },
+    "refuses": "set delimiter to comma",
+    "why": "The default delimiter reads each CSV line as one field and writes it back unchanged.",
+    "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/csv2tab.go"
+  },
+  {
+    "finding": "N0220",
+    "node": "csvtk_convert",
+    "inputs": {
+      "table": "{tmp}/a.csv",
+      "to": "comma"
+    },
+    "make": {
+      "a.csv": "Gene,count\nx,1\n"
+    },
+    "refuses": "already separated by commas",
+    "why": "tab2csv always reads tabs, so a CSV file came out as one quoted field per line.",
+    "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/tab2csv.go"
+  },
+  {
+    "finding": "N0220",
+    "node": "csvtk_headers",
+    "inputs": {
+      "table": "{tmp}/a.csv"
+    },
+    "make": {
+      "a.csv": "Gene,count\nx,1\n"
+    },
+    "refuses": "set delimiter to comma",
+    "why": "With the default delimiter the whole header line of a CSV file was printed as one column name.",
+    "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/root.go"
+  },
+  {
+    "finding": "N0222",
+    "node": "csvtk_cat",
+    "inputs": {
+      "table": "{tmp}/a.tsv",
+      "lines": true
+    },
+    "make": {
+      "a.tsv": "Gene\tcount\nx\t1\n"
+    },
+    "lacks": [
+      "--lines"
+    ],
+    "why": "--lines stops without --total and drops a last line that has no newline; it only counts the progress bar.",
+    "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/cat.go"
+  },
+  {
+    "finding": "N0222",
+    "node": "csvtk_cat",
+    "inputs": {
+      "table": "{tmp}/a.tsv",
+      "print_freq": 0
+    },
+    "make": {
+      "a.tsv": "Gene\tcount\nx\t1\n"
+    },
+    "refuses": "'print_freq' is 0",
+    "why": "cat divides by print_freq.",
+    "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/cat.go"
+  },
+  {
+    "finding": "N0222",
+    "node": "csvtk_cat",
+    "inputs": {
+      "table": "{tmp}/a.tsv",
+      "buffsize": 0
+    },
+    "make": {
+      "a.tsv": "Gene\tcount\nx\t1\n"
+    },
+    "refuses": "'buffsize' is 0",
+    "why": "cat reads into a buffer of this size; an empty one never reaches the end of the file.",
+    "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/cat.go"
+  },
+  {
+    "finding": "N0231",
+    "node": "csvtk_grep",
+    "inputs": {
+      "table": "{tmp}/a.tsv",
+      "pattern": "x",
+      "no_highlight": true
+    },
+    "make": {
+      "a.tsv": "Gene\tcount\nx\t1\n"
+    },
+    "lacks": [
+      "--no-highlight"
+    ],
+    "why": "Highlighting is always off when the output is a file, and the node writes a file.",
+    "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/grep.go"
+  }
+]

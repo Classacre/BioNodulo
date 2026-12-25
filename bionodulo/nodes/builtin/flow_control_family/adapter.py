@@ -470,22 +470,45 @@ class _SwitchContract(FlowControlNode):
         branch_names = return_names[:-1]
         cases = _split_cases(str(kwargs.get("cases", "")))[: len(branch_names)]
 
-        matched_index: int | None = None
-        value_text = str(value)
-        value_cmp = value_text if case_sensitive else value_text.lower()
-        for idx, case in enumerate(cases):
-            case_cmp = case if case_sensitive else case.lower()
-            if value_cmp == case_cmp:
-                matched_index = idx
-                break
+        match_mode = self._choice(
+            str(kwargs.get("match_mode", "first") or "first"), "switch match_mode", ("first", "all")
+        )
+        fallback = self._choice(
+            str(kwargs.get("fallback", "last") or "last"), "switch fallback", ("drop", "last", "error")
+        )
+        auto_numeric = bool(kwargs.get("auto_numeric", True))
 
-        selected_name = "default" if matched_index is None else branch_names[matched_index]
+        selected_names: list[str] = []
+        for idx, case in enumerate(cases):
+            if self._case_matches(value, case, case_sensitive, auto_numeric):
+                selected_names.append(branch_names[idx])
+                if match_mode == "first":
+                    break
+
+        if not selected_names:
+            if fallback == "error":
+                raise ValueError(f"Switch value did not match any case: {value}")
+            if fallback != "drop":
+                selected_names = ["default"]
         outputs = {name: None for name in return_names}
-        outputs[selected_name] = passthrough
+        for name in selected_names:
+            outputs[name] = passthrough
         return {
             "outputs": outputs,
-            "inactive_outputs": [name for name in return_names if name != selected_name],
+            "inactive_outputs": [name for name in return_names if name not in selected_names],
         }
+
+    @staticmethod
+    def _case_matches(value: Any, case: str, case_sensitive: bool, auto_numeric: bool) -> bool:
+        value_text = str(value)
+        if (value_text if case_sensitive else value_text.lower()) == (case if case_sensitive else case.lower()):
+            return True
+        if not auto_numeric:
+            return False
+        try:
+            return _as_float(value) == _as_float(case)
+        except (TypeError, ValueError):
+            return False
 
     @classmethod
     def _return_names_for(cls, num_branches: Any) -> tuple[str, ...]:
@@ -1019,7 +1042,18 @@ class _MergeContract(FlowControlNode):
             ),
             "wait_mode": ("STRING", {"default": "all", "options": ["all", "any", "first_n"]}),
             "wait_n": ("INT", {"default": 1, "min": 1, "max": 10}),
-            "timeout": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 86400.0}),
+            "timeout": (
+                "FLOAT",
+                {
+                    "default": 0.0,
+                    "min": 0.0,
+                    "max": 86400.0,
+                    "description": (
+                        "Above 0 with wait_mode 'all': fail when a branch has no value. The node does not wait; "
+                        "the run reaches it once every branch feeding it has finished"
+                    ),
+                },
+            ),
             "ignore_none": ("BOOLEAN", {"default": True}),
         }
         for index in range(10):
@@ -1063,8 +1097,15 @@ class _MergeContract(FlowControlNode):
             )
 
         values = self._apply_wait_mode(values, wait_mode, wait_n)
-        non_none = [value for value in values if value is not None]
-        merged = self._merge_values(non_none, strategy)
+        kept = [value for value in values if value is not None]
+        if not ignore_none and strategy not in {"first_valid", "last_valid"}:
+            kept = values
+            if strategy == "zip":
+                # a branch without a value becomes a column of None, so the
+                # remaining branches stay in their own position
+                rows = max((len(self._as_sequence(value)) for value in kept if value is not None), default=0)
+                kept = [[None] * rows if value is None else value for value in kept]
+        merged = self._merge_values(kept, strategy)
         return {
             "outputs": {
                 "merged": merged,
@@ -1651,6 +1692,8 @@ class _CounterAccumulatorContract(FlowControlNode):
             return self._result(current, iteration, accumulator)
 
         new_value = self._apply_operation(operation, current, operand, initial_value)
+        if operation == "length":
+            return self._result(new_value, iteration, accumulator)
         accumulator[accumulator_key] = new_value
         self._save_accumulator(loop_state, accumulator)
         return self._result(new_value, iteration, accumulator)
@@ -1677,6 +1720,10 @@ class _CounterAccumulatorContract(FlowControlNode):
             return initial_value
         if operation in {"append", "prepend"}:
             return []
+        # min, max, multiply and divide start at the first operand; a 0 start
+        # would swallow every value these operations fold.
+        if operation in {"min", "max", "multiply", "divide"}:
+            return None
         return 0
 
     @classmethod
@@ -1692,6 +1739,8 @@ class _CounterAccumulatorContract(FlowControlNode):
         if operation == "multiply":
             return cls._number(current, 1) * cls._number(operand, 1)
         if operation == "divide":
+            if current is None:
+                return operand
             denominator = cls._number(operand, 1)
             if denominator == 0:
                 return current

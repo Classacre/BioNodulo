@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal, paths
+
 from .adapter import SeqkitBase
 
 
@@ -26,6 +28,7 @@ class SeqkitConcatNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_concat.out',)
+    AT_LEAST = {'sequence': 2}
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -34,7 +37,7 @@ class SeqkitConcatNode(SeqkitBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'sequence': ("FILE", {"description": 'Input FASTA/FASTQ file'}),
+                "sequence": ('FILE', {'description': 'Input FASTA/FASTQ files, two or more, joined in this order', 'multiple': True}),
 
             },
             "optional": {
@@ -44,6 +47,16 @@ class SeqkitConcatNode(SeqkitBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -70,5 +83,5 @@ class SeqkitConcatNode(SeqkitBase):
                     continue
                 command.extend([token, str(value)])
         command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
-        command.append(str(inputs.get('sequence', "")))
+        command.extend(paths(inputs.get('sequence')))
         return command

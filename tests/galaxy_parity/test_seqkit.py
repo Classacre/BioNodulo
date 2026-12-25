@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from tests.galaxy_parity._helpers import _node_class
@@ -70,12 +71,20 @@ def test_seqkit_grep_renders_sequence_expression_command_and_output(tmp_path: Pa
         "--region",
         "1:120",
         "reads.fastq.gz",
-        ">",
+        "-o",
         "/work/seqkit_grep/grep.fastq.gz",
     ]
     assert node_class.PLAN_OUTPUTS({"output_ext": "fastq.gz"}, tmp_path) == [
         tmp_path / "seqkit_grep" / "grep.fastq.gz",
     ]
+
+
+def test_seqkit_grep_region_examples_have_both_ends() -> None:
+    # SeqKit refuses a region such as :100 (cmd/helper.go reRegion needs a number on each side).
+    text = _node_class("seqkit_grep").INPUT_TYPES()["optional"]["region"][1]["description"]
+    examples = re.findall(r"-?\d*:-?\d*\d", text)
+
+    assert examples and all(re.fullmatch(r"-?\d+:-?\d+", example) for example in examples)
 
 
 def test_seqkit_grep_renders_pattern_file_count_command_and_output(tmp_path: Path) -> None:
@@ -111,7 +120,7 @@ def test_seqkit_grep_renders_pattern_file_count_command_and_output(tmp_path: Pat
         "--delete-matched",
         "--invert-match",
         "records.fasta.gz",
-        ">",
+        "-o",
         "/work/seqkit_grep/count.txt",
     ]
     assert node_class.PLAN_OUTPUTS({"count": True}, tmp_path) == [
@@ -183,7 +192,7 @@ def test_seqkit_fx2tab_renders_rich_conversion_command_and_output(tmp_path: Path
         }
     ) == (
         "ln -sf reads.fastq.gz input.fastqsanger.gz && "
-        "seqkit fx2tab input.fastqsanger.gz --alphabet --avg-qual -B AT -C AN --gc --gc-skew "
+        "seqkit fx2tab input.fastqsanger.gz --alphabet --avg-qual -B A,T -C A,N --gc --gc-skew "
         "--header-line --length --name --no-qual --only-id --qual-ascii-base 33 --seq-hash "
         "> /work/seqkit_fx2tab/fx2tab.tsv"
     )
@@ -195,8 +204,8 @@ def test_seqkit_fx2tab_renders_rich_conversion_command_and_output(tmp_path: Path
 def test_seqkit_sort_exposes_galaxy_aligned_output_and_citation() -> None:
     info = shared_builtin_registry().object_info()["seqkit_sort"]
 
-    assert info["output"] == ["FASTQ"]
-    assert info["output_name"] == ["sorted_sequences"]
+    assert info["output"] == ["FASTQ", "FASTA"]
+    assert info["output_name"] == ["sorted_sequences", "sorted_fasta"]
     assert info["citation_dois"] == ["10.1371/journal.pone.0163962"]
     assert info["required_executables"] == ["seqkit"]
     assert info["required_conda_packages"] == ["seqkit"]
@@ -248,7 +257,7 @@ def test_seqkit_locate_renders_expression_bed_command_and_output(tmp_path: Path)
             "circular": True,
             "hide_matched": True,
             "ignore_case": True,
-            "max_mismatch": 1,
+            "max_mismatch": 0,
             "only_positive_strand": True,
             "id_ncbi": True,
             "seq_type": "dna",
@@ -258,7 +267,7 @@ def test_seqkit_locate_renders_expression_bed_command_and_output(tmp_path: Path)
     ) == (
         "ln -sf genome.fasta.gz input.fasta.gz && "
         "seqkit locate --threads 8 --pattern 'A[TU]G' --use-regexp --bed --circular "
-        "--hide-matched --ignore-case --max-mismatch 1 --only-positive-strand --id-ncbi "
+        "--hide-matched --ignore-case --max-mismatch 0 --only-positive-strand --id-ncbi "
         "--seq-type dna input.fasta.gz > /work/seqkit_locate/locate.bed"
     )
     assert node_class.PLAN_OUTPUTS({"output_mode": "--bed"}, tmp_path) == [
@@ -268,6 +277,10 @@ def test_seqkit_locate_renders_expression_bed_command_and_output(tmp_path: Path)
 
 def test_seqkit_locate_renders_pattern_file_gtf_command_without_incompatible_fmi(tmp_path: Path) -> None:
     node_class = _node_class("seqkit_locate")
+    # seqkit refuses mismatches with degenerate motifs; the command below shows what is left out.
+    assert "max_mismatch" in node_class.VALIDATE_INPUTS(
+        {"input": "records.fasta", "pattern": "ACGR", "pattern_mode": "expression", "degenerate": True, "max_mismatch": 2}
+    )
 
     command = node_class.render_command(
         {
@@ -344,7 +357,7 @@ def test_seqkit_translate_renders_multiframe_unknown_codon_command_and_output(tm
     ]
 
 
-def test_seqkit_translate_renders_trim_fastq_command_without_unknown_translation(tmp_path: Path) -> None:
+def test_seqkit_translate_passes_trim_and_unknown_codons_together() -> None:
     node_class = _node_class("seqkit_translate")
 
     command = node_class.render_command(
@@ -353,7 +366,7 @@ def test_seqkit_translate_renders_trim_fastq_command_without_unknown_translation
             "unknown_action": "trimming",
             "trim": True,
             "allow_unknown_codon": True,
-            "output_ext": "fastq.gz",
+            "output_ext": "fasta.gz",
             "output": "/work/seqkit_translate",
         }
     )
@@ -363,16 +376,13 @@ def test_seqkit_translate_renders_trim_fastq_command_without_unknown_translation
         "translate",
         "reads.fastq.gz",
         "-o",
-        "/work/seqkit_translate/translated.fastq.gz",
+        "/work/seqkit_translate/translated.fasta.gz",
+        "--allow-unknown-codon",
         "--trim",
         "-f",
         "1",
         "-T",
         "1",
-    ]
-    assert "--allow-unknown-codon" not in command
-    assert node_class.PLAN_OUTPUTS({"output_ext": "fastq.gz"}, tmp_path) == [
-        tmp_path / "seqkit_translate" / "translated.fastq.gz",
     ]
 
 

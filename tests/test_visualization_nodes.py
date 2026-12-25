@@ -1055,9 +1055,118 @@ async def test_coverage_plot_writes_svg_from_bedgraph_and_registers_preview(tmp_
     assert "Coverage chr1" in svg
     assert 'data-chromosome="chr1"' in svg
     assert 'class="coverage-segment"' in svg
-    assert 'data-start="100"' in svg
-    assert 'data-end="110"' in svg
+    # chr1:100-130 counts from one and includes both ends, so the first base of
+    # the window is the 0-based 99 the bedGraph rows are written in.
+    assert 'data-start="99"' in svg
+    assert 'data-end="109"' in svg
     assert previews == [(str(svg_path), "Coverage Plot")]
+
+
+@pytest.mark.asyncio
+async def test_coverage_plot_counts_the_bases_the_reads_carry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+    from types import ModuleType
+
+    class FakeAlignment:
+        def __enter__(self) -> "FakeAlignment":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def pileup(self, *_args: object, **_kwargs: object) -> tuple[()]:
+            raise AssertionError("depth must not come from pileup column counts")
+
+        def count_coverage(self, _chromosome: str, start: int, end: int, **kwargs: object):
+            assert kwargs == {"quality_threshold": 0}
+            return tuple([2] * (end - start) for _ in range(4))
+
+    fake_pysam = ModuleType("pysam")
+    fake_pysam.AlignmentFile = lambda *_args, **_kwargs: FakeAlignment()  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "pysam", fake_pysam)
+
+    alignment = tmp_path / "sample.bam"
+    alignment.write_bytes(b"BAM\1")
+    index = tmp_path / "sample.bam.bai"
+    index.write_bytes(b"BAI\1")
+
+    result = await builtin_node_class("coverage_plot")().run(
+        alignment=str(alignment),
+        alignment_index=str(index),
+        region="chr1:1-20",
+        window_size=10,
+        format="svg",
+        context=SimpleNamespace(node_dir=tmp_path),
+    )
+
+    svg = Path(result["outputs"]["coverage_image"]).read_text(encoding="utf-8")
+    assert 'data-coverage="8"' in svg
+    assert 'data-start="0"' in svg
+
+
+@pytest.mark.asyncio
+async def test_coverage_plot_asks_bigwig_for_exact_statistics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+    from types import ModuleType
+
+    asked: list[dict[str, object]] = []
+
+    class FakeBigWig:
+        def chroms(self) -> dict[str, int]:
+            return {"chr1": 1000}
+
+        def stats(self, _chromosome: str, _start: int, _end: int, **kwargs: object) -> list[float]:
+            asked.append(kwargs)
+            return [4.0]
+
+        def close(self) -> None:
+            return None
+
+    fake_pybigwig = ModuleType("pyBigWig")
+    fake_pybigwig.open = lambda *_args, **_kwargs: FakeBigWig()  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "pyBigWig", fake_pybigwig)
+
+    signal = tmp_path / "signal.bw"
+    signal.write_bytes(b"bigwig")
+
+    await builtin_node_class("coverage_plot")().run(
+        alignment=str(signal),
+        region="chr1:1-20",
+        window_size=10,
+        format="svg",
+        context=SimpleNamespace(node_dir=tmp_path),
+    )
+
+    assert asked and all(entry == {"type": "mean", "exact": True} for entry in asked)
+
+
+@pytest.mark.asyncio
+async def test_coverage_plot_png_carries_its_title(tmp_path: Path) -> None:
+    node_class = builtin_node_class("coverage_plot")
+    coverage = tmp_path / "sample.bedgraph"
+    coverage.write_text("chr1\t100\t110\t5\nchr1\t110\t120\t8\n", encoding="utf-8")
+
+    async def chart(folder: str, title: str) -> bytes:
+        node_dir = tmp_path / folder
+        node_dir.mkdir()
+        result = await node_class().run(
+            alignment=str(coverage),
+            region="chr1:101-120",
+            window_size=10,
+            title=title,
+            context=SimpleNamespace(node_dir=node_dir),
+        )
+        return Path(result["outputs"]["coverage_image"]).read_bytes()
+
+    titled = await chart("titled", "Depth of chr1")
+    untitled = await chart("untitled", "")
+
+    assert titled.startswith(b"\x89PNG\r\n\x1a\n")
+    assert titled != untitled
 
 
 @pytest.mark.asyncio
@@ -1096,9 +1205,9 @@ async def test_coverage_plot_writes_interactive_html_and_registers_preview(tmp_p
     assert "Plotly.newPlot" in document
     assert "Coverage chr1" in document
     assert '"type": "bar"' in document
-    assert '"chr1:100-110"' in document
-    assert '"chr1:110-120"' in document
-    assert '"customdata": [["chr1", 100, 110, 5.0]' in document
+    assert '"chr1:99-109"' in document
+    assert '"chr1:109-119"' in document
+    assert '"customdata": [["chr1", 99, 109, 5.0]' in document
     assert previews == [(str(html_path), "Coverage Plot")]
 
 
@@ -1604,6 +1713,193 @@ async def test_scatter_plot_writes_default_png(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_ma_plot_keeps_rows_without_an_adjusted_p_value(tmp_path: Path) -> None:
+    node_class = builtin_node_class("ma_plot")
+    table = tmp_path / "deseq2_results.tsv"
+    table.write_text(
+        "gene\tbaseMean\tlog2FoldChange\tpadj\nTP53\t120\t2.5\t0.0001\nLOW1\t3\t0.4\tNA\n",
+        encoding="utf-8",
+    )
+
+    result = await node_class().run(
+        results_table=str(table),
+        mean_column="baseMean",
+        logfc_column="log2FoldChange",
+        pvalue_column="padj",
+        format="svg",
+        context=SimpleNamespace(node_dir=tmp_path),
+    )
+
+    svg = Path(result["outputs"]["ma_image"]).read_text(encoding="utf-8")
+    assert svg.count("data-gene=") == 2
+    assert 'data-significant="false"' in svg
+
+
+@pytest.mark.asyncio
+async def test_png_plots_carry_their_titles_and_labels(tmp_path: Path) -> None:
+    results = tmp_path / "deseq2_results.tsv"
+    results.write_text(
+        "gene\tbaseMean\tlog2FoldChange\tpadj\nTP53\t120\t2.5\t0.0001\nBRCA1\t55\t-2.0\t0.001\n",
+        encoding="utf-8",
+    )
+    points = tmp_path / "points.tsv"
+    points.write_text("x\ty\tgroup\n0\t0\tone\n1\t1\ttwo\n2\t4\tone\n", encoding="utf-8")
+    tree = tmp_path / "tree.nwk"
+    tree.write_text("((A:0.1,B:0.2)95:0.3,C:0.3);", encoding="utf-8")
+    vcf = tmp_path / "variants.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t100\t.\tA\tG\t50\tPASS\tDP=12\n",
+        encoding="utf-8",
+    )
+
+    async def render(node_id: str, output: str, folder: str, **inputs: object) -> bytes:
+        node_dir = tmp_path / folder
+        node_dir.mkdir()
+        result = await builtin_node_class(node_id)().run(
+            context=SimpleNamespace(node_dir=node_dir), **inputs
+        )
+        return Path(result["outputs"][output]).read_bytes()
+
+    volcano_titled = await render(
+        "volcano_plot",
+        "volcano_image",
+        "volcano-titled",
+        results_table=str(results),
+        logfc_column="log2FoldChange",
+        pvalue_column="padj",
+        gene_column="gene",
+        title="Volcano",
+    )
+    volcano_plain = await render(
+        "volcano_plot",
+        "volcano_image",
+        "volcano-plain",
+        results_table=str(results),
+        logfc_column="log2FoldChange",
+        pvalue_column="padj",
+        gene_column="gene",
+        title="",
+        label_top_n=0,
+    )
+    ma_titled = await render(
+        "ma_plot",
+        "ma_image",
+        "ma-titled",
+        results_table=str(results),
+        mean_column="baseMean",
+        logfc_column="log2FoldChange",
+        pvalue_column="padj",
+        gene_column="gene",
+        title="MA",
+    )
+    ma_plain = await render(
+        "ma_plot",
+        "ma_image",
+        "ma-plain",
+        results_table=str(results),
+        mean_column="baseMean",
+        logfc_column="log2FoldChange",
+        pvalue_column="padj",
+        gene_column="gene",
+        title="",
+        label_top_n=0,
+    )
+    scatter_titled = await render(
+        "scatter_plot",
+        "plot_image",
+        "scatter-titled",
+        table=str(points),
+        x_column="x",
+        y_column="y",
+        color_column="group",
+        title="Scatter",
+        alpha=0.3,
+    )
+    scatter_plain = await render(
+        "scatter_plot",
+        "plot_image",
+        "scatter-plain",
+        table=str(points),
+        x_column="x",
+        y_column="y",
+        color_column="group",
+        title="",
+        xlabel=" ",
+        ylabel=" ",
+        alpha=1.0,
+    )
+    tree_titled = await render(
+        "phylo_tree_viewer", "tree_image", "tree-titled", tree_file=str(tree), title="Tree"
+    )
+    tree_plain = await render(
+        "phylo_tree_viewer",
+        "tree_image",
+        "tree-plain",
+        tree_file=str(tree),
+        title="",
+        show_bootstrap=False,
+    )
+    vcf_titled = await render("vcf_stats_chart", "stats_image", "vcf-titled", vcf=str(vcf), title="Variants")
+    vcf_plain = await render("vcf_stats_chart", "stats_image", "vcf-plain", vcf=str(vcf), title="")
+
+    for titled, plain in (
+        (volcano_titled, volcano_plain),
+        (ma_titled, ma_plain),
+        (scatter_titled, scatter_plain),
+        (tree_titled, tree_plain),
+        (vcf_titled, vcf_plain),
+    ):
+        assert titled.startswith(b"\x89PNG\r\n\x1a\n")
+        assert titled != plain
+
+
+@pytest.mark.asyncio
+async def test_scatter_plot_palette_changes_its_colours(tmp_path: Path) -> None:
+    node_class = builtin_node_class("scatter_plot")
+    table = tmp_path / "points.tsv"
+    table.write_text("x\ty\tgroup\n0\t0\tone\n1\t1\ttwo\n", encoding="utf-8")
+
+    async def svg(folder: str, palette: str) -> str:
+        node_dir = tmp_path / folder
+        node_dir.mkdir()
+        result = await node_class().run(
+            table=str(table),
+            x_column="x",
+            y_column="y",
+            color_column="group",
+            palette=palette,
+            format="svg",
+            context=SimpleNamespace(node_dir=node_dir),
+        )
+        return Path(result["outputs"]["plot_image"]).read_text(encoding="utf-8")
+
+    assert "#1F77B4" in await svg("tab10", "tab10")
+    assert "#2563EB" in await svg("default", "default")
+
+
+@pytest.mark.asyncio
+async def test_phylo_tree_reads_supports_written_as_fractions(tmp_path: Path) -> None:
+    node_class = builtin_node_class("phylo_tree_viewer")
+    tree = tmp_path / "tree.nwk"
+    tree.write_text("((A:0.1,B:0.2)0.99:0.3,C:0.3);", encoding="utf-8")
+
+    result = await node_class().run(
+        tree_file=str(tree),
+        format="svg",
+        color_branches=True,
+        context=SimpleNamespace(node_dir=tmp_path),
+    )
+
+    svg = Path(result["outputs"]["tree_image"]).read_text(encoding="utf-8")
+    # 0.99 is strong support, not weak: the threshold counts percent.
+    assert 'data-bootstrap="99"' in svg
+    assert ">0.99<" in svg
+    assert "#DC2626" not in svg
+
+
+@pytest.mark.asyncio
 async def test_bar_chart_writes_default_png(tmp_path: Path) -> None:
     node_class = builtin_node_class("bar_chart")
     table = tmp_path / "counts.tsv"
@@ -1835,6 +2131,77 @@ async def test_volcano_plot_rejects_bad_format(tmp_path: Path) -> None:
             pvalue_column="padj",
             format="pdf",
         )
+
+
+@pytest.mark.asyncio
+async def test_bar_chart_refuses_a_table_with_a_repeated_category(tmp_path: Path) -> None:
+    node_class = builtin_node_class("bar_chart")
+    table = tmp_path / "counts.tsv"
+    table.write_text("sample\tread_count\nA\t10\nA\t5\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="occurs more than once"):
+        await node_class().run(
+            table=str(table),
+            x_column="sample",
+            y_column="read_count",
+            context=SimpleNamespace(node_dir=tmp_path),
+        )
+
+
+@pytest.mark.asyncio
+async def test_bar_chart_draws_a_colour_written_by_name(tmp_path: Path) -> None:
+    node_class = builtin_node_class("bar_chart")
+    table = tmp_path / "counts.tsv"
+    table.write_text("sample\tread_count\nS1\t120\nS2\t150\n", encoding="utf-8")
+
+    result = await node_class().run(
+        table=str(table),
+        x_column="sample",
+        y_column="read_count",
+        color="red",
+        format="svg",
+        context=SimpleNamespace(node_dir=tmp_path),
+    )
+
+    svg = Path(result["outputs"]["chart_image"]).read_text(encoding="utf-8")
+    assert 'fill="#FF0000"' in svg
+    assert 'fill="None"' not in svg
+    refusal = node_class.VALIDATE_INPUTS(
+        {"table": str(table), "x_column": "sample", "y_column": "read_count", "color": "mauve"}
+    )
+    assert "mauve" in str(refusal)
+
+
+@pytest.mark.asyncio
+async def test_bar_chart_png_shows_values_and_tells_groups_apart(tmp_path: Path) -> None:
+    from bionodulo.nodes.builtin.visualization_family.adapter import _bar_colour
+
+    node_class = builtin_node_class("bar_chart")
+    table = tmp_path / "counts.tsv"
+    table.write_text(
+        "sample\tread_count\tbatch\nS1\t120\tone\nS1\t90\ttwo\nS2\t150\tone\nS2\t70\ttwo\n",
+        encoding="utf-8",
+    )
+
+    async def chart(folder: str, show_values: bool) -> bytes:
+        node_dir = tmp_path / folder
+        node_dir.mkdir()
+        result = await node_class().run(
+            table=str(table),
+            x_column="sample",
+            y_column="read_count",
+            group_column="batch",
+            show_values=show_values,
+            context=SimpleNamespace(node_dir=node_dir),
+        )
+        return Path(result["outputs"]["chart_image"]).read_bytes()
+
+    with_values = await chart("with", True)
+    without_values = await chart("without", False)
+
+    assert with_values.startswith(b"\x89PNG\r\n\x1a\n")
+    assert with_values != without_values
+    assert _bar_colour("#FF0000", 0) != _bar_colour("#FF0000", 1)
 
 
 @pytest.mark.asyncio

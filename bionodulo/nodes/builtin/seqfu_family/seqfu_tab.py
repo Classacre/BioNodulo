@@ -15,17 +15,18 @@ from .adapter import SeqfuBase
 
 
 class SeqfuTabNode(SeqfuBase):
-    """Convert FASTQ to TSV and viceversa. Single end is a 4 columns table (name, comment, seq, qual),"""
+    """Convert FASTQ to TSV and viceversa. Single end is a 4 columns table (name, comment, seq, qual), paired end have 4 columns for the R1 and 4 columns for"""
 
     NODE_ID = 'seqfu_tab'
     DISPLAY_NAME = 'seqfu tab'
     SUBCOMMAND = 'tab'
-    DESCRIPTION = 'Convert FASTQ to TSV and viceversa. Single end is a 4 columns table (name, comment, seq, qual),'
+    DESCRIPTION = 'Convert FASTQ to TSV and viceversa. Single end is a 4 columns table (name, comment, seq, qual), paired end have 4 columns for the R1 and 4 columns for the R2.'
     SEARCH_ALIASES = ['seqfu', 'tab']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqfu_tab.out',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '1.28.0-tab'
     DOCUMENTATION_URL = 'https://telatin.github.io/seqfu2/'
     REQUIRED_EXECUTABLES = ['seqfu']
     REQUIRED_CONDA_PACKAGES = ['seqfu']
@@ -34,14 +35,14 @@ class SeqfuTabNode(SeqfuBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input sequence file'}),
+                'input': ("FILE", {"description": 'Input sequence file with two or more records, or a table to turn back; a file with one record is taken for a table'}),
 
             },
             "optional": {
                 "interleaved": ('BOOLEAN', {'description': 'Input is interleaved (paired-end)', 'default': False}),
                 "detabulate": ('BOOLEAN', {'description': 'Convert TSV to FASTQ (if reading from file is autodetected)', 'default': False}),
-                "comment_sep": ('STRING', {'description': 'Separator between name and comment (default: tab)', 'default': ''}),
-                "field_sep": ('STRING', {'description': 'Field separator when deinterleaving (default: tab)', 'default': ''}),
+                "comment_sep": ('STRING', {'description': 'Text between name and comment when a table is turned back into FASTA or FASTQ', 'default': 'tab'}),
+                "field_sep": ('STRING', {'description': 'Column separator of the table, in both directions', 'default': 'tab'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

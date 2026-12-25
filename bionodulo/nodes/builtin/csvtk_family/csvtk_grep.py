@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import CsvtkBase
 
 
@@ -26,6 +28,7 @@ class CsvtkGrepNode(CsvtkBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('csvtk_grep.out',)
+    INPUT_RULES = (('any_of', 'pattern', 'pattern_file'),)
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -34,7 +37,7 @@ class CsvtkGrepNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
 
             },
             "optional": {
@@ -47,19 +50,30 @@ class CsvtkGrepNode(CsvtkBase):
                     },
                 ),
                 "delete_matched": ('BOOLEAN', {'description': 'delete a pattern right after being matched, this keeps the firstly matched data and speedups when using regular expressions', 'default': False}),
-                "fields": ('STRING', {'description': 'comma separated key fields, column name or index. e.g. -f 1-3 or -f id,id2 or -F -f "group*" (default "1")', 'default': ''}),
+                "fields": ('STRING', {'description': 'comma separated key fields, column name or index. e.g. -f 1-3 or -f id,id2 or -F -f "group*"', 'default': '1'}),
                 "fuzzy_fields": ('BOOLEAN', {'description': 'using fuzzy fields, e.g., -F -f "*name" or -F -f "id123*"', 'default': False}),
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case', 'default': False}),
                 "immediate_output": ('BOOLEAN', {'description': 'print output immediately, do not use write buffer', 'default': False}),
                 "invert": ('BOOLEAN', {'description': 'invert match', 'default': False}),
                 "line_number": ('BOOLEAN', {'description': 'print line number as the first column ("n")', 'default': False}),
-                "no_highlight": ('BOOLEAN', {'description': 'no highlight', 'default': False}),
+                "no_highlight": ('BOOLEAN', {'description': 'no highlight. No effect: csvtk highlights only on screen, and this node writes a file.', 'default': False}),
                 "pattern": ('STRING', {'description': 'query pattern (multiple values supported). Attention: use double quotation marks for patterns containing comma, e.g., -p \'"A{2,}"\'', 'default': ''}),
-                "pattern_file": ('STRING', {'description': 'pattern files (one pattern per line)', 'default': ''}),
+                "pattern_file": ('STRING', {'description': 'pattern files (one pattern per line). Give the full path of the file.', 'default': ''}),
                 "use_regexp": ('BOOLEAN', {'description': 'patterns are regular expression', 'default': False}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -73,7 +87,7 @@ class CsvtkGrepNode(CsvtkBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('delimiter', 'table'):
+                if name in ('delimiter', 'table', 'no_highlight'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):

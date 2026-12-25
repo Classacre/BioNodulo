@@ -102,9 +102,6 @@ def test_values_still_read_only_params_and_widgets() -> None:
 
 _NEEDED_NUMBERS = {
     "csvtk_sample": ["proportion"],
-    "seqkit_restart": ["new_start"],
-    "seqkit_sample": ["number"],
-    "seqkit_sample2": ["number"],
     "seqkit_sliding": ["step", "window"],
     "vcflib_meltehh": ["position"],
     # These declare no default at all; the editor stores an empty text for them.
@@ -163,9 +160,10 @@ def test_a_required_number_with_a_default_is_not_missing_when_it_is_emptied(regi
         {"id": "a", "type": "seqkit_sliding", "params": {"step": 1, "window": 2}},
         {"id": "b", "type": "minigraph", "params": {"threads": ""}},
         {"id": "c", "type": "aldex2", "params": {}},
+        {"id": "d", "type": "seqkit_restart", "params": {"new_start": ""}},
     ]
     result = validate_workflow({"nodes": nodes, "edges": []}, registry)
-    assert not [error for error in result.errors if "'threads'" in error or "'num_cols'" in error]
+    assert not [error for error in result.errors if any(f"'{name}'" in error for name in ("threads", "num_cols", "new_start"))]
 
 
 # --- Links into an input the node does not have ----------------------------------------------------

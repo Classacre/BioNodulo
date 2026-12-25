@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import CsvtkBase
 
 
@@ -34,7 +36,7 @@ class CsvtkFoldNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
                 "vfield": ('STRING', {'description': 'value field for folding', 'default': ''}),
             },
             "optional": {
@@ -48,11 +50,22 @@ class CsvtkFoldNode(CsvtkBase):
                 ),
                 "fields": ('STRING', {'description': 'key fields for grouping. e.g -f 1,2 or -f columnA,columnB', 'default': '1'}),
                 "fuzzy_fields": ('BOOLEAN', {'description': 'using fuzzy fields (only for key fields), e.g., -F -f "*name" or -F -f "id123*"', 'default': False}),
-                "ignore_case": ('BOOLEAN', {'description': 'ignore case', 'default': False}),
+                "ignore_case": ('BOOLEAN', {'description': 'ignore case. No effect: csvtk 0.31.0 takes the option but never reads it.', 'default': False}),
                 "separater": ('STRING', {'description': 'separater for folded values', 'default': '; '}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -66,7 +79,7 @@ class CsvtkFoldNode(CsvtkBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('delimiter', 'table'):
+                if name in ('delimiter', 'table', 'ignore_case'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):

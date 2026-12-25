@@ -9,7 +9,6 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from .adapter import CsvtkBase
@@ -23,9 +22,13 @@ class CsvtkCorrNode(CsvtkBase):
     SUBCOMMAND = 'corr'
     DESCRIPTION = 'calculate Pearson correlation between two columns'
     SEARCH_ALIASES = ['csvtk', 'corr']
-    RETURN_TYPES = ("FILE",)
-    RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('csvtk_corr.out',)
+    RETURN_TYPES = ("FILE", "FILE")
+    RETURN_NAMES = ("output", "rows")
+    OUTPUT_FILENAMES = ('csvtk_corr.out', 'csvtk_corr.rows.out')
+    STDOUT_OUTPUT_INDEX = 1
+    STDERR_OUTPUT_INDEX = 0
+    CACHE_VERSION = '0.31.0-table'
+    FLAG_TOKENS = {'ignore_nan': '--ignore_nan'}
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -34,7 +37,7 @@ class CsvtkCorrNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
 
             },
             "optional": {
@@ -47,15 +50,16 @@ class CsvtkCorrNode(CsvtkBase):
                     },
                 ),
                 "fields": ('STRING', {'description': 'comma separated fields', 'default': ''}),
-                "log": ('BOOLEAN', {'description': 'Calcute correlations on Log10 transformed data', 'default': False}),
-                "pass": ('BOOLEAN', {'description': 'passthrough mode (forward input to output)', 'default': False}),
+                "ignore_nan": ('BOOLEAN', {'description': 'Ignore non-numeric fields to avoid returning NaN', 'default': False}),
+                "log": ('BOOLEAN', {'description': 'compute the correlations on log10(x + 1)', 'default': False}),
+                "pass": ('BOOLEAN', {'description': "also return the rows of the input, as the output 'rows'", 'default': False}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
-        output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         command = ['csvtk', cls.SUBCOMMAND]
         mode = str(inputs.get("delimiter", "tab") or "tab")
         if mode == "tab":
@@ -80,6 +84,6 @@ class CsvtkCorrNode(CsvtkBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
-        command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
+        command.extend(['--quiet'])
         command.append(str(inputs.get('table', "")))
         return command

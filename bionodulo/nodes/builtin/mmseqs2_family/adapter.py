@@ -25,6 +25,73 @@ class MMseqs2ContractNode(ValidatedCommandContract):
     )
     EXIT_SEMANTICS = "MMseqs2 or wrapper validation failures must produce a non-zero command result."
 
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        declared = cls.INPUT_TYPES().get("optional", {})
+        for name, (low, high, use) in _PARSER_LIMITS.items():
+            value = inputs.get(name)
+            if name not in declared or value in (None, ""):
+                continue
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                continue
+            if not low <= number <= high:
+                return f"MMseqs2 does not accept {name} {value}; use {use}."
+        return super().VALIDATE_INPUTS(inputs)
+
+
+# The values MMseqs2's parser accepts where the node once allowed others.
+_PARSER_LIMITS: dict[str, tuple[float, float, str]] = {
+    "alignment_output_mode": (0, 1, "0 or 1"),
+    "chain_alignments": (0, 1, "0 or 1"),
+    "merge_query": (0, 1, "0 or 1"),
+    "mask_prob": (0, 1, "a value from 0 to 1"),
+    **dict.fromkeys(
+        ("max_seqs", "max_rejected", "max_accept", "max_iterations", "hash_shift", "min_length", "max_length"),
+        (1, float("inf"), "1 or more"),
+    ),
+}
+
+
+def _add_kmer_length(cmd: list[str], inputs: dict[str, Any]) -> None:
+    # MMseqs2 keeps a given 0, which replaces its own k-mer length of 15 for nucleotides.
+    kmer_length = str(inputs.get("kmer_length") or 0)
+    if kmer_length != "0":
+        cmd.extend(["-k", kmer_length])
+
+
+def _search_results_name(inputs: dict[str, Any]) -> str:
+    suffix = {"1": "sam", "3": "html"}.get(str(inputs.get("format_mode", "0")), "tsv")
+    return f"search_results.{suffix}"
+
+
+# Every column name MMseqs2 knows, apart from "empty".
+_FORMAT_FIELDS = (
+    "query target pident alnlen mismatch gapopen qstart qend tstart tend evalue bits qcov tcov "
+    "fident nident qlen tlen raw cigar qseq tseq qheader theader qaln taln qframe tframe "
+    "qset qsetid tset tsetid taxid taxname taxlineage qorfstart qorfend torfstart torfend ppos"
+).split()
+
+
+def _taxonomy_search_type(inputs: dict[str, Any]) -> str:
+    search_type = str(inputs.get("search_type", 0))
+    # MMseqs2 refuses automatic search type for nucleotides against a nucleotide database.
+    if search_type == "0" and inputs.get("database_type") == "nucleotides_tax":
+        return "3"
+    return search_type
+
+
+def _validate_ungapped_taxonomy(inputs: dict[str, Any]) -> bool | str:
+    if str(inputs.get("alignment_mode", "")) != "4":
+        return True
+    if str(inputs.get("lca_search", 0)) == "1":
+        return "alignment_mode 4 (ungapped) cannot be used with lca_search 1; use alignment_mode 0 to 3 or lca_search 0."
+    # Nucleotides against nucleotides (search type 3) replace lca_mode 3 with the top hit.
+    if str(inputs.get("lca_mode", "3")) == "3" and _taxonomy_search_type(inputs) != "3":
+        return "alignment_mode 4 (ungapped) cannot be used with lca_mode 3; use alignment_mode 0 to 3 or lca_mode 1 or 4."
+    return True
+
 
 def _validate_target_source(inputs: dict[str, Any]) -> bool | str:
     source = str(inputs.get("target_source", "history") or "history")
@@ -140,6 +207,7 @@ class _MMseqs2EasyClusterContract(MMseqs2ContractNode):
     CITATION_URLS = _MMseqs2EasySearchContract.CITATION_URLS
     CITATION_TEXT = _MMseqs2EasySearchContract.CITATION_TEXT
     VERSION = _MMseqs2EasySearchContract.VERSION
+    CACHE_VERSION = "17-b804f-tooldefaults"
     SHELL = True
 
     @classmethod
@@ -149,7 +217,7 @@ class _MMseqs2EasyClusterContract(MMseqs2ContractNode):
             return "input.fasta.gz"
         if suffixes[-2:] == [".fa", ".gz"]:
             return "input.fa.gz"
-        if suffixes and suffixes[-1].lower() in {".fasta", ".fa", ".faa", ".fna", ".ffn", ".gz"}:
+        if suffixes and suffixes[-1].lower() in {".fasta", ".fa", ".faa", ".fna", ".ffn", ".gz", ".bz2"}:
             return f"input{suffixes[-1].lower()}"
         return "input.fasta"
 
@@ -164,12 +232,10 @@ class _MMseqs2EasyClusterContract(MMseqs2ContractNode):
 
     @classmethod
     def _add_prefilter_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
+        cmd.extend(["--add-self-matches", str(inputs.get("add_self_matches", 0))])
+        _add_kmer_length(cmd, inputs)
         cmd.extend(
             [
-                "--add-self-matches",
-                str(inputs.get("add_self_matches", 0)),
-                "-k",
-                str(inputs.get("kmer_length", 0)),
                 "--mask",
                 str(inputs.get("mask", 1)),
                 "--mask-prob",
@@ -242,10 +308,11 @@ class _MMseqs2EasyClusterContract(MMseqs2ContractNode):
 
     @classmethod
     def _add_clustering_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
+        cluster_mode = str(inputs.get("cluster_mode", "auto"))
+        if cluster_mode != "auto":
+            cmd.extend(["--cluster-mode", cluster_mode])
         cmd.extend(
             [
-                "--cluster-mode",
-                str(inputs.get("cluster_mode", 0)),
                 "--max-iterations",
                 str(inputs.get("max_iterations", 1000)),
                 "--similarity-type",
@@ -254,11 +321,13 @@ class _MMseqs2EasyClusterContract(MMseqs2ContractNode):
         )
 
     @classmethod
+    def _add_filter_hits(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
+        cmd.extend(["--filter-hits", str(inputs.get("filter_hits", 0))])
+
+    @classmethod
     def _add_misc_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
         cmd.extend(
             [
-                "--rescore-mode",
-                str(inputs.get("rescore_mode", 0)),
                 "--shuffle",
                 str(inputs.get("shuffle", 1)),
                 "--id-offset",
@@ -267,12 +336,10 @@ class _MMseqs2EasyClusterContract(MMseqs2ContractNode):
                 str(inputs.get("threads", 1)),
                 "--max-seq-len",
                 str(inputs.get("max_seq_len", 65535)),
-                "--filter-hits",
-                str(inputs.get("filter_hits", 0)),
-                "--sort-results",
-                str(inputs.get("sort_results", 0)),
             ]
         )
+        cls._add_filter_hits(cmd, inputs)
+        cmd.extend(["--sort-results", str(inputs.get("sort_results", 0))])
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -336,21 +403,33 @@ class _MMseqs2EasyClusterContract(MMseqs2ContractNode):
                     },
                 ),
                 "add_self_matches": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "kmer_length": ("INT", {"default": 0, "min": 0, "advanced": True}),
+                "kmer_length": (
+                    "INT",
+                    {"default": 0, "min": 0, "advanced": True, "description": "0 leaves the k-mer length to MMseqs2"},
+                ),
                 "mask": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
-                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "advanced": True}),
+                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "max": 1, "advanced": True}),
                 "mask_lower_case": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "mask_n_repeat": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "spaced_kmer_mode": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
                 "sensitivity": ("FLOAT", {"default": 5.7, "min": 1, "max": 7.5}),
-                "max_seqs": ("INT", {"default": 300, "min": 0, "advanced": True}),
+                "max_seqs": ("INT", {"default": 300, "min": 1, "advanced": True}),
                 "split": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "split_mode": ("STRING", {"default": "2", "options": ["0", "1", "2"], "advanced": True}),
-                "diag_score": ("INT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
+                "diag_score": (
+                    "INT",
+                    {
+                        "default": 1,
+                        "min": 0,
+                        "max": 1,
+                        "advanced": True,
+                        "description": "Nucleotide input only: protein clustering sets diagonal scoring itself",
+                    },
+                ),
                 "exact_kmer_matching": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_ungapped_score": ("INT", {"default": 15, "min": 0, "advanced": True}),
                 "convertalis": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"], "advanced": True}),
+                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "wrapped_scoring": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_aln_len": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "seq_id_mode": ("STRING", {"default": "0", "options": ["0", "1", "2"], "advanced": True}),
@@ -365,12 +444,30 @@ class _MMseqs2EasyClusterContract(MMseqs2ContractNode):
                 "min_seq_id": ("FLOAT", {"default": 0.3, "min": 0, "max": 1}),
                 "cov": ("FLOAT", {"default": 0.8, "min": 0, "max": 1}),
                 "cov_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"]}),
-                "max_rejected": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
-                "max_accept": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
-                "cluster_mode": ("STRING", {"default": "0", "options": ["0", "1", "2"]}),
-                "max_iterations": ("INT", {"default": 1000, "min": 0, "advanced": True}),
+                "max_rejected": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
+                "max_accept": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
+                "cluster_mode": (
+                    "STRING",
+                    {
+                        "default": "auto",
+                        "options": ["auto", "0", "1", "2", "3"],
+                        "description": (
+                            "auto lets MMseqs2 choose: set cover, or greedy clustering by length for coverage "
+                            "modes 1 and 2. 0 set cover, 1 connected component, 2 and 3 greedy by length"
+                        ),
+                    },
+                ),
+                "max_iterations": ("INT", {"default": 1000, "min": 1, "advanced": True}),
                 "similarity_type": ("STRING", {"default": "2", "options": ["1", "2"], "advanced": True}),
-                "rescore_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4"], "advanced": True}),
+                "rescore_mode": (
+                    "STRING",
+                    {
+                        "default": "0",
+                        "options": ["0", "1", "2", "3", "4"],
+                        "advanced": True,
+                        "description": "No effect: MMseqs2 clustering sets the rescore mode itself for every step",
+                    },
+                ),
                 "shuffle": ("INT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
                 "id_offset": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "threads": ("INT", {"default": 1, "min": 1, "max": 128, "display": "slider"}),
@@ -412,14 +509,18 @@ class _MMseqs2EasyLinclustContract(_MMseqs2EasyClusterContract):
     CITATION_TEXT = "Clustering huge protein sequence sets in linear time."
 
     @classmethod
+    def _add_filter_hits(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
+        """Linclust sets --filter-hits itself for each of its rescoring steps."""
+
+    @classmethod
     def _add_dbtype_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
         dbtype = str(inputs.get("dbtype", "0"))
         if dbtype == "1":
             _add_if_value(cmd, "--comp-bias-corr-scale", inputs.get("comp_bias_corr_scale", 1))
-            _add_if_value(cmd, "--kmer-per-seq-scale", inputs.get("kmer_per_seq_scale", 0.0))
+            _add_if_value(cmd, "--kmer-per-seq-scale", inputs.get("kmer_per_seq_scale"))
         elif dbtype == "2":
             _add_if_value(cmd, "--zdrop", inputs.get("zdrop", 40))
-            _add_if_value(cmd, "--kmer-per-seq-scale", inputs.get("kmer_per_seq_scale", 0.0))
+            _add_if_value(cmd, "--kmer-per-seq-scale", inputs.get("kmer_per_seq_scale"))
             _add_if_value(cmd, "--adjust-kmer-len", inputs.get("adjust_kmer_len", 0))
         cmd.extend(["--dbtype", dbtype])
 
@@ -514,9 +615,9 @@ class _MMseqs2EasyLinclustContract(_MMseqs2EasyClusterContract):
                 "kmer_per_seq_scale": (
                     "FLOAT",
                     {
-                        "default": 0.0,
                         "min": 0,
                         "advanced": True,
+                        "description": "Leave empty for the MMseqs2 values: 0 for protein, 0.2 for nucleotide",
                         "displayOptions": {"show": {"dbtype": ["1", "2"]}},
                     },
                 ),
@@ -531,14 +632,17 @@ class _MMseqs2EasyLinclustContract(_MMseqs2EasyClusterContract):
                     },
                 ),
                 "add_self_matches": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "kmer_length": ("INT", {"default": 0, "min": 0, "advanced": True}),
+                "kmer_length": (
+                    "INT",
+                    {"default": 0, "min": 0, "advanced": True, "description": "0 leaves the k-mer length to MMseqs2"},
+                ),
                 "mask": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
-                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "advanced": True}),
+                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "max": 1, "advanced": True}),
                 "mask_lower_case": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "mask_n_repeat": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "spaced_kmer_mode": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "convertalis": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"], "advanced": True}),
+                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "wrapped_scoring": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_aln_len": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "seq_id_mode": ("STRING", {"default": "0", "options": ["0", "1", "2"], "advanced": True}),
@@ -553,22 +657,49 @@ class _MMseqs2EasyLinclustContract(_MMseqs2EasyClusterContract):
                 "min_seq_id": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov": ("FLOAT", {"default": 0.8, "min": 0, "max": 1}),
                 "cov_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"]}),
-                "max_rejected": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
-                "max_accept": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
-                "cluster_mode": ("STRING", {"default": "0", "options": ["0", "1", "2"]}),
-                "max_iterations": ("INT", {"default": 1000, "min": 0, "advanced": True}),
+                "max_rejected": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
+                "max_accept": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
+                "cluster_mode": (
+                    "STRING",
+                    {
+                        "default": "auto",
+                        "options": ["auto", "0", "1", "2", "3"],
+                        "description": (
+                            "auto lets MMseqs2 choose: set cover, or greedy clustering by length for coverage "
+                            "modes 1 and 2. 0 set cover, 1 connected component, 2 and 3 greedy by length"
+                        ),
+                    },
+                ),
+                "max_iterations": ("INT", {"default": 1000, "min": 1, "advanced": True}),
                 "similarity_type": ("STRING", {"default": "2", "options": ["1", "2"], "advanced": True}),
                 "cluster_weight_threshold": ("FLOAT", {"default": 0.9, "min": 0, "advanced": True}),
                 "kmer_per_seq": ("INT", {"default": 21, "min": 1, "advanced": True}),
-                "hash_shift": ("INT", {"default": 67, "min": 0, "advanced": True}),
+                "hash_shift": ("INT", {"default": 67, "min": 1, "advanced": True}),
                 "include_only_extendable": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "ignore_multi_kmer": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "rescore_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4"], "advanced": True}),
+                "rescore_mode": (
+                    "STRING",
+                    {
+                        "default": "0",
+                        "options": ["0", "1", "2", "3", "4"],
+                        "advanced": True,
+                        "description": "No effect: MMseqs2 clustering sets the rescore mode itself for every step",
+                    },
+                ),
                 "shuffle": ("INT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
                 "id_offset": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "threads": ("INT", {"default": 1, "min": 1, "max": 128, "display": "slider"}),
                 "max_seq_len": ("INT", {"default": 65535, "min": 1, "advanced": True}),
-                "filter_hits": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
+                "filter_hits": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "max": 1,
+                        "advanced": True,
+                        "description": "No effect: Linclust turns this filter on and off itself",
+                    },
+                ),
                 "sort_results": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "output_selection": (
                     "STRING",
@@ -613,15 +744,10 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
     def _sequence_link_name(cls, prefix: str, source: Any) -> str:
         suffixes = [suffix.lower() for suffix in Path(str(source or "")).suffixes]
         allowed_exts = {"fasta", "fa", "fastq", "fq", "faa", "fna", "ffn"}
-        if len(suffixes) >= 2 and suffixes[-1] == ".gz":
-            ext = suffixes[-2].lstrip(".").replace("sanger", "").replace("illumina", "")
-            if ext in allowed_exts:
-                return f"{prefix}.{ext}.gz"
-        if suffixes:
-            ext = suffixes[-1].lstrip(".").replace("sanger", "").replace("illumina", "")
-            if ext in allowed_exts:
-                return f"{prefix}.{ext}"
-        return f"{prefix}.fasta"
+        # MMseqs2 reads gzip and bzip2 only when the name says so.
+        compression = suffixes.pop() if suffixes and suffixes[-1] in {".gz", ".bz2"} else ""
+        ext = suffixes[-1].lstrip(".").replace("sanger", "").replace("illumina", "") if suffixes else ""
+        return f"{prefix}.{ext if ext in allowed_exts else 'fasta'}{compression}"
 
     @classmethod
     def _add_prefilter_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
@@ -639,6 +765,17 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
                 str(inputs.get("mask_n_repeat", 0)),
             ]
         )
+
+    @classmethod
+    def _add_dbtype_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
+        # easy-linsearch has neither --dbtype nor --adjust-kmer-len.
+        dbtype = str(inputs.get("dbtype", "0"))
+        if dbtype == "1":
+            _add_if_value(cmd, "--comp-bias-corr-scale", inputs.get("comp_bias_corr_scale", 1))
+        elif dbtype == "2":
+            _add_if_value(cmd, "--zdrop", inputs.get("zdrop", 40))
+        if dbtype in {"1", "2"}:
+            _add_if_value(cmd, "--kmer-per-seq-scale", inputs.get("kmer_per_seq_scale"))
 
     @classmethod
     def _add_kmermatcher_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
@@ -667,7 +804,7 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
     def _add_output_format_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
         format_mode = str(inputs.get("format_mode", "0"))
         format_fields = cls._format_fields(inputs)
-        if format_mode in {"0", "2", "4"} and format_fields:
+        if format_mode in {"0", "4"} and format_fields:
             cmd.extend(["--format-output", format_fields])
         cmd.extend(["--format-mode", format_mode])
 
@@ -691,7 +828,8 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
             if inputs.get("create_linindex"):
                 prelude = [
                     f"cp -r {shlex.quote(database_root)}/database* .",
-                    f"mmseqs createlinindex database {shlex.quote(f'{out}/tmp')}",
+                    f"mmseqs createlinindex database {shlex.quote(f'{out}/tmp')} "
+                    f"--search-type {shlex.quote(str(inputs.get('search_type', 0)))}",
                 ]
                 return prelude, "database"
             target = f"{database_root.rstrip('/')}/database" if database_root else "database"
@@ -720,16 +858,17 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
         effective_inputs = dict(inputs)
         effective_inputs.setdefault("min_seq_id", 0)
         effective_inputs.setdefault("cov", 0)
+        effective_inputs.setdefault("alignment_mode", 3)
 
         cmd = [
             "mmseqs",
             "easy-linsearch",
             linked_query,
             target,
-            f"{out}/search_results",
+            f"{out}/{_search_results_name(inputs)}",
             f"{out}/tmp",
         ]
-        _MMseqs2EasyLinclustContract._add_dbtype_options(cmd, effective_inputs)
+        cls._add_dbtype_options(cmd, effective_inputs)
         cls._add_prefilter_options(cmd, effective_inputs)
         _MMseqs2EasyClusterContract._add_align_options(cmd, effective_inputs)
         cls._add_kmermatcher_options(cmd, effective_inputs)
@@ -742,8 +881,7 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        suffix = {"1": "sam", "3": "html"}.get(str(inputs.get("format_mode", "0")), "tsv")
-        return [out / f"search_results.{suffix}"]
+        return [out / _search_results_name(inputs)]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -781,7 +919,10 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
                     {
                         "default": "0",
                         "options": ["0", "1", "2"],
-                        "description": "Input data type: automatic, amino acid, or nucleotide",
+                        "description": (
+                            "Only chooses which extra options below are sent (1 amino acid, 2 nucleotide); "
+                            "MMseqs2 detects the data type itself"
+                        ),
                     },
                 ),
                 "comp_bias_corr_scale": (
@@ -806,9 +947,9 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
                 "kmer_per_seq_scale": (
                     "FLOAT",
                     {
-                        "default": 0.0,
                         "min": 0,
                         "advanced": True,
+                        "description": "Leave empty for the MMseqs2 values: 0 for protein, 0.2 for nucleotide",
                         "displayOptions": {"show": {"dbtype": ["1", "2"]}},
                     },
                 ),
@@ -819,16 +960,17 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
                         "min": 0,
                         "max": 1,
                         "advanced": True,
+                        "description": "No effect: easy-linsearch does not accept this option",
                         "displayOptions": {"show": {"dbtype": ["2"]}},
                     },
                 ),
                 "add_self_matches": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "mask": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
-                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "advanced": True}),
+                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "max": 1, "advanced": True}),
                 "mask_lower_case": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "mask_n_repeat": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "convertalis": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"], "advanced": True}),
+                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "wrapped_scoring": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_aln_len": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "seq_id_mode": ("STRING", {"default": "0", "options": ["0", "1", "2"], "advanced": True}),
@@ -838,37 +980,33 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
                 "realign_score_bias": ("FLOAT", {"default": -0.2, "advanced": True}),
                 "realign_max_seqs": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
                 "corr_score_weight": ("FLOAT", {"default": 0, "advanced": True}),
-                "alignment_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4"], "advanced": True}),
+                "alignment_mode": (
+                    "STRING",
+                    {
+                        "default": "3",
+                        "options": ["0", "1", "2", "3", "4"],
+                        "advanced": True,
+                        "description": "For proteins, 3 gives start positions and real identity. 1 and 2 only estimate identity; so does 0, unless cov and min_seq_id are both above 0",
+                    },
+                ),
                 "evalue": ("FLOAT", {"default": 0.001, "min": 0}),
                 "min_seq_id": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"]}),
-                "max_rejected": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
-                "max_accept": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
+                "max_rejected": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
+                "max_accept": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
                 "kmer_per_seq": ("INT", {"default": 21, "min": 1, "advanced": True}),
                 "id_offset": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "format_fields": (
                     "STRING",
                     {
                         "default": ["query", "target", "pident", "evalue", "bits"],
-                        "options": [
-                            "query",
-                            "target",
-                            "pident",
-                            "alnlen",
-                            "mismatch",
-                            "gapopen",
-                            "qstart",
-                            "qend",
-                            "tstart",
-                            "tend",
-                            "evalue",
-                            "bits",
-                            "qcov",
-                            "tcov",
-                        ],
+                        "options": list(_FORMAT_FIELDS),
                         "list": True,
-                        "description": "Comma-separated fields for BLAST tabular-like output modes",
+                        "description": (
+                            "Columns of the table, picked from the list, for format modes 0 and 4. Mode 2 has fixed "
+                            "columns, with identity as a fraction. The tax columns need a database with taxonomy"
+                        ),
                     },
                 ),
                 "format_mode": (
@@ -947,12 +1085,10 @@ class _MMseqs2EasyRBHContract(MMseqs2ContractNode):
 
     @classmethod
     def _add_prefilter_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
+        cmd.extend(["--add-self-matches", str(inputs.get("add_self_matches", 0))])
+        _add_kmer_length(cmd, inputs)
         cmd.extend(
             [
-                "--add-self-matches",
-                str(inputs.get("add_self_matches", 0)),
-                "-k",
-                str(inputs.get("kmer_length", 0)),
                 "--mask",
                 str(inputs.get("mask", 1)),
                 "--mask-prob",
@@ -965,6 +1101,13 @@ class _MMseqs2EasyRBHContract(MMseqs2ContractNode):
                 str(inputs.get("spaced_kmer_mode", 1)),
             ]
         )
+
+    @classmethod
+    def _format_fields_spec(cls) -> tuple[str, dict[str, Any]]:
+        type_name, config = _MMseqs2EasyLinsearchContract.INPUT_TYPES()["optional"]["format_fields"]
+        # The set columns come from a lookup file, which easy-rbh does not write.
+        options = [name for name in config["options"] if name not in {"qset", "qsetid", "tset", "tsetid"}]
+        return type_name, {**config, "options": options}
 
     @classmethod
     def _add_search_common_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
@@ -1027,13 +1170,14 @@ class _MMseqs2EasyRBHContract(MMseqs2ContractNode):
         effective_inputs = dict(inputs)
         effective_inputs.setdefault("min_seq_id", 0)
         effective_inputs.setdefault("cov", 0)
+        effective_inputs.setdefault("alignment_mode", 3)
 
         cmd = [
             "mmseqs",
             "easy-rbh",
             linked_query,
             target,
-            f"{out}/search_results",
+            f"{out}/{_search_results_name(inputs)}",
             f"{out}/tmp",
         ]
         _MMseqs2EasyClusterContract._add_dbtype_options(cmd, effective_inputs)
@@ -1050,8 +1194,7 @@ class _MMseqs2EasyRBHContract(MMseqs2ContractNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        suffix = {"1": "sam", "3": "html"}.get(str(inputs.get("format_mode", "0")), "tsv")
-        return [out / f"search_results.{suffix}"]
+        return [out / _search_results_name(inputs)]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1114,19 +1257,19 @@ class _MMseqs2EasyRBHContract(MMseqs2ContractNode):
                 "add_self_matches": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "kmer_length": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "mask": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
-                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "advanced": True}),
+                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "max": 1, "advanced": True}),
                 "mask_lower_case": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "mask_n_repeat": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "spaced_kmer_mode": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
                 "sensitivity": ("FLOAT", {"default": 5.7, "min": 1, "max": 7.5}),
-                "max_seqs": ("INT", {"default": 300, "min": 0, "advanced": True}),
+                "max_seqs": ("INT", {"default": 300, "min": 1, "advanced": True}),
                 "split": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "split_mode": ("STRING", {"default": "2", "options": ["0", "1", "2"], "advanced": True}),
                 "diag_score": ("INT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
                 "exact_kmer_matching": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_ungapped_score": ("INT", {"default": 15, "min": 0, "advanced": True}),
                 "convertalis": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"], "advanced": True}),
+                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "wrapped_scoring": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_aln_len": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "seq_id_mode": ("STRING", {"default": "0", "options": ["0", "1", "2"], "advanced": True}),
@@ -1136,14 +1279,22 @@ class _MMseqs2EasyRBHContract(MMseqs2ContractNode):
                 "realign_score_bias": ("FLOAT", {"default": -0.2, "advanced": True}),
                 "realign_max_seqs": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
                 "corr_score_weight": ("FLOAT", {"default": 0, "advanced": True}),
-                "alignment_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4"], "advanced": True}),
+                "alignment_mode": (
+                    "STRING",
+                    {
+                        "default": "3",
+                        "options": ["0", "1", "2", "3", "4"],
+                        "advanced": True,
+                        "description": "For proteins, 3 gives start positions and real identity. 1 and 2 only estimate identity; so does 0, unless cov and min_seq_id are both above 0",
+                    },
+                ),
                 "evalue": ("FLOAT", {"default": 0.001, "min": 0}),
                 "min_seq_id": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"]}),
-                "max_rejected": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
-                "max_accept": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
-                "format_fields": _MMseqs2EasyLinsearchContract.INPUT_TYPES()["optional"]["format_fields"],
+                "max_rejected": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
+                "max_accept": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
+                "format_fields": cls._format_fields_spec(),
                 "format_mode": _MMseqs2EasyLinsearchContract.INPUT_TYPES()["optional"]["format_mode"],
                 "search_type": (
                     "STRING",
@@ -1157,8 +1308,8 @@ class _MMseqs2EasyRBHContract(MMseqs2ContractNode):
                 "max_seq_len": ("INT", {"default": 65535, "min": 1, "advanced": True}),
                 "filter_hits": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "sort_results": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
-                "chain_alignments": ("INT", {"default": 0, "min": 0, "advanced": True}),
-                "merge_query": ("INT", {"default": 1, "min": 0, "advanced": True}),
+                "chain_alignments": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
+                "merge_query": ("INT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
                 "strand": ("STRING", {"default": "1", "options": ["0", "1", "2"], "advanced": True}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -1189,6 +1340,7 @@ class _MMseqs2EasyTaxonomyContract(MMseqs2ContractNode):
     CITATION_URLS = [f"{DOI_URL}10.1093/bioinformatics/btab184"]
     CITATION_TEXT = "Fast and sensitive taxonomic assignment to metagenomic contigs."
     VERSION = _MMseqs2EasySearchContract.VERSION
+    CACHE_VERSION = "17-b804f-tooldefaults"
     SHELL = True
 
     @classmethod
@@ -1209,7 +1361,7 @@ class _MMseqs2EasyTaxonomyContract(MMseqs2ContractNode):
             return validation
         if not str(inputs.get("target_database", "")).strip():
             return "target_database is required"
-        return True
+        return _validate_ungapped_taxonomy(inputs)
 
     @classmethod
     def _add_profile_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
@@ -1310,7 +1462,7 @@ class _MMseqs2EasyTaxonomyContract(MMseqs2ContractNode):
         _MMseqs2EasyClusterContract._add_align_options(cmd, effective_inputs)
         cls._add_profile_options(cmd, effective_inputs)
         cls._add_taxonomy_options(cmd, effective_inputs)
-        cmd.extend(["--search-type", str(effective_inputs.get("search_type", 0))])
+        cmd.extend(["--search-type", _taxonomy_search_type(effective_inputs)])
         _MMseqs2EasyRBHContract._add_common_options(cmd, effective_inputs)
         cls._add_expert_options(cmd, effective_inputs)
         return f"{' && '.join(prelude)} && {shlex.join(cmd)}"
@@ -1324,11 +1476,11 @@ class _MMseqs2EasyTaxonomyContract(MMseqs2ContractNode):
         if "output_selection" not in inputs:
             selected = {"report"}
         if "report" in selected:
-            outputs.append(out / "result_report.txt")
+            outputs.append(out / "result_report")
         if "tophit_aln" in selected:
-            outputs.append(out / "result_tophit_aln.tsv")
+            outputs.append(out / "result_tophit_aln")
         if "tophit_report" in selected:
-            outputs.append(out / "result_tophit_report.txt")
+            outputs.append(out / "result_tophit_report")
         return outputs
 
     @classmethod
@@ -1377,19 +1529,19 @@ class _MMseqs2EasyTaxonomyContract(MMseqs2ContractNode):
                 "add_self_matches": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "kmer_length": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "mask": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
-                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "advanced": True}),
+                "mask_prob": ("FLOAT", {"default": 0.9, "min": 0, "max": 1, "advanced": True}),
                 "mask_lower_case": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "mask_n_repeat": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "spaced_kmer_mode": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
                 "sensitivity": ("FLOAT", {"default": 5.7, "min": 1, "max": 7.5}),
-                "max_seqs": ("INT", {"default": 300, "min": 0, "advanced": True}),
+                "max_seqs": ("INT", {"default": 300, "min": 1, "advanced": True}),
                 "split": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "split_mode": ("STRING", {"default": "2", "options": ["0", "1", "2"], "advanced": True}),
                 "diag_score": ("INT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
                 "exact_kmer_matching": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_ungapped_score": ("INT", {"default": 15, "min": 0, "advanced": True}),
                 "convertalis": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"], "advanced": True}),
+                "alignment_output_mode": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
                 "wrapped_scoring": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_aln_len": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "seq_id_mode": ("STRING", {"default": "0", "options": ["0", "1", "2"], "advanced": True}),
@@ -1404,8 +1556,8 @@ class _MMseqs2EasyTaxonomyContract(MMseqs2ContractNode):
                 "min_seq_id": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"]}),
-                "max_rejected": ("INT", {"default": 5, "min": 0, "advanced": True}),
-                "max_accept": ("INT", {"default": 30, "min": 0, "advanced": True}),
+                "max_rejected": ("INT", {"default": 5, "min": 1, "advanced": True}),
+                "max_accept": ("INT", {"default": 30, "min": 1, "advanced": True}),
                 "mask_profile": ("INT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
                 "e_profile": ("FLOAT", {"default": 0.001, "min": 0, "advanced": True}),
                 "wg": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
@@ -1439,8 +1591,8 @@ class _MMseqs2EasyTaxonomyContract(MMseqs2ContractNode):
                 "max_seq_len": ("INT", {"default": 65535, "min": 1, "advanced": True}),
                 "filter_hits": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "sort_results": ("STRING", {"default": "0", "options": ["0", "1"], "advanced": True}),
-                "chain_alignments": ("INT", {"default": 0, "min": 0, "advanced": True}),
-                "merge_query": ("INT", {"default": 1, "min": 0, "advanced": True}),
+                "chain_alignments": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
+                "merge_query": ("INT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
                 "output_selection": (
                     "STRING",
                     {
@@ -1481,6 +1633,7 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
     CITATION_URLS = [f"{DOI_URL}10.1093/bioinformatics/btab184"]
     CITATION_TEXT = "Fast and sensitive taxonomic assignment to metagenomic contigs."
     VERSION = _MMseqs2EasySearchContract.VERSION
+    CACHE_VERSION = "17-b804f-tooldefaults"
     SHELL = True
 
     @classmethod
@@ -1497,7 +1650,7 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
             return validation
         if not str(inputs.get("target_database", "")).strip():
             return "target_database is required"
-        return True
+        return _validate_ungapped_taxonomy(inputs)
 
     @classmethod
     def _add_prefilter_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
@@ -1507,8 +1660,11 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
                 str(inputs.get("add_self_matches", 0)),
                 "-s",
                 str(inputs.get("sensitivity", 2)),
-                "-k",
-                str(inputs.get("kmer_length", 0)),
+            ]
+        )
+        _add_kmer_length(cmd, inputs)
+        cmd.extend(
+            [
                 "--target-search-mode",
                 str(inputs.get("target_search_mode", 0)),
                 "--max-seqs",
@@ -1586,8 +1742,6 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
         _MMseqs2EasyTaxonomyContract._add_taxonomy_options(cmd, inputs)
         cmd.extend(
             [
-                "--rescore-mode",
-                str(inputs.get("rescore_mode", 0)),
                 "--allow-deletion",
                 str(inputs.get("allow_deletion", 0)),
                 "--min-length",
@@ -1608,8 +1762,6 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
                 str(inputs.get("reverse_frames", "1,2,3")),
                 "--translation-table",
                 str(inputs.get("translation_table", 1)),
-                "--translate",
-                str(inputs.get("translate", 0)),
                 "--use-all-table-starts",
                 str(inputs.get("use_all_table_starts", 0)),
                 "--id-offset",
@@ -1621,7 +1773,7 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
                 "--headers-split-mode",
                 str(inputs.get("headers_split_mode", 0)),
                 "--search-type",
-                str(inputs.get("search_type", 3 if inputs.get("database_type") == "nucleotides_tax" else 0)),
+                _taxonomy_search_type(inputs),
                 "--prefilter-mode",
                 str(inputs.get("prefilter_mode", 0)),
             ]
@@ -1672,13 +1824,16 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         input_fasta = str(inputs.get("input_fasta", ""))
+        # createdb reads gzip and bzip2 only when the name says so.
+        compression = Path(input_fasta).suffix.lower()
+        linked_input = f"input{compression}" if compression in {".gz", ".bz2"} else "input"
         commands = [
-            shlex.join(["ln", "-s", "-f", input_fasta, "input"]),
+            shlex.join(["ln", "-s", "-f", input_fasta, linked_input]),
             shlex.join(
                 [
                     "mmseqs",
                     "createdb",
-                    "input",
+                    linked_input,
                     f"{out}/sequenceDB",
                     "--dbtype",
                     str(inputs.get("dbtype", 0)),
@@ -1810,11 +1965,16 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
                 ),
                 "rescore_mode": (
                     "STRING",
-                    {"default": "0", "options": ["0", "1", "2", "3", "4"], "advanced": True},
+                    {
+                        "default": "0",
+                        "options": ["0", "1", "2", "3", "4"],
+                        "advanced": True,
+                        "description": "No effect: MMseqs2 taxonomy sets the rescore mode itself",
+                    },
                 ),
                 "allow_deletion": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "min_length": ("INT", {"default": 30, "min": 0, "advanced": True}),
-                "max_length": ("INT", {"default": 32734, "min": 0, "advanced": True}),
+                "min_length": ("INT", {"default": 30, "min": 1, "advanced": True}),
+                "max_length": ("INT", {"default": 32734, "min": 1, "advanced": True}),
                 "max_gaps": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
                 "contig_start_mode": (
                     "STRING",
@@ -1864,7 +2024,16 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
                         "advanced": True,
                     },
                 ),
-                "translate": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
+                "translate": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "max": 1,
+                        "advanced": True,
+                        "description": "No effect: MMseqs2 translates by itself where a search needs it",
+                    },
+                ),
                 "use_all_table_starts": (
                     "INT",
                     {"default": 0, "min": 0, "max": 1, "advanced": True},

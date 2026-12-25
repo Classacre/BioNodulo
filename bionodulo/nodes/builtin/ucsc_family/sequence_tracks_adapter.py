@@ -35,6 +35,7 @@ class UcscTwoBitToFaNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{UCSC_UTILS_CITATION_DOI}"]
     CITATION_TEXT = UCSC_UTILS_CITATION_TEXT
     VERSION = "482"
+    CACHE_VERSION = "482-range"
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any]) -> str:
@@ -73,11 +74,20 @@ class UcscTwoBitToFaNode(CommandNode):
             value = inputs.get(name, "")
             if str(value) != "" and int(value) < 0:
                 return f"{name} must be greater than or equal to 0"
-        if str(inputs.get("start", "")) != "" and str(inputs.get("end", "")) != "":
-            if int(inputs.get("end")) < int(inputs.get("start")):
-                return "end must be greater than or equal to start"
         if str(inputs.get("seq", "")) != "" and str(inputs.get("seqList", "")) != "":
             return "seq and seqList cannot both be set"
+        # twoBitToFa drops a range it cannot use and writes the whole sequence
+        # or the whole file instead.
+        start = int(inputs["start"]) if str(inputs.get("start", "")) != "" else 0
+        end = int(inputs["end"]) if str(inputs.get("end", "")) != "" else None
+        if start == 0 and end is None:
+            return True
+        if end is not None and end <= start:
+            return f"end must be greater than start, but the range is {start} to {end}"
+        if str(inputs.get("seq", "")) == "":
+            return "start and end need seq; name the sequence there, or write name:start-end lines into seqList"
+        if end is None:
+            return f"start needs end: without it twoBitToFa ignores start={start} and writes the whole sequence"
         return True
 
     @classmethod
@@ -93,11 +103,19 @@ class UcscTwoBitToFaNode(CommandNode):
                 ),
                 "start": (
                     "INT",
-                    {"default": "", "min": 0, "description": "Zero-based start position within the selected sequence"},
+                    {
+                        "default": "",
+                        "min": 0,
+                        "description": "Zero-based start position within the sequence named in seq; needs end",
+                    },
                 ),
                 "end": (
                     "INT",
-                    {"default": "", "min": 0, "description": "Non-inclusive end position within the selected sequence"},
+                    {
+                        "default": "",
+                        "min": 0,
+                        "description": "Non-inclusive end position within the sequence named in seq, above start",
+                    },
                 ),
                 "seqList": (
                     "FILE",
@@ -138,6 +156,7 @@ class UcscWigToBigWigNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{BBG_TO_BIGWIG_CITATION_DOI}"]
     CITATION_TEXT = BBG_TO_BIGWIG_CITATION_TEXT
     VERSION = "482+galaxy0"
+    CACHE_VERSION = "482+galaxy0-settings"
 
     GENOME_SOURCE_OPTIONS = ["indexed", "history"]
     SETTINGS_OPTIONS = ["preset", "full"]
@@ -161,9 +180,10 @@ class UcscWigToBigWigNode(CommandNode):
 
     @classmethod
     def _chrom_sizes(cls, inputs: dict[str, Any]) -> str:
+        chromfile = str(inputs.get("chromfile", "") or "")
         if cls._genome_source(inputs) == "history":
-            return str(inputs.get("chromfile", ""))
-        return str(inputs.get("index_len_path", ""))
+            return chromfile
+        return str(inputs.get("index_len_path", "") or "") or chromfile
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -187,12 +207,14 @@ class UcscWigToBigWigNode(CommandNode):
         else:
             cmd.append("-clip")
         log_path = f"{out_dir}/wigToBigWig.log"
-        run = f"{_shell_join(cmd)} > {shlex.quote(log_path)} 2>&1"
+        show_log = f"cat {shlex.quote(log_path)} >&2"
+        run = f"{{ {_shell_join(cmd)} > {shlex.quote(log_path)} 2>&1 || {{ {show_log}; exit 1; }}; }}"
         scan = (
             f"if grep -Eq {shlex.quote(cls.WRAPPER_ERROR_PATTERN)} {shlex.quote(log_path)}; "
-            f"then cat {shlex.quote(log_path)} >&2; exit 1; fi"
+            f"then {show_log}; exit 1; fi"
         )
-        cleanup = _shell_join(["rm", "-f", log_path])
+        # The warnings about dropped items are only in the log.
+        cleanup = f"{show_log} && {_shell_join(['rm', '-f', log_path])}"
         return f"{setup} && {strip} && {run} && {scan} && {cleanup}"
 
     @classmethod
@@ -218,6 +240,22 @@ class UcscWigToBigWigNode(CommandNode):
                 value = inputs.get(name, default)
                 if int(value) < 1:
                     return f"{name} must be greater than or equal to 1"
+        else:
+            changed = [
+                (name, default)
+                for name, default in (("blockSize", 256), ("itemsPerSlot", 1024))
+                if str(inputs.get(name, default)) not in ("", str(default))
+            ]
+            if not inputs.get("clip", True):
+                changed.append(("clip", True))
+            if inputs.get("unc"):
+                changed.append(("unc", False))
+            if changed:
+                name, default = changed[0]
+                return (
+                    f"{name} needs settingsType=full, the preset settings ignore {name}={inputs.get(name)}; "
+                    f"choose full or set {name} back to {default}"
+                )
         return True
 
     @classmethod
@@ -232,40 +270,53 @@ class UcscWigToBigWigNode(CommandNode):
                     {
                         "default": "indexed",
                         "options": cls.GENOME_SOURCE_OPTIONS,
-                        "description": "Use built-in genome lengths or a chromosome length file from history",
+                        "description": "indexed takes the lengths from index_len_path, or from chromfile when that "
+                        "path is empty; history takes them from chromfile. There are no built-in genome lengths",
                     },
                 ),
                 "index_len_path": (
                     "STRING",
-                    {"default": "", "description": "Path to cached chromosome length file for the selected genome build"},
+                    {
+                        "default": "",
+                        "description": "Path to the chromosome length file, used when genome_type_select is indexed",
+                    },
                 ),
                 "chromfile": (
                     "FILE",
-                    {"description": "Chromosome length file for a history reference genome"},
+                    {"description": "Chromosome length file: each sequence name and its length"},
                 ),
                 "settingsType": (
                     "STRING",
                     {
                         "default": "preset",
                         "options": cls.SETTINGS_OPTIONS,
-                        "description": "Use default converter settings or expose the full parameter list",
+                        "description": "preset uses the converter defaults with clip on; full applies blockSize, "
+                        "itemsPerSlot, clip and unc",
                     },
                 ),
                 "blockSize": (
                     "INT",
-                    {"default": 256, "min": 1, "description": "Items to bundle in the R-tree"},
+                    {"default": 256, "min": 1, "description": "Items to bundle in the R-tree (settingsType=full)"},
                 ),
                 "itemsPerSlot": (
                     "INT",
-                    {"default": 1024, "min": 1, "description": "Data points bundled at the lowest level"},
+                    {
+                        "default": 1024,
+                        "min": 1,
+                        "description": "Data points bundled at the lowest level (settingsType=full)",
+                    },
                 ),
                 "clip": (
                     "BOOLEAN",
-                    {"default": True, "description": "Warn and clip items beyond chromosome ends instead of failing"},
+                    {
+                        "default": True,
+                        "description": "Drop items past a chromosome end with a warning instead of failing; a sequence "
+                        "missing from the length file is kept with a warning. Turning it off needs settingsType=full",
+                    },
                 ),
                 "unc": (
                     "BOOLEAN",
-                    {"default": False, "description": "Write an uncompressed bigWig file"},
+                    {"default": False, "description": "Write an uncompressed bigWig file (settingsType=full)"},
                 ),
             },
             "hidden": {"output": ("STRING", {})},

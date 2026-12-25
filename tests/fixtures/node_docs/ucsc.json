@@ -1,0 +1,415 @@
+[
+  {
+    "finding": "N0620",
+    "node": "ucsc_mafgene",
+    "why": "With a genePred file mafGene never applies -geneName: the single selection wrote every gene or failed.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/44cb29b33b2a210b5d5128cf6ab922b7dd3e20e6/src/hg/ratStuff/mafGene/mafGene.c",
+    "inputs": {
+      "twoBitFile": "{tmp}/ref.2bit",
+      "db_name": "hg38",
+      "maf_file": "{tmp}/align.bigMaf",
+      "genepred_file": "{tmp}/genes.gp",
+      "species_list": "{tmp}/species.lst",
+      "selection_type": "single",
+      "gene_name": "TP53"
+    },
+    "has": [
+      "awk ",
+      "{tmp}/genes.gp > "
+    ],
+    "lacks": [
+      "-geneName",
+      "ln -s {tmp}/genes.gp"
+    ]
+  },
+  {
+    "finding": "N0620",
+    "node": "ucsc_mafgene",
+    "why": "With a genePred file mafGene never applies -geneList: the list selection wrote every gene or failed.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/44cb29b33b2a210b5d5128cf6ab922b7dd3e20e6/src/hg/ratStuff/mafGene/mafGene.c",
+    "inputs": {
+      "twoBitFile": "{tmp}/ref.2bit",
+      "db_name": "hg38",
+      "maf_file": "{tmp}/align.bigMaf",
+      "genepred_file": "{tmp}/genes.gp",
+      "species_list": "{tmp}/species.lst",
+      "selection_type": "list",
+      "gene_list": "{tmp}/names.txt"
+    },
+    "has": [
+      "awk ",
+      "{tmp}/genes.gp > "
+    ],
+    "lacks": [
+      "-geneList",
+      "ln -s {tmp}/genes.gp"
+    ]
+  },
+  {
+    "finding": "N0620",
+    "node": "ucsc_mafgene",
+    "why": "With a genePred file mafGene never applies -geneBeds: the bed selection wrote every gene or failed.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/44cb29b33b2a210b5d5128cf6ab922b7dd3e20e6/src/hg/ratStuff/mafGene/mafGene.c",
+    "inputs": {
+      "twoBitFile": "{tmp}/ref.2bit",
+      "db_name": "hg38",
+      "maf_file": "{tmp}/align.bigMaf",
+      "genepred_file": "{tmp}/genes.gp",
+      "species_list": "{tmp}/species.lst",
+      "selection_type": "bed",
+      "gene_beds": "{tmp}/genes.bed"
+    },
+    "has": [
+      "awk ",
+      "{tmp}/genes.gp > "
+    ],
+    "lacks": [
+      "-geneBeds",
+      "ln -s {tmp}/genes.gp"
+    ]
+  },
+  {
+    "finding": "N0620",
+    "node": "ucsc_mafgene",
+    "why": "With a genePred file mafGene never applies -chrom=: the chrom selection wrote every gene or failed.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/44cb29b33b2a210b5d5128cf6ab922b7dd3e20e6/src/hg/ratStuff/mafGene/mafGene.c",
+    "inputs": {
+      "twoBitFile": "{tmp}/ref.2bit",
+      "db_name": "hg38",
+      "maf_file": "{tmp}/align.bigMaf",
+      "genepred_file": "{tmp}/genes.gp",
+      "species_list": "{tmp}/species.lst",
+      "selection_type": "chrom",
+      "chrom": "chr17"
+    },
+    "has": [
+      "awk ",
+      "{tmp}/genes.gp > "
+    ],
+    "lacks": [
+      "-chrom=",
+      "ln -s {tmp}/genes.gp"
+    ]
+  },
+  {
+    "finding": "N0621",
+    "node": "gtftobed12",
+    "why": "gtfToGenePred -simple writes no genes, so the BED12 was empty and the run succeeded.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/ee250cad347b57996f7cc1125d4be37f49c7fd06/src/hg/utils/gtfToGenePred/gtfToGenePred.c",
+    "inputs": {
+      "gtf_file": "{tmp}/genes.gtf",
+      "advanced_options_selector": "advanced",
+      "simple": true
+    },
+    "refuses": "writes no genes"
+  },
+  {
+    "finding": "N0627",
+    "node": "gtftobed12",
+    "why": "A switch set without advanced options was dropped without a word.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/ee250cad347b57996f7cc1125d4be37f49c7fd06/src/hg/utils/gtfToGenePred/gtfToGenePred.c",
+    "inputs": {
+      "gtf_file": "{tmp}/genes.gtf",
+      "allErrors": true
+    },
+    "refuses": "allErrors needs advanced_options_selector"
+  },
+  {
+    "finding": "N0627",
+    "node": "gtftobed12",
+    "why": "infoOut set without advanced options wrote no table and said nothing.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/ee250cad347b57996f7cc1125d4be37f49c7fd06/src/hg/utils/gtfToGenePred/gtfToGenePred.c",
+    "inputs": {
+      "gtf_file": "{tmp}/genes.gtf",
+      "infoOut": true
+    },
+    "refuses": "infoOut needs advanced_options_selector"
+  },
+  {
+    "finding": "N0622",
+    "node": "ucsc-twobittofa",
+    "why": "A start without an end wrote the whole sequence.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/utils/twoBitToFa/twoBitToFa.c",
+    "inputs": {
+      "twobit_input": "{tmp}/genome.2bit",
+      "seq": "chr1",
+      "start": 1000
+    },
+    "refuses": "start needs end"
+  },
+  {
+    "finding": "N0622",
+    "node": "ucsc-twobittofa",
+    "why": "A range without seq wrote the whole file.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/utils/twoBitToFa/twoBitToFa.c",
+    "inputs": {
+      "twobit_input": "{tmp}/genome.2bit",
+      "start": 10,
+      "end": 1000
+    },
+    "refuses": "need seq"
+  },
+  {
+    "finding": "N0622",
+    "node": "ucsc-twobittofa",
+    "why": "An end alone without seq wrote the whole file.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/utils/twoBitToFa/twoBitToFa.c",
+    "inputs": {
+      "twobit_input": "{tmp}/genome.2bit",
+      "end": 1000
+    },
+    "refuses": "need seq"
+  },
+  {
+    "finding": "N0622",
+    "node": "ucsc-twobittofa",
+    "why": "An empty range wrote the whole sequence.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/utils/twoBitToFa/twoBitToFa.c",
+    "inputs": {
+      "twobit_input": "{tmp}/genome.2bit",
+      "seq": "chr1",
+      "start": 50,
+      "end": 50
+    },
+    "refuses": "end must be greater than start"
+  },
+  {
+    "finding": "N0624",
+    "node": "fasplit",
+    "why": "With -oneFile the pieces went to a hidden file named .fa.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/utils/faSplit/faSplit.c",
+    "inputs": {
+      "input": "{tmp}/genome.fa",
+      "split_type": "size",
+      "oneFile": true
+    },
+    "has": [
+      "&& mv ",
+      "/output_list/.fa",
+      "/output_list/pieces.fa"
+    ]
+  },
+  {
+    "finding": "N0624",
+    "node": "fasplit",
+    "why": "With -oneFile the pieces went to a hidden file named .fa.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/utils/faSplit/faSplit.c",
+    "inputs": {
+      "input": "{tmp}/genome.fa",
+      "split_type": "gap",
+      "oneFile": true
+    },
+    "has": [
+      "&& mv ",
+      "/output_list/.fa",
+      "/output_list/pieces.fa"
+    ]
+  },
+  {
+    "finding": "N0637",
+    "node": "fasplit",
+    "why": "The default count cut a genome into pieces of at most 10 bases.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/utils/faSplit/faSplit.c",
+    "inputs": {
+      "input": "{tmp}/genome.fa",
+      "split_type": "gap"
+    },
+    "has": [
+      "gap {tmp}/genome.fa 20000 "
+    ]
+  },
+  {
+    "finding": "N0637",
+    "node": "fasplit",
+    "why": "The default count started a new file for almost every record.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/utils/faSplit/faSplit.c",
+    "inputs": {
+      "input": "{tmp}/genome.fa",
+      "split_type": "about"
+    },
+    "has": [
+      "about {tmp}/genome.fa 20000 "
+    ]
+  },
+  {
+    "finding": "N0623",
+    "node": "ucsc_genome_browser",
+    "why": "dm6 has no knownGene track; the request failed at UCSC.",
+    "source": "https://api.genome.ucsc.edu/list/tracks?genome=dm6",
+    "inputs": {
+      "coordinates": "chr2L:1-1000",
+      "genome": "dm6",
+      "query_type": "genes_in_region",
+      "track": "knownGene"
+    },
+    "refuses": "UCSC has no knownGene track for dm6"
+  },
+  {
+    "finding": "N0629",
+    "node": "ucsc_maffilter",
+    "why": "A negative minimum score is a normal request and was refused.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/hg/ratStuff/mafFilter/mafFilter.c",
+    "inputs": {
+      "input_maf": "{tmp}/in.maf",
+      "minScore": -5000
+    },
+    "has": [
+      "-minScore=-5000"
+    ]
+  },
+  {
+    "finding": "N0630",
+    "node": "ucsc_maffrags",
+    "why": "With refCoords -meFirst looks for the BED name and mafFrags aborts.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/hg/ratStuff/mafFrags/mafFrags.c",
+    "inputs": {
+      "bed_file": "{tmp}/regions.bed",
+      "genome": "hg38",
+      "track": "multiz100way",
+      "meFirst": true,
+      "refCoords": true
+    },
+    "has": [
+      "-refCoords"
+    ],
+    "lacks": [
+      "-meFirst"
+    ]
+  },
+  {
+    "finding": "N0631",
+    "node": "ucsc_netchainsubset",
+    "why": "wholeChains did nothing beside splitOnInsert.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/hg/mouseStuff/netChainSubset/netChainSubset.c",
+    "inputs": {
+      "in_net": "{tmp}/a.net",
+      "in_chain": "{tmp}/a.chain",
+      "splitOnInsert": true,
+      "wholeChains": true
+    },
+    "refuses": "splitOnInsert and wholeChains"
+  },
+  {
+    "finding": "N0632",
+    "node": "ucsc_netfilter",
+    "why": "The chimp filter never reads the synteny thresholds.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/hg/mouseStuff/netFilter/netFilter.c",
+    "inputs": {
+      "in_net": "{tmp}/a.net",
+      "syn_filter": "filtersyn",
+      "syntype": "-chimpSyn",
+      "minSynScore": 5000
+    },
+    "refuses": "minSynScore has no effect with -chimpSyn"
+  },
+  {
+    "finding": "N0634",
+    "node": "ucsc_netfilter",
+    "why": "A threshold without the synteny filter was dropped and the net stayed unfiltered.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/hg/mouseStuff/netFilter/netFilter.c",
+    "inputs": {
+      "in_net": "{tmp}/a.net",
+      "minSynScore": 5000
+    },
+    "refuses": "minSynScore needs syn_filter=filtersyn"
+  },
+  {
+    "finding": "N0634",
+    "node": "ucsc_netfilter",
+    "why": "A synteny mode without the synteny filter was dropped.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/hg/mouseStuff/netFilter/netFilter.c",
+    "inputs": {
+      "in_net": "{tmp}/a.net",
+      "syntype": "-nonsyn"
+    },
+    "refuses": "syntype -nonsyn needs syn_filter=filtersyn"
+  },
+  {
+    "finding": "N0633",
+    "node": "ucsc_wigtobigwig",
+    "why": "The preset settings ignored clip.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/utils/wigToBigWig/wigToBigWig.c",
+    "inputs": {
+      "input1": "{tmp}/signal.wig",
+      "index_len_path": "{tmp}/chrom.sizes",
+      "clip": false
+    },
+    "refuses": "clip needs settingsType=full"
+  },
+  {
+    "finding": "N0633",
+    "node": "ucsc_wigtobigwig",
+    "why": "The preset settings ignored unc.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/utils/wigToBigWig/wigToBigWig.c",
+    "inputs": {
+      "input1": "{tmp}/signal.wig",
+      "index_len_path": "{tmp}/chrom.sizes",
+      "unc": true
+    },
+    "refuses": "unc needs settingsType=full"
+  },
+  {
+    "finding": "N0633",
+    "node": "ucsc_wigtobigwig",
+    "why": "The preset settings ignored blockSize.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/utils/wigToBigWig/wigToBigWig.c",
+    "inputs": {
+      "input1": "{tmp}/signal.wig",
+      "index_len_path": "{tmp}/chrom.sizes",
+      "blockSize": 512
+    },
+    "refuses": "blockSize needs settingsType=full"
+  },
+  {
+    "finding": "N0633",
+    "node": "ucsc_wigtobigwig",
+    "why": "The preset settings ignored itemsPerSlot.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/utils/wigToBigWig/wigToBigWig.c",
+    "inputs": {
+      "input1": "{tmp}/signal.wig",
+      "index_len_path": "{tmp}/chrom.sizes",
+      "itemsPerSlot": 64
+    },
+    "refuses": "itemsPerSlot needs settingsType=full"
+  },
+  {
+    "finding": "N0644",
+    "node": "ucsc_wigtobigwig",
+    "why": "The warnings about dropped items were deleted with the log.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/lib/bwgCreate.c",
+    "inputs": {
+      "input1": "{tmp}/signal.wig",
+      "index_len_path": "{tmp}/chrom.sizes"
+    },
+    "has": [
+      ">&2 && rm -f "
+    ]
+  },
+  {
+    "finding": "N0641",
+    "node": "ucsc_wigtobigwig",
+    "why": "A failing wigToBigWig left its reason only in the log file.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/utils/wigToBigWig/wigToBigWig.c",
+    "inputs": {
+      "input1": "{tmp}/signal.wig",
+      "index_len_path": "{tmp}/chrom.sizes"
+    },
+    "has": [
+      "2>&1 || { cat ",
+      ">&2; exit 1; }; }"
+    ]
+  },
+  {
+    "finding": "N0640",
+    "node": "ucsc_wigtobigwig",
+    "why": "A connected chromosome length file was ignored and the run refused.",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/utils/wigToBigWig/wigToBigWig.c",
+    "inputs": {
+      "input1": "{tmp}/signal.wig",
+      "chromfile": "{tmp}/chrom.sizes"
+    },
+    "has": [
+      "{tmp}/chrom.sizes "
+    ]
+  }
+]
