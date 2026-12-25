@@ -17,6 +17,7 @@
 // typed for. Everything else that ends an edit on the canvas (a press
 // elsewhere, the field going out of sight) is in hooks/useFieldFocusGuard.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { InputSpec } from '../../types';
 import { isColorParam } from '../../utils/nodeLayout';
@@ -72,6 +73,18 @@ export function labelOnOwnRow(pKey: string, spec: InputSpec): boolean {
 }
 
 export type FieldError = NumberError | 'invalid-json';
+
+/** Why a text is not a value of the parameter, in words. */
+export function fieldErrorText(t: TFunction, kind: FieldError, spec: Pick<InputSpec, 'min' | 'max'>): string {
+  switch (kind) {
+    case 'not-a-number': return t('canvas.field.notANumber');
+    case 'below-min': return t('canvas.field.belowMin', { min: spec.min });
+    case 'above-max': return t('canvas.field.aboveMax', { max: spec.max });
+    case 'not-integer': return t('canvas.field.notInteger');
+    case 'too-large': return t('canvas.field.tooLarge');
+    default: return t('canvas.field.invalidJson');
+  }
+}
 
 /** The text a number field starts from: the stored number, or text a value was stored as. */
 function numberText(value: unknown): string {
@@ -134,16 +147,7 @@ export function useParamField({ spec, value, external, isNumberField, onNode, on
     onCommit(next);
   };
 
-  const errorMessage = (kind: FieldError): string => {
-    switch (kind) {
-      case 'not-a-number': return t('canvas.field.notANumber');
-      case 'below-min': return t('canvas.field.belowMin', { min: spec.min });
-      case 'above-max': return t('canvas.field.aboveMax', { max: spec.max });
-      case 'not-integer': return t('canvas.field.notInteger');
-      case 'too-large': return t('canvas.field.tooLarge');
-      default: return t('canvas.field.invalidJson');
-    }
-  };
+  const errorMessage = (kind: FieldError): string => fieldErrorText(t, kind, spec);
   // The field's own validity says what the message under it says.
   const showError = (target: HTMLInputElement | HTMLTextAreaElement, kind: FieldError | null) => {
     setError(kind);

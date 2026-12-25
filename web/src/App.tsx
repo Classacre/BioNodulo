@@ -44,7 +44,7 @@ import { useInsertWorkflowSnippet } from './hooks/workflow/useInsertWorkflowSnip
 import { useWorkflow } from './hooks/workflow/useWorkflow';
 import { useSettingsReady } from './settings/store';
 import { authUserAtom, cloudAccountReadyAtom } from './state/appAtoms';
-import { collabRoom, collabRoomIdAtom, useCollabBackendSwitch } from './state/collabSession';
+import { collabRoomIdAtom, useCollabBackendSwitch } from './state/collabSession';
 import { setLogs, storedLogRunsAtom } from './state/logs';
 import { usePublishOpenTab } from './state/openTab';
 import { resumeCheckpointAtom } from './state/runAtoms';
@@ -166,10 +166,7 @@ export default function App() {
       addNode: meta => createAddNodeFromPalette({ meta, ...canvas.addTarget, isCurrentHistory: canvas.history.isCurrent })(),
       nodeCatalog: () => objectInfo, openRecentWorkflow: templates.openRecent, importWorkflow: templates.importWorkflow,
       loadLatest: id => { void tabs.loadLatest(id); }, saveMineAsCopy: tabs.saveAsCopy, markExported: tabs.markSaved,
-      editNodes: nodes => {
-        collabRoom.current?.onNodesChanged(nodes);
-        edit({ nodes });
-      },
+      editNodes: nodes => { canvas.history.commitPatch({ nodes }); },
       replaceOpenWorkflow: next => updateWorkflow(activeIndex, next),
       openCloudWorkflow: id => { void openCloudWorkflow(id); }, newCloudWorkflow: () => { void tabs.newCloudWorkflow(); },
     },
