@@ -1522,7 +1522,7 @@ class _ArribaContract(ToolsIUCCommandContract):
             return "wgs is required when use_wgs is yes"
         for name, minimum, maximum in (("homopolymer_length", 2, None), ("max_reads", 1, 32767)):
             value = inputs.get(name)
-            if value in (None, ""):
+            if value is None or value == "":
                 continue
             try:
                 number = int(value)
@@ -2502,7 +2502,7 @@ class _BUSCOContract(ToolsIUCCommandContract):
         if answer is not True:
             return answer
         limit = inputs.get("limit")
-        if limit not in (None, "") and not 1 <= int(limit) <= 20:
+        if limit is not None and limit != "" and not 1 <= int(limit) <= 20:
             return f"limit is {limit}, but BUSCO accepts only whole numbers between 1 and 20: use one of those."
         if inputs.get("offline") and not str(inputs.get("download_path") or "").strip():
             return (
@@ -3956,7 +3956,7 @@ class _AMRFinderPlusContract(ToolsIUCCommandContract):
                 "use Klebsiella_pneumoniae, which also covers K. aerogenes"
             )
         ident_min = inputs.get("ident_min")
-        if ident_min not in (None, ""):
+        if ident_min is not None and ident_min != "":
             try:
                 identity = float(ident_min)
             except (TypeError, ValueError):

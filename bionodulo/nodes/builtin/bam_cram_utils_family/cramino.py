@@ -31,7 +31,6 @@ class CraminoNode(CraminoCommandNode):
         "histogram.txt": "histogram",
         "histogram_counts.tsv": "histogram",
     }
-    CACHE_VERSION = "outputs-by-name"
     STDOUT_OUTPUT_INDEX = 0
     CACHE_VERSION = "1.3.0-ports"
 

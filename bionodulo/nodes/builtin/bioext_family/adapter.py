@@ -143,7 +143,6 @@ class BioExtBealignNode(CommandNode):
     CITATION_URLS = [BIOEXT_CITATION_URL]
     CITATION_TEXT = BIOEXT_CITATION_TEXT
     VERSION = "0.21.10+galaxy0"
-    CACHE_VERSION = "0.21.10-ports"
     SHELL = True
 
     PRESET_REFERENCES = [

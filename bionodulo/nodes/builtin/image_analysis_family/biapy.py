@@ -37,7 +37,6 @@ class BiaPyNode(CommandNode):
         "train_logs": "train_logs",
         "config.yaml": "config_file",
     }
-    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["biapy", "ln", "mkdir", "mktemp", "mv", "python3"]
     REQUIRES_GPU = True
     DOCUMENTATION_URL = "https://biapy.readthedocs.io/"
