@@ -11,6 +11,7 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { downloadVerified, pinnedSha256 } from "./verified-download.mjs";
+import { tarCommand } from "./tar-command.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -103,7 +104,9 @@ async function extract(archivePath, destDir) {
       await runCmd("unzip", ["-o", archivePath, "-d", destDir]);
     }
   } else {
-    await runCmd("tar", ["-xzf", archivePath, "-C", destDir]);
+    // Not the bare name: on a Git Bash PATH that is Git's GNU tar, which
+    // reads the drive letter of an archive path as a remote computer.
+    await runCmd(...tarCommand({ archivePath, destDir }));
   }
 }
 

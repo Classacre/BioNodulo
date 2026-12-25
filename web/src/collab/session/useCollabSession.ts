@@ -87,7 +87,14 @@ export function collabSessionReducer(state: CollabSessionState, event: CollabSes
       const kept = state.host || host ? IDLE_COLLAB_SESSION : state;
       // A link followed while this room was being opened still asks for a name at its host.
       const pending = state.pending && hostOf(state.pending) ? state.pending : null;
-      return { ...kept, ...opened, host, status: 'active', pending };
+      // Every workflow this session really made a link for, not the last one
+      // only. The join path puts somebody else's room into `invite` too, and
+      // that event names it in `joined`, so such a room is left out.
+      const ownLink = opened.invite && opened.joined?.workflowId !== opened.invite.workflowId
+        ? opened.invite.workflowId
+        : null;
+      const shared = ownLink && !kept.shared.includes(ownLink) ? [...kept.shared, ownLink] : kept.shared;
+      return { ...kept, ...opened, host, status: 'active', pending, shared };
     }
     case 'roleRead':
       if (state.joined?.workflowId !== event.workflowId || state.joined.role === event.role) return state;

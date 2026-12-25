@@ -85,9 +85,14 @@ Three more rules read values, not names alone:
    flag counts for the program that takes it (``mysql -px``, ``docker login
    -p x``), a value may stand in escaped quotes (a request body inside a
    quoted command), and the user info of a URL may hold an ``@``. A YAML
-   block and a value on the line below its name count, and ``pass`` and
-   ``pwd`` count beside a user name, as a quoted member (``{'pass': 'x'}``) or
-   in a form body (``user=a&pass=x``). In these forms a variable in the
+   block and a value on the line below its name count, in the name's own
+   column as well as more deeply indented; a line of its own that is the next
+   ``name: value`` is no such value. A log read line by line
+   (``redact_log_lines``, ``redactLogLines``) is masked as the one text its
+   lines make, and a line that is itself a JSON object or list is read member
+   by member on its own as well, because the joined text is no JSON. ``pass``
+   and ``pwd`` count beside a user name, as a quoted member (``{'pass': 'x'}``)
+   or in a form body (``user=a&pass=x``). In these forms a variable in the
    credential's place stays (``-p"$DB_PASS"``). A JSON text that names a member
    twice is masked as a whole when it holds a credential, since a parser keeps
    only the last of the two. JSON texts inside each other are read 100 brackets

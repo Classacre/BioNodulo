@@ -104,7 +104,11 @@ export function applyTokens(oauth: OAuthConfig, tokens: TokenResponse): boolean 
     const id = claims.sub || 'me';
     const user = { id, name: claims.name || claims.email || id, color: getUserColor(id), kind: 'account' as const };
     setAuthUser(user);
-    if (before && guestToken) setAuthSession({ token: guestToken, user: before });
+    // Without an id_token the account has no identity of its own and is stored
+    // under "me", which two such accounts in one browser would share: the
+    // sign-in the app's own backend issued to the guest before must not be
+    // carried over to it, or they would share that too.
+    if (before && guestToken && claims.sub) setAuthSession({ token: guestToken, user: before });
     store.set(authUserAtom, user);
   } else {
     // After a start the page may not have shown it yet.

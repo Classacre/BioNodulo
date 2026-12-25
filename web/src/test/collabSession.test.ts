@@ -81,7 +81,8 @@ describe('the session reducer', () => {
     expect(joining).toMatchObject({ status: 'joining', pending: null });
     const active = run([{ type: 'opened', invite: target, publicBaseUrl: 'https://a.trycloudflare.com' }], joining);
     expect(active).toEqual({
-      status: 'active', host: null, pending: null, invite: target, joined: null, publicBaseUrl: 'https://a.trycloudflare.com', cloudLink: null,
+      status: 'active', host: null, pending: null, invite: target, shared: [target.workflowId], joined: null,
+      publicBaseUrl: 'https://a.trycloudflare.com', cloudLink: null,
     });
     expect(run([{ type: 'left' }], active)).toEqual(IDLE_COLLAB_SESSION);
   });

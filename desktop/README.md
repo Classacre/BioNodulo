@@ -502,7 +502,11 @@ checksums to the table first.
 With each desktop release, compare the three versions with the publishers'
 security notes, and read the oldest macOS each new version runs on from its
 binaries (`minos`, and for cloudflared the Go version). macOS 12 is promised;
-cloudflared for macOS stays at 2024.12.2 for that reason.
+cloudflared for macOS stays at 2024.12.2 for that reason. That copy is from
+December 2024 and lacks two years of fixes: the macOS binaries of 2026.10.0
+name macOS 15 as their minimum, so no newer published build is known to run on
+the macOS 12 the website promises. Nobody has started 2024.12.2 on macOS 12
+itself either, which needs a Mac.
 
 Bundle targets are declared in `tauri.conf.json`: `nsis` (Windows), `app` and
 `dmg` (macOS), `appimage` and `deb` (Linux).

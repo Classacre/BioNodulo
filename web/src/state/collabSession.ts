@@ -39,6 +39,12 @@ export interface CollabSessionState {
   pending: CollabAuthAction | null;
   /** The room this participant created or joined through an invitation (local transport). */
   invite: CollabLinkTarget | null;
+  /**
+   * Every workflow of their own this session made a link for. `invite` holds
+   * the last one only, and on the join path somebody else's room as well, so
+   * who may write in a room is read from here.
+   */
+  shared: readonly string[];
   /** The room this participant joined as someone else's guest, with the role it got there. */
   joined: { workflowId: string; role: string } | null;
   /** The public address guests reach a locally hosted room through. */
@@ -50,10 +56,20 @@ export interface CollabSessionState {
 }
 
 export const IDLE_COLLAB_SESSION: CollabSessionState = {
-  status: 'idle', host: null, pending: null, invite: null, joined: null, publicBaseUrl: null, cloudLink: null,
+  status: 'idle', host: null, pending: null, invite: null, shared: [], joined: null, publicBaseUrl: null,
+  cloudLink: null,
 };
 
 export const collabSessionAtom = atom<CollabSessionState>(IDLE_COLLAB_SESSION);
+
+/**
+ * Whether this session itself made a link for `roomId`, so that workflow is
+ * this person's own in it. A room they joined as somebody else's guest is not
+ * one they share, however the link that took them there was followed.
+ */
+export function sessionSharesRoom(session: CollabSessionState, roomId: string): boolean {
+  return session.shared.includes(roomId) && session.joined?.workflowId !== roomId;
+}
 
 /** Requests the collaboration unit has not picked up yet. */
 export const collabRequestsAtom = atom<CollabRequest[]>([]);

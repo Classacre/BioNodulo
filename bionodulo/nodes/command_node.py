@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import Any, ClassVar, Optional, Union
 
-from bionodulo.core.credentials import redact_argument_list, redact_error_text
+from bionodulo.core.credentials import redact_argument_list, redact_error_text, redact_known_values
 from bionodulo.execution.subprocess_runner import display_command, quote_shown_argument
 from bionodulo.nodes.base import BaseNode
 
@@ -870,6 +870,17 @@ class CommandNode(BaseNode):
             cmd, shown_cmd = render_command_for_run(self.__class__, kwargs)
             if not cmd:
                 raise RuntimeError(f"No command rendered for {self.__class__.NODE_ID}")
+            # The general rules find a password by an option, a name or a URL
+            # around it; a value this step passes as a plain argument only the
+            # values themselves tell, as in the dry run's preview. Masked
+            # first, so what is shown, logged and quoted afterwards holds no
+            # value of a secret parameter. The process gets ``cmd`` as it is.
+            known = redact_known_values(shown_cmd or cmd, kwargs)
+            shown_line = known if isinstance(known, str) else display_command(known)
+            # An argument list that runs inside an environment is shown with
+            # that environment's prefix, which a line given here would replace:
+            # give one only where the values have something to hide.
+            shown_for_run = shown_line if isinstance(known, str) or known != list(cmd) else None
 
             cwd = self.__class__.WORKING_DIR or (
                 str(node_out) if self.__class__.RUN_IN_NODE_OUTPUT_DIR else output_dir
@@ -880,17 +891,13 @@ class CommandNode(BaseNode):
                             self.__class__.NODE_ID)
                 result = {"returncode": 0, "stdout": "", "stderr": ""}
             else:
-                logger.info(
-                    "[%s] Executing: %s",
-                    self.__class__.NODE_ID,
-                    redact_error_text(shown_cmd or (cmd if isinstance(cmd, str) else display_command(cmd))),
-                )
+                logger.info("[%s] Executing: %s", self.__class__.NODE_ID, redact_error_text(shown_line))
 
                 # Execute via context if available
                 if context is not None and hasattr(context, "run_command"):
                     command_kwargs: dict[str, Any] = {"env": node_env, "cwd": cwd}
-                    if shown_cmd is not None:
-                        command_kwargs["shown_cmd"] = shown_cmd
+                    if shown_for_run is not None:
+                        command_kwargs["shown_cmd"] = shown_for_run
                     if stdout_path is not None:
                         command_kwargs["stdout_path"] = stdout_path
                     if stderr_path is not None:
@@ -914,7 +921,7 @@ class CommandNode(BaseNode):
                             if stderr_path is not None
                             else Path(output_dir) / "stderr.log" if output_dir else None
                         ),
-                        shown_cmd=shown_cmd,
+                        shown_cmd=shown_for_run,
                     )
 
             if result.get("returncode", 0) != 0:

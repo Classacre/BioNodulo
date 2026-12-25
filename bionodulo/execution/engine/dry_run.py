@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bionodulo.core.credentials import (
-    REDACTED,
     redact_argument_list,
+    redact_known_values,
     redact_shell_text,
     redact_tree,
     redact_value_tree,
@@ -68,24 +67,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# The dry-run preview masks the value of every secret parameter in the command
-# it shows. A value this long does not turn up by chance, so it is masked
-# wherever it stands, also inside a longer argument (a token in a URL, a
-# password attached to its flag). A shorter one is masked only where it stands
-# on its own, not joined to a letter, digit or one of the characters that join
-# the parts of a name, number or path, so that a password "1" does not hide
-# the "1" of "sample_1.bam", "0.1" or "runs/1/". The one exception on its left
-# is a one-letter option it is attached to, as in "mysql -ppw1" or
-# "sshpass -pab12": an argument (or a word of a shell line) that starts with
-# "-" and one letter. The cost is that "-t1" is masked when a password is "1".
-_SECRET_ANYWHERE_MIN_LENGTH = 8
-
-
-_JOINED_TO_A_WORD = r"[\w.\-/\\]"
-
-
-_AFTER_A_ONE_LETTER_OPTION = r"(?<=^-[A-Za-z])|(?<=[\s'\"]-[A-Za-z])"
-
 
 def dry_run_command(
     node_class: Any,
@@ -118,40 +99,18 @@ def dry_run_command(
 def redact_command(command: str | list[str] | None, resolved_params: dict[str, Any]) -> str | list[str] | None:
     if command is None:
         return None
-    redacted_params = redact_tree(resolved_params)
-    secrets = {
-        str(value)
-        for key, value in resolved_params.items()
-        if redacted_params.get(key) == REDACTED and isinstance(value, (str, int, float))
-    }
-    # A shell command holds an argument with an apostrophe the way shlex.quote writes it.
-    secrets |= {raw.replace("'", "'\"'\"'") for raw in secrets}
-    # Longest first, so a short secret inside a longer one cannot break the longer one's mask.
-    patterns = [
-        re.compile(re.escape(raw))
-        if len(raw) >= _SECRET_ANYWHERE_MIN_LENGTH
-        else re.compile(
-            rf"(?:(?<!{_JOINED_TO_A_WORD})|{_AFTER_A_ONE_LETTER_OPTION}){re.escape(raw)}(?!{_JOINED_TO_A_WORD})"
-        )
-        for raw in sorted(filter(None, secrets), key=len, reverse=True)
-    ]
-
-    def _redact_text(text: str) -> str:
-        for pattern in patterns:
-            text = pattern.sub(REDACTED, text)
-        return text
-
-    if isinstance(command, list):
+    known = redact_known_values(command, resolved_params)
+    if isinstance(known, list):
         # Then the argument rules every shown command gets, for the secrets no
         # parameter name gives away: the password after curl -u or sshpass -p,
         # in a URL's user info, after a secret-named option or in NAME=value.
         # The text rules that come after them are those of a shell text, which
         # hide the signature of a URL and keep its other query parameters.
-        masked = redact_argument_list((_redact_text(str(part)) for part in command), text_rules=False)
+        masked = redact_argument_list(known, text_rules=False)
         return [redact_shell_text(argument) for argument in masked]
     # A command written as one string has no arguments to go by: the text rules
     # find the same secrets in it, and leave a URL's query as readable.
-    return redact_shell_text(_redact_text(command))
+    return redact_shell_text(known)
 
 
 def _masked_plan_values(values: dict[str, Any]) -> Any:

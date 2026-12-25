@@ -449,6 +449,16 @@ def redact_log_lines(lines: Sequence[str]) -> list[str]:
             break
         shown[place] = line
         place += 1
+    # A line that is itself a JSON object or list says nothing about itself in
+    # the joined text, which is no longer JSON. Read such a line once more on
+    # its own, and keep that reading only where it hides something, so an
+    # ordinary JSON log line keeps its exact text.
+    for place, line in enumerate(given):
+        if shown[place] != line or line.strip()[:1] not in ("{", "["):
+            continue
+        alone = redact_value_text(line)
+        if REDACTED in alone:
+            shown[place] = alone
     # An entry may itself hold line breaks.
     answer = []
     place = 0
@@ -1439,6 +1449,11 @@ class _NamedLines:
         else:
             below = len(self._lines)
         if not first:
+            # A value can also stand in the name's own column, which no
+            # indentation sets apart: "password:" with the password flush left
+            # on the next line. Only a line that is a value of its own counts.
+            if not is_block and below < len(self._lines) and _indentation(self._lines[below]) == column:
+                self._mask_lone_value(below, named, goes_on=False, own_column=True)
             return index + 1
         line = self._lines[first]
         start = _indentation(line)
@@ -1450,12 +1465,28 @@ class _NamedLines:
             return last + 1
         # Another line as deep as this one: a value of more than one line, or no value.
         goes_on = below < len(self._lines) and _indentation(self._lines[below]) > column
-        lone = None if goes_on or _NO_VALUE_BELOW_RE.match(line, start) else _LONE_VALUE_RE.fullmatch(line, start)
-        if lone:
-            value = lone.group(lone.lastgroup or 0)
-            if not value.endswith(":") and not _is_no_secret(f"{named.group('name')}: ", value) and is_credential(value):
-                self._mask(first, lone)
+        self._mask_lone_value(first, named, goes_on=goes_on, own_column=False)
         return index + 1
+
+    def _mask_lone_value(
+        self, below: int, named: re.Match[str], *, goes_on: bool, own_column: bool
+    ) -> None:
+        """Mask the one value on line *below*, which stands under the name on the line above it."""
+        line = self._lines[below]
+        start = _indentation(line)
+        if goes_on or _NO_VALUE_BELOW_RE.match(line, start):
+            return
+        lone = _LONE_VALUE_RE.fullmatch(line, start)
+        if lone is None:
+            return
+        if own_column and (_NAMED_LINE_RE.fullmatch(line) or _PAIR_LINE_RE.fullmatch(line)):
+            # In the name's own column a "name: value" line of its own is the
+            # next setting, not the value of the one above it.
+            return
+        value = lone.group(lone.lastgroup or 0)
+        is_credential = _is_password if named.group("name").lower() in _PASS_NAMES else _is_credential
+        if not value.endswith(":") and not _is_no_secret(f"{named.group('name')}: ", value) and is_credential(value):
+            self._mask(below, lone)
 
     def _read_pair(self, index: int, line: str, has_a_value: bool) -> None:
         """Take a line into the run it belongs to, and end the runs that end with it."""
@@ -1891,6 +1922,57 @@ def redact_shell_text(text: str) -> str:
     a signature are masked.
     """
     return _mask_certain_secrets(text, _mask_url_password)
+
+
+# A command of a step whose secret parameters are known is masked by their
+# values as well, wherever they stand. A value this long does not turn up by
+# chance, so it is masked also inside a longer argument (a token in a URL, a
+# password attached to its flag). A shorter one is masked only where it stands
+# on its own, not joined to a letter, digit or one of the characters that join
+# the parts of a name, number or path, so that a password "1" does not hide
+# the "1" of "sample_1.bam", "0.1" or "runs/1/". The one exception on its left
+# is a one-letter option it is attached to, as in "mysql -ppw1" or
+# "sshpass -pab12": an argument (or a word of a shell line) that starts with
+# "-" and one letter. The cost is that "-t1" is masked when a password is "1".
+_SECRET_ANYWHERE_MIN_LENGTH = 8
+_JOINED_TO_A_WORD = r"[\w.\-/\\]"
+_AFTER_A_ONE_LETTER_OPTION = r"(?<=^-[A-Za-z])|(?<=[\s'\"]-[A-Za-z])"
+
+
+def redact_known_values(command: str | list[str], resolved_params: dict[str, Any]) -> str | list[str]:
+    """Mask the values of the secret parameters in ``resolved_params`` in ``command``, in the shape it came in.
+
+    The general rules find a password by what stands around it: an option, a
+    name, a URL. Where a step passes one as a plain argument nothing says so,
+    and only the values themselves tell. Masking an already masked command
+    changes nothing, so a caller may use this before those rules.
+    """
+    redacted_params = redact_tree(resolved_params)
+    secrets = {
+        str(value)
+        for key, value in resolved_params.items()
+        if redacted_params.get(key) == REDACTED and isinstance(value, (str, int, float))
+    }
+    # A shell command holds an argument with an apostrophe the way shlex.quote writes it.
+    secrets |= {raw.replace("'", "'\"'\"'") for raw in secrets}
+    # Longest first, so a short secret inside a longer one cannot break the longer one's mask.
+    patterns = [
+        re.compile(re.escape(raw))
+        if len(raw) >= _SECRET_ANYWHERE_MIN_LENGTH
+        else re.compile(
+            rf"(?:(?<!{_JOINED_TO_A_WORD})|{_AFTER_A_ONE_LETTER_OPTION}){re.escape(raw)}(?!{_JOINED_TO_A_WORD})"
+        )
+        for raw in sorted(filter(None, secrets), key=len, reverse=True)
+    ]
+
+    def masked(text: str) -> str:
+        for pattern in patterns:
+            text = pattern.sub(REDACTED, text)
+        return text
+
+    if isinstance(command, list):
+        return [masked(str(part)) for part in command]
+    return masked(command)
 
 
 # A command given as an argument list is masked argument by argument, before
