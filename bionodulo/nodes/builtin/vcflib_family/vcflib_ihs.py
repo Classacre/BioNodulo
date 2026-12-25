@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import VcflibBase
 
 
@@ -33,17 +35,27 @@ class VcflibIhsNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
+                'input': ("FILE", {"description": 'Input VCF file, phased and bgzipped, with its .tbi index beside it'}),
                 "target": ('STRING', {'description': 'A zero base comma separated list of target individuals corresponding to VCF columns', 'default': ''}),
                 "region": ('STRING', {'description': 'A tabix compliant genomic range format: "seqid:start-end" or "seqid"', 'default': ''}),
                 "type": ('STRING', {'description': 'Genotype likelihood format: GT,PL,GL,GP', 'default': ''}),
             },
             "optional": {
-                "af": ('FLOAT', {'description': 'Alternative alleles with frquences less than [0.05] are skipped.', 'default': ''}),
+                "af": ('FLOAT', {'description': 'Alternative alleles with frquences less than [0.05] are skipped.'}),
                 "threads": ('INT', {'description': 'Number of CPUS', 'default': 1}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

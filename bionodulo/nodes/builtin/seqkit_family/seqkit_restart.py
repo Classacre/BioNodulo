@@ -26,6 +26,7 @@ class SeqkitRestartNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_restart.out',)
+    CACHE_VERSION = '2.13.0-records'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -35,12 +36,12 @@ class SeqkitRestartNode(SeqkitBase):
         return {
             "required": {
                 'sequence': ("FILE", {"description": 'Input FASTA/FASTQ file'}),
-                "new_start": ('INT', {'description': 'new start position (1-based, supporting negative value counting from the end) (default 1)', 'default': ''}),
+                "new_start": ('INT', {'description': 'new start position (1-based, supporting negative value counting from the end)', 'default': 1}),
             },
             "optional": {
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case when searching the custom starting subsequence', 'default': False}),
-                "max_mismatch": ('INT', {'description': 'max mismatch when searching the custom starting subsequence', 'default': ''}),
-                "start_with": ('STRING', {'description': 'rotate the genome to make it starting with the given subsequence', 'default': ''}),
+                "max_mismatch": ('INT', {'description': 'max mismatch when searching the custom starting subsequence'}),
+                "start_with": ('STRING', {'description': 'rotate the genome to make it starting with the given subsequence. A record without it, or with it more than once, is left out.', 'default': ''}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -54,7 +55,7 @@ class SeqkitRestartNode(SeqkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('sequence',):
+                if name in ('sequence', 'new_start'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -69,6 +70,20 @@ class SeqkitRestartNode(SeqkitBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
+        if inputs.get('new_start') not in (None, ""):
+            command.extend(['--new-start', str(inputs['new_start'])])
         command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
+        if inputs.get("start_with") and not inputs.get("max_mismatch"):
+            *command, _, target = command
+            return ["bash", "-c", cls.RECORD_BY_RECORD, "restart", str(inputs.get("sequence", "")), target, *command]
         command.append(str(inputs.get('sequence', "")))
         return command
+
+    RECORD_BY_RECORD = (
+        'set -euo pipefail; input=$1; target=$2; shift 2; '
+        'records=$(mktemp -d ./records.XXXXXX); trap "rm -rf $records" EXIT; '
+        'seqkit split2 --quiet --by-size 1 --by-size-prefix r --out-dir "$records" < "$input"; '
+        'n=1; while record=$(printf "%s/r%03d" "$records" "$n"); '
+        '[ -e "$record.fasta" ] || [ -e "$record.fastq" ]; do '
+        '"$@" "$record".fast[aq]; n=$((n + 1)); done > "$target"'
+    )

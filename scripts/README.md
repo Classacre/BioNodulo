@@ -49,6 +49,13 @@ python -m scripts.generate_subcommand_nodes \
     --skip-subcommands version
 ```
 
+A generated node file is never edited by hand: the tests generate every family
+again and compare. What a help page gets wrong or leaves out about one node is
+entered in `scripts/node_corrections/`, in the file of its group of nodes (for
+example `csvtk_1.py`); the docstring of the package lists the entries. Then
+generate the family again and commit the correction, the node files and the
+manifest together.
+
 ## Research and receipts
 
 | Script | What it does | Status | Used by |

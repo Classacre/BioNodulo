@@ -9,7 +9,6 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from .adapter import CsvtkBase
@@ -26,6 +25,8 @@ class CsvtkXlsx2csvNode(CsvtkBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('csvtk_xlsx2csv.out',)
+    STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '0.31.0-sheets'
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -34,7 +35,7 @@ class CsvtkXlsx2csvNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": 'Input XLSX workbook'}),
 
             },
             "optional": {
@@ -43,10 +44,10 @@ class CsvtkXlsx2csvNode(CsvtkBase):
                     {
                         "default": "tab",
                         "options": ["tab", "comma"],
-                        "description": "Input delimiter",
+                        "description": "Delimiter of the output: tab, or comma for a CSV file",
                     },
                 ),
-                "list_sheets": ('BOOLEAN', {'description': 'list all sheets', 'default': False}),
+                "list_sheets": ('BOOLEAN', {'description': 'return a list of the sheets instead of a table', 'default': False}),
                 "sheet_index": ('INT', {'description': 'Nth sheet to retrieve', 'default': 1}),
                 "sheet_name": ('STRING', {'description': 'sheet to retrieve', 'default': ''}),
             },
@@ -55,7 +56,6 @@ class CsvtkXlsx2csvNode(CsvtkBase):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
-        output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         command = ['csvtk', cls.SUBCOMMAND]
         mode = str(inputs.get("delimiter", "tab") or "tab")
         if mode == "tab":
@@ -80,6 +80,5 @@ class CsvtkXlsx2csvNode(CsvtkBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
-        command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('table', "")))
         return command

@@ -1,4 +1,4 @@
-"""``vcfgenosamplenames ``: Get samplenames.
+"""``vcfgenosamplenames ``: Adds a sample field SN with the name of the sample to every record. For a list o.
 
 Generated from the tool's own --help output in the pinned vcfgenosamplenames 1.0.15 image.
 Help page SHA-256: f889e8c2654e952e276c462eeedef0a71d8d86ec3c19b93ab0dc97a66b0f768e
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfgenosamplenamesNode(VcflibBase):
-    """Get samplenames"""
+    """Adds a sample field SN with the name of the sample to every record. For a list of the names use vcfsamplenames."""
 
     NODE_ID = 'vcflib_vcfgenosamplenames'
     DISPLAY_NAME = 'vcfgenosamplenames'
-    DESCRIPTION = 'Get samplenames'
+    DESCRIPTION = 'Adds a sample field SN with the name of the sample to every record. For a list of the names use vcfsamplenames.'
     SEARCH_ALIASES = ['vcfgenosamplenames']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

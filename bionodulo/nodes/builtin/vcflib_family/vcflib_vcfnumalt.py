@@ -1,4 +1,4 @@
-"""``vcfnumalt ``: outputs a VCF stream where NUMALT has been generated for each record using sampl.
+"""``vcfnumalt ``: Adds the INFO field NUMALT, the number of ALT alleles listed in the record..
 
 Generated from the tool's own --help output in the pinned vcfnumalt 1.0.15 image.
 Help page SHA-256: 8a683a4497e336af3d31793f3fd44c2b7a86aceebf72bb971f4814b1b90d44c0
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfnumaltNode(VcflibBase):
-    """outputs a VCF stream where NUMALT has been generated for each record using sample genotypes"""
+    """Adds the INFO field NUMALT, the number of ALT alleles listed in the record."""
 
     NODE_ID = 'vcflib_vcfnumalt'
     DISPLAY_NAME = 'vcfnumalt'
-    DESCRIPTION = 'outputs a VCF stream where NUMALT has been generated for each record using sample genotypes'
+    DESCRIPTION = 'Adds the INFO field NUMALT, the number of ALT alleles listed in the record.'
     SEARCH_ALIASES = ['vcfnumalt']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

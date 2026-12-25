@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import CsvtkBase
 
 
@@ -34,8 +36,10 @@ class CsvtkGatherNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
-
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
+                "fields": ('STRING', {'description': 'fields for gathering. e.g -f 1,2 or -f columnA,columnB, or -f -columnA for unselect columnA', 'default': ''}),
+                "key": ('STRING', {'description': 'name of key column to create in output', 'default': ''}),
+                "value": ('STRING', {'description': 'name of value column to create in output', 'default': ''}),
             },
             "optional": {
                 "delimiter": (
@@ -46,13 +50,21 @@ class CsvtkGatherNode(CsvtkBase):
                         "description": "Input delimiter",
                     },
                 ),
-                "fields": ('STRING', {'description': 'fields for gathering. e.g -f 1,2 or -f columnA,columnB, or -f -columnA for unselect columnA', 'default': ''}),
                 "fuzzy_fields": ('BOOLEAN', {'description': 'using fuzzy fields, e.g., -F -f "*name" or -F -f "id123*"', 'default': False}),
-                "key": ('STRING', {'description': 'name of key column to create in output', 'default': ''}),
-                "value": ('STRING', {'description': 'name of value column to create in output', 'default': ''}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

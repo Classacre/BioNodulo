@@ -1,4 +1,4 @@
-"""``vcfparsealts ``: Alternate allele parsing method.  This method uses pairwise.
+"""``vcfparsealts ``: Alternate allele parsing method.  This method uses pairwise alignment of REF and.
 
 Generated from the tool's own --help output in the pinned vcfparsealts 1.0.15 image.
 Help page SHA-256: 6fbbebf8cca58b0af11c731ce52f3272fe4cb0e066de1ac36c31b4893e510106
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfparsealtsNode(VcflibBase):
-    """Alternate allele parsing method.  This method uses pairwise"""
+    """Alternate allele parsing method.  This method uses pairwise alignment of REF and ALTs to determine component allelic primitives for each alternate all"""
 
     NODE_ID = 'vcflib_vcfparsealts'
     DISPLAY_NAME = 'vcfparsealts'
-    DESCRIPTION = 'Alternate allele parsing method.  This method uses pairwise'
+    DESCRIPTION = 'Alternate allele parsing method.  This method uses pairwise alignment of REF and ALTs to determine component allelic primitives for each alternate allele.'
     SEARCH_ALIASES = ['vcfparsealts']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

@@ -1,4 +1,4 @@
-"""``vcfjoincalls ``: overlays the files, using the QUAL and GT from the extension.
+"""``vcfjoincalls ``: Overlays two VCF files, using the QUAL and GT of the second. Does not work in vc.
 
 Generated from the tool's own --help output in the pinned vcfjoincalls 1.0.15 image.
 Help page SHA-256: 4a72ad9370d2306132de06b80b0cad8eae04a10e43bee96bff44abccf356ab0c
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfjoincallsNode(VcflibBase):
-    """overlays the files, using the QUAL and GT from the extension"""
+    """Overlays two VCF files, using the QUAL and GT of the second. Does not work in vcflib 1.0.15."""
 
     NODE_ID = 'vcflib_vcfjoincalls'
     DISPLAY_NAME = 'vcfjoincalls'
-    DESCRIPTION = 'overlays the files, using the QUAL and GT from the extension'
+    DESCRIPTION = 'Overlays two VCF files, using the QUAL and GT of the second. Does not work in vcflib 1.0.15.'
     SEARCH_ALIASES = ['vcfjoincalls']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -67,3 +67,13 @@ class VcflibVcfjoincallsNode(VcflibBase):
                 command.extend([token, str(value)])
         command.append(str(inputs.get('input', "")))
         return command
+
+    DEPRECATED = True
+    DEPRECATION_MESSAGE = (
+        "vcfjoincalls does not work in vcflib 1.0.15: its script needs the program vt, which vcflib does not bring, "
+        "and calls bgziptabix in a way that fails. Use vcfintersect with union_vcf to join two VCF files."
+    )
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        return cls.DEPRECATION_MESSAGE

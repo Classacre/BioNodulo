@@ -92,7 +92,10 @@ def helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         (
             "chewbbaca_allelecall",
             {"output_selector": ["output_novel"]},
-            {"allelecall_results": "output", "allelecall_log": "output", "novel_fasta": "novel_alleles.fasta"},
+            {
+                "allelecall_results": ["results_alleles.tsv"], "allelecall_log": ["logging_info.txt"],
+                "novel_fasta": "novel_alleles.fasta", "allelic_profiles": "results_alleles.tsv",
+            },
         ),
         (
             "chewbbaca_allelecallevaluator",
@@ -636,7 +639,7 @@ STAND_INS = {
     "chewBBACA.py": """for out; do :; done
 case "$1" in
   CreateSchema) mkdir "$out" && mkdir "$out/schema_seed" ;;
-  AlleleCall) [ -e "$out" ] && out="$out/results_20260101T000000"; mkdir "$out" && touch "$out/results_alleles.tsv" ;;
+  AlleleCall) [ -e "$out" ] && out="$out/results_20260101T000000"; mkdir "$out" && touch "$out/results_alleles.tsv" "$out/logging_info.txt" ;;
   ExtractCgMLST) mkdir -p "$out" && touch "$out/cgMLST95.tsv" ;;
 esac""",
     "zip": 'touch "$2"',
@@ -681,7 +684,7 @@ class RunsInBash:
         ("checkm2", {}, "protein_files", []),
         ("checkm2", {}, "diamond_files", []),
         ("chewbbaca_createschema", {}, "schema", None),
-        ("chewbbaca_allelecall", {}, "allelecall_results", ["results_alleles.tsv"]),
+        ("chewbbaca_allelecall", {}, "allelic_profiles", None),
         ("chewbbaca_extractcgmlst", {}, "output_collection", ["cgMLST95.tsv"]),
         ("snippy", {}, "snpvcf", None),
         ("metabat2", {}, "bins", ["bin.1.fa"]),

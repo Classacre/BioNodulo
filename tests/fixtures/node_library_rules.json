@@ -127,6 +127,9 @@
   "compose_text_param": {"components": [{"component_value": "a"}]},
   "cooler": {"chrom_sizes": "@"},
   "crispresso2": {"amplicon_seq": "ACGTACGTACGTACGTACGT"},
+  "csvtk_convert": {"table": "@table.tsv"},
+  "csvtk_grep": {"pattern": "a"},
+  "csvtk_headers": {"table": "@table.tsv"},
   "csvtk_sample": {"proportion": 0.5},
   "customize_metaphlan_database": {"new_marker_sequences": "@", "marker_name": "m1", "marker_length": 100, "genome_lengths": [1000], "kingdom_names": ["made up"], "kingdom_ids": [1], "phylum_names": ["made up"], "phylum_ids": [1], "class_names": ["made up"], "class_ids": [1], "order_names": ["made up"], "order_ids": [1], "family_names": ["made up"], "family_ids": [1], "genus_names": ["made up"], "genus_ids": [1], "species_names": ["made up"], "species_ids": [1], "strain_names": ["made up"], "customizemetadata_script": "@customizemetadata.py"},
   "delly": {"bam_index": "@bam.bam.bai"},
@@ -191,10 +194,21 @@
   "rseqc_tin": {"input": ["@bams_1.bam"], "bam_indexes": ["@bams_1.bam.bai"]},
   "sam_to_bam": {"ref": "@", "ref_index": "@ref.fasta.fai"},
   "samtools_slice_bam": {"input_interval": "@"},
+  "seqfu_orf": {"input": "@reads.fa"},
+  "seqfu_trim": {"input": "@reads.fastq"},
+  "seqkit_amplicon": {"forward": "ACGT"},
+  "seqkit_fish": {"query_sequences": "ACGT"},
+  "seqkit_fx2tab": {"input": "@reads.fastq"},
+  "seqkit_grep": {"pattern": "a"},
+  "seqkit_head": {"input": "@reads.fastq"},
+  "seqkit_locate": {"input": "@seqs.fasta", "pattern": "ACGT"},
   "seqkit_restart": {"new_start": 2},
   "seqkit_sample": {"number": 10},
   "seqkit_sample2": {"number": 10},
   "seqkit_sliding": {"step": 5, "window": 10},
+  "seqkit_sort": {"input": "@reads.fastq"},
+  "seqkit_subseq": {"region": "1:12"},
+  "seqsero2": {"read1": "@", "read2": "@"},
   "snippy": {"fastq_input1": "@", "fastq_input2": "@"},
   "som.py": {"reference_path": "@"},
   "sra_download": {"accessions": "SRR000001"},
@@ -213,7 +227,11 @@
   "ucsc_maffrag": {"start": 1, "end": 100, "chrom": "chr1"},
   "ucsc_wigtobigwig": {"index_len_path": "/data/hg38.len"},
   "unicycler": {"unpaired": "@"},
+  "unikmer_grep": {"query": "ACGT"},
   "vcflib_meltehh": {"position": 100},
+  "vcflib_vcfentropy": {"window_size": "10"},
+  "vcflib_vcffilter": {"info_filter": "DP > 10"},
+  "vcflib_vcfintersect": {"region": "chr1:1-10"},
   "vep": {"cache_dir": {"@113_GRCh38/": ["info.txt"]}},
   "vep_annotate": {"cache_dir": {"@113_GRCh38/": ["info.txt"]}},
   "vg_map": {"gbz_index": "@", "minimizer_index": "@", "distance_index": "@", "zipcode_index": "@"},
@@ -267,6 +285,7 @@
    {"input_selector": "paired", "reads": ["@a_1.fastq", "@a_2.fastq"]},
    {"input_selector": "aligned", "aligned_input": "@a.bam", "aligned_input_index": "@a.bam.bai", "subsample_type": "coverage", "coverage": 10}
   ],
+  "seqkit_split2": [{"input_type": "paired_collection", "input_1": "@reads_1.fastq", "input_2": "@reads_2.fastq"}],
   "star_align": [{"chim_segment_min": 15}],
   "taxpasta": [{"output_format": "BIOM", "action": "merge", "infile": ["@one.tsv", "@two.tsv"]}]
  },
@@ -275,7 +294,7 @@
  },
  "exceptions": {
   "every node starts": {
-   "at_most": 15,
+   "at_most": 16,
    "nodes": {
     "emboss_density": "its default is not among its own choices",
     "emboss_eprimer32": "its default is not among its own choices",
@@ -291,11 +310,12 @@
     "proteinmpnn_design": "needs real file content",
     "salmon_quant": "needs real file content",
     "tximport_salmon": "needs real file content",
-    "tximport_stringtie": "needs real file content"
+    "tximport_stringtie": "needs real file content",
+    "vcflib_vcfjoincalls": "the tool cannot run at this version, the node says so"
    }
   },
   "no argument without a value": {
-   "at_most": 56,
+   "at_most": 52,
    "nodes": {
     "Add_a_column1 --non-computable-default": "a real value of this option",
     "amrfinderplus --gff": "starts without an input this setting needs",
@@ -346,10 +366,6 @@
     "ivar_trim -a": "starts without an input this setting needs",
     "lofreq_indelqual --ref": "starts without an input this setting needs",
     "sbol_design_import argument": "a place argument of its own script",
-    "seqkit_grep --pattern": "starts without an input this setting needs",
-    "seqkit_grep --pattern-file": "starts without an input this setting needs",
-    "seqkit_locate --pattern": "starts without an input this setting needs",
-    "seqkit_locate --pattern-file": "starts without an input this setting needs",
     "seqkit_split2 -sf": "starts without an input this setting needs",
     "starsolo_count --outSAMtype": "a real value of this option",
     "starsolo_count --soloCBwhitelist": "a real value of this option"
@@ -367,7 +383,7 @@
    }
   },
   "every output is made in some choice": {
-   "at_most": 12,
+   "at_most": 13,
    "nodes": {
     "adapter_removal output_interleaved_truncated": "no choice makes this output, to be repaired with its node",
     "bbtools_bbnorm normalised_pair": "no choice makes this output, to be repaired with its node",
@@ -377,6 +393,7 @@
     "circexplorer2 denovo_all_exon": "no choice makes this output, to be repaired with its node",
     "circexplorer2 denovo_all_intron": "no choice makes this output, to be repaired with its node",
     "hybpiper dummy_output": "no choice makes this output, to be repaired with its node",
+    "seqkit_translate translated_fastq": "the tool cannot make this output, it stays for saved workflows",
     "snpeff_build data_dir": "no choice makes this output, to be repaired with its node",
     "snpeff_build genome": "no choice makes this output, to be repaired with its node",
     "spaceranger possorted_bam_index": "only the run can know this output",

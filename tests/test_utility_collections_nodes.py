@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
@@ -291,3 +292,54 @@ async def test_dictionary_operations_reject_bad_inputs_clearly() -> None:
 
     with pytest.raises(ValueError, match="Unsupported dictionary operation"):
         await node.run(operation="delete", dictionary="{}", key="sample")
+
+
+async def _with_the_offered_defaults(node_id: str, **given: Any) -> tuple[Any, ...]:
+    """Run a node as the engine does: every input that is not given holds its default."""
+    node_class = builtin_node_class(node_id)
+    declared = node_class.INPUT_TYPES()
+    inputs = {name: spec[1]["default"] for section in ("required", "optional") for name, spec in declared[section].items()}
+    return await node_class().run(**{**inputs, **given})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["contains", "startswith", "endswith"])
+async def test_string_operations_look_for_string_b_when_their_own_input_is_empty(operation: str) -> None:
+    own = {"contains": "substring", "startswith": "prefix", "endswith": "suffix"}[operation]
+
+    assert await _with_the_offered_defaults("string_operations", operation=operation, string="abc", string_b="zzz") == ("", 0, False)
+    assert await _with_the_offered_defaults("string_operations", operation=operation, string="abc", string_b="abc") == ("", 0, True)
+    both = {"string_b": "zzz", own: "abc"}
+    assert await _with_the_offered_defaults("string_operations", operation=operation, string="abc", **both) == ("", 0, True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("count", "expected"), [(-1, ("bbb", 3, True)), (1, ("baa", 3, True)), (0, ("aaa", 3, False))])
+async def test_string_operations_regex_replace_keeps_to_count(count: int, expected: tuple[str, int, bool]) -> None:
+    given = {"operation": "regex_replace", "string": "aaa", "pattern": "a", "replacement": "b", "count": count}
+
+    assert await _with_the_offered_defaults("string_operations", **given) == expected
+
+
+@pytest.mark.asyncio
+async def test_string_operations_split_at_commas_without_a_delimiter() -> None:
+    assert await _with_the_offered_defaults("string_operations", operation="split", string="a,b,c", index=1) == ("b", 3, True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("end", "expected"), [(0, ("[]", 0, False)), (-1, ('["b", "c"]', 2, False))])
+async def test_list_operations_slice_up_to_its_end(end: int, expected: tuple[str, int, bool]) -> None:
+    start = 0 if end == 0 else 1
+
+    assert await _with_the_offered_defaults("list_operations", operation="slice", items="a,b,c", start=start, end=end) == expected
+
+
+def test_select_from_list_draws_again_only_without_a_seed() -> None:
+    is_changed = builtin_node_class("select_from_list").IS_CHANGED
+
+    def same(**inputs: Any) -> bool:
+        return is_changed({"items": "a,b", **inputs}) == is_changed({"items": "a,b", **inputs})
+
+    assert not same(mode="random", seed=0)
+    assert same(mode="random", seed=7)
+    assert same(mode="index", seed=0)

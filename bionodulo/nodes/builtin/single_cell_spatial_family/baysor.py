@@ -24,10 +24,11 @@ class BaysorNode(CommandNode):
     REQUIRED_CONDA_PACKAGES = ["baysor"]
     CONDA_PACKAGE_CONSTRAINTS = {"baysor": "0.7.1"}
     VERSION = "0.7.1"
+    CACHE_VERSION = "0.7.1-polygons3d"
     GIT_URL = "https://github.com/kharchenkolab/Baysor.git"
     GIT_COMMIT = "109850599ea026b7d70c7cf96bc6de14740f827d"
     SOURCE_TAG = "v0.7.1"
-    DOCUMENTATION_URL = "https://kharchenkolab.github.io/Baysor/stable/segmentation/"
+    DOCUMENTATION_URL = "https://kharchenkolab.github.io/Baysor/dev/segmentation/"
     UPSTREAM_SOURCE = "src/cli/main.jl; src/utils/cli.jl; src/utils/options.jl; docs/src/run.md"
     PACKAGE_CONSTRAINT = "Bioconda baysor=0.7.1"
     SHELL = False
@@ -47,7 +48,16 @@ class BaysorNode(CommandNode):
                 "gene_col": ("STRING", {"default": "gene"}),
             },
             "optional": {
-                "z_col": ("STRING", {"default": "", "description": "Optional z-coordinate column"}),
+                "z_col": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "Depth column. If empty, Baysor uses a column named 'z' when the table has one. With two "
+                            "or more depths it segments in 3D and also returns polygons_3d"
+                        ),
+                    },
+                ),
                 "scale": (
                     "FLOAT",
                     {"default": None, "min": 0.0, "description": "Positive approximate cell radius"},
@@ -104,6 +114,24 @@ class BaysorNode(CommandNode):
             str(inputs.get("polygon_format", "FeatureCollection") or "FeatureCollection"),
             str(inputs.get("z_col", "") or ""),
         )
+
+    # Baysor writes the 3D polygons only when it segments in 3D, which depends on the values in the table.
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        return [path for path in outputs if path.name != "segmentation_polygons_3d.json"]
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        (outputs[0].parent / "segmentation_polygons_3d.json").unlink(missing_ok=True)
+
+    async def run(self, **kwargs: Any) -> dict[str, Any]:
+        paths = [Path(path) for path in await super().run(**kwargs)]
+        written = dict(zip(self.RETURN_NAMES, map(str, paths)))
+        written.pop("polygons_3d", None)
+        polygons_3d = paths[0].parent / "segmentation_polygons_3d.json"
+        if str(kwargs.get("polygon_format") or "") != "none" and polygons_3d.exists():
+            written["polygons_3d"] = str(polygons_3d)
+        return {"outputs": written}
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
