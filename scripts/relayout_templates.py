@@ -246,6 +246,10 @@ def _field_height(meta: dict[str, Any], key: str, spec: Any, value: Any, text_wi
         text = shown if isinstance(shown, str) else "" if shown is None else json.dumps(shown, indent=2)
         lines = min(wrapped_line_count(text, text_width), NODE_TEXT_MAX_LINES)
         return NODE_TEXT_FIELD_H + (lines - 1) * NODE_TEXT_LINE_H
+    shown = value if value is not None else config.get("default")
+    if config.get("multiple") is True and not config.get("options") and type_name in ("STRING", "INT", "FLOAT") and isinstance(shown, list):
+        # Several values stand one on each line.
+        return NODE_FIELD_ROW_H + (min(max(len(shown), 1), NODE_TEXT_MAX_LINES) - 1) * NODE_TEXT_LINE_H
     return NODE_FILE_FIELD_H if _is_inline_file(meta, key, spec) else NODE_FIELD_ROW_H
 
 

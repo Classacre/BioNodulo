@@ -196,13 +196,19 @@ describe('a field whose options do not always hold', () => {
 
   it('is a text field while any text is a value, and stores each name of the text', () => {
     const { onCommit, field } = control(reference, { value: ['/ref/a.fa'], optional: true, freeText: true, pKey: 'reference' });
-    expect(field).toHaveAttribute('type', 'text');
+    expect(field.tagName).toBe('TEXTAREA');
     expect(field).toHaveValue('/ref/a.fa');
     fireEvent.blur(field);
     expect(onCommit).not.toHaveBeenCalled();
     type(field, '/ref/a.fa, /ref/b.fa');
     fireEvent.blur(field);
     expect(onCommit).toHaveBeenLastCalledWith(['/ref/a.fa', '/ref/b.fa']);
+    type(field, '/ref/a.fa\n/ref/c.fa');
+    fireEvent.blur(field);
+    expect(onCommit).toHaveBeenLastCalledWith(['/ref/a.fa', '/ref/c.fa']);
+    type(field, '["/ref/a, b.fa"]');
+    fireEvent.blur(field);
+    expect(onCommit).toHaveBeenLastCalledWith(['/ref/a, b.fa']);
     type(field, ' ');
     fireEvent.blur(field);
     expect(onCommit).toHaveBeenLastCalledWith(undefined);
@@ -211,12 +217,179 @@ describe('a field whose options do not always hold', () => {
   it('is a choice while only the options count, and shows a text that was stored before', () => {
     const { onCommit, field } = control(reference, { value: ['/ref/a.fa'], optional: true, pKey: 'reference' });
     expect(field.tagName).toBe('SELECT');
-    expect(field).toHaveValue('/ref/a.fa');
+    expect(field).toHaveDisplayValue('/ref/a.fa');
+    // The file is no choice, so it does not stay beside the name that is chosen.
     fireEvent.change(field, { target: { value: 'phix' } });
-    expect(onCommit).toHaveBeenCalledExactlyOnceWith('phix');
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith(['phix']);
+  });
+
+  it('shows one path that was stored before as it is, and offers the names beside it', () => {
+    const matrix: InputSpec = { type: 'FILE', default: 'BLOSUM62', options: ['BLOSUM62', 'NUC4.4'], options_when: { source: ['builtin'] } };
+    const { onCommit, field } = control(matrix, { value: '/data/own.mat', optional: true, pKey: 'matrix' });
+    expect(field).toHaveValue('/data/own.mat');
+    fireEvent.change(field, { target: { value: 'NUC4.4' } });
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith('NUC4.4');
     cleanup();
-    expect(Array.from(control(reference, { value: ['phix'], optional: true, pKey: 'reference' }).field.querySelectorAll('option')).map(option => option.value))
-      .toEqual(['', 'adapters', 'phix']);
+    const typed = control(matrix, { value: 'BLOSUM62', optional: true, freeText: true, pKey: 'matrix' });
+    expect(screen.getByRole('button', { name: 'Browse for Matrix' })).toBeInTheDocument();
+    const path = screen.getByRole('textbox', { name: /^Matrix/ });
+    type(path, '/data/own.mat');
+    fireEvent.blur(path);
+    expect(typed.onCommit).toHaveBeenCalledExactlyOnceWith('/data/own.mat');
+  });
+});
+
+describe('a choice', () => {
+  const species: InputSpec = { type: 'STRING', options: ['1', '5'], option_labels: { 1: 'Streptococcus pyogenes', 5: 'Escherichia coli' } };
+
+  it('shows the names the step gives its choices beside the stored values', () => {
+    for (const variant of ['node', 'inspector'] as const) {
+      const { onCommit, field } = control(species, { value: '5', variant, pKey: 'species_id' });
+      expect(field).toHaveDisplayValue('Escherichia coli (5)');
+      expect(Array.from(field.querySelectorAll('option')).map(option => option.textContent))
+        .toEqual(['Choose a value', 'Streptococcus pyogenes (1)', 'Escherichia coli (5)']);
+      fireEvent.change(field, { target: { value: '1' } });
+      expect(onCommit).toHaveBeenCalledExactlyOnceWith('1');
+      cleanup();
+    }
+  });
+
+  it('that is required and open asks for a value, and is marked once an edit has left it empty', () => {
+    function Host() {
+      const [value, setValue] = useState<unknown>(undefined);
+      return <ParamControl variant="node" pKey="species_id" spec={species} value={value} optional={false} onCommit={setValue} />;
+    }
+    render(<Host />);
+    const field = screen.getByLabelText('Species ID');
+    expect(field).toHaveDisplayValue('Choose a value');
+    expect(field).toHaveAttribute('aria-required', 'true');
+    expect(field).not.toHaveAttribute('aria-invalid');
+    fireEvent.change(field, { target: { value: '5' } });
+    expect(field).toHaveDisplayValue('Escherichia coli (5)');
+    fireEvent.change(field, { target: { value: '' } });
+    expect(field).toHaveDisplayValue('Choose a value');
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+  });
+});
+
+describe('a choice of several', () => {
+  const outputs: InputSpec = { type: 'STRING_LIST', default: ['tsv', 'gff3'], options: ['tsv', 'gff3', 'plot'] };
+  const shown = (field: HTMLElement) => Array.from(field.querySelectorAll('option:not([hidden])')).map(option => option.textContent);
+
+  it('shows every choice that is stored, or else those of the default', () => {
+    expect(control(outputs, { value: ['plot', 'tsv'], optional: true, pKey: 'outputs' }).field).toHaveDisplayValue('plot, tsv');
+    expect(shown(screen.getByLabelText('Outputs'))).toEqual(['Use tool default', '\u2713 tsv', 'gff3', '\u2713 plot']);
+    cleanup();
+    expect(control(outputs, { optional: true, pKey: 'outputs' }).field).toHaveDisplayValue('tsv, gff3');
+    cleanup();
+    // One text, as an older workflow holds it: one name, or names between commas.
+    expect(control(outputs, { value: 'gff3', optional: true, pKey: 'outputs' }).field).toHaveDisplayValue('gff3');
+    cleanup();
+    expect(control(outputs, { value: 'gff3,plot', optional: true, pKey: 'outputs' }).field).toHaveDisplayValue('gff3, plot');
+    cleanup();
+    expect(control(outputs, { value: [], optional: true, pKey: 'outputs' }).field).toHaveDisplayValue('None');
+  });
+
+  it('adds a choice, takes it away when it is chosen again, and goes back to the default', () => {
+    for (const [held, picked, expected] of [
+      [['tsv'], 'plot', ['tsv', 'plot']], [undefined, 'plot', ['tsv', 'gff3', 'plot']], [['tsv', 'plot'], 'tsv', ['plot']],
+      ['gff3', 'tsv', ['gff3', 'tsv']], [['tsv'], 'tsv', []], [['tsv', 'plot'], '', undefined],
+    ] as const) {
+      const { onCommit, field } = control(outputs, { value: held, optional: true, pKey: 'outputs' });
+      fireEvent.change(field, { target: { value: picked } });
+      expect(onCommit).toHaveBeenCalledExactlyOnceWith(expected);
+      cleanup();
+    }
+  });
+});
+
+describe('a field for several values', () => {
+  const names: InputSpec = { type: 'STRING', multiple: true, default: ['Grp1'] };
+  const counts: InputSpec = { type: 'INT', multiple: true, default: [1], min: 1 };
+  /** What is stored after `text` was typed and the field left. */
+  function stored(spec: InputSpec, text: string, value?: unknown) {
+    const { onCommit, field } = control(spec, { value, pKey: 'values' });
+    type(field, text);
+    fireEvent.blur(field);
+    const { calls } = onCommit.mock;
+    cleanup();
+    return calls.map(([committed]) => committed);
+  }
+
+  it('says how to type them, on the node and in the inspector', () => {
+    for (const variant of ['node', 'inspector'] as const) {
+      expect(control(names, { variant, pKey: 'group_names' }).field).toHaveAccessibleDescription('Several values: one per line');
+      cleanup();
+    }
+    expect(control({ ...names, multiple: undefined }, { pKey: 'group_names' }).field).not.toHaveAccessibleDescription();
+  });
+
+  it('stores one value on each line as a list, of numbers where the input takes numbers', () => {
+    expect(stored(names, 'Control\n  Day 2, late \n\n')).toEqual([['Control', 'Day 2, late']]);
+    expect(stored(counts, '3\n4\n')).toEqual([[3, 4]]);
+    expect(stored(names, '["Control", "Day 2"]')).toEqual([['Control', 'Day 2']]);
+    expect(stored(counts, '[3, 4]')).toEqual([[3, 4]]);
+  });
+
+  it('keeps one text one text, as steps that take it apart themselves expect it', () => {
+    expect(stored(names, 'red blue')).toEqual(['red blue']);
+    expect(stored(names, 'treated1,treated2')).toEqual(['treated1,treated2']);
+    expect(stored(names, 'Control\n')).toEqual(['Control']);
+    expect(stored(counts, '3')).toEqual([3]);
+  });
+
+  it.each(['[ACGT]+', '[12]', '["\']x', '[A-Z]{3,5}'])('keeps the pattern %s a text', pattern => {
+    expect(stored(names, pattern)).toEqual([pattern]);
+    expect(stored(names, `${pattern}\nN+`)).toEqual([[pattern, 'N+']]);
+  });
+
+  it('says why a line is no number, or a list is not complete, and stores nothing', () => {
+    for (const [spec, text, reason] of [
+      [counts, '3\nmany', 'Enter a number, like 1500 or 0.5'], [counts, '3\n0', 'Must be at least 1'], [counts, '1,000', 'Enter a number, like 1500 or 0.5'],
+      [names, '["a", "b"', 'Enter valid JSON'],
+    ] as const) {
+      const { onCommit, field } = control(spec, { pKey: 'values' });
+      type(field, text);
+      fireEvent.blur(field);
+      expect(field).toHaveValue(text);
+      expect(field).toHaveAccessibleDescription(reason);
+      expect(onCommit).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
+
+  it('shows a stored list one value on each line, and a text as it is', () => {
+    const shown = (value: unknown, spec = names) => {
+      const text = control(spec, { value, pKey: 'values' }).field.value;
+      cleanup();
+      return text;
+    };
+    expect(shown(['Control', 'Day 2'])).toBe('Control\nDay 2');
+    expect(shown(undefined)).toBe('Grp1');
+    expect(shown([])).toBe('');
+    expect(shown('red blue')).toBe('red blue');
+    expect(shown([3, 4], counts)).toBe('3\n4');
+    expect(shown(2, counts)).toBe('2');
+    // Shown so that the text, typed again, is the same list.
+    expect(shown(['Sample 1'])).toBe('["Sample 1"]');
+    expect(shown(['GCA_1', '', 'GCA_3'])).toBe('["GCA_1","","GCA_3"]');
+  });
+
+  it('stores nothing when it is only looked at, also with a list in it', () => {
+    const { onCommit, field } = control(names, { value: ['Control', 'Day 2'], pKey: 'values' });
+    act(() => field.focus());
+    fireEvent.blur(field);
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it('keeps Enter for the next line, and Escape puts back what was there', () => {
+    const { onCommit, field } = control(names, { value: ['Control'], pKey: 'values' });
+    type(field, 'Control\nTreated');
+    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(true);
+    expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(field).toHaveValue('Control');
+    expect(onCommit).not.toHaveBeenCalled();
   });
 });
 

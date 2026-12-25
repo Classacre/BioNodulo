@@ -162,6 +162,17 @@ def test_relayout_estimate_reads_the_width_a_node_was_given() -> None:
     assert estimate_node_height(wide) < estimate_node_height(narrow)
 
 
+def test_relayout_estimate_gives_a_line_to_each_of_several_values() -> None:
+    """A list stands one value on each line of its field; one text takes one line."""
+    from scripts.relayout_templates import NODE_TEXT_LINE_H, estimate_node_height
+
+    def height(names: object) -> int:
+        return estimate_node_height({"id": "a", "type": "aldex2", "position": [0, 0], "params": {"group_names": names}})
+
+    assert height(["Control", "Treated", "Late"]) - height(["Control"]) == 2 * NODE_TEXT_LINE_H
+    assert height("Control, Treated") == height(["Control"]) == height([])
+
+
 def test_relayout_script_draws_frames_and_never_lays_them_out() -> None:
     """A frame is drawn at its stored size behind its nodes; a column layout would leave it behind."""
     pytest.importorskip("PIL")

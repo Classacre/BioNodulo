@@ -3,8 +3,9 @@
 // sample sheet. The type of a value is the declared input of the node it goes
 // to, never what that node or another one happens to hold, and it is read as
 // the node's own field reads it (ParamControl): an emptied number is unset, a
-// choice is the option it names, and a text that is no value of the input is
-// an error, not a guess. Nodes that declare the same name differently each get
+// choice is the option it names, several values stand one on each line where
+// the input takes them, and a text that is no value of the input is an error,
+// not a guess. Nodes that declare the same name differently each get
 // their own type. A parameter that a link feeds is left out: the run uses the
 // link, so a value given here would be ignored without a word.
 import type { TFunction } from 'i18next';
@@ -13,8 +14,8 @@ import { fieldErrorText, type FieldError } from '../../components/canvas/paramFi
 import type { InputSpec, NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../../types';
 import { gathersLinks } from '../../utils/inputLinks';
 import { takesFreeText } from '../../utils/nodeInputVisibility';
-import { chosenValue, getInteractiveWidgetEntries, namesIn, parseJsonWidgetValue } from '../../utils/nodeLayout';
-import { isBlankValue, validateNumber } from '../../utils/paramValidation';
+import { choiceText, chosenValue, getInteractiveWidgetEntries, namesIn, parseJsonWidgetValue } from '../../utils/nodeLayout';
+import { isBlankValue, listIn, validateNumber, validateSeveral } from '../../utils/paramValidation';
 import type { LevelGraph } from '../../utils/subgraphView';
 import { nodeTitleOf } from '../issues/graphChecks';
 import '../../i18n/locales/en-surfaces/paramBulk';
@@ -126,34 +127,21 @@ function jsonValue(text: string): TypedValue {
   }
 }
 
-/** Whether a text gives a list as the field shows it, not one value. */
-const isList = (text: string) => /^\s*\[/.test(text);
-
-/** The numbers of a JSON list, for an input that takes several. */
-function numberValues(spec: InputSpec, text: string): TypedValue {
-  const typed = jsonValue(text);
-  if ('error' in typed) return typed;
-  const checks = (typed.value as unknown[]).map(item => validateNumber(JSON.stringify(item), spec));
-  return checks.find(check => 'error' in check) ?? { value: checks.map(check => 'value' in check && check.value) };
-}
-
 /**
  * The options a text names for an input that takes several of them: one name,
- * names between commas, or the JSON list the field shows. Always a list, as
- * the catalogue gives their defaults; "[]" is none of them. With `free` a name
- * need not be an option.
+ * names on lines of their own or between commas, or a JSON list. Always a
+ * list, as the catalogue gives their defaults; "[]" is none of them. With
+ * `free` a name need not be an option.
  */
 function chosenValues(spec: InputSpec, text: string, free: boolean): TypedValue {
   if (isBlankValue(text)) return { value: undefined };
   // An option may hold a comma itself, so the whole text goes first.
   const one = chosenValue(spec, text.trim());
   if (one !== undefined) return { value: [one] };
-  let names: unknown[] = namesIn(text);
-  if (isList(text)) {
-    const typed = jsonValue(text);
-    if ('error' in typed) return typed;
-    names = typed.value as unknown[];
-  } else if (names.length === 0) return { error: 'not-a-choice' };
+  const list = listIn(text);
+  if (list === 'broken') return { error: 'invalid-json' };
+  const names = list ?? namesIn(text);
+  if (!list && names.length === 0) return { error: 'not-a-choice' };
   const chosen = names.map(name => (
     typeof name === 'object' ? undefined : chosenValue(spec, String(name)) ?? (free ? String(name) : undefined)));
   return chosen.includes(undefined) ? { error: 'not-a-choice' } : { value: chosen };
@@ -182,18 +170,19 @@ export function typedValue(field: BulkField, text: string, alongside: Record<str
     if (value !== undefined || isBlankValue(text)) return { value };
     if (!free) return { error: 'not-a-choice' };
   }
-  if (type === 'INT' || type === 'FLOAT') {
-    return spec && gathersLinks(spec) && isList(text) ? numberValues(spec, text) : validateNumber(text, { ...spec, type });
-  }
   if (type === 'JSON') return optional && isBlankValue(text) ? { value: undefined } : jsonValue(text);
+  let one = text;
+  if (spec && gathersLinks(spec)) {
+    const several = validateSeveral(text, spec);
+    if ('error' in several || typeof several.value !== 'string') return several;
+    one = several.value;
+  } else if (type === 'INT' || type === 'FLOAT') return validateNumber(text, { ...spec, type });
   // Outside a text input, a list or an object is shown as JSON and stays one; a single path may take the place of a list.
   if (type !== 'STRING' && typeof sample === 'object' && sample !== null) {
-    if (isBlankValue(text)) return { value: undefined };
-    if (/^\s*[[{]/.test(text)) return jsonValue(text);
+    if (isBlankValue(one)) return { value: undefined };
+    if (/^\s*[[{]/.test(one)) return jsonValue(one);
   }
-  // A step does not take a list apart that comes to it as one text.
-  if (gathersLinks(spec) && isList(text)) return jsonValue(text);
-  return { value: text === '' && optional && spec && spec.default !== '' ? undefined : text };
+  return { value: one === '' && optional && spec && spec.default !== '' ? undefined : one };
 }
 
 /** What the texts given for one node in one edit are, each read with the values of the others in place. */
@@ -212,7 +201,7 @@ const NAMED_CHOICES = 8;
 export function typedErrorText(t: TFunction, error: BulkError, spec: InputSpec | undefined): string {
   if (error === 'not-a-boolean') return t('paramBulk.notABoolean');
   if (error === 'not-a-choice') {
-    const choices = (spec?.options ?? []).map(String).filter(option => option.trim() !== '');
+    const choices = (spec?.options ?? []).map(option => choiceText(spec, option)).filter(option => option.trim() !== '');
     const named = choices.slice(0, NAMED_CHOICES).join(', ');
     const options = choices.length > NAMED_CHOICES ? `${named}, ...` : named;
     return t(gathersLinks(spec) ? 'paramBulk.notChoices' : 'paramBulk.notAChoice', { options });

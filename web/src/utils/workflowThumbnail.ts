@@ -17,9 +17,10 @@ import { getVisibleInputSpecs } from './nodeInputVisibility';
 import {
   NODE_FIELD_ROW_H, NODE_FIELDS_PAD, NODE_FILE_FIELD_H, NODE_HEADER_H, NODE_LINKED_ROW_H, NODE_NOTE_PAD, NODE_NOTE_TEXT_W,
   NODE_NOTE_WIDTH, NODE_PIN_H, NODE_TEXT_BOX_TEXT_W, NODE_TEXT_FIELD_H, NODE_TEXT_LINE_H, NODE_TEXT_MAX_LINES, NODE_WIDTH,
-  formatJsonWidgetValue, getInteractiveWidgetEntries, isInlineFileValueSpec, wrappedLineCount,
+  formatJsonWidgetValue, getInteractiveWidgetEntries, isInlineFileValueSpec, takesLines, wrappedLineCount,
 } from './nodeLayout';
 import { resolveNodeOutputs } from './nodeOutputs';
+import { severalText } from './paramValidation';
 import { drawnParams, partitionParams } from './paramVisibility';
 import { frameTitleColor, parseColor, textColorOn } from './typeColors';
 
@@ -46,6 +47,10 @@ export function fieldHeight(meta: NodeMetadata, key: string, spec: InputSpec, va
   if (spec.multiline || spec.type === 'JSON') {
     const lines = wrappedLineCount(formatJsonWidgetValue(value ?? spec.default), textWidth);
     return NODE_TEXT_FIELD_H + (Math.min(lines, NODE_TEXT_MAX_LINES) - 1) * NODE_TEXT_LINE_H;
+  }
+  if (takesLines(spec)) {
+    const lines = severalText(value ?? spec.default).split('\n').length;
+    return NODE_FIELD_ROW_H + (Math.min(lines, NODE_TEXT_MAX_LINES) - 1) * NODE_TEXT_LINE_H;
   }
   return isInlineFileValueSpec(meta, key, spec) ? NODE_FILE_FIELD_H : NODE_FIELD_ROW_H;
 }

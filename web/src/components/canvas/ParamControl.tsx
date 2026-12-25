@@ -5,6 +5,12 @@
 // the inspector render the same control, so a value is parsed and committed
 // the same way wherever it is edited.
 //
+// An input that takes several values has a box that takes one on each line and
+// grows with them (validateSeveral says what its text is), or, where it has
+// choices, a select in which a choice is added by picking it and taken away by
+// picking it again. Both say so: under the control in the inspector, and over
+// the next row while the control has the focus on the node.
+//
 // Typed values (text, numbers, sliders, colours, JSON) are edited as local
 // state and committed on blur, Enter or slider release, so a keystroke never
 // rebuilds the workflow; toggles and choices commit at once. Only a real edit
@@ -12,8 +18,9 @@
 // not store. A number or JSON text that does not parse stays as typed, with a
 // message under the field, and nothing is committed until it is fixed. An
 // empty required text, path or number field says "Required" as its
-// placeholder, and once an edit has left it empty it has the red edge of a
-// field in error (requiredParamUnset).
+// placeholder, an open required choice says "Choose a value", and once an edit
+// has left one empty it has the red edge of a field in error
+// (requiredParamUnset).
 //
 // On the node, Enter in a one-line field commits and gives the keyboard back
 // to the canvas (Tab goes to the next field), and Escape puts back what the
@@ -29,10 +36,10 @@ import { useTranslation } from 'react-i18next';
 import type { InputSpec } from '../../types';
 import { gathersLinks } from '../../utils/inputLinks';
 import {
-  chosenValue, formatJsonWidgetValue, isColorParam, namesIn, parseJsonWidgetValue, parseNumericWidgetValue, toHexColor,
+  choiceText, chosenValue, formatJsonWidgetValue, isColorParam, namesIn, parseJsonWidgetValue, parseNumericWidgetValue, takesLines, toHexColor,
 } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
-import { isBlankValue, requiredParamUnset, stepNumber, validateNumber } from '../../utils/paramValidation';
+import { isBlankValue, requiredParamUnset, severalText, stepNumber, validateNumber, validateSeveral } from '../../utils/paramValidation';
 import FileParamControl, { isFileParamSpec } from './FileParamControl';
 import { labelOnOwnRow, useParamField } from './paramField';
 
@@ -47,6 +54,8 @@ interface Look {
   color?: string;
   value?: string;
   block?: string;
+  /** A box that takes one value on each line. */
+  lines: string;
 }
 
 // On the node, `nodrag`/`nopan` stop a control from dragging the node or
@@ -63,6 +72,7 @@ const LOOKS: Record<ParamControlVariant, Look> = {
     color: 'bio-widget-color',
     value: 'bio-widget-value',
     block: 'bio-widget-block',
+    lines: 'bio-widget-lines',
   },
   inspector: {
     field: 'inspector-field',
@@ -71,8 +81,19 @@ const LOOKS: Record<ParamControlVariant, Look> = {
     slider: 'is-slider',
     color: 'is-color',
     block: 'is-block',
+    lines: 'is-lines',
   },
 };
+
+/** The entry of a select for several choices that shows the ones held. */
+const HELD = '__held__';
+
+/** The choices an input that takes several holds. An older workflow can hold one text: one name, or names between commas. */
+function heldChoices(spec: InputSpec, value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (isBlankValue(value)) return [];
+  return chosenValue(spec, String(value)) === undefined ? namesIn(String(value)) : [value];
+}
 
 export interface ParamControlProps {
   pKey: string;
@@ -92,15 +113,20 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
   const look = LOOKS[variant];
   const label = paramLabel(pKey, spec);
   const errorId = useId();
+  const hintId = useId();
   const external = value ?? spec.default;
   const choices = !freeText && Array.isArray(spec.options) ? spec.options : [];
   const isNumberField = (spec.type === 'INT' || spec.type === 'FLOAT') && choices.length === 0;
+  const severalChoices = choices.length > 0 && gathersLinks(spec);
+  const lines = takesLines(spec) || (freeText && gathersLinks(spec));
   const {
     local, setLocal, error, settled, edited, pending, checkedField, change, commit, errorMessage, showError, onFocus, onEscape,
     onEnter, skipBlur,
-  } = useParamField({ spec, value, external, isNumberField, onNode: variant === 'node', onCommit });
+  } = useParamField({ spec, value, external, asText: isNumberField || lines, onNode: variant === 'node', onCommit });
 
-  const errorNote = error ? <span className="bio-field-error" id={errorId}>{errorMessage(error)}</span> : null;
+  const hint = lines ? t('canvas.field.severalValues') : severalChoices ? t('canvas.field.severalChoices') : null;
+  const errorNote = error ? <span className="bio-field-error" id={errorId}>{errorMessage(error)}</span>
+    : hint ? <span className="bio-field-hint" id={hintId}>{hint}</span> : null;
   const ownRow = labelOnOwnRow(pKey, spec) ? look.block : undefined;
   // In the inspector, where Enter keeps the caret in the field, Ctrl+Z takes
   // back the workflow's last change unless the field holds an edit of its own
@@ -121,8 +147,10 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
   const typed = isNumberField && isBlankValue(local) ? undefined : local;
   const markRequired = !optional && isBlankValue(spec.default);
   const missing = markRequired && settled && !error && requiredParamUnset({ required: true, linked: false, value: typed, spec });
-  const invalidProps = error ? { 'aria-invalid': true, 'aria-describedby': errorId } as const
-    : missing ? { 'aria-invalid': true } as const : {};
+  const invalidProps = {
+    ...(error || missing ? { 'aria-invalid': true } as const : {}),
+    ...(error || hint ? { 'aria-describedby': error ? errorId : hintId } : {}),
+  };
   const requiredProps = markRequired ? { 'aria-required': true, placeholder: t('canvas.field.required') } as const : {};
   // A choice commits at once, so on the node Escape only leaves it.
   const leaveOnEscape = (event: KeyboardEvent<HTMLElement>) => {
@@ -147,22 +175,77 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
   }
 
   if (choices.length > 0) {
+    const held = severalChoices ? heldChoices(spec, external) : [];
+    const isHeld = (option: unknown) => held.some(item => String(item) === String(option));
+    // An empty list where the default is a longer one was chosen: none of them.
+    const heldText = held.length > 0 ? held.map(item => choiceText(spec, item)).join(', ')
+      : Array.isArray(value) && severalText(spec.default) !== '' ? t('canvas.field.none') : null;
     // A text stored while any text was a value: shown, so the field does not look unset.
-    const other = spec.options_when && !isBlankValue(String(external ?? '')) && chosenValue(spec, String(external)) === undefined
+    const other = !severalChoices && spec.options_when && !isBlankValue(String(external ?? '')) && chosenValue(spec, String(external)) === undefined
       ? String(external) : null;
+    const choose = (text: string) => {
+      const chosen = chosenValue(spec, text);
+      // What is no choice (a file, where only names count now) does not stay beside the ones that are.
+      const others = held.filter(item => String(item) !== text && chosenValue(spec, String(item)) !== undefined);
+      edited.current = true;
+      commit(!severalChoices || chosen === undefined ? chosen : isHeld(chosen) ? others : [...others, chosen]);
+    };
     return field(
       <select
         className={look.control}
-        value={String(external ?? '')}
+        value={!severalChoices ? String(external ?? '') : heldText === null ? '' : HELD}
+        {...(markRequired ? { 'aria-required': true } : {})}
+        {...invalidProps}
         onKeyDown={leaveOnEscape}
-        onChange={e => onCommit(chosenValue(spec, e.target.value))}
+        onChange={e => choose(e.target.value)}
       >
         {!choices.includes('') && (
           <option value="">{optional ? t('canvas.field.useToolDefault') : t('canvas.field.chooseValue')}</option>
         )}
+        {heldText !== null && <option value={HELD} hidden>{heldText}</option>}
         {other !== null && <option value={other}>{other}</option>}
-        {choices.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+        {choices.map(opt => <option key={opt} value={opt}>{`${isHeld(opt) ? '\u2713 ' : ''}${choiceText(spec, opt)}`}</option>)}
       </select>,
+    );
+  }
+
+  if (lines) {
+    // Checks the text, shows why it is no value, and commits it when it is one.
+    const settle = (target: HTMLTextAreaElement) => {
+      const check = validateSeveral(target.value, spec);
+      if ('error' in check) return showError(target, check.error);
+      let next = check.value;
+      // Beside names to choose from, commas separate as well, as in the bulk edit.
+      if (freeText && typeof next === 'string') next = isBlankValue(next) ? undefined : namesIn(next);
+      else if (next === '' && optional && spec.default !== '') next = undefined;
+      showError(target, null);
+      // Without the empty lines, which the stored value does not have.
+      setLocal(severalText(next ?? spec.default));
+      commit(next);
+    };
+    return field(
+      <textarea
+        ref={checkedField}
+        className={look.control}
+        rows={String(local ?? '').split('\n').length}
+        wrap="off"
+        spellCheck={false}
+        value={String(local ?? '')}
+        placeholder={isNumberField && optional ? t('canvas.field.useToolDefault') : undefined}
+        {...requiredProps}
+        {...invalidProps}
+        onChange={e => {
+          change(e.target.value);
+          if (error) {
+            const check = validateSeveral(e.target.value, spec);
+            showError(e.target, 'error' in check ? check.error : null);
+          }
+        }}
+        onFocus={onFocus}
+        onBlur={e => { if (!skipBlur() && edited.current) settle(e.target); }}
+        onKeyDown={e => { if (e.key === 'Escape') onEscape(e); }}
+      />,
+      look.lines,
     );
   }
 
@@ -289,11 +372,8 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
 
   // Multiline strings need a textarea: text inputs strip line breaks even when
   // the user only focuses the field.
-  const textValue = (target: HTMLInputElement | HTMLTextAreaElement) => {
-    // Several names where the input takes them, as the bulk edit stores them.
-    if (freeText && gathersLinks(spec)) return isBlankValue(target.value) ? undefined : namesIn(target.value);
-    return optional && spec.default !== '' && target.value === '' ? undefined : target.value;
-  };
+  const textValue = (target: HTMLInputElement | HTMLTextAreaElement) => (
+    optional && spec.default !== '' && target.value === '' ? undefined : target.value);
   const stringProps = {
     ...requiredProps,
     ...invalidProps,

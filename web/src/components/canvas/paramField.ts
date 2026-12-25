@@ -21,7 +21,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { InputSpec } from '../../types';
 import { isColorParam } from '../../utils/nodeLayout';
-import type { NumberError } from '../../utils/paramValidation';
+import { severalText, type NumberError } from '../../utils/paramValidation';
 import { isFileParamSpec } from './FileParamControl';
 
 type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement;
@@ -86,28 +86,25 @@ export function fieldErrorText(t: TFunction, kind: FieldError, spec: Pick<InputS
   }
 }
 
-/** The text a number field starts from: the stored number, or text a value was stored as. */
-function numberText(value: unknown): string {
-  if (value === undefined || value === null) return '';
-  return String(value);
-}
-
 export interface ParamFieldOptions {
   spec: InputSpec;
   /** The stored value; undefined shows the spec's default. */
   value: unknown;
   /** The value shown: the stored one, else the spec's default. */
   external: unknown;
-  /** The field is a number typed as text, so its local state is a string. */
-  isNumberField: boolean;
+  /** The value is typed as a text that is not the value itself (a number, several values), so the local state is that text. */
+  asText: boolean;
   /** The field is on the node body (not in the inspector). */
   onNode: boolean;
   onCommit: (value: unknown) => void;
 }
 
-export function useParamField({ spec, value, external, isNumberField, onNode, onCommit }: ParamFieldOptions) {
+export function useParamField({ spec, value, external, asText, onNode, onCommit }: ParamFieldOptions) {
   const { t } = useTranslation();
-  const [local, setLocal] = useState<unknown>(() => (isNumberField ? numberText(external) : external));
+  const held = asText ? severalText(external) : external;
+  // As text too: a list that comes again with the same values is no change from outside.
+  const stored = asText ? severalText(value) : value;
+  const [local, setLocal] = useState<unknown>(held);
   const [error, setError] = useState<FieldError | null>(null);
   // An edit has been committed here: from then on an empty required field is
   // marked, as a number's reason shows only once the user has left the field.
@@ -121,16 +118,15 @@ export function useParamField({ spec, value, external, isNumberField, onNode, on
   const leavingWithoutCommit = useRef(false);
   // Resync when the param changes from outside (undo/redo, collab, reset).
   useEffect(() => {
-    const next = isNumberField ? numberText(external) : external;
-    setLocal(next);
+    setLocal(held);
     setError(null);
     checkedField.current?.setCustomValidity('');
     edited.current = false;
     // A field that has the focus while its value changes from outside (a
     // collaborator, a commit that keeps the inspector's field focused) holds
     // the new value from then on.
-    if (onFocusState.current) onFocusState.current = { local: next, edited: false, error: null };
-  }, [external, value, isNumberField]);
+    if (onFocusState.current) onFocusState.current = { local: held, edited: false, error: null };
+  }, [held, stored]);
   // Removed while focused: the browser blurs the field as it goes, and that
   // blur commits nothing.
   useLayoutEffect(() => {
@@ -139,7 +135,7 @@ export function useParamField({ spec, value, external, isNumberField, onNode, on
   }, []);
   const change = (next: unknown) => { setLocal(next); edited.current = true; };
   // The field holds text that is not what is stored: an edit of its own that Ctrl+Z takes back.
-  const pending = local !== (isNumberField ? numberText(external) : external);
+  const pending = local !== held;
   const commit = (next: unknown) => {
     if (!edited.current) return;
     edited.current = false;
@@ -173,7 +169,7 @@ export function useParamField({ spec, value, external, isNumberField, onNode, on
     // Claimed, so the panel's Escape leaves it open.
     event.preventDefault();
     edited.current = false;
-    setLocal(isNumberField ? numberText(external) : external);
+    setLocal(held);
     showError(event.currentTarget, null);
   };
   /**
