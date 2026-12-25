@@ -92,7 +92,7 @@ def test_exact_authority_commits_are_recorded() -> None:
     assert VG_FASTAHACK_COMMIT == "75f12d25df9416b9d49b84c70dcc58406afce11a"
     assert VG_TABIXPP_COMMIT == "ae5cdf846af85bd1d0e310c05e5c67b037f51a25"
     assert VG_VCFLIB_COMMIT == "0b01ccf90905bb664e4242967c01adcb24299111"
-    assert VCFLIB_COMMIT == "fa6831e9c83059f1c2dc71218bb5b390c5fe917a"
+    assert VCFLIB_COMMIT == "beef6694d3b12bb9ccbc1f1f1c3657a51e48ae3c"
     assert PANACUS_COMMIT == "f70f563c62029589bb79fd2c85821fcfa2ef33f9"
     assert PANAROO_COMMIT == "a79bb11f1d61f58cd367e1be52f2e0120b8934cb"
     assert MINIGRAPH_COMMIT == "7e3e65c5e55a10e2968f32cef5c04eee9330521b"
@@ -107,7 +107,7 @@ def test_runtime_package_resolution_is_exact_for_the_wave() -> None:
     assert EXECUTABLE_TO_CONDA_PACKAGE["vcfwave"] == "vcflib"
     assert EXECUTABLE_TO_CONDA_PACKAGE["vcfallelicprimitives"] == "vcflib"
     assert PACKAGE_MIN_VERSIONS["vg"] == "1.63.1"
-    assert PACKAGE_MIN_VERSIONS["vcflib"] == "1.0.9"
+    assert PACKAGE_MIN_VERSIONS["vcflib"] == "1.0.15"
     assert PACKAGE_MIN_VERSIONS["panacus"] == "0.3.3"
     assert PACKAGE_MIN_VERSIONS["panaroo"] == "1.5.0"
     assert PACKAGE_MIN_VERSIONS["minigraph"] == "0.21"
@@ -329,8 +329,9 @@ def test_vcf_decompose_uses_vcfwave_or_the_named_legacy_operation() -> None:
     legacy = VCFDecomposeNode.render_command(
         {"vcf": "graph.vcf", "mode": "decompose", "threads": 1, "keep_info": True, "output": "/tmp/vcf"}
     )
-    assert legacy[:8] == [
-        "set", "-o", "pipefail", "&&", "vcfallelicprimitives", "--keep-info", "graph.vcf", "|",
+    # Without --use-mnps the tool leaves out every substitution of a record it splits.
+    assert legacy[:9] == [
+        "set", "-o", "pipefail", "&&", "vcfallelicprimitives", "--use-mnps", "--keep-info", "graph.vcf", "|",
     ]
     assert [path.name for path in VCFDecomposeNode.PLAN_OUTPUTS({}, "/tmp/run")] == [
         "decomposed_vcf.vcf.gz", "decomposed_vcf.vcf.gz.tbi",

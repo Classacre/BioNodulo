@@ -24,15 +24,22 @@ class VCFDecomposeNode(PangenomicsCommandContract):
     NODE_ID = "vcf_decompose"
     DISPLAY_NAME = "VCF Decompose"
     CATEGORY = "pangenomics"
-    DESCRIPTION = "Decompose complex variants in a pangenome VCF into sorted primitive records."
+    # src/vcfwave.cpp takes the whole genotype of a sample away where one of its haplotypes has a deletion, and gives a
+    # change that two ALT alleles share the genotypes of one of them.
+    DESCRIPTION = (
+        "Decompose complex variants in a pangenome VCF into sorted primitive records. For mode normalize split records "
+        "with several ALT alleles first, with BCFtools Norm and multiallelics -any. From such a record vcfwave 1.0.15 can "
+        "write a wrong genotype: .|. for a sample with the change on one haplotype and a deletion on the other, and 0|0 for "
+        "a sample that has the change when two ALT alleles share it."
+    )
     SEARCH_ALIASES = ["vcf", "decompose", "pangenome vcf", "primitive variants", "vcflib", "normalize"]
     RETURN_TYPES = ("VCF_GZ", "VCF_INDEX")
     RETURN_NAMES = ("decomposed_vcf", "decomposed_vcf_index")
     REQUIRED_EXECUTABLES = ["vcfwave", "vcfallelicprimitives", "bgzip", "tabix"]
     REQUIRED_CONDA_PACKAGES = ["vcflib", "htslib"]
     DOCUMENTATION_URL = "https://github.com/vcflib/vcflib"
-    VERSION = "1.0.9"
-    CACHE_VERSION = "1.0.9-sorted"
+    VERSION = "1.0.15"
+    CACHE_VERSION = "1.0.15-substitutions"
     SHELL = True
 
     _MODES = {"decompose", "normalize"}
@@ -78,7 +85,8 @@ class VCFDecomposeNode(PangenomicsCommandContract):
             if max_length:
                 cmd.extend(["--max-length", str(max_length)])
         else:
-            cmd.append("vcfallelicprimitives")
+            # Without --use-mnps it leaves out every substitution of the records it splits.
+            cmd.extend(["vcfallelicprimitives", "--use-mnps"])
             if inputs.get("keep_info"):
                 cmd.append("--keep-info")
             if max_length:
@@ -112,7 +120,7 @@ class VCFDecomposeNode(PangenomicsCommandContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "vcf": ("FILE", {"description": "Plain or compressed complex-variant VCF; mode normalize needs INFO AC, AF, AN and AT, as vg deconstruct writes them"}),
+                "vcf": ("FILE", {"description": "Plain or compressed complex-variant VCF"}),
             },
             "optional": {
                 "mode": (
@@ -120,7 +128,7 @@ class VCFDecomposeNode(PangenomicsCommandContract):
                     {
                         "default": "normalize",
                         "options": ["decompose", "normalize"],
-                        "description": "normalize uses recommended vcfwave (run bcftools norm afterwards for normalized records); decompose uses legacy vcfallelicprimitives",
+                        "description": "normalize uses recommended vcfwave (run bcftools norm afterwards for normalized records); decompose uses legacy vcfallelicprimitives, which keeps all substitutions up to the next insertion or deletion together in one record",
                     },
                 ),
                 "keep_info": (
