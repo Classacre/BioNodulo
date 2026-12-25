@@ -188,7 +188,8 @@ def validate_workflow(
        (``subgraph`` nodes instead carry an embedded workflow that is
        validated recursively with these same rules; UI-only nodes such as
        notes and group frames are never executed and are skipped). A step
-       that will run and whose type was withdrawn is a warning with the reason.
+       that will run and whose type was withdrawn is a warning with the
+       reason, which also says so when that step can only fail.
     3. Links join nodes and ports that exist; two links into an input that
        takes one value are a warning, and so is a link from an output its
        node does not make with its settings.
@@ -307,8 +308,11 @@ def _check_level(
             and not _does_not_run(node)
             and not _held_by_a_part_that_does_not_run(graph, node_id)
         ):
-            # The editor finds the step and the reason in this sentence (web/src/features/issues/engineIssues.ts).
+            # The editor finds the step, the reason and what follows from it in this sentence
+            # (web/src/features/issues/engineIssues.ts).
             reason = str(getattr(node_class, "DEPRECATION_MESSAGE", "") or "").strip()
+            if reason and _is_refused_as_withdrawn(node_class, graph.values(node_id)):
+                reason = f"{reason} {_ALWAYS_FAILS}"
             report.warnings.append(f"Node '{node_id}' ({node_type}) was withdrawn" + (f": {reason}" if reason else ""))
         saved_version = _saved_node_version(node)
         registry_version = _registry_node_version(node_class)
@@ -507,6 +511,22 @@ def _check_level(
 
     _validate_workflow_parameter_references(nodes, parameter_names | implicit_parameters, report)
     return report, graph, sorted_order
+
+
+# What the check says of a withdrawn step that cannot succeed. It stays a warning:
+# the step may stand in a branch the run never takes.
+_ALWAYS_FAILS = "This step always fails: the run will stop there, unless the workflow goes on after a failed step."
+
+
+def _is_refused_as_withdrawn(node_class: Any, values: dict[str, Any]) -> bool:
+    """Whether a withdrawn step answers its *values* with the reason it was withdrawn for, so that no tool ever starts.
+
+    Other withdrawn steps still work where a person installed the tool by hand.
+    """
+    try:
+        return node_class.VALIDATE_INPUTS(dict(values)) == node_class.DEPRECATION_MESSAGE
+    except Exception:  # noqa: BLE001 - a node's own check may expect the values a link brings
+        return False
 
 
 def _does_not_run(node: dict[str, Any]) -> bool:

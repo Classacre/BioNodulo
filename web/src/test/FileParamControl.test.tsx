@@ -6,17 +6,17 @@ import { isFileParamSpec, WORKSPACE_FILE_DRAG } from '../components/canvas/FileP
 import { setLanguage } from '../i18n';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import type { InputSpec } from '../types';
+// The picker loads on the first Browse and the website's file list with the first cloud
+// list. Both are loaded here, where no case waits a limited time for them.
+import '../components/canvas/WorkspaceFilePicker';
+import '../api/cloudFileList';
 
 const api = vi.hoisted(() => ({ apiGet: vi.fn() }));
 vi.mock('../api/client', async importOriginal => ({ ...(await importOriginal<typeof import('../api/client')>()), apiGet: api.apiGet }));
 const website = vi.hoisted(() => ({ listCloudFiles: vi.fn() }));
 vi.mock('../api/cloudFileList', async importOriginal => ({ ...(await importOriginal<typeof import('../api/cloudFileList')>()), listCloudFiles: website.listCloudFiles }));
 
-beforeAll(async () => {
-  setLanguage('en');
-  // The picker's code loads on the first Browse.
-  await import('../components/canvas/WorkspaceFilePicker');
-});
+beforeAll(() => setLanguage('en'));
 beforeEach(() => {
   api.apiGet.mockImplementation(async (path: string) => {
     const folder = new URL(path, 'http://host').searchParams.get('path');

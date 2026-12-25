@@ -17,6 +17,7 @@ export default addSurfaceStrings({
       toolS3: '{{input}} holds an address that begins with {{scheme}}, which most tools cannot open. Put S3 Download in front of it and link the two.',
     },
     withdrawn: 'This step was withdrawn and may not run.',
+    withdrawnFails: 'This step was withdrawn and always fails. The run will stop here, unless the workflow goes on after a failed step.',
     withdrawnToo: 'This step was withdrawn for the same reason.',
     sections: {
       connection: 'Connections',
