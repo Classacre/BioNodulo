@@ -22,6 +22,11 @@ from tests.support.builtin_registry import shared_builtin_registry
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "withdrawn_steps.json").read_text(encoding="utf-8"))
 TEMPLATES = sorted((ROOT / "templates").glob("*.json"))
+ALWAYS_FAILS = "This step always fails: the run will stop there, unless the workflow goes on after a failed step."
+# No release of their tool computes them, so they refuse to start whatever they are given.
+NEVER_WORK = {
+    "vcflib_haplrt", "vcflib_ihs", "vcflib_meltehh", "vcflib_sequencediversity", "vcflib_vcfjoincalls", "vcflib_vcfld",
+}
 
 
 class Withdrawn(BaseNode):
@@ -40,8 +45,27 @@ class WithdrawnWithoutAReason(Withdrawn):
     DEPRECATION_MESSAGE = ""
 
 
+class WithdrawnAndRefused(Withdrawn):
+    NODE_ID = "withdrawn_refused"
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        return cls.DEPRECATION_MESSAGE
+
+
+class WithdrawnAndRefusedForAnotherReason(Withdrawn):
+    NODE_ID = "withdrawn_other"
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        return f"{inputs['linked']} is not there yet"
+
+
 class Registry:
-    CLASSES: dict[str, type] = {node.NODE_ID: node for node in (Withdrawn, WithdrawnWithoutAReason)}
+    CLASSES: dict[str, type] = {
+        node.NODE_ID: node
+        for node in (Withdrawn, WithdrawnWithoutAReason, WithdrawnAndRefused, WithdrawnAndRefusedForAnotherReason)
+    }
 
     def get(self, node_type: str) -> type | None:
         return self.CLASSES.get(node_type) or shared_builtin_registry().get(node_type)
@@ -53,15 +77,49 @@ def _said(workflow: dict[str, Any]) -> list[str]:
 
 def test_each_withdrawn_step_that_will_run_is_named_with_its_reason() -> None:
     assert _said(FIXTURE["workflow"]) == FIXTURE["warnings"]
+    assert _said(FIXTURE["always_fails"]["workflow"]) == FIXTURE["always_fails"]["warnings"]
 
 
 def test_every_withdrawn_type_of_the_library_gives_its_reason() -> None:
     withdrawn = {name: node for name, node in shared_builtin_registry().all().items() if node.DEPRECATED}
-    assert {"deepvariant", "emboss_eprimer32", "metaboanalyst_stats"} <= withdrawn.keys()
+    assert {"deepvariant", "emboss_eprimer32", "metaboanalyst_stats", *NEVER_WORK} <= withdrawn.keys()
     for node_type, node_class in withdrawn.items():
+        said = f"Node 'step' ({node_type}) was withdrawn: {node_class.DEPRECATION_MESSAGE}"
         assert _said({"nodes": [{"id": "step", "type": node_type, "params": {}}], "edges": []}) == [
-            f"Node 'step' ({node_type}) was withdrawn: {node_class.DEPRECATION_MESSAGE}"
+            f"{said} {ALWAYS_FAILS}" if node_type in NEVER_WORK else said
         ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("node_type", sorted(NEVER_WORK))
+async def test_the_run_does_stop_at_a_step_that_always_fails(node_type: str, tmp_path: Path) -> None:
+    given = {"input": "calls.vcf.gz", "target": "0,1", "background": "2,3", "region": "chr1", "type": "GT", "position": 1}
+    workflow = {
+        "nodes": [
+            {"id": "before", "type": "withdrawn"},
+            {"id": "step", "type": node_type, "params": given},
+            {"id": "after", "type": "withdrawn"},
+        ],
+        "edges": [],
+    }
+    executor = WorkflowExecutor(workspace_dir=tmp_path / "ws", cache_dir=tmp_path / "cache", registry=Registry())
+
+    assert [ALWAYS_FAILS in text for text in _said(workflow)] == [False, True, False]
+    assert validate_for_run(workflow, Registry(), check_semantics=executor.check_semantics) is None
+    run = await executor.execute("run", workflow, options={"embed_provenance": False})
+    assert run["status"] == "failed"
+    assert run["node_results"]["step"]["status"] == "failed"
+    assert shared_builtin_registry().get(node_type).DEPRECATION_MESSAGE in run["node_results"]["step"]["error"]
+
+
+def test_only_a_step_that_refuses_because_it_was_withdrawn_always_fails() -> None:
+    assert _said({"nodes": [{"id": "step", "type": "withdrawn_refused"}], "edges": []}) == [
+        f"Node 'step' (withdrawn_refused) was withdrawn: Its tool is gone. {ALWAYS_FAILS}"
+    ]
+    # Its check expects a value that a link will bring.
+    assert _said({"nodes": [{"id": "step", "type": "withdrawn_other"}], "edges": []}) == [
+        "Node 'step' (withdrawn_other) was withdrawn: Its tool is gone."
+    ]
 
 
 def test_a_step_without_a_reason_is_named_all_the_same() -> None:

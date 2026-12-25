@@ -165,7 +165,9 @@ describe('following a cloud run log by offset', () => {
     expectFollowing(h.shown(), server);
     expect(h.shown().filter(line => line === LOG_TRUNCATION_LINE)).toHaveLength(0);
     h.close();
-  });
+    // Every poll at the cap builds, cuts and reads a whole log of 1 MiB: seconds of work, and
+    // many times that on a busy computer. The limit only ends a run that hangs.
+  }, 180_000);
 
   it('does not touch the console when a capped log has not changed', async () => {
     const server = new ServerLog();
@@ -237,7 +239,8 @@ describe('following a cloud run log by offset', () => {
       checked += 1;
     }
     expect(checked).toBe(30);
-  });
+    // Thirty runs followed one after the other; the limit only ends one that hangs.
+  }, 60_000);
 
   it('starts at an already capped log after a reload, keeping the editor\'s own lines', async () => {
     const server = new ServerLog(20_000);

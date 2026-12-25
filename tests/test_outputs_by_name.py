@@ -5,7 +5,8 @@ The run, the dry run and Validate name the files of a step by one rule
 person chose used to hand them on by position, so a file arrived at the output
 of one that was left out. An output that is not made is absent, the step's log
 says so, and Validate warns about a link from it. The last tests run the
-commands of nodes whose tool wants to make its folder itself.
+commands of nodes whose tool wants to make its folder itself, and every mode of
+the nodes whose program writes other files in each.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import builtins
 import json
 import os
+import shlex
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -167,6 +169,32 @@ def helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             {"action": "merge", "output_format": "BIOM", "infile": ["@one.tsv", "@two.tsv"]},
             {"biom_output": "biom_output.biom"},
         ),
+        ("bbtools_bbnorm", {"input_type": "single_end", "read1": "@"}, {"normalised_R1": "normalised_R1.fastq"}),
+        (
+            "bbtools_bbnorm",
+            {"input_type": "PE_1file", "read1": "@", "save_kmer_hists": True},
+            {
+                "normalised_R1": "normalised_R1.fastq", "kmer_hist_input": "kmer_hist_input.tabular",
+                "kmer_hist_output": "kmer_hist_output.tabular",
+            },
+        ),
+        (
+            "bbtools_bbnorm",
+            {"save_discarded_reads": True},
+            {
+                "normalised_R1": "normalised_R1.fastq", "normalised_R2": "normalised_R2.fastq",
+                "normalised_pair": ["normalised_R1.fastq", "normalised_R2.fastq"], "discarded_reads": "discarded.fastq",
+            },
+        ),
+        (
+            "bbtools_bbnorm",
+            {"input_type": "paired", "reads_collection": "@"},
+            {
+                "normalised_R1": "normalised_R1.fastq", "normalised_R2": "normalised_R2.fastq",
+                "normalised_pair": ["normalised_R1.fastq", "normalised_R2.fastq"],
+            },
+        ),
+        ("bcftools_consensus", {"chain": True}, {"consensus_fasta": "consensus.fa", "chain": "consensus.chain"}),
     ],
 )
 async def test_the_run_and_the_dry_run_name_each_file_by_what_it_is(
@@ -657,6 +685,16 @@ touch fargene_analysis.log fargene_output/results_summary.txt fargene_output/hmm
 }
 
 
+def _stand_ins(tmp_path: Path, scripts: dict[str, str]) -> Path:
+    """A folder with a program for each of *scripts*."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name, script in scripts.items():
+        (tools / name).write_text(f"#!/bin/bash\n{script}\n", encoding="utf-8", newline="\n")
+        (tools / name).chmod(0o755)
+    return tools
+
+
 class RunsInBash:
     """Runs the real command of a step in bash, with the stand-ins for its tools first on the path."""
 
@@ -664,8 +702,8 @@ class RunsInBash:
         self.node_dir, self.tools, self.env = node_dir, tools, env
 
     async def run_command(self, cmd: str | list[str], *, cwd: Any, **_kwargs: Any) -> dict[str, Any]:
-        assert BASH is not None and isinstance(cmd, str)
-        line = f'PATH="$(cd {self.tools.as_posix()!r} && pwd):$PATH"; {cmd}'
+        assert BASH is not None
+        line = f'PATH="$(cd {self.tools.as_posix()!r} && pwd):$PATH"; {cmd if isinstance(cmd, str) else shlex.join(cmd)}'
         done = subprocess.run(
             [BASH, "-c", line], cwd=cwd, capture_output=True, text=True, timeout=120, check=False, env={**os.environ, **self.env}
         )
@@ -700,11 +738,7 @@ async def test_a_tool_that_makes_its_own_folder_finds_none_in_its_way(
     tmp_path: Path, node_id: str, settings: dict[str, Any], output: str, holds: list[str] | None
 ) -> None:
     """*holds* are the names in the folder the output is; None for an output that is a file."""
-    tools = tmp_path / "tools"
-    tools.mkdir()
-    for name, script in STAND_INS.items():
-        (tools / name).write_text(f"#!/bin/bash\n{script}\n", encoding="utf-8", newline="\n")
-        (tools / name).chmod(0o755)
+    tools = _stand_ins(tmp_path, STAND_INS)
     node_class = builtin_node_class(node_id)
     inputs = _given(node_class, tmp_path, settings)
     step = tmp_path / "step"
@@ -714,3 +748,122 @@ async def test_a_tool_that_makes_its_own_folder_finds_none_in_its_way(
 
     path = Path(made[output])
     assert path.is_file() if holds is None else sorted(child.name for child in path.iterdir()) == holds
+
+
+# --- Every mode of a program -----------------------------------------------------------------------
+
+# Where each program puts its files in each of its modes, as its source at the pinned version says. Each file holds its name.
+PROGRAMS = {
+    # CIRCexplorer2 2.3.8, align.py, parse.py, annotate.py, assemble.py and denovo.py. create_dir empties a folder that is there.
+    "CIRCexplorer2": """write() { for path; do echo "${path##*/}" > "$path"; done; }
+fresh() { rm -rf "$1" && mkdir "$1"; }
+mode=$1; shift
+out=denovo
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o|--output) out=$2; shift ;;
+    -d|--cuff) cuff=$2; shift ;;
+    --abs) abs=$2; shift ;;
+    --bw) bw=1 ;;
+    --low-confidence) low=1 ;;
+  esac
+  shift
+done
+case "$mode" in
+  align)
+    fresh alignment && mkdir alignment/tophat alignment/tophat_fusion && write back_spliced_junction.bed
+    [ -z "$bw" ] || write alignment/tophat/accepted_hits.bw ;;
+  parse) write back_spliced_junction.bed ;;
+  annotate)
+    write circularRNA_known.txt
+    [ -z "$low" ] || write low_conf_circularRNA_known.txt ;;
+  assemble) fresh assemble && write assemble/transcripts_ref.txt ;;
+  denovo)
+    fresh "$out" && write "$out/circularRNA_full.txt" "$out/annotated_circ.txt" "$out/novel_circ.txt"
+    [ ! -f "$cuff/transcripts_ref.txt" ] || write "$out/combined_ref.txt"
+    [ -z "$abs" ] || { fresh "$abs" && write "$abs/a5bs.txt" "$abs/a3bs.txt"; } ;;
+esac""",
+    # The node packs a folder, or unpacks one of the archives an earlier step packed.
+    "tar": 'case "$1" in -x*|-zx*) mkdir -p alignment assemble && touch assemble/transcripts_ref.txt ;; *) [ -d "$3" ] && echo "$2" > "$2" ;; esac',
+    # autoBIGS.cli 0.6.2: st.py writes its last argument and info.py what stands behind --csv, which is the last one here.
+    "autoBIGS": 'for path; do :; done; echo "${path##*/}" > "$path"',
+    # Cactus 2.9.9, make_vg_indexes and make_vcf of cactus_graphmap_join.py: the GFA graph and the VCF are packed.
+    "cactus-pangenome": """while [ $# -gt 0 ]; do
+  case "$1" in
+    --outDir) out=$2; shift ;;
+    --outName) name=$2; shift ;;
+    --gbz) files="$files gbz" ;;
+    --vcf) files="$files vcf.gz vcf.gz.tbi" ;;
+    --odgi) files="$files full.og" ;;
+    --gfa) echo "$name.gfa" | gzip > "$out/$name.gfa.gz" ;;
+  esac
+  shift
+done
+for ending in $files; do echo "$name.$ending" > "$out/$name.$ending"; done""",
+}
+DENOVO = {"mode": "denovo", "ref": "@", "bed": "@", "assemble_file": "@"}
+DENOVO_FILES = {
+    "denovo_combined": "denovo/combined_ref.txt", "denovo_circularRNA": "denovo/circularRNA_full.txt",
+    "denovo_annotated": "denovo/annotated_circ.txt", "denovo_novel": "denovo/novel_circ.txt",
+}
+GRAPHS = {"seq_file": "SEQFILE", "reference": "a"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(BASH is None, reason="needs a POSIX bash")
+@pytest.mark.parametrize(
+    ("node_id", "settings", "expected"),
+    [
+        ("circexplorer2", {}, {"alignment": "alignment.tgz"}),
+        (
+            "circexplorer2",
+            {"bw": True},
+            {"alignment": "alignment.tgz", "fusion_junction_bw": "alignment/tophat/accepted_hits.bw"},
+        ),
+        ("circexplorer2", {"mode": "parse", "fusion_file": "@"}, {"parse": "back_spliced_junction.bed"}),
+        ("circexplorer2", {"mode": "annotate", "ref": "@", "bed": "@"}, {"annotate": "circularRNA_known.txt"}),
+        (
+            "circexplorer2",
+            {"mode": "annotate", "ref": "@", "bed": "@", "low_confidence": True},
+            {"annotate": "circularRNA_known.txt", "annotate_low": "low_conf_circularRNA_known.txt"},
+        ),
+        ("circexplorer2", {"mode": "assemble", "ref": "@", "tophat": "@"}, {"assemble": "assemble.tgz"}),
+        ("circexplorer2", DENOVO, DENOVO_FILES),
+        (
+            "circexplorer2",
+            {**DENOVO, "abs": True},
+            {**DENOVO_FILES, "denovo_abs5": "abs/a5bs.txt", "denovo_abs3": "abs/a3bs.txt"},
+        ),
+        ("autobigs-cli", {"operation": "st"}, {"mlst_profiles_output": "mlst_profiles_output.csv"}),
+        ("autobigs-cli", {"operation": "info"}, {"info_schemes_out": "info_schemes_out.csv"}),
+        (
+            "minigraph_cactus",
+            {**GRAPHS, "out_name": "two genomes.v1", "odgi": True},
+            {
+                "graph_gbz": "two_genomes.v1.gbz", "variants_vcf": "two_genomes.v1.vcf.gz",
+                "variants_vcf_index": "two_genomes.v1.vcf.gz.tbi", "graph_gfa": "two_genomes.v1.gfa",
+                "graph_odgi": "two_genomes.v1.full.og",
+            },
+        ),
+        ("minigraph_cactus", {**GRAPHS, "vcf": False, "gfa": False}, {"graph_gbz": "pangenome.gbz"}),
+    ],
+)
+async def test_every_mode_finishes_with_each_file_the_program_writes_at_its_own_output(
+    tmp_path: Path, node_id: str, settings: dict[str, Any], expected: dict[str, str]
+) -> None:
+    node_class = builtin_node_class(node_id)
+    if settings.get("seq_file"):
+        seq_file = tmp_path / "seqfile.txt"
+        seq_file.write_text("a a.fa\nb b.fa\n", encoding="utf-8")
+        settings = {**settings, "seq_file": seq_file.as_posix()}
+    inputs = _given(node_class, tmp_path, settings)
+    step = tmp_path / "step"
+    context = RunsInBash(step, _stand_ins(tmp_path, PROGRAMS), {})
+
+    made = normalize_result(await node_class().run(context=context, **inputs), node_class)["outputs"]
+
+    own = step / node_id
+    assert {name: Path(path).relative_to(own).as_posix() for name, path in made.items()} == expected
+    assert {name: Path(path).read_text(encoding="utf-8").strip() for name, path in made.items()} == {
+        name: Path(path).name for name, path in expected.items()
+    }

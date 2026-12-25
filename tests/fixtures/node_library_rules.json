@@ -307,6 +307,7 @@
    {"input_selector": "paired", "reads": ["@a_1.fastq", "@a_2.fastq"]},
    {"input_selector": "aligned", "aligned_input": "@a.bam", "aligned_input_index": "@a.bam.bai", "subsample_type": "coverage", "coverage": 10}
   ],
+  "samtools_fastx": [{"write_index_reads": true, "index_format": "i8i8"}],
   "seqkit_split2": [{"input_type": "paired_collection", "input_1": "@reads_1.fastq", "input_2": "@reads_2.fastq"}],
   "star_align": [{"chim_segment_min": 15}],
   "taxpasta": [{"output_format": "BIOM", "action": "merge", "infile": ["@one.tsv", "@two.tsv"]}]
@@ -391,16 +392,15 @@
    "at_most": 5,
    "nodes": {
     "art_solid output_F3.fq": "the mode decides which output this file is",
-    "bcftools_consensus consensus.chain": "no output is declared for this file",
+    "bbtools_bbnorm normalised_R1.fastq": "the mode decides which output this file is",
     "bmtagger out_pair": "one output holds several files",
     "gffcompare refmap_output": "one output holds several files",
     "gffcompare tmap_output": "one output holds several files"
    }
   },
   "every output is made in some choice": {
-   "at_most": 13,
+   "at_most": 10,
    "nodes": {
-    "bbtools_bbnorm normalised_pair": "no choice makes this output, to be repaired with its node",
     "bg_diamond_view tax_output": "the tool cannot make this output, it stays for saved workflows",
     "cellranger_count possorted_bam_index": "only the run can know this output",
     "circexplorer2 denovo_a3ss": "no choice makes this output, to be repaired with its node",
@@ -409,8 +409,6 @@
     "circexplorer2 denovo_all_intron": "no choice makes this output, to be repaired with its node",
     "shovill skesa_gfa": "the tool writes no file for this output, and it may not be removed",
     "seqkit_translate translated_fastq": "the tool cannot make this output, it stays for saved workflows",
-    "snpeff_build data_dir": "no choice makes this output, to be repaired with its node",
-    "snpeff_build genome": "no choice makes this output, to be repaired with its node",
     "spaceranger possorted_bam_index": "only the run can know this output",
     "spaceranger_count possorted_bam_index": "only the run can know this output"
    }
@@ -450,7 +448,7 @@
    }
   },
   "no folder is made before the tool runs": {
-   "at_most": 48,
+   "at_most": 47,
    "nodes": {
     "BayeScan": "not checked against the tool yet",
     "ancombc": "not checked against the tool yet",
@@ -466,7 +464,6 @@
     "bcftools_cnv": "not checked against the tool yet",
     "bcftools_convert_from_vcf": "not checked against the tool yet",
     "bellavista_prepare": "not checked against the tool yet",
-    "biapy": "not checked against the tool yet",
     "bigscape": "not checked against the tool yet",
     "bin_refiner": "not checked against the tool yet",
     "binette": "not checked against the tool yet",

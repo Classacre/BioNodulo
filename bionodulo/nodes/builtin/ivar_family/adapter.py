@@ -7,6 +7,35 @@ from bionodulo.nodes.scripts import script_path
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
 
+# What the steps of this library call the BAM file they make, whatever went into them:
+# a name that every sample gets.
+NAMES_OF_NO_SAMPLE = frozenset({
+    "Aligned.sortedByCoord.out", "aligned", "aligned_bam", "all_reads", "alnqual", "assembly_bam", "background", "bam",
+    "bam_file", "basecalled_bam", "calmd", "clipped", "converted", "duplex_bam", "filtered", "fixmate_bam",
+    "indelqual", "indexed_bam", "mapped_reads", "marked_bam", "merged", "merged_bam", "merged_dedup",
+    "name_collated_bam", "output", "output.scraps", "output.sorted", "output.subreads", "output1", "paired",
+    "phase_wrapper.0", "phase_wrapper.1", "phase_wrapper.chimera", "possorted_genome_bam", "realigned",
+    "recalibrated", "reheadered", "removed_reads", "sample.primertrimmed.rg.sorted", "selected_barcode", "sliced",
+    "sorted_bam", "tagged", "trimmed.sorted", "unmapped_reads",
+})
+# What the iVar steps put behind the name of the sample in the name of the BAM file they make.
+_IVAR_ENDINGS = (".trimmed.sorted", ".removed_reads")
+
+
+def _name_of(bam: Any) -> str:
+    """The name of a BAM file without its ending and without what an iVar step put behind it."""
+    name = _safe_identifier(Path(str(bam or "")).stem)
+    while name.endswith(_IVAR_ENDINGS):
+        name = next(name.removesuffix(ending) for ending in _IVAR_ENDINGS if name.endswith(ending))
+    return name
+
+
+def _named_after_sample(bam: Any, name: str) -> str:
+    """*name* with the sample of *bam* before it, so the next step can still tell whose reads it holds."""
+    sample = _name_of(bam)
+    return name if not sample or sample in NAMES_OF_NO_SAMPLE else f"{sample}.{name}"
+
+
 class IVarConsensusNode(CommandNode):
     """Call a viral amplicon consensus sequence from samtools mpileup using iVar."""
 
@@ -24,8 +53,23 @@ class IVarConsensusNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1186/s13059-018-1618-7"]
     CITATION_TEXT = "An amplicon-based sequencing framework for accurately measuring intrahost virus diversity using PrimalSeq and iVar."
     VERSION = "1.4.4"
-    CACHE_VERSION = "1.4.4-pipefail"
+    CACHE_VERSION = "1.4.4-sample-name"
     SHELL = True
+
+    @classmethod
+    def _sample_name(cls, inputs: dict[str, Any]) -> str:
+        return str(inputs.get("sample_name") or "").strip() or _name_of(inputs.get("input_bam"))
+
+    async def run(self, **kwargs: Any) -> Any:
+        name = self._sample_name(kwargs)
+        context = kwargs.get("context")
+        if context is not None and name in NAMES_OF_NO_SAMPLE and not str(kwargs.get("sample_name") or "").strip():
+            context.log(
+                "warn",
+                f"The sequence is called '{name}', a file name that every sample gets from the step before. "
+                "Set sample_name, or the sequences of several samples cannot be told apart once they are joined",
+            )
+        return await super().run(**kwargs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -50,6 +94,9 @@ class IVarConsensusNode(CommandNode):
             "consensus",
             "-p",
             f"{out}/consensus",
+            # Without -i the header is made from -p, which is the same for every sample.
+            "-i",
+            cls._sample_name(inputs),
             "-q",
             str(inputs.get("min_qual", 20)),
             "-t",
@@ -71,6 +118,12 @@ class IVarConsensusNode(CommandNode):
         return [out / "consensus.fa"]
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if not str(inputs.get("sample_name") or "").strip().isprintable():
+            return "sample_name must be one line of text: it becomes the FASTA header"
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
@@ -88,6 +141,16 @@ class IVarConsensusNode(CommandNode):
                 ),
                 "min_depth": ("INT", {"default": 10, "min": 1}),
                 "depth_action": ("STRING", {"default": "-n N", "options": ["-k", "-n N", "-n -"]}),
+            },
+            "optional": {
+                "sample_name": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": "Name of the sequence in the FASTA header. Empty takes the name of the BAM file, which "
+                        "iVar Trim keeps. Most other steps call their BAM file the same for every sample, so give it there",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -197,7 +260,12 @@ class IVarTrimNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1186/s13059-018-1618-7"]
     CITATION_TEXT = "An amplicon-based sequencing framework for accurately measuring intrahost virus diversity using PrimalSeq and iVar."
     VERSION = "1.4.4"
+    CACHE_VERSION = "1.4.4-sample-name"
     SHELL = True
+
+    @classmethod
+    def _bam_name(cls, inputs: dict[str, Any]) -> str:
+        return _named_after_sample(inputs.get("input_bam"), "trimmed.sorted.bam")
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -258,7 +326,7 @@ class IVarTrimNode(CommandNode):
                 "-T",
                 f"{out}/sort",
                 "-o",
-                f"{out}/trimmed.sorted.bam",
+                f"{out}/{cls._bam_name(inputs)}",
                 "-",
             ]
         )
@@ -268,7 +336,7 @@ class IVarTrimNode(CommandNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        return [out / "trimmed.sorted.bam"]
+        return [out / cls._bam_name(inputs)]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -363,7 +431,12 @@ class IVarRemoveReadsNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1186/s13059-018-1618-7"]
     CITATION_TEXT = "An amplicon-based sequencing framework for accurately measuring intrahost virus diversity using PrimalSeq and iVar."
     VERSION = "1.4.4"
+    CACHE_VERSION = "1.4.4-sample-name"
     SHELL = True
+
+    @classmethod
+    def _bam_name(cls, inputs: dict[str, Any]) -> str:
+        return _named_after_sample(inputs.get("input_bam"), "removed_reads.bam")
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -418,7 +491,7 @@ class IVarRemoveReadsNode(CommandNode):
                 "-b",
                 bed,
                 "-p",
-                f"{out}/removed_reads.bam",
+                f"{out}/{cls._bam_name(inputs)}",
                 "-t",
                 masked_primers_txt,
             ]
@@ -429,7 +502,7 @@ class IVarRemoveReadsNode(CommandNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        return [out / "removed_reads.bam"]
+        return [out / cls._bam_name(inputs)]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

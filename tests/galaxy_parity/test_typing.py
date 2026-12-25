@@ -48,13 +48,10 @@ def test_autobigs_cli_renders_sequence_typing_command_and_output(tmp_path: Path)
         "autoBIGS st --scheme-name MLST 'tohama I.fasta' B3921.fasta "
         "pubmlst_bordetella_seqdef /work/autobigs-cli/mlst_profiles_output.csv"
     )
-    assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
-        tmp_path / "autobigs-cli" / "mlst_profiles_output.csv",
-        tmp_path / "autobigs-cli" / "info_schemes_out.csv",
-    ]
+    assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "autobigs-cli" / "mlst_profiles_output.csv"]
 
 
-def test_autobigs_cli_renders_info_command() -> None:
+def test_autobigs_cli_renders_info_command(tmp_path: Path) -> None:
     node_class = _node_class("autobigs-cli")
 
     assert node_class.render_command(
@@ -68,6 +65,9 @@ def test_autobigs_cli_renders_info_command() -> None:
         "autoBIGS info --retrieve-bigsdb-schemes pubmlst_bordetella_seqdef "
         "--csv /work/autobigs-cli/info_schemes_out.csv"
     )
+    assert node_class.PLAN_OUTPUTS({"operation": "info"}, tmp_path) == [
+        tmp_path / "autobigs-cli" / "info_schemes_out.csv",
+    ]
 
 
 def test_autobigs_cli_validates_operation_database_and_mode_inputs() -> None:

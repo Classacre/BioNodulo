@@ -8,16 +8,18 @@ from bionodulo.nodes.builtin._assembly_typing_contracts import (
     TOOLS_IUC_GIT_COMMIT,
     ToolsIUCCommandContract,
 )
+from bionodulo.nodes.graph_files import readable_graph
 
 
-# The converter of the Galaxy wrapper: the name of every S line and its sequence.
+# The converter of the Galaxy wrapper: the name of every S line and its sequence,
+# which in GFA 2 stands behind its length.
 GFA_TO_FASTA_CODE = """\
 import sys
 for line in sys.stdin:
     if line.startswith("S"):
-        l, h, s = line.strip().split("\\t")[:3]
+        l, h, s, *more = line.strip().split("\\t")
         print(">" + h)
-        print(s)
+        print(more[0] if s.isdigit() else s)
 """
 
 
@@ -56,6 +58,7 @@ class _GfaToFaContract(GFAContractNode):
     CITATION_URLS = [GFA_TO_FA_CITATION_URL]
     CITATION_TEXT = GFA_TO_FA_CITATION_TEXT
     VERSION = "0.1.2"
+    CACHE_VERSION = "0.1.2-unpacks"
     SHELL = True
 
     @classmethod
@@ -64,9 +67,12 @@ class _GfaToFaContract(GFAContractNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        # Read packed, the lines hold no S, and the step would end well with an empty FASTA file.
+        graph = readable_graph(inputs.get("in_gfa", ""), _out(inputs))
         cmd = [
+            *graph.shell_start,
             "cat",
-            str(inputs.get("in_gfa", "")),
+            graph.path,
             "|",
             *python_code_start(GFA_TO_FASTA_CODE),
             ">",
@@ -90,7 +96,7 @@ class _GfaToFaContract(GFAContractNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "in_gfa": ("GFA", {"description": "Input GFA file"}),
+                "in_gfa": ("GFA", {"description": "Input GFA file, plain or packed with gzip"}),
             },
             "optional": {
                 "script_path": (

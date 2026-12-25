@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import shlex
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from bionodulo.execution.engine.inputs import without_empty_numbers
 from tests.galaxy_parity._helpers import _galaxy_helper, _node_class
 from tests.support.builtin_registry import shared_builtin_registry
 
@@ -365,6 +367,33 @@ def test_kaiju2table_renders_summary_table_command_and_outputs(tmp_path: Path) -
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "kaiju2table" / "kaiju_summary.tsv",
     ]
+
+
+@pytest.mark.parametrize(
+    ("percentage", "reads", "accepted"),
+    [
+        (1.0, 5, False),
+        (0.01, 1, False),
+        (0, 5, True),
+        (0.0, 5, True),
+        (1.0, None, True),
+        ("", 5, True),
+        ("", "", True),
+        (None, None, True),
+    ],
+)
+def test_kaiju2table_refuses_its_two_filters_together(percentage: Any, reads: Any, accepted: bool) -> None:
+    """kaiju2table.cpp 1.10.1 stops when -m and -c are both above 0; a percentage of 0 is no filter to it."""
+    node_class = _node_class("kaiju2table")
+    given = {
+        "kaiju_tables": ["a.tsv"], "reference_database": "/db", "rank": "phylum",
+        "minimum_percentage": percentage, "minimum_reads": reads,
+    }
+    answer = node_class.VALIDATE_INPUTS(without_empty_numbers(node_class, given))
+    if accepted:
+        assert answer is True
+    else:
+        assert answer.startswith("minimum_percentage and minimum_reads cannot be used together")
 
 
 def test_bracken_est_abundance_exposes_galaxy_metadata_and_doi() -> None:

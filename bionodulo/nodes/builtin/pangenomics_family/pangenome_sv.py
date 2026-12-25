@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.graph_files import readable_graph
+
 from .common import _non_negative_int, _path_value, _positive_int
 from .evidence import PangenomicsCommandContract
 
@@ -63,7 +65,10 @@ class PangenomeSVNode(PangenomicsCommandContract):
         threads = int(inputs.get("threads", 8) or 8)
         min_sv_length = int(inputs.get("min_sv_length", 0) or 0)
 
+        # vg convert takes a packed file for one in its own format and stops.
+        graph = readable_graph(inputs.get("graph_gfa", ""), out_dir)
         cmd: list[str] = [
+            *graph.shell_start,
             "set",
             "-o",
             "pipefail",
@@ -71,7 +76,7 @@ class PangenomeSVNode(PangenomicsCommandContract):
             "vg",
             "convert",
             "-x",
-            str(inputs.get("graph_gfa", "")),
+            graph.path,
             ">",
             str(xg_index),
             "&&",
@@ -120,7 +125,7 @@ class PangenomeSVNode(PangenomicsCommandContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "graph_gfa": ("GFA", {"description": "Input pangenome graph in GFA format"}),
+                "graph_gfa": ("GFA", {"description": "Input pangenome graph in GFA format; one packed with gzip is unpacked first"}),
                 "ref_path": ("STRING", {"description": "Reference path prefix passed to vg deconstruct -P"}),
             },
             "optional": {

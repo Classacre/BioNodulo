@@ -65,6 +65,11 @@ class AutoBIGSCliNode(CommandNode):
     ]
     RETURN_TYPES = ("CSV", "CSV")
     RETURN_NAMES = ("mlst_profiles_output", "info_schemes_out")
+    # Each operation of autoBIGS writes the one file it is given.
+    OUTPUT_NAME_BY_BASENAME = {
+        "mlst_profiles_output.csv": "mlst_profiles_output",
+        "info_schemes_out.csv": "info_schemes_out",
+    }
     REQUIRED_EXECUTABLES = ["autoBIGS"]
     DOCUMENTATION_URL = AUTOBIGS_CLI_CITATION_URL
     CITATION_DOIS: list[str] = []
@@ -121,7 +126,9 @@ class AutoBIGSCliNode(CommandNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        return [out / "mlst_profiles_output.csv", out / "info_schemes_out.csv"]
+        if cls._operation(inputs) == "info":
+            return [out / "info_schemes_out.csv"]
+        return [out / "mlst_profiles_output.csv"]
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
@@ -161,7 +168,12 @@ class AutoBIGSCliNode(CommandNode):
                 ),
                 "operation": (
                     "STRING",
-                    {"default": "st", "options": cls.OPERATIONS, "description": "Run sequence typing or list supported schemes"},
+                    {
+                        "default": "st",
+                        "options": cls.OPERATIONS,
+                        "description": "st types the FASTA files and fills mlst_profiles_output; "
+                        "info lists the schemes of the database and fills info_schemes_out",
+                    },
                 ),
                 "fasta": (
                     "FASTA",
