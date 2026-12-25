@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from bionodulo.nodes.planned_outputs import outputs_by_name
 from bionodulo.nodes.registry import NodeRegistry
 from tests.support.paths import posix
 
@@ -1249,6 +1250,25 @@ def test_bcftools_consensus_keeps_iupac_codes_with_haplotypes_that_write_them(
     }
     assert node_class.VALIDATE_INPUTS(inputs) is True
     assert "-I" in node_class.render_command(inputs)
+
+
+def test_bcftools_consensus_hands_its_chain_file_to_a_liftover_step(registry: NodeRegistry, tmp_path: Path) -> None:
+    node_class = registry.get("bcftools_consensus")
+    inputs = {"input_file": "in.vcf.gz", "input_index": "in.vcf.gz.tbi", "reference": "ref.fa", "output": OUTPUT}
+    folder = tmp_path / "bcftools_consensus"
+
+    assert outputs_by_name(node_class, node_class.PLAN_OUTPUTS(inputs, tmp_path)) == {
+        "consensus_fasta": str(folder / "consensus.fa"),
+    }
+    with_chain = {**inputs, "chain": True}
+    assert outputs_by_name(node_class, node_class.PLAN_OUTPUTS(with_chain, tmp_path)) == {
+        "consensus_fasta": str(folder / "consensus.fa"), "chain": str(folder / "consensus.chain"),
+    }
+    command = node_class.render_command(with_chain)
+    assert Path(command[command.index("--chain") + 1]).name == "consensus.chain"
+    # What CrossMap takes for its chain file.
+    offered = dict(zip(node_class.RETURN_NAMES, node_class.RETURN_TYPES, strict=True))
+    assert offered["chain"] == registry.get("crossmap_bed").INPUT_TYPES()["required"]["input_chain"][0]
 
 
 def test_bcftools_older_input_names_do_not_replace_a_chosen_value(registry: NodeRegistry) -> None:

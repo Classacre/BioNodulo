@@ -24,8 +24,13 @@ class IVarConsensusNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1186/s13059-018-1618-7"]
     CITATION_TEXT = "An amplicon-based sequencing framework for accurately measuring intrahost virus diversity using PrimalSeq and iVar."
     VERSION = "1.4.4"
-    CACHE_VERSION = "1.4.4-pipefail"
+    CACHE_VERSION = "1.4.4-sample-name"
     SHELL = True
+
+    @classmethod
+    def _sample_name(cls, inputs: dict[str, Any]) -> str:
+        given = str(inputs.get("sample_name") or "").strip()
+        return given or _safe_identifier(Path(str(inputs.get("input_bam", ""))).stem)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -50,6 +55,9 @@ class IVarConsensusNode(CommandNode):
             "consensus",
             "-p",
             f"{out}/consensus",
+            # Without -i the header is made from -p, which is the same for every sample.
+            "-i",
+            cls._sample_name(inputs),
             "-q",
             str(inputs.get("min_qual", 20)),
             "-t",
@@ -71,6 +79,12 @@ class IVarConsensusNode(CommandNode):
         return [out / "consensus.fa"]
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if not str(inputs.get("sample_name") or "").strip().isprintable():
+            return "sample_name must be one line of text: it becomes the FASTA header"
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
@@ -88,6 +102,16 @@ class IVarConsensusNode(CommandNode):
                 ),
                 "min_depth": ("INT", {"default": 10, "min": 1}),
                 "depth_action": ("STRING", {"default": "-n N", "options": ["-k", "-n N", "-n -"]}),
+            },
+            "optional": {
+                "sample_name": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": "Name of the sequence in the FASTA header. Empty takes the file name of the BAM file, "
+                        "which is the same for every sample after some steps (iVar Trim: trimmed.sorted), so give it there",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from bionodulo.nodes.builtin.annotation_family import SnpEffBuildNode
+from bionodulo.nodes.planned_outputs import outputs_by_name
 
 REFERENCE = ">chr1\nACGTACGTAC\n"
 ANNOTATION = 'chr1\ttest\tgene\t1\t9\t.\t+\t.\tID=g1\n'
@@ -133,6 +134,62 @@ def test_build_output_feeds_the_snpeff_annotation_node(tmp_path: Path) -> None:
     # graph can wire the whole genome directory rather than just the .bin.
     assert "data_dir" in SnpEffNode.INPUT_TYPES()["optional"]
     assert SnpEffBuildNode.RETURN_NAMES[1] == "data_dir"
+
+
+def _built(tmp_path: Path, **overrides) -> dict:
+    """The outputs of a build, by name, with the predictor SnpEff would have written."""
+    inputs = _inputs(tmp_path, **overrides)
+    planned = SnpEffBuildNode.PLAN_OUTPUTS(inputs, tmp_path / "runs")
+    SnpEffBuildNode.PREPARE_EXECUTION(inputs, planned)
+    planned[0].write_bytes(b"predictor")
+    return outputs_by_name(SnpEffBuildNode, planned)
+
+
+def test_a_build_fills_all_three_outputs(tmp_path: Path) -> None:
+    data_root = tmp_path / "runs" / "snpeff_build" / "snpeff_data"
+
+    assert _built(tmp_path, genome="GRCh38.99") == {
+        "predictor_database": str(data_root / "GRCh38.99" / "snpEffectPredictor.bin"),
+        "data_dir": str(data_root),
+        "genome": "GRCh38.99",
+    }
+
+
+def _annotated_with(tmp_path: Path, built: dict) -> Path:
+    """The data root SnpEff annotates from when all three outputs of a build are linked into it."""
+    from bionodulo.nodes.builtin.annotation_family import SnpEffNode
+
+    vcf = tmp_path / "variants.vcf"
+    vcf.write_text("##fileformat=VCFv4.2\n", encoding="ascii")
+    inputs = {
+        "vcf": str(vcf), "genome": built["genome"], "database": built["predictor_database"],
+        "data_dir": built["data_dir"], "output": str(tmp_path / "runs" / "snpeff"),
+    }
+    assert SnpEffNode.VALIDATE_INPUTS(inputs) is True
+    SnpEffNode.PREPARE_EXECUTION(inputs, SnpEffNode.PLAN_OUTPUTS(inputs, tmp_path / "runs"))
+    return Path(inputs["data_dir"]) / built["genome"]
+
+
+def test_snpeff_takes_all_three_outputs_of_a_build(tmp_path: Path) -> None:
+    genome_dir = _annotated_with(tmp_path, _built(tmp_path))
+
+    assert sorted(path.name for path in genome_dir.iterdir()) == ["genes.gff", "sequences.fa", "snpEffectPredictor.bin"]
+    assert (genome_dir / "snpEffectPredictor.bin").read_bytes() == b"predictor"
+
+
+def test_a_reference_behind_a_symbolic_link_still_gives_a_data_dir_snpeff_takes(tmp_path: Path) -> None:
+    """Off Windows a hard link to a symbolic link is one too, and snpeff refuses a data_dir that holds one."""
+    kept = tmp_path / "kept.fa"
+    kept.write_text(REFERENCE, encoding="ascii")
+    linked = tmp_path / "linked.fa"
+    try:
+        linked.symlink_to(kept)
+    except OSError:
+        pytest.skip("this system does not let a test create a symbolic link")
+
+    genome_dir = _annotated_with(tmp_path, _built(tmp_path, reference=str(linked)))
+
+    assert (genome_dir / "sequences.fa").read_text(encoding="ascii") == REFERENCE
 
 
 def test_config_declares_the_genome_so_snpeff_can_resolve_it(tmp_path: Path) -> None:
