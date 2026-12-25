@@ -39,7 +39,6 @@ def _parse_fetch_date(text: str) -> str | None:
         return None
 
 
-
 def _is_reference_only(row: dict[str, str]) -> bool:
     """True when a manifest row documents a remote/inventory accession.
 
@@ -81,8 +80,9 @@ class AccessionGateNode(MLDesignNode):
         "sha256, file, notes): header present, at least one row, every row has non-empty accession, "
         "sha256, and file, and fetch_date parses as YYYY-MM-DD. A reference-only row (sha256 starting "
         "with not_downloaded, file n/a, or file an s3, http, https or ftp address) is accepted without "
-        "a file or hash check. With require_files_exist (default true) each file path is resolved (relative paths tried against base_dir when set, then the "
-        "manifest directory, then the working directory) and its sha256 recomputed and compared "
+        "a file or hash check. With require_files_exist (default true) each file path is resolved "
+        "(a relative path is tried against base_dir when set, then the manifest directory, then the "
+        "working directory) and its sha256 recomputed and compared "
         "case-insensitively. base_dir exists so workspace-staged runs can pin the repo/workspace "
         "root regardless of the worker's working directory. Writes manifest_status.json with passed "
         "plus per-row results and returns all_pass; fail_closed (default true) raises when not "

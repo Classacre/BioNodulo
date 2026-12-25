@@ -199,9 +199,8 @@ class AMASSummaryNode(CommandNode):
         out.mkdir(parents=True, exist_ok=True)
         outputs = [out / "summary.txt"]
         if inputs.get("by_taxon"):
-            taxon_dir = out / "taxon_summaries"
-            taxon_dir.mkdir(parents=True, exist_ok=True)
-            outputs.append(taxon_dir)
+            # The command makes this folder just before it moves AMAS's files into it.
+            outputs.append(out / "taxon_summaries")
         return outputs
 
     @classmethod
@@ -504,9 +503,8 @@ class AMASSplitNode(AMASSummaryNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        split_alignments_dir = out / "split_alignments"
-        split_alignments_dir.mkdir(parents=True, exist_ok=True)
-        return [split_alignments_dir]
+        # The command makes this folder just before it moves AMAS's files into it.
+        return [out / "split_alignments"]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -636,9 +634,8 @@ class AMASRemoveNode(AMASConcatNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        reduced_alignments_dir = out / "reduced_alignments"
-        reduced_alignments_dir.mkdir(parents=True, exist_ok=True)
-        return [reduced_alignments_dir]
+        # The command makes this folder just before it moves AMAS's files into it.
+        return [out / "reduced_alignments"]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -760,9 +757,8 @@ class AMASReplicateNode(AMASConcatNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        replicate_alignments_dir = out / "replicate_alignments"
-        replicate_alignments_dir.mkdir(parents=True, exist_ok=True)
-        return [replicate_alignments_dir]
+        # The command makes this folder just before it moves AMAS's files into it.
+        return [out / "replicate_alignments"]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

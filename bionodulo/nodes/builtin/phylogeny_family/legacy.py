@@ -792,8 +792,9 @@ class _ModelTestNGContract(CommandNode):
             cmd.extend(["-m", str(inputs["models"])])
         if inputs.get("schemes"):
             cmd.extend(["-s", str(inputs["schemes"])])
-        if inputs.get("ascertainment_bias"):
-            cmd.extend(["-a", str(inputs.get("ascertainment_algorithm", ""))])
+        algorithm = str(inputs.get("ascertainment_algorithm", "") or "")
+        if inputs.get("ascertainment_bias") and algorithm:
+            cmd.extend(["-a", algorithm])
 
         best_model_payload = f"'best_model\\tSee {output_prefix}.out\\n'"
         model_stats_payload = (

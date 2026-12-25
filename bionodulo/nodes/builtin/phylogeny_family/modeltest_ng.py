@@ -83,8 +83,9 @@ class ModelTestNGNode(_ModelTestNGContract):
             command.extend(["-m", str(inputs["models"])])
         if inputs.get("schemes"):
             command.extend(["-s", str(inputs["schemes"])])
-        if inputs.get("ascertainment_bias"):
-            command.extend(["-a", str(inputs.get("ascertainment_algorithm", ""))])
+        algorithm = str(inputs.get("ascertainment_algorithm", "") or "")
+        if inputs.get("ascertainment_bias") and algorithm:
+            command.extend(["-a", algorithm])
         return command
 
     @classmethod
