@@ -98,6 +98,9 @@ WHOLE = {
     f"private_key: |\n  -----BEGIN PRIVATE KEY-----\n  {WORD}\n  -----END PRIVATE KEY-----\nuser: ada":
         "private_key: |\n  ***\nuser: ada",
     f"user: ada\npass: {WORD}\n\nuser: bob\npass: 12\npwd: {WORD}": "user: ada\npass: ***\n\nuser: bob\npass: 12\npwd: ***",
+    # Without a blank behind the colon nothing tells the next setting from a
+    # password with a colon in it (hunter2:extra), so the line is hidden.
+    "password:\nother:x": "password:\n***",
 }
 STAY = (
     # A name that is none, a word that a parser or a schema writes there.
@@ -157,7 +160,6 @@ STAY = (
     # setting of its own, which is no value of the name above it.
     "port:\n8080",
     "password:\nother: x",
-    "password:\nother:x",
     "password:\nOTHER=x",
 )
 # A JSON text that names a member twice reads *** as a whole when any of its members holds a credential.

@@ -768,7 +768,10 @@ The lines of a log are masked as the one text they are, not one by one
 the body of a private key say nothing about themselves. The lines of one step
 and stream belong together, and as many come back as went in; a line that holds
 a mask may stand a line or two earlier than it was. A key that ends in lines
-whose beginning was cut off is hidden up to its end. This holds for what the
+whose beginning was cut off is hidden up to its end. A JSON object or list
+inside a line (`2026-01-01 INFO {"name": "API_KEY", "value": "x"}`) is read
+member by member with the name rule, also one that is cut off, and what stands
+around it stays as it is. This holds for what the
 assistant's model reads of a log and for what an MCP host reads of a run
 (`mask_run`, below); the person sees the lines as the tool printed them. Three
 limits: a value whose name stands on the page before is shown; so is a page
@@ -1343,7 +1346,10 @@ query parameters are masked one by one, and the Notification node's
 `secret_key` shows the name of the stored secret it refers to. Then
 `redact_value_tree` masks a credential inside a larger value: every text goes
 through `redact_error_text` (above), JSON text member by member with the name
-rule as well, a list of texts as an argument list. A JSON text that names a
+rule as well, a list of texts as an argument list. Of a JSON object inside
+another text (a script, the body of a request in a command) only the `value`
+beside a secret's `name` is masked by its members: `{"key": "gene_id"}` in a
+script is data. A JSON text that names a
 member twice (`{"password": "x", "password": ""}`) reads `***` as a whole when any
 of its members holds a credential (`read_every_member`): a parser keeps only the
 last one, and written anew the text would lose the other. JSON texts inside each

@@ -7,7 +7,7 @@ import json
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Iterable, Mapping, NamedTuple
@@ -365,6 +365,9 @@ def redact_value_text(text: str, *, levels: int | None = None) -> str:
     signed query, a request body, a shell command) is masked here by the text
     itself: JSON of an object or array member by member, any other text by
     :func:`redact_error_text`, so a checksum and a plain query stay readable.
+    Of a JSON object inside such a text only a name/value pair is read as well:
+    the text rule knows ``"api_key": "x"`` by itself, and ``{"key": "gene_id"}``
+    in a script is data.
     JSON that names a member twice reads ``***`` as a whole when anything in it
     is a credential: written anew it would lose a member. A text without a
     credential is returned as it is, its formatting included, and masking a
@@ -374,7 +377,7 @@ def redact_value_text(text: str, *, levels: int | None = None) -> str:
     if parsed is _TOO_DEEP and levels is not None:
         return REDACTED
     if parsed is None or parsed is _TOO_DEEP:
-        return redact_error_text(text)
+        return redact_error_text(_mask_json_inside(text, _mask_pairs_of_json))
     depth = _JSON_MAX_DEPTH if levels is None else levels
     every = read_every_member(text)
     masked = redact_value_tree(redact_tree(parsed if every is None else every, keep_empty=True, levels=depth), levels=depth)
@@ -428,6 +431,8 @@ def redact_log_lines(lines: Sequence[str]) -> list[str]:
     body of a private key say nothing about themselves. A log is read from its
     end or in pages, so a key may begin before the first line: when a key ends
     here that did not begin here, everything up to its last line reads ``***``.
+    The text of a log is no JSON where one of its lines holds some, so an object
+    or a list inside a line is read member by member on its own.
 
     Every line of the answer is a line of the masked text, or ``***`` where
     the text has fewer lines than came in. A line that holds a mask may stand
@@ -438,6 +443,8 @@ def redact_log_lines(lines: Sequence[str]) -> list[str]:
     end = _KEY_END_RE.search(text)
     if end and not _KEY_BEGIN_RE.search(text, 0, end.start()):
         text = REDACTED + text[end.end() :]
+    if parse_json_container(text) is None:
+        text = _mask_json_inside(text, redact_value_text)
     shown = [REDACTED] * len(given)
     place = 0
     for line in redact_value_text(text).split("\n"):
@@ -449,16 +456,6 @@ def redact_log_lines(lines: Sequence[str]) -> list[str]:
             break
         shown[place] = line
         place += 1
-    # A line that is itself a JSON object or list says nothing about itself in
-    # the joined text, which is no longer JSON. Read such a line once more on
-    # its own, and keep that reading only where it hides something, so an
-    # ordinary JSON log line keeps its exact text.
-    for place, line in enumerate(given):
-        if shown[place] != line or line.strip()[:1] not in ("{", "["):
-            continue
-        alone = redact_value_text(line)
-        if REDACTED in alone:
-            shown[place] = alone
     # An entry may itself hold line breaks.
     answer = []
     place = 0
@@ -467,6 +464,158 @@ def redact_log_lines(lines: Sequence[str]) -> list[str]:
         answer.append("\n".join(shown[place:after]))
         place = after
     return answer
+
+
+# JSON inside a line of a longer text, read as its grammar has it: in a list a
+# value, in an object a name and a value; then a comma or a closing bracket.
+# NaN and Infinity are how Python writes such a number, and *** without quotes is
+# a value the text rule has masked. A string that the end of
+# the line cuts off counts as far as it goes, without the rest of an escape. Only
+# a bracket with a string, an object or a list behind it can hold a credential.
+_JSON_BLANK = r"[ \t\r]*+"
+_JSON_STRING = (
+    r'"[^"\\\x00-\x1f]*+(?:\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4})[^"\\\x00-\x1f]*+)*+'
+)
+_JSON_NUMBER = r"NaN|-?(?:Infinity|(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)"
+_JSON_VALUE = (
+    rf"""{_JSON_BLANK}(?:(?P<opens>[\[{{])"""
+    rf"""|{_JSON_STRING}(?:"|(?P<cut>(?:\\(?:u[0-9A-Fa-f]{{0,3}})?)?(?=[\r\n]|\Z)))"""
+    rf"""|(?:true|false|null|{_JSON_NUMBER})(?![A-Za-z0-9_.+-])|{re.escape(REDACTED)})"""
+)
+_JSON_ITEM_RES = {
+    "]": re.compile(_JSON_VALUE),
+    "}": re.compile(rf'{_JSON_BLANK}{_JSON_STRING}"{_JSON_BLANK}:{_JSON_VALUE}'),
+}
+_JSON_STRING_OR_MASK_RE = re.compile(rf'{_JSON_STRING}"|{re.escape(REDACTED)}')
+_JSON_NEXT_RE = re.compile(rf"{_JSON_BLANK}([,\]}}])")
+_JSON_START_RE = re.compile(rf"""\{{(?={_JSON_BLANK}")|\[(?={_JSON_BLANK}["\[{{])""")
+
+
+def _mask_json_inside(text: str, mask: Callable[[str], str]) -> str:
+    """*text* with each JSON object or list that stands inside one of its lines as ``mask`` leaves it.
+
+    Everything around the JSON stays as it is, and so does JSON that ``mask``
+    leaves alone. An object that is cut off, by the end of the line or by
+    something that is no JSON, is read up to its last whole value, and what is
+    missing there is missing in the answer. A list that does not close may as
+    well be a bracket of the text ("[ 12 %"): what stands in it is read by itself.
+    """
+    # A list without an object holds nothing that the rules for any text do not see.
+    if "{" not in text:
+        return text
+    # The text rule reads the text first, because masking JSON may take away what
+    # it goes by. A string that ends too early, at a quote nobody escaped
+    # ({"auth":"password="x""}), would become "***" together with the word that
+    # tells what stands behind it, and a text cut off in front of a printed
+    # argument list may hide the bracket and the quote that the list begins with.
+    text = redact_error_text(text)
+    pieces: list[str] = []
+    copied = position = 0
+    # The brackets a reading came by, which would read the same again. That bounds
+    # how often a part of the text is read: once more for what stands in a list
+    # that does not close, and as often from a bracket inside a string, where the
+    # quotes pair up the other way round.
+    read: set[int] = set()
+    while opening := _JSON_START_RE.search(text, position):
+        start = opening.start()
+        position = start + 1
+        if start in read:
+            continue
+        end, missing, brackets = _json_from(text, start)
+        read.update(brackets)
+        json_text = text[start:end] + missing
+        if "{" not in json_text:
+            continue
+        if REDACTED in json_text:
+            json_text = _JSON_STRING_OR_MASK_RE.sub(_quote_mask, json_text)
+        if (masked := mask(json_text)) == json_text:
+            continue
+        pieces += (text[copied:start], masked.removesuffix(missing))
+        copied = position = end
+    return "".join((*pieces, text[copied:]))
+
+
+def _quote_mask(match: re.Match[str]) -> str:
+    return f'"{REDACTED}"' if match.group() == REDACTED else match.group()
+
+
+def _json_from(text: str, start: int) -> tuple[int, str, list[int]]:
+    """How far the text is JSON from the bracket at *start* on.
+
+    That is where its last whole value ends (*start* where it has none or is a
+    list that does not close), what closes the brackets, and a string cut off,
+    that are open there, and where the brackets stand that need no other reading.
+    """
+    closers = [_CLOSING_JSON[text[start]]]
+    # Where the brackets stand that are open, and where all of them do.
+    opened = [start]
+    brackets = [start]
+    end = position = start
+    quote = ""
+    # How many of the brackets are open behind the last whole value.
+    depth = 0
+    position += 1
+    while item := _JSON_ITEM_RES[closers[-1]].match(text, position):
+        position = item.end()
+        if item["opens"]:
+            closers.append(_CLOSING_JSON[item["opens"]])
+            opened.append(position - 1)
+            brackets.append(position - 1)
+        elif item["cut"] is not None:
+            end, depth, quote = item.start("cut"), len(closers), '"'
+            break
+        else:
+            end, depth = position, len(closers)
+        following = _JSON_NEXT_RE.match(text, position)
+        if item["opens"] and not (following and following[1] == closers[-1]):
+            # Its first member comes next.
+            continue
+        while following and following[1] == closers[-1]:
+            closers.pop()
+            opened.pop()
+            end = position = following.end()
+            depth = len(closers)
+            if not closers:
+                return end, "", brackets
+            following = _JSON_NEXT_RE.match(text, position)
+        if following is None or following[1] != ",":
+            break
+        position = following.end()
+    if closers[0] == "]":
+        return start, "", opened[: closers.index("}") if "}" in closers else None]
+    return end, quote + "".join(reversed(closers[:depth])), brackets
+
+
+_CLOSING_JSON = {"[": "]", "{": "}"}
+
+
+def _mask_pairs_of_json(text: str) -> str:
+    """A JSON text with only the values of its name/value pairs masked whose name is a secret's."""
+    parsed = parse_json_container(text)
+    if parsed is None:
+        return text
+    every = read_every_member(text)
+    given = parsed if every is None else every
+    masked = _mask_pairs(given)
+    if masked == given:
+        return text
+    return json.dumps(masked, ensure_ascii=False) if every is None else REDACTED
+
+
+def _mask_pairs(value: Any) -> Any:
+    if isinstance(value, dict):
+        names_secret = _names_a_secret(value)
+        return {
+            key: REDACTED if names_secret and str(key).lower() == _PAIR_VALUE_KEY and _may_be_a_credential(item)
+            else _mask_pairs(item)
+            for key, item in value.items()
+        }
+    return [_mask_pairs(item) for item in value] if isinstance(value, list) else value
+
+
+def _may_be_a_credential(value: Any) -> bool:
+    """Whether the value of such a pair can be one: no yes or no, nothing empty and no variable."""
+    return _is_credential(value) if isinstance(value, str) else value is not None and not isinstance(value, bool)
 
 
 # A bearer or basic credential masked together with its scheme.
@@ -1038,6 +1187,10 @@ _KEYWORD_VALUE_RE = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+# {"pin_password": 1234, "a": 1}: a number that is the value of a JSON member,
+# and the punctuation of the JSON behind it, which the bare word above takes in.
+_JSON_MEMBER_NAME_RE = re.compile(r'"[ \t]*:[ \t]*\Z')
+_JSON_NUMBER_VALUE_RE = re.compile(rf"(?:{_JSON_NUMBER})(?P<behind>[,\[\]{{}}]+)")
 # {\"pin_password\": 1234}: such a value ends where its member does.
 _BARE_MEMBER_RE = re.compile(
     rf"""(?P<name>(?<![A-Za-z0-9_./\\-]){_SECRET_NAME}\\+["'][ \t]*[=:][ \t]*)"""
@@ -1086,6 +1239,9 @@ _PAIR_LINE_RE = re.compile(
     r"""[ \t]*[:=][ \t]*(?P<value>[^\n]*)""",
     re.IGNORECASE,
 )
+# A line of one word that is the next setting and not the value of the name above
+# it: a variable in capitals with a value. "=" at the end pads a key in base64.
+_VARIABLE_LINE_RE = re.compile(r"[A-Z_][A-Z0-9_]*=[^=\s]")
 _USER_NAMES = frozenset({"user", "username", "user_name", "login"})
 _PASS_NAMES = frozenset({"pass", "pwd"})
 # An option quoted together with its value as one word, as shlex.quote and
@@ -1107,8 +1263,9 @@ _QUOTED_OPTION_RE = re.compile(
 _TOKEN_COLON_RE = re.compile(r"""token(?:\\*["'])?[ \t]*:[ \t]+""", re.IGNORECASE)
 _PLAIN_WORD_RE = re.compile(r"""["']?(?:[A-Z]?[a-z]+|[A-Z]+)[.,:!?)\]]*""")
 # A yes or no after any keyword says whether there is one: MySQL's "Access
-# denied for user 'admin'@'host' (using password: YES)".
-_NO_VALUE_RE = re.compile(r"""["']?(?:yes|no|true|false|none|null)[.,:!?)\]]*""", re.IGNORECASE)
+# denied for user 'admin'@'host' (using password: YES)". The brackets of JSON
+# may stand behind it: [{"password":null},{"a":1}].
+_NO_VALUE_RE = re.compile(r"""["']?(?:yes|no|true|false|none|null)[.,:!?)\[\]{}]*""", re.IGNORECASE)
 # The payload of HTTP basic authentication is the user name and password,
 # base64 encoded: short, so no other rule recognises it.
 _BASIC_AUTH_RE = re.compile(r"""(\bAuthorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/=._~-]+""", re.IGNORECASE)
@@ -1479,9 +1636,11 @@ class _NamedLines:
         lone = _LONE_VALUE_RE.fullmatch(line, start)
         if lone is None:
             return
-        if own_column and (_NAMED_LINE_RE.fullmatch(line) or _PAIR_LINE_RE.fullmatch(line)):
-            # In the name's own column a "name: value" line of its own is the
-            # next setting, not the value of the one above it.
+        if own_column and _VARIABLE_LINE_RE.match(line, start):
+            # In the name's own column the next setting may stand, which is no
+            # value of the one above it: "host: example.org" is no single word,
+            # and HOST=example.org a variable. "hunter2:extra" may be either a
+            # setting without its blank or a password, and is hidden.
             return
         value = lone.group(lone.lastgroup or 0)
         is_credential = _is_password if named.group("name").lower() in _PASS_NAMES else _is_credential
@@ -1840,6 +1999,9 @@ def _mask_keyword_value(match: re.Match[str]) -> str:
     # A command substitution may hold a credential itself: $(get --token x).
     if escaped and not _is_credential(escaped) and _KEYWORD_VALUE_RE.sub(_mask_keyword_value, escaped) == escaped:
         return match.group(0)
+    # What stands behind the number is still read by its members (_JSON_VALUE takes the mask for a value).
+    if value and _JSON_MEMBER_NAME_RE.search(name) and (number := _JSON_NUMBER_VALUE_RE.fullmatch(value)):
+        return f"{name}{REDACTED}{number['behind']}"
     # A quoted value is masked up to its closing quote, which stays.
     opening = backslashes + quote if escaped else value[0] if value[0] in "\"'" else ""
     return f"{name}{opening}{REDACTED}"
@@ -1939,19 +2101,23 @@ _JOINED_TO_A_WORD = r"[\w.\-/\\]"
 _AFTER_A_ONE_LETTER_OPTION = r"(?<=^-[A-Za-z])|(?<=[\s'\"]-[A-Za-z])"
 
 
-def redact_known_values(command: str | list[str], resolved_params: dict[str, Any]) -> str | list[str]:
+def redact_known_values(
+    command: str | list[str], resolved_params: dict[str, Any], *, ordinary: Collection[str] = (),
+) -> str | list[str]:
     """Mask the values of the secret parameters in ``resolved_params`` in ``command``, in the shape it came in.
 
     The general rules find a password by what stands around it: an option, a
     name, a URL. Where a step passes one as a plain argument nothing says so,
     and only the values themselves tell. Masking an already masked command
-    changes nothing, so a caller may use this before those rules.
+    changes nothing, so a caller may use this before those rules. ``ordinary``
+    names the parameters of the step whose name reads like a secret's and whose
+    value is none (``ORDINARY_VALUES_UNDER_SECRET_NAMES`` of the node's type).
     """
     redacted_params = redact_tree(resolved_params)
     secrets = {
         str(value)
         for key, value in resolved_params.items()
-        if redacted_params.get(key) == REDACTED and isinstance(value, (str, int, float))
+        if key not in ordinary and redacted_params.get(key) == REDACTED and isinstance(value, (str, int, float))
     }
     # A shell command holds an argument with an apostrophe the way shlex.quote writes it.
     secrets |= {raw.replace("'", "'\"'\"'") for raw in secrets}
