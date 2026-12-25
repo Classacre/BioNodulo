@@ -50,8 +50,15 @@ export function newestOf(
 /**
  * Whether a stamp names exactly this revision of the row. Asked about a row
  * that was just read: a stamp is written with the revision of a confirmed
- * save, so such a row cannot be older than a stamp that is true, and a later
- * stamp names no save of it (a guest with a changed client can write one).
+ * save, so such a row cannot be older than a stamp that is true.
+ *
+ * What a later stamp means depends on when it was seen. One seen BEFORE the
+ * row was asked for names no save of that row (a guest with a changed client
+ * can write one), and the callers that need that strictness hold only such a
+ * stamp against the answer. One that arrived while the answer was on its way
+ * can be a save made since; the save queue reads the row once more for it, and
+ * `leaveRoom` and `settleWithRoom` take the cautious side instead (the tab
+ * stays fed by its room, a conflict stays until the next stamp).
  */
 export function stampedAt(stamp: string | undefined, rowRevision: string | undefined): boolean {
   return Boolean(stamp) && newestOf(rowRevision, { revision: stamp! }) === 'room'

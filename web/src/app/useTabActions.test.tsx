@@ -35,6 +35,14 @@ describe('closing a tab keeps a downloaded copy', () => {
     const cloud = keptAsDownload(true);
     expect([cloud('saved', true), cloud('saved', false), cloud('pending', true)]).toEqual([true, false, false]);
   });
+
+  // A workflow a share link let this person into has no row of theirs: a save
+  // to the team's row is refused every time, so a file is the only way to keep
+  // work the shared session does not hold.
+  it('of a shared tab whose work is not in the session, whatever this browser can keep', () => {
+    const cloud = keptAsDownload(true);
+    expect([cloud('unsent', false), cloud('unsent', true)]).toEqual([true, true]);
+  });
 });
 
 describe('the tab actions', () => {
@@ -59,6 +67,23 @@ describe('the tab actions', () => {
 
     expect(props.saveCloudWorkflowNow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a' }));
     expect(warning).toHaveBeenCalledExactlyOnceWith('workflowTabs.save.conflict');
+  });
+
+  it('keep the work of a shared tab as a file instead of a save the team\'s row would refuse', async () => {
+    const download = vi.fn(() => 'shared.json');
+    vi.doMock('../features/export/exportSpecs', () => ({ downloadWorkflowJson: download, downloadWorkflowsArchive: vi.fn() }));
+    const success = vi.spyOn(toast, 'success');
+    const props = host({ saveStateOf: () => 'unsent' });
+    const { result } = renderHook(() => useTabActions(props));
+
+    await act(async () => { await result.current.saveTab('a'); });
+
+    expect(download).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a' }));
+    expect(props.markSaved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a' }));
+    expect(props.saveCloudWorkflowNow).not.toHaveBeenCalled();
+    expect(props.retryCloudSave).not.toHaveBeenCalled();
+    expect(success).toHaveBeenCalledOnce();
+    vi.doUnmock('../features/export/exportSpecs');
   });
 
   it('create the row of a cloud draft instead of saving it', async () => {

@@ -14,7 +14,7 @@ import * as Y from 'yjs';
 import { RoomSync } from '../collab/roomSync';
 import { roomContentId } from '../collab/yjsDoc';
 import { arrived, node, roomHost, roomNodes, roomOf, tabNodes, workflow, type TabRef } from './helpers/roomHost';
-import { Client, nodesOf, rng, roomNodesOf, rowNodesOf, seedRow, Sim, startClock, installSim } from './helpers/roomSim';
+import { Client, nodesOf, rng, ROOM, roomNodesOf, rowNodesOf, seedRow, Sim, startClock, installSim } from './helpers/roomSim';
 
 vi.mock('../state/logging', () => ({ logError: () => undefined }));
 
@@ -46,12 +46,29 @@ async function member(sim: Sim, key: string, user = key): Promise<Client> {
   return client;
 }
 
-/** Someone opens the share link. */
-async function guest(sim: Sim, key: string, kind: 'guest' | 'viewer' = 'guest'): Promise<Client> {
+/** Someone opens the share link. `account`: they are signed in to a team of their own. */
+async function guest(sim: Sim, key: string, kind: 'guest' | 'viewer' = 'guest', account = false): Promise<Client> {
   const client = new Client(sim, key, kind);
+  client.account = account;
   await client.boot();
   await sim.until(`${key} is in the session`, () => client.connection.synced && Boolean(client.tab));
   await sim.step(1000);
+  return client;
+}
+
+/**
+ * Someone opens the share link on a line that is dead before the room's
+ * content ever arrives: the invitation is redeemed over HTTP, the socket opens
+ * and nothing passes through it.
+ */
+async function guestWithoutARoom(sim: Sim, key: string, account = false): Promise<Client> {
+  const client = new Client(sim, key, 'guest');
+  client.account = account;
+  client.dieLine();
+  await client.boot();
+  await sim.until(`${key} has the invitation`, () => Boolean(client.tab));
+  await sim.step(2000);
+  expect(client.connection.synced).toBe(false);
   return client;
 }
 
@@ -65,7 +82,7 @@ async function live(sim: Sim, client: Client): Promise<void> {
 const undo = (client: Client) => act(async () => { client.api.current!.history.undo(); });
 const stateOf = (client: Client) => client.api.current!.saveStateOf('wf');
 const notices = (client: Client) => client.m.notifications.getNotificationsSnapshot().map(notice => notice.title);
-const room = (sim: Sim) => roomNodesOf(sim.room('team_wf'));
+const room = (sim: Sim) => roomNodesOf(sim.room(ROOM));
 const refusals = (sim: Sim) => sim.log.filter(line => line.includes('refused 409')).length;
 const end = async (...clients: Client[]) => { for (const client of clients) if (client.alive) await client.kill(); };
 
@@ -454,18 +471,243 @@ describe('people who come by a share link, as they are today', () => {
     await end(gus);
   }, 120_000);
 
+  it('K14 without a revision in the join answer: the guest takes the room, whatever its age', async () => {
+    const sim = start(43, { a: '1', b: '1' });
+    sim.joinRevision = null;
+    const ann = await member(sim, 'ann'); await live(sim, ann);
+    ann.set('a', 'in-session'); await sim.step(4000);
+    ann.leave(); await sim.step(500);
+    ann.set('b', 'saved-later'); await sim.step(4000);
+    await ann.kill();
+
+    const gus = await guest(sim, 'gus'); await sim.step(3000);
+    expect(gus.dialogs()).toHaveLength(0);
+    expect(nodesOf(gus.tab)).toEqual({ a: 'in-session', b: '1' });
+    expect(room(sim)).toEqual({ a: 'in-session', b: '1' });
+    expect(rowNodesOf(sim)).toEqual({ a: 'in-session', b: 'saved-later' });
+    await end(gus);
+  }, 120_000);
+
+  it('K15 the guest\'s line fails before the first sync and a member saves meanwhile: the guest takes the room', async () => {
+    const sim = start(44, { a: '1', b: '1' });
+    const ann = await member(sim, 'ann'); await live(sim, ann);
+    const gus = await guestWithoutARoom(sim, 'gus');
+    expect(nodesOf(gus.tab)).toEqual({ a: '1', b: '1' });
+
+    ann.set('a', 'ann-while-away'); ann.add('d', 'ann-new'); await sim.step(4000);
+    const saved = { a: 'ann-while-away', b: '1', d: 'ann-new' };
+    expect(rowNodesOf(sim)).toEqual(saved);
+    ann.leave(); await sim.step(500); await ann.kill(); await sim.step(500);
+
+    gus.goOnline(); await sim.step(8000);
+    expect(gus.dialogs()).toHaveLength(0);
+    expect(nodesOf(gus.tab)).toEqual(saved);
+    expect(room(sim)).toEqual(saved);
+    expect(rowNodesOf(sim)).toEqual(saved);
+
+    // The member who joins next finds the member's own work, not the guest's old tab.
+    const dora = await member(sim, 'dora'); await live(sim, dora); await sim.step(4000);
+    expect(nodesOf(dora.tab)).toEqual(saved);
+    expect(rowNodesOf(sim)).toEqual(saved);
+    await end(gus, dora);
+  }, 180_000);
+
+  /** A guest with an account of their own leaves the session, a member saves and goes, the guest comes back alone. */
+  async function guestComesBack(seed: number, duringThePause?: (gus: Client) => void) {
+    const sim = start(seed, { a: '1', b: '1' });
+    const ann = await member(sim, 'ann'); await live(sim, ann);
+    const gus = await guest(sim, 'gus', 'guest', true);
+    gus.leave(); await sim.step(1000);
+    duringThePause?.(gus);
+    await sim.step(2000);
+    ann.set('a', 'ann-after-the-guest'); await sim.step(4000);
+    const saved = rowNodesOf(sim);
+    return { sim, ann, gus, saved };
+  }
+
+  it('K16 a guest who comes back with the tab they left: it takes the room and nothing of the member\'s is replaced', async () => {
+    const { sim, ann, gus, saved } = await guestComesBack(45);
+    ann.leave(); await sim.step(500); await ann.kill(); await sim.step(500);
+
+    gus.share(); await gus.settled(); await sim.step(8000);
+    expect(gus.dialogs()).toHaveLength(0);
+    expect(nodesOf(gus.tab)).toEqual(saved);
+    expect(room(sim)).toEqual(saved);
+    expect(rowNodesOf(sim)).toEqual(saved);
+    await end(gus);
+  }, 180_000);
+
+  it('K17 a guest who edited during the pause and comes back while the member is there: they are asked, and keep theirs', async () => {
+    const { sim, ann, gus, saved } = await guestComesBack(46, one => one.add('g', 'guest-in-the-pause'));
+    gus.share(); await gus.settled(); await sim.step(8000);
+
+    const [question] = gus.dialogs();
+    expect(question).toBeDefined();
+    expect(String(question.title)).toBe('Two versions of this workflow');
+    gus.answer(question.choices!.find(choice => String(choice.label) === "Use the session's version")!.value);
+    await sim.step(8000);
+
+    expect(nodesOf(gus.tab)).toEqual(saved);
+    expect(room(sim)).toEqual(saved);
+    expect(rowNodesOf(sim)).toEqual(saved);
+    // What they had is still open, in a tab of its own.
+    const copies = gus.api.current!.workflows.filter(wf => wf.id !== 'wf').map(nodesOf);
+    expect(copies).toContainEqual({ a: '1', b: '1', g: 'guest-in-the-pause' });
+    await end(ann, gus);
+  }, 180_000);
+
+  it('K18 the same guest, alone, keeps theirs: the room names no saved revision, and the next member is asked', async () => {
+    const { sim, ann, gus } = await guestComesBack(47, one => one.add('g', 'guest-in-the-pause'));
+    ann.leave(); await sim.step(500); await ann.kill(); await sim.step(500);
+    const saved = rowNodesOf(sim);
+    gus.share(); await gus.settled(); await sim.step(8000);
+
+    const [question] = gus.dialogs();
+    expect(question).toBeDefined();
+    gus.answer(question.choices!.find(choice => String(choice.label) === 'Keep mine')!.value);
+    await sim.step(8000);
+    // Their own version is in the room now, and the saved row is untouched.
+    const theirs = { a: '1', b: '1', g: 'guest-in-the-pause' };
+    expect(nodesOf(gus.tab)).toEqual(theirs);
+    expect(room(sim)).toEqual(theirs);
+    expect(rowNodesOf(sim)).toEqual(saved);
+
+    // A member who joins is asked: nobody can name a saved revision this room holds.
+    const dora = await member(sim, 'dora'); await live(sim, dora); await sim.step(5000);
+    expect(dora.dialogs()).toHaveLength(1);
+    expect(nodesOf(dora.tab)).toEqual(saved);
+    expect(room(sim)).toEqual(theirs);
+    expect(rowNodesOf(sim)).toEqual(saved);
+    await end(gus, dora);
+  }, 180_000);
+
+  it('K19 the members emptied the workflow and saved: a guest from before does not refill the room', async () => {
+    const sim = start(48, { a: '1', b: '1' });
+    const ann = await member(sim, 'ann'); await live(sim, ann);
+    const gus = await guest(sim, 'gus', 'guest', true);
+    gus.leave(); await sim.step(1000);
+    ann.del('a'); ann.del('b'); await sim.step(5000);
+    expect(rowNodesOf(sim)).toEqual({});
+    expect(room(sim)).toEqual({});
+    // Nobody is left in the room: the guest is alone with it.
+    ann.leave(); await sim.step(500); await ann.kill(); await sim.step(1000);
+
+    gus.share(); await gus.settled(); await sim.step(8000);
+    expect(gus.dialogs()).toHaveLength(0);
+    expect(nodesOf(gus.tab)).toEqual({});
+    expect(room(sim)).toEqual({});
+    expect(rowNodesOf(sim)).toEqual({});
+    await end(gus);
+  }, 180_000);
+
+  for (const account of [false, true]) {
+    it(`K20 a guest${account ? ' with an account' : ''} whose connection is down: their work is shown as not sent, and goes out when it is back`, async () => {
+      const sim = start(49, { a: '1', b: '1' });
+      const ann = await member(sim, 'ann'); await live(sim, ann);
+      const gus = await guest(sim, 'gus', 'guest', account);
+      expect(stateOf(gus)).toBe('saved');
+
+      gus.goOffline(); await sim.step(2000);
+      gus.add('g1', 'offline-1'); await sim.step(40_000, 200);
+      gus.add('g2', 'offline-2'); await sim.step(60_000, 200);
+
+      expect(stateOf(gus)).toBe('unsent');
+      expect(gus.api.current!.dirtyIds.has('wf')).toBe(true);
+      const leaving = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(leaving);
+      expect(leaving.defaultPrevented).toBe(true);
+
+      // However long the reconnect takes (the backoff grows while the line is down).
+      gus.goOnline();
+      await sim.until('the guest is in the session again', () => gus.connection.synced, 120_000);
+      await sim.step(2000, 100);
+      const both = { a: '1', b: '1', g1: 'offline-1', g2: 'offline-2' };
+      expect(stateOf(gus)).toBe('saved');
+      expect(room(sim)).toEqual(both);
+      expect(nodesOf(ann.tab)).toEqual(both);
+      await end(ann, gus);
+    }, 180_000);
+  }
+
   it('K21 a viewer who joins a room that holds something takes it and writes nothing', async () => {
     const sim = start(42, { a: '1', b: '1' });
     const ann = await member(sim, 'ann'); await live(sim, ann);
     ann.set('a', 'ann-1'); await sim.step(4000);
     const revision = sim.rows.get('wf')!.updatedAt;
-    const updates = sim.room('team_wf').storage.length;
+    const updates = sim.room(ROOM).storage.length;
 
     const vic = await guest(sim, 'vic', 'viewer'); await sim.step(3000);
     expect(nodesOf(vic.tab)).toEqual({ a: 'ann-1', b: '1' });
     expect(room(sim)).toEqual({ a: 'ann-1', b: '1' });
-    expect(sim.room('team_wf').storage.length).toBe(updates);
+    expect(sim.room(ROOM).storage.length).toBe(updates);
     expect(sim.rows.get('wf')!.updatedAt).toBe(revision);
     await end(ann, vic);
   }, 120_000);
+
+  /** A guest opens the link while nobody is there, works and leaves; then a member joins. */
+  async function guestAlone(seed: number, savedMeanwhile: boolean) {
+    const sim = start(seed, { a: '1', b: '1' });
+    const gus = await guest(sim, 'gus');
+    gus.add('g', 'guest-work'); await sim.step(4000);
+    expect(room(sim)).toEqual({ a: '1', b: '1', g: 'guest-work' });
+    await gus.kill(); await sim.step(1000);
+    if (savedMeanwhile) {
+      const cat = await member(sim, 'cat');
+      cat.set('b', 'cat-outside'); await sim.step(4000);
+      await cat.kill(); await sim.step(500);
+    }
+    return { sim, saved: rowNodesOf(sim) };
+  }
+
+  it('K25 the row has not moved since the guest joined: the member who joins takes the guest\'s work', async () => {
+    const { sim, saved } = await guestAlone(50, false);
+    const dora = await member(sim, 'dora'); await live(sim, dora); await sim.step(5000);
+
+    expect(dora.dialogs()).toHaveLength(0);
+    expect(nodesOf(dora.tab)).toEqual({ ...saved, g: 'guest-work' });
+    await sim.step(5000);
+    expect(rowNodesOf(sim)).toEqual({ ...saved, g: 'guest-work' });
+    await end(dora);
+  }, 180_000);
+
+  it('K25 the row was saved after the guest joined: the member is asked, and nothing is replaced unasked', async () => {
+    const { sim, saved } = await guestAlone(51, true);
+    const revision = sim.rows.get('wf')!.updatedAt;
+    const dora = await member(sim, 'dora'); await live(sim, dora); await sim.step(5000);
+
+    expect(dora.dialogs()).toHaveLength(1);
+    expect(nodesOf(dora.tab)).toEqual(saved);
+    expect(rowNodesOf(sim)).toEqual(saved);
+    expect(sim.rows.get('wf')!.updatedAt).toBe(revision);
+    await end(dora);
+  }, 180_000);
+
+  it('K26 work a guest did before the first sync is shown as not sent, and closing its tab asks', async () => {
+    const sim = start(52, { a: '1', b: '1' });
+    const ann = await member(sim, 'ann'); await live(sim, ann);
+    const gus = await guestWithoutARoom(sim, 'gus');
+    expect(stateOf(gus)).toBe('saved');
+
+    gus.add('g', 'typed-before-the-room'); await sim.step(2000);
+    expect(stateOf(gus)).toBe('unsent');
+    const leaving = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(true);
+    await end(ann, gus);
+  }, 180_000);
+
+  it('K26 work a guest with an account did after Stop collaboration is shown as not sent', async () => {
+    const sim = start(53, { a: '1', b: '1' });
+    const ann = await member(sim, 'ann'); await live(sim, ann);
+    const gus = await guest(sim, 'gus', 'guest', true);
+    gus.leave(); await sim.step(2000);
+    expect(stateOf(gus)).toBe('saved');
+
+    gus.add('g', 'typed-after-stopping'); await sim.step(2000);
+    expect(stateOf(gus)).toBe('unsent');
+    const leaving = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(true);
+    await end(ann, gus);
+  }, 180_000);
 });

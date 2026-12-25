@@ -147,9 +147,14 @@ def test_sv_workflow_alias_environment_metadata_is_available(builtin_registry: N
         "delly",
         "htslib",
     ]
-    assert list(workflow_to_environment_plan({"nodes": [{"id": "sniffles2", "type": "sniffles2_call"}]}, builtin_registry).all_packages) == [
-        "sniffles"
-    ]
+    # Sniffles 2.5.3 runs in an environment of its own, which asks for python
+    # too: its package sets no ceiling, so a solver left free would give it the
+    # newest interpreter instead of the app's.
+    sniffles_plan = workflow_to_environment_plan(
+        {"nodes": [{"id": "sniffles2", "type": "sniffles2_call"}]}, builtin_registry,
+    )
+    assert sniffles_plan.default_packages == ()
+    assert sniffles_plan.named_environments == (("sniffles", ("python", "sniffles")),)
 
 
 def test_sv_stats_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:

@@ -12,8 +12,8 @@ import {
   decideFirstSync, mergeRoomContent, type FirstSyncFacts, type RoomAnswer, type RoomQuestion, type RoomRole,
 } from './firstSync';
 import {
-  docContentId, docToWorkflow, isRoomEmpty, moveLegacyGroupsIntoNodes, readRoomStamp, roomContentId, roomWorkflowName,
-  workflowToDoc, type RoomContent,
+  docContentId, docToWorkflow, isRoomEmpty, markRoomUnsaved, moveLegacyGroupsIntoNodes, readRoomStamp, roomContentId,
+  roomWorkflowName, workflowToDoc, writeRoomStamp, type RoomContent,
 } from './yjsDoc';
 
 /** How long an empty room is left to whoever else is in it before the tab goes on without content from them. */
@@ -35,6 +35,12 @@ export interface RoomHost {
    * it, the tab as it is when the room opens.
    */
   openedWith?: () => Workflow | null;
+  /**
+   * The revision of the saved workflow the invitation handed over, where it
+   * said (a cloud guest). It is what the age of that tab is judged by, and
+   * what the guest writes into a room they fill.
+   */
+  handedRevision?: () => string | undefined;
   /**
    * Puts what the room holds into that tab: `change` is applied to the tab as
    * it is when the change lands, which may hold changes not drawn yet.
@@ -186,6 +192,14 @@ export class RoomSync {
   // The tab as it was when the room was opened: what it held before any edit
   // made while waiting for the room.
   private startTab: Workflow | null = null;
+  /**
+   * The tab started from what an invitation handed over at this opening of the
+   * room. Only then is a guest's start content something the room is known to
+   * have held, and only then does the website's revision describe it; a guest
+   * who comes back after a pause is judged like everyone else on that side, by
+   * what the tab and the room last held together.
+   */
+  private fromInvite = false;
 
   constructor(
     readonly doc: Y.Doc,
@@ -200,7 +214,9 @@ export class RoomSync {
 
   /** `synced`: the room's content is already in the document. */
   start(synced: boolean): void {
-    this.startTab = this.host.openedWith?.() ?? this.host.getWorkflow();
+    const handed = this.host.openedWith?.() ?? null;
+    this.fromInvite = handed !== null;
+    this.startTab = handed ?? this.host.getWorkflow();
     if (synced) this.markSynced();
   }
 
@@ -480,12 +496,21 @@ export class RoomSync {
     // something the room held too (nothing at all, what the invitation handed
     // over, or what the tab held when it last matched this room). What the tab
     // left with unconfirmed counts once the room is seen to hold exactly that.
+    //
+    // A cloud guest's start content counts only at the opening that followed
+    // the join answer: that answer handed the content over and said which
+    // saved revision it is. A guest who comes back later brings a tab of
+    // unknown age, like anybody else. The role stays in the condition:
+    // openedWith answers for a local guest too, whose first sync does not
+    // change (D-01 is open).
+    const guestOfInvite = this.host.role() === 'cloudGuest' && this.fromInvite;
+    const revision = guestOfInvite ? this.host.handedRevision?.() : undefined;
     const start = this.startTab;
-    if (!start) return { content: null, changed: true };
+    if (!start) return { content: null, changed: true, revision };
     const startContent = roomContentId(start);
-    const shared = isBlank(start) || this.host.role() === 'cloudGuest' || this.host.matched() === startContent
+    const shared = isBlank(start) || guestOfInvite || this.host.matched() === startContent
       || (this.host.leftUnconfirmed() === startContent && docContentId(this.doc, start) === startContent);
-    return shared ? { content: start, changed: startContent !== tabContent } : { content: null, changed: true };
+    return shared ? { content: start, changed: startContent !== tabContent, revision } : { content: null, changed: true, revision };
   }
 
   private facts(tab: Workflow, others: number | null): FirstSyncFacts {
@@ -577,7 +602,29 @@ export class RoomSync {
 
   private push(tab: Workflow): void {
     workflowToDoc(tab, this.doc);
+    if (this.host.role() === 'cloudGuest') this.stampGuestPush();
     this.bind();
+  }
+
+  /**
+   * What a guest's own content says about the save the room now holds. A guest
+   * has no row, so nothing else would ever stamp this room, and no stamp at all
+   * means something else: a room without one that nobody is in counts as
+   * abandoned, and the next team member's saved row would replace the guest's
+   * work without a question.
+   *
+   * With the invitation's revision the stamp is true as written: the website
+   * said that this content is that revision, so the room is that revision plus
+   * whatever the guest edited since. Otherwise (a guest who came back and kept
+   * theirs, a website that names no revision) nobody can name a saved revision
+   * this room holds, and whoever joins is asked.
+   *
+   * Called while startTab is still set, before bind() clears it.
+   */
+  private stampGuestPush(): void {
+    const revision = this.fromInvite ? this.host.handedRevision?.() : undefined;
+    if (revision && this.startTab) writeRoomStamp(this.doc, { revision, content: roomContentId(this.startTab) });
+    else markRoomUnsaved(this.doc);
   }
 
   private adopt(tab: Workflow): void {

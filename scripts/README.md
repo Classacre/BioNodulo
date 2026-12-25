@@ -16,7 +16,7 @@ whether it stays.
 | --- | --- | --- | --- |
 | `gen_node_index.py` | Writes `node_index.json`, `node_metadata.json` and `node_deferred_imports.json`; `--check` detects drift | gate | `make catalog`, CI, desktop release, tests |
 | `compile_catalog.py` | Writes the catalog lock whose `catalog_digest` the release gives the worker image and the website; `--check` detects drift. Run it after `gen_node_index.py` | gate | `make catalog`, CI, tests |
-| `check_node_environments.py` | Asks the solver about each node's packages and installs nothing. Needs the channels. `--write-names` refreshes `tests/fixtures/conda_packages.json` | gate | `.github/workflows/audit.yml` (weekly) |
+| `check_node_environments.py` | Asks the solver about each node's packages, and about each named environment with all of its nodes in one workflow; installs nothing. Needs the channels. `--write-names` refreshes the package names and the exact versions in `tests/fixtures/conda_packages.json` | gate | `.github/workflows/audit.yml` (weekly) |
 | `audit_template_environment_locks.py` | Every bundled template resolves to a committed environment lock | gate | `make`, CI, tests |
 | `mypy_ratchet.py` | The mypy error count may not grow | gate | `make typecheck`, CI |
 | `secret_scan_range.py` | Which commits the secret scan of a push or pull request reads, merged ones included | gate | `.github/workflows/secret-scan.yml`, `tests/ci` |

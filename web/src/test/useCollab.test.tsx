@@ -10,7 +10,7 @@ import { RoomDocs } from '../collab/roomDocs';
 import type { CollabUser } from '../collab/types';
 import { MAX_REFUSED_RENEWALS, TOKEN_RENEW_BEFORE_MS, useCollab } from '../collab/useCollab';
 
-const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'local' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
+const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'local' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example', ROOM_PROTOCOL: 2 }));
 const auth = vi.hoisted(() => ({ getToken: vi.fn<() => string | null>(), ownSession: () => null }));
 const logging = vi.hoisted(() => ({ logError: vi.fn() }));
 const website = vi.hoisted(() => {
@@ -443,6 +443,79 @@ describe('a room on the cloud transport', () => {
     expect(provider.params).toEqual({ token: 'first', session_id: result.current.localSessionId });
   });
 
+  it('asks for the room of the protocol this editor speaks', async () => {
+    website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
+    await openRoom();
+    expect(website.getCollabClientToken).toHaveBeenCalledWith('workflow-1');
+  });
+
+  // The website can answer another room for one workflow: it was rolled back
+  // to a build from before room protocols while this page was open, or forward
+  // again. A token opens only the room it names, so renewals would go on asking
+  // for tokens that never fit.
+  it('meets the other room afresh when a renewal names another one than the open connection is in', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
+    const { result, provider } = await openRoom();
+    act(() => provider.connect());
+    const doc = result.current.room?.doc;
+
+    vi.setSystemTime(Date.now() + 2 * 3_600_000);
+    website.getCollabClientToken.mockResolvedValue({ ...minted('second', 3_600_000), room: 'team:workflow-1_p3' });
+    await act(async () => { provider.fail(); await Promise.resolve(); });
+
+    await waitFor(() => expect(opened()).toHaveLength(2));
+    expect(provider.disconnect).toHaveBeenCalled();
+    expect(opened()[1].doc).not.toBe(doc);
+    expect(docs.get('workflow-1')?.doc).toBe(opened()[1].doc);
+  });
+
+  it('keeps the connection when a renewal names the room it is in', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
+    const { provider } = await openRoom();
+    act(() => provider.connect());
+    vi.setSystemTime(Date.now() + 2 * 3_600_000);
+    website.getCollabClientToken.mockResolvedValueOnce(minted('second', 3_600_000));
+    await act(async () => { provider.fail(); await Promise.resolve(); });
+    await waitFor(() => expect(provider.params.token).toBe('second'));
+    expect(opened()).toHaveLength(1);
+  });
+
+  // No cloud room confirms anything, so what can be said is only that the
+  // room's content arrived after the last write and the room has spoken since.
+  it('counts what was written while no connection had the room\'s content as not sent', async () => {
+    website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
+    const { provider } = await openRoom();
+    const delivery = docs.get('workflow-1')!.delivery;
+    provider.doc.getMap('nodes').set('offline', { id: 'offline' });
+    expect(delivery.unsent).toBe(true);
+
+    act(() => provider.connect());
+    expect(delivery.unsent).toBe(false);
+    // Arrived, and the room has said nothing since: not carried yet.
+    expect(delivery.carried).toBe(false);
+    act(() => provider.answer());
+    expect(delivery.carried).toBe(true);
+
+    provider.doc.getMap('nodes').set('typed', { id: 'typed' });
+    act(() => provider.emit('connection-close', null));
+    expect(delivery.unsent).toBe(true);
+  });
+
+  it('counts what it wrote as not sent when its tab leaves the screen, whose close event nothing hears', async () => {
+    website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
+    const { provider, unmount } = await openRoom();
+    act(() => provider.connect());
+    act(() => provider.answer());
+    const delivery = docs.get('workflow-1')!.delivery;
+    provider.doc.getMap('nodes').set('typed', { id: 'typed' });
+    expect(delivery.unsent).toBe(false);
+
+    unmount();
+    expect(delivery.unsent).toBe(true);
+  });
+
   it('is not in sync by an answer meant for somebody else, which a cloud room may send to everyone, while the content is missing', async () => {
     website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
     const { result, provider } = await openRoom();
@@ -564,7 +637,7 @@ describe('a room on the cloud transport', () => {
     const guest = (overrides: Partial<CloudInviteSession> = {}): CloudInviteSession => ({
       workflowId: 'workflow-1', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
       room: 'team:workflow-1', roomToken: 'guest-token', roomHost: 'guests.example', roomExpiresAt: Date.now() + 3_600_000,
-      renewalToken: 'bns_first', name: 'Guest', ...overrides,
+      renewalToken: 'bns_first', rowRevision: null, name: 'Guest', ...overrides,
     });
     // The website sends the credential under both names until the editor it serves reads the new one.
     const renewed = (token: string, renewalToken: string) => ({

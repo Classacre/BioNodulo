@@ -47,7 +47,8 @@ describe('what a tab says about its work', () => {
     expect(cloudSaveState({ key: 'k', phase: 'error', gone: true }, false)).toBe('gone');
 
     expect(['saved', 'pending', 'saving'].map(state => needsAttention(state as TabSave['state']))).toEqual([false, false, false]);
-    expect(['error', 'conflict', 'gone', 'signedOut'].map(state => needsAttention(state as TabSave['state']))).toEqual([true, true, true, true]);
+    expect(['error', 'conflict', 'gone', 'signedOut', 'unsent'].map(state => needsAttention(state as TabSave['state'])))
+      .toEqual([true, true, true, true, true]);
   });
 
   it('names where it is stored and since when, or what went wrong', async () => {
@@ -63,6 +64,9 @@ describe('what a tab says about its work', () => {
     expect(saveStateText({ state: 'error', where: 'local' }, t, 'en')).toMatch(/^Not saved: this computer refused to store it/);
     expect(saveStateText({ state: 'error', where: 'cloud' }, t, 'en')).toBe('Not saved: the save to the cloud failed');
     expect(saveStateText({ state: 'signedOut', where: 'cloud' }, t, 'en')).toBe('Not saved to the cloud: kept in this browser until you sign in');
+    // Work of a share-link guest that the shared session does not hold.
+    expect(saveStateText({ state: 'unsent', where: 'shared' }, t, 'en'))
+      .toBe('Not in the shared session yet: this work is only in this page. It is sent while you are in the session and connected.');
   });
 });
 
@@ -82,6 +86,7 @@ describe('a local tab and its close question', () => {
 
   function closeHost(result: { current: ReturnType<typeof useWorkflow> }): TabCloseHost {
     return {
+      cloud: false,
       workflows: result.current.workflows,
       scope: LOCAL_BROWSER_STORAGE_SCOPE,
       t: i18n.t.bind(i18n),
@@ -136,6 +141,34 @@ describe('a local tab and its close question', () => {
     } finally {
       setItem.mockRestore();
     }
+  });
+
+  // A guest's tab of a shared workflow: the row belongs to another team, so no
+  // save can keep it and the question offers a copy for this computer.
+  it('asks about a shared tab whose work the session does not hold, and keeps it as a copy', async () => {
+    seed(['a']);
+    const { result } = editor();
+    const saved: string[] = [];
+    const copies: string[] = [];
+    const host: TabCloseHost = {
+      ...closeHost(result),
+      cloud: true,
+      saveStateOf: () => 'unsent',
+      keptAsDownload: state => state === 'unsent',
+      save: async (wf, state) => { (state === 'unsent' ? copies : saved).push(wf.id); },
+    };
+
+    let closing!: Promise<void>;
+    act(() => { closing = closeWorkflowTabs(['a'], host); });
+    await act(async () => { await vi.waitFor(() => expect(getDialogSnapshot()).toHaveLength(1)); });
+    const [question] = getDialogSnapshot();
+    expect(question.message)
+      .toBe('Not in the shared session yet: this work is only in this page. It is sent while you are in the session and connected.');
+    act(() => resolveDialog(question.id, 'save'));
+    await act(() => closing);
+
+    expect(copies).toEqual(['a']);
+    expect(saved).toEqual([]);
   });
 
   it('makes leaving the page ask only while a tab holds work that is not stored', () => {

@@ -83,6 +83,26 @@ export const collabConnectionAtom = atom<CollabConnection>(NO_COLLAB_CONNECTION)
 /** The workflows whose room asked a question that waits for an answer: open, or closed without one. */
 export const collabUnansweredAtom = atom<readonly string[]>([]);
 
+/**
+ * Where the work of a guest who came by a share link is. Their tab has no row
+ * of its own and nothing of theirs is stored anywhere in the editor: the
+ * shared session is the only place it goes, so only the room can say whether
+ * it got there.
+ * - `sent`: while the tab is bound to its room, whether the room holds
+ *   everything written here. False while a connection is down, and from a
+ *   connection that closed without another word from the room.
+ * - `key`: while the tab is not bound (before the first sync, while a question
+ *   waits, after Stop collaboration), the workflowSaveKey of what the tab and
+ *   the room, or the invitation, last agreed on. A tab that holds anything
+ *   else holds work no document counts.
+ */
+export type CollabGuestWork =
+  | { id: string; sent: boolean }
+  | { id: string; key: string };
+
+/** Null while no guest session is open. Written by the collaboration unit. */
+export const collabGuestWorkAtom = atom<CollabGuestWork | null>(null);
+
 /** Who the backend says is in a room (local transport only; elsewhere the room's own presence is used). */
 export const collabPresenceAtom = atom<LivePresenceUser[]>([]);
 

@@ -42,15 +42,45 @@ names in conda-forge or bioconda, and the programs it starts in
 `REQUIRED_EXECUTABLES`. A program that `EXECUTABLE_TO_CONDA_PACKAGE`
 (`bionodulo/environments/constants.py`) lists adds its package; any other
 program is taken to come with a package the node names, and only for a node that
-names none does it count as the package of its own name. Versions stand in
-`PACKAGE_MIN_VERSIONS`, one for the whole library; a tool that cannot be
-installed with them gets an environment of its own (`ENVIRONMENT = {"type":
-"pixi", "name": "..."}`) and its versions in `ENVIRONMENT_PACKAGE_VERSIONS`.
+names none does it count as the package of its own name.
+
+### The version of its tool
+
+A node names the version of each package it needs in `PACKAGE_CONSTRAINTS`,
+`PACKAGE_CONSTRAINT`, `CONDA_PACKAGE_CONSTRAINTS`, `BIOCONDA_CONSTRAINT` or
+`ENVIRONMENT["package_constraints"]`, as `samtools==1.23.1`. (`VERSION` is the
+version of the step, not of a package: for hundreds of nodes it is the number
+of the Galaxy wrapper the step was written from.)
+
+Helpers keep the one version the whole library shares, in
+`PACKAGE_MIN_VERSIONS`. The node's own tool — the package it lists first — gets
+exactly the version the node names: where that is not the shared one, the node
+runs in a named Pixi environment inside the same workflow bundle, listed in
+`bionodulo/environments/tool_versions.py`. Two steps of one workflow can
+therefore use two releases of the same tool.
+
+So, to give a node another release of its tool:
+
+1. Name that version in one of the fields above.
+2. Run the tests. `tests/environments/test_node_versions.py` says which node
+   and which package did not get the version it names, and what to do.
+3. If the answer is a new environment, add one line to
+   `TOOL_ENVIRONMENT_VERSIONS` (the tool first, then any helper that needs a
+   version of its own, with the reason above it) and run
+   `python scripts/check_node_environments.py --write-names`.
+
+A node whose tool no channel has is marked `DEPRECATED` with a message that
+says so, never removed. A node whose version a tool's channel no longer offers
+is named by the weekly check.
+
 `python scripts/check_node_environments.py --write-names` asks the solver
-whether every node can get its packages and records their names, which
-`tests/environments/test_node_packages.py` holds each node to; the weekly
-`audit.yml` runs the same check. A node whose tool no channel has is marked
-`DEPRECATED` with a message that says so, never removed.
+whether every node can get its packages, and whether every named environment
+can be installed with all of its nodes in one workflow, and records the package
+names and the exact versions it found; the tests in
+`tests/environments/` hold every node to them without a network, and the weekly
+`audit.yml` runs the same check. An environment the solver has not been asked
+about is offered for `linux-64` only, so a pin added here takes nothing away on
+macOS: outside the shipped templates the app installs nothing natively there.
 
 ## Acceptance and further work
 

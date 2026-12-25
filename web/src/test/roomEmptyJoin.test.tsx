@@ -93,7 +93,10 @@ describe('an empty room with somebody in it', () => {
   });
 
   it('does not empty a guest\'s canvas while the content is on its way', async () => {
-    const { sync, tab, shown, fill } = joiner(workflow('wf', 'Team workflow', [node('older')]), { role: () => 'cloudGuest' });
+    // A guest the invitation handed this content to: it is what the room held
+    // when the link was made, so nothing of the guest's own is in it.
+    const handed = workflow('wf', 'Team workflow', [node('older')]);
+    const { sync, tab, shown, fill } = joiner(handed, { role: () => 'cloudGuest', openedWith: () => handed });
     sync.start(true);
     await pass(EMPTY_ROOM_WAIT_MS - 500);
     expect(ids(tabNodes(tab.current))).toEqual(['older']);

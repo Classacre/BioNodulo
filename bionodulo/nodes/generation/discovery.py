@@ -19,7 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from typing import Any, Iterator, Mapping
+from typing import Any, Iterator, Mapping, TypedDict
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import yaml
@@ -365,7 +365,20 @@ def _iuc_match(url: str, inventory: IucInventory) -> tuple[IucRepository, ...]:
     return tuple(sorted(set(selected), key=lambda item: item.path))
 
 
-def discover_record(record: Mapping[str, Any], *, iuc: IucInventory | None = None) -> dict[str, object]:
+class DiscoveryRecord(TypedDict):
+    """One registry entry's audit record, written as a line of the discovery JSONL."""
+
+    schema_version: int
+    biotools_accession: str
+    biotools_uri: str
+    record_sha256: str
+    tool_types: list[str]
+    status: str
+    source_candidates: list[dict[str, object]]
+    gap_states: list[str]
+
+
+def discover_record(record: Mapping[str, Any], *, iuc: IucInventory | None = None) -> DiscoveryRecord:
     accession = record.get("biotoolsID")
     if not isinstance(accession, str) or not accession:
         raise DiscoveryError("bio.tools record has no accession")
@@ -746,11 +759,11 @@ def discover_iuc_with_official_parser(
                         macro_relative = resolved.relative_to(stage).as_posix()
                     except ValueError as error:
                         raise DiscoveryError("official parser macro path escapes the pinned staging root") from error
-                    receipt = staged.get(macro_relative)
-                    if receipt is None or _sha256(resolved.read_bytes()) != receipt["sha256"]:
+                    macro_receipt = staged.get(macro_relative)
+                    if macro_receipt is None or _sha256(resolved.read_bytes()) != macro_receipt["sha256"]:
                         raise DiscoveryError(f"official parser used an unverified macro import: {macro_relative}")
-                    if receipt not in closure:
-                        closure.append(receipt)
+                    if macro_receipt not in closure:
+                        closure.append(macro_receipt)
                 selected_model = {
                     key: model.get(key)
                     for key in ("id", "name", "version", "profile", "inputs", "outputs", "stdio", "requirements")
@@ -961,6 +974,7 @@ def discover_registry(
 
 __all__ = [
     "DiscoveryError",
+    "DiscoveryRecord",
     "IucDescriptor",
     "IucInventory",
     "IucRepository",

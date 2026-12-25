@@ -10,6 +10,7 @@ import { useMemo, useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasEditing } from '../app/useCanvasEditing';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
+import { useCanvasActions } from '../components/canvas/hooks/useCanvasActions';
 import { useConnections } from '../components/canvas/hooks/useConnections';
 import { useSubgraphView } from '../components/canvas/hooks/useSubgraphView';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
@@ -76,7 +77,17 @@ function useBench() {
     view, objectInfo: catalogue, onPushHistory, screenToFlow: point => point,
     outTypeByNodeOutput: types.outputs, inTypeByNodeInput: types.inputs,
   });
-  return { editor, view, connections };
+  // The canvas edits, for the one Quick Add commits a link through.
+  const hostRef = useRef<HTMLDivElement>(null);
+  const selectedIdsRef = useRef(new Set<string>());
+  const actions = useCanvasActions({
+    view, objectInfo: catalogue, hostRef, setRfNodes: () => undefined, selectedIdsRef,
+    onPushHistory, onBeginHistory: () => undefined, onEndHistory: () => true,
+    onNodesChange, onEdgesChange, fitView: () => undefined, revealBox: () => undefined,
+    frameAspect: () => undefined, pastePoint: () => ({ point: { x: 0, y: 0 }, centred: false }),
+    menuOpen: false, openComments: () => undefined,
+  });
+  return { editor, view, connections, actions };
 }
 
 function open(workflow: Partial<Workflow>) {
@@ -107,6 +118,13 @@ function open(workflow: Partial<Workflow>) {
       result.current.connections.onReconnectEnd(null, { id } as RFEdge);
     }),
     unpack: () => act(() => result.current.view.unpackSubgraphNode('sub')),
+    /** Drags backwards from an inner input onto empty canvas and picks a node from Quick Add. */
+    quickAdd: (target: string, targetHandle: string, dataType = 'FASTQ') => act(() => {
+      result.current.actions.addFromQuickAdd(catalogue.trimmer, {
+        flow: { x: 10, y: 10 },
+        pending: { nodeId: target, handleId: targetHandle, handleType: 'target', dataType },
+      });
+    }),
   };
 }
 
@@ -148,6 +166,36 @@ describe('a link into an input a subgraph port already feeds', () => {
 
     expect(bench.innerEdges().map(edge => edge.to.input)).toEqual(['extras']);
     expect(said()[0]).toContain('‘in1’');
+  });
+
+  // Quick Add commits its link through nodeForLink, which passes through
+  // neither onConnect nor onReconnect: the same refusal has to hold there.
+  it('is refused in the same way when Quick Add would draw it', () => {
+    const bench = open({ nodes: [hosted([PORT])] });
+    bench.enter();
+    const before = bench.host();
+
+    bench.quickAdd('sub.inner', 'reads');
+
+    expect(bench.innerEdges()).toEqual([]);
+    expect(bench.tab().nodes.map(item => item.id)).toEqual(['sub']);
+    expect(bench.host()).toBe(before);
+    expect(said()).toEqual([
+      'inner already takes this input from the subgraph input \u2018in1\u2019, which a run uses. '
+      + 'Remove that port, or draw the link into another input.',
+    ]);
+  });
+
+  it('is still made by Quick Add for an input that gathers values', () => {
+    const gathering = { name: 'in2', type: 'FASTQ', innerNodeId: 'inner', innerSlot: 'extras' };
+    const bench = open({ nodes: [hosted([PORT, gathering])] });
+    bench.enter();
+
+    bench.quickAdd('sub.inner', 'extras');
+
+    expect(bench.innerEdges().map(edge => edge.to.input)).toEqual(['extras']);
+    // The second link of a gathering input is noted, not refused.
+    expect(said()).toEqual(['Extras now has 2 links, used in the order they were drawn']);
   });
 
   it('is still made for an input that gathers values', () => {

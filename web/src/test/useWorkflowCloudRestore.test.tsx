@@ -813,7 +813,7 @@ describe('the cloud editor while no account is known', () => {
     const { store, result } = editorWithoutAccount();
     const invite: CloudInviteSession = {
       workflowId: 'shared-by-another-team', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
-      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, renewalToken: null, name: 'Guest',
+      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, renewalToken: null, rowRevision: null, name: 'Guest',
     };
     act(() => {
       result.current.updateWorkflow(0, { ...workflow('shared-by-another-team'), name: 'Their workflow', description: 'shared' });
@@ -830,7 +830,7 @@ describe('the cloud editor while no account is known', () => {
     expect(result.current.workflows.map(wf => wf.name)).toEqual(['Made while signed out']);
     const invite: CloudInviteSession = {
       workflowId: 'shared-by-another-team', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
-      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, renewalToken: null, name: 'Guest',
+      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, renewalToken: null, rowRevision: null, name: 'Guest',
     };
     // The shared workflow is put into the tab that is on screen.
     act(() => {

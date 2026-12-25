@@ -16,7 +16,7 @@ import { endSession, openLiveRoom, startSession, stored, type LiveRoom } from '.
 import { node, syncTo, workflow } from './helpers/roomHost';
 import '../i18n';
 
-vi.mock('../collab/config', () => ({ COLLAB_TRANSPORT: 'local', CLOUD_COLLAB_HOST: 'rooms.example' }));
+vi.mock('../collab/config', () => ({ COLLAB_TRANSPORT: 'local', CLOUD_COLLAB_HOST: 'rooms.example', ROOM_PROTOCOL: 2 }));
 vi.mock('../collab/useCollab', async () => ({ useCollab: (await import('./helpers/roomConnection')).useRoomConnection }));
 vi.mock('../hooks/collab/useCollabPolling', () => ({ useCollabPolling: () => undefined }));
 vi.mock('../hooks/collab/useAuth', () => ({

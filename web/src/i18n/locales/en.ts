@@ -948,6 +948,8 @@ const en = {
     badgeLinkReady: 'Collaboration link ready',
     badgeDisabled: 'Collaboration disabled',
     badgeLocalChangesSaved: 'Offline - changes saved locally',
+    badgeOfflineHosted: 'Offline - your changes are sent when the connection is back. Keep this page open.',
+    tabUnsent: 'Not in the shared session yet: this work is only in this page. It is sent while you are in the session and connected.',
     badgeSynchronizing: 'Synchronizing',
     badgeConnected: 'Connected',
     badgeReconnectingAttempt: 'Reconnecting (attempt {{count}})',

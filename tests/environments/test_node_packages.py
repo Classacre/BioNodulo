@@ -82,7 +82,9 @@ def _active_nodes(registry: NodeRegistry) -> Iterator[tuple[str, Any]]:
     ("emboss_needle", {"emboss"}),
     ("raven", {"raven-assembler"}),
     ("beacon2_analyses", {"beacon2-import"}),
-    ("gamma", {"gamma"}),
+    # GAMMA is a Python program whose package sets no ceiling on the
+    # interpreter, so its own environment asks for python as well.
+    ("gamma", {"gamma", "python"}),
     # CAT pads its tables with code of the app, started by the environment's python (N1433).
     ("cat_contigs", {"cat", "python"}),
     ("chewbbaca_allelecall", {"blast", "chewbbaca", "fasttree", "unzip", "zip"}),
@@ -257,6 +259,40 @@ def test_the_check_reads_the_packages_of_named_environments_too() -> None:
     assert check.packages_of_manifest(manifest) == {"numpy", "scipy"}
 
 
+def test_the_check_also_asks_about_every_environment_with_all_its_nodes(
+    builtin_registry: NodeRegistry,
+) -> None:
+    """A workflow may hold any of them, so the whole environment has to solve at once."""
+    environments = check.manifests_of_named_environments(builtin_registry)
+    labels = [label for labels in environments.values() for label in labels]
+    assert len(labels) == len(set(labels))
+
+    named = {
+        identity["name"]
+        for node_id, _node in _active_nodes(builtin_registry)
+        if (identity := node_environment_identity({"type": node_id}, builtin_registry)) is not None
+        and identity["name"] != "default"
+    }
+    assert set(labels) == {f"environment {name} with all its nodes" for name in named}
+
+    everything = check.manifests_to_solve(builtin_registry)
+    assert set(everything) == set(check.manifests_of_nodes(builtin_registry)) | set(environments)
+    for manifest, names in everything.items():
+        assert names == check.manifests_of_nodes(builtin_registry).get(manifest, []) + environments.get(manifest, [])
+
+
+def test_the_check_reads_the_exact_versions_a_manifest_asks_for() -> None:
+    """A range or a wildcard says nothing about one version being in a channel."""
+    plan = WorkflowEnvironmentPlan(
+        default_packages=("samtools", "argparse"), named_environments=(("old", ("numpy", "zlib", "r-base")),),
+    )
+    assert check.exact_versions_of_manifest(_manifest_text_for_plan(plan)) == {
+        "samtools": {"1.23.1"},
+        "numpy": {"2.4.4"},
+        "r-base": {"4.5.3"},
+    }
+
+
 @pytest.mark.parametrize("output, cause", [
     ("Error:   × duplicate key: `cat`\n 8 │ CAT = \"*\"", "one package written twice"),
     (
@@ -315,3 +351,5 @@ def test_the_check_records_only_the_names_the_solver_found(tmp_path: Path) -> No
     document = json.loads(path.read_text(encoding="utf-8"))
     assert document["packages"] == ["bwa", "r-data.table"]
     assert document["checked"] == "2026-01-02"
+    # r-data.table is unpinned, so the solver's answer says nothing about a version of it.
+    assert document["versions"] == {"bwa": ["0.7.19"]}

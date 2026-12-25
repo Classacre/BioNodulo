@@ -35,7 +35,7 @@ import {
 import '../i18n';
 
 // The hosted editor's rooms, except where a case is about the app's own backend.
-const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'cloud' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
+const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'cloud' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example', ROOM_PROTOCOL: 2 }));
 vi.mock('../collab/config', () => transport);
 
 // The room's connection, driven by the test: what useCollab reports. Like the

@@ -22,3 +22,18 @@ export const COLLAB_TRANSPORT: CollabTransport = (
 
 /** The Worker's host when a room token does not name one. */
 export const CLOUD_COLLAB_HOST = (import.meta.env.VITE_COLLAB_HOST || '').trim();
+
+/**
+ * What this editor means by a room's content: which maps hold what, who may
+ * seed a room, what its stamp says. The number rises whenever an editor would
+ * damage the room of the editors before it - a page that has not been reloaded
+ * writes what it holds into a room it reads differently, and the others take
+ * that for the session's work.
+ *
+ * The website gives a room of its own to each number, so editors of different
+ * ones never meet. 1 stands for every editor from before the number existed.
+ * The editor never builds a room name itself: it uses the one the website
+ * answers with, so against a website from before this number it sits in the
+ * room it always did.
+ */
+export const ROOM_PROTOCOL = 2;

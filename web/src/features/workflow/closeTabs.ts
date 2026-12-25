@@ -88,7 +88,10 @@ export async function askBeforeClosing(unsaved: readonly UnsavedTab[], t: TFunct
     ? (one ? t(allRefused ? 'workflowTabs.close.localErrorOne' : 'workflowTabs.close.unkeptOne')
       : listed(t(allRefused ? 'workflowTabs.close.localErrorMany' : 'workflowTabs.close.unkeptMany'), unsaved, t, copies))
     : one ? t(one.state === 'conflict' ? 'workflowTabs.close.conflictOne'
-      : one.state === 'gone' ? 'workflowTabs.close.goneOne' : 'workflowTabs.close.cloudErrorOne')
+      : one.state === 'gone' ? 'workflowTabs.close.goneOne'
+        // The tab of a shared workflow whose work the session does not hold:
+        // the same words its mark carries.
+        : one.state === 'unsent' ? 'collab.tabUnsent' : 'workflowTabs.close.cloudErrorOne')
       : listed(t('workflowTabs.close.cloudMany'), unsaved, t, copies);
   return choiceDialog<CloseAnswer | 'cancel'>({
     title,

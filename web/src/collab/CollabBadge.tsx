@@ -104,7 +104,16 @@ export default function CollabBadge({ currentWorkflowId, workflowNames = {} }: C
     const retrying = connecting || reconnectAttempt > 0;
     // An error that nothing is retrying has ended the room: refused, or signed out.
     if (error && !connected && !retrying) return { tone: 'error', text: t('collab.badgeOffline'), label: error };
-    if (offline && !connected) return { tone: 'neutral', text: t('collab.badgeOffline'), label: t('collab.badgeLocalChangesSaved') };
+    // In the hosted editor nothing of a session is stored on this computer:
+    // what is written while the line is down waits in the page. The desktop
+    // keeps its own words, which are true there.
+    if (offline && !connected) {
+      return {
+        tone: 'neutral',
+        text: t('collab.badgeOffline'),
+        label: t(editorMode ? 'collab.badgeOfflineHosted' : 'collab.badgeLocalChangesSaved'),
+      };
+    }
     if (retrying && !connected) {
       return {
         tone: 'warning',

@@ -27,7 +27,7 @@ import { EditorWithRoom, type Editor } from './helpers/editorWithRoom';
 import { arrived, node, roomNodes, roomOf, syncTo, tabNodes, workflow } from './helpers/roomHost';
 import '../i18n';
 
-vi.mock('../collab/config', () => ({ COLLAB_TRANSPORT: 'local', CLOUD_COLLAB_HOST: 'rooms.example' }));
+vi.mock('../collab/config', () => ({ COLLAB_TRANSPORT: 'local', CLOUD_COLLAB_HOST: 'rooms.example', ROOM_PROTOCOL: 2 }));
 vi.mock('../hooks/collab/useCollabPolling', () => ({ useCollabPolling: () => undefined }));
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 vi.mock('../settings/store', () => ({ useSettingsReady: () => true, getSetting: () => false, setSetting: () => undefined }));
