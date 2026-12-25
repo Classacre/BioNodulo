@@ -364,6 +364,9 @@ cost money. A declarative CWL step brings its own runtime and is left out too.
 
 The key does not say everything about a tool. A package without a pin counts
 as "any version", so another solve of the same environment is not seen. A
+result stored under such a free version does not say which version made it, so
+giving the node a version of its own makes the step run once more, also where
+the free solve happened to pick that very version. A
 result from the system PATH does not record which version was there. A step
 that names no package (Generic Command, and tools a person installs, such as
 Cell Ranger) keeps its key when the environment is installed: force it, or

@@ -12,10 +12,12 @@ from bionodulo.environments.lockfiles import is_env_ready
 from bionodulo.environments.plan import (
     get_environment_plan_id,
     node_environment_identity,
+    node_environment_name,
     node_packages,
     workflow_to_environment_plan,
 )
 from bionodulo.environments.store import get_env_dir
+from bionodulo.environments.tool_versions import TOOL_ENVIRONMENT_VERSIONS
 from bionodulo.execution.engine.node_policy import node_class_for
 
 if TYPE_CHECKING:
@@ -40,6 +42,14 @@ class WorkflowEnv:
     has a ``pixi.toml``, and wrapping commands in ``pixi run`` against it
     would make every node retry a solve that already failed. ``env_id`` names
     the environment the workflow's plan asks for, when isolation is on.
+
+    ``tool_bin_dirs`` are the program folders of the run's tool environments
+    -- the named environments a node was put in because of the version of its
+    tool. A step that runs in the common environment is given them on its
+    PATH, so a Shell Command or an R Script still finds a tool another step of
+    the workflow brought, which before these environments stood in the common
+    one. An environment a node's class names itself (manta, macs2) is left
+    out: its tools were not visible to such a step before either.
     """
 
     isolation: str = "auto"
@@ -47,6 +57,7 @@ class WorkflowEnv:
     manifest_path: Path | None = None
     pixi_executable: str = "pixi"
     env_id: str = ""
+    tool_bin_dirs: tuple[str, ...] = ()
 
 
 def resolve_workflow_env(executor: WorkflowExecutor, workflow: dict[str, Any]) -> WorkflowEnv:
@@ -80,6 +91,11 @@ def resolve_workflow_env(executor: WorkflowExecutor, workflow: dict[str, Any]) -
         manifest_path=manifest_path,
         pixi_executable=str(pixi_path) if pixi_path is not None else "pixi",
         env_id=env_id,
+        tool_bin_dirs=tuple(
+            str(env_dir / ".pixi" / "envs" / name / "bin")
+            for name, _packages in environment_plan.named_environments
+            if name in TOOL_ENVIRONMENT_VERSIONS
+        ),
     )
 
 
@@ -113,8 +129,11 @@ def env_prefix_for_node(registry: Any, node: dict[str, Any], workflow_env: Workf
     """Return the command prefix that runs *node* inside the run's environment."""
     if workflow_env is None or not workflow_env.ready or workflow_env.manifest_path is None:
         return []
-    node_class = node_class_for(registry, node)
-    env_spec = getattr(node_class, "ENVIRONMENT", {}) if node_class else {}
+    packages, node_class = node_packages(node, registry)
+    # The environment comes from the class the plan read, so the two cannot
+    # disagree; a class attached to the node is consulted only for the
+    # declarative runtime below, which is an exemption, not a selection.
+    env_spec = getattr(node_class or node_class_for(registry, node), "ENVIRONMENT", {})
     if _runs_its_own_runtime(env_spec):
         # This shared runtime resolves an explicitly configured, fingerprinted
         # native prefix itself. A second ambient Pixi wrapper could change
@@ -131,12 +150,31 @@ def env_prefix_for_node(registry: Any, node: dict[str, Any], workflow_env: Workf
         "--manifest-path",
         str(workflow_env.manifest_path),
     ]
-    if isinstance(env_spec, dict) and env_spec.get("type") == "pixi":
-        named_environment = str(env_spec.get("name", "")).strip()
-        if named_environment:
-            command.extend(["-e", named_environment])
+    named_environment = node_environment_name(node_class, packages)
+    if named_environment is not None:
+        command.extend(["-e", named_environment])
     command.append("--")
     return command
+
+
+def tool_bin_dirs_for_node(
+    registry: Any,
+    node: dict[str, Any],
+    workflow_env: WorkflowEnv | None,
+) -> tuple[str, ...]:
+    """Program folders of the run's tool environments that *node* may see on its PATH.
+
+    Only a step that runs in the workflow's common environment gets them: it
+    is the step that used to find every tool of the workflow beside its own,
+    and some of those tools now stand in an environment of their own. A step
+    that runs in a named environment keeps exactly what that environment has.
+    """
+    if workflow_env is None or not workflow_env.tool_bin_dirs:
+        return ()
+    packages, node_class = node_packages(node, registry)
+    if node_environment_name(node_class, packages) is not None:
+        return ()
+    return workflow_env.tool_bin_dirs
 
 
 def result_cache_key(
