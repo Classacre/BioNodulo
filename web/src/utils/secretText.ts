@@ -52,6 +52,11 @@ const NAMED_VALUES = [
   new RegExp(String.raw`${BEFORE}(?<name>${OPTION}(?:=|\s+(?!-))|${ASSIGNED})${NAMED_VALUE}`, 'gi'),
   new RegExp(String.raw`${BEFORE}(?<name>${CAMEL_CASE_OPTION}(?:=|\s+(?!-)))${NAMED_VALUE}`, 'g'),
 ];
+// {"pin_password": 1234, "a": 1}: a number that is the value of a JSON member, and the punctuation of the JSON behind it,
+// which the bare word above takes in.
+const JSON_NUMBER = String.raw`NaN|-?(?:Infinity|(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)`;
+const JSON_MEMBER_NAME = /"[ \t]*:[ \t]*$/;
+const JSON_NUMBER_VALUE = new RegExp(String.raw`^(?:${JSON_NUMBER})([,[\]{}]+)$`);
 // {\"pin_password\": 1234}: such a value ends where its member does.
 const BARE_MEMBER = new RegExp(String.raw`${BEFORE}(?<name>${SECRET_NAME}\\+["'][ \t]*[=:][ \t]*)`
   + String.raw`(?<value>${REFERENCE}(?=[\s;&"',}\]\\]|$)|[^\s;&"',}\]\\]+)`, 'gi');
@@ -82,10 +87,11 @@ const LONE_VALUE = new RegExp(String.raw`(?:"(?<double>${DOUBLE_QUOTED}+)"|'(?<s
 const VARIABLE_LINE = /[A-Z_][A-Z0-9_]*=[^=\s]/y;
 const USER_NAME_LINE = /^(?:user(?:_?name)?|login)$/i;
 const PASS_NAME = /^(?:pass|pwd)$/i;
-// What a parser met after "token:", and a yes or no after any name, are no secrets.
+// What a parser met after "token:", and a yes or no after any name, are no secrets. The brackets of JSON may stand behind
+// the latter: [{"password":null},{"a":1}].
 const TOKEN_COLON = /^token(?:\\*["'])?[ \t]*:[ \t]+$/i;
 const PLAIN_WORD = /^["']?(?:[A-Z]?[a-z]+|[A-Z]+)[.,:!?)\]]*$/;
-const NO_VALUE = /^["']?(?:yes|no|true|false|none|null)[.,:!?)\]]*$/i;
+const NO_VALUE = /^["']?(?:yes|no|true|false|none|null)[.,:!?)[\]{}]*$/i;
 
 // An authorization header in quotes, or as a quoted member, up to the closing quote; without quotes, where it may as well
 // be a sentence, the word or the list of parameters behind the scheme. The scheme's name stays.
@@ -162,13 +168,13 @@ const URL_TEXT = new RegExp(String.raw`\b(${URL_SCHEME})((?:[^\s/?#@'"<>]*@(?!sh
 const SIGNATURE_PARTS: ReadonlySet<string> = new Set(URL_SIGNATURE_PARTS);
 
 // JSON inside a line of a longer text, read as its grammar has it: in a list a value, in an object a name and a value; then
-// a comma or a closing bracket. NaN and Infinity are how Python writes such a number. A string that the end of the line
-// cuts off counts as far as it goes, without the rest of an escape. Only a bracket with a string, an object or a list
-// behind it can hold a credential.
+// a comma or a closing bracket. NaN and Infinity are how Python writes such a number, and *** without quotes is a value the
+// text rule has masked. A string that the end of the line cuts off counts as far as it goes, without the rest of an escape.
+// Only a bracket with a string, an object or a list behind it can hold a credential.
 const JSON_BLANK = String.raw`[ \t\r]*`;
 const JSON_STRING = String.raw`"[^"\\\x00-\x1f]*(?:\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4})[^"\\\x00-\x1f]*)*`;
 const JSON_VALUE = String.raw`${JSON_BLANK}(?:(?<opens>[[{])|${JSON_STRING}(?:"|(?<cut>(?:\\(?:u[0-9A-Fa-f]{0,3})?)?(?=[\r\n]|$)))`
-  + String.raw`|(?:true|false|null|NaN|-?(?:Infinity|(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?))(?![A-Za-z0-9_.+-]))`;
+  + String.raw`|(?:true|false|null|${JSON_NUMBER})(?![A-Za-z0-9_.+-])|\*\*\*)`;
 const JSON_ITEM: Readonly<Record<string, RegExp>> = {
   ']': new RegExp(JSON_VALUE, 'y'),
   '}': new RegExp(`${JSON_BLANK}${JSON_STRING}"${JSON_BLANK}:${JSON_VALUE}`, 'y'),
@@ -234,8 +240,12 @@ function namesASecret(name: string, item: unknown): boolean {
  * that does not close may as well be a bracket of the text ("[ 12 %"): what stands in it is read by itself.
  */
 export function maskJsonInside(given: string, mask: (json: string) => string): string {
-  // First, because a text cut off in front of a printed argument list may hide the bracket and the quote that it begins with.
-  const text = maskPrintedLists(given);
+  // A list without an object holds nothing that the rules for any text do not see.
+  if (!given.includes('{')) return given;
+  // The text rule reads the text first, because masking JSON may take away what it goes by. A string that ends too early, at
+  // a quote nobody escaped ({"auth":"password="x""}), would become "***" together with the word that tells what stands
+  // behind it, and a text cut off in front of a printed argument list may hide the bracket and the quote that it begins with.
+  const text = maskText(given);
   let masked = '';
   let copied = 0;
   let position = 0;
@@ -250,11 +260,10 @@ export function maskJsonInside(given: string, mask: (json: string) => string): s
     const { end, missing, brackets } = jsonFrom(text, start);
     for (const bracket of brackets) read.add(bracket);
     let json = text.slice(start, end) + missing;
-    // A list without an object holds nothing that the rules for any text do not see.
     if (!json.includes('{')) continue;
-    // JSON.parse reads neither NaN nor Infinity: they are handed on as texts.
-    if (/NaN|Infinity/.test(json)) {
-      json = json.replace(/("[^"\\]*(?:\\.[^"\\]*)*")|NaN|-?Infinity/g, (word: string, quoted?: string) => quoted ?? `"${word}"`);
+    // JSON.parse reads neither NaN nor Infinity nor a mask without quotes: they are handed on as texts.
+    if (/NaN|Infinity|\*\*\*/.test(json)) {
+      json = json.replace(/("[^"\\]*(?:\\.[^"\\]*)*")|NaN|-?Infinity|\*\*\*/g, (word: string, quoted?: string) => quoted ?? `"${word}"`);
     }
     const shown = mask(json);
     if (shown === json) continue;
@@ -565,6 +574,9 @@ function maskNamedValues(text: string): string {
     if (isNoSecret(name, escaped ?? value)) return undefined;
     // A command substitution may hold a credential itself: $(get --token x).
     if (escaped !== undefined && !isCredential(escaped) && maskNamedValues(escaped) === escaped) return undefined;
+    // What stands behind the number is still read by its members (JSON_VALUE takes the mask for a value).
+    const number = JSON_MEMBER_NAME.test(name) ? JSON_NUMBER_VALUE.exec(value) : null;
+    if (number) return `${name}${REDACTED}${number[1]}`;
     const opening = escaped === undefined ? /^["']/.exec(value)?.[0] ?? '' : `${esc}${quote}`;
     return `${name}${opening}${REDACTED}`;
   }), text);

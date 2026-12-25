@@ -436,6 +436,162 @@
    ]
   },
   {
+   "why": "a string that ends too early at a quote nobody escaped, with a password behind it",
+   "text": "{\"credentials\":\"user=bob password=\"aaaa1111\" x\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "credentials"
+   ]
+  },
+  {
+   "why": "the same behind a level",
+   "text": "INFO {\"credentials\":\"user=bob password=\"aaaa1111\" x\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "INFO ",
+    "credentials"
+   ]
+  },
+  {
+   "why": "the same with an option of a command",
+   "text": "INFO {\"key\":\"--password \"aaaa1111\" run\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "INFO ",
+    "key"
+   ]
+  },
+  {
+   "why": "the same with a header",
+   "text": "INFO {\"auth\":\"Authorization: Bearer \"aaaa1111aaaa1111\"\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "INFO ",
+    "auth"
+   ]
+  },
+  {
+   "why": "the same with the login of a curl command",
+   "text": "INFO {\"secret\":\"curl -u \"bob:aaaa1111\" http://h\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "INFO ",
+    "secret"
+   ]
+  },
+  {
+   "why": "the same in the value beside a secret's name",
+   "text": "INFO {\"name\":\"API_KEY\",\"value\":\"token=\"aaaa1111\"\"}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "INFO ",
+    "API_KEY"
+   ]
+  },
+  {
+   "why": "a number under a secret's name in front of the pair",
+   "text": "INFO {\"password\":12345678,\"name\":\"API_KEY\",\"value\":\"aaaa1111\"} end",
+   "hidden": [
+    "12345678",
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "the same in the object in front of it",
+   "text": "INFO [{\"password\":12345678},{\"name\":\"API_KEY\",\"value\":\"aaaa1111\"}] end",
+   "hidden": [
+    "12345678",
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "no password in the object in front of it",
+   "text": "INFO [{\"password\":null},{\"name\":\"API_KEY\",\"value\":\"aaaa1111\"}] end",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "null",
+    "API_KEY"
+   ],
+   "around": [
+    "INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "no password at the end of an object",
+   "text": "INFO {\"n\":1,\"password\":null} end",
+   "hidden": [],
+   "kept": [
+    "INFO {\"n\":1,\"password\":null} end"
+   ]
+  },
+  {
+   "why": "a command behind such a number",
+   "text": "INFO [{\"password\": 12345678},\"mysql -u bob -paaaa1111 db\"]{",
+   "hidden": [
+    "12345678",
+    "aaaa1111"
+   ],
+   "kept": [
+    "password",
+    "mysql"
+   ],
+   "around": [
+    "INFO [{\"password\": ",
+    "{"
+   ]
+  },
+  {
+   "why": "a pair behind a member that is masked already",
+   "text": "INFO {\"password\":***,\"name\":\"API_KEY\",\"value\":\"aaaa1111\"} end",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "API_KEY"
+   ],
+   "around": [
+    "INFO ",
+    " end"
+   ]
+  },
+  {
+   "why": "a member that is masked already with nothing else to hide",
+   "text": "INFO {\"password\":***, \"n\":1} end",
+   "hidden": [],
+   "kept": [
+    "INFO {\"password\":***, \"n\":1} end"
+   ]
+  },
+  {
    "why": "a comma too many",
    "text": "2026-01-01 INFO {\"name\":\"API_KEY\",\"value\":\"aaaa1111\",} end",
    "hidden": [

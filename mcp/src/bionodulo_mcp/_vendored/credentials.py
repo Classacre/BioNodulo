@@ -468,22 +468,25 @@ def redact_log_lines(lines: Sequence[str]) -> list[str]:
 
 # JSON inside a line of a longer text, read as its grammar has it: in a list a
 # value, in an object a name and a value; then a comma or a closing bracket.
-# NaN and Infinity are how Python writes such a number. A string that the end of
+# NaN and Infinity are how Python writes such a number, and *** without quotes is
+# a value the text rule has masked. A string that the end of
 # the line cuts off counts as far as it goes, without the rest of an escape. Only
 # a bracket with a string, an object or a list behind it can hold a credential.
 _JSON_BLANK = r"[ \t\r]*+"
 _JSON_STRING = (
     r'"[^"\\\x00-\x1f]*+(?:\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4})[^"\\\x00-\x1f]*+)*+'
 )
+_JSON_NUMBER = r"NaN|-?(?:Infinity|(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)"
 _JSON_VALUE = (
     rf"""{_JSON_BLANK}(?:(?P<opens>[\[{{])"""
     rf"""|{_JSON_STRING}(?:"|(?P<cut>(?:\\(?:u[0-9A-Fa-f]{{0,3}})?)?(?=[\r\n]|\Z)))"""
-    r"""|(?:true|false|null|NaN|-?(?:Infinity|(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?))(?![A-Za-z0-9_.+-]))"""
+    rf"""|(?:true|false|null|{_JSON_NUMBER})(?![A-Za-z0-9_.+-])|{re.escape(REDACTED)})"""
 )
 _JSON_ITEM_RES = {
     "]": re.compile(_JSON_VALUE),
     "}": re.compile(rf'{_JSON_BLANK}{_JSON_STRING}"{_JSON_BLANK}:{_JSON_VALUE}'),
 }
+_JSON_STRING_OR_MASK_RE = re.compile(rf'{_JSON_STRING}"|{re.escape(REDACTED)}')
 _JSON_NEXT_RE = re.compile(rf"{_JSON_BLANK}([,\]}}])")
 _JSON_START_RE = re.compile(rf"""\{{(?={_JSON_BLANK}")|\[(?={_JSON_BLANK}["\[{{])""")
 
@@ -497,9 +500,15 @@ def _mask_json_inside(text: str, mask: Callable[[str], str]) -> str:
     missing there is missing in the answer. A list that does not close may as
     well be a bracket of the text ("[ 12 %"): what stands in it is read by itself.
     """
-    # First, because a text cut off in front of a printed argument list may hide
-    # the bracket and the quote that it begins with.
-    text = _mask_printed_argument_lists(text)
+    # A list without an object holds nothing that the rules for any text do not see.
+    if "{" not in text:
+        return text
+    # The text rule reads the text first, because masking JSON may take away what
+    # it goes by. A string that ends too early, at a quote nobody escaped
+    # ({"auth":"password="x""}), would become "***" together with the word that
+    # tells what stands behind it, and a text cut off in front of a printed
+    # argument list may hide the bracket and the quote that the list begins with.
+    text = redact_error_text(text)
     pieces: list[str] = []
     copied = position = 0
     # The brackets a reading came by, which would read the same again. That bounds
@@ -515,12 +524,19 @@ def _mask_json_inside(text: str, mask: Callable[[str], str]) -> str:
         end, missing, brackets = _json_from(text, start)
         read.update(brackets)
         json_text = text[start:end] + missing
-        # A list without an object holds nothing that the rules for any text do not see.
-        if "{" not in json_text or (masked := mask(json_text)) == json_text:
+        if "{" not in json_text:
+            continue
+        if REDACTED in json_text:
+            json_text = _JSON_STRING_OR_MASK_RE.sub(_quote_mask, json_text)
+        if (masked := mask(json_text)) == json_text:
             continue
         pieces += (text[copied:start], masked.removesuffix(missing))
         copied = position = end
     return "".join((*pieces, text[copied:]))
+
+
+def _quote_mask(match: re.Match[str]) -> str:
+    return f'"{REDACTED}"' if match.group() == REDACTED else match.group()
 
 
 def _json_from(text: str, start: int) -> tuple[int, str, list[int]]:
@@ -1171,6 +1187,10 @@ _KEYWORD_VALUE_RE = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+# {"pin_password": 1234, "a": 1}: a number that is the value of a JSON member,
+# and the punctuation of the JSON behind it, which the bare word above takes in.
+_JSON_MEMBER_NAME_RE = re.compile(r'"[ \t]*:[ \t]*\Z')
+_JSON_NUMBER_VALUE_RE = re.compile(rf"(?:{_JSON_NUMBER})(?P<behind>[,\[\]{{}}]+)")
 # {\"pin_password\": 1234}: such a value ends where its member does.
 _BARE_MEMBER_RE = re.compile(
     rf"""(?P<name>(?<![A-Za-z0-9_./\\-]){_SECRET_NAME}\\+["'][ \t]*[=:][ \t]*)"""
@@ -1243,8 +1263,9 @@ _QUOTED_OPTION_RE = re.compile(
 _TOKEN_COLON_RE = re.compile(r"""token(?:\\*["'])?[ \t]*:[ \t]+""", re.IGNORECASE)
 _PLAIN_WORD_RE = re.compile(r"""["']?(?:[A-Z]?[a-z]+|[A-Z]+)[.,:!?)\]]*""")
 # A yes or no after any keyword says whether there is one: MySQL's "Access
-# denied for user 'admin'@'host' (using password: YES)".
-_NO_VALUE_RE = re.compile(r"""["']?(?:yes|no|true|false|none|null)[.,:!?)\]]*""", re.IGNORECASE)
+# denied for user 'admin'@'host' (using password: YES)". The brackets of JSON
+# may stand behind it: [{"password":null},{"a":1}].
+_NO_VALUE_RE = re.compile(r"""["']?(?:yes|no|true|false|none|null)[.,:!?)\[\]{}]*""", re.IGNORECASE)
 # The payload of HTTP basic authentication is the user name and password,
 # base64 encoded: short, so no other rule recognises it.
 _BASIC_AUTH_RE = re.compile(r"""(\bAuthorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/=._~-]+""", re.IGNORECASE)
@@ -1978,6 +1999,9 @@ def _mask_keyword_value(match: re.Match[str]) -> str:
     # A command substitution may hold a credential itself: $(get --token x).
     if escaped and not _is_credential(escaped) and _KEYWORD_VALUE_RE.sub(_mask_keyword_value, escaped) == escaped:
         return match.group(0)
+    # What stands behind the number is still read by its members (_JSON_VALUE takes the mask for a value).
+    if value and _JSON_MEMBER_NAME_RE.search(name) and (number := _JSON_NUMBER_VALUE_RE.fullmatch(value)):
+        return f"{name}{REDACTED}{number['behind']}"
     # A quoted value is masked up to its closing quote, which stays.
     opening = backslashes + quote if escaped else value[0] if value[0] in "\"'" else ""
     return f"{name}{opening}{REDACTED}"

@@ -156,8 +156,9 @@ def _is_a_type_name(value: Any) -> bool:
     """Whether what stands under ``type`` reads like a type and not like a credential written there.
 
     That is one name or several joined into a union, with "|" or "," between
-    them and blanks around them, as ``port_types`` reads it. The shape alone is not enough: an AWS access key id is upper case from end
-    to end, so the value rule has to leave the text as it is as well.
+    them and blanks around them, as ``port_types`` reads it. The shape alone is
+    not enough: an AWS access key id is upper case from end to end, so the value
+    rule has to leave the text as it is as well.
     """
     if not isinstance(value, str) or len(value) > _TYPE_NAME_MAX_LENGTH:
         return False
