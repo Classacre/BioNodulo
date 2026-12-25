@@ -60,7 +60,7 @@ BOTH_ODGI_KINDS = ("odgi_stats", "odgi_viz")
 
 STAND_INS = {
     # odgi 0.9.2: gfa_to_handle reads the lines as they are; handle_gfa_odgi_input (utils.cpp) takes a file for GFA when
-    # its name ends in gfa and for its own format otherwise, and every command stops on an empty graph but build.
+    # its name ends in gfa and for its own format otherwise. An empty graph stops stats, viz, sort and layout, not build.
     "odgi": """command=$1; shift
 while [ $# -gt 0 ]; do
   case "$command $1" in
