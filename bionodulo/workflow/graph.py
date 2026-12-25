@@ -548,8 +548,9 @@ class WorkflowGraph:
         what a run really does.
         """
         node = self.nodes.get(node_id, {})
-        params = node.get("params") if isinstance(node.get("params"), dict) else {}
-        widgets = node.get("widgets") if isinstance(node.get("widgets"), dict) else {}
+        raw_params, raw_widgets = node.get("params"), node.get("widgets")
+        params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
+        widgets: dict[str, Any] = raw_widgets if isinstance(raw_widgets, dict) else {}
         raw = node.get("inputs")
         held = (
             {str(name): entry.get("value") if isinstance(entry, dict) and "value" in entry else entry
