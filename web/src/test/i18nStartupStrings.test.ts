@@ -8,8 +8,13 @@
 // text that looks like a key. The palette and Quick Add draw their waiting
 // search boxes from those strings; the searches bring their own and are checked
 // once they are there. Then a part is loaded the way a surface loads it.
+//
+// One editor serves every case here, so the surfaces are visited in the order
+// a person meets them and each group of them is a case of its own with its own
+// limit. Hence '@testing-library/react/pure': the plain entry unmounts what was
+// rendered after every case, and the editor is rendered once, in a hook.
 import { createElement } from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react/pure';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildMenuItems } from '../components/canvas/canvasMenus';
 import type { MenuItem } from '../components/ui/Menu';
@@ -37,6 +42,12 @@ vi.mock('../features/nodeSearch/nodeSearches', async importOriginal => {
   await searches.file;
   return importOriginal();
 });
+
+// Compiling and loading the editor takes most of this file's time and belongs
+// to no assertion, so it waits in a hook with a limit of its own. A waitFor or
+// findBy inside a case waits for an event, never for time to pass.
+const LOAD_MS = 240_000;
+configure({ asyncUtilTimeout: 30_000 });
 
 // A few real catalogue entries, so node rows, categories and ports are drawn.
 const catalog = Object.fromEntries(Object.entries(rawMetadata as Record<string, unknown>).slice(0, 40));
@@ -102,9 +113,15 @@ function onlyStartUpStrings(): string[] {
   return extra;
 }
 
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+
 beforeAll(async () => {
   Element.prototype.scrollIntoView = vi.fn();
   localStorage.setItem('bionodulo.language', 'en');
+  // The plain entry of testing-library sets this per call; the pure one leaves
+  // it to the file, and React warns about every update made without it.
+  actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(String(input instanceof Request ? input.url : input), 'http://localhost').pathname;
     const body = replies[path] ?? {};
@@ -115,24 +132,28 @@ beforeAll(async () => {
   i18n.on('missingKey', onMissing);
 });
 
+beforeAll(async () => {
+  const { default: App } = await import('../App');
+  render(createElement(App));
+  await waitFor(() => expect(document.querySelector('nav.left-rail')).not.toBeNull(), { timeout: LOAD_MS });
+  await waitFor(() => expect(document.querySelector('.react-flow__pane')).not.toBeNull(), { timeout: LOAD_MS });
+  await settle();
+}, LOAD_MS);
+
 afterAll(() => {
   i18n.off('missingKey', onMissing);
   i18n.options.saveMissing = false;
+  cleanup();
+  actEnvironment.IS_REACT_ACT_ENVIRONMENT = false;
   vi.unstubAllGlobals();
 });
 
-const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
-
 describe('the editor with only the start-up strings', () => {
-  it('draws the shell and every start-up surface without a key', async () => {
-    const { default: App } = await import('../App');
-    render(createElement(App));
-    await waitFor(() => expect(document.querySelector('nav.left-rail')).not.toBeNull(), { timeout: 10_000 });
-    await waitFor(() => expect(document.querySelector('.react-flow__pane')).not.toBeNull(), { timeout: 10_000 });
-    await settle();
+  it('draws the shell without a key', () => {
     expectNoKeys('shell');
+  });
 
-    // The application menu and each of its submenus.
+  it('draws the application menu and each of its submenus without a key', async () => {
     const appMenuButton = document.querySelector<HTMLElement>('.app-menu-button')!;
     fireEvent.click(appMenuButton);
     const appMenu = await screen.findByRole('menu', { name: en.appMenu.label });
@@ -148,8 +169,9 @@ describe('the editor with only the start-up strings', () => {
     expectNoKeys('application menu');
     fireEvent.click(appMenuButton);
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  });
 
-    // Help, and the rail's More menu.
+  it('draws Help and the rail\'s More menu without a key', async () => {
     for (const trigger of [
       screen.getByRole('button', { name: en.helpMenu.label }),
       document.querySelector<HTMLElement>('[data-rail-more]')!,
@@ -160,8 +182,9 @@ describe('the editor with only the start-up strings', () => {
       fireEvent.click(trigger);
       await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     }
+  });
 
-    // The command palette, Quick Add and the canvas menu.
+  it('draws the command palette and Quick Add while the searches are on their way', async () => {
     await act(async () => { await executeCommand('commandPalette.open'); });
     expect(await screen.findByRole('dialog')).toHaveAccessibleName(en.commandPalette.title);
     expect(screen.getByRole('textbox', { name: en.commandPalette.searchLabel })).toHaveFocus();
@@ -170,13 +193,14 @@ describe('the editor with only the start-up strings', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     // The command opens nothing here: the canvas has no size in jsdom.
-    const quickAdd = () => act(() => openQuickAdd({ flow: { x: 0, y: 0 }, screen: { x: 40, y: 40 } }));
-    quickAdd();
+    act(() => openQuickAdd({ flow: { x: 0, y: 0 }, screen: { x: 40, y: 40 } }));
     expect(document.querySelector('.quick-add')).not.toBeNull();
     expectNoKeys('Quick Add, waiting');
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     await settle();
+  });
 
+  it('names every canvas menu row and every command without a key, and has loaded no surface part', () => {
     // The canvas menus (drawn from data; React Flow does not raise the pane's
     // context menu in jsdom): every target, one node and several, groups open and collapsed.
     const at = { x: 0, y: 0 };
@@ -205,9 +229,11 @@ describe('the editor with only the start-up strings', () => {
     expect({ where: 'commands', missing }).toEqual({ where: 'commands', missing: [] });
     expect(names.filter(name => KEY_TEXT.test(name))).toEqual([]);
 
-    // Nothing above loaded a surface part: the check ran on the start-up strings alone.
+    // Nothing above loaded a surface part: the checks ran on the start-up strings alone.
     expect(onlyStartUpStrings()).toEqual([]);
+  });
 
+  it('draws the palette and Quick Add with the searches that have arrived', async () => {
     // The searches bring the strings only they show.
     await act(async () => {
       searches.arrive();
@@ -220,11 +246,11 @@ describe('the editor with only the start-up strings', () => {
     expectNoKeys('command palette');
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    quickAdd();
+    act(() => openQuickAdd({ flow: { x: 0, y: 0 }, screen: { x: 40, y: 40 } }));
     expect(document.querySelector('.quick-add-footer')).not.toBeNull();
     await settle();
     expectNoKeys('Quick Add');
-  }, 60_000);
+  });
 
   it('adds a surface part to its group when the surface loads, keeping the start-up strings of that group', async () => {
     expect(i18n.exists('collab.cloudCollabOn')).toBe(false);
