@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from fastmcp.exceptions import ToolError
 
 from bionodulo_mcp import server
+from bionodulo_mcp.masking import LOG_LINE_MAX_CHARS
 
 KEY = ["-----BEGIN RSA PRIVATE KEY-----", "MIIfakefakefakeRSAbody111", "-----END RSA PRIVATE KEY-----"]
 LOG = [
@@ -83,6 +84,35 @@ class RunMaskingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([{**item, "message": ""} for item in page["logs"]], without)
         self.assertEqual({**page, "logs": None}, {**self.answer, "logs": None})
         self.client.get.assert_awaited_once_with("/api/runs/r1/logs", params={"offset": 10, "limit": 16})
+
+    async def test_a_very_long_line_of_the_local_log_is_cut_and_says_so(self):
+        async def read(*messages):
+            logs = [{"node_id": "c", "stream": "stdout", "level": "info", "message": text, "timestamp": TIME} for text in messages]
+            self.answer = {"run_id": "r1", "logs": logs, "total": len(logs), "offset": 0, "limit": 200, "has_more": False}
+            return [entry["message"] for entry in (await server.desktop_get_run_logs("r1"))["logs"]]
+
+        row = '{"name": "API_KEY", "value": "Kq7fakeKey22", "n": 1}, '
+        long = f"rows [{row * 8000}]"
+        first, cut, last = await read("start", long, "done")
+
+        self.assertEqual((first, last), ("start", "done"))
+        self.assertTrue(cut.startswith('rows [{"name": "API_KEY", "value": "***", "n": 1}, '))
+        self.assertTrue(cut.endswith(f" [... {len(long) - LOG_LINE_MAX_CHARS} more characters]"))
+        self.assertNotIn("Kq7fake", cut)
+        self.assertGreater(len(cut), LOG_LINE_MAX_CHARS / 2)
+        self.assertLess(len(cut), LOG_LINE_MAX_CHARS + 100)
+
+        # Wherever the line ends, no first part of a credential is left whose end would have given it away.
+        filled = "reads=12 " * (LOG_LINE_MAX_CHARS // 9 + 1000)
+        for beginning, end in (("https://ada:Kq7fakeKey22", "@host/x"), ("sk-live-Kq7fake", "Kq7fakeKey22")):
+            for place in (LOG_LINE_MAX_CHARS, LOG_LINE_MAX_CHARS + 4 * 1024):
+                [shown] = await read(f"{filled[: place - len(beginning) - 1]} {beginning}{end}{' reads=12' * 1000}")
+                self.assertNotIn("Kq7fake", shown, (beginning, place))
+                self.assertTrue(shown.endswith(" more characters]"))
+        # A long line of which nothing is left to show says so too, and a shorter one stays whole.
+        self.assertEqual(await read("password=" + "Kq7fakeKey22" * 9000), ["*** [... 42473 more characters]"])
+        ordinary = "reads=12 " * (LOG_LINE_MAX_CHARS // 9)
+        self.assertEqual(await read(ordinary), [ordinary])
 
     async def test_the_status_of_a_cloud_run_hides_what_its_log_text_holds(self):
         starts = [f"[{TIME}] {'ERROR' if number % 2 else 'INFO'}: " for number in range(len(LOG))]

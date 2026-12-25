@@ -63,12 +63,23 @@ def mask_definition(definition: Any) -> Any:
 _LOG_LINE_START_RE = re.compile(r"\[[^\]\n]*\] [A-Za-z]+: ")
 
 
+# A page of a local run's log counts lines, and one line may be as long as the application reads of a file (2 MiB): masking
+# it would take many seconds, and no host has a use for it. More of a line than this is not shown. A cloud run needs no
+# limit here: the website keeps 1 MiB of its log text, and a page of events is about as long.
+LOG_LINE_MAX_CHARS = 64 * 1024
+# So much more of a long line is masked and then left out: where the text ends in the middle of a credential, what gives it
+# away may be missing (the "@" of https://user:password@host).
+_READ_BEHIND_THE_LIMIT = 4 * 1024
+
+
 def mask_run(answer: Any) -> Any:
     """A run, a page of its log or a page of its events as a host reads it.
 
     A value under a secret's name (a run parameter) and a credential inside a
     text read ``***``. The lines of a log are masked together, stream by
     stream: a password on the line below its name says nothing about itself.
+    A line longer than ``LOG_LINE_MAX_CHARS`` ends there and says how much is
+    missing.
     """
     answer = copy.deepcopy(answer)
     if isinstance(answer, dict):
@@ -95,8 +106,12 @@ def _mask_streams(entries: Iterator[dict[str, Any]]) -> None:
         # A cloud run's events name no stream; the level tells its two streams apart.
         source = (str(entry.get("node_id")), str(entry.get("stream") or entry.get("level")))
         streams.setdefault(source, []).append(entry)
+    most = LOG_LINE_MAX_CHARS + _READ_BEHIND_THE_LIMIT
     for stream in streams.values():
-        for entry, line in zip(stream, redact_log_lines([entry["message"] for entry in stream])):
+        for entry, line in zip(stream, redact_log_lines([entry["message"][:most] for entry in stream])):
+            if len(entry["message"]) > most:
+                missing = len(entry["message"]) - LOG_LINE_MAX_CHARS
+                line = f"{line[:-_READ_BEHIND_THE_LIMIT] or REDACTED} [... {missing} more characters]"
             entry["message"] = line
 
 
