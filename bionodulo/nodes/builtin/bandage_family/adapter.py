@@ -7,6 +7,7 @@ from bionodulo.nodes.builtin._assembly_typing_contracts import (
     TOOLS_IUC_GIT_COMMIT,
     ToolsIUCCommandContract,
 )
+from bionodulo.nodes.graph_files import holds_gfa, readable_graph
 
 
 class BandageContractNode(ToolsIUCCommandContract):
@@ -18,6 +19,20 @@ class BandageContractNode(ToolsIUCCommandContract):
         "bandage_info": "2022.09+galaxy2",
         "bandage_image": "2022.09+galaxy4",
     }
+
+    @classmethod
+    def _graph(cls, inputs: dict[str, Any], out: str) -> tuple[list[str], str]:
+        """How the command starts, and the name Bandage gets the graph under.
+
+        Bandage reads every file called .gfa as GFA, packed with gzip or not, and finds an empty graph in one of
+        another kind, without an error. The other kinds it tells by their first line, which it cannot unpack.
+        """
+        given = str(inputs.get("input_file", ""))
+        if holds_gfa(given):
+            return _bandage_prefix(inputs, out), f"{out}/input.gfa"
+        name = "input.graph"
+        start = readable_graph(given, out, name=name).shell_start or ["ln", "-sf", given, f"{out}/{name}", "&&"]
+        return [*start, "export", "QT_QPA_PLATFORM=offscreen", "&&"], f"{out}/{name}"
 
 
 class _BandageInfoContract(BandageContractNode):
@@ -45,15 +60,15 @@ class _BandageInfoContract(BandageContractNode):
     CITATION_URLS = [f"{DOI_URL}{BANDAGE_CITATION_DOI}"]
     CITATION_TEXT = BANDAGE_CITATION_TEXT
     VERSION = "2022.09"
-    CACHE_VERSION = "2022.09-pipefail"
+    CACHE_VERSION = "2022.09-graph-kinds"
     SHELL = True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = _out(inputs)
         # Without pipefail a failing Bandage would leave an empty table and a step that succeeded.
-        cmd = ["set", "-o", "pipefail", "&&", *_bandage_prefix(inputs, out)]
-        cmd.extend(["Bandage", "info", f"{out}/input.gfa"])
+        start, graph = cls._graph(inputs, out)
+        cmd = ["set", "-o", "pipefail", "&&", *start, "Bandage", "info", graph]
         if inputs.get("tsv"):
             cmd.append("--tsv")
         cmd.extend(["|", "sed", r"s/:\s\+/:\t/g", ">", f"{out}/out.tab"])
@@ -73,7 +88,7 @@ class _BandageInfoContract(BandageContractNode):
                     "GFA",
                     {
                         "description": (
-                            "Assembly graph in GFA1, GFA2, FASTG, LastGraph, Trinity.fasta, ASQG, or text format"
+                            "Assembly graph in GFA, FASTG, Trinity.fasta or ASQG format, plain or packed with gzip"
                         ),
                     },
                 ),
@@ -112,6 +127,7 @@ class _BandageImageContract(BandageContractNode):
     CITATION_URLS = [f"{DOI_URL}{BANDAGE_CITATION_DOI}"]
     CITATION_TEXT = BANDAGE_CITATION_TEXT
     VERSION = "2022.09"
+    CACHE_VERSION = "2022.09-graph-kinds"
     SHELL = True
 
     @classmethod
@@ -123,8 +139,8 @@ class _BandageImageContract(BandageContractNode):
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = _out(inputs)
         output_format = cls._output_format(inputs)
-        cmd = _bandage_prefix(inputs, out)
-        cmd.extend(["Bandage", "image", f"{out}/input.gfa", f"{out}/out.{output_format}"])
+        start, graph = cls._graph(inputs, out)
+        cmd = [*start, "Bandage", "image", graph, f"{out}/out.{output_format}"]
         _add_if_value(cmd, "--height", inputs.get("height"))
         _add_if_value(cmd, "--width", inputs.get("width"))
         _add_if_value(cmd, "--fontsize", inputs.get("fontsize"))
@@ -149,7 +165,7 @@ class _BandageImageContract(BandageContractNode):
                     "GFA",
                     {
                         "description": (
-                            "Assembly graph in GFA1, GFA2, FASTG, LastGraph, Trinity.fasta, ASQG, or text format"
+                            "Assembly graph in GFA, FASTG, Trinity.fasta or ASQG format, plain or packed with gzip"
                         ),
                     },
                 ),
