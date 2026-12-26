@@ -81,6 +81,7 @@ Python quality, Python and Frontend jobs.
 | Editor start-up budget (builds first) | `npm run build:check` | `web/` |
 | Browser tests | `npm run test:e2e` | `web/` |
 | Desktop packaging inputs | `node --test desktop/scripts/backend-files.test.mjs` | repository root |
+| Desktop shell | `cargo test --lib` (CI also starts and leaves the built app, see `desktop/README.md`) | `desktop/src-tauri/` |
 
 The type-check ratchet updates `.mypy-baseline` when the error count decreases.
 The `dev` extra pins ruff and mypy, and CI type-checks with the package and its

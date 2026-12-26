@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from scripts.node_corrections.vcflib_1 import LOST_HAPLOTYPE
+from scripts.node_corrections.vcflib_1 import LOST_HAPLOTYPE, samples
 
 _ONE_STATISTIC = ("only_one", "average", "median", "min", "max")
 
@@ -316,8 +316,8 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
                        "can be treated as zero Fst. For more information see Evolution, Vol. 38 N. 6 Nov 1984. A site where a "
                        "group has fewer than five samples with a genotype is left out.",
         "inputs": {
-            "target": {"note": "At least five samples"},
-            "background": {"note": "At least five samples"},
+            "target": {**samples("target"), "note": "At least five samples"},
+            "background": {**samples("background"), "note": "At least five samples"},
         },
         "check": """
             for name in ("target", "background"):
@@ -328,6 +328,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
                         "out every site where a group has fewer than five; give five or more sample numbers, such as 0,1,2,3,4"
                     )
         """,
-        "cache": "1.0.15-groups",
+        "cache": "1.0.15-samples",
+        "members": 'SAMPLE_LISTS = ("target", "background")',
     },
 }

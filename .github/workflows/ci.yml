@@ -289,9 +289,10 @@ jobs:
           if-no-files-found: ignore
 
   # The Tauri shell's Rust unit tests and the desktop scripts and pages, on
-  # the Linux image the release builds on (same webview packages). Only the
-  # library tests run: the two integration tests need a real uv interpreter
-  # layout and WSL, and run in the Windows desktop smoke workflow.
+  # the Linux image the release builds on (same webview packages). The built
+  # app is also started and ended, with a window, in every way a person or the
+  # system does. The two other integration tests need WSL and run in the
+  # Windows desktop smoke workflow.
   desktop-rust:
     name: Desktop shell
     runs-on: ubuntu-22.04
@@ -308,7 +309,7 @@ jobs:
       - name: Install Linux webview deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xvfb openbox wmctrl
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2026-12-10
 
@@ -336,6 +337,14 @@ jobs:
         run: |
           mkdir -p desktop/assets/{bionodulo-backend,python-embedded/linux,uv/linux,cloudflared/linux}
           cargo test --lib --manifest-path desktop/src-tauri/Cargo.toml
+
+      # With a session bus, for the one running app, and a window manager, for
+      # its close button.
+      - name: Start and leave the app
+        run: |
+          (cd desktop && npm run prepare:python)
+          cargo test --manifest-path desktop/src-tauri/Cargo.toml --features tauri/custom-protocol --test start_and_leave --no-run
+          dbus-run-session -- xvfb-run -a bash -c 'openbox & exec cargo test --manifest-path desktop/src-tauri/Cargo.toml --features tauri/custom-protocol --test start_and_leave -- --ignored --test-threads=1'
 
   # The Windows-only engine tests (cmd.exe, taskkill, Windows program lookup)
   # and the Tauri shell's Rust unit tests on the system most desktop users
@@ -377,6 +386,7 @@ jobs:
           tests/execution/test_app_state_inputs.py::test_a_drive_letter_followed_by_two_slashes_is_a_path_not_an_address
           tests/execution/test_app_state_inputs.py::test_a_path_the_system_opens_as_written_is_checked_as_written
           tests/execution/test_file_address_readings.py
+          tests/test_start_and_stop.py
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2026-12-10
 
@@ -391,12 +401,48 @@ jobs:
           mkdir -p desktop/assets/{bionodulo-backend,python-embedded/windows,uv/windows,cloudflared/windows}
           cargo test --lib --manifest-path desktop/src-tauri/Cargo.toml
 
+      - name: Start and leave the app
+        run: |
+          (cd desktop && npm run prepare:python)
+          cargo test --manifest-path desktop/src-tauri/Cargo.toml --features tauri/custom-protocol --test start_and_leave -- --ignored --test-threads=1
+
+  # Quit, the Dock and the end of a session reach an app on macOS by ways no
+  # other system has, and nobody who works on this has a Mac.
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2026-12-10
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "desktop/src-tauri -> target"
+
+      - name: Rust unit tests
+        run: |
+          mkdir -p desktop/assets/{bionodulo-backend,python-embedded/macos,uv/macos,cloudflared/macos}
+          cargo test --lib --manifest-path desktop/src-tauri/Cargo.toml
+
+      - name: Start and leave the app
+        run: |
+          (cd desktop && npm run prepare:python)
+          cargo test --manifest-path desktop/src-tauri/Cargo.toml --features tauri/custom-protocol --test start_and_leave -- --ignored --test-threads=1
+
   # The one required check: the cloud sync (here and in its manual path) and
   # the desktop release wait on this job alone, so a check added above needs
   # no second list updated.
   ci-gate:
     name: CI gate
-    needs: [mcp-integrations, python, python-quality, frontend, e2e, desktop-rust, windows]
+    needs: [mcp-integrations, python, python-quality, frontend, e2e, desktop-rust, windows, macos]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

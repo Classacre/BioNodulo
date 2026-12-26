@@ -11,9 +11,17 @@ _TAXONOMY = {
 CORRECTIONS: dict[str, dict[str, Any]] = {
     "taxonkit_cami_filter": {
         # cmd/cami-filter.go reads the column of RANK from it; the help says taxid.
-        "inputs": {"data_dir": _TAXONOMY, "field_rank": {"description": "field index of RANK"}},
-        "cache": "0.20.0-ranks",
-        "members": 'FILES_IN_TEXT = {"taxids_file": "list"}',
+        "inputs": {"data_dir": _TAXONOMY, "field_rank": {"description": "column of RANK, counted from 1. Columns stand between tabs"},
+                   "field_taxid": {"description": "column of the taxid, counted from 1. Columns stand between tabs"},
+                   "field_taxpath": {"description": "column of TAXPATH, counted from 1. Columns stand between tabs"},
+                   "field_taxpathsn": {"description": "column of TAXPATHSN, counted from 1. Columns stand between tabs"},
+                   "field_percentage": {"description": "column of PERCENTAGE, counted from 1. Columns stand between tabs"}},
+        "cache": "0.20.0-columns",
+        "members": """
+            FILES_IN_TEXT = {"taxids_file": "list"}
+            COLUMN_INPUTS = ("field_taxid", "field_rank", "field_taxpath", "field_taxpathsn", "field_percentage")
+            NOT_ROWS = (b"#", b"@")
+        """,
     },
     "taxonkit_create_taxdump": {
         "inputs": {
@@ -43,6 +51,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     "taxonkit_filter": {
         "inputs": {
             "data_dir": _TAXONOMY,
+            "taxid_field": {"description": "column of the taxid, counted from 1. Columns stand between tabs"},
             "list_order": {"description": "return a list of the user-defined rank order instead of TaxIds"},
             "list_ranks": {"description": "return a list of the ranks in the taxonomy database instead of TaxIds"},
             "black_list": {"description": "comma list of ranks to discard, e.g. no rank,clade"},
@@ -54,12 +63,21 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         """,
         # With one of the two lists cmd/filter.go prints to stdout and never opens the out file.
         "output": {"from": "stdout"},
+        "cache": "0.20.0-columns",
+        "members": """
+            COLUMN_INPUTS = ("taxid_field",)
+            READS_NO_ROWS = ("list_order", "list_ranks")
+        """,
     },
     "taxonkit_lca": {
-        "inputs": {"data_dir": _TAXONOMY},
+        "inputs": {"data_dir": _TAXONOMY, "taxids_field": {"description": "column of the taxids, counted from 1. Columns stand between tabs"}},
+        "cache": "0.20.0-columns",
+        "members": 'COLUMN_INPUTS = ("taxids_field",)',
     },
     "taxonkit_lineage": {
-        "inputs": {"data_dir": _TAXONOMY},
+        "inputs": {"data_dir": _TAXONOMY, "taxid_field": {"description": "column of the taxid, counted from 1. Columns stand between tabs"}},
+        "cache": "0.20.0-columns",
+        "members": 'COLUMN_INPUTS = ("taxid_field",)',
     },
     "taxonkit_list": {
         "inputs": {

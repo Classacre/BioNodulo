@@ -27,7 +27,7 @@ class VcflibPvstNode(VcflibBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_pvst.out',)
     STDOUT_OUTPUT_INDEX = 0
-    CACHE_VERSION = '1.0.15-records'
+    CACHE_VERSION = '1.0.15-samples'
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['pVst']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -37,8 +37,8 @@ class VcflibPvstNode(VcflibBase):
         return {
             "required": {
                 'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
-                "target": ('STRING', {'description': 'argument: a zero based comma separated list of target individuals corresponding to VCF columns', 'default': ''}),
-                "background": ('STRING', {'description': 'argument: a zero based comma separated list of background individuals corresponding to VCF columns', 'default': ''}),
+                "target": ('STRING', {'description': 'numbers of the target samples, separated by commas. They count the samples of the VCF from 0, so the first one is 0', 'default': ''}),
+                "background": ('STRING', {'description': 'numbers of the background samples, separated by commas. They count the samples of the VCF from 0, so the first one is 0', 'default': ''}),
                 "type": ('STRING', {'description': 'argument: the genotype field with the copy number: e.g. CN|CNF', 'default': ''}),
             },
             "optional": {
@@ -84,3 +84,5 @@ class VcflibPvstNode(VcflibBase):
                 command.extend([token, str(value)])
         command.extend(['--file', str(inputs.get('input', ""))])
         return command
+
+    SAMPLE_LISTS = ("target", "background")

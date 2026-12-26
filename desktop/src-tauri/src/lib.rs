@@ -9,24 +9,23 @@ mod deeplink;
 mod discovery;
 mod download;
 mod failure;
+mod leaving;
 mod log_mask;
+#[cfg(target_os = "macos")]
+mod macos_quit;
 mod main_window;
 // Public so the venv-recovery integration test can ask the same question the
 // app asks, rather than a reimplementation of it that could drift.
 pub mod paths;
 mod port;
+mod processes;
 pub mod provision;
 mod security;
 mod settings;
 mod supervisor;
 pub mod wsl;
 
-/// Set once the first exit request has been handled, so the exit that follows
-/// the backend shutdown is allowed through instead of being prevented again.
-static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
-
 use once_cell::sync::Lazy;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use tauri::{Manager, RunEvent};
@@ -75,11 +74,7 @@ pub fn run() {
                 // process and the existing window stays wherever it was,
                 // including minimised or behind other windows, so the app looks
                 // like it simply refuses to open.
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.unminimize();
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+                leaving::show_app(app);
                 // A link the second launch was started with reaches this
                 // instance through the deep-link plugin (see deeplink.rs).
             }))
@@ -161,6 +156,11 @@ pub fn run() {
             let page = main_window::initial_page(first_run);
             main_window::build(app, page)?;
 
+            #[cfg(target_os = "macos")]
+            macos_quit::answer_for(&handle);
+            #[cfg(unix)]
+            leaving::listen_for_signals(&handle);
+
             if page == "loading.html" {
                 let h2 = handle.clone();
                 tauri::async_runtime::spawn(async move {
@@ -171,25 +171,13 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| {
-            if let RunEvent::ExitRequested { api, .. } = event {
-                // `handle.exit(0)` raises ExitRequested again. Without this
-                // latch the handler prevented its own exit forever: the window
-                // closed, the process kept running, and because the plugin
-                // above then treated every relaunch as a second instance, the
-                // app could never be reopened either.
-                if SHUTTING_DOWN.swap(true, Ordering::SeqCst) {
-                    return;
-                }
-                // Drain the backend before the process exits.
-                api.prevent_exit();
-                let handle = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let sup = handle.state::<Supervisor>();
-                    let _ = sup.stop().await;
-                    handle.exit(0);
-                });
-            }
+        .run(|app, event| match event {
+            RunEvent::ExitRequested { api, .. } => leaving::exit_requested(app, &api),
+            RunEvent::Exit => leaving::ending(app),
+            // The Dock icon of the running app.
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => leaving::show_app(app),
+            _ => {}
         });
 }
 

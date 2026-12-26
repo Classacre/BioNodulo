@@ -635,6 +635,11 @@ def _has_output_check(node_class: type[CommandNode]) -> bool:
     )
 
 
+def _has_file_check(node_class: type[CommandNode]) -> bool:
+    """Whether the node looks into its input files before its command; every other one needs no pool thread."""
+    return inspect.getattr_static(node_class, "CHECK_FILES") is not inspect.getattr_static(CommandNode, "CHECK_FILES")
+
+
 def _remove_paths(paths: list[Path]) -> None:
     for path in paths:
         try:
@@ -816,6 +821,15 @@ class CommandNode(BaseNode):
         fail-closed checks unchanged.
         """
         return outputs
+
+    @classmethod
+    def CHECK_FILES(cls, inputs: dict[str, Any]) -> None:
+        """Raise when an input file lacks what another input asks it for, such as a column.
+
+        Runs on inputs that are valid by themselves, before :meth:`PREPARE_EXECUTION`
+        and off the event loop, because a file can be large.
+        """
+        return None
 
     @classmethod
     def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
@@ -1008,6 +1022,8 @@ class CommandNode(BaseNode):
             else:
                 node_env = await asyncio.to_thread(external_binary.env_with_binary, self.__class__, env_vars)
 
+            if _has_file_check(self.__class__):
+                await asyncio.to_thread(self.__class__.CHECK_FILES, kwargs)
             self.__class__.PREPARE_EXECUTION(kwargs, prepare_outputs)
 
             # Render command from the prepared inputs. A shell node's list is

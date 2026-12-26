@@ -26,6 +26,7 @@ class TaxonkitLcaNode(TaxonkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('taxonkit_lca.out',)
+    CACHE_VERSION = '0.20.0-columns'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/taxonkit/'
     REQUIRED_EXECUTABLES = ['taxonkit']
     REQUIRED_CONDA_PACKAGES = ['taxonkit']
@@ -44,7 +45,7 @@ class TaxonkitLcaNode(TaxonkitBase):
                 "separator": ('STRING', {'description': 'separator for TaxIds', 'default': ' '}),
                 "skip_deleted": ('BOOLEAN', {'description': 'skip deleted TaxIds and compute with left ones', 'default': False}),
                 "skip_unfound": ('BOOLEAN', {'description': 'skip unfound TaxIds and compute with left ones', 'default': False}),
-                "taxids_field": ('INT', {'description': 'field index of TaxIds. Input data should be tab-separated', 'default': 1}),
+                "taxids_field": ('INT', {'description': 'column of the taxids, counted from 1. Columns stand between tabs', 'default': 1}),
                 "data_dir": ('STRING', {'description': 'folder with nodes.dmp, names.dmp, merged.dmp and delnodes.dmp of the NCBI taxonomy. Needed unless the machine has them in ~/.taxonkit or TAXONKIT_DB names their folder. Give the full path of the folder.'}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -77,3 +78,5 @@ class TaxonkitLcaNode(TaxonkitBase):
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('input', "")))
         return command
+
+    COLUMN_INPUTS = ("taxids_field",)

@@ -26,7 +26,7 @@ class TaxonkitCamiFilterNode(TaxonkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('taxonkit_cami_filter.out',)
-    CACHE_VERSION = '0.20.0-ranks'
+    CACHE_VERSION = '0.20.0-columns'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/taxonkit/'
     REQUIRED_EXECUTABLES = ['taxonkit']
     REQUIRED_CONDA_PACKAGES = ['taxonkit']
@@ -39,11 +39,11 @@ class TaxonkitCamiFilterNode(TaxonkitBase):
 
             },
             "optional": {
-                "field_percentage": ('INT', {'description': 'field index of PERCENTAGE', 'default': 5}),
-                "field_rank": ('INT', {'description': 'field index of RANK', 'default': 2}),
-                "field_taxid": ('INT', {'description': 'field index of taxid', 'default': 1}),
-                "field_taxpath": ('INT', {'description': 'field index of TAXPATH', 'default': 3}),
-                "field_taxpathsn": ('INT', {'description': 'field index of TAXPATHSN', 'default': 4}),
+                "field_percentage": ('INT', {'description': 'column of PERCENTAGE, counted from 1. Columns stand between tabs', 'default': 5}),
+                "field_rank": ('INT', {'description': 'column of RANK, counted from 1. Columns stand between tabs', 'default': 2}),
+                "field_taxid": ('INT', {'description': 'column of the taxid, counted from 1. Columns stand between tabs', 'default': 1}),
+                "field_taxpath": ('INT', {'description': 'column of TAXPATH, counted from 1. Columns stand between tabs', 'default': 3}),
+                "field_taxpathsn": ('INT', {'description': 'column of TAXPATHSN, counted from 1. Columns stand between tabs', 'default': 4}),
                 "leaf_ranks": ('STRING', {'description': 'only consider leaves at these ranks', 'default': 'species,strain,no rank'}),
                 "show_rank": ('STRING', {'description': 'only show TaxIds and names of these ranks', 'default': 'superkingdom,phylum,class,order,family,genus,species,strain'}),
                 "taxid_sep": ('STRING', {'description': 'separator of taxid in TAXPATH and TAXPATHSN', 'default': '|'}),
@@ -92,3 +92,5 @@ class TaxonkitCamiFilterNode(TaxonkitBase):
         return command
 
     FILES_IN_TEXT = {"taxids_file": "list"}
+    COLUMN_INPUTS = ("field_taxid", "field_rank", "field_taxpath", "field_taxpathsn", "field_percentage")
+    NOT_ROWS = (b"#", b"@")
