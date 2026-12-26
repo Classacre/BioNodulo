@@ -329,6 +329,16 @@ there, once per pass, so a progress count is made of the `outer` events; the
 queue keeps live node states for those only. The names are declared in the
 contract (`NodeScope`) and in `bionodulo/execution/events.py`.
 
+A Sub-Workflow step starts a run of its own, which names places from its own
+graph on. On the way out its events get the place of that step in front and
+the scope `subgraph`, as if they came from a subgraph (`emit_from_own_run` in
+`bionodulo/execution/engine/subgraph.py`). The start, the end and the refusal
+of an inner run stay inside: the step that holds it fails and says why. A log
+line from inside also carries `scoped_id`, without the pass of an inner loop.
+The editor files lines, pictures and downloads of such steps under the ids of
+the steps that hold them and their own (`sub/align`), so a canvas step with the
+same id never shows them.
+
 A subgraph's exported port carries nothing when the inner node behind it did
 not run, or ran and left that output empty: a branch an inner if/else did not
 take, or the empty port of a subgraph nested inside it, at any depth. A node
