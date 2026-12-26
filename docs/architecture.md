@@ -162,9 +162,9 @@ the output, or it failed and the run went on. Then the consumer runs on the
 value it holds itself for the input. Before a step starts, the engine compares
 its required inputs with what it got (`inputs_without_a_value` in
 `bionodulo/execution/engine/inputs.py`), and one without a value stops the step
-with a sentence that names the step, the input and the link. A step that
-chooses a branch (If, Switch, Gate, Cache Control, Break/Continue, Try/Catch)
-is not asked: it may choose on nothing.
+with a sentence that names the step, the input and the link. An input that
+takes a value of any kind (`ANY`) takes none as well: If chooses on it, and a
+step behind the error output of another one learns from it that nothing failed.
 
 A node in the body of a loop or try/catch node is run like a node of the
 outer graph. One pass through a body (an iteration, a parallel chunk, one

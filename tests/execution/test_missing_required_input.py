@@ -140,11 +140,15 @@ async def test_an_empty_answer_is_a_value_only_where_any_kind_is_taken(tmp_path:
 
     refused, _ = await run(tmp_path / "file", {"maker": Maker(None), "reader": reader}, nodes, edges)
     taken, _ = await run(tmp_path / "any", {"maker": Maker(None), "reader": anything}, nodes, edges)
+    # The error output of a step that did not fail carries nothing either.
+    unharmed, _ = await run(
+        tmp_path / "error", {"maker": Maker, "reader": anything}, nodes, [link("fastx", "error_message", "reads", "file")]
+    )
 
     assert "required input 'file': the link from 'fastx'" in refused["node_results"]["reads"]["error"]
     assert reader.started == []
-    assert taken["status"] == "completed"
-    assert anything.started == [{"file": None}]
+    assert (taken["status"], unharmed["status"]) == ("completed", "completed")
+    assert anything.started == [{"file": None}, {}]
 
 
 @pytest.mark.asyncio
@@ -192,18 +196,16 @@ async def test_inside_a_subgraph_and_a_loop_the_step_is_named_too(tmp_path: Path
     assert reader.started == []
 
 
-# Steps that choose where the run goes: they may choose on nothing.
-CHOOSERS = {"break_continue", "cache_control", "gate", "if_condition", "switch", "try_catch"}
-
-
 def test_every_step_of_the_library_is_asked_for_all_it_requires() -> None:
-    unasked: set[str] = set()
+    """The inputs left out are those that take a value of any kind, and so none."""
+    asked = 0
     for node_type, node_class in shared_builtin_registry().all().items():
         required = (node_class.INPUT_TYPES() or {}).get("required") or {}
-        missing = inputs_without_a_value(node_class, {})
-        if missing != list(required):
-            assert missing == [], node_type
-            unasked.add(node_type)
+        kinds = {name: spec[0] if isinstance(spec, (list, tuple)) else spec for name, spec in required.items()}
+        of_a_kind = [name for name, kind in kinds.items() if kind not in ("ANY", "*")]
+        asked += len(of_a_kind)
+        for values in ({}, dict.fromkeys(required)):
+            assert inputs_without_a_value(node_class, values) == of_a_kind, node_type
         assert inputs_without_a_value(node_class, dict.fromkeys(required, "")) == [], node_type
 
-    assert unasked == CHOOSERS
+    assert asked > 1_700

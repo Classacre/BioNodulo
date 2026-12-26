@@ -16,9 +16,8 @@ from bionodulo.core.files_read import beside, each_path, is_looked_up, paths_in,
 from bionodulo.core.paths import WalkStopped, app_file_check, app_file_holder_check
 from bionodulo.execution.cache import directory_input_roles, writes_to_directory
 from bionodulo.execution.engine.context import ExecutionContext
-from bionodulo.execution.engine.node_policy import declared_input_types, node_class_for, routes_flow
+from bionodulo.execution.engine.node_policy import declared_input_types, node_class_for
 from bionodulo.execution.errors import NodeCancelledError
-from bionodulo.workflow.control_flow import executes_loop_body
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target_port
 
 # What an edge delivers when its source has no value for it.
@@ -768,18 +767,15 @@ def with_defaults(
 def inputs_without_a_value(node_class: Any, values: dict[str, Any]) -> list[str]:
     """The required inputs of *node_class* for which *values*, what its run is handed, hold nothing.
 
-    ``None`` is a value only where the input takes any kind of value. A step
-    that chooses a branch (If, Switch, Gate, Try/Catch) is never asked: it
-    may choose on nothing, as behind a step that failed and let the run go on.
+    An input that takes a value of any kind takes none as well: If chooses on
+    it, Reroute hands it on, and a step behind the error output of another
+    one is told by it that nothing failed.
     """
-    if routes_flow(node_class) and not executes_loop_body(node_class):
-        return []
     required = (declared_input_types(node_class) or {}).get("required") or {}
     return [
         str(name)
         for name, declaration in required.items()
-        if name not in values
-        or (values[name] is None and _type_names(_type_token(declaration)).isdisjoint(_ANY_KIND))
+        if values.get(name) is None and _type_names(_type_token(declaration)).isdisjoint({"ANY", "*"})
     ]
 
 
