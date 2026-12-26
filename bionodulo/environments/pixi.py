@@ -588,6 +588,11 @@ async def _run_pixi(
     Returns (success, message).
     """
     command = args[0]
+    try:
+        folder = working_folder(env_dir)
+    except OSError as exc:
+        # The folder is at fault, not pixi: installing it again would not help.
+        return False, str(exc)
     if emit:
         emit("install.log", {"job_id": job_id, "stream": "stdout", "message": f"[pixi] Starting pixi {command} in {env_dir}"})
     await asyncio.to_thread(warn_if_unpinned, pixi)
@@ -598,7 +603,7 @@ async def _run_pixi(
     try:
         proc = await asyncio.create_subprocess_exec(
             str(pixi), *args,
-            cwd=working_folder(env_dir),
+            cwd=folder,
             env=sanitized_parent_env(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,

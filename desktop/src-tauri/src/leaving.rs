@@ -40,18 +40,22 @@ enum Stage {
     Closing,
 }
 
-/// Which of several calls to leave goes on, when they come one over the other.
-struct Leave(Mutex<Stage>);
+/// Which of several calls to leave goes on, when they come one over the other,
+/// and whether the app is wanted again after it.
+struct Leave {
+    stage: Mutex<Stage>,
+    wanted_again: AtomicBool,
+}
 
 impl Leave {
     const fn new() -> Self {
-        Leave(Mutex::new(Stage::Staying))
+        Leave { stage: Mutex::new(Stage::Staying), wanted_again: AtomicBool::new(false) }
     }
 
     /// The person wants to leave. Not twice at a time: a second click on the
     /// close button does not ask a second time.
     fn ask(&self) -> bool {
-        let mut stage = self.0.lock().unwrap();
+        let mut stage = self.stage.lock().unwrap();
         let first = *stage == Stage::Staying;
         if first {
             *stage = Stage::Asking;
@@ -61,7 +65,7 @@ impl Leave {
 
     /// The answer was to stay.
     fn stay(&self) {
-        let mut stage = self.0.lock().unwrap();
+        let mut stage = self.stage.lock().unwrap();
         if *stage == Stage::Asking {
             *stage = Stage::Staying;
         }
@@ -70,14 +74,30 @@ impl Leave {
     /// Leave now, whether or not somebody is still being asked. Answers
     /// whether this call decided it.
     fn decide(&self) -> bool {
-        let mut stage = self.0.lock().unwrap();
+        let mut stage = self.stage.lock().unwrap();
         let first = *stage != Stage::Closing;
         *stage = Stage::Closing;
         first
     }
 
     fn decided(&self) -> bool {
-        *self.0.lock().unwrap() == Stage::Closing
+        *self.stage.lock().unwrap() == Stage::Closing
+    }
+
+    /// The person starts the app while it runs. Answers whether it is on its
+    /// way out, and then has to open again once it has ended. While nobody is
+    /// leaving this asks for nothing, also when there is no window yet: a
+    /// second double-click during the start finds none.
+    fn started_once_more(&self) -> bool {
+        let leaving = self.decided();
+        if leaving {
+            self.wanted_again.store(true, Ordering::SeqCst);
+        }
+        leaving
+    }
+
+    fn opens_again(&self) -> bool {
+        self.wanted_again.load(Ordering::SeqCst)
     }
 }
 
@@ -85,8 +105,6 @@ static LEAVE: Leave = Leave::new();
 /// Set once the exit has been put off to stop the backend, so that the exit
 /// that follows the stop is let through.
 static STOPPING: AtomicBool = AtomicBool::new(false);
-/// Set when the person starts the app again while it is on its way out.
-static WANTED_AGAIN: AtomicBool = AtomicBool::new(false);
 
 /// Whether leaving is decided, so that a window may close.
 pub fn decided() -> bool {
@@ -167,7 +185,7 @@ pub fn ending(app: &AppHandle) {
         main_window::save_without_waiting(app);
     }
     tauri::async_runtime::block_on(stop_in_time(app));
-    if WANTED_AGAIN.load(Ordering::SeqCst) {
+    if LEAVE.opens_again() {
         start_again(app);
     }
 }
@@ -193,20 +211,19 @@ pub fn end_with_the_session(app: &AppHandle, done: impl FnOnce() + Send + 'stati
     });
 }
 
-/// Another start of the app, or a link: show the window that is there. Once
-/// leaving is decided it is on its way out, or gone while the backend stops.
+/// Another start of the app, or a link: show the window, if it is there yet.
+/// Once leaving is decided it is on its way out, or gone while the backend stops.
 /// The start that called has already handed over and ended itself, so this
 /// process opens the app again when it ends.
 pub fn show_app(app: &AppHandle) {
-    let window = app.get_webview_window(main_window::LABEL);
-    if let Some(window) = window.filter(|_| !LEAVE.decided()) {
+    if LEAVE.started_once_more() {
+        log::info!("[leaving] started again while closing; the app opens again when it has closed");
+        return;
+    }
+    if let Some(window) = app.get_webview_window(main_window::LABEL) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
-        return;
-    }
-    if !WANTED_AGAIN.swap(true, Ordering::SeqCst) {
-        log::info!("[leaving] started again while closing; the app opens again when it has closed");
     }
 }
 
@@ -267,5 +284,20 @@ mod tests {
         assert!(leave.decided());
         assert!(!leave.decide());
         assert!(!leave.ask());
+    }
+
+    #[test]
+    fn only_a_start_while_the_app_is_closing_opens_it_again() {
+        let leave = Leave::new();
+        // Two quick double-clicks: the second start arrives before the window
+        // of the first is there.
+        assert!(!leave.started_once_more());
+        assert!(leave.ask());
+        assert!(!leave.started_once_more(), "the question is open, the window is there");
+        assert!(leave.decide());
+        assert!(!leave.opens_again(), "closed later on, the app stays closed");
+
+        assert!(leave.started_once_more());
+        assert!(leave.opens_again());
     }
 }

@@ -416,6 +416,34 @@ def test_a_pixi_that_does_not_start_fails_the_step_and_can_be_installed_again(
     assert not ri.is_pixi_installed(), "the app offers the installation again"
 
 
+def test_a_folder_pixi_cannot_be_started_in_is_not_blamed_on_pixi(
+    _managed: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    import asyncio
+
+    _managed.parent.mkdir(parents=True)
+    _managed.write_bytes(b"MZ" + b"x" * 5000)
+    if ri.platform.system() != "Windows":
+        _managed.chmod(0o755)
+    marker = _managed.parent / "pixi.version"
+    marker.write_text(f"{ri.PIXI_VERSION}\n", encoding="ascii")
+    environment = tmp_path / "environment"
+    environment.mkdir()
+    (environment / "pixi.toml").write_text("[workspace]\n", encoding="utf-8")
+    sentence = "This folder has too long a path. Move the workspace to a folder with a shorter path."
+
+    def no_short_name(folder: Path) -> str:
+        assert folder == environment
+        raise OSError(sentence)
+
+    monkeypatch.setattr(ri, "working_folder", no_short_name)
+
+    assert asyncio.run(ri.run_pixi_lock(environment)) == (False, sentence)
+    assert asyncio.run(ri.run_pixi_install(environment)) == (False, sentence)
+    assert marker.is_file()
+    assert ri.is_pixi_installed(), "a pixi that works stays installed"
+
+
 def test_a_slow_first_start_is_no_reason_to_refuse_a_download(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import subprocess
 
