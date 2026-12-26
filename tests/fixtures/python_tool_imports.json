@@ -1,6 +1,6 @@
 {
  "written_by": "scripts/check_node_environments.py --write-names",
- "checked": "2026-12-26",
+ "checked": "2026-12-27",
  "platform": "linux-64",
  "tools": {
   "abritamr": {
@@ -31,6 +31,9 @@
   "argnorm": {
    "1.0.0": {}
   },
+  "argparse": {
+   "1.4.0": {}
+  },
   "artic": {
    "1.7.3": {}
   },
@@ -60,6 +63,10 @@
   },
   "bbmap": {
    "39.08": {}
+  },
+  "bcbiogff": {
+   "0.6.4": {},
+   "0.6.6": {}
   },
   "bcftools": {
    "1.24": {}
@@ -104,7 +111,8 @@
    "1.79": {},
    "1.81": {},
    "1.87": {},
-   "1.85": {}
+   "1.85": {},
+   "1.80": {}
   },
   "biscot": {
    "2.3.3": {}
@@ -430,6 +438,9 @@
   "psutil": {
    "7.2.2": {}
   },
+  "py-graphviz": {
+   "0.4.10": {}
+  },
   "pybigtools": {
    "0.2.5": {}
   },
@@ -570,6 +581,10 @@
   "humann": {
    "bin/bowtie2-inspect": "a copy of Bowtie 2's program, which HUMAnN does not start"
   },
+  "lofreq": {
+   "bin/lofreq2_indel_ovlp.py": "a separate program that nothing in the package starts",
+   "bin/lofreq2_vcfplot.py": "the program of lofreq vcfplot, which no step starts"
+  },
   "numpy": {
    "numpy/distutils/": "builds other packages"
   },
@@ -595,7 +610,6 @@
   "aegean",
   "allegro",
   "angsd",
-  "argparse",
   "arriba",
   "art",
   "bamutil",
@@ -605,7 +619,6 @@
   "bax2bam",
   "bayescan",
   "baysor",
-  "bcbiogff",
   "beacon2-ri-tools",
   "beagle",
   "bedtools",
@@ -740,7 +753,6 @@
   "prinseq",
   "prodigal",
   "prokka",
-  "py-graphviz",
   "python-levenshtein",
   "qualimap",
   "quicktree",

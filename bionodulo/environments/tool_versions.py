@@ -122,8 +122,9 @@ TOOL_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
     "biapy": {"biapy": "==3.6.8"},
     "biom-format": {"biom-format": "==2.1.17"},
     "bionet": {"bioconductor-bionet": "==1.34.0", "r-base": "3.3.*"},
-    # The BLAST XML script of this node needs Biopython below 1.82.
-    "blastxml": {"bcbiogff": "==0.6.4", "biopython": "==1.81"},
+    # The script of this node loads BCBio, which imports Bio.Seq.UnknownSeq.
+    # Biopython 1.81 dropped it; 1.80 has no build above Python 3.11.
+    "blastxml": {"bcbiogff": "==0.6.4", "biopython": "==1.80", "python": "3.11.*"},
     "bmtagger": {"bmtagger": "==3.101"},
     "busco": {"busco": "==5.8.0"},
     "bwameth": {"bwameth": "==0.2.9"},
@@ -148,6 +149,8 @@ TOOL_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
     # 80.10.2 the solver takes an older build of EukRep on Python 3.13, because
     # the newest build and its scikit-learn stand on Python 3.6.
     "eukrep": {"eukrep": "==0.6.7", "setuptools": "<81"},
+    # The script that makes GFF3 of Exonerate's result loads BCBio, as in "blastxml".
+    "exonerate": {"exonerate": "==2.4.0", "biopython": "==1.80", "python": "3.11.*"},
     # bx-python 0.7.1 has no build above Python 2.7.
     "extract-genomic-dna": {"bx-python": "==0.7.1", "python": "2.7.*"},
     "fastani": {"fastani": "==1.3"},
@@ -260,9 +263,10 @@ ENVIRONMENT_EXTRA_PACKAGES: dict[str, tuple[str, ...]] = {
     "barcode-splitter": ("python",),
     "baredsc": ("anndata", "matplotlib", "python"),
     "bctools": ("biopython", "python"),
-    "blastxml": ("biopython",),
+    "blastxml": ("biopython", "python"),
     "cherri": ("biofilm",),
     "chopin2": ("numpy",),
+    "exonerate": ("biopython",),
     "extract-genomic-dna": ("python",),
     "hybpiper": ("biopython",),
     "panaroo": ("biopython",),

@@ -19,8 +19,9 @@ The record:
     Package and files, or folders, that import such a module but that no step
     starts, each with the reason.
 ``without_python``
-    Packages the nodes name that hold no Python: another language, or a name
-    that only brings in another package. Their new releases are not read.
+    Packages the nodes name that were opened and hold no Python: another
+    language, or a name that only brings in another package. Their new releases
+    are not read.
 """
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import httpx
 from packaging.version import Version
@@ -60,9 +61,13 @@ MODULES = frozenset({*LEFT_PYTHON, "pkg_resources", "setuptools"})
 
 _CAUGHT = re.compile(r"\b(?:ImportError|ModuleNotFoundError|Exception|BaseException)\b")
 # The test of an ``if`` whose first branch is for an older Python, or for a type checker.
-_OLDER_PYTHON = re.compile(r"\bPY2\b|\bnot \w*\.?PY3\b|version_info\S* (?:<=? \(?[23]|== \(?2)|TYPE_CHECKING")
-_NEWER_PYTHON = re.compile(r"\bPY3\b|version_info")
-_OLD_IMPORT = re.compile(r"^(?:import|from)[ \t]+([\w.]+)", re.M)
+_OLDER_PYTHON = re.compile(r"\b_?PY2\b|\bnot \w*\.?PY3\b|version_info\S* (?:<=? \(?[23]|== \(?2)|TYPE_CHECKING")
+_NEWER_PYTHON = re.compile(r"\b_?PY3\b|version_info")
+# Source for Python 2 is read line by line. A line that starts at the margin and
+# opens no block runs at the start.
+_OLD_LINE = re.compile(r"^(?!(?:class|def|elif|else|except|finally|for|if|try|while|with)\b)[\w@].*", re.M)
+_OLD_IMPORT = re.compile(r"from[ \t]+([\w.]+)|import[ \t]+(.+)")
+_OLD_CALL = re.compile(r"""\b(?:__import__|import_module)\([ \t]*["']([\w.]+)["']""")
 # Files of a package that no step starts and no tool loads.
 _NOT_THE_TOOL = re.compile(r"(?:^|/)(?:tests?|testing|examples?|docs?|info|etc)/|(?:^|/)(?:setup|conftest|test_\w+)\.py$")
 
@@ -105,42 +110,68 @@ def urls_of_lock(text: str) -> dict[str, str]:
 def modules_at_start(source: str) -> set[str]:
     """Those of ``MODULES`` that running *source* imports without another way.
 
-    An import inside a function runs later or never, and one in a ``try`` that
-    catches its failure has another way. Of an ``if`` that asks for the version
-    of Python only the branch for the newer one counts.
+    ``__import__("name")`` and ``import_module("name")`` count as imports: the
+    start scripts and shared folders that old releases of setuptools made have
+    no other. An import inside a function runs later or never, and one in a
+    ``try`` that catches its failure has another way. Of an ``if`` that asks
+    for the version of Python only the branch for the newer one counts.
     """
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
-        # Written for Python 2: the lines that start with an import.
-        names: Iterable[str] = _OLD_IMPORT.findall(source)
+        names = _names_in_python_2(source)
     else:
-        names = _names(tree.body)
+        names = _names(tree)
     return {name.split(".")[0] for name in names} & MODULES
 
 
-def _names(body: list[ast.stmt]) -> Iterator[str]:
-    for statement in body:
-        match statement:
+def _names(tree: ast.AST) -> Iterator[str]:
+    waiting: list[ast.AST] = [tree]
+    while waiting:
+        node = waiting.pop()
+        match node:
             case ast.Import():
-                yield from (alias.name for alias in statement.names)
+                yield from (alias.name for alias in node.names)
             case ast.ImportFrom(module=str() as module, level=0):
                 yield module
-            case ast.Try():
-                caught = [ast.unparse(handler.type) if handler.type else "Exception" for handler in statement.handlers]
+            case ast.Try() | ast.TryStar():
+                caught = [ast.unparse(handler.type) if handler.type else "Exception" for handler in node.handlers]
                 if not any(_CAUGHT.search(text) for text in caught):
-                    yield from _names(statement.body)
-                yield from _names(statement.orelse)
-                yield from _names(statement.finalbody)
-            case ast.If():
-                test = ast.unparse(statement.test)
+                    waiting += node.body
+                waiting += node.orelse + node.finalbody
+            case ast.If() | ast.IfExp():
+                test = ast.unparse(node.test)
                 older = _OLDER_PYTHON.search(test)
+                waiting.append(node.test)
                 if not older:
-                    yield from _names(statement.body)
+                    waiting += node.body if isinstance(node, ast.If) else [node.body]
                 if older or not _NEWER_PYTHON.search(test):
-                    yield from _names(statement.orelse)
-            case ast.ClassDef() | ast.With() | ast.For() | ast.While():
-                yield from _names(statement.body)
+                    waiting += node.orelse if isinstance(node, ast.If) else [node.orelse]
+            case ast.FunctionDef() | ast.AsyncFunctionDef():
+                waiting += [*node.decorator_list, node.args]
+            case ast.Lambda():
+                waiting.append(node.args)
+            case _:
+                if isinstance(node, ast.Call) and (called := _name_in_call(node)):
+                    yield called
+                waiting += ast.iter_child_nodes(node)
+
+
+def _name_in_call(call: ast.Call) -> str | None:
+    """The module that ``__import__`` or ``import_module`` loads, when the call spells it out."""
+    match call.func, call.args:
+        case ast.Name(id=function) | ast.Attribute(attr=function), [ast.Constant(value=str() as module), *_]:
+            return module if function in ("__import__", "import_module") else None
+    return None
+
+
+def _names_in_python_2(source: str) -> Iterator[str]:
+    for line in _OLD_LINE.findall(source):
+        if found := _OLD_IMPORT.match(line):
+            module, modules = found.groups()
+            yield from [module] if module else (words[0] for part in modules.split(",") if (words := part.split()))
+        else:
+            yield from _OLD_CALL.findall(line.split("lambda")[0])
 
 
 def read_package(url: str) -> dict[str, set[str]] | None:
@@ -171,17 +202,33 @@ def python_files(file_name: str, content: bytes) -> Iterator[tuple[str, str]]:
             data = packed.read()
     else:
         data = bz2.decompress(content)
+    for path, stream in _members(data):
+        if not _NOT_THE_TOOL.search(path) and (path.endswith(".py") or _is_python_script(stream)):
+            stream.seek(0)
+            yield re.sub(r"^(?:lib/python[\d.]+/)?site-packages/", "", path), stream.read().decode("utf-8", "replace")
+
+
+def _members(data: bytes) -> Iterator[tuple[str, IO[bytes]]]:
+    """The files of an unpacked conda package, and those inside a zipped egg, which Python imports from as it is."""
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         for member in archive:
-            path = member.name.removeprefix("./")
             stream = archive.extractfile(member) if member.isfile() else None
-            if stream is None or _NOT_THE_TOOL.search(path):
+            if stream is None:
                 continue
-            if not path.endswith(".py"):
-                first_line = stream.readline(1000)
-                if not first_line.startswith(b"#!") or b"python" not in first_line:
-                    continue
-            yield re.sub(r"^(?:lib/python[\d.]+/)?site-packages/", "", path), stream.read().decode("utf-8", "replace")
+            path = member.name.removeprefix("./")
+            if path.endswith(".egg") and zipfile.is_zipfile(stream):
+                with zipfile.ZipFile(stream) as egg:
+                    for name in egg.namelist():
+                        yield f"{path}/{name}", io.BytesIO(egg.read(name))
+            else:
+                stream.seek(0)
+                yield path, stream
+
+
+def _is_python_script(stream: IO[bytes]) -> bool:
+    """Does the file start Python? An address too long for the first line stands in the second, behind ``/bin/sh``."""
+    first, second = stream.readline(1000), stream.readline(1000)
+    return first.startswith(b"#!") and (b"python" in first or second.startswith(b"'''exec'"))
 
 
 @dataclass

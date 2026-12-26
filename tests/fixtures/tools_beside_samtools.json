@@ -1,6 +1,6 @@
 {
   "written_by": "scripts/check_node_environments.py --write-names",
-  "checked": "2026-12-26",
+  "checked": "2026-12-27",
   "channels": [
     "conda-forge",
     "bioconda"
@@ -22,7 +22,6 @@
     "bax2bam 0.0.11",
     "bayescan 2.1",
     "baysor 0.7.1",
-    "bcbiogff *, exonerate 2.4.0, python 3.12.*",
     "bcftools 1.24",
     "bcftools 1.24, delly 1.2.6, htslib 1.23.1",
     "bcftools 1.24, htslib 1.23.1",

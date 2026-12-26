@@ -135,6 +135,12 @@ def test_every_package_a_node_names_was_read(record: dict[str, Any], builtin_reg
     assert not unread, f"nobody knows what these import when they start: {unread}. {ASK_AGAIN}"
 
 
+def test_a_package_with_its_python_in_a_zipped_egg_counts_as_a_python_tool(record: dict[str, Any]) -> None:
+    """The check never reads a release of a package that stands under ``without_python``."""
+    assert {"argparse", "bcbiogff", "py-graphviz"} <= record["tools"].keys()
+    assert not record["tools"].keys() & set(record["without_python"])
+
+
 def test_every_exact_release_of_a_python_tool_was_read(record: dict[str, Any], builtin_registry: NodeRegistry) -> None:
     unread = {}
     for node_id, packages in _asked(builtin_registry):
@@ -146,18 +152,31 @@ def test_every_exact_release_of_a_python_tool_was_read(record: dict[str, Any], b
     assert not unread, f"nobody knows what these releases import when they start: {unread}. {ASK_AGAIN}"
 
 
-@pytest.mark.parametrize("node_id, package", [("hybpiper", "hybpiper"), ("pangenome_gene", "panaroo")])
-def test_a_tool_that_imports_the_mafft_wrapper_of_biopython_gets_a_release_that_has_it(
-    node_id: str, package: str, builtin_registry: NodeRegistry,
+@pytest.mark.parametrize("node_id, environment, biopython", [
+    # Bio.Align.Applications, which Biopython 1.86 dropped.
+    ("hybpiper", "hybpiper", "<1.86"),
+    ("pangenome_gene", "panaroo", "<1.86"),
+    # Bio.Seq.UnknownSeq, which Biopython 1.81 dropped. BCBio imports it, and the scripts of these steps load BCBio.
+    ("blastxml_to_gapped_gff3", "blastxml", "==1.80"),
+    ("exonerate", "exonerate", "==1.80"),
+    ("circos_interval_to_tile", "circos", "1.79"),
+])
+def test_a_tool_that_imports_a_part_biopython_dropped_gets_a_release_that_has_it(
+    node_id: str, environment: str, biopython: str, builtin_registry: NodeRegistry,
 ) -> None:
-    """Both import Bio.Align.Applications when they start, and Biopython 1.86 dropped it."""
     identity = node_environment_identity({"type": node_id}, builtin_registry)
     assert identity is not None
-    assert identity["name"] == package
-    assert identity["packages"]["biopython"] == "<1.86"
+    assert identity["name"] == environment
+    assert identity["packages"]["biopython"] == biopython
 
 
 # The reader of the weekly check.
+
+
+START_SCRIPT = (
+    "#!/opt/python\n# EASY-INSTALL-SCRIPT: 'tool==1.0','tool'\n__requires__ = 'tool==1.0'\n"
+    "__import__('pkg_resources').run_script('tool==1.0', 'tool')\n"
+)
 
 
 @pytest.mark.parametrize("source, found", [
@@ -176,8 +195,24 @@ def test_a_tool_that_imports_the_mafft_wrapper_of_biopython_gets_a_release_that_
     ("import sys\nif sys.version_info[0] < 3:\n    import imp\nelse:\n    import cgi\n", {"cgi"}),
     ("import sys\nif sys.version_info >= (3, 8):\n    import cgi\nelse:\n    import imp\n", {"cgi"}),
     ("if PY2:\n    import imp\n", set()),
+    ("if _PY2:\n    import imp\nelse:\n    import cgi\n", {"cgi"}),
     # Python 2.
     ("import imp\nprint 'x'\n", {"imp"}),
+    ("import os, sys, imp as old\nprint 'x'\n", {"imp"}),
+    # A call that imports: the shared folder and the start script of old releases of setuptools.
+    ("__import__('pkg_resources').declare_namespace(__name__)\n", {"pkg_resources"}),
+    (START_SCRIPT, {"pkg_resources"}),
+    (START_SCRIPT + "print 'x'\n", {"pkg_resources"}),
+    ("import importlib\nold = importlib.import_module('distutils.spawn')\n", {"distutils"}),
+    ("from importlib import import_module\nold = [import_module(\"imp\")]\nprint 'x'\n", {"imp"}),
+    ("def load(old=__import__('imp')):\n    pass\n", {"imp"}),
+    # The same call with another way, later or never, for an older Python, or with a name nobody can read.
+    ("try:\n    __import__('pkg_resources').declare_namespace(__name__)\nexcept ImportError:\n    pass\n", set()),
+    ("try:\n    __import__('imp')\nexcept ImportError:\n    pass\nprint 'x'\n", set()),
+    ("def load():\n    return __import__('imp')\nlater = lambda: __import__('imp')\n", set()),
+    ("def load(): return __import__('imp')\nlater = lambda: __import__('imp')\nprint 'x'\n", set()),
+    ("if PY2:\n    __import__('imp')\nold = __import__('imp') if PY2 else None\n", set()),
+    ("__import__(name)\nimport_module('.parser', 'tool')\n", set()),
     ("import numpy\n", set()),
 ])
 def test_the_reader_finds_what_a_file_needs_at_its_start(source: str, found: set[str]) -> None:
@@ -198,17 +233,18 @@ def test_what_an_environment_lacks(python: str, setuptools: str | None, lacking:
     assert {module for module in ("cgi", "distutils", "imp", "pkg_resources") if installed.lacks(module)} == lacking
 
 
-def _tar(files: dict[str, str]) -> bytes:
+def _tar(files: dict[str, str | bytes]) -> bytes:
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w") as archive:
         for name, text in files.items():
+            content = text if isinstance(text, bytes) else text.encode()
             member = tarfile.TarInfo(name)
-            member.size = len(text.encode())
-            archive.addfile(member, io.BytesIO(text.encode()))
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
     return data.getvalue()
 
 
-FILES = {
+FILES: dict[str, str | bytes] = {
     "site-packages/tool/main.py": "import distutils\n",
     "site-packages/tool/tests/test_main.py": "import pkg_resources\n",
     "setup.py": "import setuptools\n",
@@ -223,13 +259,39 @@ def test_the_reader_opens_both_kinds_of_package() -> None:
     with zipfile.ZipFile(conda, "w") as outer:
         outer.writestr("info-tool-1.0-0.tar.zst", b"")
         outer.writestr("pkg-tool-1.0-0.tar.zst", zstandard.compress(_tar(FILES)))
-    expected = {"tool/main.py": "import distutils\n", "bin/tool": "import imp\n"}
+    expected = {"tool/main.py": "import distutils\n", "bin/tool": "#!/opt/python\nimport imp\n"}
     assert dict(imports.python_files("tool-1.0-0.conda", conda.getvalue())) == expected
 
 
 def test_the_reader_opens_the_older_kind_of_package() -> None:
     files = dict(imports.python_files("tool-1.0-0.tar.bz2", bz2.compress(_tar(FILES))))
     assert set(files) == {"tool/main.py", "bin/tool"}
+
+
+def test_the_reader_opens_a_zipped_egg() -> None:
+    """Older packages hold their Python in one: bcbiogff, argparse and py-graphviz do."""
+    egg = io.BytesIO()
+    with zipfile.ZipFile(egg, "w") as archive:
+        archive.writestr("tool/__init__.py", "import distutils\n")
+        archive.writestr("tool/tests/test_tool.py", "import imp\n")
+        archive.writestr("EGG-INFO/scripts/tool", "#!/opt/python\nimport cgi\n")
+        archive.writestr("EGG-INFO/PKG-INFO", "Name: tool\n")
+    content = bz2.compress(_tar({
+        "lib/python3.6/site-packages/tool-1.0-py3.6.egg": egg.getvalue(),
+        "site-packages/other.egg": "import imp\n",
+    }))
+    assert dict(imports.python_files("tool-1.0-py36_0.tar.bz2", content)) == {
+        "tool-1.0-py3.6.egg/tool/__init__.py": "import distutils\n",
+        "tool-1.0-py3.6.egg/EGG-INFO/scripts/tool": "#!/opt/python\nimport cgi\n",
+    }
+
+
+def test_the_reader_knows_a_start_script_whose_address_is_too_long_for_one_line() -> None:
+    script = "#!/bin/sh\n'''exec' /a/long/address/bin/python3 \"$0\" \"$@\"\n' '''\nimport imp\n"
+    content = bz2.compress(_tar({"bin/tool": script, "bin/shell": "#!/bin/sh\nexec python -c 'import imp'\n"}))
+    files = dict(imports.python_files("tool-1.0-0.tar.bz2", content))
+    assert files == {"bin/tool": script}
+    assert imports.modules_at_start(files["bin/tool"]) == {"imp"}
 
 
 def _url(name: str, version: str) -> str:
