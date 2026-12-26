@@ -437,6 +437,18 @@ beside the environment for a week, so `/api/manager/resolve` answers
 attempt it answers `own_platform`: whether every tool exists for this Mac is
 found out by the installation.
 
+A step whose class says it runs on Linux only (`LINUX_ONLY`, today Python Code
+with its sandbox) would refuse a Mac the tools of all other steps. So the plan
+of a Mac is made without such steps (`workflow_to_environment_plan` with the
+platform); its id is that of the remaining packages. Everywhere else the plan
+and the id do not depend on the platform. `/api/manager/resolve` names the
+steps in `linux_only_steps`, and `rest_ready` says whether all others can run.
+The engine refuses such a step before it starts (`LinuxOnlyError`,
+`error_code: linux_only`), and the step asks once more itself. What is behind
+the step does not run, but unlike after another failure the steps beside it
+do: the person was told before the run. The dry run carries the sentence as
+`linux_only`.
+
 Pixi itself starts with the
 process's environment without its credentials, as a tool step does
 (`bionodulo/environments/pixi.py`): an install may run a package's build

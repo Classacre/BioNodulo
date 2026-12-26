@@ -33,7 +33,7 @@ import traceback
 
 from bionodulo.environments.pixi import get_pixi_path
 from bionodulo.environments.plan import get_environment_plan_id, workflow_to_environment_plan
-from bionodulo.environments.provision import provision
+from bionodulo.environments.provision import platform_to_install, provision
 from bionodulo.environments.store import get_env_dir
 from bionodulo.execution.headless import build_executor
 from bionodulo.nodes.registry import NodeRegistry
@@ -74,7 +74,7 @@ async def run(template: Path, receipt_dir: Path, *, install: bool = False) -> di
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     started = utc_now()
-    env_plan = workflow_to_environment_plan(workflow, registry)
+    env_plan = workflow_to_environment_plan(workflow, registry, platform_to_install())
     packages = list(env_plan.all_packages)
     env_result = {"required": bool(packages), "packages": packages, "status": "not_required"}
 

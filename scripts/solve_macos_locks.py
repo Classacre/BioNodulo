@@ -51,6 +51,8 @@ from bionodulo.environments.plan import (
     MAC_PLATFORMS,
     WorkflowEnvironmentPlan,
     manifest_text,
+    nodes_at_every_level,
+    runs_on,
     workflow_to_environment_plan,
 )
 from bionodulo.environments.provision import tools_refused_for
@@ -64,6 +66,8 @@ TEMPLATES = REPO / "templates"
 BASE = "linux-64"
 OPTIONAL = MAC_PLATFORMS
 SOLVE_TIMEOUT_S = 1800
+# What the report says of a step that no Mac can run, whatever is installed (``LINUX_ONLY`` of its class).
+LINUX_ONLY = "runs on Linux only"
 
 _PLATFORMS_LINE = re.compile(r"^platforms = \[.*?\]$", re.M)
 
@@ -183,16 +187,24 @@ def _report_library(pixi: str) -> None:
         if plan.all_packages and not node_class.DEPRECATED:
             steps[plan].append(node_id)
     templates = {
-        path.stem: workflow_to_environment_plan(json.loads(path.read_text(encoding="utf-8")), registry)
-        for path in sorted(TEMPLATES.glob("*.json"))
+        path.stem: json.loads(path.read_text(encoding="utf-8")) for path in sorted(TEMPLATES.glob("*.json"))
     }
     for platform in OPTIONAL:
         print(f"\n{platform}, templates", flush=True)
-        for name, plan in templates.items():
+        for name, workflow in templates.items():
+            plan = workflow_to_environment_plan(workflow, registry, platform)
             missing = _missing_on(pixi, plan, platform) if plan.all_packages else ""
-            print(f"  {name}: {f'no ({missing})' if missing else 'yes'}", flush=True)
+            types = dict.fromkeys(node["type"] for node in nodes_at_every_level(workflow))
+            left_out = [node_type for node_type in types if not runs_on(registry.get(node_type), platform)]
+            but = f", but {', '.join(left_out)}: {LINUX_ONLY}" if left_out else ""
+            print(f"  {name}: {f'no ({missing})' if missing else 'yes'}{but}", flush=True)
         lacking: dict[str, list[str]] = defaultdict(list)
-        for plan, node_ids in steps.items():
+        for plan, all_ids in steps.items():
+            node_ids = [node_id for node_id in all_ids if runs_on(registry.get(node_id), platform)]
+            if len(node_ids) < len(all_ids):
+                lacking[LINUX_ONLY].extend(node_id for node_id in all_ids if node_id not in node_ids)
+            if not node_ids:
+                continue
             missing = _missing_on(pixi, plan, platform)
             if missing:
                 lacking[missing].extend(node_ids)

@@ -58,7 +58,7 @@ def solve_and_publish(workflow: dict, platform: str, check_only: bool) -> int:
     registry = NodeRegistry.create_isolated()
     registry.load_builtin_nodes()
 
-    plan = workflow_to_environment_plan(workflow, registry)
+    plan = workflow_to_environment_plan(workflow, registry, platform)
     env_id = get_environment_plan_id(plan)
     manifest_text = _manifest_text_for_plan(plan, platform)
 

@@ -1,0 +1,5 @@
+{
+  "node_type": "python_code",
+  "reason": "its code runs in a sandbox that a Mac does not have",
+  "message": "This step runs only on Linux, because its code runs in a sandbox that a Mac does not have. Run the workflow on the cloud, or take the step out."
+}

@@ -17,7 +17,7 @@ import { failureReason, nodeParamsHash } from '../runFeedback/runResults';
 import { logError } from '../../state/logging';
 import { hostStatusAtom } from '../../state/runAtoms';
 import { canvasRunAtom, isActiveRun } from '../../state/runs';
-import type { HostStatus, NodeMetadata, ObjectInfo, ResolveReport, RunRecord, Workflow, WorkflowNode } from '../../types';
+import type { HostStatus, LinuxOnlyStep, NodeMetadata, ObjectInfo, ResolveReport, RunRecord, Workflow, WorkflowNode } from '../../types';
 import { getInnerWorkflow } from '../../utils/subgraphView';
 import { runContentKey } from '../runs/foreignContent';
 import type { PanelBadge } from '../panels/panelRegistry';
@@ -165,10 +165,12 @@ function nodesOfTypes(workflow: Workflow, types: readonly string[], objectInfo: 
   return { nodes, titles: nodes.map(({ node }) => nodeTitleOf(node, objectInfo[node.type] ?? null)) };
 }
 
-/** The nodes whose catalogue entry names one of the packages among what they need. */
-function nodesNeedingPackage(workflow: Workflow, names: string[], objectInfo: ObjectInfo): ToolNeed {
+/** The nodes whose catalogue entry names one of the packages among what they need, without the types this Mac installs nothing for. */
+function nodesNeedingPackage(workflow: Workflow, names: string[], objectInfo: ObjectInfo, report: ResolveReport): ToolNeed {
+  const leftOut = new Set(report.linux_only_steps?.map(step => step.node_type));
   const types = new Set<string>();
   for (const { node } of allNodes(workflow.nodes)) {
+    if (leftOut.has(node.type)) continue;
     const meta: NodeMetadata | undefined = objectInfo[node.type];
     const needs = [...meta?.required_conda_packages ?? [], ...meta?.requires_external_tools ?? []].map(bareName);
     if (names.some(name => needs.includes(name))) types.add(node.type);
@@ -191,6 +193,35 @@ function toolIssue(id: string, title: string, key: string, need: ToolNeed, fix: 
   };
 }
 
+/** The reasons a step runs on Linux only (LINUX_ONLY of its class) that the editor says in its own words; any other is shown as the engine words it. */
+const LINUX_ONLY_KEYS: Readonly<Record<string, string>> = {
+  'its code runs in a sandbox that a Mac does not have': 'issues.tools.linuxOnlySandbox',
+};
+
+/** Why a step cannot run on this Mac, and what to do. */
+function linuxOnlyText({ reason, message }: LinuxOnlyStep): IssueText {
+  const key = LINUX_ONLY_KEYS[reason];
+  return key ? { key } : { key: 'issues.tools.linuxOnlyOther', values: { text: message } };
+}
+
+/** One warning per step that this Mac cannot run whatever is installed. */
+export function linuxOnlyIssues(report: ResolveReport, workflow: Workflow, objectInfo: ObjectInfo): Issue[] {
+  if (!report.linux_only_steps?.length) return [];
+  const nodes = new Map(allNodes(workflow.nodes).map(at => [[...at.path, at.node.id].join('/'), at]));
+  return report.linux_only_steps.flatMap(step => {
+    const at = nodes.get(step.node_id);
+    return at ? [{
+      id: `tools:linuxOnly:${step.node_id}`,
+      kind: 'tools' as const,
+      severity: 'warning' as const,
+      nodeId: at.node.id,
+      ...(at.path.length ? { path: at.path } : {}),
+      title: nodeTitleOf(at.node, objectInfo[at.node.type] ?? null),
+      message: linuxOnlyText(step),
+    }] : [];
+  });
+}
+
 /** Whether the report lets a local run start without anything installed first. */
 export function reportReady(report: ResolveReport): boolean {
   return Boolean(report.execution_ready ?? report.env_ready);
@@ -199,8 +230,8 @@ export function reportReady(report: ResolveReport): boolean {
 /**
  * One warning per tool the workflow needs and this computer lacks, whatever
  * the report calls it (a program, a Python or R package, a package of the
- * workflow's environment that is not installed yet), and one per node type
- * that is not installed at all.
+ * workflow's environment that is not installed yet), one per node type that
+ * is not installed at all, and one per step this Mac cannot run.
  */
 export function toolIssues(report: ResolveReport | null, workflow: Workflow | null, objectInfo: ObjectInfo): Issue[] {
   if (!report || !workflow || (reportReady(report) && !report.has_issues)) return [];
@@ -211,10 +242,11 @@ export function toolIssues(report: ResolveReport | null, workflow: Workflow | nu
     const need = nodesOfTypes(workflow, [item.node_type], objectInfo);
     issues.push(toolIssue(`tools:node:${item.node_type}`, need.titles[0] ?? item.node_type, 'issues.tools.nodeType', need, undefined));
   }
+  issues.push(...linuxOnlyIssues(report, workflow, objectInfo));
   for (const group of report.refused_tools ?? []) {
     const names = group.map(bareName);
     names.forEach(name => named.add(name));
-    issues.push(toolIssue(`tools:refused:${names}`, group.join(' + '), 'issues.tools.notOnMac', nodesNeedingPackage(workflow, names, objectInfo), undefined));
+    issues.push(toolIssue(`tools:refused:${names}`, group.join(' + '), 'issues.tools.notOnMac', nodesNeedingPackage(workflow, names, objectInfo, report), undefined));
   }
   // The programs of a refused package have their row already.
   for (const item of (report.missing_executables ?? []).filter(exe => !named.has(bareName(exe.conda_package || exe.name)))) {
@@ -246,7 +278,7 @@ export function toolIssues(report: ResolveReport | null, workflow: Workflow | nu
         const name = bareName(spec);
         if (!name || named.has(name)) continue;
         named.add(name);
-        issues.push(toolIssue(`tools:env:${name}`, name, 'issues.tools.environment', nodesNeedingPackage(workflow, [name], objectInfo), fix));
+        issues.push(toolIssue(`tools:env:${name}`, name, 'issues.tools.environment', nodesNeedingPackage(workflow, [name], objectInfo, report), fix));
       }
     }
     if (issues.length === 0 && (report.errors ?? []).length === 0) {
@@ -436,7 +468,7 @@ export function useNodeIssues(viewId: string): Issue[] {
   return issues;
 }
 
-/** The canvas ids, at every level, of the nodes whose type needs something this computer lacks: the canvas outlines them. */
+/** The canvas ids, at every level, of the nodes whose type needs something this computer lacks, or that it cannot run: the canvas outlines them. */
 export const missingToolNodeIdsAtom = selectAtom(
   atom(get => {
     const { workflow, resolveReport, localHost } = get(issueSourcesAtom);
@@ -446,7 +478,8 @@ export const missingToolNodeIdsAtom = selectAtom(
     for (const list of [resolveReport.missing_executables, resolveReport.missing_packages, resolveReport.missing_r_packages]) {
       for (const item of list ?? []) item.node_types.forEach(type => types.add(type));
     }
-    return new Set(allNodes(workflow.nodes).filter(({ node }) => types.has(node.type)).map(viewIdOf));
+    const stopped = new Set(resolveReport.linux_only_steps?.map(step => step.node_id.split('/').join('.')));
+    return new Set(allNodes(workflow.nodes).filter(at => types.has(at.node.type) || stopped.has(viewIdOf(at))).map(viewIdOf));
   }),
   ids => ids,
   (a, b) => a.size === b.size && [...a].every(id => b.has(id)),
@@ -463,6 +496,13 @@ export function missingToolsOf(viewId: string): string[] {
     ...(resolveReport.missing_r_packages ?? []).filter(item => item.node_types.includes(type)).map(item => item.name),
   ];
   return [...new Set(names)];
+}
+
+/** Why a node of the canvas (by its canvas id) cannot run on this Mac, for its tooltip; null for one that can. */
+export function linuxOnlyTextOf(viewId: string): IssueText | null {
+  const { resolveReport, localHost } = store.get(issueSourcesAtom);
+  const step = localHost && resolveReport?.linux_only_steps?.find(({ node_id }) => node_id.split('/').join('.') === viewId);
+  return step ? linuxOnlyText(step) : null;
 }
 
 /** Checks the open workflow's graph now and publishes the result; what the run gate starts from. */

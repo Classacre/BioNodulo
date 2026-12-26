@@ -17,6 +17,7 @@ from bionodulo.environments.plan import (
     node_packages,
     workflow_to_environment_plan,
 )
+from bionodulo.environments.provision import platform_to_install
 from bionodulo.environments.store import get_env_dir
 from bionodulo.environments.tool_versions import TOOL_ENVIRONMENT_VERSIONS
 from bionodulo.execution.engine.node_policy import node_class_for
@@ -82,7 +83,7 @@ def resolve_workflow_env(executor: WorkflowExecutor, workflow: dict[str, Any]) -
     isolation = getattr(execution, "env_isolation", "auto") if execution else "auto"
     if isolation not in ("auto", "always"):
         return WorkflowEnv(isolation=str(isolation))
-    environment_plan = workflow_to_environment_plan(workflow, executor.registry)
+    environment_plan = workflow_to_environment_plan(workflow, executor.registry, platform_to_install())
     env_id = get_environment_plan_id(environment_plan)
     env_dir = get_env_dir(env_id, executor.workspace_dir)
     manifest_path = env_dir / "pixi.toml"

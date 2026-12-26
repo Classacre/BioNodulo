@@ -1,9 +1,11 @@
 import { render, renderHook } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import linuxOnly from '../../../tests/fixtures/linux_only_steps.json';
+import i18n from '../i18n';
 import {
   GRAPH_CHECK_DELAY_MS, blockerCountAtom, graphIssuesAtom, hostIssues, issueCountAtom, issueSourcesAtom,
-  issuesAtom, issuesForNodeAtomFamily, missingToolNodeIdsAtom, missingToolsOf, recheckGraph, toolIssues,
+  issuesAtom, issuesForNodeAtomFamily, linuxOnlyTextOf, missingToolNodeIdsAtom, missingToolsOf, recheckGraph, toolIssues,
   useIssueSources, useNodeIssues, type IssueSources,
 } from '../features/issues/issuesStore';
 import { nodeParamsHash } from '../features/runFeedback/runResults';
@@ -208,6 +210,50 @@ describe('tool issues', () => {
       ['other', 'issues.tools.program', null],
     ]);
     expect(issues.map(issue => issue.nodeId)).toEqual(['trim', 'report', 'trim']);
+  });
+
+  describe('of a step that this Mac cannot run', () => {
+    const inner = { nodes: [{ id: 'code', type: 'python_code', position: [0, 0], params: {} }], edges: [] };
+    const workflow: Workflow = {
+      ...flow(),
+      nodes: [
+        ...flow().nodes,
+        { id: 'code', type: 'python_code', position: [0, 300], params: {}, ui: { title: 'Clean table' } },
+        { id: 'group', type: 'subgraph', position: [300, 300], params: { workflow: inner, input_ports: [], output_ports: [] } },
+      ] as Workflow['nodes'],
+    };
+    const info: ObjectInfo = {
+      ...objectInfo,
+      python_code: { id: 'python_code', display_name: 'Python Code', category: 'data', required_conda_packages: ['python', 'fastp'] },
+    };
+    const step = (node_id: string, patch = {}) => ({ node_id, node_type: 'python_code', reason: linuxOnly.reason, message: linuxOnly.message, ...patch });
+
+    it('gives each its row, with the sentence and no installation, and leaves it out of who needs a tool', () => {
+      const issues = toolIssues(report({ linux_only_steps: [step('code'), step('group/code')], required_packages: ['fastp'] }), workflow, info);
+      expect(issues.map(issue => [issue.title, issue.message.key, issue.nodeId, issue.path ?? null, issue.fix?.commandId ?? null])).toEqual([
+        ['Clean table', 'issues.tools.linuxOnlySandbox', 'code', null, null],
+        ['Python Code', 'issues.tools.linuxOnlySandbox', 'code', ['group'], null],
+        ['fastp', 'issues.tools.environment', 'trim', null, 'issues.installEnvironment'],
+      ]);
+      expect(new Set(issues.map(issue => issue.id)).size).toBe(3);
+      expect(issues[2].neededBy).toEqual(['Trim']);
+    });
+
+    it('stays when all other tools are installed, and is marked on the canvas with the reason', () => {
+      const installed = report({ linux_only_steps: [step('group/code')], env_ready: true, rest_ready: true, installable: false });
+      expect(toolIssues(installed, workflow, info)).toHaveLength(1);
+      publish({ workflow, objectInfo: info, resolveReport: installed });
+      expect([...store.get(missingToolNodeIdsAtom)]).toEqual(['group.code']);
+      expect(linuxOnlyTextOf('group.code')).toEqual({ key: 'issues.tools.linuxOnlySandbox' });
+      expect(linuxOnlyTextOf('code')).toBeNull();
+    });
+
+    it('says the sentence of the engine, in the words of the editor where it knows the reason', () => {
+      expect(i18n.t('issues.tools.linuxOnlySandbox')).toBe(linuxOnly.message);
+      const own = step('code', { reason: 'it reads /proc', message: 'This step runs only on Linux, because it reads /proc.' });
+      const [issue] = toolIssues(report({ linux_only_steps: [own] }), workflow, info);
+      expect(i18n.t(issue.message.key, issue.message.values)).toBe(own.message);
+    });
   });
 
   it('says what to do about a Python package, which an install of the environment does not bring', () => {

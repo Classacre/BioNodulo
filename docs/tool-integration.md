@@ -50,6 +50,14 @@ another one names it in `REQUIRED_CONDA_PACKAGES` too, as `r-<name>` or
 `bioconductor-<name>`; until it does, the app reports the R package as missing,
 also when the workflow's environment is installed.
 
+A node that can run on Linux only, whatever is installed, says why in
+`LINUX_ONLY`, as the end of a sentence with "because": Python Code says "its
+code runs in a sandbox that a Mac does not have". Windows runs its tools in
+Linux (WSL2) and the cloud is Linux, so this concerns a Mac alone. There the
+packages of such a node are left out of the workflow's environment, the person
+is told before the run, and the engine does not start the node. A node whose
+tool merely has no macOS package needs no such line: the solver finds that out.
+
 ### The version of its tool
 
 A node names the version of each package it needs in `PACKAGE_CONSTRAINTS`,
