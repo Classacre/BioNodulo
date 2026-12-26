@@ -283,6 +283,38 @@ def test_s3_download_validates_required_inputs() -> None:
 
 
 @pytest.mark.parametrize("node_id", ["s3_upload", "s3_download"])
+@pytest.mark.parametrize("inputs", [
+    {"extra_args": "--metadata file://notes.json"},
+    {"extra_args": "--metadata=file://notes.json"},
+    {"extra_args": "--content-type fileb:///etc/passwd"},
+    {"extra_args": "--metadata FILE://notes.json"},
+    {"extra_args": "--metadata a=b,note@=file://notes.txt"},
+    {"extra_args": "--metadata 'note@=\"file://notes.txt\"'"},
+    {"extra_args": "--sse-c-key fileb://key.bin --metadata file://notes.txt"},
+    {"extra_args": "--sse-c-key fileb://key.bin fileb://notes.txt"},
+    {"region": "file://notes.txt"},
+    {"profile": " file://notes.txt"},
+])
+def test_s3_nodes_refuse_a_value_the_aws_cli_would_read_from_a_file(
+    node_id: str, tmp_path: Path, inputs: dict[str, str],
+) -> None:
+    """The AWS CLI puts the content of the file into the request, also behind ``key@=``."""
+    source = tmp_path / "reads.fastq"
+    source.write_text("@r\n", encoding="utf-8")
+    node_class = builtin_node_class(node_id)
+    local_path = str(source) if node_id == "s3_upload" else "reads.fastq"
+    given = {"bucket": "lab", "key": "reads.fastq", "local_path": local_path, "_working_dir": str(tmp_path / "step")}
+    verdict = node_class.VALIDATE_INPUTS({**given, **inputs})
+    assert isinstance(verdict, str)
+    assert "file:// or fileb://" in verdict
+    # What stands behind a plain "=" the CLI sends as it is written, and a
+    # binary encryption key can only come from a file.
+    for allowed in ("--metadata source=file://lab/reads", "--sse-c AES256 --sse-c-key fileb://key.bin",
+                    "--sse-c-key=fileb://key.bin"):
+        assert node_class.VALIDATE_INPUTS({**given, "extra_args": allowed}) is True
+
+
+@pytest.mark.parametrize("node_id", ["s3_upload", "s3_download"])
 def test_s3_nodes_reject_non_transfer_extra_args(node_id: str, tmp_path: Path) -> None:
     node_class = builtin_node_class(node_id)
     local_path = tmp_path / "input.txt"
