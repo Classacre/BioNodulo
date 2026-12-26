@@ -1,3 +1,5 @@
+// Most of these icons come from Lucide (ISC License, Copyright (c) 2026 Lucide Icons and Contributors) and Feather (MIT
+// License, Copyright (c) 2013-present Cole Bemis); some are changed. Both texts: bionodulo/licenses/lucide.txt.
 import type { JSX } from 'react';
 
 export const icons: Record<string, (props: { size?: number }) => JSX.Element> = {

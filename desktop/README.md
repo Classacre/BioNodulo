@@ -57,6 +57,7 @@ desktop/
   scripts/
     prepare-backend.mjs     Stage BioNodulo source -> assets/bionodulo-backend
     backend-files.mjs       Runtime file list and local-cache exclusions
+    prepare-licenses.mjs    Write the licenses of the Rust packages into the staged backend
     prepare-python.mjs      Fetch python-build-standalone + uv -> assets/
     prepare-cloudflared.mjs Fetch cloudflared (share/collaboration tunnel)
     verified-download.mjs   The download both use: streamed to disk, kept only with the pinned SHA-256
@@ -527,7 +528,7 @@ npm ci
 npm run build
 cd ../desktop
 npm ci                    # @tauri-apps/cli + cross-env
-npm run prepare:assets    # stage backend + python + uv + cloudflared (needs network)
+npm run prepare:assets    # stage backend + licenses + python + uv + cloudflared (needs network and cargo)
 npm run tauri:dev         # BIONODULO_DEV=1 tauri dev
 ```
 
@@ -566,6 +567,14 @@ developer reports, nested caches and the catalogue build scripts' generated
 inputs are excluded. Missing runtime inputs stop packaging before the previous
 staging directory is replaced. Run `npm run test:packaging` to check the
 staging rules and `npm run test:frontend` for the shell pages.
+
+`prepare-licenses.mjs` then writes the licenses and copyright lines of the Rust
+packages into the stage, as `bionodulo/licenses/rust.md`. It reads them from the
+packages in cargo's registry and stops at a package that brings no text: put
+the text from its repository into `bionodulo/licenses/rust/` and name it in
+`ADDED_TEXTS`. `node scripts/prepare-licenses.mjs --check` looks for that
+without a stage. What an installer contains from others is in
+[Third-party notices](../THIRD_PARTY_NOTICES.md).
 
 The interpreter, `uv` and `cloudflared` are fetched by `prepare-python.mjs` and
 `prepare-cloudflared.mjs` and end up inside the installer. Each script holds a

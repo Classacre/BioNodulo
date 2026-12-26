@@ -36,6 +36,9 @@ export const BACKEND_ENTRIES = [
   "custom_nodes/example_node.py.example",
 ];
 
+// Every build of the editor writes these; a dist without them is an old one or none.
+const EDITOR_BUILD_FILES = ["web/dist/index.html", "web/dist/third-party-licenses.md"];
+
 const LOCAL_DIRECTORIES = new Set([
   ".git", ".venv", "venv", ".pixi", "__pycache__", ".pytest_cache",
   ".mypy_cache", ".ruff_cache", "node_modules",
@@ -96,7 +99,7 @@ export async function stageBackend(source, destination, assetsRoot) {
     throw new Error("Backend source is inside the staging destination");
   }
 
-  for (const entry of [...BACKEND_ENTRIES, "web/dist/index.html"]) {
+  for (const entry of [...BACKEND_ENTRIES, ...EDITOR_BUILD_FILES]) {
     const entryPath = path.join(sourceReal, entry);
     let info;
     try {
