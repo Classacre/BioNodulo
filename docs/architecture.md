@@ -230,7 +230,33 @@ result. The passes of a loop are written again in place, so the disk does not
 hold them twice. A Sub-Workflow step starts a run for every item
 of the loop it stands in, each under the same id. From the second on each gets
 an id of its own (`<run>_sub_<step>-run2`), and with it a folder and a record,
-so a step that looks for the folder of its run finds its own.
+so a step that looks for the folder of its run finds its own. Such a run never
+begins in a folder that is there already: on another machine it could be the
+one of another item, because a Parallel For starts its items in any order.
+
+The run of a Sub-Workflow step lies beside the run the step belongs to, and
+only its record ties the two together: `started_by` in its `run_metadata.json`
+holds the id of that run, the folder of the step in it and the time. It is
+written before the first step starts, because the cloud worker saves the files
+of a run that is still at work. The worker follows this record from each
+folder in `runs` back to the cloud run, through a Sub-Workflow inside another
+too, and takes the files along: into the checkpoints, and into the results as
+`<folder of the step>/run/`. What an id looks like never counts. (The README
+of the worker, in the website repository, says what is left out and how the
+run names it.) To the run around it the steps of such a run are like those of
+a subgraph: their events have the scope `subgraph` and a `scoped_id` behind
+the step's, and its start and end are not announced as that run's.
+
+A loop, Parallel For or Try/Catch node in a group that is tried again works in
+its old folder, where the passes of the failed attempt stay. The new attempt
+may make fewer passes, or take other steps in them. `pass_record.jsonl` in the
+node's folder says which passes the last attempt made and in which folder each
+step of a pass worked (`PassRecord` in
+`bionodulo/execution/engine/artifacts.py`). A try that failed is no longer in
+the record of its Try/Catch. A step that walks through the
+passes, as Campaign Results does, reads it with `recorded_passes` and leaves
+the other folders out, together with those of steps the last attempt skipped.
+A run from before the record has none, and there every pass counts.
 
 A retry also takes back the previews the failed attempt registered. The editor
 drops them when it hears `node_retry`, for the step and for every step inside
@@ -289,6 +315,16 @@ or `try_catch_parent` and `branch` it always had. A node id alone repeats
 there, once per pass, so a progress count is made of the `outer` events; the
 queue keeps live node states for those only. The names are declared in the
 contract (`NodeScope`) and in `bionodulo/execution/events.py`.
+
+A Sub-Workflow step starts a run of its own, which names places from its own
+graph on. On the way out its events get the place of that step in front and
+the scope `subgraph`, as if they came from a subgraph (`emit_from_own_run` in
+`bionodulo/execution/engine/subgraph.py`). The start, the end and the refusal
+of an inner run stay inside: the step that holds it fails and says why. A log
+line from inside also carries `scoped_id`, without the pass of an inner loop.
+The editor files lines, pictures and downloads of such steps under the ids of
+the steps that hold them and their own (`sub/align`), so a canvas step with the
+same id never shows them.
 
 A subgraph's exported port carries nothing when the inner node behind it did
 not run, or ran and left that output empty: a branch an inner if/else did not
