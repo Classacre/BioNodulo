@@ -293,12 +293,13 @@ class SalmonIndexNode(_SalmonCommandNode):
             settings={"kmer": inputs.get("kmer", 31)},
         )
 
-    async def run(self, **kwargs: Any) -> Any:
-        result = await super().run(**kwargs)
-        validation = _validate_salmon_index(result[0])
-        if validation is not True:
-            raise RuntimeError(f"Salmon index output is invalid: {validation}")
-        return result
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Verify before the shared cache is written, not after run() returns."""
+        if outputs:
+            validation = _validate_salmon_index(outputs[0])
+            if validation is not True:
+                raise RuntimeError(f"Salmon index output is invalid: {validation}")
 
 
 class SalmonQuantNode(_SalmonCommandNode):
@@ -375,6 +376,26 @@ class SalmonQuantNode(_SalmonCommandNode):
                     {
                         "default": "A",
                         "options": list(cls.LIBRARY_TYPES),
+                        "option_labels": {
+                            "A": "Found out by Salmon",
+                            "IU": "Unstranded, pairs inward",
+                            "ISF": "Forward read 1, pairs inward",
+                            "ISR": "Reverse read 1, pairs inward",
+                            "OU": "Unstranded, pairs outward",
+                            "OSF": "Forward read 1, pairs outward",
+                            "OSR": "Reverse read 1, pairs outward",
+                            "MU": "Unstranded, pairs in one direction",
+                            "MSF": "Forward read 1, pairs in one direction",
+                            "MSR": "Reverse read 1, pairs in one direction",
+                            "U": "Unstranded single reads",
+                            "SF": "Forward single reads",
+                            "SR": "Reverse single reads",
+                        },
+                        "description": (
+                            "How the library was made: the direction of the two reads of a pair, and the strand. "
+                            "Leave A unless you know the kit; kits that use dUTP give ISR for pairs and SR for "
+                            "single reads"
+                        ),
                         "label": "Library Type",
                         "advanced": True,
                     },

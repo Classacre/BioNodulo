@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._choice_names import REGION_OVERLAPS, WHICH_OVERLAP
 from bionodulo.nodes.command_node import CommandNode
 
 from .evidence import attach_evidence
@@ -291,7 +292,12 @@ class BcftoolsAnnotateNode(CommandNode):
                 "regions": ("STRING", {"default": "", "description": "Restrict to regions"}),
                 "regions_overlap": (
                     "STRING",
-                    {"default": "", "options": ["", "0", "1", "2"], "description": "Galaxy regions-overlap mode"},
+                    {
+                        "default": "",
+                        "options": ["", "0", "1", "2"],
+                        "option_labels": {"": "As 1 (default of BCFtools)", **REGION_OVERLAPS},
+                        "description": f"Which records count as inside the regions. {WHICH_OVERLAP}",
+                    },
                 ),
                 "targets": (
                     "STRING",

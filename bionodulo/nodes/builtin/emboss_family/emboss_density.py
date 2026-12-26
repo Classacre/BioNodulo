@@ -49,7 +49,7 @@ class EmbossDensityNode(EmbossBase):
             },
             "optional": {
                 "window": ('INT', {'min': 1, 'default': 100, 'description': 'Window length'}),
-                "display": ('STRING', {'options': ['D', 'Q', 'none'], 'default': 'none', 'description': 'Select graph type. Values: D = Dual - graphic showing individual bases, Q = Quad - AT vs GC graphic, none'}),
+                "display": ('STRING', {'options': ['D', 'Q', 'none'], 'option_labels': {'D': 'Dual - graphic showing individual bases', 'Q': 'Quad - AT vs GC graphic'}, 'default': 'none', 'description': 'Select graph type. Values: D = Dual - graphic showing individual bases, Q = Quad - AT vs GC graphic, none'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

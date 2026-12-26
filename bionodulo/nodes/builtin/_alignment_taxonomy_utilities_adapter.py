@@ -275,7 +275,15 @@ class _ColumnMakerContract(ToolsIUCCommandContract):
                     {
                         "default": "",
                         "options": cls.ADD_COLUMN_MODES,
-                        "description": "Append, insert, or replace mode for the single expression",
+                        "option_labels": {
+                            "": "Append behind the last column",
+                            "I": "Insert before the column in pos",
+                            "R": "Replace the column in pos",
+                        },
+                        "description": (
+                            "Where the new column goes, for the single expression. R writes over a column of your "
+                            "table"
+                        ),
                     },
                 ),
                 "pos": ("INT", {"default": 1, "min": 1, "description": "1-based insert/replace column position"}),
@@ -1425,7 +1433,17 @@ class _CoverageReportContract(ToolsIUCCommandContract):
                     {
                         "default": "",
                         "options": cls.POSITION_LEVEL_OPTIONS,
-                        "description": "Per-exon analysis mode for failed or all exons",
+                        "option_labels": {
+                            "": "None",
+                            "-s": "Failed as a whole, plotted",
+                            "-S": "All failed exons, plotted",
+                            "-A": "Every exon, plotted",
+                            "-L": "List of all failed exons",
+                        },
+                        "description": (
+                            "Which exons are looked at one by one. -s leaves out exons with only a local gap in the "
+                            "coverage; -S and -L show those too, and -A takes long for large panels"
+                        ),
                     },
                 ),
                 "sample_name": (

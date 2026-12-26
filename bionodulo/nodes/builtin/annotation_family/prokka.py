@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._choice_names import WHICH_GENETIC_CODE
+
 from .adapter import (
     AnnotationCommandNode,
     path_value,
@@ -101,7 +103,10 @@ class ProkkaNode(AnnotationCommandNode):
                         "default": 0,
                         "min": 0,
                         "max": 25,
-                        "description": "0 selects Prokka's kingdom-specific default",
+                        "description": (
+                            "NCBI genetic code of the genome: 0 takes Prokka's default for the kingdom, 4 is for "
+                            f"Mycoplasma and Spiroplasma. {WHICH_GENETIC_CODE}"
+                        ),
                     },
                 ),
             },

@@ -47,7 +47,7 @@ class EmbossListorNode(EmbossBase):
                 'secondsequences': ((("FASTA", "FILE")), {"description": 'Input file'}),
             },
             "optional": {
-                "operator": ('STRING', {'options': ['OR', 'AND', 'XOR', 'NOT'], 'default': 'OR', 'description': 'Enter the logical operator to combine the sequences. Values: OR = OR - merger of both sets, AND = AND - only those in both sets, XOR = XOR - only those not in both sets, NOT = NOT - those of the first set that are not in the second'}),
+                "operator": ('STRING', {'options': ['OR', 'AND', 'XOR', 'NOT'], 'option_labels': {'OR': 'OR - merger of both sets', 'AND': 'AND - only those in both sets', 'XOR': 'XOR - only those not in both sets', 'NOT': 'NOT - those of the first set that are not in the second'}, 'default': 'OR', 'description': 'Enter the logical operator to combine the sequences. Values: OR = OR - merger of both sets, AND = AND - only those in both sets, XOR = XOR - only those not in both sets, NOT = NOT - those of the first set that are not in the second'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

@@ -312,7 +312,19 @@ class M6AValidationMetricsNode(MLDesignNode):
                 "gtf": ("FILE", {"default": "", "description": "Ensembl GTF for metagene transcript/region annotation"}),
                 "percent_scale": (
                     "STRING",
-                    {"default": "100", "options": ["100", "1000", "fraction"], "description": "Scale of our value column"},
+                    {
+                        "default": "100",
+                        "options": ["100", "1000", "fraction"],
+                        "option_labels": {
+                            "100": "Percent, 0 to 100",
+                            "1000": "Per mille, 0 to 1000",
+                            "fraction": "Fraction, 0 to 1",
+                        },
+                        "description": (
+                            "Scale of our value column. Look at its largest value; modkit writes percent. With a "
+                            "wrong scale every site is called, or none"
+                        ),
+                    },
                 ),
                 "min_coverage": ("INT", {"default": 20, "min": 0, "max": 1000000000}),
                 "ratio_threshold": ("FLOAT", {"default": 0.10, "min": 0.0, "max": 1.0, "description": "Our calling operating point"}),

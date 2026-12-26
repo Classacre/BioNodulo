@@ -105,7 +105,8 @@ export function parseNumericWidgetValue(value: string, type: string): number | u
 export function choiceText(spec: InputSpec | undefined, value: unknown): string {
   const text = String(value);
   const name = spec?.option_labels?.[text];
-  return name && name !== text ? `${name} (${text})` : text;
+  if (!name || name === text) return text;
+  return text ? `${name} (${text})` : name;
 }
 
 /**

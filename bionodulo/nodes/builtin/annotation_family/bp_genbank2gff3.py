@@ -165,7 +165,12 @@ class BpGenbank2Gff3Node(CommandNode):
                     {
                         "default": "1",
                         "options": cls.ERROR_THRESHOLDS,
-                        "description": "Error threshold for the BioPerl unflattener",
+                        "option_labels": {"0": "Strict", "1": "Medium", "2": "Loose", "3": "Errors ignored"},
+                        "description": (
+                            "How many faults in the GenBank file are let through when genes, transcripts and CDS are "
+                            "put together. Look at the genes of the result when you need 2 or 3: they may be joined "
+                            "wrongly"
+                        ),
                     },
                 ),
                 "model": (
