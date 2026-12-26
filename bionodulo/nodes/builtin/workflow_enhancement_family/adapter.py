@@ -3693,6 +3693,7 @@ class SubWorkflowNode(WorkflowEnhancementContract):
                     options=options,
                     cancel_event=getattr(context, "cancel_event", None),
                     emit=emit_from_own_run(context),
+                    _started_by=context,
                 ),
                 timeout=timeout_seconds,
             )
@@ -3709,7 +3710,8 @@ class SubWorkflowNode(WorkflowEnhancementContract):
             "status": result.get("status", "unknown"),
             "executor_available": True,
             "execution_supported": True,
-            "sub_run_id": sub_run_id,
+            # The executor gives a run of the same id a new one: this names the run that was made.
+            "sub_run_id": result.get("run_id") or sub_run_id,
             "workflow_path": str(workflow_path),
             "workflow_name": prepared_workflow.get("name", workflow_path.stem),
             "prepared_workflow_file": str(prepared_file),
