@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from bionodulo.environments.custom_steps import NamedVersion
 from bionodulo.environments.lockfiles import is_env_ready
 from bionodulo.environments.plan import (
     get_environment_plan_id,
@@ -50,6 +51,10 @@ class WorkflowEnv:
     the workflow brought, which before these environments stood in the common
     one. An environment a node's class names itself (manta, macs2) is left
     out: its tools were not visible to such a step before either.
+
+    ``named_versions`` are the versions the plan holds because custom steps
+    of the workflow name them, also while the environment is not installed:
+    a stored result of a custom step is kept under them.
     """
 
     isolation: str = "auto"
@@ -58,6 +63,7 @@ class WorkflowEnv:
     pixi_executable: str = "pixi"
     env_id: str = ""
     tool_bin_dirs: tuple[str, ...] = ()
+    named_versions: tuple[NamedVersion, ...] = ()
 
 
 def resolve_workflow_env(executor: WorkflowExecutor, workflow: dict[str, Any]) -> WorkflowEnv:
@@ -81,7 +87,7 @@ def resolve_workflow_env(executor: WorkflowExecutor, workflow: dict[str, Any]) -
     env_dir = get_env_dir(env_id, executor.workspace_dir)
     manifest_path = env_dir / "pixi.toml"
     if not (manifest_path.exists() and is_env_ready(env_dir, environment_plan.environment_names)):
-        return WorkflowEnv(isolation=isolation, env_id=env_id)
+        return WorkflowEnv(isolation=isolation, env_id=env_id, named_versions=environment_plan.named_versions)
     from bionodulo.environments.pixi import get_pixi_path
 
     pixi_path = get_pixi_path()
@@ -96,6 +102,7 @@ def resolve_workflow_env(executor: WorkflowExecutor, workflow: dict[str, Any]) -
             for name, _packages in environment_plan.named_environments
             if name in TOOL_ENVIRONMENT_VERSIONS
         ),
+        named_versions=environment_plan.named_versions,
     )
 
 
@@ -177,6 +184,52 @@ def tool_bin_dirs_for_node(
     return workflow_env.tool_bin_dirs
 
 
+def environment_identity(registry: Any, node: dict[str, Any], workflow_env: WorkflowEnv | None) -> dict[str, Any] | None:
+    """What of the run's environment the result of *node* depends on, or None when that says nothing about it.
+
+    None without isolation, for a step that needs no package, for one that
+    asks a model from the app's own Python and for a declarative CWL step,
+    which brings its own runtime.
+    """
+    if workflow_env is None or workflow_env.isolation not in ("auto", "always"):
+        return None
+    identity = node_environment_identity(node, registry, workflow_env.named_versions)
+    env_spec = getattr(node_class_for(registry, node), "ENVIRONMENT", {})
+    if identity is None or APP_LIBRARY_PACKAGE in identity["packages"] or _runs_its_own_runtime(env_spec):
+        return None
+    return identity
+
+
+def uses_environment(workflow_env: WorkflowEnv | None) -> bool:
+    """Whether a step that belongs in the run's environment gets its tool from there, and not from the system PATH."""
+    return workflow_env is not None and (workflow_env.ready or workflow_env.isolation == "always")
+
+
+def result_cache_keys(
+    executor: WorkflowExecutor,
+    node: dict[str, Any],
+    key: str,
+    workflow_env: WorkflowEnv | None,
+) -> tuple[str, tuple[str, ...]]:
+    """The key a result of *node* is stored under when it is made now, and every key an earlier one is looked for under.
+
+    *key* is what :func:`~bionodulo.execution.engine.node_policy.node_cache_key`
+    returned; it says nothing about where the step's tool comes from. A
+    result made in the run's environment is stored under a key that also
+    holds the step's own packages, their pins and the named environment. It
+    leaves out ``workflow_env.env_id``: that id covers every tool of the
+    workflow, so one added step would run all the others again. The pins of a
+    custom step are those of the run's plan, where another custom step may
+    have named the version. A result made with a tool from the system PATH
+    keeps the plain *key*.
+    """
+    identity = environment_identity(executor.registry, node, workflow_env)
+    if identity is None:
+        return key, (key,)
+    environment_key = hashlib.sha256(json.dumps([key, identity], sort_keys=True).encode("utf-8")).hexdigest()
+    return environment_key if uses_environment(workflow_env) else key, (environment_key, key)
+
+
 async def result_cache_key(
     executor: WorkflowExecutor,
     node: dict[str, Any],
@@ -190,19 +243,13 @@ async def result_cache_key(
     The reason is given only when one is stored whose files are not whole any
     more (:func:`~bionodulo.execution.cache.why_not_whole`).
 
-    *key* is what :func:`~bionodulo.execution.engine.node_policy.node_cache_key`
-    returned; it says nothing about where the step's tool comes from. A
-    result made in the run's environment is stored under a key that also
-    holds the step's own packages, their pins and the named environment. It
-    leaves out ``workflow_env.env_id``: that id covers every tool of the
-    workflow, so one added step would run all the others again.
-
-    A result made with a tool from the system PATH keeps the plain *key*, so
-    it is not found once the environment is installed, and never under
-    isolation ``always``. The other way round, isolation ``auto`` with
-    nothing installed looks for a result of the environment first: a result
-    of the right tool stays good while another tool of the workflow waits to
-    be installed, which is the state after every added tool.
+    *key* is that of :func:`result_cache_keys`, or None for a step without one.
+    A result from the system PATH is not found once the environment is
+    installed, and never under isolation ``always``. The other way round,
+    isolation ``auto`` with nothing installed looks for a result of the
+    environment first: a result of the right tool stays good while another
+    tool of the workflow waits to be installed, which is the state after every
+    added tool.
 
     The stored result comes back with the key because a second lookup may
     miss (its files were cleaned up in between): the step would then run from
@@ -211,15 +258,9 @@ async def result_cache_key(
     if key is None:
         return None, None, None
     cache = executor.cache
-    if workflow_env is None or workflow_env.isolation not in ("auto", "always"):
-        return key, *await cache.find(key, trust_times=trust_times)
-    identity = node_environment_identity(node, executor.registry)
-    env_spec = getattr(node_class_for(executor.registry, node), "ENVIRONMENT", {})
-    if identity is None or APP_LIBRARY_PACKAGE in identity["packages"] or _runs_its_own_runtime(env_spec):
-        return key, *await cache.find(key, trust_times=trust_times)
-    environment_key = hashlib.sha256(json.dumps([key, identity], sort_keys=True).encode("utf-8")).hexdigest()
-    stored, why_not = await cache.find(environment_key, trust_times=trust_times)
-    if stored is not None or workflow_env.ready or workflow_env.isolation == "always":
-        return environment_key, stored, why_not
+    made_now, found_under = result_cache_keys(executor, node, key, workflow_env)
+    stored, why_not = await cache.find(found_under[0], trust_times=trust_times)
+    if stored is not None or made_now == found_under[0]:
+        return found_under[0], stored, why_not
     stored, why_not_either = await cache.find(key, trust_times=trust_times)
     return key, stored, why_not or why_not_either

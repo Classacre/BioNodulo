@@ -544,9 +544,9 @@ describe('a run from the press to the files on this computer', () => {
     await started();
     const message = () => getNotificationsSnapshot().find(item => item.id === runToastId(RUN));
     await until(message, 'the message');
-    expect(message()?.message).toBe('If you restart the app, you find this run in your cloud account on the website.');
+    expect(message()?.message).toBe('If you restart the app, you find this run in the cloud editor: its Runs panel lists the latest ones. You open the cloud editor from your cloud account.');
     await until(() => String(message()?.title).startsWith('Running'), 'the progress');
-    expect(message()?.message).toBe('If you restart the app, you find this run in your cloud account on the website.');
+    expect(message()?.message).toBe('If you restart the app, you find this run in the cloud editor: its Runs panel lists the latest ones. You open the cloud editor from your cloud account.');
     const opened = vi.spyOn(window, 'open').mockReturnValue(null);
     const [action] = message()!.actions;
     expect(action.label).toBe('Open cloud account');

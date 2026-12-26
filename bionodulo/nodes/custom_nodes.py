@@ -18,6 +18,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Type
 
+from bionodulo.environments.custom_steps import unread_versions
 from bionodulo.nodes.base import BaseNode
 
 logger = logging.getLogger(__name__)
@@ -165,13 +166,18 @@ class CustomNodeLoader:
     from another custom-node root.
     """
 
-    def __init__(self, registrable_classes: Callable[[ModuleType], Iterable[Type[BaseNode]]]) -> None:
+    def __init__(
+        self,
+        node_classes: Callable[[ModuleType], Iterable[Type[BaseNode]]],
+        check: Callable[[Type[BaseNode]], None],
+    ) -> None:
         """
         Args:
-            registrable_classes: Yields the node classes of a module the
-                registry accepts, and raises at the first one it refuses.
+            node_classes: Yields the node classes a module brings.
+            check: Raises for a class the registry refuses.
         """
-        self._registrable_classes = registrable_classes
+        self._node_classes = node_classes
+        self._check = check
         # Modules executed per custom root, so a reload can release them.
         self._modules: dict[str, dict[str, ModuleType]] = {}
         # Keeps two loads from interleaving their sys.modules updates. The
@@ -181,8 +187,9 @@ class CustomNodeLoader:
     def stage(self, custom_path: Path, custom_root: str) -> tuple[list[StagedNode], dict[str, str]]:
         """Import every entry of ``custom_path``; the caller holds ``lock``.
 
-        Returns the node classes found and, keyed by package path, the reason
-        each refused package was not loaded. Nothing is registered here.
+        Returns the node classes found and the reason for each refusal, keyed
+        by the path of a refused package or, for a refused class, the path of
+        its file and its name. Nothing is registered here.
         """
         staged: list[StagedNode] = []
         refusals: dict[str, str] = {}
@@ -214,9 +221,9 @@ class CustomNodeLoader:
             module_name = self.module_name_for_entrypoint(custom_root, entry.stem)
             module = self._load_module(module_name, entry, custom_root)
             if module:
-                self._stage_node_classes(module, None, staged)
+                self._stage_node_classes(module, None, staged, refusals)
         elif entry.is_dir() and (entry / "bionodulo.toml").exists():
-            self._stage_manifest_package(entry, custom_root, staged)
+            self._stage_manifest_package(entry, custom_root, staged, refusals)
         elif entry.is_dir() and (entry / "__init__.py").exists():
             conflict = _package_name_conflict(entry.name, custom_root)
             if conflict is not None:
@@ -229,15 +236,35 @@ class CustomNodeLoader:
                 return
             module = self._load_module(entry.name, entry / "__init__.py", custom_root)
             if module:
-                self._stage_node_classes(module, None, staged)
+                self._stage_node_classes(module, None, staged, refusals)
 
     def _stage_node_classes(
         self,
         module: ModuleType,
         package: dict[str, Any] | None,
         staged: list[StagedNode],
+        refusals: dict[str, str],
     ) -> None:
-        for node_class in self._registrable_classes(module):
+        """Append the node classes of ``module``; a refused one is named and leaves the others alone."""
+        for node_class in self._node_classes(module):
+            try:
+                self._check(node_class)
+            except Exception as exc:  # noqa: BLE001 - the class is somebody's own code
+                reason = str(exc) if isinstance(exc, ValueError) else f"{type(exc).__name__}: {exc}"
+                # A class may come from another file of its package.
+                source = getattr(sys.modules.get(node_class.__module__), "__file__", None) or module.__file__
+                message = (
+                    f"Custom step class '{node_class.__name__}' in {Path(str(source)).name} was not loaded: {reason}"
+                )
+                refusals[f"{module.__file__}::{node_class.__name__}"] = message
+                logger.warning("%s. The other steps of the file are not affected.", message)
+                continue
+            for text in unread_versions(node_class):
+                logger.warning(
+                    "Custom step class '%s' names no version the app can read in %s. Write it as 'samtools==1.23.1'.",
+                    node_class.__name__,
+                    text,
+                )
             staged.append((node_class, package))
 
     def _load_module(self, name: str, path: Path, custom_root: str) -> ModuleType | None:
@@ -269,6 +296,7 @@ class CustomNodeLoader:
         package_dir: Path,
         custom_root: str,
         staged: list[StagedNode],
+        refusals: dict[str, str],
     ) -> None:
         """Load modules declared by a custom node package manifest."""
         try:
@@ -301,7 +329,7 @@ class CustomNodeLoader:
                     "requirements": list(manifest.requirements),
                     "manifest_present": manifest.manifest_present,
                 }
-                self._stage_node_classes(module, package_info, staged)
+                self._stage_node_classes(module, package_info, staged, refusals)
 
     @staticmethod
     def _entrypoint_path(package_dir: Path, entrypoint: str) -> Path | None:

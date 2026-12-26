@@ -307,7 +307,7 @@
 .inspector-param-unused { grid-area: control; color: var(--muted); font-style: italic; line-height: 1.4; overflow-wrap: anywhere; }
 
 /* The controls of a row, as wide as the panel. */
-.inspector-param :is(input[type="text"], select, textarea) {
+.inspector-param :is(input[type="text"], input[type="password"], select, textarea) {
   width: 100%;
   min-height: 30px;
   padding: 5px 8px;
@@ -320,7 +320,7 @@
   outline: none;
 }
 .inspector-param textarea { min-height: 64px; resize: vertical; }
-.inspector-param :is(input[type="text"], select, textarea):focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.inspector-param :is(input[type="text"], input[type="password"], select, textarea):focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 /* Also while it has the keyboard: a value out of range keeps its red edge as it is typed. */
 .inspector-param :is(input, textarea, select)[aria-invalid="true"],
 .inspector-param :is(input, textarea, select)[aria-invalid="true"]:focus { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
@@ -337,8 +337,8 @@
 .inspector-field.is-slider .bio-widget-slider-control { gap: 8px; }
 .inspector-field.is-slider input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: var(--accent); }
 .inspector-field.is-slider output { min-width: 3ch; color: var(--text-2); font-variant-numeric: tabular-nums; text-align: right; }
-.inspector-param .bio-file-field { gap: 6px; }
-.inspector-param .bio-file-browse { height: 30px; border-radius: 6px; }
+.inspector-param :is(.bio-file-field, .bio-secret-field) { gap: 6px; }
+.inspector-param :is(.bio-file-browse, .bio-secret-show) { height: 30px; border-radius: 6px; }
 
 /* The links into each input that gathers values, above the parameters, which
    take the rest of the height: a long list scrolls inside itself. */

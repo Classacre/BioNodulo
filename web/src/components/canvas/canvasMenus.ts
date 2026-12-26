@@ -120,7 +120,6 @@ function nodeItems(wn: WorkflowNode, ctx: MenuContext): MenuItem[] {
     { key: 'mute', kind: 'checkbox', commandId: 'canvas.mute', args, icon: 'mute', checked: isFlagOn(wn, 'muted') },
     { key: 'bypass', kind: 'checkbox', commandId: 'canvas.bypass', args, icon: 'bypass', checked: isFlagOn(wn, 'bypassed') },
     { key: 'pin', kind: 'checkbox', commandId: 'canvas.pin', args, icon: 'lock', checked: Boolean(ui.pinned) },
-    { key: 'output', kind: 'checkbox', commandId: 'canvas.setOutput', args, icon: 'target', checked: Boolean(ui.output) },
     {
       key: 'collapse', commandId: 'canvas.collapse', args,
       label: ctx.t(collapsed ? 'canvas.menu.expand' : 'canvas.menu.collapse'),

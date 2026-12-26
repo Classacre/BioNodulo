@@ -54,12 +54,13 @@ describe('canvas menu items', () => {
   });
 
   it('offers a node the toolbar commands and its actions, each with the node as argument and its flags as checks', () => {
+    // An older workflow can hold ui.output, which nothing reads: no entry shows it.
     const node = trimNode({ muted: true, output: true });
     const items = buildMenuItems({ kind: 'node', nodeId: 'n1', at }, context(node, { canComment: true }));
 
     expect(keys(items)).toEqual([
       'run', 'rename', 'duplicate', 'copy', 'sep0', 'properties', 'info', 'logs', 'comment',
-      'sep1', 'mute', 'bypass', 'pin', 'output', 'collapse', 'fitWidth', 'sep2', 'delete',
+      'sep1', 'mute', 'bypass', 'pin', 'collapse', 'fitWidth', 'sep2', 'delete',
     ]);
     // Fit width to labels makes the node as wide as a new one of its kind; a subgraph's ports are not its kind's.
     expect(item(items, 'fitWidth')).toMatchObject({ commandId: 'canvas.fitWidth', args: { nodeId: 'n1' } });
@@ -71,7 +72,7 @@ describe('canvas menu items', () => {
     expect(item(items, 'run')).toMatchObject({ commandId: 'workflow.runSelected', label: 'canvas.menu.run' });
     for (const row of items.filter(candidate => candidate.commandId && candidate.key !== 'run')) expect(row.args).toEqual({ nodeId: 'n1' });
     expect(items.filter(row => row.kind === 'checkbox').map(row => [row.commandId, row.checked])).toEqual([
-      ['canvas.mute', true], ['canvas.bypass', false], ['canvas.pin', false], ['canvas.setOutput', true],
+      ['canvas.mute', true], ['canvas.bypass', false], ['canvas.pin', false],
     ]);
     expect(item(items, 'collapse').label).toBe('canvas.menu.collapse');
     expect(item(items, 'delete')).toMatchObject({ commandId: 'canvas.delete', danger: true, disabled: false });

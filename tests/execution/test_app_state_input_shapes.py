@@ -423,6 +423,8 @@ def test_the_folder_walk_stops_when_asked(ws: Path, tmp_path: Path, monkeypatch:
 
 class ReadsAFolder:
     RETURN_NAMES = ("out",)
+    # Without a stored result nothing but the check walks through the folder.
+    EXECUTOR_CACHE_POLICY = "always_run"
     calls: list[dict[str, Any]] = []
 
     @classmethod

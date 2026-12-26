@@ -7,6 +7,8 @@ from typing import Any
 
 from bionodulo.nodes.builtin._samtools_sort import sort_threads
 
+from bionodulo.nodes.table_columns import UnpacksTablesNode
+
 from .adapter import (
     SamtoolsCommandNode,
     GALAXY_ALIAS,
@@ -46,10 +48,11 @@ def _split_regions(value: Any) -> list[str]:
     return regions
 
 
-class SamtoolsSliceBamNode(SamtoolsCommandNode):
+class SamtoolsSliceBamNode(UnpacksTablesNode, SamtoolsCommandNode):
     """Restrict a BAM file to BED, contig, or manual regions and sort the result."""
 
     NODE_ID = "samtools_slice_bam"
+    PACKED_TABLES = ("input_interval",)
     DISPLAY_NAME = "Samtools Slice BAM"
     REQUIRED_CONDA_PACKAGES = ["samtools"]
     CATEGORY = "samtools"

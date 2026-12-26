@@ -218,9 +218,10 @@ attempt left is removed, and its `*.log` files move to `attempt-1`,
 `attempt-2` and so on in the step's folder. Of a subgraph that is tried again
 only the steps that did not finish are cleared. The result of a finished step
 is stored at once, so another step may be using its files by then, and the
-next attempt replays it. A finished step whose result is not stored (in a
-forced run, or in the body of a loop) runs again; its folder is emptied just
-before that, unless a result stored after it may lead to its files.
+next attempt replays it. A finished step in the body of a loop runs again, and
+so does every step of a forced run; its folder is emptied just before that,
+unless a result stored after it may lead to its files. The results of a forced
+subgraph are stored once no further attempt will write in those folders.
 
 A step that was at work when its cloud machine was taken away starts in a clean
 folder by the same rules, on the first attempt too: a tool that finds its own
@@ -254,6 +255,13 @@ an id of its own (`<run>_sub_<step>-run2`), and with it a folder and a record,
 so a step that looks for the folder of its run finds its own. Such a run never
 begins in a folder that is there already: on another machine it could be the
 one of another item, because a Parallel For starts its items in any order.
+
+A run that takes longer than `timeout_seconds` of its step is stopped, and only
+that step fails (`run_within` in `bionodulo/execution/engine/scheduler.py`):
+the run inside has a cancel event of its own, which follows the one of the run
+around it. A retry policy, continue on failure and a catch branch then act as
+after any other failure. In the same way a step that says it was cancelled in a
+run nobody cancelled has failed.
 
 The run of a Sub-Workflow step lies beside the run the step belongs to, and
 only its record ties the two together: `started_by` in its `run_metadata.json`
@@ -407,6 +415,28 @@ process's environment without its credentials, as a tool step does
 scripts, and a cloud worker provisions with its run token and storage keys in
 its environment.
 
+A workflow whose steps name no package needs no environment, whoever wrote the
+steps, and is ready to run without one.
+
+A builtin step's versions are decided by the tables in `constants.py` and
+`tool_versions.py`. A step from the custom-node folder brings its own
+(`bionodulo/environments/custom_steps.py`): a version it names, behind a name
+in `REQUIRED_CONDA_PACKAGES` or in one of the version fields, goes into the
+manifest and the environment id. Where a builtin step of the same environment
+needs another version, or two custom steps name two, the plan raises a sentence
+with both steps and the package. A step gets out of that by naming an
+environment of its own (`ENVIRONMENT = {"type": "pixi", "name": "my-tools"}`).
+Versions a step inherits from a builtin class do not count.
+
+A `requirements.txt` beside the file of a custom step is about the app's own
+Python, in which the step runs. `bionodulo/manager/requirements_file.py` reads
+it as pip does and reports what is missing there with the command that installs
+it. The app installs none of it.
+
+A custom class the registry refuses, or that cannot describe its inputs, is
+left out alone: the other steps of its file are loaded, and the log and
+`import_errors` name the class and the reason.
+
 ### Result cache keys
 
 A node's cache key (`CacheStore.compute_key` in
@@ -416,7 +446,8 @@ where they are or when they were written. A file is keyed by a hash of all its
 bytes (`strong`). In the default setting (`fast`) that holds up to 64 MiB
 (`WHOLE_FILE_LIMIT`); a larger file is keyed by its size and a hash of its
 first, middle and last MiB, so an edit between them that keeps the size is not
-seen. Read from an NVMe disk without the help of the system's cache, 16 MiB
+seen. For a file that a step of the workflow made, the key of that step says
+that it is another one (see "What a step hands on"). Read from an NVMe disk without the help of the system's cache, 16 MiB
 take 0.02 s, 64 MiB 0.08 s and 256 MiB 0.33 s; a network disk of 125 MB/s needs
 0.5 s for 64 MiB. Every step that reads the file pays this on every run, a
 cached one too, so the files of one step are read whole up to 1 GiB together
@@ -467,7 +498,8 @@ For any other file it reads a node class says so
 The content of each of these files is part of the key. What the key still does
 not see: a file that only a script opens (one an R script reads by a name of its
 own, or that a command finds with a wildcard), and an index the tool made beside
-an input. When only such a file changed, force the step.
+an input. When only such a file changed, force the step, or run once with the
+cache switched off: the new result takes the place of the older one.
 
 A folder is keyed by a sorted manifest: the relative name and size of each
 file, the first 20,000 files listed and the number of files counted, with the
@@ -510,7 +542,9 @@ A step that needs packages is also keyed by where its tool comes from
 runs in the workflow's environment, and always under isolation `always`, its
 key also holds its own packages, their pins and the named environment
 (`node_environment_identity`), but not the environment id, which covers every
-tool of the workflow: adding another tool keeps the finished steps. A result
+tool of the workflow: adding another tool keeps the finished steps. Custom
+steps in one environment share the versions any of them names, so the pins in
+the key of a custom step are those of the workflow's plan. A result
 made with a tool from the system PATH keeps the key without them, so it is not
 replayed once the workflow's tools are installed. The other way round, a
 result of the environment is still replayed under `auto` while the workflow's
@@ -528,6 +562,97 @@ result from the system PATH does not record which version was there. A step
 that names no package (Generic Command, and tools a person installs, such as
 Cell Ranger) keeps its key when the environment is installed: force it, or
 clear the cache, to run it again.
+
+#### What a step hands on
+
+The samples of a large file or folder do not show every change, so the key of a
+step also holds the keys of the steps before it. A step whose own result is not
+stored hands on a key as well, so the chain ends only at a step that reads from
+no other one (`bionodulo/execution/engine/made_from.py`).
+
+| The step | hands on |
+| --- | --- |
+| ran or was replayed, with a result in the cache | its key |
+| was run again on request | its key, or what the rows below say, and which making of it this is |
+| is a subgraph | for each output port the key of the inner step behind the port; for its folder a digest of all inner keys |
+| is a loop or a Try/Catch | a digest of its own inputs and of every step of every pass, or of the last try and the catch |
+| stands in a body, or always runs (a CWL step, a Sub-Workflow) | what it was made from: its type, version and settings, the files from outside the run it reads, and the keys of its links |
+| is bypassed, or hands an input on unchanged (`PASSES_ON`: Checkpoint, Timer, Resource Monitor, Provenance, Memoize, Cache Control, Retry, Pause) | the key of what came in |
+| is restored from a checkpoint | what the Checkpoint handed on when it saved the value |
+| always runs and has no link in, such as an input step | nothing: it is known by the content of what it hands on; once a person had it run again, its settings and which making it is |
+| runs without a key of its own, because a file input leads nowhere or its `IS_CHANGED` fails or gives NaN | what it was made from, as for a step in a body; after NaN another key in every run |
+
+What comes into a subgraph through a port brings its key along. In a loop each
+pass has one of its own: the place of its items in the list, or what the passes
+before were made from. It does not hold the settings of the loop, so a subgraph
+in the body keeps its results when the number of rounds grows. Items typed into
+the loop have no key and are known by their content, so one more item leaves the
+others alone. Something without a key adds nothing to the key of the step that
+reads it: the steps inside a subgraph that an input step feeds have the key they
+always had. A file over 64 MiB that a CWL step makes from typed values alone,
+without a link, is still known by its samples only.
+
+What comes into a Sub-Workflow through a link to `inputs` is written into the
+text of its workflow, where each `{{name}}` stands. The steps whose text was
+filled in, at any depth, take the key of that link into their own, and so does a
+subgraph in a body whose loop has such items (`FilledIn`). The other steps of the
+workflow do not: they keep their results.
+
+A key that says only part of a value does not stand for it: that of an input step
+that was run again, that of a text a Sub-Workflow step has filled in, and one for
+several links of which not every one has a key (`says_it_all`). The step that
+reads the value counts its content as well.
+
+A result made from a key alone cannot tell two makings of one step apart. When
+a person asks for a new result (the cache is off, or the step is forced), the
+key is worked out but not looked up. The new result replaces the older one, and
+the steps behind it get another key from then on
+(`CacheStore.made_again` and `key_for_readers`), so what was made from the older
+result is not found for the new one. This does not depend on an older result
+being there, and the note stays when a result is dropped because its files are
+gone. A step without a stored result (a loop, a Try/Catch, a step that always
+runs, one without a key of its own) notes the new making in the same way, under
+the key it hands on. An input step has none, so its type and settings stand for
+it there; until it is run again on request nothing is noted and nothing handed on.
+
+This holds at every level: a forced loop, subgraph or Sub-Workflow runs
+everything in it again. The steps in a forced body note their new making only
+when the body holds, at any depth, a subgraph or a Sub-Workflow, whose steps have
+stored results. In any other body the loop does it for all, so a loop of many
+passes leaves one note.
+
+When a step fails, its older result is gone all the same; when the run is
+stopped, it stays. A step the run never came to, because another one failed
+first, keeps its older result too, in a body as well as outside. A Cache Control
+step keeps a store of its own, with its own switch (`force_refresh`), and is not
+touched by this.
+
+#### Going on from a checkpoint
+
+A run that goes on from a checkpoint leaves out the steps before it. A loop has
+no key that could be looked up, so the Checkpoint step writes into its file what
+the keys of those steps are made of (`made_from`, see
+`bionodulo/execution/engine/resume_check.py`): the definition of every step at
+every level, where its tool came from, and each file from outside the run that
+was read on the way, with its fingerprint. A run that fails keeps the same in
+`run_metadata.json` for the steps beside the checkpoint. When the new run starts,
+all of it is worked out again and compared:
+
+- **Chosen by the app** (Retry of a failed run, `on_interrupt = auto_resume`).
+  When something changed, the next earlier checkpoint is tried, and when none
+  fits the run starts from the beginning, where unchanged steps come from the
+  cache. The queue names the candidates (`resume_checkpoint` and
+  `resume_earlier`), and the engine decides, because a run may wait in the queue
+  while a file changes. A checkpoint of an older version, without such a
+  record, is not used.
+- **Chosen by a person.** The run is refused with a sentence that names what
+  changed. Running the changed steps again unasked could take days, and handing
+  on the saved value would be wrong. A change behind the checkpoint does not
+  matter. A checkpoint without a record is used, with a warning in the log.
+
+The log says in each case where the run starts and why (`start_notes`). A step
+that draws a random number is the same for this check, whatever it would draw
+now.
 
 ### What a stored result must hold
 
@@ -2231,6 +2356,9 @@ unpack, cut, paste, duplicate, Alt+drag, snippets and templates
   that names steps has to be added there. A Retry step beside a new subgraph
   lists the subgraph as well as the step that went into it, since the engine
   tries the steps of a level again.
+  A name that leads nowhere, as in workflows opened from the gallery by an older
+  version, is a warning of the workflow check (`_warn_of_names_without_a_step` in
+  `bionodulo/workflow/validation.py`), which Issues shows on the step.
 - A comment keeps the place its step had when it was written. `findStep` finds
   the step from it, wherever it is now, so nothing has to be written, and an Undo
   has nothing to take back.

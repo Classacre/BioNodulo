@@ -21,8 +21,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, ClassVar
 
-from bionodulo.nodes.command_node import CommandNode
-from bionodulo.nodes.table_columns import require_columns
+from bionodulo.nodes.table_columns import UnpacksTablesNode, require_columns
 
 TAXONKIT_VERSION = "0.20.0"
 TAXONKIT_DOCUMENTATION_URL = "https://bioinf.shenwei.me/taxonkit/"
@@ -55,13 +54,14 @@ TAXONKIT_KNOWLEDGE = {
 }
 
 
-# What taxonkit 0.20.0 unpacks by itself (xopen).
+# What taxonkit 0.20.0 unpacks by itself (xopen). Every one of its commands ends well with part of the rows where a
+# broken copy breaks off, some of them only when the table is small.
 TAXONKIT_PACKINGS = ("gzip", "bzip2", "xz", "zstd")
 # lineage, lca, filter and name2taxid know no comments, and read the last column from the first line on that is too short.
 EVERY_LINE_IS_A_ROW = ". taxonkit takes every line for a row, also a header or a comment"
 
 
-class TaxonkitBase(CommandNode):
+class TaxonkitBase(UnpacksTablesNode):
     """Pinned metadata shared by the generated TaxonKit operation nodes."""
 
     CATEGORY = "taxonkit"
@@ -75,6 +75,8 @@ class TaxonkitBase(CommandNode):
     CITATION_TEXT = TAXONKIT_CITATION_TEXT
     KNOWLEDGE = dict(TAXONKIT_KNOWLEDGE)
     SHELL = False
+    PACKED_TABLES = ("input",)
+    PACKINGS = TAXONKIT_PACKINGS
 
     OUTPUT_FILENAMES: ClassVar[tuple[str, ...]] = ()
     # The inputs that name a column of ``input``, how its lines begin that are no rows, and the switches that make the
@@ -95,6 +97,7 @@ class TaxonkitBase(CommandNode):
     def CHECK_FILES(cls, inputs: dict[str, Any]) -> None:
         if any(inputs.get(name) for name in cls.READS_NO_ROWS):
             return
+        super().CHECK_FILES(inputs)
         declared = cls.INPUT_TYPES()["optional"]
         columns = {
             name: declared[name][1]["default"] if inputs.get(name) in (None, "") else inputs[name]

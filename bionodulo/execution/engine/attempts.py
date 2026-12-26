@@ -39,6 +39,7 @@ class FinishedSteps:
         self._finished: dict[Path, int] = {}
         self._count = 0
         self._last_stored = 0
+        self._to_store: dict[Path, Callable[[], None]] = {}
 
     def add(self, folder: Path, *, stored: bool) -> None:
         """Note that the step working in *folder* finished, and whether its result went into the cache."""
@@ -46,6 +47,25 @@ class FinishedSteps:
         self._finished[folder] = self._count
         if stored:
             self._last_stored = self._count
+
+    def store_later(self, folder: Path, store: Callable[[], None]) -> None:
+        """Keep the result of the step in *folder* for :meth:`store_now`, in place of the one it gave before.
+
+        For a step that a person had run again. Its older result must not be
+        handed to the next attempt of the subgraph, and it must not be
+        replaced before the last attempt either: this step runs in every
+        attempt, in the same folder.
+        """
+        self._to_store[folder] = store
+
+    def starts_again(self, folder: Path) -> None:
+        """Forget what :meth:`store_later` kept for *folder*: the files there are about to be made anew."""
+        self._to_store.pop(folder, None)
+
+    def store_now(self) -> None:
+        """Store what was kept, now that no attempt will write in those folders any more."""
+        while self._to_store:
+            self._to_store.pop(next(iter(self._to_store)))()
 
     def below(self, folder: Path) -> frozenset[Path]:
         """The folders of finished steps below *folder*."""

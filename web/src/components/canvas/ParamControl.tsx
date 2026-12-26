@@ -22,6 +22,10 @@
 // has left one empty it has the red edge of a field in error
 // (requiredParamUnset).
 //
+// What is typed into an input marked `password` (its node says so, or its name
+// does: nodes/node_info.py) is hidden until "Show" is pressed, on the node and
+// in the inspector each for itself. The value is stored and sent as any other.
+//
 // On the node, Enter in a one-line field commits and gives the keyboard back
 // to the canvas (Tab goes to the next field), and Escape puts back what the
 // field held when it was focused and leaves it.
@@ -31,7 +35,7 @@
 // (useParamField). Text of several lines, JSON and a file path take a row of
 // their own under the label (labelOnOwnRow), wherever the control is drawn.
 import '../../styles/ux/node-body.css';
-import { useId, type ChangeEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useState, type ChangeEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { InputSpec } from '../../types';
 import { gathersLinks } from '../../utils/inputLinks';
@@ -42,6 +46,7 @@ import { paramLabel } from '../../utils/paramLabels';
 import { isBlankValue, requiredParamUnset, severalText, stepNumber, validateNumber, validateSeveral } from '../../utils/paramValidation';
 import FileParamControl, { isFileParamSpec } from './FileParamControl';
 import { labelOnOwnRow, useParamField } from './paramField';
+import SecretField from './SecretField';
 
 export type ParamControlVariant = 'node' | 'inspector';
 
@@ -119,6 +124,8 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
   const isNumberField = (spec.type === 'INT' || spec.type === 'FLOAT') && choices.length === 0;
   const severalChoices = choices.length > 0 && gathersLinks(spec);
   const lines = takesLines(spec) || (freeText && gathersLinks(spec));
+  const secret = Boolean(spec.password) && spec.type !== 'BOOLEAN' && choices.length === 0;
+  const [secretShown, setSecretShown] = useState(false);
   const {
     local, setLocal, error, settled, edited, pending, checkedField, change, commit, errorMessage, showError, onFocus, onEscape,
     onEnter, skipBlur,
@@ -138,7 +145,9 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
         data-pending={variant === 'inspector' && pending ? '' : undefined}
       >
         <span className={look.label}>{label}</span>
-        {control}
+        {!secret ? control : (
+          <SecretField label={label} narrow={variant === 'node'} shown={secretShown} onShow={setSecretShown}>{control}</SecretField>
+        )}
       </label>
       {errorNote}
     </>
@@ -401,9 +410,12 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
       ownRow,
     );
   }
+  // "new-password", as in Settings: with "off" a browser still fills in the password it saved for this site.
   const input = (
     <input
-      type="text"
+      type={secret && !secretShown ? 'password' : 'text'}
+      autoComplete={secret ? 'new-password' : undefined}
+      aria-label={secret ? label : undefined}
       {...stringProps}
       onKeyDown={e => {
         if (e.key === 'Escape') onEscape(e);

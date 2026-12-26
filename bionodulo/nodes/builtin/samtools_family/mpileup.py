@@ -8,6 +8,8 @@ from bionodulo.nodes.builtin._reference_sidecars import (
     validate_colocated_reference_index,
 )
 
+from bionodulo.nodes.table_columns import UnpacksTablesNode
+
 from .adapter import (
     SamtoolsCommandNode,
     GALAXY_ALIAS,
@@ -23,10 +25,11 @@ from .adapter import (
 )
 
 
-class SamtoolsMpileupNode(SamtoolsCommandNode):
+class SamtoolsMpileupNode(UnpacksTablesNode, SamtoolsCommandNode):
     """Generate pileup text from one or more BAM files."""
 
     NODE_ID = "samtools_mpileup"
+    PACKED_TABLES = ("positions_bed",)
     DISPLAY_NAME = "Samtools Mpileup"
     REQUIRED_CONDA_PACKAGES = ["samtools"]
     CATEGORY = "samtools"

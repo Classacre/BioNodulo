@@ -8,16 +8,25 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
+import sys
 import tempfile
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from bionodulo.environments.constants import conda_package_for_program
+from bionodulo.environments.constants import conda_package_for_program, normalize_conda_package
+from bionodulo.environments.custom_steps import is_custom_step, packages_a_step_names
 from bionodulo.environments.lockfiles import is_env_ready
-from bionodulo.environments.plan import get_environment_plan_id, workflow_to_environment_plan
+from bionodulo.environments.plan import (
+    get_environment_plan_id,
+    node_packages,
+    nodes_at_every_level,
+    workflow_to_environment_plan,
+)
 from bionodulo.environments.store import get_env_dir
+from bionodulo.manager.requirements_file import REQUIREMENTS_FILE, install_command, missing_requirements
+from bionodulo.nodes.command_node import CommandNode
 from bionodulo.workflow.ui_nodes import is_ui_only
 from bionodulo.workflow.validation import (
     MAX_SUBGRAPH_DEPTH,
@@ -464,6 +473,37 @@ class ResolutionReport:
         }
 
 
+def _missing_python_packages(node_type: str, node_class: Any, registry: Any) -> list[MissingPackage]:
+    """What the ``requirements.txt`` beside a custom step names and the app's Python, which runs the step, lacks."""
+    source = getattr(sys.modules.get(node_class.__module__), "__file__", None)
+    path = Path(source).with_name(REQUIREMENTS_FILE) if source else None
+    if path is None or not path.is_file():
+        return []
+    try:
+        missing = missing_requirements(path)
+        # The program a command step starts comes from the workflow's environment, with these packages.
+        in_environment: set[str] = set()
+        if missing and issubclass(node_class, CommandNode):
+            in_environment = node_packages({"type": node_type}, registry)[0]
+    except (OSError, ValueError) as exc:
+        logger.warning("Could not read %s of the custom step '%s': %s", path, node_type, exc)
+        return []
+    return [
+        MissingPackage(
+            name=lack.name,
+            source="pip",
+            node_types=[node_type],
+            message=(
+                f"{path.name} asks for {lack.wanted}, and the Python that runs BioNodulo has "
+                f"{f'version {lack.installed}' if lack.installed else 'none'}. Install it with: {install_command(path)} "
+                "and start BioNodulo again. A program from conda belongs in REQUIRED_CONDA_PACKAGES of the step instead."
+            ),
+        )
+        for lack in missing
+        if normalize_conda_package(lack.name) not in in_environment
+    ]
+
+
 async def _resolve_node_type(
     node_type: str,
     node_ids: list[str],
@@ -519,6 +559,11 @@ async def _resolve_node_type(
     # Collect required executables (availability checked later against env)
     executables = getattr(node_class, "REQUIRED_EXECUTABLES", [])
     conda_packages = getattr(node_class, "REQUIRED_CONDA_PACKAGES", [])
+    if is_custom_step(node_class):
+        try:
+            conda_packages = packages_a_step_names(node_class)[0]
+        except ValueError:
+            conda_packages = []  # the environment plan refuses the workflow with the reason
 
     for exe in executables:
         conda_pkg = ""
@@ -541,33 +586,8 @@ async def _resolve_node_type(
     for pkg in r_packages:
         r_packages_to_check.setdefault(pkg, []).append(node_type)
 
-    # Check for requirements.txt in custom node package
-    module_name = getattr(node_class, "__module__", "")
-    if not module_name.startswith("bionodulo.nodes.builtin"):
-        try:
-            module = __import__(module_name, fromlist=[""])
-            module_file = getattr(module, "__file__", None)
-            if module_file:
-                module_dir = Path(module_file).parent
-                req_file = module_dir / "requirements.txt"
-                if req_file.exists():
-                    reqs = [
-                        line.strip()
-                        for line in req_file.read_text().splitlines()
-                        if line.strip() and not line.startswith("#")
-                    ]
-                    for req in reqs:
-                        pkg_name = req.split("==")[0].split(">=")[0].strip()
-                        missing_packages.append(
-                            MissingPackage(
-                                name=pkg_name,
-                                source="pip",
-                                node_types=[node_type],
-                                message=f"Python package '{pkg_name}' from {node_type} requirements",
-                            )
-                        )
-        except Exception as exc:
-            logger.debug("Could not check requirements for %s: %s", node_type, exc)
+    if is_custom_step(node_class):
+        missing_packages = _missing_python_packages(node_type, node_class, registry)
 
     return missing_nodes, required_executables, missing_packages, r_packages_to_check
 
@@ -613,6 +633,20 @@ def _collect_node_type_usages(
                 )
             continue
         usages.setdefault(node_type, []).append(f"{id_prefix}{node_id}")
+
+
+def _needs_workflow_environment(workflow: dict[str, Any], registry: Any) -> bool:
+    """Whether a step of *workflow* runs with packages of the workflow's own environment.
+
+    A step without packages, builtin or not, runs in the app process or starts
+    a program no environment brings: an empty Pixi install would add nothing
+    to it. A declarative CWL step has a runtime of its own.
+    """
+    for node in nodes_at_every_level(workflow):
+        packages, node_class = node_packages(node, registry)
+        if node_class is None or (packages and not _is_declarative_cwl_class(node_class)):
+            return True
+    return False
 
 
 async def resolve_workflow_async(
@@ -685,23 +719,6 @@ async def resolve_workflow_async(
     report.declarative_runtime_ready = bool(declarative_classes) and all(
         error is None for error in declarative_results
     )
-    # Built-in file/graph operations explicitly run in the app process and have
-    # no tool environment. Their presence must not demand an empty Pixi install
-    # before a separately verified generated tool can run.
-    def needs_legacy_runtime(node_type: str) -> bool:
-        if node_type in declarative_classes:
-            return False
-        node_class = registry.get(node_type) if registry is not None and hasattr(registry, "get") else None
-        return not (
-            node_class is not None
-            and getattr(node_class, "__module__", "").startswith("bionodulo.nodes.builtin.")
-            and getattr(node_class, "REQUIRES_EXTERNAL_TOOLS", True) is False
-            and not any(getattr(node_class, key, None) for key in (
-                "REQUIRED_EXECUTABLES", "REQUIRED_CONDA_PACKAGES", "REQUIRED_R_PACKAGES", "ENVIRONMENT",
-            ))
-        )
-
-    report.legacy_runtime_required = any(needs_legacy_runtime(node_type) for node_type in node_type_usages)
     for node_type, error in zip(declarative_classes, declarative_results, strict=True):
         if error is not None:
             report.errors.append(f"declarative CWL runtime for {node_type!r} is not ready: {error}")
@@ -714,6 +731,7 @@ async def resolve_workflow_async(
     # Build required packages list and env status
     try:
         environment_plan = workflow_to_environment_plan(workflow, registry)
+        report.legacy_runtime_required = _needs_workflow_environment(workflow, registry)
     except ValueError as exc:
         # Nothing can be looked up or installed before the step that says this is put right.
         report.errors.append(str(exc))
@@ -724,6 +742,9 @@ async def resolve_workflow_async(
     report.env_id = get_environment_plan_id(environment_plan)
     env_dir = get_env_dir(report.env_id, workspace_dir)
     report.env_ready = is_env_ready(env_dir, environment_plan.environment_names)
+    if report.missing_packages and (report.env_ready or not environment_plan.environment_names):
+        # An install fills the workflow's environment and leaves the app's own Python alone.
+        report.installable = False
 
     # Filter executables: available if on PATH or in ready env
     deduped_exes: dict[str, MissingExecutable] = {}

@@ -108,6 +108,7 @@ class SeqkitSubseqNode(SeqkitBase):
         command.append(str(inputs.get('sequence', "")))
         return command
 
+    PACKED_TABLES = ("bed", "gtf")
     SELECT_FEATURES = (
         'set -euo pipefail; gzip -cdf "$1" | awk -F "\\t" "$2" > "$3"; shift 3; "$@"'
     )

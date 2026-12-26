@@ -89,3 +89,6 @@ class VcflibVcfrocNode(VcflibBase):
             command.append('-c')
         command.append(str(inputs.get('input', "")))
         return command
+
+    # A path, declared as STRING, so its type does not say that it is a table.
+    PACKED_TABLES = ("truth_vcf",)

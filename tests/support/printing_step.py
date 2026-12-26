@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import os
 import shlex
@@ -197,6 +198,12 @@ async def run_from_a_checkpoint(queue: RunQueue, folder: Path, how: str) -> str:
         run_id = await queue.retry("r3")
         await queue.drain()
         return run_id
+    # The checkpoint as an older version saved it. A newer one says what it was made from, and the engine refuses
+    # it once a setting before it is another one. What an older one holds is handed on all the same.
+    saved = Path(CheckpointManifest(folder).resolve(run_id="r3", node_id="keep")["checkpoint_path"])
+    held = json.loads(gzip.decompress(saved.read_bytes()))
+    del held["made_from"]
+    saved.write_bytes(gzip.compress(json.dumps(held).encode("utf-8")))
     say = {**steps[0], "params": {"password": "ffff-5555-ffff", "token": "{{ db_password }}"}}
     changed = {**outer, "nodes": [say, *steps[1:]]}
     starts = [("r3", "keep", "r4"), ("r4", "keep_on", "r5")]

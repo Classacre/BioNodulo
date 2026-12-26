@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.table_columns import UnpacksTablesNode
+
 from .adapter import (
     SamtoolsCommandNode,
     GALAXY_ALIAS,
@@ -17,10 +19,11 @@ from .adapter import (
 )
 
 
-class SamtoolsBedcovNode(SamtoolsCommandNode):
+class SamtoolsBedcovNode(UnpacksTablesNode, SamtoolsCommandNode):
     """Calculate read depth summaries for intervals in a BED file."""
 
     NODE_ID = "samtools_bedcov"
+    PACKED_TABLES = ("input_bed",)
     DISPLAY_NAME = "Samtools Bedcov"
     REQUIRED_CONDA_PACKAGES = ["samtools"]
     CATEGORY = "samtools"
