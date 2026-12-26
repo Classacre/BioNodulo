@@ -1,7 +1,8 @@
 // The Fluorescence palette: it can be picked, named in both languages and is
 // there again after a reload, and its text reads at 4.5:1 (WCAG AA) on every
 // ground the editor puts text on, also where the editor's stylesheets use a
-// fixed colour, white on a status colour, or opacity (styles/fluorescence.css).
+// fixed colour or opacity (styles/fluorescence.css). Text on a status colour is
+// measured for every palette in statusButtonsReadable.test.ts.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import postcss, { type Rule } from 'postcss';
@@ -95,6 +96,11 @@ describe('the text colours of Fluorescence', () => {
     }
   });
 
+  it('keeps petrol on its danger fill, and that fill a step lighter under the pointer', () => {
+    expect(tokens['danger-contrast']).toBe(tokens['text-inverse']);
+    expect(tokens['danger-hover']).toBe(`color-mix(in srgb, ${tokens.danger} 88%, white)`);
+  });
+
   it('shows focus, selection and links at 3:1 on the canvas and the panels', () => {
     for (const ground of ['canvas', 'surface', 'surface-2', 'surface-3']) {
       expect(ratio(colour('accent'), colour(ground)), ground).toBeGreaterThanOrEqual(3);
@@ -138,7 +144,7 @@ describe('styles/fluorescence.css', () => {
     expect(strays).toEqual([]);
   });
 
-  it('has an answer for every fixed text colour that does not read on its panels, and for white on a status fill', () => {
+  it('has an answer for every fixed text colour that does not read on its panels, and no rule puts white on a status fill', () => {
     const own = ownSelectors('color');
     const unanswered: string[] = [];
     for (const file of cssFiles(STYLES)) {
@@ -154,16 +160,6 @@ describe('styles/fluorescence.css', () => {
       });
     }
     expect(unanswered).toEqual([]);
-  });
-
-  it('keeps a destructive button readable under the pointer, where the shared rule would put a panel under its petrol text', () => {
-    expect(ownSelectors('color').get('.bn-ui-button-danger')).toBe('var(--text-inverse)');
-    expect(ratio(colour('text-inverse'), colour('surface-2'))).toBeLessThan(4.5);
-    const fill = ownSelectors('background').get('.bn-ui-button-danger:hover') ?? '';
-    const [, token, share] = /^color-mix\(in srgb, var\(--([\w-]+)\) (\d+)%, white\)$/.exec(fill) ?? [];
-    expect(token, `the background under the pointer: '${fill}'`).toBe('danger');
-    const ground = mix(colour(token), [255, 255, 255], Number(share) / 100);
-    expect(ratio(colour('text-inverse'), ground)).toBeGreaterThanOrEqual(4.5);
   });
 
   it('dims a text only as far as the muted colour still reads on a card', () => {

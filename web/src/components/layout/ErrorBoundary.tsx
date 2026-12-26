@@ -153,7 +153,7 @@ export default class ErrorBoundary extends Component<Props, State> {
         <div
           role="alert"
           style={{
-            padding: '6px 10px', fontSize: 12, color: 'var(--danger)',
+            padding: '6px 10px', fontSize: 12, color: 'var(--danger-text)',
             background: 'color-mix(in srgb, var(--danger) 10%, var(--surface))',
             border: '1px solid color-mix(in srgb, var(--danger) 35%, var(--border))', borderRadius: 4,
           }}
