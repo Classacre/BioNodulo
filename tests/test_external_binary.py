@@ -7,6 +7,7 @@ error that names neither the tool nor the reason.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import tarfile
 from pathlib import Path
@@ -43,6 +44,22 @@ def _make_tarball(destination: Path, *, executable_name: str = "toolx") -> None:
         handle.add(staging.parent, arcname="toolx-1.2.3-linux-x64")
 
 
+def _vendor_serves(monkeypatch: pytest.MonkeyPatch, tarball: Path) -> list[str]:
+    """Let the vendor give *tarball*, with its checksum on record; return the addresses that are asked for."""
+    archive = tarball.read_bytes()
+    calls: list[str] = []
+
+    def _fake_download(url: str, destination: Path) -> None:
+        calls.append(url)
+        destination.write_bytes(archive)
+
+    monkeypatch.setattr(external_binary, "_download", _fake_download)
+    monkeypatch.setitem(
+        external_binary.PROGRAM_SHA256, _Vendor.ENVIRONMENT["source"], hashlib.sha256(archive).hexdigest()
+    )
+    return calls
+
+
 @pytest.fixture
 def _isolated_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / "extbin"
@@ -68,13 +85,7 @@ def test_the_binary_is_unpacked_and_its_directory_returned(
     tarball = tmp_path / "toolx.tar.gz"
     _make_tarball(tarball)
 
-    calls: list[str] = []
-
-    def _fake_download(url: str, destination: Path) -> None:
-        calls.append(url)
-        destination.write_bytes(tarball.read_bytes())
-
-    monkeypatch.setattr(external_binary, "_download", _fake_download)
+    calls = _vendor_serves(monkeypatch, tarball)
 
     bin_dir = external_binary.provision(_Vendor, "toolx")
 
@@ -89,13 +100,7 @@ def test_a_second_call_reuses_the_download(
     """A 4 GB vendor tarball must not be re-fetched per node or per run."""
     tarball = tmp_path / "toolx.tar.gz"
     _make_tarball(tarball)
-    calls: list[str] = []
-
-    def _fake_download(url: str, destination: Path) -> None:
-        calls.append(url)
-        destination.write_bytes(tarball.read_bytes())
-
-    monkeypatch.setattr(external_binary, "_download", _fake_download)
+    calls = _vendor_serves(monkeypatch, tarball)
 
     first = external_binary.provision(_Vendor, "toolx")
     second = external_binary.provision(_Vendor, "toolx")
@@ -111,11 +116,7 @@ def test_a_tarball_without_the_executable_fails_loudly(
     tarball = tmp_path / "wrong.tar.gz"
     _make_tarball(tarball, executable_name="somethingelse")
 
-    monkeypatch.setattr(
-        external_binary,
-        "_download",
-        lambda url, destination: destination.write_bytes(tarball.read_bytes()),
-    )
+    _vendor_serves(monkeypatch, tarball)
 
     with pytest.raises(RuntimeError, match="was not found"):
         external_binary.provision(_Vendor, "toolx")
@@ -126,13 +127,9 @@ def test_partial_extraction_is_not_left_behind(
 ) -> None:
     tarball = tmp_path / "wrong.tar.gz"
     _make_tarball(tarball, executable_name="somethingelse")
-    monkeypatch.setattr(
-        external_binary,
-        "_download",
-        lambda url, destination: destination.write_bytes(tarball.read_bytes()),
-    )
+    _vendor_serves(monkeypatch, tarball)
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="was not found"):
         external_binary.provision(_Vendor, "toolx")
 
     identity = external_binary.cache_id(external_binary.spec_for(_Vendor))
