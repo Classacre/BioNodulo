@@ -1005,14 +1005,17 @@ member by member with the name rule, also one that is cut off, and what stands
 around it stays as it is. The same goes for an object that a program prints in
 another way: as a Python dictionary (`{'name': 'API_KEY', 'value': 'x'}`), in
 escaped quotes (`msg="{\"name\":...}"`), over several lines, or with a raw tab
-in a string. There each value is masked in its place, and a value that goes
-over several lines leaves as many lines with `***`. This holds for what the
-assistant's model reads of a log and for what an MCP host reads of a run
-(`mask_run`, below); the person sees the lines as the tool printed them. Three
-limits: a value whose name stands on the page before is shown; so is a page
-that lies wholly inside a private key; and the log text of a cloud run names no
-steps, so a line of a step that ran at the same time may stand between a name
-and its value.
+in a string, and as other languages print it: Node (`{ name: 'API_KEY', value:
+'x' }`), Java (`{name=API_KEY, value=x}`, `EnvVar[name=API_KEY, value=x]`), a
+Python class (`EnvVar(name='API_KEY', value='x')`) and a list of pairs
+(`[('API_KEY', 'x')]`). There each value is masked in its place, and a value
+that goes over several lines leaves as many lines with `***`. This holds for
+what the assistant's model reads of a log and for what an MCP host reads of a
+run (`mask_run`, below); the person sees the lines as the tool printed them.
+Three limits: a value whose name stands on the page before is shown; so is a
+page that lies wholly inside a private key; and the log text of a cloud run
+names no steps, so a line of a step that ran at the same time may stand between
+a name and its value.
 
 The plan of a dry run is masked too: its parameters and inputs by name and by
 text (`redact_value_tree`), its command with `redact_shell_text`, which keeps
@@ -1169,11 +1172,17 @@ which hold for a shell string and for the text inside one argument:
   below it);
 - a text whose line ends are written as `\n`, as Python prints a text inside an
   error, is read as one line, except for a JSON object in it;
-- a name/value pair is read out of JSON and of what Python prints as a dictionary,
-  not out of what JavaScript (`{ name: 'API_KEY', value: 'x' }`), Java
-  (`{name=API_KEY, value=x}`) or the class of a Python object
-  (`EnvVar(name='API_KEY', value='x')`) prints, nor out of an object that follows a
-  masked word without a blank (`Cookie: a=b{"name": ...}`);
+- a name/value pair is read out of JSON and of the forms that Python, Node and Java
+  print, but not: out of an object that follows a masked word without a blank
+  (`Cookie: a=b{"name": ...}`); out of a dictionary whose first key is no text
+  (`{1: 'a', 'name': ...}`), with the texts of Python 2 (`u'name'`) or with a value such
+  as `<function <lambda> at 0x1>`; out of JSON with `//` comments or with colour codes
+  between its members; out of a JSON line that Python quoted, when a password in it holds
+  a quote; out of a group of credentials whose first member stands on the line of the
+  group's name, behind another line of the log; nor, outside a log, out of bytes or a
+  call (`{'password': b'x'}`, `SecretStr('x')`). A value of Java that holds a bracket is
+  hidden up to it, and without quotes such a value counts in a script only between
+  braces;
 - a program is not found behind a logger's name or another word that is not
   listed (`INFO:root:mysql -px`, `Failed to run mysql -px`), nor behind a prompt
   whose folder holds a blank;
@@ -1198,6 +1207,58 @@ rules. Nor does it reach options run together with its flag (`mysql -vpx`,
 `unzip -oP x`, the Samba tools' `-NU user%x`, `sqlcmd -EP x`); behind `ssh`,
 an option written after the host is read as the command. sshpass and curl are
 known by their word, as in a text, wherever it stands.
+
+#### Credentials that are known
+
+The rules above go by the text around a credential, and a program can print one
+in any way. Most credentials of a run are known, though. What the assistant's
+model or an MCP program reads leaves these out by their value, whatever stands
+around them (`KnownValues` in `bionodulo/core/known_values.py`):
+
+- what stands under a secret's name in the steps and the parameters of the run,
+  with the parameters in the place of `{{ name }}`, and a credential inside
+  another value of them (the password of a URL, a token in a command);
+- the same in the workflows that its Sub-Workflow steps run, at any depth. The queue has
+  no record of such an inner run (`<run>_sub_<step>`), so these are read from the
+  `sub_workflow_prepared.json` that the step leaves in its folder before it starts one;
+  and what is known of the runs around it, as its id names them, holds for an inner run;
+- all of this for the run whose checkpoint this one started from, which its
+  `resume_checkpoint` names, and for the one that run started from: the restored step
+  hands on what the earlier run printed;
+- the keys this application keeps: `api_secrets`, those in the user's settings, and
+  the variables of its environment whose name is a secret's, or that hold an address
+  with a password (`bionodulo/execution/known_credentials.py`).
+
+A value is found as it is and as programs write it: with the escapes of a shell, of
+JSON or of a printed Python text, also several times over, percent-encoded, as an XML
+entity, in base64 (also inside a longer text such as `user:password`), printed in
+pieces, split over a line end, with colours in it, and cut off where a text was cut.
+Such a mask only adds to the rules: what they hide in the text as it was stays hidden.
+
+Not hidden by its value is one of fewer than eight characters, a word that says nothing
+(`password`, `administrator`, `postgres`), the name or the path of a file, what is written
+as a reference (`$NAME` in capitals, `${name}`, `{{ name }}`, `credential://name`), an
+input that is known to hold no credential (`ORDINARY_VALUES_UNDER_SECRET_NAMES`), and a
+step's default. The rules above still read what stands around it.
+
+| Who reads | How | Where the values are known |
+| --- | --- | --- |
+| the assistant's model | `tool_result_for_model` (`bionodulo/ai/tools.py`), for every answer about a workflow, a run or a file | the open workflow, the runs it read about this turn, the keys of this application |
+| an MCP program, a local run | `GET /api/runs/{id}`, `/api/runs/{id}/logs`, `/api/queue` and `/api/history` with `reader=program` (`bionodulo/api/program_readers.py`) | the run, the keys of this application |
+| an MCP program, a cloud run | `GET /api/runs/{id}` and `/api/runs/{id}/events` of the website with `reader=program` | the run's parameters, the workflow as it is saved now, the keys the worker was started with |
+
+The MCP package and the website's MCP server ask for `reader=program`. The process that
+knows the values leaves them out of its answer, so they are never sent, stored or logged
+for this. A person's editor asks without it and shows the log as the step printed it.
+
+What can still show: a password that nobody typed into the run and that this application
+does not keep (one a step reads from a file, makes itself or gets over a link from another
+step), where the rules do not recognise it either; a run that was deleted from the history,
+also for a run that started from its checkpoint, and a checkpoint given without the id of its run;
+on the website a password that was taken out of the workflow after the run began, and one
+that is typed only into another workflow which a Sub-Workflow step runs; and a
+known value in a form not listed here (hexadecimal, compressed, one letter on each line, a
+word of a log between its two halves).
 
 ### What the editor knows of a run
 

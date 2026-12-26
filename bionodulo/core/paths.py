@@ -6,6 +6,7 @@ for path containment within root directories.
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import os
 import re
@@ -582,6 +583,26 @@ def safe_run_dir(runs_root: Path, run_id: str) -> Path:
     if not isinstance(run_id, str) or not _RUN_ID_RE.fullmatch(run_id):
         raise ValueError(f"Invalid run id: {run_id!r}")
     return ensure_within(Path(run_id), runs_root)
+
+
+def name_on_disk(path: Path) -> str:
+    """The name the folder or file at *path* has in its parent, or that of *path* when there is none.
+
+    Windows and macOS open a folder under other spellings too (``R1`` or
+    ``r1.`` for ``r1``). What is known about a run is stored under its id,
+    which is the name its folder was made with.
+    """
+    try:
+        names = os.listdir(path.parent)
+    except OSError:
+        return path.name
+    if path.name in names:
+        return path.name
+    for name in names:
+        with contextlib.suppress(OSError):
+            if path.samefile(path.parent / name):
+                return name
+    return path.name
 
 
 # Helper scripts and files of a Galaxy wrapper that BioNodulo does not ship.
