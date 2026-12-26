@@ -261,7 +261,7 @@ impl Installation {
     /// Start the app and wait until it shows the editor.
     fn start(&self) -> Running<'_> {
         let before = self.noted("started").len();
-        let app = self.command().spawn().unwrap();
+        let app = App(self.command().spawn().unwrap());
         let backend = self.backend_after(before);
         until("the editor shows", PATIENCE, || (self.noted("editor").len() > before).then_some(()));
         until("the app says where its backend is", PATIENCE, || self.announced().is_some().then_some(()));
@@ -315,9 +315,34 @@ impl Drop for Installation {
     }
 }
 
+/// The process of the app. It ends with the test, also when the start fails:
+/// a later start would hand over to it instead of running itself.
+struct App(Child);
+
+impl std::ops::Deref for App {
+    type Target = Child;
+
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for App {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 struct Running<'a> {
     installation: &'a Installation,
-    app: Child,
+    app: App,
     backend: Backend,
 }
 
@@ -355,13 +380,6 @@ impl Backend {
     fn is_gone(&self) {
         until("the backend ends", ENDS_WITHIN, || (!is_running(self.pid)).then_some(()));
         until("the tool ends", ENDS_WITHIN, || (!is_running(self.tool)).then_some(()));
-    }
-}
-
-impl Drop for Running<'_> {
-    fn drop(&mut self) {
-        let _ = self.app.kill();
-        let _ = self.app.wait();
     }
 }
 
@@ -582,7 +600,7 @@ fn b3_an_app_that_is_started_while_it_closes_opens_again() {
 
     leave(&running.app);
     std::thread::sleep(Duration::from_secs(3));
-    let mut second = installation.command().spawn().unwrap();
+    let mut second = App(installation.command().spawn().unwrap());
     until("the second start hands over", ENDS_WITHIN, || second.try_wait().unwrap().map(|_| ()));
 
     running.is_gone_but_opens_again();
@@ -634,7 +652,7 @@ fn c1_a_start_ends_the_backend_an_earlier_version_left_and_keeps_its_port() {
 impl Installation {
     /// Like [`Self::start`], when the stand-in has run before without the app.
     fn start_after_another(&self) -> Running<'_> {
-        let app = self.command().spawn().unwrap();
+        let app = App(self.command().spawn().unwrap());
         let backend = self.backend_after(1);
         until("the editor shows", PATIENCE, || (!self.noted("editor").is_empty()).then_some(()));
         std::thread::sleep(Duration::from_secs(1));
