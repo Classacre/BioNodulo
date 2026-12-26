@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import random
 from collections import deque
 from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any, TypeVar
@@ -296,7 +297,8 @@ async def until_stopped(
             # Being cancelled already, it is putting things in order: for somebody else, who
             # ends it, or for an asyncio.timeout of its own, after which it may go on.
             if task.cancelling() > cancelled_before or starts_programs() or (inner := _waits_in(work)) is None:
-                await asyncio.sleep(_LOOK_AGAIN_SECONDS)
+                # Not at a fixed beat, which a time limit of 0.05 s in the step could keep pace with.
+                await asyncio.sleep(_LOOK_AGAIN_SECONDS * random.uniform(0.5, 1))
             elif any(waiting.done() for waiting in inner):
                 await asyncio.sleep(0)  # It takes the answer in the next turns of the loop.
             else:
