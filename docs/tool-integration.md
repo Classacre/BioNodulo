@@ -99,6 +99,13 @@ neither empty nor at its default (`without_unchanged_additions` in
 `bionodulo/execution/engine/node_policy.py`). The command must leave the
 option out in the same cases.
 
+A step that was cut off because its cloud machine was taken away starts in an
+empty folder on the next one. When a tool is made to go on from the files it left
+(a search that keeps checkpoints of its own), and the command of the node does
+that, set `GOES_ON_FROM_OWN_FILES = True` on the class: the folder then stays as
+it was. Do not set it for a tool that refuses a folder it finds, or that would
+take a half-written file for a finished one.
+
 A node whose tool no channel has is marked `DEPRECATED` with a message that
 says so, never removed. The workflow check adds that message as a warning for
 each such step that will run, and the editor lists it under "Withdrawn steps"
