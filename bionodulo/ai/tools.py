@@ -3134,7 +3134,7 @@ def _numbered_file_name(dest_name: str | None, url: str, index: int, count: int)
 #: list is refused, so a listed host that hands its files to another host
 #: (Figshare, for one, serves them from Amazon S3) cannot be downloaded from
 #: with the code tools off. To add a host: add it here and to the list in
-#: docs/architecture.md ("AI assistant"); the tests check both, and that every
+#: docs/architecture/assistant.md; the tests check both, and that every
 #: input a shipped template downloads stays allowed.
 DATA_DOWNLOAD_HOSTS = frozenset({
     # Sequence and data archives: ENA and EBI, NCBI and SRA, Zenodo, Figshare.
