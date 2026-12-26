@@ -104,7 +104,7 @@ def _definitions(
             # What it is called and how it is written changes nothing in what it saves.
             values = {name: value for name, value in values.items() if name in passes_on(node_class).values()}
         word = own_word_on_change(node_class, values)
-        if word != own_word_on_change(node_class, values) or word == "nan":
+        if word != own_word_on_change(node_class, values):
             # A random seed, drawn anew at every call. The draw that was saved is as good as any.
             word = "?"
         identity = environment_identity(executor.registry, node, workflow_env)

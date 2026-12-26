@@ -689,7 +689,7 @@ def _linked_inputs(state: RunState, node_id: str, node: dict[str, Any]) -> dict[
 async def _key_without_a_stored_result(
     state: RunState, step: NodeStep, params: dict[str, Any]
 ) -> str | dict[str, str | None] | None:
-    """What a node that always runs hands on (see :mod:`~bionodulo.execution.engine.made_from`)."""
+    """What a node hands on whose result is not stored (see :mod:`~bionodulo.execution.engine.made_from`)."""
     node_id, node, node_class = step.node_id, step.node, step.node_class
     linked = _linked_inputs(state, node_id, node)
     passed = passes_on(node_class)
@@ -849,6 +849,9 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
             step.cache_key, step.marker = result_cache_key(executor, node, key, plan.workflow_env)
         if step.cache_key is not None:
             state.node_cache_keys[node_id] = executor.cache.key_for_readers(step.cache_key)
+        else:
+            # It runs without the cache, but those behind it still have to see what it was made from.
+            state.node_cache_keys[node_id] = await _key_without_a_stored_result(state, step, params)
 
     try:
         node_dir = make_step_folder(state.run_root, node_id)

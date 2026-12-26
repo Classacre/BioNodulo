@@ -13,8 +13,8 @@ cache. Every step therefore hands a key on to the steps that read it:
 * a subgraph, for each output port the key of the inner step behind it;
 * a loop or try/catch node, a digest of its own inputs and of every step of
   every pass that counts;
-* a step that always runs, and a step in a body, what it was made from
-  (:func:`made_from_key`);
+* a step that always runs, a step in a body, and a step whose own key nobody
+  can make, what it was made from (:func:`made_from_key`);
 * a step that always runs and reads from no other step, such as an input step,
   none: what it hands on is known by its content alone.
 
@@ -25,7 +25,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
+import uuid
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -51,6 +53,9 @@ HandedOn = str | dict[str, str | None] | None
 # there, and for a step nobody can say of what it read.
 ONLY_THERE = "there"
 NOBODY_KNOWS = "?"
+
+# What stands for a text that names a place in the folder of a run, which is another one every time.
+MADE_IN_A_RUN = "<made in a run>"
 
 
 def digest(kind: str, *parts: Any) -> str:
@@ -139,6 +144,18 @@ class FilesRead:
         """Whether *path* lies in the folder of a run."""
         return os.path.join(_comparable(path), "").startswith(self._runs)
 
+    def without_runs(self, value: Any) -> Any:
+        """*value*, as :func:`plain` gives it, with one word in place of every text that names a place in a run."""
+        if isinstance(value, str):
+            # A list written as JSON doubles the backslashes of a path.
+            inside = self._runs in os.path.normcase(value).replace("\\\\", "\\")
+            return MADE_IN_A_RUN if inside or (len(value) < 4096 and self.made_in_a_run(place_of(value))) else value
+        if isinstance(value, dict):
+            return {key: self.without_runs(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [self.without_runs(item) for item in value]
+        return value
+
     def note(self, seen: Fingerprints, by: str, handed_on: Iterable[str] = ()) -> None:
         """Note the files of *seen*, which step *by* reads. *handed_on* are the texts that came to it through links."""
         linked = {text for text in handed_on if "/" in text or os.sep in text}
@@ -219,31 +236,31 @@ def _read_besides(node_class: Any, values: dict[str, Any]) -> list[str]:
 
 
 def own_word_on_change(node_class: Any, values: dict[str, Any]) -> str | None:
-    """What a class with its own ``IS_CHANGED`` says about *values*; None for any other class."""
+    """What a class with its own ``IS_CHANGED`` says about *values*; None for any other class.
+
+    NaN means "always another one", as in the key of a stored result: it is a new word each time.
+    """
     if not overrides_is_changed(node_class):
         return None
     try:
-        return str(node_class.IS_CHANGED({name: value for name, value in values.items() if not name.startswith("_")}))
+        word = node_class.IS_CHANGED({name: value for name, value in values.items() if not name.startswith("_")})
+        return uuid.uuid4().hex if isinstance(word, float) and math.isnan(word) else str(word)
     except Exception:  # noqa: BLE001 - it says nothing then; the step itself runs all the same
         return "?"
 
 
-def _word_on_change(node_class: Any, own: dict[str, Any], params: dict[str, Any]) -> list[str | None]:
+def _word_on_change(node_class: Any, params: dict[str, Any], files: FilesRead) -> str | None:
     """What :func:`own_word_on_change` adds to a key that already holds what came through links.
 
-    Most classes put every value into their word, and the path of a file that
-    this run made is another one every time. So the word is about the step's
-    *own* values. The one about all *params* counts when it is another one each
-    time it is asked for: a random draw, whose setting may come through a link.
-    It also counts when the class cannot say anything about its own values
-    alone.
+    Most classes put every value into their word, and the path of a file that a
+    run made is another one every time. So the class is asked about the values
+    as they are, but for the places in a run. It has to see every setting,
+    typed or linked: a random mode with a seed is a fixed draw, and without
+    one it is a new draw each time. A class that cannot answer without the
+    real path is asked with it.
     """
-    word = own_word_on_change(node_class, own)
-    if word is None or len(own) == len(params):
-        return [word]
-    whole = own_word_on_change(node_class, params)
-    drawn = whole != own_word_on_change(node_class, params)
-    return [word, whole if drawn or word == "?" else None]
+    word = own_word_on_change(node_class, {name: files.without_runs(plain(value)) for name, value in params.items()})
+    return own_word_on_change(node_class, params) if word == "?" else word
 
 
 def made_from_key(
@@ -268,8 +285,8 @@ def made_from_key(
     text may hold the folder of the run, which is another one every time. Only
     the files it names that no run made are read for their content. *hidden*
     says what a loop hands the step beside its links. A class with its own
-    ``IS_CHANGED`` is asked about the step's other values only, for the same
-    reason (:func:`_word_on_change`).
+    ``IS_CHANGED`` is asked about all values without the places in a run, for
+    the same reason (:func:`_word_on_change`).
 
     For a control node (*runs_others*) a file in a list counts as a name only,
     because the steps that read it are part of its key themselves. A single
@@ -320,5 +337,5 @@ def made_from_key(
         dict(hidden),
         unknown_key,
         outside,
-        _word_on_change(node_class, own, params),
+        _word_on_change(node_class, params, files),
     )

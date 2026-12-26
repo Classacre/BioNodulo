@@ -23,6 +23,8 @@ from bionodulo.execution import cache as cache_module
 from bionodulo.execution.cache import CacheStore
 from bionodulo.execution.engine import env_prefix, node_runner
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, result_cache_key, result_cache_keys
+from bionodulo.execution.engine.made_from import FilesRead
+from bionodulo.execution.engine.node_policy import overrides_is_changed
 from bionodulo.execution.errors import NodeCancelledError
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
@@ -35,7 +37,7 @@ from tests.execution.test_stored_results_keep_their_files import (
     node,
     step,
 )
-from tests.support.builtin_registry import builtin_node_class
+from tests.support.builtin_registry import builtin_node_class, shared_builtin_registry
 from tests.support.executor_doubles import execution_settings
 
 SIZE = 4000
@@ -362,15 +364,165 @@ async def test_a_random_draw_in_a_loop_reaches_the_steps_behind_it(tmp_path: Pat
     assert await _called_in_a_second_run(executor, workflow) == ["mask", "pick", "index"]
 
 
+# Every step class of the library with an IS_CHANGED of its own: what is typed, what comes through a link, and
+# whether the step then draws anew in every run. Each case goes on with the input that the loop feeds.
+SAYS_ITSELF: dict[str, tuple[str, list[tuple[dict[str, Any], dict[str, Any], bool]]]] = {
+    "select_from_list": ("item", [
+        ({"mode": "index", "index": 0}, {}, False),
+        ({"mode": "last"}, {"mode": "first"}, False),
+        ({"mode": "random", "seed": 7}, {}, False),
+        ({"mode": "random"}, {"seed": 7}, False),
+        ({"mode": "random", "seed": 0}, {"seed": 7}, False),
+        ({"mode": "random"}, {"mode": "index"}, False),
+        ({}, {"mode": "random", "seed": 7}, False),
+        ({"mode": "random"}, {}, True),
+        ({"mode": "random", "seed": 7}, {"seed": 0}, True),
+        ({"mode": "index", "seed": 0}, {"mode": "random"}, True),
+    ]),
+    **{seed: ("seed", [
+        ({"mode": "fixed", "seed": 3}, {}, False),
+        ({"mode": "fixed"}, {"seed": 3}, False),
+        ({"mode": "random", "seed": 3}, {"mode": "fixed"}, False),
+        ({"mode": "random", "seed": 3}, {}, True),
+        ({"mode": "random"}, {"seed": 3}, True),
+        ({"mode": "fixed", "seed": 3}, {"mode": "random"}, True),
+    ]) for seed in ("seed", "random_seed")},
+}  # fmt: skip
+FED_BY_THE_LOOP = {"select_from_list": "items", "seed": "increment", "random_seed": "increment"}
+
+
+def test_the_table_names_every_class_of_the_library_with_a_word_of_its_own() -> None:
+    classes = shared_builtin_registry().all().items()
+    assert {name for name, node_class in classes if overrides_is_changed(node_class)} == set(SAYS_ITSELF) == set(FED_BY_THE_LOOP)
+
+
 @pytest.mark.asyncio
-async def test_a_class_that_cannot_say_anything_about_its_own_values_alone_is_asked_about_all(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("node_type", "typed", "linked", "draws"),
+    [(node_type, *case) for node_type, (_, cases) in SAYS_ITSELF.items() for case in cases],
+)
+async def test_only_a_free_draw_in_a_loop_hands_on_another_key_in_every_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, node_type: str, typed: dict[str, Any], linked: dict[str, Any], draws: bool
+) -> None:
+    handed_on: list[Any] = []
+    write_marker = CacheStore.write_marker
+
+    def note(cache: CacheStore, cache_key: str, outputs: dict[str, Any], **details: Any) -> None:
+        if outputs == {"out": "done"}:
+            handed_on.append(details["upstream_keys"])
+        write_marker(cache, cache_key, outputs, **details)
+
+    monkeypatch.setattr(CacheStore, "write_marker", note)
+    feeds = FED_BY_THE_LOOP[node_type]
+    given = {f"give_{port}": step(lambda folder, value=value, **_: value) for port, value in linked.items()}
+    # What the loop feeds is a file of this run for a list, and a number for a seed.
+    made = noted(mask if feeds == "items" else (lambda folder, **_: 0))
+    executor = engine(
+        tmp_path, said=builtin_node_class(node_type), made=made, behind=noted(lambda folder, value=None, **_: "done"), **given
+    )
+    workflow = {
+        "nodes": [_control("foreach", items=["x"]), node("made"), node("said", **typed), node("behind"), *map(node, given)],
+        "edges": [
+            edge("c", "made", "after", "iteration"),
+            edge("made", "said", feeds),
+            edge("said", "c", "body_result", SAYS_ITSELF[node_type][0]),
+            edge("c", "behind", "value", "results"),
+            *(edge(f"give_{port}", "said", port) for port in linked),
+        ],
+    }
+    assert ("behind" in await _called_in_a_second_run(executor, workflow)) == draws
+    assert len(handed_on) == (2 if draws else 1) and all(all(keys.values()) and keys for keys in handed_on)
+    assert not draws or handed_on[0] != handed_on[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("without", ["another word each time", "one word"])
+async def test_what_a_class_looks_up_for_a_linked_value_reaches_the_steps_behind_it(
+    tmp_path: Path, small_samples: None, without: str
+) -> None:
+    """It asks what version there is at an address. Of its own values alone it cannot tell, and does not fail either."""
+
+    class Fetch(Noted):
+        EXECUTOR_CACHE_POLICY = "always_run"
+        work = staticmethod(lambda folder, value=None, **_: hide(folder, WORLD["version"]))
+
+        @classmethod
+        def IS_CHANGED(cls, inputs: dict[str, Any]) -> str:
+            if not inputs.get("value"):
+                return os.urandom(8).hex() if without == "another word each time" else ""
+            return WORLD["version"]
+
+    executor = engine(tmp_path, address=step(lambda folder, **_: "https://example.org/genome"), fetch=Fetch)
+    workflow = {
+        "nodes": [node("address"), node("fetch"), node("index")],
+        "edges": [edge("address", "fetch"), edge("fetch", "index", "file")],
+    }
+    WORLD["version"] = "one"
+    assert await _called_in_a_second_run(executor, workflow) == ["fetch"]
+    WORLD["version"] = "two"
+    assert _index_of(await executor.execute("third", workflow)) == "two"
+
+
+@pytest.mark.asyncio
+async def test_a_step_without_a_key_of_its_own_hands_on_what_it_was_made_from(tmp_path: Path, small_samples: None) -> None:
+    """A plugin whose IS_CHANGED fails runs without the cache. The chain of keys must not end there."""
+
+    class Fails(Noted):
+        work = staticmethod(lambda folder, value=None, **_: hide(folder, hidden(value)))
+
+        @classmethod
+        def IS_CHANGED(cls, inputs: dict[str, Any], strict: bool) -> str:
+            raise AssertionError("never reached: the engine hands over one argument")
+
+    executor = engine(tmp_path, fails=Fails)
+
+    def workflow(says: str) -> dict[str, Any]:
+        steps = [node("mask", value=says), node("fails"), node("index")]
+        return {"nodes": steps, "edges": [edge("mask", "fails"), edge("fails", "index", "file")]}
+
+    assert await _called_in_a_second_run(executor, workflow("one")) == ["fails"]
+    assert _index_of(await executor.execute("third", workflow("two"))) == "two"
+
+
+@pytest.mark.asyncio
+async def test_a_class_that_answers_nan_draws_anew_each_time(tmp_path: Path, small_samples: None) -> None:
+    """The way a plugin says that its step is another one in every run."""
+
+    class Draw(Noted):
+        work = staticmethod(lambda folder, **_: hide(folder, WORLD["draw"]))
+
+        @classmethod
+        def IS_CHANGED(cls, inputs: dict[str, Any]) -> float:
+            return float("nan")
+
+    executor = engine(tmp_path, draw=Draw)
+    workflow = {"nodes": [node("draw"), node("index")], "edges": [edge("draw", "index", "file")]}
+    for drawn in ("one", "two"):
+        WORLD["draw"] = drawn
+        assert _index_of(await executor.execute(drawn, workflow)) == drawn
+
+
+def test_a_text_that_names_a_place_in_a_run_is_the_same_in_every_run(tmp_path: Path) -> None:
+    files = FilesRead(tmp_path)
+
+    def values(run: str) -> dict[str, Any]:
+        path = str(tmp_path / "runs" / run / "mask" / "genome.fa")
+        return {"path": path, "list": [path], "json": json.dumps([path]), "text": f"made {path} just now"}
+
+    assert files.without_runs(values("one")) == files.without_runs(values("two"))
+    kept = {"path": str(tmp_path / "genome.fa"), "list": ["https://example.org/runs/one", 7, None], "long": "x" * 5000}
+    assert files.without_runs(kept) == kept
+
+
+@pytest.mark.asyncio
+async def test_a_class_that_cannot_answer_without_the_real_path_is_asked_with_it(tmp_path: Path) -> None:
     class NeedsItsFile(PutsEveryValueIntoItsWord):
         EXECUTOR_CACHE_POLICY = "always_run"
         work = staticmethod(lambda folder, file=None, **_: file)
 
         @classmethod
         def IS_CHANGED(cls, inputs: dict[str, Any]) -> str:
-            return f"{len(inputs['file'])} {WORLD.get('says', '')}"
+            return f"{Path(inputs['file']).stat().st_size} {WORLD.get('says', '')}"
 
     executor = engine(tmp_path, needs=NeedsItsFile)
     workflow = {
