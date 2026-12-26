@@ -165,3 +165,6 @@
   font-size: 12px;
   line-height: 1.5;
 }
+.missing-tools-note + .missing-tools-note {
+  margin-top: 8px;
+}
