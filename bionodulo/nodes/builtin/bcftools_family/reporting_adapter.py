@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
+
 from .adapter import (
     COMMON_FILTER_INPUTS,
     BCFtoolsCommandNode,
@@ -330,6 +332,7 @@ class BCFtoolsQueryNode(CoreBCFtoolsCommandNode):
     DOCUMENTATION_URL = "https://www.htslib.org/doc/bcftools.html#query"
     UPSTREAM_SOURCE = "vcfquery.c"
     CACHE_VERSION = "1.24-vcflist"
+    OLDER_INPUTS = {"input_file": OlderInput("input_files", ("VCF", {"default": ""}))}
     LIST_FILENAME = "vcf_list.txt"
 
     @classmethod
@@ -363,14 +366,13 @@ class BCFtoolsQueryNode(CoreBCFtoolsCommandNode):
                 "targets": COMMON_FILTER_INPUTS["targets"],
                 "targets_file": COMMON_FILTER_INPUTS["targets_file"],
                 "targets_overlap": COMMON_FILTER_INPUTS["targets_overlap"],
-                "input_file": ("VCF", {"default": "", "advanced": True}),
             },
             "hidden": {"output": ("STRING", {})},
         }
 
     @classmethod
     def _inputs(cls, inputs: dict[str, Any]) -> list[str]:
-        return as_list(inputs.get("input_files")) or as_list(inputs.get("input_file"))
+        return as_list(inputs.get("input_files"))
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:

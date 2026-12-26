@@ -40,7 +40,7 @@
 .run-filter.is-failed[aria-checked='true'] {
   background: color-mix(in srgb, var(--danger) 12%, var(--surface));
   border-color: var(--danger);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .run-filter-count {
   flex: 0 0 auto;
@@ -54,6 +54,8 @@
   background: color-mix(in srgb, currentColor 16%, transparent);
   color: inherit;
 }
+/* A second tint of the danger colour on the first would leave the count too faint. */
+.run-filter.is-failed[aria-checked='true'] .run-filter-count { background: var(--surface); }
 
 /* --- Run rows ------------------------------------------------------------ */
 .queue-run-card.run-row {

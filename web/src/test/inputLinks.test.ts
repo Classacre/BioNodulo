@@ -102,17 +102,10 @@ describe('a workflow that comes into a tab', () => {
     expect(reloaded.edges).toEqual(drawn.edges);
   });
 
-  it('comes back as the same object the second time, also when two links meet in one input by its older name', () => {
+  it('comes back as the same object the second time', () => {
     const three = normalizeWorkflow(workflow([link('c'), link('a'), link('b')]));
     expect(ids(three.edges)).toEqual(['c', 'a', 'b']);
     expect(normalizeWorkflow(three)).toBe(three);
-
-    const renamed = normalizeWorkflow(workflow(
-      [link('new', undefined, { node: 'sort', input: 'alignment' }), link('old', undefined, { node: 'sort', input: 'bam' })],
-      { nodes: [node('new'), node('old'), node('sort', 'samtools_sort')] },
-    ));
-    expect(renamed.edges.map(edge => [edge.id, edge.to.input, edge.order])).toEqual([['new', 'alignment', 0], ['old', 'alignment', 1]]);
-    expect(normalizeWorkflow(renamed)).toBe(renamed);
   });
 
   it('is not marked as changed for the places it gets', () => {

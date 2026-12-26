@@ -6,7 +6,7 @@ import { getLocalExecutionStatus, openLocalExecutionSetup, type LocalExecutionSt
 import { supportedLanguages, type SupportedLanguage } from '../i18n';
 import { switchLanguage } from '../i18n/switchLanguage';
 import { usePaletteTheme } from '../hooks/usePaletteTheme';
-import { addCustomPalette, completePalette, customPaletteId, paletteDisplayName, type PaletteMode, type PaletteToken, type PaletteTokens, type ThemePalette } from '../state/palettes';
+import { addCustomPalette, BUILT_IN_PALETTES, completePalette, customPaletteId, paletteDisplayName, type PaletteMode, type PaletteToken, type PaletteTokens, type ThemePalette } from '../state/palettes';
 import { logError } from '../state/logging';
 import { toast } from '../state/notifications';
 import {
@@ -66,6 +66,8 @@ function LanguageRow({ row }: CustomRowProps) {
   );
 }
 
+const isBuiltInPalette = (id: string) => BUILT_IN_PALETTES.some(palette => palette.id === id);
+
 function PaletteRow({ row }: CustomRowProps) {
   const { t } = useTranslation();
   const { paletteId, palettes, setPalette, resetPalette } = usePaletteTheme();
@@ -74,14 +76,19 @@ function PaletteRow({ row }: CustomRowProps) {
     const palette = palettes.find(item => item.id === paletteId);
     if (!palette) return;
     const name = `${palette.id}.palette.json`;
-    download(name, new Blob([JSON.stringify(palette, null, 2)], { type: 'application/json' }));
+    // The file names the theme it is a copy of, so that it keeps that theme's
+    // own rules when a person gives it another id.
+    const file = isBuiltInPalette(palette.id) ? { ...palette, base: palette.id } : palette;
+    download(name, new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }));
     toast.success(t('settings.appearance.paletteExported'), { message: name });
   };
 
   const importPalette = async (file: File) => {
     try {
-      const palette = JSON.parse(await file.text()) as ThemePalette;
+      let palette = JSON.parse(await file.text()) as ThemePalette;
       if (!palette.id || !palette.name || !palette.light || !palette.dark) throw new Error(t('settings.appearance.invalidPaletteFile'));
+      // Under the id of a built-in theme that theme would be shown in its place.
+      if (isBuiltInPalette(palette.id)) palette = { ...palette, base: palette.id, id: `${palette.id}-copy` };
       addCustomPalette(palette);
       setPalette(palette.id);
       toast.success(t('settings.appearance.paletteImported'), { message: palette.name });

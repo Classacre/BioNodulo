@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from bionodulo.core.older_inputs import under_todays_names, with_older_inputs
 from bionodulo.core.paths import printable_name
 from bionodulo.workflow.ui_nodes import is_ui_only
 
@@ -463,7 +464,11 @@ class WorkflowGraph:
         return self._classes[node_id]
 
     def input_types(self, node_id: str) -> dict[str, Any] | None:
-        """The node class's ``INPUT_TYPES()``, or None when there is no class or it cannot say."""
+        """The node class's ``INPUT_TYPES()``, or None when there is no class or it cannot say.
+
+        With the inputs it had under older names: a saved workflow may hold a
+        value or a link under one, and the run takes it for today's input.
+        """
         if node_id not in self._input_types:
             node_class = self.node_class(node_id)
             declared: Any = None
@@ -472,7 +477,7 @@ class WorkflowGraph:
                     declared = node_class.INPUT_TYPES()
                 except Exception:
                     declared = None
-            self._input_types[node_id] = declared if isinstance(declared, dict) else None
+            self._input_types[node_id] = with_older_inputs(node_class, declared) if isinstance(declared, dict) else None
         return self._input_types[node_id]
 
     def reads_loop_state(self, node_id: str) -> bool:
@@ -566,7 +571,10 @@ class WorkflowGraph:
         return node_run_values(self.nodes.get(node_id, {}))
 
     def values_with_defaults(self, node_id: str) -> dict[str, Any]:
-        """What the node runs on where no link feeds it: :meth:`run_values`, then the defaults its class declares."""
+        """What the node runs on where no link feeds it: :meth:`run_values`, then the defaults its class declares.
+
+        A value under an older name of an input stands under the name the step reads.
+        """
         values = self.run_values(node_id)
         for section in (self.input_types(node_id) or {}).values():
             if not isinstance(section, dict):
@@ -574,7 +582,7 @@ class WorkflowGraph:
             for name, spec in section.items():
                 if isinstance(spec, (tuple, list)) and len(spec) > 1 and isinstance(spec[1], dict) and "default" in spec[1]:
                     values.setdefault(name, spec[1]["default"])
-        return values
+        return under_todays_names(self.node_class(node_id), values)
 
     @cached_property
     def control(self) -> ControlBodies:

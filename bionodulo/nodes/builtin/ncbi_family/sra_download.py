@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
 from bionodulo.nodes.base import BaseNode
 
 from .adapter import coerce_bool, coerce_ids, node_output_dir, run_command
@@ -75,6 +76,11 @@ class SRADownloadNode(BaseNode):
         "writing the report; continue_on_error explicitly permits partial results."
     )
 
+    OLDER_INPUTS = {
+        "accession": OlderInput("accessions", ("STRING", {"default": ""})),
+        "format": OlderInput("output_format", ("STRING", {"default": ""})),
+    }
+
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
@@ -96,32 +102,17 @@ class SRADownloadNode(BaseNode):
                 ),
                 "threads": ("INT", {"default": 6, "min": 1}),
                 "continue_on_error": ("BOOLEAN", {"default": False, "advanced": True}),
-                "accession": (
-                    "STRING",
-                    {"default": "", "advanced": True, "description": "Backward-compatible single run"},
-                ),
-                "format": (
-                    "STRING",
-                    {
-                        "default": "",
-                        "options": list(SRA_OUTPUT_FORMATS),
-                        "advanced": True,
-                        "description": "Older name of output_format; used when output_format is left at fastq",
-                    },
-                ),
             },
             "hidden": {},
         }
 
     @classmethod
     def _output_format(cls, inputs: dict[str, Any]) -> str:
-        chosen = str(inputs.get("output_format", "") or "fastq").lower()
-        older = str(inputs.get("format", "") or "").lower()
-        return older if older and chosen == "fastq" else chosen
+        return str(inputs.get("output_format", "") or "fastq").lower()
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        accessions = normalized_accessions(inputs.get("accessions", "") or inputs.get("accession", ""))
+        accessions = normalized_accessions(inputs.get("accessions", ""))
         if not accessions:
             return "Input 'accessions' must contain at least one SRA run accession"
         invalid = [accession for accession in accessions if not SRA_RUN_ACCESSION.fullmatch(accession)]
@@ -179,7 +170,7 @@ class SRADownloadNode(BaseNode):
         if validation is not True:
             raise ValueError(str(validation))
 
-        accessions = normalized_accessions(kwargs.get("accessions", "") or kwargs.get("accession", ""))
+        accessions = normalized_accessions(kwargs.get("accessions", ""))
         output_format = self._output_format(kwargs)
         split_files = coerce_bool(kwargs.get("split_files", False))
         skip_technical = coerce_bool(kwargs.get("skip_technical", True))

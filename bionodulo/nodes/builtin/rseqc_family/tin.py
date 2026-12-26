@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
+
 from .adapter import RSeQCCommandNode
 
 
@@ -40,6 +42,12 @@ class RSeQCTINNode(RSeQCCommandNode):
     RUN_IN_NODE_OUTPUT_DIR = True
     REQUIRED_PATH_LIST_INPUTS = ("input", "bam_indexes")
     REQUIRED_PATH_INPUTS = ("refgene",)
+    OLDER_INPUTS = {
+        "inputs": OlderInput("input", ("BAM_LIST", {"default": None, "multiple": True})),
+        "minCov": OlderInput("min_cov", ("INT", {"default": None})),
+        "samplesize": OlderInput("sample_size", ("INT", {"default": None})),
+        "subtractbackground": OlderInput("subtract_background", ("BOOLEAN", {"default": None})),
+    }
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -88,29 +96,6 @@ class RSeQCTINNode(RSeQCCommandNode):
                         "description": "Subtract intronic background noise",
                     },
                 ),
-                # Legacy workflow keys remain accepted but are hidden from the
-                # normal UI so older serialized workflows can be recovered.
-                "minCov": (
-                    "INT",
-                    {"default": None, "min": 1, "advanced": True},
-                ),
-                "samplesize": (
-                    "INT",
-                    {"default": None, "min": 1, "advanced": True},
-                ),
-                "subtractbackground": (
-                    "BOOLEAN",
-                    {"default": None, "advanced": True},
-                ),
-                "inputs": (
-                    "BAM_LIST",
-                    {
-                        "default": None,
-                        "multiple": True,
-                        "advanced": True,
-                        "description": "Compatibility alias for input",
-                    },
-                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -121,51 +106,10 @@ class RSeQCTINNode(RSeQCCommandNode):
         node_dir.mkdir(parents=True, exist_ok=True)
         return [node_dir]
 
-    @staticmethod
-    def _resolve_alias(
-        inputs: dict[str, Any],
-        canonical: str,
-        legacy: str,
-        default: Any,
-    ) -> tuple[Any, bool | str]:
-        value = inputs.get(canonical)
-        legacy_value = inputs.get(legacy)
-        if legacy_value is None:
-            return default if value is None else value, True
-        # A run fills the current input with its default, which must not hide an older one.
-        if value is None or value == default:
-            return legacy_value, True
-        if legacy_value not in (default, value):
-            return default, f"Inputs '{canonical}' and '{legacy}' conflict"
-        return value, True
-
     @classmethod
-    def _resolved_options(cls, inputs: dict[str, Any]) -> tuple[dict[str, Any], bool | str]:
-        min_cov, validation = cls._resolve_alias(inputs, "min_cov", "minCov", 10)
-        if validation is not True:
-            return {}, validation
-        sample_size, validation = cls._resolve_alias(inputs, "sample_size", "samplesize", 100)
-        if validation is not True:
-            return {}, validation
-        subtract, validation = cls._resolve_alias(inputs, "subtract_background", "subtractbackground", False)
-        if validation is not True:
-            return {}, validation
-        return {
-            "min_cov": min_cov,
-            "sample_size": sample_size,
-            "subtract_background": subtract,
-        }, True
-
-    @classmethod
-    def _resolved_bams(cls, inputs: dict[str, Any]) -> tuple[list[str], bool | str]:
-        canonical = cls.path_list(inputs.get("input"))
-        legacy = cls.path_list(inputs.get("inputs"))
-        if canonical and legacy and canonical != legacy:
-            return [], "Inputs 'input' and 'inputs' conflict"
-        bams = canonical or legacy
-        if not bams:
-            return [], "Input 'input' must contain at least one non-empty BAM path"
-        return bams, True
+    def _options(cls, inputs: dict[str, Any]) -> dict[str, Any]:
+        defaults = {"min_cov": 10, "sample_size": 100, "subtract_background": False}
+        return {name: default if inputs.get(name) is None else inputs[name] for name, default in defaults.items()}
 
     @staticmethod
     def _source_output_names(bams: list[str]) -> list[str]:
@@ -177,15 +121,11 @@ class RSeQCTINNode(RSeQCCommandNode):
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        validation_inputs = dict(inputs)
-        bams, validation = cls._resolved_bams(inputs)
-        if validation is not True:
-            return validation
-        validation_inputs["input"] = bams
-        validation = super().VALIDATE_INPUTS(validation_inputs)
+        validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
 
+        bams = cls.path_list(inputs.get("input"))
         indexes = cls.path_list(inputs.get("bam_indexes"))
         if len(bams) != len(indexes):
             return "Input 'bam_indexes' must contain one exact index for each BAM in 'input'"
@@ -198,16 +138,14 @@ class RSeQCTINNode(RSeQCCommandNode):
         if len(output_names) != len(set(output_names)):
             return "Input 'input' BAM basenames must be unique because tin.py writes basename-derived outputs"
         validation = cls.validate_bam_indexes(
-            validation_inputs,
+            inputs,
             bams_key="input",
             indexes_key="bam_indexes",
         )
         if validation is not True:
             return validation
 
-        options, validation = cls._resolved_options(inputs)
-        if validation is not True:
-            return validation
+        options = cls._options(inputs)
         validation = cls.validate_int(options["min_cov"], "min_cov", minimum=1)
         if validation is not True:
             return validation
@@ -223,12 +161,11 @@ class RSeQCTINNode(RSeQCCommandNode):
         validation = cls.VALIDATE_INPUTS(inputs)
         if validation is not True:
             raise ValueError(str(validation))
-        bams, _ = cls._resolved_bams(inputs)
-        options, _ = cls._resolved_options(inputs)
+        options = cls._options(inputs)
         command = [
             "tin.py",
             "-i",
-            ",".join(bams),
+            ",".join(cls.path_list(inputs["input"])),
             "-r",
             cls.path_value(inputs["refgene"]),
             "-c",
@@ -243,9 +180,7 @@ class RSeQCTINNode(RSeQCCommandNode):
     async def run(self, **kwargs: Any) -> tuple[str]:
         result = await super().run(**kwargs)
         output_dir = Path(result[0])
-        bams, validation = self.__class__._resolved_bams(kwargs)
-        if validation is not True:
-            raise ValueError(str(validation))
+        bams = self.path_list(kwargs["input"])
         missing = [name for name in self.__class__._source_output_names(bams) if not (output_dir / name).is_file()]
         if missing:
             raise RuntimeError(f"tin.py did not create expected output(s): {', '.join(missing)}")

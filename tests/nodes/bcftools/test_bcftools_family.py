@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from bionodulo.core.older_inputs import under_todays_names
 from bionodulo.nodes.planned_outputs import outputs_by_name
 from bionodulo.nodes.registry import NodeRegistry
 from tests.support.paths import posix
@@ -353,7 +354,8 @@ def test_bcftools_random_access_contracts_fail_closed(
 
 def test_bcftools_filter_preserves_official_template_expr_alias(registry: NodeRegistry) -> None:
     node_class = registry.get("bcftools_filter")
-    command = posix(node_class.render_command({"vcf": "in.vcf", "expr": "QUAL>=20", "output": OUTPUT, "threads": 0}))
+    saved = {"vcf": "in.vcf", "expr": "QUAL>=20", "output": OUTPUT, "threads": 0}
+    command = posix(node_class.render_command(under_todays_names(node_class, saved)))
     assert command == [
         "bcftools",
         "filter",
@@ -1130,7 +1132,6 @@ def test_bcftools_plugin_mendelian_run_parser_has_no_plugin_separator(registry: 
         {"mode": "s"},
         {"num_x": "3X"},
         {"rules": "unknown"},
-        {"ped": "one.ped", "trio_file": "two.ped"},
     ],
 )
 def test_bcftools_plugin_mendelian_rejects_broken_or_ignored_controls(
@@ -1171,8 +1172,6 @@ def test_bcftools_plugin_color_chrs_rejects_removed_legacy_noop(registry: NodeRe
     [
         {"columns": "Consequence", "format": "%CHROM\\n"},
         {"columns": "Consequence", "allow_undef_tags": True},
-        {"columns": "Consequence", "c": "IMPACT"},
-        {"columns": "Consequence", "annotation": "CSQ", "a": "ANN"},
         {"select": "mane", "columns_types": "types.tsv"},
         {"select": "mane", "keep_sites": True},
         {"columns": "Consequence", "prioritize_genes": True},
@@ -1273,22 +1272,19 @@ def test_bcftools_consensus_hands_its_chain_file_to_a_liftover_step(registry: No
 
 def test_bcftools_older_input_names_do_not_replace_a_chosen_value(registry: NodeRegistry) -> None:
     call = registry.get("bcftools_call")
-    command = call.render_command(
-        {"input_file": "in.vcf", "caller": "consensus", "method": "multiallelic", "output": OUTPUT}
-    )
-    assert command[:3] == ["bcftools", "call", "-c"]
-    refusal = call.VALIDATE_INPUTS({"input_file": "in.vcf", "caller": "multiallelic", "method": "both"})
-    assert "method 'both'" in str(refusal)
+    saved = {"input_file": "in.vcf", "caller": "consensus", "method": "multiallelic", "output": OUTPUT}
+    assert call.render_command(under_todays_names(call, saved))[:3] == ["bcftools", "call", "-c"]
+    refusal = call.VALIDATE_INPUTS(under_todays_names(call, saved | {"caller": "multiallelic", "method": "both"}))
+    assert "caller must be one of" in str(refusal)
     convert = registry.get("bcftools_convert_to_vcf")
-    command = convert.render_command(
-        {
-            "input_file": "in.gen",
-            "sample_file": "in.samples",
-            "mode": "gen_sample",
-            "convert_from": "hap_sample",
-            "output": OUTPUT,
-        }
-    )
+    saved = {
+        "input_file": "in.gen",
+        "sample_file": "in.samples",
+        "mode": "gen_sample",
+        "convert_from": "hap_sample",
+        "output": OUTPUT,
+    }
+    command = convert.render_command(under_todays_names(convert, saved))
     assert command[2] == "--gensample2vcf"
 
 

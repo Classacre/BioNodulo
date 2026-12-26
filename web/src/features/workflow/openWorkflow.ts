@@ -7,10 +7,16 @@ import { usableEdges, withEdgeIds, withReadableLinks } from '../../utils/workflo
 import { createWorkflowId } from '../../utils/workflowId';
 import { framesFromLegacyGroups } from './legacyGroups';
 import { placeNodes } from './placeNodes';
-import { normalizeWorkflowPortAliases } from '../../utils/workflowPortCompatibility';
 
 /** A workflow held open in a tab. Every entry path assigns it an id. */
 export type OpenWorkflow = Workflow & { id: string };
+
+/** Puts what a workflow holds under older names of inputs where it belongs (olderInputs.ts). The catalogue says which they are; before it is there nothing is known of them. */
+let settleOlderInputs = (workflow: OpenWorkflow): OpenWorkflow => workflow;
+
+export function setOlderInputs(settle: typeof settleOlderInputs): void {
+  settleOlderInputs = settle;
+}
 
 function isUsableNode(node: Workflow['nodes'][number] | null | undefined): boolean {
   return Boolean(node && typeof node.id === 'string');
@@ -19,7 +25,8 @@ function isUsableNode(node: Workflow['nodes'][number] | null | undefined): boole
 /**
  * Bring a workflow into the shape every tab holds: every node with a place
  * (placeNodes.ts), the frames an older build listed as groups among them
- * (legacyGroups.ts), and the links into one input in their order
+ * (legacyGroups.ts), each value under the name its input has today
+ * (olderInputs.ts), and the links into one input in their order
  * (inputLinks.ts). A workflow that already has that shape comes back as the
  * same object, and unchanged nodes and edges keep their arrays, so an edit
  * elsewhere does not invalidate every memo keyed on them.
@@ -34,8 +41,8 @@ export function normalizeWorkflow(wf: Workflow): OpenWorkflow {
   const parameters = Array.isArray(wf.parameters) ? wf.parameters : [];
   const unchanged = id === wf.id && nodes === wf.nodes && edges === wf.edges && parameters === wf.parameters;
   const shaped = framesFromLegacyGroups(unchanged ? wf as OpenWorkflow : { ...wf, id, nodes, edges, parameters });
-  const named = normalizeWorkflowPortAliases<OpenWorkflow>(shaped);
-  // Last: two links can meet in one input only once its older name is gone.
+  const named = settleOlderInputs(shaped);
+  // Last: a link into an older name of an input goes into the input above.
   const ordered = inLinkOrder(named.edges);
   return ordered === named.edges ? named : { ...named, edges: ordered };
 }

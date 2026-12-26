@@ -101,7 +101,7 @@ async def test_pivot_wide_reshapes_long_tsv_with_fill_value(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
-async def test_pivot_table_accepts_spec_api_with_multiple_index_columns(tmp_path: Path) -> None:
+async def test_pivot_table_takes_several_index_columns(tmp_path: Path) -> None:
     table = tmp_path / "expression.tsv"
     _write_table(table, [
         {"gene": "BRCA1", "condition": "case", "sample": "S1", "count": "10"},
@@ -112,9 +112,9 @@ async def test_pivot_table_accepts_spec_api_with_multiple_index_columns(tmp_path
     result = await builtin_node_class("pivot_table")().run(
         table=str(table),
         operation="pivot_wide",
-        index_columns="gene,condition",
-        columns_column="sample",
-        values_column="count",
+        index_column="gene,condition",
+        names_from="sample",
+        values_from="count",
         fill_value="0",
         output_type="TSV",
         context=_context(tmp_path, "pivot-spec-api"),
@@ -141,7 +141,7 @@ async def test_melt_long_reshapes_wide_tsv_to_long_rows(tmp_path: Path) -> None:
         operation="melt_long",
         id_columns="gene",
         value_columns="S1,S2",
-        variable_name="sample",
+        var_name="sample",
         value_name="count",
         output_type="TSV",
         context=_context(tmp_path, "melt-long"),
@@ -341,18 +341,17 @@ async def test_melt_long_names_the_variable_column_from_var_name(tmp_path: Path)
     table = tmp_path / "wide.tsv"
     _write_table(table, [{"id": "a", "x": "1", "y": "2"}])
     node = builtin_node_class("pivot_table")
-    defaults = {"variable_name": "variable"}
 
     result = await node().run(
-        table=str(table), operation="melt_long", id_columns="id", var_name="gene", **defaults,
+        table=str(table), operation="melt_long", id_columns="id", var_name="gene",
         context=_context(tmp_path, "var-name"),
     )
     assert list(_read_table(result[0])[0]) == ["id", "gene", "value"]
     result = await node().run(
-        table=str(table), operation="melt_long", id_columns="id", variable_name="gene2",
-        context=_context(tmp_path, "variable-name"),
+        table=str(table), operation="melt_long", id_columns="id", var_name="",
+        context=_context(tmp_path, "no-name"),
     )
-    assert list(_read_table(result[0])[0]) == ["id", "gene2", "value"]
+    assert list(_read_table(result[0])[0]) == ["id", "variable", "value"]
 
 
 @pytest.mark.asyncio

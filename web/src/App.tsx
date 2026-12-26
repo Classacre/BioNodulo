@@ -45,6 +45,7 @@ import { useWorkflow } from './hooks/workflow/useWorkflow';
 import { useSettingsReady } from './settings/store';
 import { authUserAtom, cloudAccountReadyAtom } from './state/appAtoms';
 import { collabRoomIdAtom, useCollabBackendSwitch } from './state/collabSession';
+import { logError } from './state/logging';
 import { setLogs, storedLogRunsAtom } from './state/logs';
 import { usePublishOpenTab } from './state/openTab';
 import { resumeCheckpointAtom } from './state/runAtoms';
@@ -61,6 +62,13 @@ export default function App() {
   useEffect(guardFileDrops, []);
   const { objectInfo, loading: objectInfoLoading, error: objectInfoError, refresh: refreshObjectInfo, registerNode } = useObjectInfo();
   const registry = useRegistryNodeHydration(workflows, objectInfo, registerNode);
+  // Which inputs had another name before, for the workflows saved with it.
+  const { normalizeAgain } = tabs;
+  useEffect(() => {
+    if (objectInfoLoading) return;
+    import('./features/workflow/olderInputs').then(unit => unit.learnOlderInputs(objectInfo, normalizeAgain))
+      .catch((error: unknown) => logError('workflow.olderInputs', error));
+  }, [objectInfo, objectInfoLoading, normalizeAgain]);
 
   // The configuration (/api/config): null until it answered. Host-only polls
   // wait for it, so the hosted editor never asks for what only a host serves;

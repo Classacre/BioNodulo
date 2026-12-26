@@ -59,6 +59,18 @@ export interface CustomNodePackageProvenance {
   manifest_present: boolean;
 }
 
+/** An input a step had under another name, which a saved workflow may still hold (features/workflow/olderInputs.ts). */
+export interface OlderInput {
+  /** The input that takes its value today. */
+  now: string;
+  /** What the field held when nobody had set it. */
+  default?: unknown;
+  /** Values that are written otherwise today: the older word, then today's. */
+  words?: Array<[unknown, unknown]>;
+  /** Its value counted also over another one in today's input. */
+  always?: boolean;
+}
+
 export interface NodeMetadata {
   knowledge?: NodeKnowledge;
   id: string;
@@ -71,6 +83,7 @@ export interface NodeMetadata {
     optional?: Record<string, InputSpec>;
     hidden?: Record<string, InputSpec>;
   };
+  older_inputs?: Record<string, OlderInput>;
   return_types?: string[];
   return_names?: string[];
   output_node?: boolean;

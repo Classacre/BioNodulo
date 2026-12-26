@@ -798,7 +798,7 @@
     },
     "uniprot_retrieve_001": {
       "width": 220,
-      "height": 210
+      "height": 186
     },
     "alphafold_db_001": {
       "width": 220,
@@ -948,7 +948,7 @@
     },
     "counts_001": {
       "width": 220,
-      "height": 274
+      "height": 252
     },
     "normalize_counts_001": {
       "width": 220,
@@ -1152,7 +1152,7 @@
     },
     "gatk_genotype_001": {
       "width": 220,
-      "height": 270
+      "height": 248
     },
     "gatk_retry_001": {
       "width": 220,
@@ -1160,7 +1160,7 @@
     },
     "filter_001": {
       "width": 220,
-      "height": 226
+      "height": 204
     },
     "snpeff_gff_001": {
       "width": 220,
@@ -1332,7 +1332,7 @@
     },
     "filter_001": {
       "width": 220,
-      "height": 226
+      "height": 204
     },
     "snpeff_gff_001": {
       "width": 220,

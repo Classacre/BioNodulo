@@ -228,6 +228,20 @@ export function darkAccentTints(accent: string): { tint: string; text: string } 
   return { tint, text: untilContrast(hexOf(rgb), '#ffffff', tint, TEXT_CONTRAST) };
 }
 
+// The strongest tint of a status colour that the stylesheets put that colour on.
+const STATUS_TINT = 14;
+
+/**
+ * A status colour as text on a tint of itself over `surface`: the colour, taken
+ * towards `text` only as far as it takes to read there. The colour itself when
+ * parseColor cannot read one of the three.
+ */
+export function textOnOwnTint(color: string, surface: string, text: string): string {
+  const [own, ground] = [parseColor(color), parseColor(surface)];
+  if (!own || !ground || !parseColor(text)) return color;
+  return untilContrast(color, text, hexOf(mixRgb(ground, own, STATUS_TINT)), TEXT_CONTRAST);
+}
+
 // A frame's body is its colour at 9 % over the canvas (.bio-group-node in
 // styles/canvas.css). Its title is hardest to read there on the darkest light canvas
 // and the lightest dark canvas of the built-in palettes (canvasSecondPass.test.tsx

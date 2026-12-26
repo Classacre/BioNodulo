@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
+
 from .adapter import (
     COMMON_FILTER_INPUTS,
     AuditedPluginBCFtoolsCommandNode,
@@ -614,6 +616,7 @@ class BCFtoolsPluginMendelianNode(AuditedPluginFixedVcfOutputNode):
     OUTPUT_FILENAME = "mendelian.vcf.gz"
     DOCUMENTATION_URL = "https://samtools.github.io/bcftools/howtos/plugin.mendelian.html"
     UPSTREAM_SOURCE = "plugins/mendelian2.c"
+    OLDER_INPUTS = {"trio_file": OlderInput("ped", ("TSV", {"default": ""}))}
     MODES = frozenset("adeEgmM")
 
     @classmethod
@@ -647,14 +650,9 @@ class BCFtoolsPluginMendelianNode(AuditedPluginFixedVcfOutputNode):
                 "targets": COMMON_FILTER_INPUTS["targets"],
                 "targets_file": COMMON_FILTER_INPUTS["targets_file"],
                 "targets_overlap": _unusable_overlap("targets_overlap"),
-                "trio_file": ("TSV", {"default": "", "advanced": True}),
             },
             "hidden": {"output": ("STRING", {})},
         }
-
-    @classmethod
-    def _ped(cls, inputs: dict[str, Any]) -> Any:
-        return inputs.get("ped") or inputs.get("trio_file")
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
@@ -667,9 +665,7 @@ class BCFtoolsPluginMendelianNode(AuditedPluginFixedVcfOutputNode):
         for key in ("regions_overlap", "targets_overlap"):
             if inputs.get(key) not in (None, ""):
                 return f"{key}='{inputs[key]}' makes +mendelian2 1.24 stop with its help text: leave {key} empty"
-        ped = cls._ped(inputs)
-        if inputs.get("ped") and inputs.get("trio_file"):
-            return "ped and trio_file are mutually exclusive aliases"
+        ped = inputs.get("ped")
         inline = [str(inputs.get(key, "")).strip() for key in ("child", "father", "mother")]
         if ped and any(inline):
             return "ped and inline trio fields are mutually exclusive"
@@ -703,8 +699,8 @@ class BCFtoolsPluginMendelianNode(AuditedPluginFixedVcfOutputNode):
         add_value(command, "--targets-file", inputs.get("targets_file"))
         add_fixed_vcf_output(command, cls, inputs)
         arguments = ["--mode", str(inputs.get("mode", "a"))]
-        if cls._ped(inputs):
-            arguments.extend(["--ped", str(cls._ped(inputs))])
+        if inputs.get("ped"):
+            arguments.extend(["--ped", str(inputs["ped"])])
         else:
             arguments.extend(
                 ["--pfm", f"{inputs.get('num_x') or '2X'}:{inputs['child']},{inputs['father']},{inputs['mother']}"]
@@ -897,6 +893,10 @@ class BCFtoolsPluginSplitVepNode(AuditedPluginFixedVcfOutputNode):
     OUTPUT_FILENAME = "split_vep.vcf.gz"
     DOCUMENTATION_URL = "https://samtools.github.io/bcftools/howtos/plugin.split-vep.html"
     UPSTREAM_SOURCE = "plugins/split-vep.c"
+    OLDER_INPUTS = {
+        "a": OlderInput("annotation", ("STRING", {"default": ""})),
+        "c": OlderInput("columns", ("STRING", {"default": ""})),
+    }
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -931,19 +931,9 @@ class BCFtoolsPluginSplitVepNode(AuditedPluginFixedVcfOutputNode):
                 "targets": COMMON_FILTER_INPUTS["targets"],
                 "targets_file": COMMON_FILTER_INPUTS["targets_file"],
                 "targets_overlap": COMMON_FILTER_INPUTS["targets_overlap"],
-                "a": ("STRING", {"default": "", "advanced": True}),
-                "c": ("STRING", {"default": "", "advanced": True}),
             },
             "hidden": {"output": ("STRING", {})},
         }
-
-    @classmethod
-    def _annotation(cls, inputs: dict[str, Any]) -> Any:
-        return inputs.get("annotation") or inputs.get("a")
-
-    @classmethod
-    def _columns(cls, inputs: dict[str, Any]) -> Any:
-        return inputs.get("columns") or inputs.get("c")
 
     @staticmethod
     def _select_transcript_is_expression(select: str) -> bool:
@@ -960,17 +950,13 @@ class BCFtoolsPluginSplitVepNode(AuditedPluginFixedVcfOutputNode):
         validation = require_path(inputs, "input_file")
         if validation is not True:
             return validation
-        if inputs.get("annotation") and inputs.get("a"):
-            return "annotation and a are mutually exclusive aliases"
-        if inputs.get("columns") and inputs.get("c"):
-            return "columns and c are mutually exclusive aliases"
-        if not str(cls._columns(inputs) or inputs.get("select") or "").strip():
+        if not str(inputs.get("columns") or inputs.get("select") or "").strip():
             return "columns or select must be non-empty; refusing a no-op split-vep transform"
         if inputs.get("format"):
             return "format requests text output, which is not supported by this VCF_GZ node"
         if inputs.get("allow_undef_tags"):
             return "allow_undef_tags applies only to unsupported text format output"
-        if inputs.get("columns_types") and not cls._columns(inputs):
+        if inputs.get("columns_types") and not inputs.get("columns"):
             return "columns_types requires columns"
         if str(inputs.get("columns_types", "")) == "-":
             return "columns_types='-' prints defaults and exits without the VCF artifact"
@@ -982,9 +968,9 @@ class BCFtoolsPluginSplitVepNode(AuditedPluginFixedVcfOutputNode):
             return "gene_list_fields requires gene_list"
         if inputs.get("drop_sites") and inputs.get("keep_sites"):
             return "drop_sites and keep_sites are mutually exclusive"
-        if inputs.get("keep_sites") and not cls._columns(inputs):
+        if inputs.get("keep_sites") and not inputs.get("columns"):
             return "keep_sites requires columns"
-        if not cls._columns(inputs):
+        if not inputs.get("columns"):
             select = str(inputs.get("select", "")).strip()
             parts = select.split(":")
             consequence = parts[1].strip().lower() if len(parts) > 1 and parts[1].strip() else "any"
@@ -1005,8 +991,8 @@ class BCFtoolsPluginSplitVepNode(AuditedPluginFixedVcfOutputNode):
         if validation is not True:
             raise ValueError(str(validation))
         command = ["bcftools", "+split-vep"]
-        add_value(command, "--annotation", cls._annotation(inputs))
-        add_value(command, "--columns", cls._columns(inputs))
+        add_value(command, "--annotation", inputs.get("annotation"))
+        add_value(command, "--columns", inputs.get("columns"))
         add_value(command, "--columns-types", inputs.get("columns_types"))
         add_value(command, "--csq-field", inputs.get("consequence_field"))
         add_flag(command, "--duplicate", inputs.get("duplicate"))

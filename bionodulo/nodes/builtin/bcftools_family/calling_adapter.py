@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
+
 from .adapter import (
     COMMON_FILTER_INPUTS,
     CoreFixedVcfOutputNode,
@@ -49,6 +51,11 @@ class BCFtoolsMpileupNode(CoreFixedVcfOutputNode):
     DOCUMENTATION_URL = "https://www.htslib.org/doc/bcftools.html#mpileup"
     REQUIRED_EXECUTABLES = ["bcftools"]
     UPSTREAM_SOURCE = "mpileup.c"
+    OLDER_INPUTS = {
+        "reference_source": OlderInput(
+            "no_reference", ("STRING", {"default": ""}), words={"none": True, "history": False, "cached": False}
+        ),
+    }
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -81,20 +88,12 @@ class BCFtoolsMpileupNode(CoreFixedVcfOutputNode):
             "skip_all_unset": ("STRING", {"default": "", "description": "Documented SAM flag names or integer mask"}),
             "skip_any_unset": ("STRING", {"default": "", "description": "Documented SAM flag names or integer mask"}),
             "threads": ("INT", {"default": 4, "min": 0}),
-            "reference_source": (
-                "STRING",
-                {"default": "", "options": ["", "history", "cached", "none"], "advanced": True},
-            ),
         }
         return {
             "required": {"input_bams": ("FILE_LIST", {"description": "Coordinate-sorted BAM or CRAM inputs"})},
             "optional": optional,
             "hidden": {"output": ("STRING", {})},
         }
-
-    @classmethod
-    def _no_reference(cls, inputs: dict[str, Any]) -> bool:
-        return bool(inputs.get("no_reference")) or inputs.get("reference_source") == "none"
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
@@ -108,7 +107,7 @@ class BCFtoolsMpileupNode(CoreFixedVcfOutputNode):
             validation = _refuse_missing_option(inputs, key, "mpileup")
             if validation is not True:
                 return validation
-        if cls._no_reference(inputs):
+        if inputs.get("no_reference"):
             if inputs.get("reference") or inputs.get("reference_index"):
                 return "no_reference cannot be combined with reference or reference_index"
         else:
@@ -139,7 +138,7 @@ class BCFtoolsMpileupNode(CoreFixedVcfOutputNode):
         if validation is not True:
             raise ValueError(str(validation))
         command = ["bcftools", "mpileup"]
-        if cls._no_reference(inputs):
+        if inputs.get("no_reference"):
             command.append("--no-reference")
         else:
             command.extend(["-f", str(inputs["reference"])])
@@ -184,6 +183,7 @@ class BCFtoolsCallNode(CoreFixedVcfOutputNode):
     CACHE_VERSION = "1.24-method-alias"
     CALLERS = ("multiallelic", "consensus")
     CONSTRAINTS = ("none", "alleles")
+    OLDER_INPUTS = {"method": OlderInput("caller", ("STRING", {"default": ""}))}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -231,25 +231,13 @@ class BCFtoolsCallNode(CoreFixedVcfOutputNode):
                 "variants_only": ("BOOLEAN", {"default": False}),
                 "skip_variants": ("STRING", {"default": "", "options": ["", "snps", "indels"]}),
                 "threads": ("INT", {"default": 4, "min": 0}),
-                "method": (
-                    "STRING",
-                    {
-                        "default": "",
-                        "advanced": True,
-                        "description": "Older name for caller, used when caller is left at multiallelic",
-                    },
-                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
 
     @classmethod
     def _caller(cls, inputs: dict[str, Any]) -> str:
-        caller = str(inputs.get("caller") or "multiallelic")
-        # caller arrives filled with its default, which must not hide the older name.
-        if caller == "multiallelic":
-            return str(inputs.get("method") or caller)
-        return caller
+        return str(inputs.get("caller") or "multiallelic")
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
@@ -260,8 +248,6 @@ class BCFtoolsCallNode(CoreFixedVcfOutputNode):
         if validation is not True:
             return validation
         caller = cls._caller(inputs)
-        if caller not in cls.CALLERS and caller == str(inputs.get("method") or ""):
-            return f"method '{caller}' is not a caller: use multiallelic or consensus, or leave it empty"
         validation = validate_choice(caller, "caller", cls.CALLERS)
         if validation is not True:
             return validation

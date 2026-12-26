@@ -1,9 +1,9 @@
 import type { TFunction } from 'i18next';
-import { darkAccentTints, textColorOn } from '../utils/typeColors';
+import { contrastRatio, darkAccentTints, TEXT_CONTRAST, textColorOn, textOnOwnTint } from '../utils/typeColors';
 
 export type PaletteMode = 'light' | 'dark';
 
-// 66-token design system. Tokens are organised into semantic groups so a
+// 72-token design system. Tokens are organised into semantic groups so a
 // palette author can override a base value (e.g. `accent`) and the derived
 // states (`accent-hover`, `accent-active`, `accent-soft`) get filled in by
 // `completePalette()` without requiring per-state hand-tuning. Authors who
@@ -56,6 +56,14 @@ export type PaletteToken =
   | 'warning-border'
   | 'success-border'
   | 'info-border'
+  // Status as text on a tint of itself (4)
+  | 'danger-text'
+  | 'warning-text'
+  | 'success-text'
+  | 'info-text'
+  // Danger fill: its text, and the fill under the pointer (2)
+  | 'danger-contrast'
+  | 'danger-hover'
   // Focus / interaction (5)
   | 'focus-ring'
   | 'focus-ring-soft'
@@ -102,6 +110,7 @@ export const ALL_PALETTE_TOKENS: PaletteToken[] = [
   'danger', 'warning', 'success', 'info',
   'danger-soft', 'warning-soft', 'success-soft', 'info-soft',
   'danger-border', 'warning-border', 'success-border', 'info-border',
+  'danger-text', 'warning-text', 'success-text', 'info-text', 'danger-contrast', 'danger-hover',
   'focus-ring', 'focus-ring-soft', 'selection-bg', 'selection-fg', 'highlight',
   'minimap-bg', 'minimap-fg', 'minimap-mask',
   'edge-default', 'edge-hover', 'edge-selected', 'grid-line', 'grid-dot',
@@ -127,6 +136,9 @@ export interface ThemePalette {
   // is no separate global light/dark toggle — Light and Dark are just two
   // palettes like any other.
   mode?: PaletteMode;
+  // The built-in palette this one is a copy of: the stylesheet rules of that
+  // palette (styles/fluorescence.css) hold for the copy too.
+  base?: string;
 }
 
 export type PaletteThemeMode = PaletteMode | null;
@@ -141,7 +153,7 @@ let paletteRevision = 0;
 // look names the same set for both. Never change one in place.
 const LIGHT_TOKENS: PaletteTokens = {
   canvas: '#eef3f4', surface: '#ffffff', 'surface-2': '#f3f6f7', 'surface-3': '#e8edef',
-  text: '#1d2930', 'text-2': '#334155',
+  text: '#1d2930', 'text-2': '#334155', 'text-link': '#0f766e',
   border: '#d9e1e5', 'border-2': '#c4cdd3',
   accent: '#0d9488', 'accent-light': '#ccfbf1', 'accent-dark': '#0f766e',
   danger: '#dc2626', warning: '#f59e0b', success: '#16a34a', info: '#2563eb',
@@ -430,9 +442,9 @@ export function getBuiltInPalettes(): ThemePalette[] {
 }
 
 // Derive missing tokens from base values. The mapping intentionally sticks to
-// CSS color-mix() / rgba() so palette authors don't need to carry 66 hex
-// values per mode — only the ~16 semantic anchors. Anything explicitly set on
-// the palette wins.
+// CSS color-mix() / rgba() so palette authors don't need to carry a hex
+// value for every token of a mode — only the ~16 semantic anchors. Anything
+// explicitly set on the palette wins.
 function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: PaletteTokens): Record<PaletteToken, string> {
   const fb = fallback ?? {};
   const accent = base.accent ?? fb.accent ?? '#0d9488';
@@ -450,6 +462,9 @@ function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: Palette
     `color-mix(in srgb, ${c} ${Math.round(a * 100)}%, transparent)`;
   // White or near-black, whichever reads better on the accent fill.
   const accentText = textColorOn(accent);
+  // On the danger fill the palette's own inverse text, unless it is too faint there.
+  const inverse = base['text-inverse'] ?? (isDark ? '#0f172a' : '#ffffff');
+  const dangerText = base['danger-contrast'] ?? (contrastRatio(inverse, danger) < TEXT_CONTRAST ? textColorOn(danger) : inverse);
   const darkTints = isDark ? darkAccentTints(accent) : null;
 
   // The steps of a surface lead away from the canvas: darker on a light
@@ -472,8 +487,8 @@ function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: Palette
     'text-2': base['text-2'] ?? mix(text, 18),
     'text-3': base['text-3'] ?? mix(text, 32),
     'text-muted': base['text-muted'] ?? mix(text, 50),
-    'text-inverse': base['text-inverse'] ?? (isDark ? '#0f172a' : '#ffffff'),
-    'text-link': base['text-link'] ?? accent,
+    'text-inverse': inverse,
+    'text-link': base['text-link'] ?? textOnOwnTint(accent, surface, text),
     border: base.border ?? (isDark ? '#475569' : '#d9e1e5'),
     'border-2': base['border-2'] ?? (isDark ? '#64748b' : '#c4cdd3'),
     'border-strong': base['border-strong'] ?? mix(text, 70),
@@ -503,6 +518,12 @@ function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: Palette
     'warning-border': base['warning-border'] ?? alpha(warning, 0.4),
     'success-border': base['success-border'] ?? alpha(success, 0.4),
     'info-border': base['info-border'] ?? alpha(info, 0.4),
+    'danger-text': base['danger-text'] ?? textOnOwnTint(danger, surface, text),
+    'warning-text': base['warning-text'] ?? textOnOwnTint(warning, surface, text),
+    'success-text': base['success-text'] ?? textOnOwnTint(success, surface, text),
+    'info-text': base['info-text'] ?? textOnOwnTint(info, surface, text),
+    'danger-contrast': dangerText,
+    'danger-hover': base['danger-hover'] ?? mix(danger, 12, textColorOn(dangerText) === '#ffffff' ? 'white' : 'black'),
     'focus-ring': base['focus-ring'] ?? alpha(accent, 0.5),
     'focus-ring-soft': base['focus-ring-soft'] ?? alpha(accent, 0.25),
     'selection-bg': base['selection-bg'] ?? alpha(accent, 0.3),
@@ -586,7 +607,7 @@ export function applyPalette(id = activePaletteId, mode?: PaletteMode, target?: 
     root.style.colorScheme = isDark ? 'dark' : 'light';
   }
 
-  root.dataset.palette = palette.id;
+  root.dataset.palette = raw.base ?? raw.id;
   root.dataset.canvasPattern = palette.canvasPattern || 'none';
   return raw;
 }
