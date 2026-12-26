@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from bionodulo.environments.custom_steps import NamedVersion
 from bionodulo.environments.lockfiles import is_env_ready
 from bionodulo.environments.plan import (
     get_environment_plan_id,
@@ -50,6 +51,10 @@ class WorkflowEnv:
     the workflow brought, which before these environments stood in the common
     one. An environment a node's class names itself (manta, macs2) is left
     out: its tools were not visible to such a step before either.
+
+    ``named_versions`` are the versions the plan holds because custom steps
+    of the workflow name them, also while the environment is not installed:
+    a stored result of a custom step is kept under them.
     """
 
     isolation: str = "auto"
@@ -58,6 +63,7 @@ class WorkflowEnv:
     pixi_executable: str = "pixi"
     env_id: str = ""
     tool_bin_dirs: tuple[str, ...] = ()
+    named_versions: tuple[NamedVersion, ...] = ()
 
 
 def resolve_workflow_env(executor: WorkflowExecutor, workflow: dict[str, Any]) -> WorkflowEnv:
@@ -81,7 +87,7 @@ def resolve_workflow_env(executor: WorkflowExecutor, workflow: dict[str, Any]) -
     env_dir = get_env_dir(env_id, executor.workspace_dir)
     manifest_path = env_dir / "pixi.toml"
     if not (manifest_path.exists() and is_env_ready(env_dir, environment_plan.environment_names)):
-        return WorkflowEnv(isolation=isolation, env_id=env_id)
+        return WorkflowEnv(isolation=isolation, env_id=env_id, named_versions=environment_plan.named_versions)
     from bionodulo.environments.pixi import get_pixi_path
 
     pixi_path = get_pixi_path()
@@ -96,6 +102,7 @@ def resolve_workflow_env(executor: WorkflowExecutor, workflow: dict[str, Any]) -
             for name, _packages in environment_plan.named_environments
             if name in TOOL_ENVIRONMENT_VERSIONS
         ),
+        named_versions=environment_plan.named_versions,
     )
 
 
@@ -195,7 +202,9 @@ async def result_cache_key(
     result made in the run's environment is stored under a key that also
     holds the step's own packages, their pins and the named environment. It
     leaves out ``workflow_env.env_id``: that id covers every tool of the
-    workflow, so one added step would run all the others again.
+    workflow, so one added step would run all the others again. The pins of a
+    custom step are those of the run's plan, where another custom step may
+    have named the version.
 
     A result made with a tool from the system PATH keeps the plain *key*, so
     it is not found once the environment is installed, and never under
@@ -213,7 +222,7 @@ async def result_cache_key(
     cache = executor.cache
     if workflow_env is None or workflow_env.isolation not in ("auto", "always"):
         return key, *await cache.find(key, trust_times=trust_times)
-    identity = node_environment_identity(node, executor.registry)
+    identity = node_environment_identity(node, executor.registry, workflow_env.named_versions)
     env_spec = getattr(node_class_for(executor.registry, node), "ENVIRONMENT", {})
     if identity is None or APP_LIBRARY_PACKAGE in identity["packages"] or _runs_its_own_runtime(env_spec):
         return key, *await cache.find(key, trust_times=trust_times)

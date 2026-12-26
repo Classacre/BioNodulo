@@ -51,7 +51,7 @@ describe('the missing tools question', () => {
     show({ tools: ['fastp'] });
     expect(screen.getByText('Install it now and the run starts when it is ready, or run anyway: the steps that need it will fail.')).toBeInTheDocument();
     show({ tools: ['fastp'], installable: false });
-    expect(screen.getByText('It cannot be installed from here. Run anyway and the steps that need it will fail.')).toBeInTheDocument();
+    expect(screen.getByText('It cannot be installed from here; Issues says more about it. Run anyway and the steps that need it will fail.')).toBeInTheDocument();
     show({ tools: [], installable: true });
     expect(screen.getByText(/^Install them now/)).toBeInTheDocument();
   });
