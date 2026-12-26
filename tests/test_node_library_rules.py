@@ -27,9 +27,10 @@ keep it, each with one of the REASONS. The exceptions only become fewer: an
 entry that is no longer needed fails the test, and so does one more than
 ``at_most``.
 
-Two more are asked at the end of this file: a node starts on the threads the
-engine gives it, whatever the machine, and a cache revision written on a class
-reaches the key.
+Three more are asked at the end of this file: a node starts on the threads the
+engine gives it, whatever the machine, a cache revision written on a class
+reaches the key, and an input that a class leaves out of the key at its default
+is an optional input of it.
 """
 
 from __future__ import annotations
@@ -592,3 +593,14 @@ def test_a_hidden_cache_revision_is_named() -> None:
     assert hidden_revisions(type("Plain", (contract,), {})) == []
     assert hidden_revisions(other) == hidden_revisions(switched_off) == ["1.0-raised"]
     assert "1.0-raised" not in str(cache_version(other))
+
+
+def test_what_a_type_names_as_added_later_is_an_optional_input_of_it() -> None:
+    """``KEYED_WHEN_CHANGED`` leaves an input at its default out of the key: a required one has none, a wrong name does nothing."""
+    unknown = {
+        node_id: names
+        for node_id, node_class in shared_builtin_registry().all().items()
+        if (names := set(getattr(node_class, "KEYED_WHEN_CHANGED", ())) - set(node_class.INPUT_TYPES().get("optional", {})))
+    }
+
+    assert unknown == {}
