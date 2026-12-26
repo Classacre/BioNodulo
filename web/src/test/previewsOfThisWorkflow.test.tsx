@@ -24,7 +24,7 @@ const store = getDefaultStore();
 const t = ((key: string) => key) as unknown as TFunction;
 const first: Workflow = {
   id: 'wf-first', version: '2.0', app: 'bionodulo', name: 'Counts', description: '',
-  nodes: [{ id: 'sort', type: 'sort_file', position: [0, 0], params: { ascending: true } }], edges: [],
+  nodes: [{ id: 'sort', type: 'sort_file', position: [0, 0], params: { ascending: true } }], edges: [], outputs: {},
 };
 // A copied tab keeps the ids of its steps.
 const copy = duplicateWorkflow(first, 'wf-copy', 'Counts (2)');
