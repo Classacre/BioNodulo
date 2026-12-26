@@ -325,9 +325,11 @@ def test_a_group_with_such_a_step_fails_with_the_same_sentence_and_holds_nothing
 ) -> None:
     monkeypatch.setattr(pixi, "host_conda_subdir", lambda: "osx-arm64")
 
-    result = _run(_workflow(step, _text("beside")), tmp_path)
+    steps = [step, _text("beside"), _text("later")]
 
-    assert _statuses(result) == {"group": "failed", "beside": "completed"}
+    result = _run(_workflow(*steps, edges=(_edge("beside", "value", "later", "value"),)), tmp_path)
+
+    assert _statuses(result) == {"group": "failed", "beside": "completed", "later": "completed"}
     assert result["node_results"]["group"]["error"].endswith(SENTENCE)
     assert started == []
 
