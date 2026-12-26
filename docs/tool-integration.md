@@ -88,6 +88,12 @@ neither empty nor at its default (`without_unchanged_additions` in
 `bionodulo/execution/engine/node_policy.py`). The command must leave the
 option out in the same cases.
 
+A node whose result is never stored (`EXECUTOR_CACHE_POLICY = "always_run"`) hands
+a key on to the steps behind it that says what it was made from. One that hands
+an input on unchanged names the output and the input in `PASSES_ON`, for example
+`{"passthrough": "input"}`: the key of the input then goes through it, and its own
+settings do not make the steps behind it run again.
+
 A node whose tool no channel has is marked `DEPRECATED` with a message that
 says so, never removed. The workflow check adds that message as a warning for
 each such step that will run, and the editor lists it under "Withdrawn steps"
