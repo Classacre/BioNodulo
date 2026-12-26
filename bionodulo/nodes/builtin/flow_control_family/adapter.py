@@ -1261,7 +1261,18 @@ class _DelayWaitContract(FlowControlNode):
                 ),
                 "poll_url": ("STRING", {"default": ""}),
                 "poll_interval": ("FLOAT", {"default": 5.0, "min": 0.0, "max": 3600.0}),
-                "max_wait": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 86400.0}),
+                "max_wait": (
+                    "FLOAT",
+                    {
+                        "default": 0.0,
+                        "min": 0.0,
+                        "max": 86400.0,
+                        "description": (
+                            "Longest time to wait, in seconds. Empty or 0 sets no limit: the step waits until the "
+                            "condition is met or the run is stopped"
+                        ),
+                    },
+                ),
                 "on_timeout": ("STRING", {"default": "error", "options": ["error", "pass_through"]}),
                 "value": ("ANY", {}),
             },
@@ -1483,7 +1494,18 @@ class _WaitForContract(FlowControlNode):
                 "path": ("STRING", {"default": "", "description": "Path for file_exists or file_not_exists"}),
                 "seconds": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 86400.0}),
                 "poll_interval": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 3600.0}),
-                "timeout": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 86400.0}),
+                "timeout": (
+                    "FLOAT",
+                    {
+                        "default": 0.0,
+                        "min": 0.0,
+                        "max": 86400.0,
+                        "description": (
+                            "Longest time to wait, in seconds. Empty or 0 sets no limit: the step waits until the "
+                            "condition is met or the run is stopped"
+                        ),
+                    },
+                ),
                 "on_timeout": ("STRING", {"default": "error", "options": ["error", "pass_through"]}),
                 "value": ("ANY", {}),
             },

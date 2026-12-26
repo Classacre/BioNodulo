@@ -263,6 +263,19 @@ around it. A retry policy, continue on failure and a catch branch then act as
 after any other failure. In the same way a step that says it was cancelled in a
 run nobody cancelled has failed.
 
+Stop reaches a step in one of two ways. A tool or a run inside the step is
+ended by the stop itself. A step that only waits, for a clock, a file or an
+answer from the network, is broken off by the engine half a second later
+(`until_stopped` in the same file, for every step whose `run` awaits), in a
+body, a group and a Sub-Workflow as on the top level. The step needs no code
+for it, so this holds for a custom step too; one that has something to put in
+order watches `context.cancel_event` or uses `finally`. A step is not broken
+off while a worker thread of `asyncio.to_thread` or a program is at work,
+because these would go on writing into the folder of a run that has ended:
+long work in a thread still holds up Stop until it is done. What a step
+returns or raises after it was broken off does not count: it is cancelled, not
+failed, no catch branch or retry policy acts on it, and nothing is stored.
+
 The run of a Sub-Workflow step lies beside the run the step belongs to, and
 only its record ties the two together: `started_by` in its `run_metadata.json`
 holds the id of that run, the folder of the step in it and the time. It is
@@ -409,7 +422,22 @@ whose stored result the run would replay does not carry it. The editor names
 these steps in the message of the dry run and in the console
 (`web/src/features/runs/dryRunStops.ts`). Named environments, pins, existing
 installs and committed locks are covered in
-`docs/design/subgraph-environments.md`. Pixi itself starts with the
+`docs/design/subgraph-environments.md`.
+
+The id says which tools an environment has, not where they run. Committed
+locks cover `linux-64`, which the cloud and Linux install, and for some
+templates one or both kinds of Mac (`platform_support.py`). A Mac that no lock
+covers gets a manifest for its own platform alone and solves it itself
+(`needs_own_solve` in `plan.py`), in the environment folder of the workspace:
+the committed manifests, which are compared byte for byte, never change by it.
+When the solver refuses, `tools_refused_for` in `provision.py` finds every tool
+in the way, the message of the installation names them, and the refusal stays
+beside the environment for a week, so `/api/manager/resolve` answers
+`refused_tools` and does not offer the installation again. Before the first
+attempt it answers `own_platform`: whether every tool exists for this Mac is
+found out by the installation.
+
+Pixi itself starts with the
 process's environment without its credentials, as a tool step does
 (`bionodulo/environments/pixi.py`): an install may run a package's build
 scripts, and a cloud worker provisions with its run token and storage keys in

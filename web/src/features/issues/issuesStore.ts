@@ -165,13 +165,13 @@ function nodesOfTypes(workflow: Workflow, types: readonly string[], objectInfo: 
   return { nodes, titles: nodes.map(({ node }) => nodeTitleOf(node, objectInfo[node.type] ?? null)) };
 }
 
-/** The nodes whose catalogue entry names a package among what they need. */
-function nodesNeedingPackage(workflow: Workflow, name: string, objectInfo: ObjectInfo): ToolNeed {
+/** The nodes whose catalogue entry names one of the packages among what they need. */
+function nodesNeedingPackage(workflow: Workflow, names: string[], objectInfo: ObjectInfo): ToolNeed {
   const types = new Set<string>();
   for (const { node } of allNodes(workflow.nodes)) {
     const meta: NodeMetadata | undefined = objectInfo[node.type];
     const needs = [...meta?.required_conda_packages ?? [], ...meta?.requires_external_tools ?? []].map(bareName);
-    if (needs.includes(name)) types.add(node.type);
+    if (names.some(name => needs.includes(name))) types.add(node.type);
   }
   return nodesOfTypes(workflow, [...types], objectInfo);
 }
@@ -211,7 +211,13 @@ export function toolIssues(report: ResolveReport | null, workflow: Workflow | nu
     const need = nodesOfTypes(workflow, [item.node_type], objectInfo);
     issues.push(toolIssue(`tools:node:${item.node_type}`, need.titles[0] ?? item.node_type, 'issues.tools.nodeType', need, undefined));
   }
-  for (const item of report.missing_executables ?? []) {
+  for (const group of report.refused_tools ?? []) {
+    const names = group.map(bareName);
+    names.forEach(name => named.add(name));
+    issues.push(toolIssue(`tools:refused:${names}`, group.join(' + '), 'issues.tools.notOnMac', nodesNeedingPackage(workflow, names, objectInfo), undefined));
+  }
+  // The programs of a refused package have their row already.
+  for (const item of (report.missing_executables ?? []).filter(exe => !named.has(bareName(exe.conda_package || exe.name)))) {
     named.add(bareName(item.conda_package || item.name));
     named.add(item.name);
     issues.push(toolIssue(`tools:program:${item.name}`, item.name, 'issues.tools.program', nodesOfTypes(workflow, item.node_types, objectInfo), fix));
@@ -226,7 +232,8 @@ export function toolIssues(report: ResolveReport | null, workflow: Workflow | nu
   }
   for (const item of report.missing_r_packages ?? []) {
     named.add(item.name);
-    issues.push(toolIssue(`tools:r:${item.name}`, item.name, 'issues.tools.r', nodesOfTypes(workflow, item.node_types, objectInfo), fix));
+    const row = toolIssue(`tools:r:${item.name}`, item.name, 'issues.tools.r', nodesOfTypes(workflow, item.node_types, objectInfo), fix);
+    issues.push(item.installable === false ? { ...row, fix: undefined, detail: item.message } : row);
   }
   if (!reportReady(report)) {
     // The environment the workflow runs in is not installed: each of its
@@ -239,7 +246,7 @@ export function toolIssues(report: ResolveReport | null, workflow: Workflow | nu
         const name = bareName(spec);
         if (!name || named.has(name)) continue;
         named.add(name);
-        issues.push(toolIssue(`tools:env:${name}`, name, 'issues.tools.environment', nodesNeedingPackage(workflow, name, objectInfo), fix));
+        issues.push(toolIssue(`tools:env:${name}`, name, 'issues.tools.environment', nodesNeedingPackage(workflow, [name], objectInfo), fix));
       }
     }
     if (issues.length === 0 && (report.errors ?? []).length === 0) {

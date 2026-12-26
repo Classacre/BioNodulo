@@ -6,6 +6,7 @@ for the environment plan (plan.py) and the dependency resolver (resolver.py).
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 from bionodulo.environments.tool_versions import TOOL_ENVIRONMENT_VERSIONS
 
@@ -333,6 +334,21 @@ def conda_packages_for_r(names: str) -> tuple[str, ...]:
         if package not in packages:
             packages.append(package)
     return tuple(packages)
+
+
+def brings_r_package(name: str, packages: Iterable[str]) -> bool:
+    """Whether an environment with the conda *packages* has the R package a step names.
+
+    A name of ``R_PACKAGE_TO_CONDA_PACKAGE`` is always among them, and what
+    comes with R itself is no package. Any other name has to be there as its
+    conda package, which a step names itself.
+    """
+    lowered = name.strip().lower()
+    if name in R_PACKAGE_TO_CONDA_PACKAGE or lowered in _PACKAGES_OF_R:
+        return True
+    wanted = {lowered} if _R_CONDA_PACKAGE_RE.fullmatch(lowered) else {f"r-{lowered}", f"bioconductor-{lowered}"}
+    return not wanted.isdisjoint(packages)
+
 
 # Minimum version constraints for critical bioinformatics tools.
 # They are part of an environment's identity and of its manifest (plan.py).
