@@ -534,6 +534,8 @@ class NodeStep:
     cache_key: str | None = None
     # When a person asked for a new result: every key an older one may be found under.
     older_keys: tuple[str, ...] = ()
+    # The same for a step without a stored result: the key it hands on, which a new result takes over.
+    remade_key: str | None = None
     marker: dict[str, Any] | None = None
     ctx: ExecutionContext | None = None
 
@@ -735,6 +737,22 @@ async def _key_without_a_stored_result(
     return None if is_a_source else key
 
 
+async def _hand_on_without_a_stored_result(state: RunState, step: NodeStep, params: dict[str, Any]) -> None:
+    """Give the steps behind a node whose result is not stored the key to know it by.
+
+    A person may have asked for the node because of a change no key sees. Its
+    key is the same then, so the steps behind it need the making of it too, as
+    for a stored result. In a body that covers a node asked for by its own id:
+    when the whole body runs again, the control node around it says so.
+    """
+    key = await _key_without_a_stored_result(state, step, params)
+    if isinstance(key, str):
+        if step.node_id in state.force_nodes or (state.force and not state.in_body):
+            step.remade_key = key
+        key = state.executor.cache.key_for_readers(key)
+    state.node_cache_keys[step.node_id] = key
+
+
 def _shown_place(state: RunState, node_id: str) -> str:
     """The node's id behind the steps it runs in, the same in every pass."""
     return re.sub(r"@[^/]+", "", f"{state.scoped_prefix}{node_id}")
@@ -814,7 +832,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
     )
     if always_runs:
         if not is_subgraph_node(node):
-            state.node_cache_keys[node_id] = await _key_without_a_stored_result(state, step, params)
+            await _hand_on_without_a_stored_result(state, step, params)
     else:
         # Keyed on content fingerprints instead of absolute paths, so a
         # rerun in a fresh run directory still hits entries from an earlier
@@ -858,7 +876,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
             state.node_cache_keys[node_id] = executor.cache.key_for_readers(step.cache_key)
         else:
             # It runs without the cache, but those behind it still have to see what it was made from.
-            state.node_cache_keys[node_id] = await _key_without_a_stored_result(state, step, params)
+            await _hand_on_without_a_stored_result(state, step, params)
 
     try:
         node_dir = make_step_folder(state.run_root, node_id)
@@ -1046,6 +1064,16 @@ def _in_place_of_older_results(state: RunState, step: NodeStep, store: Callable[
     return None if step.cache_key is None else cache.key_of_making(step.cache_key, makings[step.cache_key])
 
 
+def _count_as_made_again(state: RunState, step: NodeStep) -> None:
+    """Let the steps behind a node without a stored result, run again on request, not find what was made from an older one.
+
+    Whether there was an older one is not known here, so it always counts as
+    another making. A node that a cancelled run stopped does not come here.
+    """
+    if step.remade_key is not None:
+        state.node_cache_keys[step.node_id] = state.executor.cache.made_again(step.remade_key, state.run_id)
+
+
 async def finish_node(state: RunState, step: NodeStep, result: dict[str, Any]) -> None:
     """Record a node that ran: its outputs, cache entry, previews and events."""
     run_id, node_id, node_class = state.run_id, step.node_id, step.node_class
@@ -1072,6 +1100,7 @@ async def finish_node(state: RunState, step: NodeStep, result: dict[str, Any]) -
     skip_downstream = apply_skip_downstream(
         run_id, node_id, result, node_class, state.plan.nodes, state.node_results, state.skipped_nodes, state.emit
     )
+    _count_as_made_again(state, step)
     if is_subgraph_node(step.node):
         state.node_cache_keys[node_id] = result.pop("output_keys", None)
     elif ctx.inside and state.node_cache_keys[node_id] is not None:
@@ -1131,6 +1160,7 @@ def fail_node(state: RunState, step: NodeStep, exc: Exception) -> NodeOutcome:
     run_id, node_id, node = state.run_id, step.node_id, step.node
     if step.older_keys and step.ctx is not None:
         state.node_cache_keys[node_id] = _in_place_of_older_results(state, step, None)
+    _count_as_made_again(state, step)
     trace = redact_error_text(traceback.format_exc())
     message = redact_error_text(f"Execution failed for {node_id}: {exc}")
     attempts = getattr(exc, "attempts", 1)

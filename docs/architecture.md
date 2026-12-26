@@ -541,7 +541,7 @@ no other one (`bionodulo/execution/engine/made_from.py`).
 | The step | hands on |
 | --- | --- |
 | ran or was replayed, with a result in the cache | its key |
-| was run again on request, and had a result before | its key and which making of it this is |
+| was run again on request | its key, or what the rows below say, and which making of it this is |
 | is a subgraph | for each output port the key of the inner step behind the port; for its folder a digest of all inner keys |
 | is a loop or a Try/Catch | a digest of its own inputs and of every step of every pass, or of the last try and the catch |
 | stands in a body, or always runs (a CWL step, a Sub-Workflow) | what it was made from: its type, version and settings, the files from outside the run it reads, and the keys of its links |
@@ -565,9 +565,15 @@ a person asks for a new result (the cache is off, or the step is forced), the
 key is worked out but not looked up. The new result replaces the older one, and
 the steps behind it get another key from then on
 (`CacheStore.set_aside` and `key_for_readers`), so what was made from the older
-result is not found for the new one. This holds at every level: a forced loop,
-subgraph or Sub-Workflow runs everything in it again. When the step fails, its
-older result is gone all the same; when the run is stopped, it stays. A Cache
+result is not found for the new one. A step without a stored result (a loop, a
+Try/Catch, a step that always runs and has a link in, one without a key of its
+own, a step in a body that is forced by its own id) notes the new making under
+the key it hands on (`CacheStore.made_again`), for the same reason. This holds
+at every level: a forced loop, subgraph or Sub-Workflow runs everything in it
+again. When the step fails, its older result is gone all the same; when the run
+is stopped, it stays. Forcing a step that always runs and has no link in, such
+as an input step, changes nothing for the steps behind it: they know it by its
+content alone, so force those, or switch the cache off for the whole run. A Cache
 Control step keeps a store of its own, with its own switch (`force_refresh`),
 and is not touched by this.
 

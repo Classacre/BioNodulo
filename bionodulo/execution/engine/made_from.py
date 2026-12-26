@@ -18,6 +18,9 @@ cache. Every step therefore hands a key on to the steps that read it:
 * a step that always runs and reads from no other step, such as an input step,
   none: what it hands on is known by its content alone.
 
+A step that a person had run again adds to a key of its own which making this
+is, because the change behind the request may be one that no key sees.
+
 A key is one text, or a mapping by output port where the ports differ.
 """
 

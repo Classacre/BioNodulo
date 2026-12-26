@@ -803,6 +803,88 @@ async def test_a_step_that_is_run_again_gives_the_new_result_from_then_on(
     assert CALLED == []
 
 
+def _made_by(source: str) -> Callable[[Any], dict[str, Any]]:
+    """The steps of *source*, whose result is not stored, and an index outside of them that is."""
+    if source in SHAPES:
+        return SHAPES[source]
+    return lambda at: {
+        "nodes": [node("seed"), node("c", source, value=at), node("index")],
+        "edges": [edge("seed", "c", "after"), edge("c", "index", "file")],
+    }
+
+
+def _no_answer(cls: type, **_: Any) -> str:
+    raise RuntimeError("no answer")
+
+
+NOT_STORED = {
+    "seed": step(lambda folder, **_: 1),
+    "always_makes": noted(mask, EXECUTOR_CACHE_POLICY="always_run"),
+    "has_no_key": noted(mask, IS_CHANGED=classmethod(_no_answer)),
+}
+LOOPS = ("the mask in a for each", "the mask in a parallel for", "the mask in a while loop", "the mask in a try")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source", "asked"),
+    [
+        *((source, {"force_nodes": {"c"}}) for source in (*LOOPS, "always_makes", "has_no_key")),
+        *((source, {"force": True, "options": {"target_nodes": ["c"]}}) for source in (*LOOPS, "always_makes", "has_no_key")),
+        *((source, {"force_nodes": {"mask"}}) for source in LOOPS),
+    ],
+    ids=lambda value: value if isinstance(value, str) else " ".join(value) + (" in the body" if value.get("force_nodes") == {"mask"} else ""),
+)
+async def test_what_is_made_from_a_step_without_a_stored_result_follows_when_that_step_is_run_again(
+    tmp_path: Path, small_samples: None, source: str, asked: dict[str, Any]
+) -> None:
+    workflow = _made_by(source)("v")
+    executor = engine(tmp_path, **BETWEEN, **NOT_STORED)
+    assert _index_of(await executor.execute("first", workflow)) == "v"
+    CALLED.clear()
+    assert _index_of(await executor.execute("again", workflow)) == "v"
+    assert "index" not in CALLED
+
+    WORLD["says"] = " new"
+    result = await executor.execute("asked", workflow, **asked)
+    assert result["status"] == "completed", result
+    if "options" not in asked:
+        assert _index_of(result) == "v new"
+
+    assert _index_of(await executor.execute("after", workflow)) == "v new"
+    CALLED.clear()
+    assert _index_of(await executor.execute("and after", workflow)) == "v new"
+    assert "index" not in CALLED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ends", ["failed", "cancelled"])
+async def test_a_loop_that_did_not_finish_when_it_was_run_again(tmp_path: Path, small_samples: None, ends: str) -> None:
+    """As for a stored result: after a failure nothing older counts any more, a run that was stopped changes nothing."""
+    cancel = asyncio.Event()
+
+    def makes(folder: Path, **_: Any) -> str:
+        if WORLD.get("breaks") == "failed":
+            raise RuntimeError("the script's own file is empty")
+        if WORLD.get("breaks") == "cancelled":
+            cancel.set()
+            raise NodeCancelledError("stopped")
+        return hide(folder, WORLD.get("says", "old"))
+
+    executor = engine(tmp_path, **{**BETWEEN, "mask": noted(makes)})
+    workflow = SHAPES["the mask in a for each"]("v")
+    assert _index_of(await executor.execute("first", workflow)) == "old"
+    WORLD["breaks"] = ends
+    assert (await executor.execute("asked", workflow, force=True, cancel_event=cancel))["status"] == ends
+
+    WORLD.clear()
+    if ends == "failed":
+        WORLD["says"] = "new"
+    CALLED.clear()
+    assert _index_of(await executor.execute("after", workflow)) == ("new" if ends == "failed" else "old")
+    assert CALLED == (["mask", "index"] if ends == "failed" else ["mask"])
+
+
 @pytest.mark.asyncio
 async def test_a_step_that_fails_when_it_is_run_again_does_not_leave_its_older_result(tmp_path: Path) -> None:
     def broken(folder: Path, **_: Any) -> str:

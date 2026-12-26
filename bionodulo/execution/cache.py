@@ -732,7 +732,20 @@ class CacheStore:
             return making
         if marker is None and making is None:
             return None
+        return self._making_of(run_id)
+
+    @staticmethod
+    def _making_of(run_id: str) -> str:
         return hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:12]
+
+    def made_again(self, key: str, run_id: str) -> str:
+        """Note that run *run_id* made what *key* stands for again, and return :meth:`key_for_readers` of it.
+
+        For a step whose own result is not stored, such as a loop.
+        """
+        making = self._making_of(run_id)
+        self.set_aside(key, making)
+        return self.key_of_making(key, making)
 
     def set_aside(self, cache_key: str, making: str | None) -> None:
         """Let the result stored under *cache_key* no longer count, because a person asked for a new one.
