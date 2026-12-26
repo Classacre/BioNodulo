@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any, Mapping
@@ -202,6 +203,9 @@ class CwlFileInputNode(CopyInputNode):
                 raise ValueError(f"secondary_files[{index}] collides with another staged basename: {basename}")
             names.add(folded)
             prepared.append((source, basename, item.get("format") if isinstance(item.get("format"), str) else None))
+        await asyncio.to_thread(
+            self.__class__._require_whole_sources, [source for source, _basename, _format in prepared]
+        )
 
         secondary_files: list[dict[str, object]] = []
         for source, basename, secondary_format in prepared:

@@ -35,7 +35,7 @@ def test_input_node_schemas_are_preserved() -> None:
     assert InputFASTQNode.INPUT_TYPES() == {
         "required": {
             "reads": ("FASTQ_LIST", {
-                "description": "Path(s) or URL(s) to FASTQ file(s). For paired-end, provide two. URLs (http/https/ftp) are downloaded to the workspace cache on first run.",
+                "description": "Path(s) or URL(s) to FASTQ file(s). For paired-end, provide two. URLs (http/https/ftp) are downloaded to the workspace cache on first run. A packed file that is not complete stops the run.",
             }),
         },
         "optional": {
@@ -53,7 +53,7 @@ def test_input_node_schemas_are_preserved() -> None:
         "hidden": {},
     }
     assert InputFASTANode.INPUT_TYPES() == {
-        "required": {"reference": ("FASTA", {"description": "Local path, URL, or NCBI accession for the FASTA. With source=auto, http(s)/ftp URLs are downloaded (gzip auto-decompressed) and everything else is a local path."})},
+        "required": {"reference": ("FASTA", {"description": "Local path, URL, or NCBI accession for the FASTA. With source=auto, http(s)/ftp URLs are downloaded (gzip auto-decompressed) and everything else is a local path. A packed file that is not complete stops the run."})},
         "optional": {"source": ("STRING", {
             "default": "auto",
             "options": ["auto", "local", "url", "ncbi"],
@@ -69,7 +69,7 @@ def test_input_node_schemas_are_preserved() -> None:
         "hidden": {"file_path": ("STRING", {"description": "Alias for reference (backward compatibility)"})},
     }
     assert InputFileNode.INPUT_TYPES() == {
-        "required": {"file": ("FILE", {"description": "Local path, URL, or NCBI accession for the file. With source=auto, http(s)/ftp URLs are downloaded byte-for-byte and everything else is a local path."})},
+        "required": {"file": ("FILE", {"description": "Local path, URL, or NCBI accession for the file. With source=auto, http(s)/ftp URLs are downloaded byte-for-byte and everything else is a local path. A packed file that is not complete stops the run."})},
         "optional": {"source": ("STRING", {
             "default": "auto",
             "options": ["auto", "local", "url", "ncbi"],
@@ -85,7 +85,7 @@ def test_input_node_schemas_are_preserved() -> None:
         "hidden": {"file_path": ("STRING", {"description": "Alias for file (backward compatibility)"})},
     }
     assert InputDirectoryNode.INPUT_TYPES() == {
-        "required": {"directory": ("DIRECTORY", {"description": "Path to directory"})},
+        "required": {"directory": ("DIRECTORY", {"description": "Path to directory. A packed file in it that is not complete stops the run."})},
         "optional": {},
         "hidden": {},
     }
@@ -93,7 +93,8 @@ def test_input_node_schemas_are_preserved() -> None:
         "required": {
             "vcf": (
                 ("VCF", "VCF_GZ"),
-                {"description": "Path or URL to a VCF file; remote bgzip bytes are preserved"},
+                {"description": "Path or URL to a VCF file; remote bgzip bytes are preserved."
+                            " A packed file that is not complete stops the run."},
             )
         },
         "optional": {
@@ -108,7 +109,7 @@ def test_input_node_schemas_are_preserved() -> None:
         "hidden": {},
     }
     assert InputGFFNode.INPUT_TYPES() == {
-        "required": {"annotation": ("GFF_GTF", {"description": "Path or URL to a GFF3/GTF file. http(s)/ftp URLs are downloaded on first use (gzip auto-decompressed)."})},
+        "required": {"annotation": ("GFF_GTF", {"description": "Path or URL to a GFF3/GTF file. http(s)/ftp URLs are downloaded on first use (gzip auto-decompressed). A packed file that is not complete stops the run."})},
         "optional": {},
         "hidden": {"file_path": ("STRING", {"description": "Alias for annotation (backward compatibility)"})},
     }

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import os
 import re
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Container, Mapping
+from collections.abc import Callable, Collection, Container, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -16,11 +17,13 @@ from bionodulo.core.credentials import redact_tree
 from bionodulo.core.files_read import beside, each_path, is_looked_up, paths_in, text_shapes
 from bionodulo.core.older_inputs import held_values, in_two_words, older_inputs, told, under_todays_names
 from bionodulo.core.paths import WalkStopped, app_file_check, app_file_holder_check
-from bionodulo.execution.cache import directory_input_roles, writes_to_directory
+from bionodulo.execution.cache import directory_input_roles, lies_in_a_step, writes_to_directory
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.node_policy import declared_input_types, error_output_ports, node_class_for
 from bionodulo.execution.errors import NodeCancelledError
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target_port
+
+logger = logging.getLogger(__name__)
 
 # What an edge delivers when its source has no value for it.
 NO_VALUE: Any = object()
@@ -595,6 +598,81 @@ def files_read_besides(node_class: Any, values: dict[str, Any]) -> list[str]:
         if isinstance(item, str)
     }
     return [path for path in dict.fromkeys(found) if path not in held]
+
+
+def files_brought_in(
+    workspace_dir: Path,
+    node_class: Any,
+    values: dict[str, Any],
+    linked: Collection[str] = (),
+    *,
+    node_type: str = "",
+) -> dict[str, str]:
+    """The files from outside the run that a step is given, each with what a person can do besides when it is broken.
+
+    *values* are what the step runs on and *linked* the inputs whose value
+    came through a link. The files are those the key of a stored result holds:
+    the value of an input, a path inside a longer text, a file beside another
+    one and those a sheet names. Of a folder they are the packed files in it.
+
+    A file in the folder of a step that came through a link is left out: a
+    step that finished has made it. One a person typed counts wherever it is,
+    because the run it lies in may have been stopped while the file was
+    written. A folder the step writes to, a plain text whose name says it is
+    such a place, and an input in ``FILES_ONLY_NAMED`` are no files that were
+    brought in.
+    """
+    # Imported here: reading a plan takes this module and loads nothing of the nodes.
+    from bionodulo.nodes.packed_files import packed_files_in
+
+    runs = os.path.normcase(os.path.abspath(workspace_dir / "runs"))
+    only_named = getattr(node_class, "FILES_ONLY_NAMED", ())
+    given = {name: value for name, value in values.items() if not str(name).startswith("_") and name not in only_named}
+    try:
+        given = resolve_file_paths(workspace_dir, node_class, given)
+    except (OSError, RuntimeError, ValueError):
+        return {}  # The step is not handed its values either, and says why.
+    declared = declared_input_types(node_class) or {}
+    tokens = {
+        str(name): _type_token(declaration)
+        for section in ("required", "optional", "hidden")
+        for name, declaration in (declared.get(section) or {}).items()
+    }
+    roles = directory_input_roles(node_type, node_class)
+    shapes = dict.fromkeys(file_parameter_names(node_class), "list") | text_shapes(node_class)
+    found: dict[str, str] = {}
+
+    for name, value in sorted(given.items(), key=lambda item: str(item[0])):
+        token = tokens.get(name)
+        is_place = name not in tokens or _names_a_place(token)
+        if writes_to_directory(name, *roles) and (not is_place or name not in tokens or _is_folder_type(token)):
+            continue
+        shape = shapes.get(name, "")
+        inside = paths_in(value, shape) if shape else []
+        for text in dict.fromkeys((*_texts(value, split=False), *inside)):
+            path = os.path.expanduser(text.strip())
+            if not 0 < len(path) < 4096 or not os.path.isabs(path) or (name in linked and lies_in_a_step(path, runs)):
+                continue
+            try:
+                path = os.path.normpath(path)
+                if os.path.isfile(path):
+                    # A command may name the file it writes.
+                    writes = shape == "words" and text in inside
+                    found.setdefault(path, ". If the command only writes this file, delete it first" if writes else "")
+                elif is_place and os.path.isdir(path):
+                    found = packed_files_in(path, leave_out=runs) | found
+            except (OSError, ValueError):
+                continue
+    try:
+        besides = files_read_besides(node_class, given)
+    except Exception:
+        logger.warning("Could not list the files %s reads besides its inputs", node_type or node_class, exc_info=True)
+        besides = []
+    for text in besides:
+        path = os.path.abspath(os.path.expanduser(text))
+        if path not in found and os.path.isfile(path) and not lies_in_a_step(path, runs):
+            found[path] = ""
+    return found
 
 
 def _bare_folder_as_path(text: str) -> str:

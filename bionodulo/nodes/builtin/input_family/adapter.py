@@ -11,6 +11,7 @@ demand instead of requiring a separate up-front fetch.
 """
 from __future__ import annotations
 
+import asyncio
 import gzip
 import hashlib
 import json
@@ -21,15 +22,21 @@ import shutil
 import stat
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.parse
 import urllib.request
+import weakref
 import zipfile
+import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, ClassVar
 
 from bionodulo.core.netguard import assert_safe_url
 from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.packed_files import is_whole, packed_files_in, require_whole, stop_if_asked, what_is_known
 from bionodulo import __version__ as _BIONODULO_VERSION
 
 logger = logging.getLogger(__name__)
@@ -79,6 +86,30 @@ def _urlopen(request: urllib.request.Request, *, timeout: float) -> Any:
 
 class _CorruptDownload(ValueError):
     """The downloaded bytes are not what the file must hold; a second download may mend it."""
+
+
+# The lock of each cache entry that a step looks up or fills now.
+_ENTRY_LOCKS: weakref.WeakValueDictionary[str, threading.Lock] = weakref.WeakValueDictionary()
+_ENTRY_LOCKS_LOCK = threading.Lock()
+
+
+@contextmanager
+def _alone_at(entry: Path) -> Iterator[None]:
+    """Look up and fill the cache entry *entry* while no other step of this app does.
+
+    The input steps of a run work side by side. Without this, two with the
+    same address both download it, and on Windows the second cannot put its
+    file in place while the first is copied. A step that waits here still ends
+    when its run is stopped.
+    """
+    with _ENTRY_LOCKS_LOCK:
+        lock = _ENTRY_LOCKS.setdefault(os.path.normcase(os.path.abspath(entry)), threading.Lock())
+    while not lock.acquire(timeout=0.1):
+        stop_if_asked()
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 # A record next to every file or folder this downloader puts in the cache:
@@ -149,7 +180,10 @@ def _record_download(entry: Path, source: str, record_path: Path | None = None) 
 
 
 def _downloaded_here(entry: Path, source: str, record_path: Path | None = None) -> bool:
-    """Whether *entry* is what this downloader fetched from *source* and recorded (at *record_path*)."""
+    """Whether *entry* is what this downloader fetched from *source* and recorded (at *record_path*).
+
+    A packed file that breaks off is not: the connection may have ended early.
+    """
     if not (entry.exists() or entry.is_symlink()):
         return False
     try:
@@ -162,10 +196,12 @@ def _downloaded_here(entry: Path, source: str, record_path: Path | None = None) 
         and record.get("name") == entry.name
         and isinstance(record.get("digest"), str)
         and record["digest"] == _content_digest(entry)
+        and (entry.is_dir() or is_whole(entry))
     )
     if not usable:
         logger.warning(
-            "Not using %s from the download cache: this downloader did not write it as it is now; fetching it again",
+            "Not using %s from the download cache: it breaks off, or this downloader did not write it as it is now; "
+            "fetching it again",
             entry,
         )
     return usable
@@ -320,6 +356,7 @@ def _copy_with_progress(response: Any, fh: Any, context: Any, url: str) -> None:
         chunk = response.read(_DOWNLOAD_CHUNK_BYTES)
         if not chunk:
             break
+        stop_if_asked()
         fh.write(chunk)
         read += len(chunk)
         if emit is None or node_id is None:
@@ -411,6 +448,14 @@ def _validate_fasta_lines(path: Path, max_report: int = 3) -> None:
         )
 
 
+def _not_complete(name: str, reason: str) -> str:
+    # Without the address, which can hold a key.
+    return (
+        f"The download of {name} is not complete, or damaged: {reason}. Run the workflow again to download it again, or "
+        "check the file on the server"
+    )
+
+
 def _download_to_cache(
     url: str,
     context: Any,
@@ -442,19 +487,27 @@ def _download_to_cache(
     if gunzip:
         fname = fname[:-3] or "download"
     dest = cache_dir / fname
-    if _downloaded_here(dest, url):
-        logger.debug("URL cache hit: %s -> %s", url, dest)
-        return dest
+    with _alone_at(cache_dir):
+        if _downloaded_here(dest, url):
+            logger.debug("URL cache hit: %s -> %s", url, dest)
+        else:
+            _fetch_file(url, dest, context, gunzip=gunzip)
+    return dest
 
+
+def _fetch_file(url: str, dest: Path, context: Any, *, gunzip: bool) -> None:
+    """Download *url* to *dest*, unpacked with *gunzip*, and record it; a second time when the first is damaged."""
+    cache_dir, fname = dest.parent, dest.name
     is_fasta = fname.lower().endswith((".fa", ".fasta", ".fna"))
     logger.info("Downloading URL cache key %s -> %s", _url_cache_key(url)[:12], dest)
     for attempt in (1, 2):
         req = urllib.request.Request(url, headers={"User-Agent": _HTTP_USER_AGENT})
-        download_path: Path | None = _temporary_path(
+        fetched = _temporary_path(
             cache_dir,
             prefix=".download-",
             suffix=".part",
         )
+        download_path: Path | None = fetched
         decoded_path: Path | None = None
         try:
             with _urlopen(req, timeout=_DOWNLOAD_TIMEOUT_S) as response:
@@ -462,8 +515,11 @@ def _download_to_cache(
                     _copy_with_progress(response, fh, context, url)
             if gunzip:
                 decoded_path = _temporary_path(cache_dir, prefix=".decoded-", suffix=".part")
-                with gzip.open(download_path, "rb") as gz_fh, decoded_path.open("wb") as out_fh:
-                    shutil.copyfileobj(gz_fh, out_fh)
+                try:
+                    with gzip.open(download_path, "rb") as gz_fh, decoded_path.open("wb") as out_fh:
+                        shutil.copyfileobj(gz_fh, out_fh)
+                except (EOFError, zlib.error) as exc:
+                    raise _CorruptDownload(_not_complete(fname, str(exc))) from exc
                 if is_fasta:
                     _validate_fasta_lines(decoded_path)
                 stale = _set_aside(dest) if dest.is_dir() and not dest.is_symlink() else None
@@ -472,13 +528,17 @@ def _download_to_cache(
             else:
                 if is_fasta:
                     _validate_fasta_lines(download_path)
+                if not is_whole(fetched):
+                    raise _CorruptDownload(_not_complete(fname, "the packed file could not be read to its end"))
+                note_whole = what_is_known(fetched)
                 stale = _set_aside(dest) if dest.is_dir() and not dest.is_symlink() else None
                 os.replace(download_path, dest)
+                note_whole(dest)
                 download_path = None
             _remove_entry(stale)
             _record_download(dest, url)
-        except _CorruptDownload:
-            # Structural validation failed: the bytes on disk are corrupt.
+        except _CorruptDownload as exc:
+            # The bytes on disk are not what the file must hold.
             # Drop them and retry once; a second failure propagates.
             if download_path is not None:
                 download_path.unlink(missing_ok=True)
@@ -486,17 +546,14 @@ def _download_to_cache(
                 decoded_path.unlink(missing_ok=True)
             if attempt == 2:
                 raise
-            logger.warning(
-                "FASTA validation failed for %s (attempt 1); retrying download", url
-            )
+            logger.warning("%s (attempt 1); downloading it again", exc)
             continue
         finally:
             if download_path is not None:
                 download_path.unlink(missing_ok=True)
             if decoded_path is not None:
                 decoded_path.unlink(missing_ok=True)
-        return dest
-    raise RuntimeError("unreachable")
+        return
 
 
 _ARCHIVE_SUFFIXES = (".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar", ".zip")
@@ -579,23 +636,24 @@ def _wrap_file_in_directory(downloaded: Path) -> Path:
     """
     wrapper = downloaded.parent / f"{downloaded.name}.asdir"
     target = wrapper / downloaded.name
-    # The folder is handed to the tool whole: it holds the downloaded file
-    # and nothing else, whatever was left in it.
-    if wrapper.is_symlink() or (wrapper.exists() and not wrapper.is_dir()):
-        _remove_entry(wrapper)
-    wrapper.mkdir(parents=True, exist_ok=True)
-    for entry in list(wrapper.iterdir()):
-        if entry.name != downloaded.name or entry.is_symlink() or not entry.is_file():
-            _remove_entry(entry)
-    if target.exists() and not (
-        os.path.samefile(downloaded, target) or _file_digest(target) == _file_digest(downloaded)
-    ):
-        target.unlink()
-    if not target.exists():
-        try:
-            os.link(downloaded, target)
-        except OSError:
-            shutil.copy2(downloaded, target)
+    with _alone_at(downloaded.parent):
+        # The folder is handed to the tool whole: it holds the downloaded file
+        # and nothing else, whatever was left in it.
+        if wrapper.is_symlink() or (wrapper.exists() and not wrapper.is_dir()):
+            _remove_entry(wrapper)
+        wrapper.mkdir(parents=True, exist_ok=True)
+        for entry in list(wrapper.iterdir()):
+            if entry.name != downloaded.name or entry.is_symlink() or not entry.is_file():
+                _remove_entry(entry)
+        if target.exists() and not (
+            os.path.samefile(downloaded, target) or _file_digest(target) == _file_digest(downloaded)
+        ):
+            target.unlink()
+        if not target.exists():
+            try:
+                os.link(downloaded, target)
+            except OSError:
+                shutil.copy2(downloaded, target)
     return wrapper
 
 
@@ -609,10 +667,17 @@ def _download_archive_to_cache(url: str, context: Any) -> Path:
     cache_dir = _cache_root(context) / _url_cache_key(url)
     cache_dir.mkdir(parents=True, exist_ok=True)
     dest = cache_dir / "extracted"
-    if _downloaded_here(dest, url):
-        logger.debug("URL archive cache hit: %s -> %s", url, dest)
-        return _flatten_single_root(dest)
+    with _alone_at(cache_dir):
+        if _downloaded_here(dest, url):
+            logger.debug("URL archive cache hit: %s -> %s", url, dest)
+        else:
+            _fetch_archive(url, dest, context)
+    return _flatten_single_root(dest)
 
+
+def _fetch_archive(url: str, dest: Path, context: Any) -> None:
+    """Download the archive *url*, unpack it to *dest* and record it."""
+    cache_dir = dest.parent
     logger.info("Downloading archive %s -> %s", _url_cache_key(url)[:12], dest)
     req = urllib.request.Request(url, headers={"User-Agent": _HTTP_USER_AGENT})
     download_path = _temporary_path(cache_dir, prefix=".archive-", suffix=".part")
@@ -631,7 +696,6 @@ def _download_archive_to_cache(url: str, context: Any) -> Path:
         download_path.unlink(missing_ok=True)
         if staging is not None:
             shutil.rmtree(staging, ignore_errors=True)
-    return _flatten_single_root(dest)
 
 
 def _example_source(entry: Any) -> str:
@@ -668,15 +732,16 @@ def _move_record_out(dest: Path, record_path: Path) -> None:
 def _materialise_example_entry(entry: Any, dest: Path, examples_root: Path) -> bool:
     """Download or generate a single manifest entry into *dest*, and record it."""
     record_path = _example_record_path(dest, examples_root)
-    _move_record_out(dest, record_path)
-    if _downloaded_here(dest, _example_source(entry), record_path):
-        return True
-    stale = _set_aside(dest)
-    made = _make_example_entry(entry, dest)
-    _remove_entry(stale)
-    if made:
-        _record_download(dest, _example_source(entry), record_path)
-    return made
+    with _alone_at(dest):
+        _move_record_out(dest, record_path)
+        if _downloaded_here(dest, _example_source(entry), record_path):
+            return True
+        stale = _set_aside(dest)
+        made = _make_example_entry(entry, dest)
+        _remove_entry(stale)
+        if made:
+            _record_download(dest, _example_source(entry), record_path)
+        return made
 
 
 # How long a temporary file of a download stays untouched while that download
@@ -1019,6 +1084,14 @@ class CopyInputNode(CommandNode):
             raise ValueError(f"Expected a directory input, got file: {src}")
 
     @staticmethod
+    def _require_whole_sources(sources: list[Path]) -> None:
+        """Raise ValueError when a packed file breaks off, before the steps behind this one take it for a whole one."""
+        files = {str(source): "" for source in sources if source.is_file()}
+        for folder in (source for source in sources if source.is_dir()):
+            files |= packed_files_in(folder)
+        require_whole(files)
+
+    @staticmethod
     def _remove_path(path: Path) -> None:
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)
@@ -1109,6 +1182,8 @@ class CopyInputNode(CommandNode):
             finally:
                 if staged.exists():
                     cls._remove_path(staged)
+            for packed in map(Path, packed_files_in(src)):
+                what_is_known(packed)(dst / packed.relative_to(src))
         else:
             staged = _temporary_path(
                 out_dir,
@@ -1120,6 +1195,7 @@ class CopyInputNode(CommandNode):
                 cls._promote_staged_path(staged, dst)
             finally:
                 staged.unlink(missing_ok=True)
+            what_is_known(src)(dst)
         return dst.resolve()
 
     @classmethod
@@ -1136,6 +1212,10 @@ class CopyInputNode(CommandNode):
 
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         """Copy input path(s) into the node directory and return copied paths."""
+        # Off the event loop: it downloads, reads packed files to their end and copies.
+        return await asyncio.to_thread(self._bring_in, kwargs)
+
+    def _bring_in(self, kwargs: dict[str, Any]) -> dict[str, Any]:
         validation = self.__class__.VALIDATE_INPUTS(kwargs)
         if validation is not True:
             raise ValueError(str(validation))
@@ -1176,6 +1256,7 @@ class CopyInputNode(CommandNode):
                 f"rename them before staging: {rendered}"
             )
 
+        self.__class__._require_whole_sources(resolved)
         copied = [
             self.__class__._stage_resolved_source(source, out_dir)
             for source in resolved
@@ -1228,7 +1309,7 @@ class _InputFASTQContract(CopyInputNode):
         return {
             "required": {
                 "reads": ("FASTQ_LIST", {
-                    "description": "Path(s) or URL(s) to FASTQ file(s). For paired-end, provide two. URLs (http/https/ftp) are downloaded to the workspace cache on first run.",
+                    "description": "Path(s) or URL(s) to FASTQ file(s). For paired-end, provide two. URLs (http/https/ftp) are downloaded to the workspace cache on first run. A packed file that is not complete stops the run.",
                 }),
             },
             "optional": {
@@ -1307,7 +1388,7 @@ class _InputFASTAContract(CopyInputNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "reference": ("FASTA", {"description": "Local path, URL, or NCBI accession for the FASTA. With source=auto, http(s)/ftp URLs are downloaded (gzip auto-decompressed) and everything else is a local path."}),
+                "reference": ("FASTA", {"description": "Local path, URL, or NCBI accession for the FASTA. With source=auto, http(s)/ftp URLs are downloaded (gzip auto-decompressed) and everything else is a local path. A packed file that is not complete stops the run."}),
             },
             "optional": {
                 "source": ("STRING", {
@@ -1351,7 +1432,7 @@ class _InputFileContract(CopyInputNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "file": ("FILE", {"description": "Local path, URL, or NCBI accession for the file. With source=auto, http(s)/ftp URLs are downloaded byte-for-byte and everything else is a local path."}),
+                "file": ("FILE", {"description": "Local path, URL, or NCBI accession for the file. With source=auto, http(s)/ftp URLs are downloaded byte-for-byte and everything else is a local path. A packed file that is not complete stops the run."}),
             },
             "optional": {
                 "source": ("STRING", {
@@ -1395,7 +1476,7 @@ class _InputDirectoryContract(CopyInputNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "directory": ("DIRECTORY", {"description": "Path to directory"}),
+                "directory": ("DIRECTORY", {"description": "Path to directory. A packed file in it that is not complete stops the run."}),
             },
             "optional": {},
             "hidden": {},
@@ -1448,7 +1529,8 @@ class _InputVCFContract(CopyInputNode):
                     ("VCF", "VCF_GZ"),
                     {
                         "description": (
-                            "Path or URL to a VCF file; remote bgzip bytes are preserved"
+                            "Path or URL to a VCF file; remote bgzip bytes are preserved."
+                            " A packed file that is not complete stops the run."
                         )
                     },
                 ),
@@ -1513,6 +1595,7 @@ class _InputVCFContract(CopyInputNode):
             cls._validate_resolved_source(index_source)
             index_suffix = _vcf_index_suffix(index_value)
 
+        cls._require_whole_sources([vcf_source, *([index_source] if index_source else [])])
         if index_source is None:
             staged_vcf = cls._stage_resolved_source(vcf_source, out_dir)
             return {"outputs": cls._format_outputs([staged_vcf])}
@@ -1562,7 +1645,7 @@ class _InputGFFContract(CopyInputNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "annotation": ("GFF_GTF", {"description": "Path or URL to a GFF3/GTF file. http(s)/ftp URLs are downloaded on first use (gzip auto-decompressed)."}),
+                "annotation": ("GFF_GTF", {"description": "Path or URL to a GFF3/GTF file. http(s)/ftp URLs are downloaded on first use (gzip auto-decompressed). A packed file that is not complete stops the run."}),
             },
             "optional": {},
             "hidden": {

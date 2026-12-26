@@ -12,6 +12,7 @@ from bionodulo.nodes.builtin.wrapped_beacon_ucsc_family.adapter import (
     KENT_GIT_URL,
     pin_contract,
 )
+from bionodulo.nodes.table_columns import UnpacksTablesNode
 
 class GtfToBed12Node(CommandNode):
     """Convert GTF gene annotations to BED12."""
@@ -176,7 +177,7 @@ class GtfToBed12Node(CommandNode):
             "hidden": {"output": ("STRING", {})},
         }
 
-class GffReadNode(CommandNode):
+class GffReadNode(UnpacksTablesNode):
     """Filter, convert, and extract sequence from GFF/GTF/BED annotations."""
 
     LEGACY_NODE_ID = "gffread"
@@ -213,6 +214,8 @@ class GffReadNode(CommandNode):
     CITATION_TEXT = GFFREAD_CITATION_TEXT
     VERSION = "0.12.7"
     CACHE_VERSION = "0.12.7-trackname"
+    # gffread finds no gene in a packed file, writes an empty result and ends with exit code 0.
+    ONLY_UNPACKED = ("input",)
     SHELL = True
 
     GFF_FORMATS = ["none", "gff", "gtf", "bed"]

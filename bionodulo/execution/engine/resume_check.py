@@ -20,11 +20,11 @@ import json
 import logging
 import os
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from bionodulo.core.paths import plain_name_problem
-from bionodulo.execution.cache import fingerprint_now
+from bionodulo.execution.cache import fingerprint_now, place_of
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, environment_identity, uses_environment
 from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
 from bionodulo.execution.engine.made_from import (
@@ -35,6 +35,7 @@ from bionodulo.execution.engine.made_from import (
     passes_on,
     plain,
     saves_checkpoint,
+    texts_in,
 )
 from bionodulo.execution.engine.node_policy import (
     cache_hash_mode,
@@ -53,6 +54,7 @@ from bionodulo.execution.engine.plan import (
     workflow_nodes,
 )
 from bionodulo.execution.engine.subgraph import inner_run_parameters, is_subgraph_node, subgraph_seed
+from bionodulo.nodes.packed_files import Reading, look_into, packed_files_in, reading_for
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port, listed_edges, reachable
 from bionodulo.workflow.ui_nodes import is_ui_only, node_flag
 
@@ -174,6 +176,8 @@ class _Now:
     steps: dict[str, list[str]] = field(default_factory=dict)
     # A file many steps read is read once.
     files: dict[tuple[str, str], str | None] = field(default_factory=dict)
+    # On whose behalf packed files are read to their end; a dry run reads none.
+    reading: Reading | None = None
 
     def difference(self, record: Any, wanted: set[str]) -> str | None:
         """What is not as *record* says for the steps *wanted* of the run's own graph, as the middle of a sentence."""
@@ -191,6 +195,7 @@ class _Now:
                 return f"step '{place}' has other settings or links than then, or a new version"
             if self._other_tool(record.get("tools"), before[1], now[1]):
                 return f"the tool of step '{place}' comes from another place than then"
+        held: dict[str, Any] = {}
         for step in self.plan.order:
             if step not in wanted:
                 continue
@@ -199,10 +204,40 @@ class _Now:
                 if node_flag(self.plan.nodes[step], "muted") or node_flag(self.plan.nodes[step], "bypassed"):
                     continue
                 return f"it does not say what step '{step}' read"
+            only_named = self._only_named(step)
             for path, noted in files.items():
                 changed = self._changed(path, noted, str(record.get("hash_mode") or "fast"))
                 if changed:
                     return changed
+                if path not in only_named:
+                    held.setdefault(path, noted[1])
+        return self._broken(held)
+
+    def _only_named(self, node_id: str) -> set[str]:
+        """The files that a person typed into an input of step *node_id* whose file it never opens."""
+        node = self.plan.nodes[node_id]
+        names = getattr(node_class_for(self.executor.registry, node), "FILES_ONLY_NAMED", ())
+        if not names:
+            return set()
+        given = resolve_inputs(self.executor.registry, node_id, node, {}, {}, self.plan.workflow_parameters)
+        return {place_of(text) for name in names for text in texts_in(given.get(name)) if text}
+
+    def _broken(self, files: dict[str, Any]) -> str | None:
+        """What a packed file among *files*, each with the step that reads it, lacks when it breaks off.
+
+        A value that was made from it before anybody looked holds a part of
+        what it should.
+        """
+        reading = self.reading
+        if reading is None:
+            return None
+        inside = {packed: path for path in files if os.path.isdir(path) for packed in packed_files_in(path)}
+        asked = {**inside, **{path: path for path in files if os.path.isfile(path)}}
+        # A reading of its own for each checkpoint: it is over when this block is left.
+        with reading_for(replace(reading, stopped=lambda: reading.over or reading.stopped())):
+            for packed, found in look_into(asked).items():
+                if found.broken and not found.unreadable:
+                    return f"{packed}, which step '{files[asked[str(packed)]]}' reads, is not complete"
         return None
 
     def _run_by(self, node_id: str) -> set[str]:
@@ -273,12 +308,13 @@ def _plan_with_a_checkpoint_that_fits(
     workflow: dict[str, Any],
     options: dict[str, Any],
     resolve_env: Callable[[], WorkflowEnv],
+    reading: Reading | None,
 ) -> tuple[ExecutionPlan, list[dict[str, str]]]:
     """:func:`plan_run` for a run that is to go on from a checkpoint. It reads files."""
     base = {name: value for name, value in options.items() if name != "resume_checkpoint"}
     earlier = options.get("resume_earlier")
     whole = build_execution_plan(workflow, base, executor.registry, resolve_env=resolve_env)
-    now = _Now(executor, whole)
+    now = _Now(executor, whole, reading=reading)
     notes: list[dict[str, str]] = []
 
     def resumed(checkpoint: Any) -> tuple[ExecutionPlan, ResumeState]:
@@ -331,6 +367,7 @@ async def plan_run(
     workflow: dict[str, Any],
     options: dict[str, Any],
     resolve_env: Callable[[], WorkflowEnv],
+    reading: Reading | None = None,
 ) -> tuple[ExecutionPlan, list[dict[str, str]]]:
     """The plan of a run, and what its log says about where it starts.
 
@@ -341,6 +378,10 @@ async def plan_run(
     ``resume_earlier``, a list of further checkpoints that may be empty, the app
     made the choice (a Retry, a restart). Then the next one is tried, and when
     none fits the run starts from the beginning.
+
+    With *reading* a checkpoint does not fit either when a packed file before
+    it breaks off. Raises :class:`~bionodulo.execution.errors.NodeCancelledError`
+    when that reading is stopped.
     """
     if not options.get("resume_checkpoint"):
         return build_execution_plan(workflow, options, executor.registry, resolve_env=resolve_env), []
@@ -351,4 +392,4 @@ async def plan_run(
             decided.append(resolve_env())
         return decided[0]
 
-    return await asyncio.to_thread(_plan_with_a_checkpoint_that_fits, executor, workflow, options, env_once)
+    return await asyncio.to_thread(_plan_with_a_checkpoint_that_fits, executor, workflow, options, env_once, reading)

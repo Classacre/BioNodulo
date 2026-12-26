@@ -1225,6 +1225,8 @@ class _DelayWaitContract(FlowControlNode):
     RETURN_TYPES = ("ANY", "BOOLEAN", "FLOAT")
     RETURN_NAMES = ("value", "condition_met", "actual_wait_seconds")
     REQUIRES_EXTERNAL_TOOLS = False
+    # What waits behind the wait may be whole only when it is over.
+    FILES_ONLY_NAMED = ("watch_path", "value")
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1436,6 +1438,7 @@ class _SleepContract(FlowControlNode):
     RETURN_TYPES = ("BOOLEAN", "FLOAT", "ANY")
     RETURN_NAMES = ("done", "actual_wait_seconds", "value")
     REQUIRES_EXTERNAL_TOOLS = False
+    FILES_ONLY_NAMED = ("value",)
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1477,6 +1480,7 @@ class _WaitForContract(FlowControlNode):
     RETURN_TYPES = ("BOOLEAN", "FLOAT", "ANY")
     RETURN_NAMES = ("triggered", "actual_wait_seconds", "value")
     REQUIRES_EXTERNAL_TOOLS = False
+    FILES_ONLY_NAMED = ("path", "value")
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

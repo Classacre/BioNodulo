@@ -19,25 +19,21 @@ from typing import IO, Any, ClassVar
 
 from bionodulo.core.files_read import paths_in, text_shapes
 from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.packed_files import CANNOT_BE_CHECKED, Finding, not_whole, packing_of, require_whole
 
-# How a packed file begins, and what opens it. Python reads no zstd before 3.14.
-_PACKINGS: dict[str, tuple[bytes, Callable[..., Any] | None]] = {
-    "gzip": (b"\x1f\x8b", gzip.open),
-    "bzip2": (b"BZh", bz2.open),
-    "xz": (b"\xfd7zXZ\x00", lzma.open),
-    "zstd": (b"\x28\xb5\x2f\xfd", None),
-}
-# The empty block at the end of every file that bgzip wrote (SAM/BAM specification, 4.1.2).
-_LAST_BLOCK_OF_BGZIP = bytes.fromhex("1f8b08040000000000ff0600424302001b0003000000000000000000")
-_AT_A_TIME = 1 << 20
+# What opens a packed file. Python reads no zstd before 3.14.
+_OPENERS: dict[str, Callable[..., Any]] = {"gzip": gzip.open, "bzip2": bz2.open, "xz": lzma.open}
 _UNREADABLE = (EOFError, OSError, zlib.error, lzma.LZMAError)
 
 
-def _packing(path: Path) -> str | None:
-    """How *path* is packed, by its first bytes, whatever its name says."""
-    with path.open("rb") as raw:
-        start = raw.read(6)
-    return next((packing for packing, (magic, _opener) in _PACKINGS.items() if start.startswith(magic)), None)
+def _refuse_other_packing(path: Path, packing: str, program: str, reads: tuple[str, ...]) -> None:
+    if packing not in reads:
+        raise ValueError(f"{path.name} is packed with {packing}, which {program} does not read. Unpack it first")
+    if packing in CANNOT_BE_CHECKED:
+        raise ValueError(
+            f"{path.name} is packed with {packing}. {program} goes on without a word where such a file breaks off, and "
+            "whether this one is whole cannot be checked here. Unpack it first, or pack it with gzip"
+        )
 
 
 def open_table(path: Path, program: str, reads: tuple[str, ...] = ()) -> IO[bytes]:
@@ -46,50 +42,12 @@ def open_table(path: Path, program: str, reads: tuple[str, ...] = ()) -> IO[byte
     Raises ValueError for another packing, whose bytes the program would take
     for text, and for one that only the program can unpack.
     """
-    packing = _packing(path)
+    packing = packing_of(path)
     if packing is None:
         return path.open("rb")
-    if packing not in reads:
-        raise ValueError(f"{path.name} is packed with {packing}, which {program} does not read. Unpack it first")
-    opener = _PACKINGS[packing][1]
-    if opener is None:
-        raise ValueError(
-            f"{path.name} is packed with {packing}. {program} goes on without a word where such a file breaks off, and "
-            "whether this one is whole cannot be checked here. Unpack it first, or pack it with gzip"
-        )
-    unpacked: IO[bytes] = opener(path, "rb")
+    _refuse_other_packing(path, packing, program, reads)
+    unpacked: IO[bytes] = _OPENERS[packing](path, "rb")
     return unpacked
-
-
-def _not_read(path: Path, exc: Exception) -> ValueError:
-    """The error for a table of which *exc* kept the end from being read."""
-    said = f"{path.name} could not be read to its end: {exc}"
-    if getattr(exc, "errno", None) is not None:  # The computer could not read it; of the file it says nothing.
-        return ValueError(said)
-    return ValueError(f"{said}. The file is not complete, or damaged. Copy or download it again")
-
-
-def _ends_as_bgzip_ends(path: Path) -> bool:
-    with path.open("rb") as raw:
-        raw.seek(max(0, path.stat().st_size - len(_LAST_BLOCK_OF_BGZIP)))
-        return raw.read() == _LAST_BLOCK_OF_BGZIP
-
-
-def require_whole(path: Path, program: str, reads: tuple[str, ...]) -> None:
-    """Raise ValueError when *path* is packed and breaks off, or is packed in a way *program* does not read.
-
-    The file is unpacked to its end, which takes about as long as the program
-    needs to unpack it. Not so one that ends the way bgzip ends a file. A table
-    that is not packed is not read. *reads* as in :func:`open_table`.
-    """
-    if _packing(path) is None or _ends_as_bgzip_ends(path):
-        return
-    try:
-        with open_table(path, program, reads) as unpacked:
-            while unpacked.read(_AT_A_TIME):
-                pass
-    except _UNREADABLE as exc:
-        raise _not_read(path, exc) from exc
 
 
 def table_rows(lines: Iterable[bytes], not_rows: tuple[bytes, ...] = ()) -> Iterator[tuple[int, int]]:
@@ -138,15 +96,16 @@ def require_columns(
                     name, column = next(item for item in wanted.items() if item[1] > there)
                     raise ValueError(no_column(table.name, there, number, column, name) + besides)
     except _UNREADABLE as exc:
-        raise _not_read(table, exc) from exc
+        raise not_whole(table, Finding(str(exc), unreadable=getattr(exc, "errno", None) is not None)) from exc
 
 
 class UnpacksTablesNode(CommandNode):
     """A step whose program unpacks a table by itself and ends well where the file breaks off.
 
-    The step reads such a table to its end first and stops when it is not
-    whole. Results from tables that are not packed stay stored: only a packed
-    one makes another key.
+    The engine reads what a person brings into the workflow. Such a step also
+    reads a table that a step before it made, and refuses a packing that its
+    program takes for text or that cannot be checked. Results from tables that
+    are not packed stay stored: only a packed one makes another key.
     """
 
     # The inputs that hold such tables: by name, and every one of these types. A name can have a list of files.
@@ -154,33 +113,45 @@ class UnpacksTablesNode(CommandNode):
     PACKED_TABLE_TYPES: ClassVar[tuple[str, ...]] = ()
     # The packings the program reads.
     PACKINGS: ClassVar[tuple[str, ...]] = ("gzip",)
+    # The inputs of which it takes a packed file for text, whatever it reads elsewhere.
+    ONLY_UNPACKED: ClassVar[tuple[str, ...]] = ()
 
     @classmethod
-    def packed_tables(cls, inputs: Mapping[str, Any]) -> list[Path]:
-        """The packed files in these inputs."""
+    def packed_tables(cls, inputs: Mapping[str, Any]) -> dict[Path, str]:
+        """The packed files in these inputs, each with how it is packed."""
         names = dict.fromkeys(cls.PACKED_TABLES)
         if cls.PACKED_TABLE_TYPES:
             declared = cls.INPUT_TYPES()
             for name, spec in {**declared.get("required", {}), **declared.get("optional", {})}.items():
                 if spec[0] in cls.PACKED_TABLE_TYPES:
                     names[name] = None
+        return cls._packed_in(inputs, names)
+
+    @classmethod
+    def _packed_in(cls, inputs: Mapping[str, Any], names: Iterable[str]) -> dict[Path, str]:
         shapes = text_shapes(cls)
-        found: dict[Path, None] = {}
+        found: dict[Path, str] = {}
         for name in names:
             value = inputs.get(name)
             items = list(value) if isinstance(value, (list, tuple)) else [value]
             for item in items + (paths_in(value, shapes[name]) if name in shapes else []):
-                if os.path.isfile(str(item or "")) and _packing(Path(str(item))) is not None:
-                    found[Path(str(item))] = None
-        return list(found)
+                if os.path.isfile(str(item or "")) and (packing := packing_of(Path(str(item)))) is not None:
+                    found[Path(str(item))] = packing
+        return found
 
     @classmethod
     def CHECK_FILES(cls, inputs: dict[str, Any]) -> None:
         super().CHECK_FILES(inputs)
-        for path in cls.packed_tables(inputs):
-            require_whole(path, cls.REQUIRED_EXECUTABLES[0], cls.PACKINGS)
+        program = cls.REQUIRED_EXECUTABLES[0]
+        for path, packing in cls._packed_in(inputs, cls.ONLY_UNPACKED).items():
+            _refuse_other_packing(path, packing, program, ())
+        tables = cls.packed_tables(inputs)
+        for path, packing in tables.items():
+            _refuse_other_packing(path, packing, program, cls.PACKINGS)
+        require_whole(list(tables), nothing_behind=True)
 
     @classmethod
     def IS_CHANGED(cls, inputs: dict[str, Any]) -> Any:
         """Nothing for a step without a packed table: its result was right before these were checked."""
-        return "packed tables are read to their end" if cls.packed_tables(inputs) else None
+        packed = cls.packed_tables(inputs) or cls._packed_in(inputs, cls.ONLY_UNPACKED)
+        return "packed tables are read to their end" if packed else None

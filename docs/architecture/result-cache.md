@@ -13,6 +13,7 @@ share genome indexes.
 | `bionodulo/execution/engine/inputs.py` | `values_read_for_key`: which files a step will open |
 | `bionodulo/core/files_read.py` | Files that no input is the path of |
 | `bionodulo/execution/engine/made_from.py` | What a step hands on to the keys behind it |
+| `bionodulo/nodes/packed_files.py` | Whether a packed file is whole |
 | `bionodulo/execution/reference_cache.py` | The shared store of genome indexes |
 
 **A result is stored and looked up under `result_cache_key`, through
@@ -162,6 +163,32 @@ as well, it writes the index again, and the step before runs again each time.
 
 The note costs little: 0.6 s for 20,000 small files on Windows, and 0.13 s to compare
 them. Files are read in a worker thread.
+
+## Packed files that break off
+
+bwa, minimap2, kallisto, hisat2, seqtk and others take the place where an interrupted
+download breaks off for its end and leave with exit code 0. So
+`check_files_brought_in` in `bionodulo/execution/engine/node_runner.py` has every
+packed file from outside the run read to its end before a step runs
+(`bionodulo/nodes/packed_files.py`), and the input steps do the same with what they
+download. It is asked before a stored result is handed on as well, and before a run
+goes on from a checkpoint: a result made from a broken file before this was checked
+does not come back. The key of the step does not move, so a result of a whole file
+does. A dry run reads no file to its end.
+
+- **Which files.** Those the key of the step holds, and the packed files in a folder it
+  is given, found there by their names. Left out is a file in the folder of a step that
+  came through a link: a finished step made it. A path that a person typed counts
+  wherever it leads, because the run it lies in may have been stopped while the file was
+  written. Left out too are the inputs in `FILES_ONLY_NAMED`: Wait For may wait until a
+  transfer has ended, and never opens the file.
+- **Once.** gzip takes about 20 seconds for a packed gigabyte. What was found is kept by
+  path, size, times and inode, in memory and in the store of results. Steps that need a
+  file at the same time wait for one reading, and the files of one step are read side by
+  side, on as many cores as the step has threads.
+- **bgzip** ends a file with an empty block. One that ends so is not read. One without it
+  that is whole otherwise gets a warning in the log of the step: it may have broken off
+  between two blocks, but some instruments write whole files that way.
 
 ## Indexes shared between cloud runs
 

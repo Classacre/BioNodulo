@@ -18,6 +18,8 @@ class BEDToolsMaskFastaNode(BEDToolsCommandNode):
     DOCUMENTATION_URL = "https://bedtools.readthedocs.io/en/latest/content/tools/maskfasta.html"
     UPSTREAM_SOURCE = "src/maskFastaFromBed/maskFastaFromBed.cpp"
     REQUIRED_PATH_INPUTS = ("input", "fasta")
+    # bedtools 2.31.1 masks nothing in a packed one, writes its bytes and ends with exit code 0.
+    ONLY_UNPACKED = ("fasta",)
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

@@ -300,6 +300,23 @@ A relative path in a file input or in such a text is looked for in the workspace
 Every shipped step with a declaration has a case in
 `tests/execution/test_files_named_in_text.py`.
 
+### Packed files that break off
+
+bwa, minimap2, kallisto and others take the place where an interrupted download
+breaks off for its end and leave with exit code 0. The engine looks for that before
+every step, so a step does not have to: each file from outside the run that a step is
+given is read to its end once when it is packed with gzip, bzip2 or xz, and one that
+breaks off stops the step
+([how it works](architecture/result-cache.md#packed-files-that-break-off)).
+
+- The files are those of the section above, so a declaration there counts here too.
+  A file that a step before made is not read, and zstd is left to the program.
+- `FILES_ONLY_NAMED = ("watch_path",)` is for inputs whose file the step only names,
+  watches or hands on and never opens. It is not read: Wait For may wait until a
+  transfer has ended.
+- A step that brings files into the workflow itself calls `require_whole`
+  (`bionodulo/nodes/packed_files.py`), as the input steps do.
+
 ## Helper scripts and code
 
 Steps of one workflow can write into the workspace, and a workflow can come from
@@ -575,21 +592,24 @@ takes for a row and which packed files it reads: taxonkit takes a comment for a
 row, and Krona takes a gzip file for text. Numbers of samples in a VCF or a count
 table are looked at in the same way.
 
-**Packed tables that break off.** A copy that breaks off must not pass for a
-shorter table. taxonkit, bedtools, vcflib, samtools, seqkit and seqtk unpack
-tables by themselves and end with exit code 0 where such a file ends too early. A
+**Packed tables that break off.** A table can also come from a step before, which
+the engine does not look at. taxonkit, bedtools, vcflib, samtools, seqkit and seqtk
+unpack tables by themselves and end with exit code 0 where one ends too early. A
 step of a program like that is an `UnpacksTablesNode` (`table_columns.py`).
 
 - It names the inputs in `PACKED_TABLES`, or their types in `PACKED_TABLE_TYPES`,
   and what the program unpacks in `PACKINGS`. An input declared as `STRING` has to
   be named, because its type does not find it. A `CHECK_FILES` or `IS_CHANGED` of
   the step's own calls `super()`.
-- The step reads a packed table to its end before the program starts, and stops
-  with the name of the file. A table that is not packed is not read, and one that
-  ends the way bgzip ends a file is taken for whole.
-- Python here cannot unpack zstd, so a step that lists it refuses such a file.
-- Two gaps are left: sequence files are not looked at, and a gzip file of several
-  parts that breaks off exactly between two parts looks whole.
+- The step reads a packed table to its end before the program starts, wherever it
+  comes from, and stops with the name of the file. A table that is not packed is not
+  read, and one that ends the way bgzip ends a file is taken for whole.
+- It refuses a packing the program takes for text, and zstd, which Python here cannot
+  unpack.
+- An input of which the program takes any packed file for text stands in
+  `ONLY_UNPACKED`: gffread finds no gene in one and ends with exit code 0.
+- One gap is left: a gzip file of several parts that breaks off exactly between two
+  parts looks whole.
 - Break a file off in several places before you say that a program notices. Some do
   only when the table is large, or when the last row lacks a column.
 
