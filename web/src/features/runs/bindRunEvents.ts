@@ -87,6 +87,16 @@ function withStoredRuns(use: (stored: typeof import('./storedRun')) => void): vo
   import('./storedRun').then(use).catch((err: unknown) => logError('runs.stored', err));
 }
 
+/**
+ * What an event about a step is filed under. A step inside a subgraph or a
+ * Sub-Workflow is not on the canvas and may share its id with one that is: it
+ * stands behind the steps that hold it ("sub/plot"). A step of a loop or
+ * try/catch body is on the canvas and shows its latest pass.
+ */
+function stepKey(payload: Payload): string {
+  return [...subgraphPathOf(payload), payload.node_id].join('/');
+}
+
 interface NodeEvent {
   status: NodeStatus['status'];
   level: LogEntry['level'];
@@ -151,7 +161,7 @@ function nodeRunDetails(type: unknown, payload: Payload, timestamp: string): Omi
 function setDownloadProgress(payload: Payload): void {
   // Rendered as a bar on the node itself. Cleared on completion so a
   // finished node does not keep a stale bar.
-  const key = nodeDownloadKey(String(payload.run_id), String(payload.node_id));
+  const key = nodeDownloadKey(String(payload.run_id), stepKey(payload));
   store.set(nodeDownloadProgressAtom, previous => {
     if (payload.done) {
       if (!(key in previous)) return previous;
@@ -200,7 +210,7 @@ export function handleRunEvent(message: unknown, { t, quiet = false }: RunEventD
       if (!payload.message) return;
       log({
         run_id: String(payload.run_id || data.source || 'workflow'),
-        node_id: String(payload.node_id || 'engine'),
+        node_id: payload.node_id ? stepKey(payload) : 'engine',
         level: (payload.level as LogEntry['level']) || 'info',
         message: String(payload.message),
       });
@@ -213,9 +223,7 @@ export function handleRunEvent(message: unknown, { t, quiet = false }: RunEventD
       const nodeId = String(payload.node_id || '');
       const path = String(payload.path || '');
       if (runId && nodeId && path) {
-        // A step inside a subgraph is not on the canvas and may share its id with
-        // one that is. A step of a loop or try/catch body shows its latest pass.
-        const key = [...subgraphPathOf(payload), nodeId].join('/');
+        const key = stepKey(payload);
         updateRun(runId, { previews: { [key]: path }, preview_places: { [key]: String(payload.scoped_id || nodeId) } });
       }
       return;
@@ -241,7 +249,7 @@ export function handleRunEvent(message: unknown, { t, quiet = false }: RunEventD
     }
     log({
       run_id: runId,
-      node_id: nodeId,
+      node_id: stepKey(payload),
       level: nodeEvent.level,
       // The node is named by the line itself, so the engine's "Execution
       // failed for <node id>: " prefix is left out, as in the stored run log.
@@ -276,7 +284,7 @@ export function handleRunEvent(message: unknown, { t, quiet = false }: RunEventD
       return;
     case 'cancelled':
       log({
-        run_id: runId, node_id: String(payload.node_id || 'engine'), level: 'warn',
+        run_id: runId, node_id: payload.node_id ? stepKey(payload) : 'engine', level: 'warn',
         message: t('console.actions.workflowCancelledLog'),
       });
       return;

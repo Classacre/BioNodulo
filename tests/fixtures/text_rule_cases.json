@@ -1529,6 +1529,115 @@
    "reader": "log",
    "hidden": [],
    "kept": []
+  },
+  {
+   "why": "behind the prompt of macOS, with the names of the person, the computer and the folder",
+   "text": "ada@Adas-MacBook-Pro ~ % mysql -paaaa1111 reads",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "ada@Adas-MacBook-Pro ~ % mysql -p",
+    " reads"
+   ]
+  },
+  {
+   "why": "the same behind the name of an environment, in a folder",
+   "text": "(base) ada@mac RNA-seq_2 % sudo docker login -u ada -p aaaa1111 registry.example.org",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "(base) ada@mac RNA-seq_2 % sudo docker login -u ada -p ",
+    " registry.example.org"
+   ]
+  },
+  {
+   "why": "the same without a folder, and with the name of the person alone",
+   "text": "ada@mac % mysql -paaaa1111\nada % mysql -pbbbb2222 reads",
+   "hidden": [
+    "aaaa1111",
+    "bbbb2222"
+   ],
+   "kept": [
+    "ada@mac % mysql -p",
+    "\nada % mysql -p",
+    " reads"
+   ]
+  },
+  {
+   "why": "a command and no person in front of a percent sign",
+   "text": "docker % login -p aaaa1111 registry",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "docker % login -p ",
+    " registry"
+   ]
+  },
+  {
+   "why": "a prompt of macOS with a command that takes no password",
+   "text": "ada@mac ~ % find /data/mysql -print\nada@mac ~ % docker run -p 80:80 img",
+   "hidden": [],
+   "kept": []
+  },
+  {
+   "why": "a percent sign in a sentence that names a program",
+   "text": "The load is at 12 or so % mysql -print",
+   "hidden": [],
+   "kept": []
+  },
+  {
+   "why": "a password behind a list in the column of its name",
+   "text": "user: ada\nroles:\n- admin\n- reader\npass: aaaa1111\nhost: db",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "user: ada\nroles:\n- admin\n- reader\npass: ",
+    "\nhost: db"
+   ]
+  },
+  {
+   "why": "the same in front of the list, with a comment, objects and longer items in it",
+   "text": "db:\n  pass: aaaa1111\n  roles: # who\n  - name: admin\n    level: 2\n  # one more\n  -\n    name: reader\n  user: ada\nport: 1",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "  roles: # who\n  - name: admin\n",
+    "  user: ada\nport: 1"
+   ]
+  },
+  {
+   "why": "the same in an item of a list, at the ends of Windows lines",
+   "text": "- user: ada\r\n  roles:\r\n  - admin\r\n  pass: aaaa1111\r\n- user: eve",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "  - admin\r\n  pass: ",
+    "\r\n- user: eve"
+   ]
+  },
+  {
+   "why": "a list with a user in it, and a pass behind it that has none beside it",
+   "text": "steps:\n- user: ada\n- user: eve\npass: aaaa1111",
+   "hidden": [],
+   "kept": []
+  },
+  {
+   "why": "a list behind a user that belongs to no name, and a second document",
+   "text": "user: ada\n- trimmed\npass: aaaa1111\n\nuser: ada\nsteps:\n---\npass: aaaa1111",
+   "hidden": [],
+   "kept": []
+  },
+  {
+   "why": "a count behind a user and a list",
+   "text": "user: ada\nsteps:\n- trim\n- align\npass: 12\nfail: 0",
+   "hidden": [],
+   "kept": []
   }
  ]
 }
