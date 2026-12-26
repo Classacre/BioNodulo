@@ -9,6 +9,7 @@ while the tool runs.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import shlex
@@ -20,6 +21,7 @@ from typing import Any, Callable, Iterable
 from bionodulo.core.credentials import REDACTED, redact_argument_list, redact_error_text
 from bionodulo.execution.errors import (
     NodeCancelledError,
+    NodeError,
     NodeExitCodeError,
     NodeMemoryError,
     NodeTimeoutError,
@@ -49,6 +51,18 @@ class CommandOutputLimitError(RuntimeError):
     def __init__(self, maximum_bytes: int) -> None:
         self.maximum_bytes = maximum_bytes
         super().__init__(f"binary stdout exceeds its {maximum_bytes}-byte output limit")
+
+
+class CommandOutputError(NodeError):
+    """What a tool wrote could not be stored, so the tool was stopped: the disk is full, or the folder is gone."""
+
+    code = "output_not_stored"
+
+    def __init__(self, path: str | Path, reason: OSError) -> None:
+        self.path = Path(path)
+        super().__init__(
+            f"The output of the tool could not be written to {path}: {reason.strerror or reason}. The tool was stopped."
+        )
 
 # H2 (audit): environment variables that must NEVER be exposed to untrusted tool
 # subprocesses. Matching is case-insensitive against the whole name (exact) or as
@@ -452,6 +466,8 @@ async def run_subprocess(
         CommandOOMError: Non-zero exit attributed to an out-of-memory condition
             (SIGKILL/137 exit or a known OOM stderr pattern).
         CommandExecutionError: If the process exits with any other non-zero code.
+        CommandOutputError: If a stream cannot be written to its file. The
+            process group is terminated then.
         NodeTimeoutError: If the process exceeds *timeout* seconds (also an
             ``asyncio.TimeoutError`` for backwards compatibility).
         PosixShellUnavailableError: If *cmd* needs Git Bash and there is none.
@@ -522,42 +538,26 @@ async def run_subprocess(
 
     _emit("info", f"[subprocess] Starting: {shown_cmd}")
 
-    async def _drain_stream(
-        stream: asyncio.StreamReader | None,
-        path: Path | None,
-        level: str,
-        binary: bool = False,
-    ) -> tuple[str, bool]:
-        if stream is None:
-            return "", False
-        if binary:
-            # CommandLineTool stdout can be BAM, gzip or another binary file.
-            # A line decoder would corrupt bytes and can overflow StreamReader's
-            # line limit. Artifact bytes must not be broadcast as UI logs.
-            assert binary_handle is not None
-            written = 0
-            termination = None
-            try:
-                while chunk := await stream.read(CHUNK_SIZE):
-                    if termination is not None:
-                        # Drain while terminating: awaiting process.wait() with
-                        # a full pipe can otherwise deadlock on noisy children.
-                        continue
-                    if stdout_max_bytes is not None and written + len(chunk) > stdout_max_bytes:
-                        binary_handle.write(chunk[:stdout_max_bytes - written])
-                        termination = asyncio.create_task(_terminate_process(process))
-                        continue
-                    binary_handle.write(chunk)
-                    written += len(chunk)
-            finally:
-                if termination is not None:
-                    await termination
-            binary_handle.flush()
-            if termination is not None:
-                assert stdout_max_bytes is not None
+    async def _write_binary(stream: asyncio.StreamReader) -> tuple[str, bool]:
+        # CommandLineTool stdout can be BAM, gzip or another binary file.
+        # A line decoder would corrupt bytes and can overflow StreamReader's
+        # line limit. Artifact bytes must not be broadcast as UI logs.
+        assert binary_handle is not None
+        written = 0
+        while chunk := await stream.read(CHUNK_SIZE):
+            if stdout_max_bytes is not None and written + len(chunk) > stdout_max_bytes:
+                binary_handle.write(chunk[:stdout_max_bytes - written])
+                binary_handle.flush()
                 raise CommandOutputLimitError(stdout_max_bytes)
-            return "", False
+            binary_handle.write(chunk)
+            written += len(chunk)
+        # Some network disks say only now that they are full.
+        binary_handle.close()
+        return "", False
 
+    async def _write_log(
+        stream: asyncio.StreamReader, path: Path | None, level: str, broken: asyncio.Future[None]
+    ) -> tuple[str, bool]:
         captured = bytearray()
         truncated = False
         batch: list[str] = []
@@ -578,6 +578,15 @@ async def run_subprocess(
             if handle:
                 handle.flush()
 
+        def _flush_in_time() -> None:
+            # Nobody awaits a timer: a tool that prints a line now and then
+            # would work on for hours, and its step fail only at the end.
+            try:
+                _flush()
+            except Exception as exc:  # noqa: BLE001 - raised by whoever waits for *broken*
+                if not broken.done():
+                    broken.set_exception(exc)
+
         def _queue_lines(lines: list[str]) -> None:
             nonlocal flush_timer
             for line in lines:
@@ -585,7 +594,7 @@ async def run_subprocess(
                 if len(batch) >= LOG_BATCH_LINES:
                     _flush()
             if batch and flush_timer is None:
-                flush_timer = loop.call_later(LOG_FLUSH_SECONDS, _flush)
+                flush_timer = loop.call_later(LOG_FLUSH_SECONDS, _flush_in_time)
 
         try:
             while chunk := await stream.read(CHUNK_SIZE):
@@ -606,6 +615,47 @@ async def run_subprocess(
                 handle.close()
 
         return captured.decode("utf-8", errors="replace"), truncated
+
+    async def _drain_stream(
+        stream: asyncio.StreamReader | None,
+        path: Path | None,
+        level: str,
+        binary: bool = False,
+    ) -> tuple[str, bool]:
+        """Write one stream of the tool to its file. When that fails, stop the tool and raise the reason.
+
+        The tool must not be left alone with a pipe nobody reads: it would
+        block as soon as the pipe is full, and the step would wait for ever for
+        it to end.
+        """
+        if stream is None:
+            return "", False
+        broken: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        writer = asyncio.ensure_future(_write_binary(stream) if binary else _write_log(stream, path, level, broken))
+        try:
+            await asyncio.wait({writer, broken}, return_when=asyncio.FIRST_COMPLETED)
+            if broken.done():
+                broken.result()
+            return writer.result()
+        except Exception as exc:
+            await _stop(writer)
+            termination = asyncio.ensure_future(_terminate_process(process))
+            try:
+                # Read on while it ends: a tool blocked on a full pipe may not end otherwise.
+                while await stream.read(CHUNK_SIZE):
+                    pass
+            finally:
+                await termination
+            if isinstance(exc, OSError) and path is not None:
+                raise CommandOutputError(path, exc) from exc
+            raise
+        finally:
+            await _stop(writer, broken)
+
+    async def _stop(*tasks: asyncio.Future[Any]) -> None:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     try:
         # Start each process in its own process group (POSIX) / job-control
@@ -669,7 +719,10 @@ async def run_subprocess(
         stdout_result, stderr_result = await asyncio.gather(stdout_task, stderr_task)
     finally:
         if binary_handle is not None:
-            binary_handle.close()
+            # Closed already when all of it was written. What is left over from
+            # a failed write cannot be written now either.
+            with contextlib.suppress(OSError):
+                binary_handle.close()
 
     _emit("info", f"[subprocess] Finished with exit code {returncode}")
 
