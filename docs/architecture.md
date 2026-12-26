@@ -2022,6 +2022,47 @@ whose trigger is `auto` for such a tab as well, and the mode's chip and the
 run menu say that the mode is paused and why. Without this a guest of a
 desktop host could make the host's machine run a Command node by typing it.
 
+A checkpoint chosen in Runtime artifacts belongs to the workflow that was open
+then (`resumeCheckpointsAtom` in `web/src/state/runAtoms.ts`). The press of Run
+that queues a run from it takes it away, all copies of a batch count as that one
+press, and a dry run or a refused press keeps it. A queue mode never uses it:
+the steps before a checkpoint are not run again, so a run that nobody pressed
+would show the result of older settings as the new one.
+
+### Moving steps between levels
+
+One rule covers everything that moves or copies steps in the editor: group,
+unpack, cut, paste, duplicate, Alt+drag, snippets and templates
+(`web/src/utils/stepIds.ts`).
+
+- No two steps of a workflow have one id, at whatever level they are. The engine
+  asks this only of the steps of one level, so older files may hold an id
+  several times.
+- A step that is moved keeps its id, also when it is cut and pasted into the same
+  workflow. Where a step of its new level has that id, it gets another one. That
+  id is made from the place it had, so two people who unpack one subgraph at
+  once get the same steps.
+- A copy gets new ids on its level. The steps inside a copied subgraph keep
+  theirs where the workflow has no such step, so a loop inside a template keeps
+  the name its results are listed under.
+- What names a step follows it: links, frames, the ports of the subgraph around
+  it, the list of a Retry step, and a Filter Rows step that picks the rows of one
+  loop from the table of Campaign Results Builder by its folder. A new setting
+  that names steps has to be added there. A Retry step beside a new subgraph
+  lists the subgraph as well as the step that went into it, since the engine
+  tries the steps of a level again.
+- A comment keeps the place its step had when it was written. `findStep` finds
+  the step from it, wherever it is now, so nothing has to be written, and an Undo
+  has nothing to take back.
+
+`groupSteps` and `unpackSteps` (`web/src/utils/subgraph.ts`) edit a whole
+workflow, because the subgraph around the edited level has ports that lead to
+the steps that move. `web/src/test/stepMoves.test.ts` compares what the engine
+would call before and after, on random workflows. One difference is left: inside
+a subgraph the values of its ports come before those of the links there, so an
+input for several values that reads from inside and from outside a new subgraph
+may get them in another order.
+
 ## Catalogs and compatibility
 
 The runtime includes existing Python nodes and descriptor-driven CWL

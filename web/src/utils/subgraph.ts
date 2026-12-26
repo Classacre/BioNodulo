@@ -12,6 +12,7 @@
 //
 // The canvas loads this file with the first of the two actions.
 
+import { isFlagOn, withFlag } from '../components/canvas/model/nodeFlags';
 import type { WorkflowEdge, WorkflowNode } from '../types';
 import { isDrawingOnly } from './drawingOnly';
 import { idFromPlace, idKey, linkId, renameFolders, renameListed, stepListKey, type Level } from './stepIds';
@@ -287,7 +288,9 @@ function listingUnpacked(node: WorkflowNode, id: string, steps: readonly string[
  * They keep their ids. Where a node of this level has the id of one that
  * comes out (a file can hold copies of a subgraph made when its nodes kept
  * their ids in every copy), that one gets another, and its links, the frame it
- * holds and the settings that list it follow.
+ * holds and the settings that list it follow. The steps of a muted or bypassed
+ * subgraph come out muted or bypassed, and a value set on the subgraph node for
+ * a port that nothing feeds goes to the step behind the port.
  *
  * An inner slot keeps the order its values had in the run: those of the ports
  * first, in the order of the ports, then those of the links inside. The places
@@ -384,6 +387,15 @@ export function unpackSubgraph(
     nextEdges.push({ ...(alsoFed ? withoutPlace(edge) : edge), id, from, to });
   }
 
+  // Of the ports into one input the last with a value counts, and any link goes before a value.
+  const valueSet = new Map<string, Record<string, unknown>>();
+  for (const { name, innerNodeId, innerSlot } of getSubgraphPorts(host, 'input_ports')) {
+    const value = host.params[name];
+    const fed = edges.some(edge => edge.to.node === subgraphId && edge.to.input === name)
+      || held.inputPorts.some(port => port.innerNodeId === subgraphId && port.innerSlot === name);
+    if (value !== undefined && !fed) valueSet.set(innerNodeId, { ...valueSet.get(innerNodeId), [innerSlot]: value });
+  }
+  const flagged = (['muted', 'bypassed'] as const).filter(flag => isFlagOn(host, flag));
   const middle = middleOf(inner.nodes);
   const shift = [host.position[0] - middle[0], host.position[1] - middle[1]];
   const steps = inner.nodes.filter(n => !isDrawingOnly(n)).map(n => nameOf(n.id));
@@ -400,8 +412,11 @@ export function unpackSubgraph(
       moved ? undefined : parentId,
       n.type === 'group' ? undefined : host.parentId,
     ].find((id, place) => id && (place === 0 || outside.has(id)));
+    const step = isDrawingOnly(n) ? n : flagged.reduce<WorkflowNode>((flagless, flag) => withFlag(flagless, flag, true), renameListed(n, ids));
+    const set = valueSet.get(n.id);
     return {
-      ...renameListed(n, ids),
+      ...step,
+      ...(set ? { params: { ...step.params, ...set } } : {}),
       id: nameOf(n.id),
       position: [n.position[0] + shift[0], n.position[1] + shift[1]] as [number, number],
       ...(frame ? { parentId: frame } : {}),

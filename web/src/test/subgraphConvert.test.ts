@@ -98,6 +98,24 @@ describe('unpackSubgraph', () => {
     expect(spots(made.map(n => (n.id === subgraphId ? { ...n, position: [n.position[0] + 40, 500] } : n)))).toEqual([[140, 500], [340, 500]]);
   });
 
+  it('brings the steps of a muted or bypassed subgraph out muted or bypassed, a note left out', () => {
+    const { nodes, edges } = makeLevel();
+    const made = convertSelectionToSubgraph([...nodes, { ...node('n'), type: 'note' }], edges, ['a', 'b', 'n'], 'Sub')!;
+    for (const flag of ['muted', 'bypassed'] as const) {
+      const off = made.nodes.map(n => (n.type === 'subgraph' ? { ...n, ui: { ...n.ui, [flag]: true } } : n));
+      const flags = unpackSubgraph(off, made.edges, made.subgraphId)!.nodes.map(n => [n.id, Boolean(n.ui?.[flag])]);
+      expect(Object.fromEntries(flags)).toEqual({ source: false, source2: false, sink: false, a: true, b: true, n: false });
+    }
+  });
+
+  it('hands a value set on the subgraph node for a port to the step behind it, unless a link feeds the port', () => {
+    const { nodes, edges } = makeLevel();
+    const made = convertSelectionToSubgraph(nodes, edges, ['a', 'b'], 'Sub')!;
+    const withValues = made.nodes.map(n => (n.type === 'subgraph' ? { ...n, params: { ...n.params, in__a__in: 'x', in__b__in: 'y' } } : n));
+    const out = unpackSubgraph(withValues, made.edges.filter(edge => edge.id !== 'e-sa'), made.subgraphId)!;
+    expect(out.nodes.filter(n => 'ab'.includes(n.id)).map(n => n.params)).toEqual([{ in: 'x' }, {}]);
+  });
+
   it('returns null for non-subgraph nodes or a missing embedded workflow', () => {
     const { nodes, edges } = makeLevel();
     expect(unpackSubgraph(nodes, edges, 'a')).toBeNull();
