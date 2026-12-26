@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from bionodulo.nodes.builtin.data_transform_family.adapter import read_table, write_table
-from bionodulo.nodes.builtin.data_transform_family.table_rows import cell_texts, read_rows, row_text
+from bionodulo.nodes.builtin.data_transform_family.table_rows import cell_texts, read_rows, row_text, table_for_program
 from tests.support.builtin_registry import builtin_node_class
 
 
@@ -71,6 +71,36 @@ def test_a_table_of_one_column_keeps_its_empty_cells(tmp_path: Path) -> None:
     write_table(tmp_path / "one.tsv", ["a"], [{"a": "x"}, {"a": ""}, {"a": "y"}], "\t")
 
     assert [row["a"] for row in read_table(tmp_path / "one.tsv", "\t")[1]] == ["x", "", "y"]
+
+
+@pytest.mark.parametrize("delimiter", ["\t", ","])
+@pytest.mark.parametrize("takes", ["\t", ",\t"])
+def test_a_program_that_divides_every_line_finds_the_same_cells(delimiter: str, takes: str, tmp_path: Path) -> None:
+    dice = random.Random(203)
+    given, copies = 0, 0
+    path = tmp_path / "t.txt"
+    signs = [delimiter, "a", '"', '""', "\n", "\r\n", "\t", ",", " ", "#", "\r"]
+    for _ in range(500):
+        text = "".join(dice.choices(signs, [6, 6, 2, 1, 3, 1, 1, 1, 1, 1, 0.2], k=dice.randint(1, 14)))
+        path.write_bytes((dice.choice(["", "", "", "\ufeff"]) + text).encode())
+        try:
+            table = table_for_program(path, delimiter, tmp_path / "copy" / "t.tsv", program="it", takes=takes)
+        except ValueError as exc:
+            assert "line " in str(exc) or "Table row " in str(exc)
+            continue
+        given += table.path == path
+        copies += table.path != path
+        assert table.delimiter in takes and bool(table.note) is (table.path != path)
+
+        asked = [row for row in csv.reader(io.StringIO(text, newline=""), delimiter=delimiter) if row]
+        if not asked:
+            continue
+        lines = table.path.read_bytes().decode().removesuffix("\n").split("\n")
+        # The program hands on the text of a cell, and who reads its result knows quotes again.
+        found = [[next(csv.reader([f"{cell}\t"], delimiter="\t"))[0] for cell in line.split(table.delimiter)] for line in lines]
+        assert found == asked, text
+
+    assert copies > 30 and (given > 30 or delimiter not in takes)
 
 
 # --- Rows handed on whole ----------------------------------------------------------------------------

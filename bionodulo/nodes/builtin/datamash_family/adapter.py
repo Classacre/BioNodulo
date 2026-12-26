@@ -2,9 +2,19 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+import asyncio
+
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
-from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
+from bionodulo.nodes.builtin.data_transform_family.table_rows import table_for_program
+
+TABLE_DESCRIPTION = (
+    "Input tabular, TSV, or CSV dataset. The step stops and names the line where a cell holds a tab or a line break, "
+    "where a row has another number of cells than the first one, and where lines of comment stand above the table. "
+    "datamash knows no quotes, Windows line ends or byte order mark: a table with them, or with blank lines, is given "
+    "to it as a copy without them"
+)
+
 
 class _DatamashBaseNode(CommandNode):
     """Shared metadata and helpers for GNU Datamash Galaxy wrappers."""
@@ -18,10 +28,32 @@ class _DatamashBaseNode(CommandNode):
     CITATION_URLS = [DATAMASH_CITATION_URL]
     CITATION_TEXT = DATAMASH_CITATION_TEXT
     VERSION = "1.9"
-    CACHE_VERSION = "1.9-tab-output"
+    CACHE_VERSION = "1.9-tab-output-whole-cells"
     SHELL = True
 
     INPUT_EXT_OPTIONS = ["tabular", "tsv", "csv"]
+
+    async def run(self, **kwargs: Any) -> Any:
+        if self.VALIDATE_INPUTS(kwargs) is True:
+            context = kwargs.get("context")
+            folder = Path(kwargs.get("output_dir") or getattr(context, "node_dir", "."), self.NODE_ID)
+            # The table is read off the event loop, which serves the app meanwhile.
+            changed, note = await asyncio.to_thread(self._with_table_for_datamash, kwargs, folder)
+            kwargs.update(changed)
+            if note and hasattr(context, "log"):
+                context.log("info", note)
+        return await super().run(**kwargs)
+
+    @classmethod
+    def _with_table_for_datamash(cls, inputs: dict[str, Any], folder: Path) -> tuple[dict[str, Any], str]:
+        """The inputs that change so that datamash reads the table right, and what to say about it.
+
+        Raises ValueError for a table of which it would divide, move or lose a cell.
+        """
+        given = Path(str(inputs["in_file"]))
+        delimiter = "," if cls._input_ext(inputs) == "csv" else "\t"
+        table = table_for_program(given, delimiter, folder / "table_without_quotes.tsv", program="datamash", takes=",\t")
+        return ({} if table.path == given else {"in_file": str(table.path), "input_ext": "tsv"}), table.note
 
     @classmethod
     def _input_ext(cls, inputs: dict[str, Any]) -> str:
@@ -60,7 +92,7 @@ class _DatamashBaseNode(CommandNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "in_file": ("TSV", {"description": "Input tabular, TSV, or CSV dataset"}),
+                "in_file": ("TSV", {"description": TABLE_DESCRIPTION}),
             },
             "optional": {
                 "input_ext": (
@@ -199,7 +231,12 @@ class DatamashOpsNode(_DatamashBaseNode):
                 ),
                 "op_name": (
                     "STRING",
-                    {"default": "count", "options": cls.OPERATIONS, "description": "Operation type for simple forms"},
+                    {
+                        "default": "count",
+                        "options": cls.OPERATIONS,
+                        "description": "Operation type for simple forms. unique and collapse put commas between the "
+                        "values, so a comma in a value cannot be told from them",
+                    },
                 ),
                 "op_column": ("INT", {"default": 1, "min": 1, "description": "Column number for simple forms"}),
             }
@@ -240,6 +277,20 @@ class DatamashTransposeNode(_DatamashBaseNode):
         return cls._redirect_stdin_stdout(cmd, inputs)
 
     @classmethod
+    def _with_table_for_datamash(cls, inputs: dict[str, Any], folder: Path) -> tuple[dict[str, Any], str]:
+        changed, note = super()._with_table_for_datamash(inputs, folder)
+        if inputs.get("large_file_mode"):
+            # split puts a line into the chunk it begins in. A chunk in which none begins is empty, and paste would
+            # make a column of empty cells of it. There is none as long as no line is longer than a chunk.
+            table = Path(changed.get("in_file", inputs["in_file"]))
+            with table.open("rb") as lines:
+                longest = max(map(len, lines), default=1)
+            most = max(1, table.stat().st_size // longest)
+            if int(inputs.get("chunk_count", 2) or 2) > most:
+                changed["chunk_count"] = most
+        return changed, note
+
+    @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         common = cls._validate_common(inputs)
         if common is not True:
@@ -263,7 +314,14 @@ class DatamashTransposeNode(_DatamashBaseNode):
                     "BOOLEAN",
                     {"default": False, "description": "Use split and paste chunking for very large matrices"},
                 ),
-                "chunk_count": ("INT", {"default": 2, "min": 1, "description": "Number of chunks for large-file transpose"}),
+                "chunk_count": (
+                    "INT",
+                    {
+                        "default": 2,
+                        "min": 1,
+                        "description": "Number of chunks for large-file transpose; a table too short for them gets fewer",
+                    },
+                ),
             }
         )
         return spec
@@ -293,6 +351,10 @@ class DatamashReverseNode(_DatamashBaseNode):
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         return cls._validate_common(inputs)
+
+# wrapped_core_data_family imports the base class above from here, so it can only be imported behind it. At the top,
+# a datamash step that was the first of these families to be loaded could not be loaded at all.
+from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract  # noqa: E402
 
 pin_contract(DatamashOpsNode)
 pin_contract(DatamashTransposeNode)
