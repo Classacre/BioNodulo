@@ -48,6 +48,20 @@ describe('WorkflowTabs i18n', () => {
     }
   });
 
+  it('opens the versions of the workflow whose menu it is, which comes on screen first', async () => {
+    const order: string[] = [];
+    const commands = installTestCommands({ services: { openDialog: dialog => { order.push(`open ${dialog}`); } } });
+    try {
+      const { onChange } = renderTabs([tab('wf-dna', 'DNA workflow'), tab('wf-rna', 'RNA workflow')]);
+      onChange.mockImplementation((index: number) => { order.push(`show ${index}`); });
+      fireEvent.contextMenu(screen.getByText('RNA workflow'));
+      fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Versions' }));
+      expect(order).toEqual(['show 1', 'open versions']);
+    } finally {
+      commands.dispose();
+    }
+  });
+
   it('keeps the scroll buttons and "+" beside the scrolling strip, so they never cover a tab', () => {
     // jsdom lays nothing out: the strip is told it has more tabs than it shows.
     const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(2000);

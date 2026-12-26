@@ -111,6 +111,38 @@ describe('LocalWorkflowWriter', () => {
     expect(storedNames()).toEqual(['accepted']);
   });
 
+  it('hands over what a write replaces, with the time it was stored, and nothing else', () => {
+    const told: Array<{ replaced: string[][]; savedAt?: string }> = [];
+    const open = () => new LocalWorkflowWriter(vi.fn(), readStoredLocalWorkflows(), undefined, (replaced, savedAt) => {
+      told.push({ replaced: replaced.map(([before, now]) => [now.id, before.name, now.name]), savedAt });
+    });
+    vi.setSystemTime(new Date('2026-12-26T09:00:00Z'));
+    const first = open();
+    // The first time a workflow is stored nothing is replaced.
+    first.schedule([workflow('a', 'one'), workflow('b', 'one')], 0);
+    first.flush();
+    expect(told).toEqual([]);
+
+    vi.setSystemTime(new Date('2026-12-26T10:00:00Z'));
+    // Another window, which loaded the record; a tab that did not change is not told of, nor one more tab.
+    const second = open();
+    second.schedule([workflow('a', 'two'), workflow('b', 'one'), workflow('c', 'one')], 0);
+    second.flush();
+    expect(told).toEqual([{ replaced: [['a', 'one', 'two']], savedAt: '2026-12-26T09:00:00.000Z' }]);
+
+    // The first window's older copy replaces nothing: the other window's version stays.
+    first.schedule([workflow('a', 'mine'), workflow('b', 'mine')], 0);
+    first.flush();
+    expect(told.slice(1)).toEqual([{ replaced: [['b', 'one', 'mine']], savedAt: '2026-12-26T10:00:00.000Z' }]);
+
+    // Nor does a write the browser refuses.
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
+    second.schedule([workflow('a', 'three')], 0);
+    second.flush();
+    setItem.mockRestore();
+    expect(told).toHaveLength(2);
+  });
+
   it('drops what is waiting when it is cancelled', () => {
     const written = vi.fn();
     const writer = new LocalWorkflowWriter(written);

@@ -6,13 +6,14 @@ import * as Y from 'yjs';
 import { attachAwareness } from '../collab/awarenessStore';
 import CollabBadge from '../collab/CollabBadge';
 import { rightDockAtom } from '../features/layout/dockLayout';
-import { activeModalAtom } from '../features/modals/modalRegistry';
+import { activeModalAtom, openModal } from '../features/modals/modalRegistry';
 import { setLanguage } from '../i18n';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, type CloudConfig } from '../state/appAtoms';
 import {
   collabConnectionAtom, collabPresenceAtom, collabRequestsAtom, collabRoom, collabSessionAtom, collabUnansweredAtom,
   IDLE_COLLAB_SESSION, NO_COLLAB_CONNECTION, type CollabConnection, type CollabRoomSync,
 } from '../state/collabSession';
+import { installTestCommands, type TestCommands } from './helpers/commands';
 
 const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'local' as 'local' | 'cloud', CLOUD_COLLAB_HOST: '', ROOM_PROTOCOL: 2 }));
 vi.mock('../collab/config', () => transport);
@@ -33,6 +34,7 @@ const label = () => badge().querySelector('.collab-badge-label');
 const menuItems = () => screen.getAllByRole('menuitem').map(item => item.textContent);
 const hostedEditor = { editorMode: true, user: { id: 'u' }, accountUrl: null } as unknown as CloudConfig;
 
+let commands: TestCommands;
 let detach: (() => void) | null = null;
 /** Opens a room with `names` in it besides this person. */
 function roomWith(...names: string[]) {
@@ -57,8 +59,10 @@ beforeEach(async () => {
   store.set(authUserAtom, null);
   store.set(activeModalAtom, null);
   store.set(rightDockAtom, null);
+  commands = installTestCommands({ services: { openDialog: dialog => { if (dialog === 'versions') openModal(dialog); } } });
 });
 afterEach(() => {
+  commands.dispose();
   cleanup();
   detach?.();
   detach = null;
@@ -193,7 +197,8 @@ describe('the collaboration menu', () => {
     expect(screen.getByText('Modo sin conexión activo. Inicia una sala temporal o únete desde un enlace compartido de BioNodulo.')).toBeInTheDocument();
     // Comments are kept with the workflow, in a session or not.
     expect(screen.getByRole('menuitem', { name: 'Comentarios' })).toBeEnabled();
-    expect(screen.getByRole('menuitem', { name: 'Historial de versiones' })).toBeDisabled();
+    // So are versions.
+    expect(screen.getByRole('menuitem', { name: 'Versiones' })).toBeEnabled();
     expect(screen.getByRole('menuitem', { name: 'Registro de auditoría' })).toBeDisabled();
     expect(screen.getByRole('menuitem', { name: 'Ajustes de colaboración' })).toBeEnabled();
 
@@ -215,7 +220,7 @@ describe('the collaboration menu', () => {
 
     fireEvent.click(badge());
     expect(menuItems()).toEqual([
-      'Share workflow', 'Active users2', 'Comments', 'Version history', 'Audit log', 'Stop collaboration', 'Collaboration settings',
+      'Share workflow', 'Active users2', 'Comments', 'Versions', 'Audit log', 'Stop collaboration', 'Collaboration settings',
     ]);
     expect(screen.getByText(/workflow=workflow-1&invite=inv/)).toBeInTheDocument();
 
@@ -232,7 +237,7 @@ describe('the collaboration menu', () => {
     ]));
     expect(screen.getByText('In Workflow workflow-2')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Version history' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Versions' }));
     expect(store.get(activeModalAtom)?.id).toBe('versions');
     fireEvent.click(badge());
     fireEvent.click(screen.getByRole('menuitem', { name: 'Comments' }));
@@ -263,7 +268,7 @@ describe('the collaboration menu', () => {
     expect(invites()).toBe(false);
   });
 
-  it('offers nothing the cloud room cannot do: no versions, no audit log', () => {
+  it('offers nothing the cloud room cannot do: no audit log', () => {
     transport.COLLAB_TRANSPORT = 'cloud';
     store.set(cloudConfigAtom, hostedEditor);
     store.set(authUserAtom, { id: 'u', name: 'Me', color: '#111' });
@@ -273,7 +278,7 @@ describe('the collaboration menu', () => {
 
     fireEvent.click(badge());
     expect(menuItems()).toEqual([
-      'Invite collaborator', 'Share workflow', 'Active users2', 'Comments', 'Stop collaboration', 'Collaboration settings',
+      'Invite collaborator', 'Share workflow', 'Active users2', 'Comments', 'Versions', 'Stop collaboration', 'Collaboration settings',
     ]);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Active users' }));
     expect(screen.getByText('Ada')).toBeInTheDocument();
