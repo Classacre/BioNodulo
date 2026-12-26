@@ -10,9 +10,11 @@ from __future__ import annotations
 import re
 from typing import Any, Type
 
+from bionodulo.core.credentials import is_secret_key
 from bionodulo.core.files_read import is_looked_up, text_shapes
 from bionodulo.core.older_inputs import older_inputs_info
 from bionodulo.nodes.base import BaseNode
+from bionodulo.workflow.workflow_file import ORDINARY_VALUES_UNDER_SECRET_NAMES
 
 # Node types whose primary artifact is a figure/report and so should render
 # their preview inline (a collapsible body on the node) instead of requiring a
@@ -51,11 +53,35 @@ INLINE_PREVIEW_IDS: frozenset[str] = frozenset(
 )
 
 
+# The inputs a person types a text into, and what makes one a choice or a path instead.
+_TYPED_TEXT = frozenset({"STRING", "JSON"})
+_NOT_TYPED_FREELY = ("options", "accept", "directory")
+
+
 def _is_inline_preview(node_class: Type[BaseNode]) -> bool:
     explicit = getattr(node_class, "INLINE_PREVIEW", None)
     if explicit is not None:
         return bool(explicit)
     return node_class.NODE_ID in INLINE_PREVIEW_IDS
+
+
+def _node_input_spec(node_id: str, name: str, spec: Any) -> tuple[str, dict[str, Any]]:
+    """The frontend spec of the input ``name``, marked ``password`` when the editor must hide what is typed into it.
+
+    The node's own ``password`` counts first, also where it is false. Without
+    one, a text is hidden when its name holds a secret by the one rule for
+    such names, unless its value is known to be an ordinary one.
+    """
+    input_type, config = to_frontend_input_spec(spec)
+    if (
+        "password" not in config
+        and input_type in _TYPED_TEXT
+        and not any(config.get(key) for key in _NOT_TYPED_FREELY)
+        and is_secret_key(name)
+        and name not in ORDINARY_VALUES_UNDER_SECRET_NAMES.get(node_id, ())
+    ):
+        config["password"] = True
+    return (input_type, config)
 
 
 def node_info(
@@ -75,20 +101,13 @@ def node_info(
         in that order.
     """
     input_types = node_class.INPUT_TYPES()
-    required = input_types.get("required", {})
-    optional = input_types.get("optional", {})
-    hidden = input_types.get("hidden", {})
-
-    node_input: dict[str, Any] = {"required": {}, "optional": {}, "hidden": {}}
-
-    for name, spec in required.items():
-        node_input["required"][name] = to_frontend_input_spec(spec)
-
-    for name, spec in optional.items():
-        node_input["optional"][name] = to_frontend_input_spec(spec)
-
-    for name, spec in hidden.items():
-        node_input["hidden"][name] = to_frontend_input_spec(spec)
+    node_input: dict[str, Any] = {
+        section: {
+            name: _node_input_spec(node_class.NODE_ID, name, spec)
+            for name, spec in input_types.get(section, {}).items()
+        }
+        for section in ("required", "optional", "hidden")
+    }
 
     info = {
         "input": node_input,

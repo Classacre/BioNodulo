@@ -14,7 +14,7 @@
 
 /* A select looks like the other fields (its chevron is in controls.css). */
 .bio-widget select { text-overflow: ellipsis; }
-.bio-widget :is(input[type="text"], textarea, select):focus { outline: none; border-color: var(--accent); }
+.bio-widget :is(input[type="text"], input[type="password"], textarea, select):focus { outline: none; border-color: var(--accent); }
 
 .bio-widget-slider-control { display: flex; align-items: center; gap: 6px; }
 
@@ -26,7 +26,7 @@
    not look like two; the caret moves the text along. */
 .bio-widget.bio-widget-lines { align-items: start; padding: 1px 0; min-height: 22px; }
 .bio-widget-lines > .bio-widget-label { line-height: 22px; }
-.bio-widget.bio-widget-lines > textarea { padding: 1px 6px; line-height: 18px; white-space: pre; overflow-x: hidden; resize: none; }
+.bio-widget.bio-widget-lines textarea { padding: 1px 6px; line-height: 18px; white-space: pre; overflow-x: hidden; resize: none; }
 /* How to give several values: over the next row while the field has the focus,
    so that no row moves under the pointer. */
 .bio-widget-wrap > .bio-field-hint {
@@ -87,11 +87,17 @@
 .bio-params-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .bio-params-toggle svg { flex: none; }
 
-/* A file path and its Browse button; a Workspace row dragged over it outlines it. */
-.bio-file-field { display: flex; align-items: center; gap: 4px; min-width: 0; border-radius: 5px; }
-.bio-file-field > input { flex: 1 1 auto; min-width: 0; }
+/* A file path and its Browse button (a Workspace row dragged over it outlines
+   it), and a password or a key with the button that shows it. */
+.bio-file-field,
+.bio-secret-field { display: flex; align-items: center; gap: 4px; min-width: 0; border-radius: 5px; }
+.bio-file-field > input,
+.bio-secret-field > :not(.bio-secret-show) { flex: 1 1 auto; min-width: 0; }
+/* A one-line text is a password input; this hides what has no such type: several lines, a number. */
+.bio-secret-field.is-hidden :is(input, textarea) { -webkit-text-security: disc; }
 .bio-file-field.is-drop-target { outline: 2px dashed var(--accent); outline-offset: 2px; }
-.bio-file-browse {
+.bio-file-browse,
+.bio-secret-show {
   flex: none;
   height: 22px;
   padding: 0 8px;
@@ -102,8 +108,10 @@
   font: inherit;
   cursor: pointer;
 }
-.bio-file-browse:hover { border-color: var(--accent); }
-.bio-file-browse:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.bio-file-browse:hover,
+.bio-secret-show:hover { border-color: var(--accent); }
+.bio-file-browse:focus-visible,
+.bio-secret-show:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* The workspace picker (a dialog). */
 .file-picker-bar { display: flex; align-items: center; gap: 8px; }

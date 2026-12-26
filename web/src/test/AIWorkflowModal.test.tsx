@@ -1004,6 +1004,29 @@ describe('AIWorkflowModal i18n', () => {
     expect(screen.queryByText('Partial')).not.toBeInTheDocument();
   });
 
+  it('shows what a tool answered and a proposal as JSON without the keys typed into a step', async () => {
+    await import('../i18n');
+    const nodes = [{ id: 'ask', type: 'llm_prompt', params: { api_key: 'sk-live-0123456789', prompt: 'Name the gene' } }];
+    vi.mocked(streamAIChat).mockImplementationOnce(async (_request, onStep) => {
+      onStep({ type: 'tool_call', content: '', name: 'get_workflow', id: 'tool-1', arguments: {}, status: 'running' });
+      onStep({ type: 'tool_result', content: '', name: 'get_workflow', id: 'tool-1', result: { nodes }, status: 'completed', duration_ms: 5 });
+      onStep({ type: 'propose_changes', content: '', workflow: { nodes, edges: [] } });
+    });
+    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
+    render(<AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'read it' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
+    fireEvent.click(await screen.findByRole('button', { name: /^Get workflow result/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Preview JSON' }));
+    const shown = Array.from(document.querySelectorAll('.ai-step-pre')).map(element => element.textContent ?? '');
+    expect(shown).toHaveLength(2);
+    for (const text of shown) {
+      expect(text).toContain('"api_key": "***"');
+      expect(text).toContain('Name the gene');
+    }
+    expect(document.body.innerHTML).not.toContain('sk-live-0123456789');
+  });
+
   it('replaces streamed tool planning text with its matching commentary event', async () => {
     await import('../i18n');
     vi.mocked(streamAIChat).mockImplementationOnce(async (_request, onStep) => {
