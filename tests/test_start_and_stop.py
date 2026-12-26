@@ -9,6 +9,7 @@ process, because both depend on how an interpreter starts and on real pipes.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
@@ -26,6 +27,7 @@ from typing import Any
 import psutil
 import pytest
 
+from bionodulo.environments import pixi
 from bionodulo.execution.subprocess_runner import working_folder
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -172,6 +174,7 @@ def _started(root: Path, scratch: Path) -> Iterator[_Running]:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     log, pid_file = scratch / "server.log", scratch / "server.pid"
+    pid_file.unlink(missing_ok=True)
     command = [
         sys.executable, str(REPO_ROOT / "main.py"), "--host", "127.0.0.1", "--port", str(port),
         "--project-root", str(root), "--stop-when-stdin-closes",
@@ -250,7 +253,7 @@ def test_the_server_and_its_tools_end_with_the_program_that_started_them(tmp_pat
             time.sleep(600)
             """,
         )
-        server.run_command(command)
+        run_id = server.run_command(command)
         _until((tmp_path / "tool.pid").is_file, 60, "the start of the tool")
         tool_pid = int((tmp_path / "tool.pid").read_text())
         assert not _is_gone(tool_pid)
@@ -259,6 +262,25 @@ def test_the_server_and_its_tools_end_with_the_program_that_started_them(tmp_pat
 
         _until(lambda: _is_gone(server.server_pid), 30, "the end of the server")
         _until(lambda: _is_gone(tool_pid), 10, "the end of the tool")
+
+    # What the desktop app says about it before it closes: "Stopped by restart".
+    with _started(root, tmp_path) as server:
+        assert server.ask(f"/api/runs/{run_id}")["status"] == "interrupted"
+
+
+def test_an_environment_is_built_in_a_folder_with_every_kind_of_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The interpreter plays pixi: it runs the file called "lock" from the folder of the environment."""
+    environment = tmp_path / EVERYTHING_AT_ONCE
+    _long(environment).mkdir(parents=True)
+    (_long(environment) / "pixi.toml").write_text("[workspace]\n", encoding="utf-8")
+    (_long(environment) / "lock").write_text("open('pixi.lock', 'w').close()", encoding="utf-8")
+    monkeypatch.setattr(pixi, "get_pixi_path", lambda: Path(sys.executable))
+
+    assert asyncio.run(pixi.run_pixi_lock(environment)) == (True, "Lockfile updated")
+
+    assert (_long(environment) / "pixi.lock").is_file()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="only Windows limits the length of a working folder")
