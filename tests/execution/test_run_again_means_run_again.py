@@ -298,6 +298,92 @@ async def test_what_changed_before_a_step_reaches_its_key(tmp_path: Path, small_
     assert "index" not in CALLED and "last" not in CALLED
 
 
+def _selected_in_a_body(**select: Any) -> dict[str, Any]:
+    """A loop whose body makes a file and hands it on through Select From List."""
+    return {
+        "nodes": [
+            _control("foreach", items=["x"]), node("mask", value="one"), node("mode"),
+            node("select", "select_from_list", **select), node("pick"), node("index"),
+        ],
+        "edges": [
+            edge("c", "mask", "after", "iteration"),
+            edge("mask", "select", "items"),
+            edge("select", "c", "body_result", "item"),
+            edge("c", "pick", "value", "results"),
+            edge("pick", "index", "file"),
+        ],
+    }
+
+
+async def _called_in_a_second_run(executor: WorkflowExecutor, workflow: dict[str, Any]) -> list[str]:
+    assert (await executor.execute("first", workflow))["status"] == "completed"
+    CALLED.clear()
+    assert (await executor.execute("second", workflow))["status"] == "completed"
+    return list(CALLED)
+
+
+class PutsEveryValueIntoItsWord(Noted):
+    """Like Select From List and the CWL steps: its IS_CHANGED holds the paths it is given."""
+
+    @classmethod
+    def IS_CHANGED(cls, inputs: dict[str, Any]) -> str:
+        return json.dumps(inputs, sort_keys=True, default=str)
+
+
+@pytest.mark.asyncio
+async def test_the_steps_behind_a_loop_are_replayed_when_its_body_selects_from_a_list(tmp_path: Path) -> None:
+    executor = engine(
+        tmp_path, select_from_list=builtin_node_class("select_from_list"), mode=step(lambda folder, **_: "index"), pick=noted(_pick)
+    )
+    assert await _called_in_a_second_run(executor, _selected_in_a_body(mode="index", index=0)) == ["mask"]
+
+
+@pytest.mark.asyncio
+async def test_a_path_in_the_word_of_a_step_that_always_runs_does_not_reach_the_steps_behind_it(tmp_path: Path) -> None:
+    always = {"work": staticmethod(mask), "EXECUTOR_CACHE_POLICY": "always_run"}
+    executor = engine(tmp_path, first=type("First", (Noted,), always), words=type("Words", (PutsEveryValueIntoItsWord,), always))
+    workflow = {
+        "nodes": [node("first", value="one"), node("words", value="two"), node("index")],
+        "edges": [edge("first", "words", "file"), edge("words", "index", "file")],
+    }
+    assert await _called_in_a_second_run(executor, workflow) == ["first", "words"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("linked", [False, True], ids=["typed", "through a link"])
+async def test_a_random_draw_in_a_loop_reaches_the_steps_behind_it(tmp_path: Path, linked: bool) -> None:
+    """The draw hands on another key each time, also when only a link says that it is one."""
+    executor = engine(
+        tmp_path, select_from_list=builtin_node_class("select_from_list"), mode=step(lambda folder, **_: "random"), pick=noted(_pick)
+    )
+    workflow = _selected_in_a_body(mode="index" if linked else "random")
+    if linked:
+        workflow["edges"].append(edge("mode", "select", "mode"))
+    assert await _called_in_a_second_run(executor, workflow) == ["mask", "pick", "index"]
+
+
+@pytest.mark.asyncio
+async def test_a_class_that_cannot_say_anything_about_its_own_values_alone_is_asked_about_all(tmp_path: Path) -> None:
+    class NeedsItsFile(PutsEveryValueIntoItsWord):
+        EXECUTOR_CACHE_POLICY = "always_run"
+        work = staticmethod(lambda folder, file=None, **_: file)
+
+        @classmethod
+        def IS_CHANGED(cls, inputs: dict[str, Any]) -> str:
+            return f"{len(inputs['file'])} {WORLD.get('says', '')}"
+
+    executor = engine(tmp_path, needs=NeedsItsFile)
+    workflow = {
+        "nodes": [node("mask", value="one"), node("needs"), node("index")],
+        "edges": [edge("mask", "needs", "file"), edge("needs", "index", "file")],
+    }
+    assert await _called_in_a_second_run(executor, workflow) == ["needs"]
+    WORLD["says"] = "another version of the tool"
+    CALLED.clear()
+    await executor.execute("third", workflow)
+    assert CALLED == ["needs", "index"]
+
+
 @pytest.mark.asyncio
 async def test_a_group_in_a_while_loop_tells_one_round_from_the_next(tmp_path: Path, small_samples: None) -> None:
     """Each round polishes the genome of the round before, which looks the same to every key."""

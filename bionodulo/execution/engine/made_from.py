@@ -228,6 +228,24 @@ def own_word_on_change(node_class: Any, values: dict[str, Any]) -> str | None:
         return "?"
 
 
+def _word_on_change(node_class: Any, own: dict[str, Any], params: dict[str, Any]) -> list[str | None]:
+    """What :func:`own_word_on_change` adds to a key that already holds what came through links.
+
+    Most classes put every value into their word, and the path of a file that
+    this run made is another one every time. So the word is about the step's
+    *own* values. The one about all *params* counts when it is another one each
+    time it is asked for: a random draw, whose setting may come through a link.
+    It also counts when the class cannot say anything about its own values
+    alone.
+    """
+    word = own_word_on_change(node_class, own)
+    if word is None or len(own) == len(params):
+        return [word]
+    whole = own_word_on_change(node_class, params)
+    drawn = whole != own_word_on_change(node_class, params)
+    return [word, whole if drawn or word == "?" else None]
+
+
 def made_from_key(
     executor: WorkflowExecutor,
     *,
@@ -249,7 +267,9 @@ def made_from_key(
     *upstream_keys* say what the value is, and the value itself is left out: a
     text may hold the folder of the run, which is another one every time. Only
     the files it names that no run made are read for their content. *hidden*
-    says what a loop hands the step beside its links.
+    says what a loop hands the step beside its links. A class with its own
+    ``IS_CHANGED`` is asked about the step's other values only, for the same
+    reason (:func:`_word_on_change`).
 
     For a control node (*runs_others*) a file in a list counts as a name only,
     because the steps that read it are part of its key themselves. A single
@@ -300,5 +320,5 @@ def made_from_key(
         dict(hidden),
         unknown_key,
         outside,
-        own_word_on_change(node_class, params),
+        _word_on_change(node_class, own, params),
     )

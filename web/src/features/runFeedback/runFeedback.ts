@@ -216,6 +216,16 @@ function isOwnStep(payload: Payload): boolean {
   return (payload.scope ?? 'outer') === 'outer' && !payload.subgraph_path;
 }
 
+/**
+ * The `inner` failure when it is why its subgraph node failed with `error`:
+ * the engine repeats the start of it there, or gives no reason at all. A node
+ * may also fail for a reason of its own, such as its time limit, after a step
+ * inside it was allowed to fail.
+ */
+function reasonInside(error: string, inner: string): string {
+  return error.includes(inner.slice(0, 200)) || /failed$/.test(error) ? inner : '';
+}
+
 export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
   const runs = new Map<string, RunState>();
   let host: RunFeedbackHost = NO_HOST;
@@ -498,12 +508,12 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
           if (state.failedNodeId || typeof payload.node_id !== 'string') return;
           const error = typeof payload.error === 'string' ? payload.error : '';
           if (!isOwnStep(payload)) {
-            // Kept for the subgraph node: if it fails too, this is why.
+            // Kept for the subgraph node: if it fails too, this may be why.
             state.inside = { host: subgraphPathOf(payload)[0] ?? '', error };
             return;
           }
           state.failedNodeId = payload.node_id;
-          state.error = (state.inside?.host === payload.node_id && state.inside.error) || error || state.error;
+          state.error = (state.inside?.host === payload.node_id && reasonInside(error, state.inside.error)) || error || state.error;
           return;
         }
         case 'queue_error': {

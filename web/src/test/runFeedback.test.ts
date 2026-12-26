@@ -440,6 +440,32 @@ describe('a failure inside a subgraph whose id holds a dot', () => {
   });
 });
 
+describe('the reason of a node with steps inside it', () => {
+  const inner = (error: string) =>
+    event('node_error', { run_id: 'r1', node_id: 'bad', error, scope: 'subgraph', scoped_id: 'sub/bad', subgraph_path: 'sub' });
+  const host = (error: string) => {
+    event('node_error', { run_id: 'r1', node_id: 'sub', error, scope: 'outer' });
+    event('queue_finish', { run_id: 'r1', status: 'failed' });
+    return box.shown.get('run:r1')!;
+  };
+
+  it('is its own time limit when the step inside was allowed to fail', () => {
+    feedback.onSubmitted('r1', 'Calc');
+    inner('Execution failed for bad: the inner step failed');
+    const { title } = host("Execution failed for sub: Sub-workflow 'inner' timed out: it was not finished after 2 seconds and was stopped.");
+    expect(title).toMatch(/^sub failed: Sub-workflow 'inner' timed out: it was not finished after 2 seconds/);
+    expect(title).not.toContain('the inner step failed');
+  });
+
+  it('is that of the step inside when its own message repeats it, cut short', () => {
+    const reason = `Execution failed for bad: the inner step failed ${'x'.repeat(700)}`;
+    feedback.onSubmitted('r1', 'Calc');
+    inner(reason);
+    const { title } = host(`Execution failed for sub: Sub-workflow 'inner' did not complete: ${`bad: ${reason}`.slice(0, 500)}`);
+    expect(title).toMatch(/^sub failed: the inner step failed x/);
+  });
+});
+
 describe('a failure that a loop or a try/catch handled', () => {
   it('is not named as the cause of a run that fails later at another step', () => {
     feedback.onSubmitted('r1', 'Calc');
