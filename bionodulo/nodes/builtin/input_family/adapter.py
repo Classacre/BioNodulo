@@ -14,8 +14,10 @@ from __future__ import annotations
 import asyncio
 import gzip
 import hashlib
+import http.client
 import json
 import logging
+import lzma
 import os
 import re
 import shutil
@@ -24,6 +26,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import weakref
@@ -34,9 +37,17 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, ClassVar
 
+from bionodulo.core.downloads import BrokenDownload, announced_length, in_short, pieces
 from bionodulo.core.netguard import assert_safe_url
 from bionodulo.nodes.command_node import CommandNode
-from bionodulo.nodes.packed_files import is_whole, packed_files_in, require_whole, stop_if_asked, what_is_known
+from bionodulo.nodes.packed_files import (
+    is_whole,
+    packed_files_in,
+    require_whole,
+    stop_if_asked,
+    tell_the_step,
+    what_is_known,
+)
 from bionodulo import __version__ as _BIONODULO_VERSION
 
 logger = logging.getLogger(__name__)
@@ -51,6 +62,8 @@ _HTTP_USER_AGENT = (
     "(https://github.com/Classacre/BioNodulo; input-node downloader)"
 )
 _DOWNLOAD_TIMEOUT_S = 300
+# For a question that a run can go on without.
+_ASK_TIMEOUT_S = 15
 
 
 def _check_address(url: str) -> None:
@@ -84,8 +97,14 @@ def _urlopen(request: urllib.request.Request, *, timeout: float) -> Any:
     return urllib.request.build_opener(_CheckedRedirects).open(request, timeout=timeout)
 
 
-class _CorruptDownload(ValueError):
+class _CorruptDownload(BrokenDownload):
     """The downloaded bytes are not what the file must hold; a second download may mend it."""
+
+
+def _warn(message: str) -> None:
+    """Say it in the log of the app and in that of the step."""
+    logger.warning("%s", message)
+    tell_the_step("warn", message)
 
 
 # The lock of each cache entry that a step looks up or fills now.
@@ -115,8 +134,11 @@ def _alone_at(entry: Path) -> Iterator[None]:
 # A record next to every file or folder this downloader puts in the cache:
 # what it was fetched from and the digest of what was written. A cache entry
 # without its record, or whose content no longer has the recorded digest,
-# was not written by this downloader and is fetched again.
+# was not written by this downloader and is fetched again. Older versions did
+# not compare what came with the length the server announced; a record without
+# the mark for that is one of theirs.
 _RECORD_SUFFIX = ".bionodulo-download.json"
+_LENGTH_COMPARED = "length_compared"
 _DIGEST_CHUNK_BYTES = 1024 * 1024
 
 
@@ -169,7 +191,11 @@ def _record_download(entry: Path, source: str, record_path: Path | None = None) 
     its records elsewhere.
     """
     record_path = record_path or _record_path(entry)
-    record = {"source": source, "name": entry.name, "digest": _content_digest(entry)}
+    record = {"source": source, "name": entry.name, "digest": _content_digest(entry), _LENGTH_COMPARED: True}
+    _write_record(record_path, record)
+
+
+def _write_record(record_path: Path, record: dict[str, Any]) -> None:
     record_path.parent.mkdir(parents=True, exist_ok=True)
     staged = _temporary_path(record_path.parent, prefix=".record-", suffix=".part")
     try:
@@ -179,15 +205,49 @@ def _record_download(entry: Path, source: str, record_path: Path | None = None) 
         staged.unlink(missing_ok=True)
 
 
-def _downloaded_here(entry: Path, source: str, record_path: Path | None = None) -> bool:
+def _cut_short_before(entry: Path, source: str, record_path: Path, record: dict[str, Any]) -> bool:
+    """Whether the server names more bytes for *source* than *entry* holds, which an older version recorded as whole.
+
+    The server is asked until it has answered once. Without an answer the
+    entry is used, so that a computer without a connection can go on.
+    """
+    # Closed before the content is read. Not HEAD: an address that was signed for GET refuses it, and FTP has none.
+    request = urllib.request.Request(source, headers={"User-Agent": _HTTP_USER_AGENT})
+    unsure = f"{entry.name} was downloaded by an older version, which did not notice when a download broke off. "
+    try:
+        with _urlopen(request, timeout=_ASK_TIMEOUT_S) as response:
+            announced = announced_length(response)
+    except urllib.error.HTTPError as exc:
+        announced = None
+        exc.close()
+        _warn(f"{unsure}Its size could not be compared: the server answers {exc.code}. The file is used as it is")
+        if exc.code >= 500 or exc.code == 429:
+            return False
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        _warn(f"{unsure}Its size could not be compared: {exc}. The file is used as it is")
+        return False
+    held = entry.stat().st_size
+    if announced is not None and held < announced:
+        # Now, so that the next run does not take it when the server is gone by then.
+        record_path.unlink(missing_ok=True)
+        _warn(f"{unsure}It holds {held:,} bytes, and the server names {announced:,}. It is downloaded again")
+        return True
+    _write_record(record_path, {**record, _LENGTH_COMPARED: True})
+    return False
+
+
+def _downloaded_here(entry: Path, source: str, record_path: Path | None = None, *, as_sent: bool = False) -> bool:
     """Whether *entry* is what this downloader fetched from *source* and recorded (at *record_path*).
 
-    A packed file that breaks off is not: the connection may have ended early.
+    A file that breaks off is not: the connection may have ended early. A
+    packed one shows it. Any other is compared with the size the server names
+    when it holds the bytes *as_sent* and an older version recorded it.
     """
     if not (entry.exists() or entry.is_symlink()):
         return False
+    record_path = record_path or _record_path(entry)
     try:
-        record = json.loads((record_path or _record_path(entry)).read_text(encoding="utf-8"))
+        record = json.loads(record_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         record = None
     usable = (
@@ -204,7 +264,8 @@ def _downloaded_here(entry: Path, source: str, record_path: Path | None = None) 
             "fetching it again",
             entry,
         )
-    return usable
+        return False
+    return not (as_sent and not record.get(_LENGTH_COMPARED) and _cut_short_before(entry, source, record_path, record))
 
 
 def _set_aside(entry: Path) -> Path | None:
@@ -338,24 +399,17 @@ def _copy_with_progress(response: Any, fh: Any, context: Any, url: str) -> None:
     Emission is throttled and best-effort: a context without `emit` (unit tests,
     the CLI) just copies, and a failing emit must never abort a download that is
     otherwise fine.
+
+    Raises BrokenDownload when the connection ends before the announced length.
     """
     emit = getattr(context, "emit", None)
     node_id = getattr(context, "node_id", None)
     run_id = getattr(context, "run_id", None)
 
-    total = 0
-    length = response.headers.get("Content-Length") if hasattr(response, "headers") else None
-    try:
-        total = int(length) if length else 0
-    except (TypeError, ValueError):
-        total = 0
-
+    total = announced_length(response) or 0
     read = 0
     last = 0.0
-    while True:
-        chunk = response.read(_DOWNLOAD_CHUNK_BYTES)
-        if not chunk:
-            break
+    for chunk in pieces(response, url, _DOWNLOAD_CHUNK_BYTES):
         stop_if_asked()
         fh.write(chunk)
         read += len(chunk)
@@ -448,6 +502,10 @@ def _validate_fasta_lines(path: Path, max_report: int = 3) -> None:
         )
 
 
+def _say_again(name: str, exc: BrokenDownload) -> None:
+    _warn(f"Downloads {name} a second time, because the first try failed: {in_short(exc)}")
+
+
 def _not_complete(name: str, reason: str) -> str:
     # Without the address, which can hold a key.
     return (
@@ -488,7 +546,7 @@ def _download_to_cache(
         fname = fname[:-3] or "download"
     dest = cache_dir / fname
     with _alone_at(cache_dir):
-        if _downloaded_here(dest, url):
+        if _downloaded_here(dest, url, as_sent=not gunzip):
             logger.debug("URL cache hit: %s -> %s", url, dest)
         else:
             _fetch_file(url, dest, context, gunzip=gunzip)
@@ -537,7 +595,7 @@ def _fetch_file(url: str, dest: Path, context: Any, *, gunzip: bool) -> None:
                 download_path = None
             _remove_entry(stale)
             _record_download(dest, url)
-        except _CorruptDownload as exc:
+        except BrokenDownload as exc:
             # The bytes on disk are not what the file must hold.
             # Drop them and retry once; a second failure propagates.
             if download_path is not None:
@@ -546,7 +604,7 @@ def _fetch_file(url: str, dest: Path, context: Any, *, gunzip: bool) -> None:
                 decoded_path.unlink(missing_ok=True)
             if attempt == 2:
                 raise
-            logger.warning("%s (attempt 1); downloading it again", exc)
+            _say_again(dest.name, exc)
             continue
         finally:
             if download_path is not None:
@@ -676,9 +734,17 @@ def _download_archive_to_cache(url: str, context: Any) -> Path:
 
 
 def _fetch_archive(url: str, dest: Path, context: Any) -> None:
-    """Download the archive *url*, unpack it to *dest* and record it."""
-    cache_dir = dest.parent
+    """Download the archive *url*, unpack it to *dest* and record it; a second time when the first is damaged."""
     logger.info("Downloading archive %s -> %s", _url_cache_key(url)[:12], dest)
+    try:
+        _fetch_archive_once(url, dest, context)
+    except BrokenDownload as exc:
+        _say_again(_safe_filename(url), exc)
+        _fetch_archive_once(url, dest, context)
+
+
+def _fetch_archive_once(url: str, dest: Path, context: Any) -> None:
+    cache_dir = dest.parent
     req = urllib.request.Request(url, headers={"User-Agent": _HTTP_USER_AGENT})
     download_path = _temporary_path(cache_dir, prefix=".archive-", suffix=".part")
     staging = Path(tempfile.mkdtemp(prefix=".extract-", dir=cache_dir))
@@ -686,7 +752,10 @@ def _fetch_archive(url: str, dest: Path, context: Any) -> None:
         with _urlopen(req, timeout=_DOWNLOAD_TIMEOUT_S) as response:
             with download_path.open("wb") as fh:
                 _copy_with_progress(response, fh, context, url)
-        _extract_archive(download_path, staging)
+        try:
+            _extract_archive(download_path, staging)
+        except (EOFError, tarfile.ReadError, zlib.error, lzma.LZMAError) as exc:
+            raise _CorruptDownload(_not_complete(_safe_filename(url), str(exc))) from exc
         stale = _set_aside(dest)
         os.replace(staging, dest)
         staging = None  # type: ignore[assignment]
@@ -700,6 +769,13 @@ def _fetch_archive(url: str, dest: Path, context: Any) -> None:
 
 def _example_source(entry: Any) -> str:
     return str(getattr(entry, "url", None) or f"generated:{entry.category}/{entry.filename}")
+
+
+def _is_kept_as_sent(entry: Any) -> bool:
+    """Whether the file of an example-data entry holds the bytes of its address, unchanged."""
+    return bool(getattr(entry, "url", None)) and not any(
+        getattr(entry, change, None) for change in ("gunzip", "archive_member", "rename_columns")
+    )
 
 
 # An example-data folder is handed to a tool whole, so the records of its
@@ -734,11 +810,13 @@ def _materialise_example_entry(entry: Any, dest: Path, examples_root: Path) -> b
     record_path = _example_record_path(dest, examples_root)
     with _alone_at(dest):
         _move_record_out(dest, record_path)
-        if _downloaded_here(dest, _example_source(entry), record_path):
+        if _downloaded_here(dest, _example_source(entry), record_path, as_sent=_is_kept_as_sent(entry)):
             return True
         stale = _set_aside(dest)
-        made = _make_example_entry(entry, dest)
-        _remove_entry(stale)
+        try:
+            made = _make_example_entry(entry, dest)
+        finally:
+            _remove_entry(stale)
         if made:
             _record_download(dest, _example_source(entry), record_path)
         return made
@@ -806,6 +884,8 @@ def _make_example_entry(entry: Any, dest: Path) -> bool:
                 rename_columns=getattr(entry, "rename_columns", None),
             )
             return dest.exists()
+        except BrokenDownload:
+            raise  # Else the step would say that the file does not exist.
         except Exception as exc:
             logger.warning(
                 "Failed to download example data %s/%s: %s",

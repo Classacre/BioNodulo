@@ -190,6 +190,25 @@ does. A dry run reads no file to its end.
   that is whole otherwise gets a warning in the log of the step: it may have broken off
   between two blocks, but some instruments write whole files that way.
 
+## Downloads that break off
+
+`urllib` ends without an error when a connection does. So everything in the app that
+fetches a file with it reads the answer through `pieces` in
+`bionodulo/core/downloads.py`, which compares what came with the length the server
+announced. httpx, botocore and curl compare by themselves.
+
+- **Input steps** and example data fetch the file once more, then the step fails with
+  both sizes. A part never gets into the download cache (`.bionodulo/url_cache`).
+- **S3 Download** without the AWS CLI goes on where the connection ended.
+- **Encoded answers** are compared too: `urllib` unpacks nothing, so the length counts
+  exactly what arrives. Many servers name an encoding for each `.gz` file.
+- **More than announced** is taken. Over HTTP nothing behind the announced end is read,
+  and an FTP server names the size in a remark only.
+- **Older entries.** Versions before this check did not compare. A record without
+  `length_compared` is one of theirs: the server is asked for the length once, and a
+  shorter file is fetched again. Without a connection the file is used, with a warning
+  in the log of the step.
+
 ## Indexes shared between cloud runs
 
 With `REFERENCE_CACHE_BUCKET` set, seven steps look in a bucket for a finished index

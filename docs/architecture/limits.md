@@ -49,9 +49,16 @@ plain. When you remove a limit, take its line out; when you find one, write it h
 **Files that broke off**
 
 - A packed file that breaks off stops the run before a step reads it
-  ([how](result-cache.md#packed-files-that-break-off)). Not noticed is one that breaks off exactly between two of its parts, or at its
-  very first byte. For a file that bgzip made, the log of the step has a warning then.
-- Files packed with zstd are left to the program, and a file that is not packed is taken as it is. Check such a download before you use it.
+  ([how](result-cache.md#packed-files-that-break-off)). One that breaks off exactly between two of its parts, or at its very first byte, is
+  used. The log of the step has a warning for an empty file and for one that bgzip made. An empty file is not refused, because fastp writes
+  one when it has nothing to write.
+- A file that a person copied and that is not packed, or is packed with zstd, is taken as it is. Compare its size with the original.
+- A download is compared with the length that the server announces ([how](result-cache.md#downloads-that-break-off)). Without one, which is
+  rare, only a packed file shows that it broke off.
+- Of what a version before this check downloaded, these are not noticed: a plain `.tar` archive that broke off between two of its files, a
+  `.gz` file that was unpacked on arrival and broke off exactly between two of its parts, example data that is unpacked (the same) or gets
+  renamed columns (the two tables of `deseq2`, wherever they broke off), and a result of S3 Download without the AWS CLI. Delete
+  `.bionodulo/url_cache` in the workspace, or force the step, when in doubt.
 - In a folder with more than 200,000 files not every packed file is looked at. The log of the step says so.
 
 ## Stored results

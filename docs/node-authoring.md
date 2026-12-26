@@ -316,6 +316,12 @@ breaks off stops the step
   transfer has ended.
 - A step that brings files into the workflow itself calls `require_whole`
   (`bionodulo/nodes/packed_files.py`), as the input steps do.
+- A step that downloads with `urllib` reads the answer through `pieces`
+  (`bionodulo/core/downloads.py`). A connection that ends early is no error to
+  `urllib`, and a plain table then looks whole. httpx raises by itself, and so does
+  curl when its exit code is looked at (`--fail`, and `pipefail` in a pipe). Show it
+  with a server that breaks off, as `tests/test_downloads_are_whole.py` does
+  ([how it works](architecture/result-cache.md#downloads-that-break-off)).
 
 ## Helper scripts and code
 
