@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import codecs
-import csv
+from collections import Counter
 from datetime import date, datetime, timezone
 import hashlib
 import json
@@ -12,6 +12,8 @@ import re
 from typing import Any
 
 from bionodulo.nodes.base import BaseNode
+from bionodulo.nodes.builtin.data_transform_family.adapter import RepeatedNameError, unique_pairs
+from bionodulo.nodes.builtin.data_transform_family.table_rows import BYTE_ORDER_MARK, read_rows, take_mark
 
 
 BIO_NODULO_BASELINE_COMMIT = "a32a426c03ce4c925bf7dcdbd2cf08fbdedd55e9"
@@ -192,8 +194,12 @@ def _read_text_or_literal(value: Any, *, label: str) -> str:
     if found:
         if not path.is_file():
             raise ValueError(f"{label} path is not a file: {text}")
-        return path.read_text(encoding="utf-8")
-    return text
+        text = path.read_text(encoding="utf-8")
+    return text.removeprefix(BYTE_ORDER_MARK)
+
+
+def _load_json(text: str) -> Any:
+    return json.loads(text, object_pairs_hook=unique_pairs)
 
 
 def _parse_scalar(value: str) -> Any:
@@ -223,13 +229,15 @@ def _parse_structured_or_scalar(value: str) -> Any:
         return _parse_scalar(value)
 
     try:
-        return json.loads(stripped)
+        return _load_json(stripped)
     except json.JSONDecodeError:
         pass
 
     if stripped[0] in {"[", "{"} or "\n" in stripped:
         try:
             return _load_yaml(stripped)
+        except RepeatedNameError:
+            raise
         except ValueError:
             pass
 
@@ -326,8 +334,32 @@ def _load_yaml(text: str) -> Any:
         import yaml  # type: ignore[import-untyped]
     except ImportError as exc:
         raise RuntimeError(f"YAML operations require PyYAML {PYYAML_VERSION}") from exc
+
+    class UniqueNames(yaml.SafeLoader):  # type: ignore[misc]
+        """Refuses a name that is there twice, of which PyYAML keeps the last without a word.
+
+        It looks at the names as they are written: later the ones that a merge
+        (<<) brings in stand among them, and those may be there twice.
+        """
+
+        def compose_mapping_node(self, anchor: Any) -> Any:
+            node = super().compose_mapping_node(anchor)
+            seen = set()
+            for key, _value in node.value:
+                if not isinstance(key, yaml.ScalarNode) or key.tag == "tag:yaml.org,2002:merge":
+                    continue
+                if (key.tag, key.value) in seen:
+                    raise RepeatedNameError(
+                        f"Line {key.start_mark.line + 1} of the YAML has the name {key.value!r} for the second time, "
+                        "and only one of the two could be kept: rename one"
+                    )
+                seen.add((key.tag, key.value))
+            return node
+
     try:
-        return yaml.safe_load(text)
+        return yaml.load(text, Loader=UniqueNames)
+    except RepeatedNameError:
+        raise
     except Exception as exc:  # pragma: no cover - exact exception type depends on PyYAML.
         raise ValueError(f"Invalid YAML: {exc}") from exc
 
@@ -379,15 +411,17 @@ def _nested_row(row: dict[str, str], separator: str) -> dict[str, Any]:
 
     nested: dict[str, Any] = {}
     for key, value in row.items():
-        parts = [part for part in key.split(separator) if part]
-        if not parts:
-            continue
+        parts = [part for part in key.split(separator) if part] or [key]
         current = nested
         for part in parts[:-1]:
             existing = current.setdefault(part, {})
             if not isinstance(existing, dict):
                 raise ValueError(f"Cannot nest CSV column under scalar key: {key}")
             current = existing
+        if parts[-1] in current:
+            raise ValueError(
+                f"Column {key!r} has the same place in the JSON as another column: rename it or change nest_separator"
+            )
         current[parts[-1]] = value
     return nested
 
@@ -583,6 +617,7 @@ class _ReadFileContract(UtilityFileFormatNode):
     SEARCH_ALIASES = ["read file", "load text", "file content", "text file", "open file"]
     RETURN_TYPES = ("STRING", "STRING", "INT")
     RETURN_NAMES = ("content", "lines", "line_count")
+    CACHE_VERSION = "1.0.0-without-mark"
     REQUIRES_EXTERNAL_TOOLS = False
 
     @classmethod
@@ -607,7 +642,7 @@ class _ReadFileContract(UtilityFileFormatNode):
         if not path.is_file():
             raise ValueError(f"file_path is not a file: {file_path}")
 
-        content = path.read_text(encoding=encoding)
+        content = path.read_text(encoding=encoding).removeprefix(BYTE_ORDER_MARK)
         split_lines = content.splitlines()
         display_lines = list(split_lines)
         while display_lines and display_lines[-1] == "":
@@ -628,6 +663,7 @@ class _WriteFileContract(UtilityFileFormatNode):
     SEARCH_ALIASES = ["write file", "save text", "file output", "write json", "export text"]
     RETURN_TYPES = ("STRING", "INT")
     RETURN_NAMES = ("file_path", "bytes_written")
+    CACHE_VERSION = "1.0.0-unique-names"
     REQUIRES_EXTERNAL_TOOLS = False
 
     @classmethod
@@ -679,7 +715,7 @@ class _WriteFileContract(UtilityFileFormatNode):
             output = content
         elif output_format == "json":
             try:
-                output = json.dumps(json.loads(content), indent=2, sort_keys=True) + "\n"
+                output = json.dumps(_load_json(content), indent=2, sort_keys=True) + "\n"
             except json.JSONDecodeError as exc:
                 raise ValueError(f"Invalid JSON content: {exc}") from exc
         else:
@@ -700,6 +736,7 @@ class _JSONOperationsContract(UtilityFileFormatNode):
     SEARCH_ALIASES = ["json", "parse json", "json field", "json extract", "json set", "json validate"]
     RETURN_TYPES = ("STRING", "STRING", "BOOLEAN")
     RETURN_NAMES = ("result_json", "value", "valid")
+    CACHE_VERSION = "1.0.0-unique-names"
     REQUIRES_EXTERNAL_TOOLS = False
 
     @classmethod
@@ -727,7 +764,8 @@ class _JSONOperationsContract(UtilityFileFormatNode):
         indent = int(kwargs.get("indent", 2))
 
         try:
-            data = json.loads(json_text)
+            # The text of a valid file is handed on as it is, so a repeated name loses nothing there.
+            data = json.loads(json_text) if operation == "validate" else _load_json(json_text)
         except json.JSONDecodeError as exc:
             if operation == "validate":
                 return ("", f"Invalid JSON: {exc}", False)
@@ -758,7 +796,7 @@ class _JSONOperationsContract(UtilityFileFormatNode):
                 raise ValueError("key is required for set operation")
             raw_value = str(kwargs.get("value", ""))
             try:
-                parsed_value = json.loads(raw_value)
+                parsed_value = _load_json(raw_value)
             except json.JSONDecodeError:
                 parsed_value = raw_value
             return (json.dumps(_set_path(data, key, parsed_value), sort_keys=True), raw_value, True)
@@ -785,6 +823,7 @@ class _YMLOperationsContract(UtilityFileFormatNode):
     SEARCH_ALIASES = ["yaml", "yml", "parse yaml", "yaml field", "config", "yaml extract"]
     RETURN_TYPES = ("STRING", "STRING", "BOOLEAN")
     RETURN_NAMES = ("result_yaml", "value", "valid")
+    CACHE_VERSION = "1.0.0-unique-names"
     REQUIRES_EXTERNAL_TOOLS = False
 
     @classmethod
@@ -863,6 +902,7 @@ class _CSVToJSONContract(UtilityFileFormatNode):
     SEARCH_ALIASES = ["csv", "tsv", "json", "csv to json", "table to json", "convert csv"]
     RETURN_TYPES = ("JSON", "STRING", "INT")
     RETURN_NAMES = ("json_file", "preview_json", "record_count")
+    CACHE_VERSION = "1.0.0-every-column"
     REQUIRES_EXTERNAL_TOOLS = False
 
     @classmethod
@@ -907,16 +947,28 @@ class _CSVToJSONContract(UtilityFileFormatNode):
         pretty = _bool_input(kwargs.get("pretty", True), default=True)
 
         with path.open("r", encoding="utf-8", newline="") as handle:
-            reader = csv.DictReader(handle, delimiter=delimiter)
-            if not reader.fieldnames:
+            take_mark(handle)
+            table = read_rows(handle, delimiter)
+            header = next(table, None)
+            if header is None or not header.cells:
                 raise ValueError("csv_file must include a header row")
+            columns = header.cells
+            twice = next((name for name, count in Counter(columns).items() if count > 1), None)
+            if twice is not None:
+                raise RepeatedNameError(
+                    f"csv_file has two columns named {twice!r}, and a JSON object keeps only one of them: rename one"
+                    if twice
+                    else "csv_file has two columns without a name, and a JSON object keeps only one of them: name them"
+                )
 
             rows: list[dict[str, Any]] = []
             keyed_rows: dict[str, dict[str, Any]] = {}
-            for raw_row in reader:
-                if None in raw_row:
+            for cells, _text, _number in table:
+                if not cells:
+                    continue
+                if len(cells) > len(columns):
                     raise ValueError("CSV row contains more fields than the header")
-                row = {str(column): "" if value is None else value for column, value in raw_row.items()}
+                row = dict(zip(columns, [*cells, *[""] * (len(columns) - len(cells))], strict=True))
                 if key_column and key_column not in row:
                     raise ValueError(f"key_column not found in CSV header: {key_column}")
                 converted = _nested_row(row, nest_separator)
@@ -945,7 +997,7 @@ class _CSVToJSONContract(UtilityFileFormatNode):
         output_path = self.PLAN_OUTPUTS(kwargs, output_root)[0]
         output_path.parent.mkdir(parents=True, exist_ok=True)
         json_kwargs: dict[str, Any] = {"indent": 2} if pretty else {"separators": (",", ":")}
-        output_path.write_text(json.dumps(data, **json_kwargs) + "\n", encoding="utf-8")
+        output_path.write_text(json.dumps(data, **json_kwargs) + "\n", encoding="utf-8", newline="\n")
         preview_json = json.dumps(preview, **json_kwargs)
 
         return (str(output_path), preview_json, record_count)

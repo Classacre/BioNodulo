@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .adapter import (
+    COMMENT_LINES,
     OUTPUT_TYPES,
     PythonDataTransformNode,
     as_number,
@@ -32,7 +33,7 @@ class SortFileNode(PythonDataTransformNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("sorted_file",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/functions.html#sorted"
-    CACHE_VERSION = "2.0.0-rows-as-they-are"
+    CACHE_VERSION = "2.0.0-every-digit"
     UPSTREAM_SOURCE = "built-in sorted stability; Lib/csv.py"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
@@ -46,7 +47,10 @@ class SortFileNode(PythonDataTransformNode):
             "required": {
                 "file": (
                     "FILE",
-                    {"description": "Delimited text file; lines of comment above the table, which begin with #, stay there"},
+                    {
+                        "description": f"Delimited text file. {COMMENT_LINES}. The ### lines between the rows of a "
+                        "GFF3 file become one below the rows when these change their order"
+                    },
                 ),
                 "sort_column": (
                     "STRING",

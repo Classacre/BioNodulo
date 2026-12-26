@@ -101,6 +101,7 @@ class AISequenceClassificationNode(BaseNode):
     REQUIRED_CONDA_PACKAGES = ["numpy", "biopython", "torch", "transformers"]
     EXPERIMENTAL = True
     VERSION = TRANSFORMERS_VERSION
+    CACHE_VERSION = f"{TRANSFORMERS_VERSION}-unix-line-ends"
     DOCUMENTATION_URL = TRANSFORMERS_DOCUMENTATION_URL
     GIT_URL = TRANSFORMERS_SOURCE_URL
     GIT_COMMIT = TRANSFORMERS_SOURCE_COMMIT
@@ -252,7 +253,7 @@ class AISequenceClassificationNode(BaseNode):
             "disclaimer": disclaimer,
         }
 
-        json_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        json_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
         _write_classifications_csv(
             csv_path,
             filtered_predictions,
@@ -461,7 +462,7 @@ def _write_classifications_csv(
     scientific_prediction: bool | None,
 ) -> None:
     with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle)
+        writer = csv.writer(handle, lineterminator="\n")
         writer.writerow(
             [
                 "status",

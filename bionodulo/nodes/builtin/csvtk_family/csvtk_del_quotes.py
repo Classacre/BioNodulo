@@ -26,6 +26,7 @@ class CsvtkDelQuotesNode(CsvtkBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('csvtk_del_quotes.out',)
+    CACHE_VERSION = '0.31.0-whole-rows'
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -34,7 +35,7 @@ class CsvtkDelQuotesNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char. The quotes around a cell go also where the cell holds quotes itself: that is for a program that takes quotes for text, such as a reader of GTF files. A cell with the delimiter in it keeps them. The step stops at a cell that could not be read back: one with a line break, or with quotes and the delimiter."}),
 
             },
             "optional": {
@@ -81,3 +82,10 @@ class CsvtkDelQuotesNode(CsvtkBase):
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('table', "")))
         return command
+
+    @classmethod
+    def changed_cells(cls, table: Path, delimiter: str, comment: str, result: Any) -> str | None:
+        from ._rewritten_cells import refuse_a_cell_that_needs_its_quotes
+
+        refuse_a_cell_that_needs_its_quotes(table, delimiter, comment)
+        return None

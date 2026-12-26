@@ -34,7 +34,7 @@ class CsvtkFixQuotesNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are copied as they are; see comment_char."}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are copied as they are; see comment_char. Every quote is taken for text: a cell whose quotes are doubled already gets them doubled again and has another value then. Use it only for a table in which they are not, such as a GTF file."}),
 
             },
             "optional": {
@@ -82,3 +82,9 @@ class CsvtkFixQuotesNode(CsvtkBase):
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('table', "")))
         return command
+
+    @classmethod
+    def changed_cells(cls, table: Path, delimiter: str, comment: str, result: Any) -> str | None:
+        from ._rewritten_cells import quotes_doubled_again
+
+        return quotes_doubled_again(table, delimiter, comment)

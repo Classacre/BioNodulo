@@ -29,7 +29,7 @@ class FormatConverterNode(PythonDataTransformNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("converted_file",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/csv.html"
-    CACHE_VERSION = "2.0.0-cells-as-they-are"
+    CACHE_VERSION = "2.0.0-json-cells"
     UPSTREAM_SOURCE = "Lib/csv.py; Lib/json"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
