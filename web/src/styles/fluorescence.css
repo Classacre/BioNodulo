@@ -38,9 +38,10 @@
 /* The found letters stand on a tint of the accent, whatever the line's colour. */
 :root[data-palette="fluorescence"] .search-highlight { color: var(--text); }
 
-/* A count on a tint of its own colour, and one on the border colour. */
+/* A count on a tint of its own colour; a count on the border colour and the
+   dash of an empty cell on a changed row, both lighter than any panel. */
 :root[data-palette="fluorescence"] .run-filter.is-failed[aria-checked='true'] .run-filter-count { background: var(--surface); }
-:root[data-palette="fluorescence"] .console-log-group-count { color: var(--text-2); }
+:root[data-palette="fluorescence"] :is(.console-log-group-count, .diff-empty) { color: var(--text-2); }
 
 /* The canvas is a little lighter than the one frame titles are fitted to
    (FRAME_CANVAS in utils/typeColors.ts): one step more towards white. */
