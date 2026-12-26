@@ -20,7 +20,6 @@ import { useOlderRuns } from '../runs/useOlderRuns';
 import { linkedInputs } from './bulkParams';
 import { closeModal, MODALS, type ModalArgs, type OpenModal } from './modalRegistry';
 import { useBulkParamApply } from './useBulkParamApply';
-import { useRestoreVersion } from './useRestoreVersion';
 
 /** What a modal does to the editor, as the shell offers it when the modal acts. */
 function editor<K extends keyof CommandServices>(name: K): CommandServices[K] {
@@ -58,13 +57,6 @@ function BulkParams({ workflow, objectInfo, args, onClose }: {
   const { nodes, apply } = useBulkParamApply(level.nodes, nodeIds, commit);
   const Modal = MODALS.bulkParams.component;
   return <Modal nodes={nodes} objectInfo={objectInfo} linked={linked} onApply={apply} onClose={onClose} />;
-}
-
-/** The saved versions of the shared workflow; restoring one replaces the open workflow for everyone in the room. */
-function Versions({ workflow, onClose }: { workflow: Workflow; onClose: () => void }) {
-  const restore = useRestoreVersion(workflow, next => editor('replaceOpenWorkflow')(next));
-  const Modal = MODALS.versions.component;
-  return <Modal workflowId={workflow.id ?? ''} isOpen onClose={onClose} onRestore={restore} />;
 }
 
 function ExclusiveModal({ open, workflow, objectInfo }: { open: OpenModal; workflow: Workflow; objectInfo: ObjectInfo }) {
@@ -136,8 +128,11 @@ function ExclusiveModal({ open, workflow, objectInfo }: { open: OpenModal; workf
       const Modal = MODALS.invite.component;
       return <Modal onClose={close} />;
     }
-    case 'versions':
-      return <Versions workflow={workflow} onClose={close} />;
+    case 'versions': {
+      const Modal = MODALS.versions.component;
+      // Another workflow on screen (a draft that got its row, say) has versions of its own.
+      return <Modal key={workflow.id} workflow={workflow} objectInfo={objectInfo} onClose={close} />;
+    }
     case 'audit': {
       const Modal = MODALS.audit.component;
       return <Modal workflowId={workflow.id ?? ''} isOpen onClose={close} />;

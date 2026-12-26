@@ -1,11 +1,8 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModalHost } from '../features/modals/ModalHost';
 import { getDefaultStore } from 'jotai';
 import { activeModalAtom, closeModal, openModal } from '../features/modals/modalRegistry';
-import { useRestoreVersion } from '../features/modals/useRestoreVersion';
-import { foreignContent } from '../features/runs/foreignContent';
-import { collabRoom, type CollabRoomSync } from '../state/collabSession';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { openWorkflowAtom } from '../state/openTab';
 import type { Workflow } from '../types';
@@ -169,88 +166,5 @@ describe('what a modal shows and does', () => {
     render(<ModalHost />);
     act(() => openModal('export'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  });
-});
-
-describe('useRestoreVersion', () => {
-  afterEach(() => { collabRoom.current = null; });
-
-  it('replaces the graph and hands the result to the open room', () => {
-    const replaceWorkflow = vi.fn();
-    collabRoom.current = { replaceWorkflow, canWrite: () => true } as unknown as CollabRoomSync;
-    const updateWorkflow = vi.fn();
-    const { result } = renderHook(() => useRestoreVersion(workflow, updateWorkflow));
-
-    result.current({ nodes: { a: workflow.nodes[0] }, edges: [], groups: {} });
-    result.current(null);
-
-    expect(updateWorkflow).toHaveBeenCalledTimes(1);
-    const restored = updateWorkflow.mock.calls[0][0] as Workflow;
-    expect(restored.id).toBe('wf');
-    expect(restored.nodes.map(node => node.id)).toEqual(['a']);
-    expect(replaceWorkflow).toHaveBeenCalledWith(restored);
-  });
-
-  it('refuses a viewer, who may not change the room, and says why', () => {
-    dismissAllNotifications();
-    const replaceWorkflow = vi.fn();
-    collabRoom.current = { replaceWorkflow, canWrite: () => false } as unknown as CollabRoomSync;
-    const updateWorkflow = vi.fn();
-    const { result } = renderHook(() => useRestoreVersion(workflow, updateWorkflow));
-    result.current({ nodes: { a: workflow.nodes[0] }, edges: [] });
-    expect(updateWorkflow).not.toHaveBeenCalled();
-    expect(replaceWorkflow).not.toHaveBeenCalled();
-    expect(getNotificationsSnapshot().map(item => item.title)).toEqual([
-      'You joined as a viewer: only an editor can restore a version.',
-    ]);
-    dismissAllNotifications();
-  });
-
-  it('restores the groups of a version an older editor saved as frames', () => {
-    const updateWorkflow = vi.fn();
-    const { result } = renderHook(() => useRestoreVersion(workflow, updateWorkflow));
-    result.current({
-      nodes: { a: { ...workflow.nodes[0], position: [20, 60] } }, edges: [],
-      groups: { g: { id: 'g', name: 'Older frame', position: [0, 0], width: 400, height: 300, color: '#22c55e', collapsed: false } },
-    });
-    const restored = updateWorkflow.mock.calls[0][0] as Workflow;
-    expect('groups' in restored).toBe(false);
-    expect(restored.nodes.map(node => [node.id, node.type, node.parentId])).toEqual([['g', 'group', undefined], ['a', workflow.nodes[0].type, 'g']]);
-    expect(restored.nodes[0].ui).toMatchObject({ title: 'Older frame', color: '#22c55e' });
-  });
-
-  it('restores into the tab alone when no room is open', () => {
-    const updateWorkflow = vi.fn();
-    const { result } = renderHook(() => useRestoreVersion(workflow, updateWorkflow));
-    result.current({ nodes: {}, edges: [], groups: {} });
-    expect(updateWorkflow.mock.calls[0][0].nodes).toEqual([]);
-  });
-
-  it('leaves out links the editor cannot use, inside subgraphs too, and says how many', async () => {
-    dismissAllNotifications();
-    const replaceWorkflow = vi.fn();
-    collabRoom.current = { replaceWorkflow, canWrite: () => true } as unknown as CollabRoomSync;
-    const updateWorkflow = vi.fn();
-    const { result } = renderHook(() => useRestoreVersion(workflow, updateWorkflow));
-    const good = { id: 'g', from: { node: 'x', output: 'o' }, to: { node: 'x', input: 'i' } };
-    const inner = { nodes: [{ id: 'x', type: 'debug' }], edges: [good, { id: 'half', from: { node: 'x', output: 'o' } }] };
-    result.current({ nodes: { s: { id: 's', type: 'subgraph', position: [0, 0], params: { workflow: inner } } }, edges: ['junk'] });
-
-    const restored = updateWorkflow.mock.calls[0][0] as Workflow;
-    expect(restored.edges).toEqual([]);
-    expect((restored.nodes[0].params.workflow as Workflow).edges).toEqual([good]);
-    expect(replaceWorkflow).toHaveBeenCalledWith(restored);
-    await waitFor(() => expect(getNotificationsSnapshot()).toEqual([expect.objectContaining({ id: 'dropped-links:wf', tone: 'warning' })]));
-    dismissAllNotifications();
-  });
-
-  it('leaves a restored version that differs to a press of Run, not to a queue mode', () => {
-    foreignContent.clear('wf');
-    const { result } = renderHook(() => useRestoreVersion(workflow, vi.fn()));
-    result.current({ nodes: Object.fromEntries(workflow.nodes.map(node => [node.id, node])), edges: workflow.edges, groups: {} });
-    expect(foreignContent.has('wf')).toBe(false);
-    result.current({ nodes: { a: workflow.nodes[0] }, edges: [], groups: {} });
-    expect(foreignContent.has('wf')).toBe(true);
-    foreignContent.clear('wf');
   });
 });

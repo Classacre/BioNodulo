@@ -3,7 +3,7 @@
 // person does with their other tabs stays with their own backend. The API
 // client is the real one: these tests read where each request goes.
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCollabHost } from '../api/remoteBase';
@@ -12,13 +12,14 @@ import AuditLog from '../collab/AuditLog';
 import ShareDialog from '../collab/ShareDialog';
 import UserList from '../collab/UserList';
 import type { LivePresenceUser } from '../collab/types';
-import VersionHistory from '../collab/VersionHistory';
+import { setCommandContext, type CommandContext } from '../commands/context';
+import VersionsDialog from '../features/versions/VersionsDialog';
+import { resolveDialog, getDialogSnapshot } from '../state/dialogs';
 import { collabSessionAtom, IDLE_COLLAB_SESSION } from '../state/collabSession';
+import type { Workflow } from '../types';
 import '../i18n';
 
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
-const asked = vi.hoisted(() => ({ confirmDialog: vi.fn(async () => true), promptDialog: vi.fn(async () => 'before the review') }));
-vi.mock('../components/ui', async importOriginal => ({ ...await importOriginal<object>(), ...asked }));
 
 const TUNNEL = 'https://anyone.trycloudflare.com';
 const host = { base: TUNNEL, guest: { token: 'GUEST', user: { id: 'guest-1', name: 'Grace', color: '#123456' } } };
@@ -30,7 +31,7 @@ const requests = () => sent.map(({ method, to, path }) => `${method} ${to} ${pat
 
 const version = (id: string) => ({
   id, workflow_id: 'w', user_id: 'guest-1', user_name: 'Grace', name: id, auto_save: false, node_count: 1, edge_count: 0,
-  created_at: '2026-12-01T10:00:00Z',
+  created_at: '2026-12-01T10:00:00Z', savedAt: '2026-12-01T10:00:00Z', savedBy: null, automatic: false, nodeCount: 1, edgeCount: 0,
 });
 
 beforeEach(() => {
@@ -50,13 +51,13 @@ beforeEach(() => {
       method: init.method ?? 'GET', to: url.startsWith(TUNNEL) ? 'tunnel' : 'own', path,
       token: new Headers(init.headers).get('Authorization')?.replace('Bearer ', ''), body: String(init.body ?? ''),
     });
-    const body = path.endsWith('/versions') ? { versions: [version('v2'), version('v1')] }
-      : path.includes('/diff/') ? { nodes_added: [], nodes_removed: [], nodes_modified: [], edges_added: [], edges_removed: [], summary: '' }
+    const body = /versions(\?|$)/.test(path) ? { versions: [version('v2'), version('v1')], version: null, next_in: 0 }
+      : /versions\/v\d$/.test(path) ? { ...version('v2'), definition: { nodes: [], edges: [] } }
         : path.includes('/shares/') ? { shares: [
           { id: 's-me', workflow_id: path.split('/').at(-1), user_id: 'guest-1', role: 'owner' },
           { id: 's-lin', workflow_id: path.split('/').at(-1), user_id: 'lin', role: 'viewer' },
         ] }
-          : { entries: [], snapshot: {} };
+          : { entries: [], snapshot: { nodes: {}, edges: {} } };
     return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }));
 });
@@ -70,19 +71,43 @@ afterEach(() => {
 const arrived = (request: string) => waitFor(() => expect(requests()).toContain(request));
 const press = (name: string, at = 0) => fireEvent.click(screen.getAllByRole('button', { name })[at]);
 
-/** Everything the version sheet can ask. */
+/** Everything the Versions dialog can ask: of a workflow of one's own at the own backend, of a joined one at its host. */
 async function useVersions(workflowId: string, to: Sent['to']) {
-  const view = render(<VersionHistory workflowId={workflowId} isOpen onClose={() => undefined} onRestore={() => undefined} />);
+  const workflow = { id: workflowId, version: '2.0', app: 'bionodulo', name: 'W', description: '', nodes: [{ id: 'n', type: 'x', position: [0, 0], params: {} }], edges: [], outputs: {} } as Workflow;
+  setCommandContext({ services: { getActiveWorkflow: () => workflow, replaceOpenWorkflow: () => undefined } } as unknown as CommandContext);
+  const [list, one] = to === 'tunnel'
+    ? [`/api/collab/workflows/${workflowId}/versions`, '/api/collab/versions/v2']
+    : ['/api/workflow_versions', '/api/workflow_versions/v2'];
+  const answered = async (value: string | boolean) => {
+    await waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    act(() => resolveDialog(getDialogSnapshot()[0].id, value));
+  };
+  // One thing at a time: the buttons wait for the answer to the last one.
+  const free = (name: string) => waitFor(() => expect(screen.getAllByRole('button', { name })[0]).toBeEnabled());
+  const view = render(<VersionsDialog workflow={workflow} objectInfo={{}} onClose={() => undefined} />);
   await screen.findByText('v2');
-  press('+ Save');
-  await arrived(`POST ${to} /api/collab/workflows/${workflowId}/versions`);
-  press('Diff');
-  await arrived(`GET ${to} /api/collab/versions/v1/diff/v2`);
+  press('Save with a name');
+  await answered('before the review');
+  await arrived(`POST ${to} ${list}`);
+  await free('Rename');
+  press('Rename');
+  await answered('another word');
+  await arrived(`PUT ${to} ${one}`);
+  await free('Compare with now');
+  press('Compare with now');
+  await arrived(`GET ${to} ${one}`);
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Close' })).at(-1)!);
+  await free('Delete');
   press('Delete');
-  await arrived(`DELETE ${to} /api/collab/versions/v2`);
+  await answered(true);
+  await arrived(`DELETE ${to} ${one}`);
+  await free('Restore');
   press('Restore');
-  await arrived(`POST ${to} /api/collab/versions/v2/restore`);
+  if (to === 'tunnel') await arrived(`POST ${to} ${one}/restore`);
+  else await waitFor(() => expect(sent.filter(request => request.body.includes('before_restore'))).toHaveLength(1));
+  await waitFor(() => expect(getDialogSnapshot()).toHaveLength(0));
   view.unmount();
+  setCommandContext(null);
 }
 async function useAudit(workflowId: string, to: Sent['to']) {
   const view = render(<AuditLog workflowId={workflowId} isOpen onClose={() => undefined} />);

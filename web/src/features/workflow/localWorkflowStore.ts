@@ -36,7 +36,11 @@ export interface LocalTabs {
 interface StoredRecord {
   workflows: Workflow[];
   revisions: Record<string, string>;
+  savedAt?: string;
 }
+
+/** A workflow as the record held it, and what a write put in its place. */
+export type Replaced = [stored: Workflow, now: OpenWorkflow];
 
 function isStoredWorkflow(value: unknown): value is Workflow & { id: string } {
   const wf = value as Workflow | null;
@@ -52,8 +56,9 @@ function readRecord(): StoredRecord | null {
   try {
     const raw = localStorage.getItem(LOCAL_WORKFLOWS_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { workflows?: unknown; revisions?: unknown };
+    const parsed = JSON.parse(raw) as { workflows?: unknown; revisions?: unknown; savedAt?: string };
     return {
+      savedAt: parsed.savedAt,
       workflows: Array.isArray(parsed.workflows) ? parsed.workflows.filter(isStoredWorkflow) : [],
       revisions: parseRevisions(parsed.revisions),
     };
@@ -115,12 +120,15 @@ export class LocalWorkflowWriter {
   /**
    * `onWritten` hears the outcome of every write; `loaded` is what the record
    * already holds. `onElsewhere` hears which of this window's tabs another
-   * window has stored a newer version of, whenever that changes.
+   * window has stored a newer version of, whenever that changes. `onReplaced`
+   * hears what a write put something else in the place of: each workflow as
+   * the record held it and as it holds it now, and when it was last written.
    */
   constructor(
     private readonly onWritten: (ok: boolean) => void,
     loaded: LocalTabs | null = null,
     private readonly onElsewhere: (ids: ReadonlySet<string>) => void = () => undefined,
+    private readonly onReplaced?: (replaced: Replaced[], savedAt?: string) => void,
   ) {
     this.stored = loaded;
     for (const wf of loaded?.workflows ?? []) {
@@ -191,6 +199,7 @@ export class LocalWorkflowWriter {
     const held = new Map<string, Held>();
     const behind = new Set<string>();
     const mine: Workflow[] = [];
+    const replaced: Replaced[] = [];
     for (const wf of pending.workflows) {
       const key = workflowSaveKey(wf);
       const before = this.held.get(wf.id);
@@ -200,6 +209,7 @@ export class LocalWorkflowWriter {
         // Not in the record (new here, or closed in another window), or as
         // this window last left it.
         const revision = before && before.key === key ? before.revision : this.nextRevision();
+        if (stored && revision !== storedRevision) replaced.push([stored, wf]);
         mine.push(wf);
         revisions[wf.id] = revision;
         held.set(wf.id, { revision, key });
@@ -246,6 +256,7 @@ export class LocalWorkflowWriter {
       this.held.clear();
       for (const [id, value] of held) this.held.set(id, value);
       this.setBehind(behind);
+      if (replaced.length > 0) this.onReplaced?.(replaced, record?.savedAt);
     }
     this.lastFailed = !ok;
     this.onWritten(ok);

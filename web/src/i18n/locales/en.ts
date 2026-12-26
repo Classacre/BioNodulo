@@ -975,8 +975,11 @@ const en = {
     userListKickUser: 'Kick user',
     shareDialogTitle: 'Share workflow',
     commentsTitle: 'Comments',
-    versionHistoryTitle: 'Version history',
     inviteTitle: 'Invite collaborator',
+  },
+  versions: {
+    title: 'Versions',
+    description: 'See the earlier states of this workflow and go back to one',
   },
   resolveReport: {
     checkFailed: 'Could not check workflow dependencies. Try again before running.',
