@@ -8,7 +8,9 @@ and then compares each stored result with the bytes it was stored with.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
+import shutil
 import threading
 import time
 from collections.abc import Callable
@@ -322,6 +324,104 @@ async def test_a_sub_workflow_in_a_loop_gives_every_item_files_of_its_own(
         assert [path.with_name("result.idx").read_text(encoding="utf-8").strip("[]'") for path in files] == items
 
 
+async def _loop_over_a_sub_workflow(
+    tmp_path: Path, items: list[str], inner: dict[str, Any], classes: dict[str, Any], **call: Any
+) -> dict[str, Any]:
+    (tmp_path / "workflows").mkdir(exist_ok=True)
+    (tmp_path / "workflows" / "inner.json").write_text(json.dumps({"name": "inner", **inner}), encoding="utf-8")
+    classes = {
+        "foreach": builtin_node_class("foreach"),
+        "sub_workflow": builtin_node_class("sub_workflow"),
+        "item": as_step(lambda folder, value=None, **_: {"item": value}, stored=False),
+        **classes,
+    }
+    sub_workflow = {
+        "id": "call", "type": "sub_workflow", "params": {"workflow_path": "inner"}, "outputs": {"outputs": {}}, **call
+    }  # fmt: skip
+    return await executor_for(tmp_path, classes).execute(
+        "run",
+        {
+            "nodes": [{"id": "loop", "type": "foreach", "params": {"items": items}}, node("item"), sub_workflow],
+            "edges": [
+                edge("loop", "item", "value", "iteration"),
+                edge("item", "call", "inputs"),
+                edge("call", "loop", "body_result", "outputs"),
+            ],
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_step_that_looks_for_the_folder_of_its_run_finds_the_one_of_its_item(tmp_path: Path) -> None:
+    """As the campaign results step does when it is given no folder."""
+
+    class ReadsItsRun(Step):
+        EXECUTOR_CACHE_POLICY = "always_run"
+
+        def run(self, context: Any, **_: Any) -> dict[str, Any]:
+            made = Path(context.workspace_dir) / "runs" / context.run_id / "write" / "tool" / "result.txt"
+            return {"outputs": {"out": made.read_text(encoding="utf-8")}}
+
+    inner = {"nodes": [node("write", value="{{item}}"), node("read")], "edges": [edge("write", "read", "after")]}
+    result = await _loop_over_a_sub_workflow(
+        tmp_path, ["a", "b", "c"], inner, {"write": step(write_result), "read": ReadsItsRun}
+    )
+
+    assert result["status"] == "completed", result
+    outputs = [json.loads(text) for text in result["outputs"]["loop"]["results"]]
+    assert [each["read"]["out"].strip("[]'") for each in outputs] == ["a", "b", "c"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["run", "global"])
+async def test_an_item_that_failed_is_not_taken_for_one_that_got_through(tmp_path: Path, scope: str) -> None:
+    """Cache Control skips work only where the record of the run that did it says no step failed."""
+    worked: list[str] = []
+
+    def work(folder: Path, value: Any = None, **_: Any) -> str:
+        worked.append(str(value).strip("[]'"))
+        if len(worked) == 2:
+            raise RuntimeError("the second item fails")
+        return "done"
+
+    control = {
+        "id": "control", "type": "cache_control", "params": {"input": "{{item}}", "cache_scope": scope},
+        "outputs": {"output": {}},
+    }  # fmt: skip
+    result = await _loop_over_a_sub_workflow(
+        tmp_path,
+        ["a", "b", "b"],
+        {"nodes": [control, node("work")], "edges": [edge("control", "work", "value", "output")]},
+        {"cache_control": builtin_node_class("cache_control"), "work": step(work, stored=False)},
+        meta={"continue_on_fail": True},
+    )
+
+    assert result["status"] == "completed", result
+    assert worked == ["a", "b", "b"]
+
+
+@pytest.mark.asyncio
+async def test_items_of_a_restarted_run_never_take_the_files_of_each_other(tmp_path: Path, stored: Stored) -> None:
+    """The cloud worker brings the cache and the run's own folder to the new machine, not those of its Sub-Workflows.
+
+    The items of a parallel loop come in another order there, so one item
+    writes where the stored result of another says its file was.
+    """
+    inner = {"nodes": [node("write", value="{{item}}"), node("read")], "edges": [edge("write", "read", "file")]}
+    classes = {"write": step(write_result), "read": step(read_result, stored=False)}
+    result = await _loop_over_a_sub_workflow(tmp_path, ["a", "b"], inner, classes)
+    assert result["status"] == "completed", result
+    lost = list((tmp_path / "runs").glob("run_sub_*"))
+    assert len(lost) == 2
+    for folder in lost:
+        shutil.rmtree(folder)
+
+    result = await _loop_over_a_sub_workflow(tmp_path, ["b", "a"], inner, classes)
+    assert result["status"] == "completed", result
+    outputs = [json.loads(text) for text in result["outputs"]["loop"]["results"]]
+    assert [each["read"]["out"].strip("[]'") for each in outputs] == ["b", "a"]
+
+
 CHAIN = {
     "nodes": [node("first"), node("write"), node("read")],
     "edges": [edge("first", "write", out="passthrough"), edge("write", "read", "file")],
@@ -525,20 +625,30 @@ def test_a_bare_word_is_no_folder_of_the_run_the_app_was_started_in(
 
 
 @pytest.mark.asyncio
-async def test_runs_of_one_id_side_by_side_work_in_folders_of_their_own(tmp_path: Path) -> None:
+async def test_runs_of_one_id_side_by_side_get_an_id_and_a_folder_of_their_own(tmp_path: Path) -> None:
     folders: list[Path] = []
 
-    def where(folder: Path, **_: Any) -> str:
-        folders.append(folder)
-        return "x"
+    class Where(Step):
+        EXECUTOR_CACHE_POLICY = "always_run"
 
-    executor = executor_for(tmp_path, {"where": step(where, stored=False)})
+        def run(self, context: Any, **_: Any) -> dict[str, Any]:
+            folders.append(Path(context.node_dir))
+            assert Path(context.node_dir).parent == tmp_path / "runs" / context.run_id
+            return {"outputs": {"out": "x"}}
+
+    executor = executor_for(tmp_path, {"where": Where})
     workflow = {"nodes": [node("where")], "edges": []}
+    # A Sub-Workflow that is not to have the app's secrets starts its run on a copy of the executor.
     results = await asyncio.gather(
-        *(executor.execute(run_id, workflow) for run_id in ("run", "RUN", "run-run2", "run"))
-    )
+        *(each.execute(run_id, workflow) for each, run_id in (
+            (executor, "run"), (copy.copy(executor), "RUN"), (executor, "run-run2"), (copy.copy(executor), "run"),
+        ))
+    )  # fmt: skip
 
-    assert [result["run_id"] for result in results] == ["run", "RUN", "run-run2", "run"]
-    assert len({str(folder).casefold() for folder in folders}) == 4
-    assert "run_folder" not in results[0]["metadata"]
-    assert results[1]["metadata"]["run_folder"].casefold().startswith("run-run")
+    assert [result["status"] for result in results] == ["completed"] * 4, results
+    run_ids = [result["run_id"] for result in results]
+    assert run_ids[0] == "run"
+    assert len({run_id.casefold() for run_id in run_ids}) == len({str(folder).casefold() for folder in folders}) == 4
+    for run_id in run_ids:
+        record = json.loads((tmp_path / "runs" / run_id / "run_metadata.json").read_text(encoding="utf-8"))
+        assert record["run_id"] == run_id

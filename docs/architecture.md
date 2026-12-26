@@ -212,12 +212,15 @@ subgraph, loop or try/catch node keeps its own folder, because the steps in it
 are judged one by one.
 
 A run whose folder is already there (a cloud run started again on another
-machine) reads from the cache which folders the stored results lead into
-(`CacheStore.folders_in_use`). There only a step whose files such a result
-names or links to moves. The passes of a loop are written again in place, so the
-disk does not hold them twice. A run id that starts more than once in one app,
-which a Sub-Workflow step does for every item of the loop it stands in, gets a
-run folder of its own each time (`<run>_sub_<step>-run2`).
+machine) reads from the cache, once, which folders of all runs the stored
+results lead into (`CacheStore.folders_in_use`). There only a step whose files
+such a result names or links to moves, also when the files themselves did not
+come along: written again under the old name, they would pass for the old
+result. The passes of a loop are written again in place, so the disk does not
+hold them twice. A Sub-Workflow step starts a run for every item
+of the loop it stands in, each under the same id. From the second on each gets
+an id of its own (`<run>_sub_<step>-run2`), and with it a folder and a record,
+so a step that looks for the folder of its run finds its own.
 
 A retry also takes back the previews the failed attempt registered. The editor
 drops them when it hears `node_retry`, for the step and for every step inside

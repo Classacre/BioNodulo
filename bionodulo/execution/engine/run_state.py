@@ -271,8 +271,6 @@ def start_run(
     }
     if subgraph_path:
         run_metadata["subgraph_path"] = subgraph_path
-    elif run_root.name != run_id:
-        run_metadata["run_folder"] = run_root.name
     if input_overrides:
         run_metadata["input_overrides"] = input_overrides
     if plan.resume is not None:
