@@ -202,8 +202,8 @@ the inputs, a class method `render_command(cls, inputs)` returns the list.
 
 ## The hooks, in the order they run
 
-These are class methods of a `CommandNode`. Do not override `run` for what one of
-them does.
+These are class methods of a `CommandNode`, and `CommandNode.run` calls them. Do not
+override `run` for what one of them does.
 
 | | Hook | What it is for | Runs in |
 | --- | --- | --- | --- |
@@ -271,8 +271,9 @@ A `BaseNode` has `async def run(self, **kwargs)`. `kwargs` holds the inputs and
 - A step that was cut off because its cloud machine was taken away starts in an
   empty folder on the next one. When the command makes the tool go on from the
   files it left, set `GOES_ON_FROM_OWN_FILES = True`, and the folder stays as it
-  was. Do not set it for a tool that refuses a folder it finds, or that takes a
-  half-written file for a finished one.
+  was (`_was_cut_off` in `bionodulo/execution/engine/node_runner.py`). Do not set
+  it for a tool that refuses a folder it finds, or that takes a half-written file
+  for a finished one.
 
 ### Files that no input is the path of
 
@@ -483,18 +484,20 @@ without a version counts as any version.
 - **An input that is added later** would move the key of every step that has it.
   When its default is what the tool did before, make it optional and name it in
   `KEYED_WHEN_CHANGED`. It then counts only when it is neither empty nor at its
-  default. The command leaves the option out in the same cases. Where an empty input
-  and its default mean different things, `IS_CHANGED` tells them apart, as for the
-  mitochondrial code of SnpEff.
-- `EXECUTOR_CACHE_POLICY = "always_run"` is for a step that has to run each time.
-  It hands a key on to the steps behind it that says what it was made from.
+  default (`without_unchanged_additions` in `node_policy.py`). The command leaves
+  the option out in the same cases. Where an empty input and its default mean
+  different things, `IS_CHANGED` tells them apart, as for the mitochondrial code of
+  SnpEff.
+- `EXECUTOR_CACHE_POLICY = "always_run"` is for a step that has to run each time
+  (`cache_policy` in `node_policy.py`). It hands a key on to the steps behind it
+  that says what it was made from.
 - A step of that kind which hands an input on unchanged names the output and the
-  input in `PASSES_ON`, for example `{"passthrough": "input"}`. The key of the
-  input then goes through it, and the step's own settings do not make the steps
-  behind it run again.
+  input in `PASSES_ON`, for example `{"passthrough": "input"}` (`passes_on` in
+  `made_from.py`). The key of the input then goes through it, and the step's own
+  settings do not make the steps behind it run again.
 - A step that runs another workflow as a run of its own sets
-  `STARTS_A_RUN = True`. Otherwise a change before it does not reach the steps in
-  that workflow.
+  `STARTS_A_RUN = True` (`starts_a_run` in `made_from.py`). Otherwise a change
+  before it does not reach the steps in that workflow.
 
 Seven steps share the genome index they build between cloud runs. Such a step has
 `reference_cache_id(inputs, tool_version)`, `TOOL_VERSION_COMMAND` and

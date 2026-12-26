@@ -88,10 +88,15 @@ A step runs in the Python of the app. What it imports beyond that goes into a
 
 ## Stop
 
-When a run is stopped, a step that only waits, for a clock, a file or the network,
-is broken off after half a second. It needs no code for that, in loops, groups and
-Sub-Workflows too (`until_stopped` in `bionodulo/execution/engine/scheduler.py`).
+When a run is stopped, a step whose `run` awaits and only waits, for a clock, a file
+or the network, is broken off after half a second. It needs no code for that, in
+loops, groups and Sub-Workflows too (`until_stopped` in
+`bionodulo/execution/engine/scheduler.py`).
 
+- A `run` without an `await` works in a thread (`execute_node` in `node_runner.py`
+  beside it). It is not broken off and holds up Stop until it is done. Wait with
+  `await asyncio.sleep(...)` and not with `time.sleep`. In long work ask
+  `context.cancel_event.is_set()` now and then, and return when it says yes.
 - To put something in order, use `finally` or watch `context.cancel_event`.
 - What the step returns or raises after it was broken off does not count. It is
   cancelled: nothing is stored, and no retry and no catch branch acts.
