@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -378,3 +379,86 @@ async def test_yaml_to_json_writes_unquoted_dates_as_text() -> None:
     result = await node.run(operation="to_json", yaml_input="run_date: 2024-01-01\nstarted: 2024-01-01 10:30:00\n")
 
     assert json.loads(result[0]) == {"run_date": "2024-01-01", "started": "2024-01-01T10:30:00"}
+
+
+async def _csv_to_json(folder: Path, content: str, **settings: Any) -> Any:
+    table = folder / "t.csv"
+    table.write_bytes(content.encode())
+    written = (await builtin_node_class("csv_to_json")().run(csv_file=str(table), context=SimpleNamespace(node_dir=folder), **settings))[0]
+    raw = Path(written).read_bytes()
+    assert b"\r" not in raw
+    return json.loads(raw)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("content", "settings", "message"),
+    [
+        ("id,cell,cell\nx,1,2\n", {}, "csv_file has two columns named 'cell'"),
+        (",id,\n1,x,2\n", {}, "csv_file has two columns without a name"),
+        ("id,m.depth,m..depth\nx,1,2\n", {"nest_separator": "."}, "Column 'm..depth' has the same place in the JSON as another"),
+        ("id,m.depth,m\nx,1,2\n", {"nest_separator": "."}, "Column 'm' has the same place in the JSON as another"),
+        ('id,cell\nx,"a\ny,b\n', {}, "Table row 2 has a cell that begins with a quote and is not closed"),
+    ],
+)
+async def test_csv_to_json_stops_where_it_would_lose_a_column_or_a_row(
+    tmp_path: Path, content: str, settings: dict[str, str], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        await _csv_to_json(tmp_path, content, **settings)
+
+
+@pytest.mark.asyncio
+async def test_csv_to_json_reads_past_a_byte_order_mark(tmp_path: Path) -> None:
+    content = "\ufeffid,cell\r\nx,1\r\n"
+
+    assert await _csv_to_json(tmp_path, content) == [{"id": "x", "cell": "1"}]
+    assert await _csv_to_json(tmp_path, content, key_column="id") == {"x": {"id": "x", "cell": "1"}}
+
+
+@pytest.mark.asyncio
+async def test_csv_to_json_keeps_the_column_without_a_name(tmp_path: Path) -> None:
+    # R and pandas write the names of the rows into such a column.
+    assert await _csv_to_json(tmp_path, ",a.b\nr1,1\n") == [{"": "r1", "a.b": "1"}]
+    assert await _csv_to_json(tmp_path, ",a.b\nr1,1\n", nest_separator=".") == [{"": "r1", "a": {"b": "1"}}]
+
+
+@pytest.mark.asyncio
+async def test_a_name_that_json_or_yaml_has_twice_is_named(tmp_path: Path) -> None:
+    json_text, yaml_text = '{"a": {"b": 1, "b": 2}}', "a: 1\nc: 3\na: 2\n"
+    json_step, yaml_step = builtin_node_class("json_operations")(), builtin_node_class("yaml_operations")()
+
+    for operation in ("parse", "keys"):
+        with pytest.raises(ValueError, match="has the name 'b' twice"):
+            await json_step.run(operation=operation, json_input=json_text)
+        with pytest.raises(ValueError, match="Line 3 of the YAML has the name 'a' for the second time"):
+            await yaml_step.run(operation=operation, yaml_input=yaml_text)
+    with pytest.raises(ValueError, match="has the name 'b' twice"):
+        await builtin_node_class("write_file")().run(
+            content=json_text, file_path="a.json", format="json", context=SimpleNamespace(node_dir=tmp_path)
+        )
+    with pytest.raises(ValueError, match="has the name 'b' twice"):
+        await yaml_step.run(operation="set", yaml_input="a: 1\n", key="a", value='{"b": 1, "b": 2}')
+    # Such a JSON text is valid, and validate hands it on as it is. YAML asks for unique names.
+    assert await json_step.run(operation="validate", json_input=json_text) == (json_text, "", True)
+    _text, problem, valid = await yaml_step.run(operation="validate", yaml_input=yaml_text)
+    assert not valid and "'a' for the second time" in problem
+
+
+@pytest.mark.asyncio
+async def test_a_name_that_a_yaml_merge_brings_in_may_be_there_already() -> None:
+    text = "base: &base {depth: 1, kind: x}\nrun:\n  <<: *base\n  depth: 2\n"
+
+    result = await builtin_node_class("yaml_operations")().run(operation="to_json", yaml_input=text)
+
+    assert json.loads(result[0])["run"] == {"depth": 2, "kind": "x"}
+
+
+@pytest.mark.asyncio
+async def test_a_byte_order_mark_is_no_part_of_a_text(tmp_path: Path) -> None:
+    given = tmp_path / "given"
+    given.write_text('{"a": 1}\n', encoding="utf-8-sig")
+
+    assert (await builtin_node_class("read_file")().run(file_path=str(given), encoding="utf-8"))[0] == '{"a": 1}\n'
+    assert (await builtin_node_class("json_operations")().run(operation="keys", json_input=str(given)))[1] == "a"
+    assert (await builtin_node_class("yaml_operations")().run(operation="keys", yaml_input=str(given)))[1] == "a"

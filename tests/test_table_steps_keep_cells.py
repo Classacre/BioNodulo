@@ -9,6 +9,7 @@ fails the last test until it stands on the list.
 
 from __future__ import annotations
 
+import ast
 import csv
 import io
 import json
@@ -130,9 +131,7 @@ class Case:
 
 
 STRICT = frozenset({COMMENTS, TWICE, SHORT, LONG})
-FIRST_LINE = "Split File takes the first line of the file for the header line, also a comment"
 STRIPPED = "the step compares names of genes, which have no blanks around them"
-OTHER_FAMILY = "it reads tables its own way and is not a part of this family"
 
 CASES = [
     Case("sort_file", {"sort_column": "id"}, lambda t: [[t[0], t[2], t[3], t[1]]], True, refuses=frozenset({SHORT, LONG})),
@@ -172,7 +171,6 @@ CASES = [
             {"split_mode": mode, setting: 2},
             lambda t: [t[:3], [t[0], t[3]]],
             True,
-            changes={COMMENTS: FIRST_LINE},
         )
         for mode, setting in (("by_line_count", "lines_per_chunk"), ("by_record_count", "records_per_chunk"))
     ),
@@ -181,7 +179,6 @@ CASES = [
         {"split_mode": "by_column_value", "split_column": "group"},
         lambda t: [[t[0], t[1], t[3]], [t[0], t[2]]],
         True,
-        refuses=frozenset({COMMENTS}),
     ),
     Case("split_file", {"split_mode": "by_file_size", "max_size_mb": 1e-9}, lambda t: [t], True, exact=True),
     Case("extract_columns", {"columns": "end,cell,id"}, lambda t: [_columns(t, "end", "cell", "id")], refuses=STRICT),
@@ -297,8 +294,7 @@ CASES = [
         {},
         lambda t: [t],
         form="json",
-        refuses=frozenset({COMMENTS, LONG}),
-        changes={MARKED: OTHER_FAMILY, TWICE: OTHER_FAMILY},
+        refuses=frozenset({COMMENTS, TWICE, LONG}),
     ),
 ]
 # The steps that can be asked for the other table format.
@@ -442,7 +438,7 @@ async def test_in_the_other_table_format_every_cell_has_the_same_value(
 OWN_RESULTS = "makes a table of its own results"
 HANDS_ON = "hands the file on as it is"
 NOT_SHIPPED = "runs a script of Galaxy that is not a part of BioNodulo"
-PROGRAM = "runs a program, which cannot be run here"
+PROGRAM = "runs a program, which cannot be run here (for csvtk see tests/nodes/csvtk_family/test_rewritten_cells.py)"
 # The steps with a table on both sides that are not on the list above, and why.
 OTHERS = {
     **dict.fromkeys(
@@ -531,3 +527,68 @@ def test_a_new_table_step_is_found(category: str, external: bool, takes: str, gi
     )
 
     assert _may_hand_on_a_table(step) is found
+
+
+# --- The line ends of what a step writes ----------------------------------------------------------------
+
+STEPS = Path(__file__).resolve().parents[1] / "bionodulo" / "nodes" / "builtin"
+# Where every text a step writes has to say how its lines end. The other steps that write text are not held to it yet.
+HELD_TO_LINE_ENDS = (
+    "data_transform_family/*.py",
+    "utility_file_format_family/*.py",
+    "crispr_family/guide_rna_design.py",
+    "llm_family/ai_data_extraction.py",
+    "llm_family/ai_sequence_classification.py",
+    "llm_family/ai_variant_interpretation.py",
+    "llm_family/model_inference.py",
+    "ncbi_family/blast_parse.py",
+)
+
+
+def _calls(source: str) -> list[tuple[str, ast.Call]]:
+    calls = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)]
+    return [(str(getattr(call.func, "attr", getattr(call.func, "id", ""))), call) for call in calls]
+
+
+def _writers_with_windows_line_ends(source: str) -> list[int]:
+    """The lines on which csv.writer or csv.DictWriter is called without lineterminator: they write CR LF everywhere."""
+    return [
+        call.lineno
+        for name, call in _calls(source)
+        if name in ("writer", "DictWriter") and all(keyword.arg != "lineterminator" for keyword in call.keywords)
+    ]
+
+
+def _texts_with_the_line_ends_of_the_computer(source: str) -> list[int]:
+    """The lines on which text is written without newline: it gets CR LF on Windows."""
+    found_lines = []
+    for name, call in _calls(source):
+        words = [part.value for part in (*call.args, *(keyword.value for keyword in call.keywords)) if isinstance(part, ast.Constant)]
+        writes = name == "open" and any(word in ("w", "wt", "a", "at", "x", "xt") for word in words)
+        if (writes or name == "write_text") and all(keyword.arg != "newline" for keyword in call.keywords):
+            found_lines.append(call.lineno)
+    return found_lines
+
+
+def test_no_step_writes_a_table_with_the_line_ends_of_windows() -> None:
+    wrong = {path.relative_to(STEPS).as_posix(): _writers_with_windows_line_ends(path.read_text("utf-8")) for path in STEPS.rglob("*.py")}
+
+    assert {path: lines for path, lines in wrong.items() if lines} == {}, 'Give the writer lineterminator="\\n".'
+
+
+def test_the_table_steps_end_their_lines_the_same_way_on_every_computer() -> None:
+    files = [path for pattern in HELD_TO_LINE_ENDS for path in STEPS.glob(pattern)]
+    wrong = {path.relative_to(STEPS).as_posix(): _texts_with_the_line_ends_of_the_computer(path.read_text("utf-8")) for path in files}
+
+    assert len(files) >= len(HELD_TO_LINE_ENDS)
+    assert {path: lines for path, lines in wrong.items() if lines} == {}, 'Say newline="\\n", or "" for a csv writer.'
+
+
+def test_a_writer_with_the_wrong_line_ends_is_found() -> None:
+    source = (
+        "csv.writer(handle)\ncsv.writer(handle, lineterminator='\\n')\nDictWriter(handle, fieldnames=[])\n"
+        "path.write_text(text)\npath.write_text(text, newline='\\n')\npath.open('w')\nopen(path, 'rb')\nopen(path, mode='a')\n"
+    )
+
+    assert _writers_with_windows_line_ends(source) == [1, 3]
+    assert _texts_with_the_line_ends_of_the_computer(source) == [4, 6, 8]

@@ -12,13 +12,19 @@ in/out. This was verified against the pinned image, not assumed.
 
 from __future__ import annotations
 
+import asyncio
+import csv
 import gzip
 import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
+from bionodulo.nodes.builtin._generated_inputs import paths
 from bionodulo.nodes.command_node import CommandNode
+
+from ._rewritten_cells import quotes_written_anew
+from ._round_cells import PackedTableError
 
 
 CSVTK_VERSION = "0.31.0"
@@ -39,6 +45,11 @@ CSVTK_CITATION_TEXT = (
 DELIMITER_MODES = ("tab", "comma")
 # The texts of the hand-written nodes that read a table with its comment lines left out.
 TABLE_DESCRIPTION = "Input delimited text file. Lines that start with '#' are skipped, a header too; see comment_char"
+# What a step that hands on cells says about them; scripts/node_corrections/csvtk_1.py has the same for the others.
+QUOTES_DESCRIPTION = (
+    "csvtk writes the quotes of a table anew: every cell keeps its value, but \"NA\" becomes NA. It stops at a quote "
+    "inside a cell, as in a GTF file, unless csvtk fix-quotes runs before it and csvtk del-quotes after it"
+)
 COMMENT_CHAR_INPUT: tuple[str, dict[str, Any]] = (
     "STRING",
     {
@@ -135,6 +146,9 @@ class CsvtkBase(CommandNode):
 
     OUTPUT_FILENAMES: ClassVar[tuple[str, ...]] = ()
     REQUIRED_PATH_INPUTS: ClassVar[tuple[str, ...]] = ("table",)
+    # Whether the command writes cells of its table anew, or only those of the columns that keep their name.
+    HANDS_ON_CELLS: ClassVar[bool] = True
+    HANDS_ON_NAMED_COLUMNS: ClassVar[bool] = False
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -155,6 +169,44 @@ class CsvtkBase(CommandNode):
         if mode in (None, ""):
             mode = "tab"
         return cls.validate_choice(mode, DELIMITER_MODES, "delimiter")
+
+    async def run(self, **kwargs: Any) -> Any:
+        result = await super().run(**kwargs)
+        # The tables are read again: off the event loop, which serves the app meanwhile.
+        notes = await asyncio.to_thread(self._changed_cells, kwargs, result)
+        context = kwargs.get("context")
+        if hasattr(context, "log"):
+            for note in notes:
+                context.log("warn", note)
+        return result
+
+    @classmethod
+    def _changed_cells(cls, inputs: Mapping[str, Any], result: Any) -> list[str]:
+        """What to say about each table with a cell that csvtk wrote otherwise."""
+        delimiter = cls.delimiter(inputs)
+        comment = str(inputs.get("comment_char") or "#")
+        tables = paths(inputs.get("table"))
+        notes: list[str] = []
+        for table in tables:
+            of_several = f"{Path(table).name}: " if len(tables) > 1 else ""
+            try:
+                note = cls.changed_cells(Path(table), delimiter, comment, result)
+            except (OSError, EOFError, ValueError, csv.Error, PackedTableError):
+                note = "This table could not be read again to look for cells whose quotes csvtk changes"
+            if note:
+                notes.append(of_several + note)
+        return notes
+
+    @classmethod
+    def changed_cells(cls, table: Path, delimiter: str, comment: str, result: Any) -> str | None:
+        """What to say about a cell of *table* that csvtk wrote otherwise, or None. Raises where the *result* is wrong."""
+        if not cls.HANDS_ON_CELLS:
+            return None
+        columns: list[str] | None = None
+        if cls.HANDS_ON_NAMED_COLUMNS:
+            with Path(result[0]).open(encoding="utf-8", errors="surrogateescape", newline="") as written:
+                columns = next(csv.reader(written, delimiter="\t" if cls.RETURN_TYPES == ("TSV",) else delimiter), [])
+        return quotes_written_anew(table, delimiter, comment, columns)
 
     @staticmethod
     def path_value(value: Any) -> str:
@@ -197,6 +249,11 @@ class CsvtkBase(CommandNode):
             return False
         line = cls.header_line(inputs) or ""
         return "," in line and "\t" not in line
+
+    @staticmethod
+    def delimiter(inputs: Mapping[str, Any]) -> str:
+        """The character between two columns of the table."""
+        return "," if inputs.get("delimiter") == "comma" else "\t"
 
     @classmethod
     def delimiter_flags(cls, inputs: Mapping[str, Any]) -> list[str]:

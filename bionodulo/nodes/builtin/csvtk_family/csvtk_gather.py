@@ -36,7 +36,7 @@ class CsvtkGatherNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
+                'table': ("FILE", {"description": 'Input table file. Lines that start with \'#\' are skipped, a header too; see comment_char. csvtk writes the quotes of a table anew: every cell keeps its value, but "NA" becomes NA. It stops at a quote inside a cell, as in a GTF file, unless csvtk fix-quotes runs before it and csvtk del-quotes after it.'}),
                 "fields": ('STRING', {'description': 'fields for gathering. e.g -f 1,2 or -f columnA,columnB, or -f -columnA for unselect columnA', 'default': ''}),
                 "key": ('STRING', {'description': 'name of key column to create in output', 'default': ''}),
                 "value": ('STRING', {'description': 'name of value column to create in output', 'default': ''}),

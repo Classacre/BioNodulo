@@ -34,7 +34,7 @@ class CsvtkSpace2tabNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char. Quotes are taken for text, so a blank between two of them divides the columns too."}),
 
             },
             "optional": {
@@ -82,3 +82,5 @@ class CsvtkSpace2tabNode(CsvtkBase):
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('table', "")))
         return command
+
+    HANDS_ON_CELLS = False
