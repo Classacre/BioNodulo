@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.files_read import REFERENCE_INDEX
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._alignment_taxonomy_contracts import ToolsIUCCommandContract
 
@@ -24,6 +25,7 @@ class _HappySompyContract(ToolsIUCCommandContract):
         "VCF comparison",
         "truth query comparison",
     ]
+    FILES_BESIDE = {"reference_path": REFERENCE_INDEX}
     RETURN_TYPES = ("TSV", "JSON", "JSON", "CSV", "CSV")
     RETURN_NAMES = ("results", "sompy_metrics", "happy_metrics", "stats", "summary")
     REQUIRED_EXECUTABLES = ["som.py", "hap.py", "samtools"]
@@ -168,6 +170,7 @@ class _BwaMethContract(ToolsIUCCommandContract):
         "WGBS",
         "RRBS",
     ]
+    FILES_BESIDE = {"reference_path": (".bwameth.c2t*",)}
     RETURN_TYPES = ("BAM",)
     RETURN_NAMES = ("output",)
     REQUIRED_EXECUTABLES = ["bwameth.py", "samtools"]

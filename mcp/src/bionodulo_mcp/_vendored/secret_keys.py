@@ -92,9 +92,11 @@ Three more rules read values, not names alone:
    counts, since nothing tells it from a setting without its blank. A log read
    line by line (``redact_log_lines``, ``redactLogLines``) is masked as the one
    text its lines make, and a JSON object or list inside one of its lines is
-   read member by member on its own, up to where it is cut off. Inside any other
-   text only the ``value`` beside a secret's ``name`` is read out of such an
-   object: ``{"key": "gene_id"}`` in a script is data. ``pass`` and ``pwd``
+   read member by member on its own, up to where it is cut off. So is an object
+   that a program prints as a Python dictionary, in escaped quotes, over several
+   lines or with a raw tab in a string. Inside any other text only the ``value``
+   beside a secret's ``name`` is read out of such an object:
+   ``{"key": "gene_id"}`` in a script is data. ``pass`` and ``pwd``
    count beside a user name, as a quoted member (``{'pass': 'x'}``) or in a
    form body (``user=a&pass=x``). In these forms a variable in the credential's
    place stays (``-p"$DB_PASS"``). A JSON text that names a member

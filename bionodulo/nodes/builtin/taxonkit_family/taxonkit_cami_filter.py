@@ -90,3 +90,5 @@ class TaxonkitCamiFilterNode(TaxonkitBase):
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('input', "")))
         return command
+
+    FILES_IN_TEXT = {"taxids_file": "list"}

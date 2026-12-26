@@ -15,6 +15,7 @@ class CooltoolsInsulationNode(EpigenomicsCommandNode):
     DISPLAY_NAME = "cooltools Insulation"
     DESCRIPTION = "Calculate diamond insulation scores and boundary strengths with cooltools."
     SEARCH_ALIASES = ["cooltools", "hic", "insulation", "boundaries", "tad", "domains"]
+    FILES_IN_TEXT = {"cooler_uri": "path::group"}
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("insulation",)
     REQUIRED_EXECUTABLES = ["cooltools"]

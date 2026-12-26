@@ -18,6 +18,7 @@ class DSSDMRNode(EpigenomicsCommandNode):
     DISPLAY_NAME = "DSS DMR"
     DESCRIPTION = "Detect two-group differentially methylated regions from DSS count tables."
     SEARCH_ALIASES = ["DSS", "DMR", "differential methylation", "bisulfite", "methylation", "epigenomics"]
+    FILES_IN_TEXT = {"methylation_files": "list"}
     RETURN_TYPES = ("BED", "TSV")
     RETURN_NAMES = ("dmr", "dmr_stats")
     REQUIRED_EXECUTABLES = ["Rscript"]

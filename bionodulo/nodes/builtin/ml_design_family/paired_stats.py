@@ -210,6 +210,7 @@ class PairedStatsNode(MLDesignNode):
         "significance",
         "a b test",
     ]
+    FILES_IN_TEXT = {"values_a": "path:column", "values_b": "path:column"}
     RETURN_TYPES = ("JSON",)
     RETURN_NAMES = ("stats",)
     CITATION_URLS = ["http://numerical.recipes/"]

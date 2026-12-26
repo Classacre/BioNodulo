@@ -134,7 +134,7 @@ def _is_folder_type(token: Any) -> bool:
 
 def _kind(node_type: str, node_class: type, name: str, token: Any) -> str:
     if name in file_parameter_names(node_class):
-        return "file type"
+        return "union" if isinstance(token, tuple) else "file type"
     if getattr(node_class, "SOURCE_KEYS", None):
         return "input node"
     if not _names_a_place(token):

@@ -212,6 +212,9 @@ ALIASED_COPIES = [
     ("c.yml", "secrets: &s\n  db:\n    password: LEAK3\n  tokens: [LEAK3b]\ncopy: *s\nthreads: 4\n", ["LEAK3", "LEAK3b"]),
     ("d.json", '{"secrets": {"a": "LEAK4", "b": ["LEAK4b"]}, "copy": "LEAK4", "other": ["LEAK4b"], "threads": 4}', ["LEAK4", "LEAK4b"]),
     ("e.json", '{"credentials": ["LEAK5", "LEAK5b"], "copy": ["LEAK5", "x"], "threads": 4}', ["LEAK5", "LEAK5b"]),
+    # Under these names a member says whose password it is, also where its own name reads like a setting's.
+    ("f.yaml", "passwords: {database: LEAK7, project: LEAK7b}\nrun: [LEAK7, LEAK7b]\nthreads: 4\n", ["LEAK7", "LEAK7b"]),
+    ("g.yaml", "secrets: {user: LEAK8}\nalias: LEAK8\nthreads: 4\n", ["LEAK8"]),
 ]
 
 
