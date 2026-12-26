@@ -177,6 +177,9 @@ def _retrieve(url: str, *, timeout: float) -> tuple[bytes | None, dict[str, Any]
         raw = response.read(MAX_SOURCE_BYTES + 1)
         if len(raw) > MAX_SOURCE_BYTES:
             return None, {"status": "too_large", "http_status": response.status}
+        if length is not None and len(raw) < int(length):
+            # Half a YAML file can still be read as one.
+            raise ValueError(f"the answer broke off after {len(raw)} of {length} bytes")
         return raw, {
             "status": "fetched",
             "http_status": response.status,

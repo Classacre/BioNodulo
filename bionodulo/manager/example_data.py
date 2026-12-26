@@ -16,15 +16,20 @@ node derives them at run time from the Visium ``.h5``.
 from __future__ import annotations
 
 import gzip
+import logging
 import os
 import shutil
 import tempfile
 import threading
-import urllib.error
 import urllib.request
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Mapping
+
+from bionodulo.core.downloads import BrokenDownload, in_short, pieces
+
+logger = logging.getLogger(__name__)
 
 _DOWNLOAD_PROMOTION_LOCK = threading.Lock()
 
@@ -96,6 +101,21 @@ def _download_url(
     archive_member: str | None = None,
     rename_columns: Mapping[str, str] | None = None,
 ) -> None:
+    """Fetch one example to *dest*, a second time when the first download breaks off."""
+    try:
+        _download_once(url, dest, gunzip, archive_member, rename_columns)
+    except BrokenDownload as exc:
+        logger.warning("Downloads %s a second time, because the first try failed: %s", dest.name, in_short(exc))
+        _download_once(url, dest, gunzip, archive_member, rename_columns)
+
+
+def _download_once(
+    url: str,
+    dest: Path,
+    gunzip: bool,
+    archive_member: str | None,
+    rename_columns: Mapping[str, str] | None,
+) -> None:
     """Download and transform one example before atomically publishing it.
 
     Concurrent workers use separate temporary files. A failed transfer,
@@ -116,18 +136,22 @@ def _download_url(
     converted: Path | None = None
     try:
         with urllib.request.urlopen(req, timeout=300) as response, downloaded.open("wb") as fh:
-            shutil.copyfileobj(response, fh)
+            for piece in pieces(response, url):
+                fh.write(piece)
 
         candidate = downloaded
         if archive_member or gunzip:
             descriptor, name = tempfile.mkstemp(prefix=f".{dest.name}.decoded-", suffix=".part", dir=dest.parent)
             os.close(descriptor)
             converted = Path(name)
-            if archive_member:
-                _extract_member(downloaded, archive_member, converted)
-            else:
-                with gzip.open(downloaded, "rb") as gz_fh, converted.open("wb") as out_fh:
-                    shutil.copyfileobj(gz_fh, out_fh)
+            try:
+                if archive_member:
+                    _extract_member(downloaded, archive_member, converted)
+                else:
+                    with gzip.open(downloaded, "rb") as gz_fh, converted.open("wb") as out_fh:
+                        shutil.copyfileobj(gz_fh, out_fh)
+            except (EOFError, zlib.error) as exc:
+                raise BrokenDownload(f"The download of {dest.name} is not complete, or damaged: {exc}") from exc
             candidate = converted
         if rename_columns:
             _apply_header_renames(candidate, rename_columns)

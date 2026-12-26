@@ -50,6 +50,9 @@ _LAST_BLOCK_OF_BGZIP = bytes.fromhex("1f8b08040000000000ff0600424302001b00030000
 # In a folder a name says whether a file is looked into: a database can hold hundreds of thousands of others.
 _PACKED_ENDINGS = (".gz", ".bgz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".bam")
 
+# An empty file with one of these endings is worth a word. Every program refuses an empty BAM file by itself.
+_EMPTY_ENDINGS = (".gz", ".bgz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".zst")
+
 _READ_AT_A_TIME = 1 << 18
 _UNPACKED_AT_A_TIME = 1 << 20
 _UNREADABLE = (EOFError, OSError, zlib.error, lzma.LZMAError)
@@ -74,6 +77,8 @@ class Finding:
     """bgzip made it, and the block that ends such a file is missing."""
     more_behind: bool = False
     """Something that is not packed follows the last packed part. Programs leave it out."""
+    empty: bool = False
+    """It holds nothing at all, although its name says that it is packed."""
 
 
 _WHOLE = Finding()
@@ -97,6 +102,13 @@ class Reading:
     notes: Notes | None = None
     cores: int = field(default_factory=lambda: os.cpu_count() or 1)
     over: bool = False
+    warned: set[str] = field(default_factory=set)
+
+    def warn(self, message: str) -> None:
+        """Say *message* once: an input step looks at its files itself, after the engine has."""
+        if message not in self.warned:
+            self.warned.add(message)
+            self.log("warn", message)
 
     def stop_if_asked(self) -> None:
         if self.over or self.stopped():
@@ -124,6 +136,11 @@ def reading_for(reading: Reading) -> Iterator[Reading]:
 def stop_if_asked() -> None:
     """Raise :class:`NodeCancelledError` when the run of the step that this thread works for was stopped."""
     (_READING.get() or Reading()).stop_if_asked()
+
+
+def tell_the_step(level: str, message: str) -> None:
+    """Write *message* into the log of the step that this thread works for, if it works for one."""
+    (_READING.get() or Reading()).log(level, message)
 
 
 def reading_of_step(ctx: Any, cores: int) -> Reading:
@@ -354,6 +371,8 @@ def look_into(paths: Iterable[str | Path]) -> dict[Path, Finding]:
         reading.stop_if_asked()
         try:
             packing = packing_of(path)
+            if packing is None and path.name.lower().endswith(_EMPTY_ENDINGS) and path.stat().st_size == 0:
+                found[path] = Finding(empty=True)
             if packing is None or packing in CANNOT_BE_CHECKED:
                 continue
             if packing == "gzip" and _ends_as_bgzip_ends(path):
@@ -418,21 +437,25 @@ def require_whole(paths: Iterable[str | Path] | Mapping[str, str], *, nothing_be
     packed follows its last packed part; otherwise the log of the step says so.
     """
     besides = {Path(path): sentence for path, sentence in paths.items()} if isinstance(paths, Mapping) else {}
-    log = (_READING.get() or Reading()).log
+    warn = (_READING.get() or Reading()).warn
     for path, found in look_into(paths).items():
         if found.more_behind and nothing_behind:
             found = Finding(broken="what follows its last packed part is not packed")
         if found.broken:
             raise not_whole(path, found, besides.get(path, ""))
         if found.no_last_block:
-            log(
-                "warn",
+            warn(
                 f"{path.name} was made by bgzip and lacks the block that ends such a file. Some instruments write whole "
                 "files that way, but a copy that broke off between two blocks looks the same. Compare its size with the "
                 f"original: {path}",
             )
+        if found.empty:
+            warn(
+                f"{path.name} is empty, it holds 0 bytes. Some programs, fastp among them, write such a file when they have "
+                f"nothing to write, but a copy that broke off at its start looks the same: {path}",
+            )
         if found.more_behind:
-            log("warn", f"In {path.name} something follows that is not packed. Most programs leave it out: {path}")
+            warn(f"In {path.name} something follows that is not packed. Most programs leave it out: {path}")
 
 
 def is_whole(path: Path) -> bool:

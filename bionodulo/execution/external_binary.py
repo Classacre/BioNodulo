@@ -45,6 +45,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.downloads import pieces
 from bionodulo.execution import reference_cache
 from bionodulo.execution.subprocess_runner import sanitized_parent_env
 
@@ -175,7 +176,7 @@ def _download(url: str, destination: Path) -> None:
     curl = shutil.which("curl")
     if curl:
         result = subprocess.run(  # noqa: S603 — fixed argv, url from node metadata
-            [curl, "-sSL", "--retry", "3", "--retry-delay", "5", "-o", str(destination), url],
+            [curl, "-fsSL", "--retry", "3", "--retry-delay", "5", "-o", str(destination), url],
             capture_output=True,
             text=True,
             check=False,
@@ -189,7 +190,8 @@ def _download(url: str, destination: Path) -> None:
         )
     # The timeout bounds each wait for the server, not the whole transfer.
     with urllib.request.urlopen(url, timeout=60) as response, destination.open("wb") as handle:  # noqa: S310
-        shutil.copyfileobj(response, handle)
+        for piece in pieces(response, url):
+            handle.write(piece)
 
 
 def env_with_binary(node_class: Any, base_env: dict[str, str] | None = None) -> dict[str, str] | None:

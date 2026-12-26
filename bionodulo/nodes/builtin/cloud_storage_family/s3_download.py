@@ -11,6 +11,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from bionodulo.core.downloads import broke_off
 from bionodulo.core.paths import step_path, step_path_refusal
 from bionodulo.execution.errors import NodeError
 
@@ -220,20 +221,6 @@ class S3DownloadNode(S3BaseNode):
         metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
         return {"outputs": {"local_path": str(local_path), "metadata": str(metadata_path)}}
 
-    @staticmethod
-    def _fetch_range(url: str, start: int, end: int | None, destination: Any) -> None:
-        """Stream one byte range (or the whole object) to destination."""
-        headers = {"Range": f"bytes={start}-{end}"} if end is not None else {}
-        request = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(request, timeout=300) as resp, open(
-            destination, "wb"
-        ) as out:
-            while True:
-                block = resp.read(1024 * 1024)
-                if not block:
-                    break
-                out.write(block)
-
     RANGE_MAX_RETRIES = 3
 
     @classmethod
@@ -253,7 +240,7 @@ class S3DownloadNode(S3BaseNode):
             streams = PARALLEL_STREAMS
         part_paths = []
         if streams == 1:
-            cls._fetch_range_resumable(url, 0, None, transfer_path)
+            cls._fetch_range_resumable(url, 0, None, transfer_path, total or None)
             return
         chunk = total // streams + 1
         ranges = [
@@ -281,8 +268,14 @@ class S3DownloadNode(S3BaseNode):
                 part.unlink(missing_ok=True)
 
     @classmethod
-    def _fetch_range_resumable(cls, url: str, start: int, end: int | None, destination: Any) -> None:
+    def _fetch_range_resumable(
+        cls, url: str, start: int, end: int | None, destination: Any, whole: int | None = None
+    ) -> None:
         """Fetch a range with per-stream retry and byte-level resume.
+
+        A connection can end early without an error, so the size decides
+        whether the range is there. Without an *end* it is that of the *whole*
+        object, None when the server did not name it.
 
         Large cross-continent transfers stall momentarily; a single
         socket timeout on a multi-GB stream must not kill the whole
@@ -291,6 +284,7 @@ class S3DownloadNode(S3BaseNode):
         """
         import time as _time
 
+        wanted = whole if end is None else end - start + 1
         for attempt in range(cls.RANGE_MAX_RETRIES):
             try:
                 # If a partial file exists, resume from its current size.
@@ -299,7 +293,7 @@ class S3DownloadNode(S3BaseNode):
                     offset = os.path.getsize(destination)
                 except OSError:
                     pass
-                if end is not None and offset >= (end - start + 1):
+                if offset and offset == wanted:
                     return  # already complete
                 resume_start = start + offset
                 headers = (
@@ -316,7 +310,13 @@ class S3DownloadNode(S3BaseNode):
                         if not block:
                             break
                         out.write(block)
-                return
+                held = os.path.getsize(destination)
+                if wanted is None or held == wanted:
+                    return
+                if held < wanted:
+                    raise broke_off(url, held, wanted)
+                os.unlink(destination)  # The object was replaced meanwhile, or the server began again at its start.
+                raise ValueError(f"{held:,} bytes came instead of {wanted:,}")
             except Exception:
                 if attempt == cls.RANGE_MAX_RETRIES - 1:
                     raise
