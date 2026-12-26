@@ -434,6 +434,69 @@ async def test_an_item_that_failed_is_not_taken_for_one_that_got_through(tmp_pat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failing", "said", "skips"),
+    [
+        (2, "as written", False),
+        (1, "as written", True),
+        (None, "as written", True),
+        (None, "no run", False),
+        (None, "a path", False),
+    ],
+)
+async def test_cache_control_judges_the_run_the_last_attempt_of_a_sub_workflow_made(
+    tmp_path: Path, failing: int | None, said: str, skips: bool
+) -> None:
+    """A retried group starts its Sub-Workflow twice. Only the second run says whether the work may be skipped later."""
+    worked: list[Path] = []
+
+    def work(folder: Path, **_: Any) -> str:
+        worked.append(folder)
+        if len(worked) == failing:
+            raise RuntimeError("the run goes on without this step")
+        return "done"
+
+    (tmp_path / "workflows").mkdir()
+    inner = {"name": "inner", "nodes": [node("work") | {"meta": {"continue_on_fail": True}}], "edges": []}
+    (tmp_path / "workflows" / "inner.json").write_text(json.dumps(inner), encoding="utf-8")
+    call = {"id": "call", "type": "sub_workflow", "params": {"workflow_path": "inner"}, "outputs": {"outputs": {}}}
+    group = subgraph("A", [call, node("flaky")], [edge("call", "flaky", "after", "outputs")], out="flaky")
+    group["params"]["input_ports"] = [{"name": "go", "innerNodeId": "flaky", "innerSlot": "value"}]
+    control = {
+        "id": "control", "type": "cache_control", "params": {"input": "x", "cache_scope": "global"},
+        "outputs": {"output": {}},
+    }  # fmt: skip
+    classes = {
+        "policy": Policy,
+        "sub_workflow": builtin_node_class("sub_workflow"),
+        "cache_control": builtin_node_class("cache_control"),
+        "work": step(work, stored=False),
+        "flaky": step(fails_until(2), stored=False),
+    }
+    workflow = {
+        "nodes": [node("policy"), control, group],
+        "edges": [edge("policy", "A"), edge("control", "A", "go", "output")],
+    }
+    executor = executor_for(tmp_path, classes)
+    first = await executor.execute("one", workflow)
+    assert first["status"] == "completed", first
+    assert len(worked) == 2
+
+    if said != "as written":
+        place = next((tmp_path / "runs" / "one" / "A").glob("call*/sub_workflow_metadata.json"))
+        written = json.loads(place.read_text(encoding="utf-8"))
+        run_id = written["executor_metadata"].pop("run_id")
+        if said == "a path":  # It leads to the same good record, but by a way out of the folder with the runs.
+            written["executor_metadata"]["run_id"] = f"../runs/{run_id}"
+        place.write_text(json.dumps(written), encoding="utf-8")
+
+    second = await executor.execute("two", workflow)
+    assert second["status"] == "completed", second
+    assert second["node_results"]["A"]["status"] == ("skipped" if skips else "completed")
+    assert len(worked) == (2 if skips else 3)
+
+
+@pytest.mark.asyncio
 async def test_items_of_a_restarted_run_never_take_the_files_of_each_other(tmp_path: Path, stored: Stored) -> None:
     """The cloud worker brings the cache and the run's own folder to the new machine, not those of its Sub-Workflows.
 

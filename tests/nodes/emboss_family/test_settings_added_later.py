@@ -43,6 +43,11 @@ def test_at_their_defaults_they_are_not_in_the_command(node_id: str, command: li
     assert _command(node_id, **dict.fromkeys(ADDED[node_id], "")) == command
 
 
+def test_a_table_of_spaces_alone_is_no_table() -> None:
+    """The key takes it for the program's own table, so the command must too."""
+    assert _command("emboss_pepstats", aadata="  ", mwdata=" ", pkdata="\t") == _command("emboss_pepstats")
+
+
 @pytest.mark.parametrize(
     ("node_id", "inputs", "options"),
     [

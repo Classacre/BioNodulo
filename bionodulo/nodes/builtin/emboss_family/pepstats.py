@@ -105,6 +105,7 @@ class EmbossPepstatsNode(EmbossBase):
         if inputs.get("termini") is False:
             command.append("-notermini")
         for name in PEPSTATS_DATA_FILES:
-            if inputs.get(name):
-                command.extend([f"-{name}", str(inputs[name])])
+            table = str(inputs.get(name) or "").strip()
+            if table:
+                command.extend([f"-{name}", table])
         return command
