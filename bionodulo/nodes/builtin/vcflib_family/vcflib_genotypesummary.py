@@ -27,7 +27,7 @@ class VcflibGenotypesummaryNode(VcflibBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_genotypesummary.out',)
     STDOUT_OUTPUT_INDEX = 0
-    CACHE_VERSION = '1.0.15-switch'
+    CACHE_VERSION = '1.0.15-samples'
     FLAG_TOKENS = {'ancestral': '-a'}
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['genotypeSummary']
@@ -38,7 +38,7 @@ class VcflibGenotypesummaryNode(VcflibBase):
         return {
             "required": {
                 'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
-                "target": ('STRING', {'description': 'a zero based comma separated list of target individuals corresponding to VCF columns', 'default': ''}),
+                "target": ('STRING', {'description': 'numbers of the target samples, separated by commas. They count the samples of the VCF from 0, so the first one is 0', 'default': ''}),
                 "type": ('STRING', {'description': 'genotype likelihood format; genotype : GL,PL,GP', 'default': ''}),
             },
             "optional": {
@@ -86,3 +86,5 @@ class VcflibGenotypesummaryNode(VcflibBase):
             command.append('-a')
         command.extend(['--file', str(inputs.get('input', ""))])
         return command
+
+    SAMPLE_LISTS = ("target",)

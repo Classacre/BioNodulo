@@ -35,10 +35,12 @@ not measured.
 from __future__ import annotations
 
 import re
+from itertools import takewhile
 from pathlib import Path
 from typing import Any, ClassVar
 
 from bionodulo.nodes.command_node import CommandNode, NodeConfigError
+from bionodulo.nodes.table_columns import open_table
 
 VCFLIB_VERSION = "1.0.15"
 VCFLIB_DOCUMENTATION_URL = "https://github.com/vcflib/vcflib"
@@ -73,6 +75,18 @@ VCFLIB_KNOWLEDGE = {
 }
 
 
+def _sample_count(vcf: Path) -> int:
+    """How many samples the header of *vcf* names, read as vcflib reads it."""
+    count = 0
+    lines = open_table(vcf, "vcflib", ("gzip",))
+    if lines is not None:
+        with lines:
+            for line in takewhile(lambda line: line.startswith(b"#"), lines):
+                if not line.startswith(b"##") and line.count(b"\t") >= 8:
+                    count = line.count(b"\t") - 8
+    return count
+
+
 class VcflibBase(CommandNode):
     """Pinned metadata shared by the vcflib operation nodes."""
 
@@ -94,6 +108,8 @@ class VcflibBase(CommandNode):
     OUTPUT_FILENAMES: ClassVar[tuple[str, ...]] = ()
     # Set by the scripts that join one file per region: how the names of those files end.
     REGION_FILE_ENDING: ClassVar[str] = ""
+    # The inputs that list samples of the VCF by their number, counted from 0.
+    SAMPLE_LISTS: ClassVar[tuple[str, ...]] = ()
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -102,6 +118,32 @@ class VcflibBase(CommandNode):
         if not cls.OUTPUT_FILENAMES:
             return [node_out]
         return [node_out / filename for filename in cls.OUTPUT_FILENAMES]
+
+    @classmethod
+    def CHECK_FILES(cls, inputs: dict[str, Any]) -> None:
+        """Stop at a sample number that the VCF does not have.
+
+        The tools leave such a number out, or crash, and take every entry that is no number for 0, an empty one too.
+        """
+        path = Path(str(inputs.get("input")))
+        if not cls.SAMPLE_LISTS or not path.is_file():
+            return
+        count = _sample_count(path)
+        there = f"has {count} sample{'' if count == 1 else 's'}" if count else "names no samples in a line that starts with #CHROM"
+        numbers = f"The samples are counted from 0, so 0 to {count - 1} are there" if count > 1 else (
+            "The samples are counted from 0, so only 0 is there" if count else "Take a VCF with genotypes"
+        )
+        for name in cls.SAMPLE_LISTS:
+            for entry in str(inputs.get(name) or "").split(","):
+                if not re.fullmatch(r"[0-9]+", entry.strip()):
+                    raise NodeConfigError(
+                        f"{name} holds {entry.strip()!r}, which is no sample number, and vcflib would take it for another "
+                        f"sample. Write numbers with commas between them, such as 0,1,2. {path.name} {there}. {numbers}"
+                    )
+                if int(entry) >= count:
+                    raise NodeConfigError(
+                        f"{path.name} {there}, so it has no sample {int(entry)}, which {name} asks for. {numbers}"
+                    )
 
     @classmethod
     def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:

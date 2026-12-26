@@ -26,6 +26,7 @@ class TaxonkitFilterNode(TaxonkitBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('taxonkit_filter.out',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '0.20.0-columns'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/taxonkit/'
     REQUIRED_EXECUTABLES = ['taxonkit']
     REQUIRED_CONDA_PACKAGES = ['taxonkit']
@@ -49,7 +50,7 @@ class TaxonkitFilterNode(TaxonkitBase):
                 "rank_file": ('STRING', {'description': 'user-defined ordered taxonomic ranks, type "taxonkit filter --help" for details', 'default': ''}),
                 "root_taxid": ('STRING', {'description': 'root taxid', 'default': '1'}),
                 "save_predictable_norank": ('BOOLEAN', {'description': 'do not discard some special ranks without order when using -L, where rank of the closest higher node is still lower than rank cutoff', 'default': False}),
-                "taxid_field": ('INT', {'description': 'field index of taxid. input data should be tab-separated', 'default': 1}),
+                "taxid_field": ('INT', {'description': 'column of the taxid, counted from 1. Columns stand between tabs', 'default': 1}),
                 "data_dir": ('STRING', {'description': 'folder with nodes.dmp, names.dmp, merged.dmp and delnodes.dmp of the NCBI taxonomy. Needed unless the machine has them in ~/.taxonkit or TAXONKIT_DB names their folder. Give the full path of the folder.'}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -89,3 +90,6 @@ class TaxonkitFilterNode(TaxonkitBase):
                 command.extend([token, str(value)])
         command.append(str(inputs.get('input', "")))
         return command
+
+    COLUMN_INPUTS = ("taxid_field",)
+    READS_NO_ROWS = ("list_order", "list_ranks")
