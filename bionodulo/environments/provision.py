@@ -122,7 +122,8 @@ async def tools_refused_for(plan: WorkflowEnvironmentPlan, platform: str) -> tup
     needs something no channel has. A group of several exclude each other
     there. pixi stops at the first thing in its way, so each environment of
     the plan is asked about alone, without the tools named so far, until the
-    rest of it solves.
+    rest of it solves or a group excludes each other: which of them to leave
+    out is not for the app to say.
     """
     groups: list[tuple[str, ...]] = []
     end = time.monotonic() + _REFUSED_TOOLS_SECONDS

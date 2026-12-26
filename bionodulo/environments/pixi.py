@@ -503,7 +503,7 @@ async def _read_stream(
 
 
 async def _stop_process(proc: asyncio.subprocess.Process | None) -> None:
-    """Stop a timed-out Pixi child so it does not keep solving in the background."""
+    """Stop a Pixi child nobody waits for any longer; one that has ended is left alone."""
     if proc is None or proc.returncode is not None:
         return
     proc.kill()
@@ -632,13 +632,15 @@ async def _run_pixi(
             _read_until_exit(proc, stdout_lines, stderr_lines, emit, job_id), timeout=timeout,
         )
     except asyncio.TimeoutError:
-        await _stop_process(proc)
         return False, f"pixi {command} timed out after {timeout}s"
     except FileNotFoundError:
         return False, "pixi executable not found"
     except OSError as exc:
         await asyncio.to_thread(_forget_managed_copy, pixi)
         return False, f"pixi at {pixi} could not be started: {exc}. Install pixi again, then repeat this step."
+    finally:
+        # Also when *emit* fails or the job is cancelled: pixi would go on writing into the folder.
+        await _stop_process(proc)
 
     if returncode == 0:
         return True, done_message

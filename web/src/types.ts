@@ -308,6 +308,8 @@ export interface MissingRPackage {
   source: string;
   node_types: string[];
   message: string;
+  /** False when the workflow's environment does not hold it: the step has to name its conda package, as `message` says. */
+  installable?: boolean;
   recommended_env?: string;
 }
 

@@ -221,6 +221,18 @@ describe('tool issues', () => {
     ]);
   });
 
+  it('says what to do about an R package that no installation brings, before and after one', () => {
+    const lost = { name: 'myPlots', source: 'cran', node_types: ['fastp'], message: "Name it in REQUIRED_CONDA_PACKAGES of fastp, for example 'r-myplots'.", installable: false };
+    const known = { name: 'ggplot2', source: 'cran', node_types: ['multiqc'], message: 'R package', installable: true };
+    const rows = (patch: Partial<ResolveReport>) => toolIssues(report(patch), flow(), objectInfo)
+      .map(issue => [issue.title, issue.fix?.commandId ?? null, issue.detail ?? null]);
+    expect(rows({ missing_r_packages: [lost, known] })).toEqual([
+      ['myPlots', null, lost.message],
+      ['ggplot2', 'issues.installEnvironment', null],
+    ]);
+    expect(rows({ missing_r_packages: [lost], env_ready: true, installable: false })).toEqual([['myPlots', null, lost.message]]);
+  });
+
   it('outlines the nodes that need a missing tool and names the tools for the tooltip', () => {
     publish({ resolveReport: report({ missing_packages: [{ name: 'pandas', source: 'pip', node_types: ['fastp'], message: '' }] }) });
     expect([...store.get(missingToolNodeIdsAtom)]).toEqual(['trim']);

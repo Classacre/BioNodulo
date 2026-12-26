@@ -232,7 +232,8 @@ export function toolIssues(report: ResolveReport | null, workflow: Workflow | nu
   }
   for (const item of report.missing_r_packages ?? []) {
     named.add(item.name);
-    issues.push(toolIssue(`tools:r:${item.name}`, item.name, 'issues.tools.r', nodesOfTypes(workflow, item.node_types, objectInfo), fix));
+    const row = toolIssue(`tools:r:${item.name}`, item.name, 'issues.tools.r', nodesOfTypes(workflow, item.node_types, objectInfo), fix);
+    issues.push(item.installable === false ? { ...row, fix: undefined, detail: item.message } : row);
   }
   if (!reportReady(report)) {
     // The environment the workflow runs in is not installed: each of its
