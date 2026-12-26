@@ -18,7 +18,8 @@ survived, and retry events were unrecoverable.
    base with `code`; `NodeTimeoutError`, `NodeMemoryError`,
    `NodeExitCodeError`, `NodeCancelledError` subclasses. The subprocess runner
    raises typed errors (OOM detected via exit 137/SIGKILL or known stderr
-   patterns); retry dispatch is `isinstance`-first with the legacy
+   patterns; `CommandOutputError` when what a tool writes cannot be stored, which
+   stops the tool); retry dispatch is `isinstance`-first with the legacy
    text-matching kept only as a fallback for third-party nodes raising generic
    exceptions. Existing exception classes were re-parented onto the taxonomy
    (`CommandCancelledError` under `NodeCancelledError`,

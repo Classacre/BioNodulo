@@ -82,13 +82,12 @@ def _definitions(
     for node in nodes:
         node_id = str(node["id"])
         node_class = node_class_for(executor.registry, node)
-        links = sorted(into.get(node_id, []))
-        linked = {port for _source, _output, port in links}
         given = resolve_inputs(executor.registry, node_id, node, {}, {}, parameters)
+        # The value under a link counts too: the step falls back on it when the link carries nothing.
         values = {
             name: value
             for name, value in with_defaults(node, given, node_class, parameters).items()
-            if name not in linked and not name.startswith("_")
+            if not name.startswith("_")
         }
         inner = values.pop("workflow", None) if is_subgraph_node(node) else None
         for without in (without_unnamed_packages, without_unchanged_additions, without_run_plumbing):
@@ -107,7 +106,7 @@ def _definitions(
                 getattr(node_class, "NODE_ID", "") or str(node.get("type", "")),
                 cache_version(node_class),
                 plain(values),
-                links,
+                sorted(into.get(node_id, [])),
                 [flag for flag in ("muted", "bypassed") if node_flag(node, flag)],
                 word,
             ),

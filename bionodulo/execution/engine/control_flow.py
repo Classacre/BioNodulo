@@ -18,6 +18,7 @@ import json
 import math
 import time
 from dataclasses import dataclass, replace
+from itertools import accumulate
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -646,6 +647,7 @@ async def run_parallel_for(runner: BodyRunner, node: dict[str, Any], inputs: dic
     regions: list[RunState] = []
     items_key = runner.key_of_input("items")
     sizes = [len(chunk) if isinstance(chunk, list) else 1 for chunk in chunks]
+    before = list(accumulate(sizes, initial=0))
 
     async def run_chunk(chunk_index: int, chunk: Any) -> tuple[Any, bool]:
         async with semaphore:
@@ -654,7 +656,7 @@ async def run_parallel_for(runner: BodyRunner, node: dict[str, Any], inputs: dic
                 chunk_index + 1,
                 chunk[0] if isinstance(chunk, list) and len(chunk) == 1 else chunk,
                 loop_state,
-                item_key(items_key, sum(sizes[:chunk_index]), sizes[chunk_index]),
+                item_key(items_key, before[chunk_index], sizes[chunk_index]),
             )
             regions.append(region)
             try:

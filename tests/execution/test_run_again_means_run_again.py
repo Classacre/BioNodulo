@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import gzip
 import json
 import os
 from collections.abc import AsyncIterator, Callable, Iterator
@@ -26,6 +27,7 @@ from bionodulo.execution.engine.plan import build_execution_plan
 from bionodulo.execution.errors import NodeCancelledError
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
+from bionodulo.execution.run_store import RunStore
 from tests.execution.test_stored_results_keep_their_files import (
     Policy,
     Step,
@@ -36,6 +38,7 @@ from tests.execution.test_stored_results_keep_their_files import (
     step,
 )
 from tests.support.builtin_registry import builtin_node_class
+from tests.support.executor_doubles import execution_settings
 
 SIZE = 4000
 HIDDEN_AT = 1500  # Outside the first, middle and last block of a file of this size.
@@ -320,6 +323,32 @@ async def test_a_group_in_a_while_loop_tells_one_round_from_the_next(tmp_path: P
     assert last_round(await executor.execute("three", workflow(3))) == "raw>p>p>p"
     # The rounds that were made already are not made again when only their number grows.
     assert CALLED.count("mask") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hidden_input", ["_iteration", "_loop_state"])
+async def test_a_step_that_reads_the_state_of_a_loop_hands_on_another_key_in_each_pass(
+    tmp_path: Path, small_samples: None, hidden_input: str
+) -> None:
+    """Both items are the same, and what differs from pass to pass comes from the loop itself."""
+
+    class Counts(Step):
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, Any]:
+            return {"required": {}, "optional": {"value": ("ANY", {})}, "hidden": {hidden_input: ("ANY", {})}}
+
+        def run(self, context: Any, **inputs: Any) -> dict[str, Any]:
+            state = inputs[hidden_input]
+            if isinstance(state, dict):
+                state["passes"] = number = state.get("passes", -1) + 1
+            else:
+                number = state
+            return {"outputs": {"out": hide(Path(context.node_dir), f"pass {number}")}}
+
+    links = [edge("c", "counts", "value", "iteration"), edge("counts", "g", "genome"), edge("g", "c", "body_result")]
+    workflow = {"nodes": [_control("foreach", items=["x", "x"]), node("counts"), _index_in_a_group()], "edges": links}
+    result = await engine(tmp_path, counts=Counts).execute("run", workflow)
+    assert result["outputs"]["c"]["results"] == ["index of pass 0", "index of pass 1"]
 
 
 @pytest.mark.asyncio
@@ -782,6 +811,48 @@ async def test_a_retry_of_a_resumed_run_checks_the_steps_before_its_checkpoint_a
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("changed", [False, True], ids=["nothing changed", "the file changed"])
+async def test_a_run_that_was_killed_is_checked_like_a_retry_when_the_app_resumes_it(tmp_path: Path, changed: bool) -> None:
+    """It recorded nothing itself. What its checkpoint says is all there is."""
+    cancel = asyncio.Event()
+
+    class Killed(Noted):
+        async def run(self, context: Any, value: Any = None, **_: Any) -> dict[str, Any]:
+            CALLED.append(context.node_id)
+            if WORLD:
+                cancel.set()
+                await asyncio.sleep(0)
+            return {"outputs": {"out": f"analysed {value}"}}
+
+    executor = _with_files(tmp_path)
+    executor.settings = execution_settings(on_interrupt="auto_resume", content_hashing="fast", env_isolation="off")
+    executor.registry._classes["analyse"] = Killed
+    workflow = _read_in("a loop, by its name", tmp_path)
+    WORLD["broken"] = "yes"
+    await executor.execute("orig", workflow, cancel_event=cancel)
+    (tmp_path / "runs" / "orig" / "run_metadata.json").unlink()
+    WORLD.clear()
+    CALLED.clear()
+    store = RunStore(tmp_path / "runs.db")
+    store.upsert({"run_id": "orig", "status": "running", "workflow": workflow, "options": {}, "metadata": {}, "force": False, "force_nodes": []})
+    if changed:
+        (tmp_path / "data" / "a.txt").write_text("right", encoding="utf-8")
+
+    queue = RunQueue(executor=executor, store=store)
+    try:
+        (resumed,) = queue.recover()["resumed"]
+        await asyncio.wait_for(queue.drain(), 60)
+        run = queue.get_run(resumed)
+    finally:
+        await queue.shutdown()
+        store.close()
+
+    assert run is not None and run["status"] == "completed", run
+    assert run["result"]["node_results"]["cp"]["status"] == ("completed" if changed else "resumed")
+    assert run["result"]["outputs"]["analyse"]["out"] == f"analysed {['right' if changed else 'wrong', 'wrong']}"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["a new version of a step", "an older checkpoint without a record", "a deleted file"])
 async def test_a_retry_starts_over_when_it_cannot_be_sure(tmp_path: Path, queue: RunQueue, change: str) -> None:
     await _failed_behind_the_checkpoint(queue, _read_in("a step", tmp_path))
@@ -810,8 +881,6 @@ def _without_a_record(tmp_path: Path) -> dict[str, Any]:
     """The checkpoint as an older version saved it."""
     entry = _the_checkpoint(tmp_path)
     path = Path(entry["checkpoint_path"])
-    import gzip
-
     saved = json.loads(gzip.decompress(path.read_bytes()))
     del saved["made_from"]
     path.write_bytes(gzip.compress(json.dumps(saved).encode()))
