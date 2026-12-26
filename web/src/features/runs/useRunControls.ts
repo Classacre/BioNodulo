@@ -11,7 +11,7 @@ import type { SampleSheetRun } from '../../components/modals/BatchSampleSheetMod
 import type { WorkflowCanvasRef } from '../../components/canvas/canvasModel';
 import type { RunsDrawerHandlers } from '../../components/layout/RunsDrawer';
 import { toast } from '../../state/notifications';
-import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointAtom } from '../../state/runAtoms';
+import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointAtom, resumeCheckpointsAtom } from '../../state/runAtoms';
 import { canvasRunScopeAtom, getRuns, isRunOf, olderRunsAtom, setRuns, updateRun } from '../../state/runs';
 import type { ObjectInfo, RunRecord, Workflow } from '../../types';
 import type { NodeNaming } from '../../utils/runDisplay';
@@ -24,7 +24,7 @@ import {
   createLoadRunWorkflowHandler, createMoveRunHandler, createRetryRunHandler,
 } from './runActions';
 import { showRunInPanel, showRunLog } from './runDetail';
-import { submitWorkflowRun, type RunSubmissionHost } from './runSubmission';
+import { submitWorkflowRun, type RunRequest, type RunSubmissionHost } from './runSubmission';
 
 export interface RunControlsInput {
   editorMode: boolean;
@@ -44,9 +44,13 @@ export interface RunControlsInput {
 }
 
 export interface RunControls {
-  /** Run: the whole open workflow, with the batch count, dry run and resume checkpoint of the run menu. */
+  /**
+   * Run: the whole open workflow, with the batch count, dry run and resume
+   * checkpoint of the run menu. The checkpoint is for one press: it is gone
+   * once a run of it is queued. A dry run and a press that starts nothing keep it.
+   */
   run(): Promise<string[]>;
-  /** The same run started by a queue mode: refused quietly, never with a panel or a question. */
+  /** The same run started by a queue mode: refused quietly, never with a panel or a question, and never from a checkpoint. */
   runAuto(): Promise<string[]>;
   runSelected(nodeIds: string[]): Promise<string[]>;
   runSampleSheet(samples: SampleSheetRun[]): Promise<string[]>;
@@ -95,13 +99,19 @@ export function useRunControls(input: RunControlsInput): RunControls {
       }
       await submitWorkflowRun({ workflow: latest.current.workflow, mode: 'cloud' }, host());
     };
-    const whole = (trigger?: 'auto') => submitWorkflowRun({
-      workflow: latest.current.workflow, mode: mode(), batch: store.get(batchCountAtom),
-      dryRun: store.get(dryRunPreviewAtom), resumeCheckpoint: store.get(resumeCheckpointAtom)?.checkpoint, trigger,
+    const whole = (more: Pick<RunRequest, 'trigger' | 'resumeCheckpoint'> = {}) => submitWorkflowRun({
+      workflow: latest.current.workflow, mode: mode(), batch: store.get(batchCountAtom), dryRun: store.get(dryRunPreviewAtom), ...more,
     }, host());
     return {
-      run: () => whole(),
-      runAuto: () => whole('auto'),
+      run: async () => {
+        const id = latest.current.workflow.id ?? '';
+        const chosen = store.get(resumeCheckpointsAtom)[id];
+        const started = await whole({ resumeCheckpoint: chosen?.checkpoint });
+        // Another one may have been chosen while the runs were being sent.
+        if (chosen && started.length > 0 && store.get(resumeCheckpointsAtom)[id] === chosen) store.set(resumeCheckpointAtom, null, id);
+        return started;
+      },
+      runAuto: () => whole({ trigger: 'auto' }),
       runSelected: (nodeIds: string[]) => submitWorkflowRun({ workflow: latest.current.workflow, mode: mode(), targetNodes: nodeIds }, host()),
       runSampleSheet: (samples: SampleSheetRun[]) => submitWorkflowRun({ workflow: latest.current.workflow, mode: mode(), samples }, host()),
       runOnCloud,

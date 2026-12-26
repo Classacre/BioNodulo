@@ -212,6 +212,7 @@ function TopBar({ onHostFullscreen }: TopBarProps) {
   // A mode that changes what Run does is named on the button, so it cannot
   // be left on unnoticed.
   const modes = editorMode ? [] : [
+    ...(resumeCheckpointLabel ? [t('topbar.modeResume')] : []),
     ...(dryRunPreview ? [t('topbar.modeDryRun')] : []),
     ...(queueMode !== 'manual' ? [pauseNote ? t('topbar.queueModePaused', { mode: queueModeLabel }) : queueModeLabel] : []),
   ];

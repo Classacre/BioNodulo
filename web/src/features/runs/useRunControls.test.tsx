@@ -6,7 +6,7 @@ import type { CheckpointRecord } from '../../hooks/workflow/useWorkflowRuntimeAr
 import { queueModeAtom } from '../../hooks/workflow/useQueueMode';
 import { cloudConfigAtom, type CloudConfig } from '../../state/appAtoms';
 import { openWorkflowAtom } from '../../state/openTab';
-import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointAtom } from '../../state/runAtoms';
+import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointAtom, resumeCheckpointsAtom } from '../../state/runAtoms';
 import { canvasRunScopeAtom, getRuns, olderRunsAtom, setRuns } from '../../state/runs';
 import type { RunRecord, Workflow } from '../../types';
 import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
@@ -41,7 +41,7 @@ function input(patch: Partial<RunControlsInput> = {}): RunControlsInput {
 beforeEach(() => submission.submitWorkflowRun.mockClear());
 afterEach(() => {
   store.set(dryRunPreviewAtom, false);
-  store.set(resumeCheckpointAtom, null);
+  store.set(resumeCheckpointsAtom, {});
   store.set(batchCountAtom, 1);
   store.set(openWorkflowAtom, null);
   store.set(queueModeAtom, 'manual');
@@ -57,6 +57,7 @@ describe('the run controls', () => {
     expect(result.current.run).toBe(controls.run);
 
     const checkpoint = { id: 'cp' } as unknown as CheckpointRecord;
+    store.set(openWorkflowAtom, flow('Edited'));
     store.set(batchCountAtom, 3);
     store.set(dryRunPreviewAtom, true);
     store.set(resumeCheckpointAtom, { label: 'run-1 / align', checkpoint });
@@ -71,6 +72,72 @@ describe('the run controls', () => {
     expect(submission.submitWorkflowRun.mock.calls[1][0]).toMatchObject({ trigger: 'auto' });
     await act(async () => { await result.current.runSelected(['step']); });
     expect(submission.submitWorkflowRun.mock.calls[2][0]).toMatchObject({ targetNodes: ['step'], mode: 'local' });
+  });
+
+  describe('and a checkpoint chosen to resume from', () => {
+    const checkpoint = { node_id: 'step', run_id: 'run-0' } as CheckpointRecord;
+    const sent = () => (submission.submitWorkflowRun.mock.calls as unknown as Array<[{ workflow: Workflow; resumeCheckpoint?: unknown }]>)
+      .map(([request]) => [request.workflow.id, request.resumeCheckpoint ?? null]);
+    const show = (workflow: Workflow) => {
+      store.set(openWorkflowAtom, workflow);
+      return input({ workflow });
+    };
+    function choose(workflow: Workflow) {
+      const view = renderHook((props: RunControlsInput) => useRunControls(props), { initialProps: show(workflow) });
+      store.set(resumeCheckpointAtom, { label: 'run-0 / step', checkpoint });
+      return { ...view, open: (next: Workflow) => view.rerender(show(next)), press: () => act(async () => { await view.result.current.run(); }) };
+    }
+    const other = { ...flow('Copy'), id: 'wf-copy' };
+
+    it('use it for one run: after an edit the next one starts from the beginning', async () => {
+      const { open, press } = choose(flow('First', '20'));
+      await press();
+      expect(store.get(resumeCheckpointAtom)).toBeNull();
+      open(flow('First', '30'));
+      await press();
+      expect(sent()).toEqual([['wf', checkpoint], ['wf', null]]);
+    });
+
+    it('leave it with its workflow: a run of another tab neither uses it nor takes it away', async () => {
+      const { open, press } = choose(flow('First'));
+      open(other);
+      expect(store.get(resumeCheckpointAtom)).toBeNull();
+      await press();
+      open(flow('First'));
+      expect(store.get(resumeCheckpointAtom)?.label).toBe('run-0 / step');
+      await press();
+      expect(sent()).toEqual([['wf-copy', null], ['wf', checkpoint]]);
+    });
+
+    it('never use it for a run a queue mode starts, nor for Run selected', async () => {
+      const { result, press } = choose(flow('First'));
+      await act(async () => { await result.current.runAuto(); });
+      await act(async () => { await result.current.runSelected(['step']); });
+      expect(sent()).toEqual([['wf', null], ['wf', null]]);
+      await press();
+      expect(sent()[2]).toEqual(['wf', checkpoint]);
+    });
+
+    it('keep it when nothing was started, by a refusal or a dry run', async () => {
+      const { press } = choose(flow('First'));
+      submission.submitWorkflowRun.mockResolvedValueOnce([]);
+      await press();
+      expect(store.get(resumeCheckpointAtom)?.checkpoint).toBe(checkpoint);
+      await press();
+      expect(sent()).toEqual([['wf', checkpoint], ['wf', checkpoint]]);
+      expect(store.get(resumeCheckpointAtom)).toBeNull();
+    });
+
+    it('keep another one that was chosen while the run was being sent', async () => {
+      const { press } = choose(flow('First'));
+      const later = { label: 'run-1 / step', checkpoint: { ...checkpoint, run_id: 'run-1' } };
+      submission.submitWorkflowRun.mockImplementationOnce(async () => {
+        store.set(resumeCheckpointAtom, later);
+        return ['run-2'];
+      });
+      await press();
+      expect(store.get(resumeCheckpointAtom)).toBe(later);
+    });
   });
 
   it('send every run of the hosted editor to the cloud, and give its Runs panel no queue to change', () => {
