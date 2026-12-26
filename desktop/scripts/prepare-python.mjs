@@ -240,6 +240,10 @@ const PRUNE_UNUSED = [
   "lib/python3.12/lib-dynload/_tkinter.cpython-312-x86_64-linux-gnu.so",
   "lib/python3.12/lib-dynload/_tkinter.cpython-312-aarch64-linux-gnu.so",
   "lib/python3.12/lib-dynload/_tkinter.cpython-312-darwin.so",
+  // On Linux _dbm holds Berkeley DB, whose license also asks for a way to its source. Nothing here uses it;
+  // the module of macOS uses the library of the system.
+  "lib/python3.12/lib-dynload/_dbm.cpython-312-x86_64-linux-gnu.so",
+  "lib/python3.12/lib-dynload/_dbm.cpython-312-aarch64-linux-gnu.so",
   "lib/python3.12/ensurepip",
   "lib/python3.12/pydoc_data",
   "lib/tcl9.0",

@@ -21,6 +21,7 @@ assets/
 - `prepare-backend.mjs` copies the BioNodulo source (from `$BIONODULO_BACKEND_SRC`,
   or by default this repository's root, `..` from `desktop/`) using the runtime
   file list in `scripts/backend-files.mjs`.
+- `prepare-licenses.mjs` writes the licenses of the Rust packages into that copy.
 - `prepare-python.mjs` downloads the standalone Python distribution and `uv`
   binary for the current platform from their official GitHub releases.
 - `prepare-cloudflared.mjs` downloads the `cloudflared` binary for the current

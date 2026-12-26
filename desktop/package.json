@@ -10,7 +10,7 @@
     "test:packaging": "node --test scripts/backend-files.test.mjs",
     "test:frontend": "node --test frontend/",
     "prepare:python": "node scripts/prepare-python.mjs",
-    "prepare:assets": "npm run prepare:backend && npm run prepare:python && node scripts/prepare-cloudflared.mjs && node scripts/copy-icons.mjs",
+    "prepare:assets": "npm run prepare:backend && node scripts/prepare-licenses.mjs && npm run prepare:python && node scripts/prepare-cloudflared.mjs && node scripts/copy-icons.mjs",
     "tauri": "tauri",
     "tauri:dev": "cross-env BIONODULO_DEV=1 tauri dev",
     "tauri:build": "tauri build"

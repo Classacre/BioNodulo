@@ -116,7 +116,7 @@ export default function BiotoolsRegistryPanel({ objectInfo, onAddNode, onAddGene
             : result && t('registry.matches', { matches: result.matched_count.toLocaleString(), total: result.total.toLocaleString() })}
         </p>
         {error && <button type="button" className="btn btn-sm" onClick={() => setRetry(value => value + 1)}>{t('registry.retry')}</button>}
-        {result && <p className="biotools-summary">{t('registry.updated')}: {result.snapshot.updated_at.slice(0, 10)} · <a href="https://bio.tools" target="_blank" rel="noreferrer">bio.tools contributors</a> · CC BY 4.0</p>}
+        {result && <p className="biotools-summary">{t('registry.updated')}: {result.snapshot.updated_at.slice(0, 10)} · <a href="https://bio.tools" target="_blank" rel="noreferrer">bio.tools contributors</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a></p>}
         {addError && <p className="biotools-error" role="alert">{t('registry.addFailed')}: {addError}</p>}
         <div className="biotools-results">
           {result?.entries.map(entry => {
