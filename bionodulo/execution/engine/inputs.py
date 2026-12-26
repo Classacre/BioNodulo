@@ -16,8 +16,9 @@ from bionodulo.core.files_read import beside, each_path, is_looked_up, paths_in,
 from bionodulo.core.paths import WalkStopped, app_file_check, app_file_holder_check
 from bionodulo.execution.cache import directory_input_roles, writes_to_directory
 from bionodulo.execution.engine.context import ExecutionContext
-from bionodulo.execution.engine.node_policy import declared_input_types, node_class_for
+from bionodulo.execution.engine.node_policy import declared_input_types, node_class_for, routes_flow
 from bionodulo.execution.errors import NodeCancelledError
+from bionodulo.workflow.control_flow import executes_loop_body
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target_port
 
 # What an edge delivers when its source has no value for it.
@@ -762,6 +763,51 @@ def with_defaults(
     params["_node_type"] = node.get("type", "unknown")
     params["_output_ports"] = list(node.get("outputs", {}).keys()) or ["default"]
     return params
+
+
+def inputs_without_a_value(node_class: Any, values: dict[str, Any]) -> list[str]:
+    """The required inputs of *node_class* for which *values*, what its run is handed, hold nothing.
+
+    ``None`` is a value only where the input takes any kind of value. A step
+    that chooses a branch (If, Switch, Gate, Try/Catch) is never asked: it
+    may choose on nothing, as behind a step that failed and let the run go on.
+    """
+    if routes_flow(node_class) and not executes_loop_body(node_class):
+        return []
+    required = (declared_input_types(node_class) or {}).get("required") or {}
+    return [
+        str(name)
+        for name, declaration in required.items()
+        if name not in values
+        or (values[name] is None and _type_names(_type_token(declaration)).isdisjoint(_ANY_KIND))
+    ]
+
+
+def missing_input_reason(
+    registry: Any, node: dict[str, Any], names: list[str], edges: list[dict[str, Any]], nodes: dict[str, dict[str, Any]]
+) -> str:
+    """Why the step *node* cannot start: the required inputs *names* got no value, and the links that carried none.
+
+    *edges* are the links into the step and *nodes* the steps they come from, by id.
+    """
+
+    def named(step: dict[str, Any], node_id: str) -> str:
+        ui = step.get("ui")
+        title = ui.get("title") if isinstance(ui, dict) else ""
+        title = title or getattr(node_class_for(registry, step), "DISPLAY_NAME", "") or step.get("type", "")
+        return f"'{node_id}' ({title})"
+
+    sentences: list[str] = []
+    for name in names:
+        links = [
+            f"the link from {named(nodes.get(edge_source(edge), {}), edge_source(edge))}, output "
+            f"'{edge_source_port(edge)}', carried nothing"
+            for edge in edges
+            if edge_target_port(edge) == name
+        ]
+        why = " and ".join(links) if links else "none is set there, and none was handed in"
+        sentences.append(f"Step {named(node, str(node.get('id', '')))} got no value for its required input '{name}': {why}.")
+    return " ".join(sentences)
 
 
 # A number as the editor writes a choice: "33", "0.5", "1e-7".
