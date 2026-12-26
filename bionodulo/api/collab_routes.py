@@ -266,7 +266,7 @@ def _diff_map_ids(snap_a: dict[str, Any], snap_b: dict[str, Any], key: str) -> d
 
 
 def _diff_snapshots(snap_a: dict[str, Any], snap_b: dict[str, Any]) -> dict[str, Any]:
-    """Return the frontend VersionDiffResult shape."""
+    """What was added, removed and changed between two versions, by id."""
     result: dict[str, Any] = {
         "nodes": _diff_map_ids(snap_a, snap_b, "nodes"),
         "edges": _diff_map_ids(snap_a, snap_b, "edges"),
