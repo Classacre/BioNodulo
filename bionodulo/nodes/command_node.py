@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import copy
+import inspect
 import logging
 import os
 import re
@@ -626,6 +627,14 @@ def _check_outputs(node_class: type[CommandNode], inputs: dict[str, Any], output
     node_class.VERIFY_OUTPUTS(inputs, outputs)
 
 
+def _has_output_check(node_class: type[CommandNode]) -> bool:
+    """Whether the node looks at its outputs itself, beyond asking that they exist."""
+    return any(
+        inspect.getattr_static(node_class, hook) is not inspect.getattr_static(CommandNode, hook)
+        for hook in ("REQUIRED_OUTPUT_PATHS", "VERIFY_OUTPUTS")
+    )
+
+
 def _remove_paths(paths: list[Path]) -> None:
     for path in paths:
         try:
@@ -1071,9 +1080,13 @@ class CommandNode(BaseNode):
                     f"Command failed (exit {result.get('returncode')}): {stderr[:500]}"
                 )
 
-            # Runs before publishing so a node can veto its own result. Off the
-            # loop: a check may read a large index, and the app waits meanwhile.
-            await asyncio.to_thread(_check_outputs, self.__class__, kwargs, outputs)
+            # Runs before publishing so a node can veto its own result. A check of
+            # the node's own may read a large index, so it leaves the loop free;
+            # every other node ends without waiting for a pool thread.
+            if _has_output_check(self.__class__):
+                await asyncio.to_thread(_check_outputs, self.__class__, kwargs, outputs)
+            else:
+                _check_outputs(self.__class__, kwargs, outputs)
 
             # Publish a freshly-built reference to the shared cache so every later
             # run (any user) stages it instead of rebuilding. Best-effort.

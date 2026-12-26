@@ -152,8 +152,9 @@ async def test_a_node_specific_check_can_veto_the_publish(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("usable", [True, False])
+@pytest.mark.parametrize("hook", ["REQUIRED_OUTPUT_PATHS", "VERIFY_OUTPUTS"])
 async def test_the_app_goes_on_while_a_fresh_result_is_checked(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, usable: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hook: str, usable: bool
 ) -> None:
     """A check that reads a large index must not hold up everything else.
 
@@ -167,14 +168,15 @@ async def test_the_app_goes_on_while_a_fresh_result_is_checked(
     class _SlowCheckNode(_CachedNode):
         NODE_ID = "slow_check_probe"
 
-        @classmethod
-        def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
-            loop_ran = threading.Event()
-            loop.call_soon_threadsafe(loop_ran.set)
-            seen.append((loop_ran.wait(5), len(spy.published)))
-            if not usable:
-                raise FileNotFoundError("index is incomplete")
+    def _slow_check(cls: type[CommandNode], inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        loop_ran = threading.Event()
+        loop.call_soon_threadsafe(loop_ran.set)
+        seen.append((loop_ran.wait(5), len(spy.published)))
+        if not usable:
+            raise FileNotFoundError("index is incomplete")
+        return outputs
 
+    setattr(_SlowCheckNode, hook, classmethod(_slow_check))
     produced = tmp_path / _SlowCheckNode.NODE_ID / "artifact.txt"
     run = _SlowCheckNode().run(output_dir=str(tmp_path), context=_OkContext(produce=produced))
     if usable:
