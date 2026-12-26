@@ -157,6 +157,15 @@ names a connection that a mute or a bypass emptied, directly or through nodes
 skipped because of one, whatever the order of its edges; only when there is
 none does it name the first connection (a branch that was not taken).
 
+A link can also carry nothing although its source ran: that step did not make
+the output, or it failed and the run went on. Then the consumer runs on the
+value it holds itself for the input. Before a step starts, the engine compares
+its required inputs with what it got (`inputs_without_a_value` in
+`bionodulo/execution/engine/inputs.py`), and one without a value stops the step
+with a sentence that names the step, the input and the link. An input that
+takes a value of any kind (`ANY`) takes none as well: If chooses on it, and a
+step behind the error output of another one learns from it that nothing failed.
+
 A node in the body of a loop or try/catch node is run like a node of the
 outer graph. One pass through a body (an iteration, a parallel chunk, one
 attempt of a branch) has a state of its own, and each body node goes through
@@ -386,7 +395,11 @@ For any other file it reads a node class says so
   with the shape of the text: `table.tsv:column`, a list in a text field, JSON,
   a command line. A relative path in it is looked for in the workspace too, and
   written in full into the text the step gets; only a command line or a script
-  is handed on as it is written.
+  is handed on as it is written. The check before a cloud run names the file in
+  such a text as well, except in a command or a script. It is not uploaded:
+  the worker replaces whole texts only. The editor gets the shapes with the
+  node's metadata (`files_in_text`), and
+  `tests/fixtures/cloud_file_cases.json` keeps both sides in step.
 - `FILES_BESIDE` names the inputs next to whose file the step reads others: the
   index of an alignment or a reference, or the files of a database that is
   named by what they begin with. A tool that makes a missing index itself has no
@@ -657,9 +670,11 @@ environment, as a container gets, is used as given):
 A program named without a path is never taken from the step's folder. Bash,
 which runs a shell command on Linux and macOS, finds such a name on `PATH`
 only, and the engine puts neither `.` nor an empty entry there (a folder it
-adds for a vendor binary is absolute). On Windows the shell is cmd.exe, which
-looks in its working folder first, with every `PATHEXT` ending, so a
-`python.bat` or `sort.exe` there would start in place of the real program.
+adds for a vendor binary is absolute). On Windows the shell command a tool
+step writes runs in Git Bash (below), which does the same. What a person typed
+into Shell Command runs in cmd.exe there while no tool environment is
+installed, and cmd.exe looks in its working folder first, with every `PATHEXT`
+ending, so a `python.bat` or `sort.exe` there would start in place of the real program.
 Every tool process therefore gets `NoDefaultCurrentDirectoryInExePath=1`
 (Windows skips the working folder while it is set, to any value; a setting of
 the person's or the node's, in any spelling, is kept), and the programs a
@@ -669,6 +684,19 @@ child's new one, and `pixi run` searches `PATH`. So a script a step writes
 into its folder is started by its path (`.\run.bat`, `bash run.sh`,
 `python run.py`), on every system. `tests/test_windows_program_lookup.py`
 plants such programs and runs each route.
+
+A tool step writes its shell command for a POSIX shell: with single quotes,
+`$`, `;` and line breaks. cmd.exe reads all of these in another way, so on
+Windows such a command (a `PosixShellText`; `CommandNode.run` marks what it
+renders) runs in Git Bash, in a tool environment and without one
+(`bionodulo/execution/posix_shell.py`). Without Git for Windows the step stops
+with a sentence that says so, unless cmd.exe reads the command the same way.
+Git's programs do not read a Windows command line as other programs do: two
+backslashes become one, and an argument ends without a word behind some 8,190
+characters. `posix_shell_arguments` writes the command so that bash gets every
+character of it. One change of Git Bash is left as it is: an argument that
+looks like a path of its own (`/tmp/x`) becomes a Windows path for a program
+that is not one of Git's, and scripts that use `mktemp` depend on it.
 
 Not done for every Python tool: `PYTHONSAFEPATH` keeps the working folder off
 the module path of `python -m` and `python -c`, but it also drops a script's
@@ -1204,9 +1232,10 @@ not edited.
 A step that is sure to run and holds an address it cannot fetch is reported
 too. `unfetchable_addresses` in `bionodulo/workflow/cloud_files.py` finds them
 with the walk that lists the files a cloud run lacks: an `s3://` or `gs://`
-address in an input step and any address in a text that lists files are errors
-(`missing_required_value`), one in the file input of a tool step is a warning,
-since a few tools open an address themselves. An input step from outside the
+address in an input step and any address among the targets of Campaign Config
+Builder are errors (`missing_required_value`), one in the file input of another
+tool step, or in a text that holds a file, is a warning, since a few tools open
+an address themselves. An input step from outside the
 application is never judged. The sentence names the scheme, not the address,
 which can hold a key. The editor turns the sentence into a row of its own
 (`addressIssue` in `web/src/features/issues/engineIssues.ts`);

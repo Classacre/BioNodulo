@@ -2,16 +2,20 @@
 // edge. Shown on the node because a toast in the corner is both far from the
 // work and easy to miss; toasts are reserved for the user's own uploads.
 //
-// It subscribes to this node's entry only, so a progress tick of one download
-// re-renders one bar rather than every node on the canvas.
+// It subscribes to this node's entry in the run the canvas shows only, so a
+// progress tick of one download re-renders one bar rather than every node on
+// the canvas.
 import { memo, useMemo } from 'react';
-import { useAtomValue } from 'jotai';
-import { selectAtom } from 'jotai/utils';
-import { nodeDownloadProgressAtom } from '../../state/runAtoms';
+import { atom, useAtomValue } from 'jotai';
+import { nodeDownloadKey, nodeDownloadProgressAtom } from '../../state/runAtoms';
+import { canvasRunAtom } from '../../state/runs';
 
 function NodeDownloadBar({ nodeId }: { nodeId: string }) {
   const download = useAtomValue(useMemo(
-    () => selectAtom(nodeDownloadProgressAtom, progress => progress[nodeId]),
+    () => atom(get => {
+      const run = get(canvasRunAtom);
+      return run ? get(nodeDownloadProgressAtom)[nodeDownloadKey(run.run_id, nodeId)] : undefined;
+    }),
     [nodeId],
   ));
   if (!download) return null;

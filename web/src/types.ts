@@ -75,6 +75,8 @@ export interface NodeMetadata {
   return_names?: string[];
   output_node?: boolean;
   inline_preview?: boolean;
+  /** The inputs that hold a file inside a longer text, each with the shape of that text (utils/workflowFiles.ts). */
+  files_in_text?: Record<string, string>;
   visual_only?: boolean;
   experimental?: boolean;
   requires_external_tools?: string[];
@@ -220,6 +222,7 @@ export interface RunRecord {
   /** Parameters of each node when the run was submitted, to tell a result from an edited node. */
   node_params_hash?: Record<string, string>;
   execution_plan: string[];
+  /** By step id; a step inside a subgraph by the ids of the subgraphs around it and its own ("sub/plot"). */
   previews: Record<string, string>;
   /** Which step showed each preview an event told of: its id behind the subgraphs, loop passes and branches it runs in. */
   preview_places?: Record<string, string>;

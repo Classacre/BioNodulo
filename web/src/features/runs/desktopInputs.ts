@@ -104,8 +104,8 @@ export async function stageDesktopRun(
   const files = [...new Map(local.map(input => [idOf(input), input])).values()];
 
   const unsent = inputs.filter(input => input.size === null && !(input.path in artifacts));
-  const lacking = inputs.length === 0 ? []
-    : await filesTheCloudLacks(workflow, { parameters, uploaded: [...Object.keys(artifacts), ...local.map(input => input.path)] });
+  // Asked also when there is nothing to send: only the rule names a file inside a longer text.
+  const lacking = await filesTheCloudLacks(workflow, { parameters, uploaded: [...Object.keys(artifacts), ...local.map(input => input.path)] });
   const refused = unsent.filter(input => !input.nested);
   if (refused.length > 0 || lacking.length > 0) {
     const named = new Set([...refused.map(input => input.path), ...lacking.map(file => file.path)]);

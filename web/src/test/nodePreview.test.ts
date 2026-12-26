@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RunRecord } from '../types';
-import { deriveLatestPreviews, parseDelimitedPreview, previewKindForPath } from '../utils/nodePreview';
+import { deriveLatestPreviews, parseDelimitedPreview, previewKindForPath, previewUrl } from '../utils/nodePreview';
 
 describe('previewKindForPath', () => {
   it('detects images', () => {
@@ -20,6 +20,14 @@ describe('previewKindForPath', () => {
     expect(previewKindForPath('data.json')).toBe('other');
     expect(previewKindForPath('notes.txt')).toBe('other');
     expect(previewKindForPath('no_extension')).toBe('other');
+  });
+});
+
+describe('previewUrl', () => {
+  it('names a step inside a group by its own id, because the address has room for one name', () => {
+    const address = '/api/previews/r1/plot?path=%2Fruns%2Fp.png';
+    expect(previewUrl({ runId: 'r1', nodeId: 'plot', path: '/runs/p.png' })).toBe(address);
+    expect(previewUrl({ runId: 'r1', nodeId: 'outer/inner/plot', path: '/runs/p.png', retry: 2 })).toBe(`${address}&retry=2`);
   });
 });
 

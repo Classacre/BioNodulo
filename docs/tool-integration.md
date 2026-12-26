@@ -76,7 +76,9 @@ class names that input in `R_PACKAGES_INPUT`, and the plan adds the packages
 typed in it to the step's own (`conda_packages_for_r` in
 `bionodulo/environments/constants.py`). An empty one changes neither the
 environment nor the cache key. The workflow check refuses a name that can be no R
-package, so neither a run nor a cloud machine starts with one.
+package, so neither a run nor a cloud machine starts with one. The environment
+is made for the whole workflow, so a run of a few selected steps is refused for
+such a name in any other step as well.
 
 An input that a node gains later moves the cache key of every step that has
 it, because a default is part of the key, and all results stored before count
@@ -113,7 +115,8 @@ reads any other file declares it, or a changed file gives the old result:
 - `FILES_IN_TEXT = {"values": "path:column"}` for an input that holds a path
   inside a longer text. The second word is the shape of the text; the shapes are
   listed in `bionodulo/core/files_read.py`, and an unknown one is refused when
-  the node is registered.
+  the node is registered. The check before a cloud run names a file in such a
+  text too, except in the shape `words`.
 - `FILES_BESIDE = {"bam": ALIGNMENT_INDEX}` for files the tool looks for next to
   an input. Leave out an index the tool makes itself when it is missing.
 - `OTHER_FILES_READ(inputs)`, a class method, for the files a sheet or a settings
@@ -153,6 +156,14 @@ quotes, and written anew the attributes `gene_id "A";` of a GTF file become
 `tests/test_table_steps_keep_cells.py` runs every such step on the same
 difficult cells and files. It fails for a new step until the step stands in its
 list with what it should give back, or among the others with the reason.
+
+awk, join and datamash take every line for a row and every tab for the end of a
+cell, and know no quotes. A step that starts such a program gives it what
+`table_for_program` returns: a plain table as it is, another one as a copy with
+the same values. It stops, with the line, where no copy can say the same: a tab
+or a line break in a cell, rows of different length, comments above the table.
+Their tests run in `tests/test_table_steps_keep_cells.py` too, with what
+datamash 1.9 wrote (`tests/support/table_programs.py`).
 
 A program can rewrite cells as well. csvtk keeps the value of every cell and
 writes its quotes anew, so its steps say that in the text of their table input

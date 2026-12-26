@@ -108,6 +108,7 @@ IN_TEXT: dict[str, tuple[dict[str, Any], str]] = {
     "gridss": ({"bams": "{data}/a.bam,{data}/b.bam"}, "b.bam"),
     # Each EMBOSS program takes the address of a sequence, which may name its format and its entry.
     "emboss_transeq": ({"sequence": "fasta::{data}/a.fa:seq1"}, "a.fa"),
+    "emboss_revseq": ({"sequence": "{data}/a.fa:seq1[1:20]"}, "a.fa"),
     "emboss_seqret": ({"sequence": "@{data}/a.txt"}, "a.txt"),
     "emboss_mwcontam": ({"files": "{data}/a.txt,{data}/b.txt"}, "b.txt"),
 }
@@ -244,6 +245,25 @@ def test_a_file_that_another_file_names_is_part_of_the_key(
     assert first is not None and first == again != changed
 
 
+@pytest.mark.parametrize("listed", ["@{data}/inner.txt", "list::{data}/inner.txt"])
+def test_a_file_of_an_emboss_list_inside_a_list_is_part_of_the_key(
+    engine: WorkflowExecutor, workspace: Path, listed: str
+) -> None:
+    data = workspace / "data"
+    # The inner list also names itself and the outer one: each is read once.
+    write(data / "outer.txt", f"{data}/a.fa\n{listed.format(data=data)}\n")
+    write(data / "inner.txt", f"fasta::{data}/b.fa:s[1:20]\n@{data}/inner.txt\n@{data}/outer.txt\n")
+    write(data / "a.fa", ">s\nACGT\n")
+    values = {"sequence": f"@{data}/outer.txt"}
+
+    first, again, changed, as_before = keys_around_a_change(engine, "emboss_seqret", values, data / "b.fa")
+    write(data / "no-list-names-it.fa", ">s\nTTTT\n")
+
+    assert first is not None
+    assert first == again == as_before != changed
+    assert key_of(engine, builtin_node_class("emboss_seqret"), values) == first
+
+
 def test_every_step_of_the_library_that_says_so_has_a_case_above() -> None:
     declares: dict[str, set[str]] = {"text": set(), "beside": set(), "other": set()}
     for node_type, node_class in shared_builtin_registry().all().items():
@@ -374,6 +394,8 @@ def test_a_node_that_cannot_say_what_it_reads_runs_without_a_key(engine: Workflo
     ("name path", "x\t{d}/a.tsv;y  {d}/b c.tsv\nz\t gone ", "x\t<a.tsv>;y  <b c.tsv>\nz\t gone ", ["a.tsv", "b c.tsv", "gone"]),
     ("address", "fasta::{d}/a.tsv:s1", "fasta::<a.tsv>:s1", ["a.tsv"]),
     ("address", "@{d}/a.tsv,{d}/b c.tsv", "@<a.tsv>,<b c.tsv>", ["a.tsv", "b c.tsv"]),
+    ("address", "fasta::{d}/a.tsv:s1[2:9:r]", "fasta::<a.tsv>:s1[2:9:r]", ["a.tsv"]),
+    ("address", "{d}/a.tsv[1:20],{d}/b c.tsv:s", "<a.tsv>[1:20],<b c.tsv>:s", ["a.tsv", "b c.tsv"]),
     ("address", "taxon:9606", "taxon:9606", ["taxon"]),
     ("json", '{"n": 1, "f": ["{d}/a.tsv"]}', '{"n": 1, "f": ["<a.tsv>"]}', ["a.tsv"]),
     ("json", '{"n":1,"f":["gone"]}', '{"n":1,"f":["gone"]}', ["gone"]),

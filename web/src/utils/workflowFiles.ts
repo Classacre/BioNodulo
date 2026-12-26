@@ -35,6 +35,42 @@ const FILE_TYPES: ReadonlySet<string> = new Set(CLOUD_FILE_TYPES);
  */
 const FILE_OR_WORD_TYPES: ReadonlySet<string> = new Set(['GFF3', 'TGZ', 'PAF', 'HMM', 'TXT']);
 
+/**
+ * How a text that is more than one path shows it, by the shape a step gives
+ * its text (`files_in_text`; TEXT_SHAPES in bionodulo/core/files_read.py says
+ * where the files stand in it). The worker replaces whole texts, so a file
+ * inside such a text cannot be sent: the backend's rule names it.
+ */
+const MORE_THAN_A_PATH: Readonly<Record<string, RegExp>> = {
+  path: /(?!)/,
+  list: /[,\r\n]/,
+  json: /[,\r\n]/,
+  lines: /[\r\n]/,
+  'path:column': /^(?![a-z][\w+.-]*:[\\/][^:]*$).+:/is,
+  'path::group': /^.+::/s,
+  address: /^@|^[\w-]+::|,|.:[^:/\\]*$|\[[^[\]/\\]*:[^[\]/\\]*\]$/,
+};
+/** Shapes of a text that may as well hold data: only what is written like this is taken for a file, as in cloud_files.py. */
+const FILE_OR_DATA: ReadonlySet<string> = new Set(['path', 'json']);
+const WRITTEN_LIKE_A_FILE = /^(?:(?:~?[/\\]|[A-Z]:[/\\])[^<>"|?*=\r\n]*|[^\s<>"|?*=]+)\.[A-Z][A-Z0-9]*$/i;
+
+function isJson(text: string): boolean {
+  if (!/^[[{]/.test(text)) return false;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a text of this shape is one path and nothing else; without a shape any text is. */
+export function isOnePath(text: string, shape: string | undefined): boolean {
+  if (!shape) return true;
+  const more = MORE_THAN_A_PATH[shape];
+  return more !== undefined && !more.test(text.trim()) && !(shape === 'json' && isJson(text.trim()));
+}
+
 const INPUT_SOURCE_KEYS = new Set([
   'path', 'file', 'filepath', 'file_path', 'input', 'input_file',
   'reference', 'reads', 'fastq', 'fasta', 'sam', 'bam', 'vcf',
@@ -62,6 +98,10 @@ interface Declared {
   orWord?: true;
   /** Such a word may hold a dot (N.meningitidis), so a text without a folder may still be one. */
   dottedWord?: true;
+  /** The input holds a file inside a text of this shape. */
+  shape?: string;
+  /** Only the shape says so: the type is one of plain text, and what is no path is no reason to refuse the run. */
+  plainText?: true;
 }
 
 /** What the values of this type name, null when neither a file nor a folder. */
@@ -256,8 +296,11 @@ export function* fileInputs(
       // when an extension is absent.
       const isSource = canonicalInputNode && INPUT_SOURCE_KEYS.has(name) && (older || !(name in hidden));
       const typed = declaredBy(spec?.type);
+      // A node saved with its metadata may have it from before the shapes were in there.
+      const shape = (objectInfo[node.type] ?? meta)?.files_in_text?.[name];
       const declared: Declared | null = folderSource && typed?.kind !== 'directory' ? { kind: 'directory' }
-        : isSource && (!typed || typed.orWord) ? { kind: 'file' } : typed;
+        : isSource && (!typed || typed.orWord) ? { kind: 'file' }
+          : shape ? { ...(typed ?? { kind: 'file', plainText: true }), shape } : typed;
       if (!declared) continue;
       if (older && [...INPUT_SOURCE_KEYS].some(other => !OLDER_SOURCE_KEYS.has(other)
         && (!meta?.input_types || other in specs) && isFilled(other))) continue;
@@ -277,6 +320,23 @@ export function* fileInputs(
 export function textsOf(value: unknown): string[] {
   if (typeof value === 'string') return [value];
   return Array.isArray(value) ? value.flatMap(textsOf) : [];
+}
+
+/** The texts at any depth of lists and objects. */
+const textsWithin = (value: unknown): string[] => (value && typeof value === 'object' ? Object.values(value).flatMap(textsWithin) : textsOf(value));
+
+/**
+ * The whole texts of an input that may name a file. An input for files counts
+ * each text, also one that is more than a path: nothing can be sent for it, so
+ * the run is refused here. Of plain text only what is one path counts, and the
+ * backend's rule names the rest.
+ */
+export function pathTextsOf({ value, shape, plainText }: Pick<FileInput, 'value' | 'shape' | 'plainText'>): string[] {
+  if (!shape) return textsOf(value);
+  const texts = shape === 'json' ? textsWithin(value) : textsOf(value);
+  if (!plainText) return texts.filter(text => isOnePath(text, shape) || holdsFolder(text));
+  return texts.filter(text => holdsFolder(text) && isOnePath(text, shape)
+    && (!FILE_OR_DATA.has(shape) || WRITTEN_LIKE_A_FILE.test(text.trim())));
 }
 
 /** The top level of a workflow as {@link fileInputs} reads it, for a run with these parameter values. */
@@ -307,11 +367,11 @@ export function collectLocalInputArtifacts(
   // only one. A place that takes either decides nothing.
   const out = new Map<string, { atTop: boolean; certain?: { kind: LocalInputArtifactKind; rank: number } }>();
   const add = (value: unknown, declared: Declared, rank: number) => {
-    for (const path of textsOf(value)) {
+    for (const path of pathTextsOf({ value, ...declared })) {
       if (!isLocalPath(path, includeCloudUploads) || (declared.orWord && !looksLikeFile(path))) continue;
       const known = out.get(path) ?? { atTop: false };
       out.set(path, known);
-      if (rank !== NESTED && !(declared.dottedWord && !holdsFolder(path))) known.atTop = true;
+      if (rank !== NESTED && !declared.plainText && !(declared.dottedWord && !holdsFolder(path))) known.atTop = true;
       if (declared.either) continue;
       const { kind } = declared;
       const { certain } = known;

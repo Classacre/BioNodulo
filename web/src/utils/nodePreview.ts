@@ -1,7 +1,8 @@
 // Inline node output previews — pure helpers.
 //
-// After a run completes, RunRecord.previews maps nodeId -> file path for nodes
-// that produced a previewable artifact. The canvas renders that preview inside
+// RunRecord.previews maps nodeId -> file path for nodes that produced a
+// previewable artifact; a step inside a subgraph stands there behind the
+// subgraph's id ("sub/plot") and so never on a canvas node. The canvas renders that preview inside
 // the node body: images render inline, delimited tables render as a mini-table,
 // everything else shows a chip that opens the existing HTML preview modal.
 
@@ -32,12 +33,12 @@ export interface NodePreviewRef {
 }
 
 /**
- * Where the engine serves a preview. A step that is tried again writes its
+ * Where the engine serves a preview, by the step's own id. A step that is tried again writes its
  * plot to the same path, and the browser keeps showing what it has once read
  * from an address: the address of each attempt is another one.
  */
 export function previewUrl({ runId, nodeId, path, retry }: NodePreviewRef): string {
-  return appPath(`/api/previews/${runId}/${nodeId}?path=${encodeURIComponent(path)}${retry ? `&retry=${retry}` : ''}`);
+  return appPath(`/api/previews/${runId}/${nodeId.split('/').pop()}?path=${encodeURIComponent(path)}${retry ? `&retry=${retry}` : ''}`);
 }
 
 /** Whether two previews are the same file of the same attempt. */
