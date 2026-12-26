@@ -114,3 +114,16 @@ it('speaks Spanish too', async () => {
   act(() => { result.current.addWorkflow(saved({ strand_specificity: '1', strandness: '2' })); });
   await waitFor(() => expect(told()[0]?.title).toBe('1 ajuste de "Counts" tenía dos valores'));
 });
+
+it('names a password that had two values without saying either', async () => {
+  const { tellOfTwoValues } = await import('../features/workflow/olderInputsNotice');
+  const info: ObjectInfo = { mail: {
+    id: 'mail', display_name: 'Mail', category: 'io', input_types: { optional: { password: { type: 'STRING', password: true } } },
+  } };
+  tellOfTwoValues('wf', 'Counts', [
+    { node: { id: 'm', type: 'mail', position: [0, 0], params: {} }, input: 'password', counts: 'hunter2', other: 'swordfish' },
+  ], info);
+  const text = JSON.stringify(told());
+  expect(text).toContain('Password');
+  expect(text).not.toMatch(/hunter2|swordfish/);
+});

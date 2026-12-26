@@ -36,6 +36,7 @@ export default addSurfaceStrings({
     download: 'Download {{extension}}',
     contentLabel: 'Content of the {{extension}} file',
     copyToClipboard: 'Copy to Clipboard',
+    secretsHidden: 'Passwords and keys read *** here. The copied text and the downloaded file hold them.',
     references: {
       formatLabel: 'Reference format',
       formatRis: 'RIS',
