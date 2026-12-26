@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from bionodulo.core.older_inputs import OlderInput
 from bionodulo.execution.engine.inputs import inputs_without_a_value
 from bionodulo.execution.executor import WorkflowExecutor
 from tests.support.builtin_registry import shared_builtin_registry
@@ -130,6 +131,29 @@ async def test_a_value_the_step_holds_itself_takes_the_place_of_the_link(tmp_pat
 
     assert result["status"] == "completed"
     assert [(given["file"], given["count"], "mates" in given) for given in reader.started] == [("own.fq", 3, False)]
+
+
+@pytest.mark.asyncio
+async def test_an_older_name_of_the_input_gives_it_its_value_and_its_link_is_named_too(tmp_path: Path) -> None:
+    renamed = type("Renamed", (Reader,), {"started": [], "OLDER_INPUTS": {"reads": OlderInput("file", ("FILE", {}))}})
+    classes = {"maker": Maker, "reader": renamed}
+
+    held, _ = await run(tmp_path / "held", classes, [step("count", "reader", reads="own.fq")], [])
+    linked, _ = await run(
+        tmp_path / "linked", classes, [step("fastx", "maker"), step("count", "reader")],
+        [link("fastx", "reads", "count", "reads")],
+    )
+    refused, _ = await run(
+        tmp_path / "refused", classes, [step("fastx", "maker"), step("count", "reader")],
+        [link("fastx", "mates", "count", "reads")],
+    )
+
+    assert (held["status"], linked["status"], refused["status"]) == ("completed", "completed", "failed")
+    assert [given["file"] for given in renamed.started] == ["own.fq", "made"]
+    assert refused["node_results"]["count"]["error"] == (
+        "Step 'count' (Reader) got no value for its required input 'file': "
+        "the link from 'fastx' (Read Maker), output 'mates', carried nothing."
+    )
 
 
 @pytest.mark.asyncio

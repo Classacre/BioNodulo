@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const loggingMock = vi.hoisted(() => ({
@@ -203,6 +203,46 @@ describe('SettingsPanel shell i18n', () => {
       await waitFor(() => expect(getNotificationsSnapshot().at(0)?.title).toBe('No se pudo importar el tema'));
       expect(loggingMock.logError).toHaveBeenCalledWith('settings.palette.import', expect.any(Error));
     } finally {
+      createObjectURL.mockRestore();
+      revokeObjectURL.mockRestore();
+      linkClick.mockRestore();
+    }
+  });
+
+  it('imports an exported theme as a copy that keeps the rules of its original', async () => {
+    const { default: SettingsPanel } = await import('../components/panels/SettingsPanel');
+    const { applyPalette, getActivePaletteId, listPalettes, removeCustomPalette, setActivePaletteId } = await import('../state/palettes');
+    const files: Blob[] = [];
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockImplementation(file => { files.push(file as Blob); return 'blob:palette'; });
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const linkClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const importText = (text: string) => fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File([text], 'theme.palette.json', { type: 'application/json' })] },
+    });
+
+    try {
+      setActivePaletteId('fluorescence');
+      render(<SettingsPanel onClose={() => undefined} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Export theme' }));
+      const text = await files[0].text();
+
+      // As it was exported: a theme of its own beside the built-in one, not a second one with its id.
+      importText(text);
+      await waitFor(() => expect(getActivePaletteId()).toBe('fluorescence-copy'));
+      expect(listPalettes().filter(palette => palette.id === 'fluorescence')).toHaveLength(1);
+      expect(document.documentElement.dataset.palette).toBe('fluorescence');
+
+      // Under an id a person gave it.
+      importText(JSON.stringify({ ...JSON.parse(text), id: 'evening', name: 'Evening' }));
+      await waitFor(() => expect(getActivePaletteId()).toBe('evening'));
+      expect(document.documentElement.dataset.palette).toBe('fluorescence');
+    } finally {
+      act(() => {
+        removeCustomPalette('fluorescence-copy');
+        removeCustomPalette('evening');
+        setActivePaletteId('light');
+        applyPalette('light');
+      });
       createObjectURL.mockRestore();
       revokeObjectURL.mockRestore();
       linkClick.mockRestore();

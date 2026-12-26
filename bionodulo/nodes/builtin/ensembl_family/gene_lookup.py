@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
+from bionodulo.core.older_inputs import OlderInput
 from bionodulo.nodes.base import BaseNode
 
 from .adapter import (
@@ -78,6 +79,8 @@ class EnsemblGeneLookupNode(BaseNode):
     )
     NETWORK_SEMANTICS = "Responses reflect the live Ensembl release; GRCh37 requests use the dedicated human GRCh37 host."
 
+    OLDER_INPUTS = {"query": OlderInput("gene_symbol", ("STRING", {"default": ""}))}
+
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
@@ -86,7 +89,6 @@ class EnsemblGeneLookupNode(BaseNode):
             },
             "optional": {
                 "gene_symbol": ("STRING", {"default": "", "description": "Gene symbol or Ensembl stable ID"}),
-                "query": ("STRING", {"default": "", "advanced": True, "description": "Compatibility alias"}),
                 "expand": (
                     "BOOLEAN",
                     {"default": False, "description": "Also fetch the transcripts, translations and exons; the transcripts output is empty without it"},
@@ -100,7 +102,7 @@ class EnsemblGeneLookupNode(BaseNode):
 
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         kwargs.pop("context", None)
-        query = str(kwargs.get("gene_symbol", "") or kwargs.get("query", "")).strip()
+        query = str(kwargs.get("gene_symbol", "") or "").strip()
         if not query:
             raise ValueError("Ensembl Gene Lookup requires a non-empty gene_symbol")
         species = str(kwargs.get("species", "homo_sapiens") or "homo_sapiens").strip()

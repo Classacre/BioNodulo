@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.older_inputs import OlderInput
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_amplicon_trimming_family.evidence import pin_contract
@@ -60,12 +61,12 @@ class PrinseqNode(CommandNode):
     SHELL = True
     RUN_IN_NODE_OUTPUT_DIR = True
 
+    # The switch this step had before it could take a paired collection.
+    OLDER_INPUTS = {"paired": OlderInput("input_mode", ("BOOLEAN", {"default": False}), words={True: "paired"})}
+
     @classmethod
     def _mode(cls, inputs: dict[str, Any]) -> str:
-        mode = str(inputs.get("input_mode", "") or "")
-        if mode:
-            return mode
-        return "paired" if inputs.get("paired", False) else "single"
+        return str(inputs.get("input_mode") or "single")
 
     @classmethod
     def _is_paired(cls, inputs: dict[str, Any]) -> bool:
@@ -247,8 +248,6 @@ class PrinseqNode(CommandNode):
             return "input_mode must be one of: single, paired, paired_collection"
         if mode == "single":
             if not str(inputs.get("input_singles", "")).strip():
-                if inputs.get("paired"):
-                    return "input_mode is single, so the paired switch has no effect; set input_mode to paired"
                 return "input_singles is required for single mode"
         else:
             forward, reverse = cls._paired_reads(inputs)
@@ -280,14 +279,6 @@ class PrinseqNode(CommandNode):
                     {
                         "options": ["single", "paired", "paired_collection"],
                         "description": "Single reads (the default), paired datasets, or a paired collection",
-                    },
-                ),
-                "paired": (
-                    "BOOLEAN",
-                    {
-                        "default": False,
-                        "advanced": True,
-                        "description": "Older switch for paired reads; used only while input_mode is not set",
                     },
                 ),
                 "input_singles": ("FASTQ", {"default": "", "description": "Single-end FASTQ input"}),

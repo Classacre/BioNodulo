@@ -462,12 +462,12 @@ def test_tin_uses_node_directory_for_cwd_relative_source_outputs(registry: NodeR
     assert node_class.RETURN_TYPES == ("DIRECTORY",)
     assert node_class.render_command(
         {
-            "inputs": ["a.bam", "b.bam"],
+            "input": ["a.bam", "b.bam"],
             "bam_indexes": ["a.bam.bai", "b.bam.bai"],
             "refgene": "genes.bed",
-            "minCov": 12,
-            "samplesize": 80,
-            "subtractbackground": True,
+            "min_cov": 12,
+            "sample_size": 80,
+            "subtract_background": True,
         }
     ) == ["tin.py", "-i", "a.bam,b.bam", "-r", "genes.bed", "-c", "12", "-n", "80", "-s"]
 

@@ -7,6 +7,7 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
 from bionodulo.nodes.builtin._choice_names import WHICH_STRAND
 from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.builtin._wrapped_tool_utils import (
@@ -118,16 +119,22 @@ class FeatureCountsNode(CommandNode):
     READ_REDUCTION_OPTIONS = ["", "--read2pos 5", "--read2pos 3"]
     BUILTIN_GENOME_OPTIONS = ["hg38", "hg19", "mm10", "mm9"]
 
+    OLDER_INPUTS = {
+        "bam": OlderInput("alignment", ("BAM", {"default": ""})),
+        "gtf": OlderInput("reference_gene_sets", ("GFF_GTF", {"default": ""})),
+        "annotation": OlderInput("reference_gene_sets", ("GFF_GTF", {})),
+        "strandness": OlderInput("strand_specificity", ("STRING", {"default": "0"})),
+        "feature_type": OlderInput("gff_feature_type", ("STRING", {"default": ""})),
+        "attribute": OlderInput("gff_feature_attribute", ("STRING", {"default": ""})),
+    }
+
     @classmethod
     def _alignment(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("alignment") or inputs.get("bam") or "")
+        return str(inputs.get("alignment") or "")
 
     @classmethod
     def _annotation_file(cls, inputs: dict[str, Any]) -> str:
-        # Executor/widget defaults include an empty canonical field even for
-        # older graphs carrying gtf/annotation. Do not let that empty default
-        # hide the actual annotation supplied by the workflow.
-        return str(inputs.get("reference_gene_sets") or inputs.get("gtf") or inputs.get("annotation") or "")
+        return str(inputs.get("reference_gene_sets") or "")
 
     @classmethod
     def _cached_annotation_file(cls, inputs: dict[str, Any]) -> str:
@@ -135,38 +142,19 @@ class FeatureCountsNode(CommandNode):
 
     @classmethod
     def _anno_select(cls, inputs: dict[str, Any]) -> str:
-        if inputs.get("gtf") or inputs.get("annotation"):
-            return str(inputs.get("anno_select", "history"))
         return str(inputs.get("anno_select", "history"))
-
-    #: Inputs a graph may carry under an older name: canonical, older, default.
-    ALIASED_INPUTS = (
-        ("strand_specificity", "strandness", "0"),
-        ("gff_feature_type", "feature_type", "exon"),
-        ("gff_feature_attribute", "attribute", "gene_id"),
-    )
-
-    @classmethod
-    def _either(cls, inputs: dict[str, Any], canonical: str, older: str, default: str) -> str:
-        # The engine fills the canonical input with its default, so a value set
-        # only under the older name would otherwise never reach the command.
-        main = str(inputs.get(canonical) or default)
-        alias = str(inputs.get(older) or "")
-        if alias and alias != default and main == default:
-            return alias
-        return main
 
     @classmethod
     def _strand(cls, inputs: dict[str, Any]) -> str:
-        return cls._either(inputs, "strand_specificity", "strandness", "0")
+        return str(inputs.get("strand_specificity") or "0")
 
     @classmethod
     def _feature_type(cls, inputs: dict[str, Any]) -> str:
-        return cls._either(inputs, "gff_feature_type", "feature_type", "exon")
+        return str(inputs.get("gff_feature_type") or "exon")
 
     @classmethod
     def _feature_attribute(cls, inputs: dict[str, Any]) -> str:
-        return cls._either(inputs, "gff_feature_attribute", "attribute", "gene_id")
+        return str(inputs.get("gff_feature_attribute") or "gene_id")
 
     @staticmethod
     def _flag_value(inputs: dict[str, Any], key: str, flag: str) -> str:
@@ -385,11 +373,6 @@ class FeatureCountsNode(CommandNode):
         if strand not in cls.STRAND_OPTIONS:
             named = ", ".join(f"{value} = {name}" for value, name in cls.STRAND_NAMES.items())
             return f"strand_specificity must be one of: {named}"
-        for canonical, older, default in cls.ALIASED_INPUTS:
-            main = str(inputs.get(canonical) or default)
-            alias = str(inputs.get(older) or "")
-            if alias and alias not in (default, main) and main != default:
-                return f"{canonical} is {main} and {older} is {alias}; set only one of the two"
         paired_end_status = str(inputs.get("paired_end_status", "single_end"))
         if paired_end_status not in cls.PAIRED_END_OPTIONS:
             return f"paired_end_status must be one of: {', '.join(cls.PAIRED_END_OPTIONS)}"
@@ -578,34 +561,11 @@ class FeatureCountsNode(CommandNode):
                 "R": ("BOOLEAN", {"default": False, "advanced": True}),
                 "read_extension_5p": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "read_extension_3p": ("INT", {"default": 0, "min": 0, "advanced": True}),
-                "gtf": ("GFF_GTF", {"default": "", "description": "Compatibility alias for history annotation"}),
-                "bam": ("BAM", {"default": "", "description": "Compatibility alias for alignment"}),
                 "threads": (
                     "INT",
                     {"default": 1, "min": 1, "max": 64, "display": "slider"},
                 ),
                 "count_read_pairs": ("BOOLEAN", {"default": False, "advanced": True}),
-                "feature_type": (
-                    "STRING",
-                    {"default": "", "advanced": True, "description": "Compatibility alias for gff_feature_type"},
-                ),
-                "attribute": (
-                    "STRING",
-                    {"default": "", "advanced": True, "description": "Compatibility alias for gff_feature_attribute"},
-                ),
-                "strandness": (
-                    "STRING",
-                    {
-                        "default": "0",
-                        "options": cls.STRAND_OPTIONS,
-                        "option_labels": cls.STRAND_NAMES,
-                        "advanced": True,
-                        "description": (
-                            f"Older name of strand_specificity, for saved workflows. {WHICH_STRAND}. "
-                            "A wrong choice gives wrong counts without an error"
-                        ),
-                    },
-                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

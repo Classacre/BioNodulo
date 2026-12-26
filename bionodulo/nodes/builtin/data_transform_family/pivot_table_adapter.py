@@ -6,6 +6,8 @@ from collections import OrderedDict, defaultdict
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
+
 from .adapter import (
     PythonDataTransformNode,
     check_unique,
@@ -34,6 +36,14 @@ class PivotTableNode(PythonDataTransformNode):
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "1.0.0"
     CACHE_VERSION = "1.0.0-every-digit"
+    OLDER_INPUTS = {
+        "index_columns": OlderInput("index_column", ("STRING", {"default": ""})),
+        "columns_column": OlderInput("names_from", ("STRING", {"default": ""})),
+        "values_column": OlderInput("values_from", ("STRING", {"default": ""})),
+        "id_vars": OlderInput("id_columns", ("STRING", {"default": ""})),
+        "value_vars": OlderInput("value_columns", ("STRING", {"default": ""})),
+        "variable_name": OlderInput("var_name", ("STRING", {"default": "variable"})),
+    }
     PRODUCT_SOURCE_COMMIT = "45518cfd3754b40ae44304bd65bc17d5ee6e2816"
     PRODUCT_SOURCE_PATH = "bionodulo/nodes/builtin/data_transform_family/pivot_table.py"
     PRODUCT_SOURCE_SYMBOL = "PivotTableNode"
@@ -71,19 +81,19 @@ class PivotTableNode(PythonDataTransformNode):
                 ),
             },
             "optional": {
-                "index_column": ("STRING", {"default": "", "description": "Row ID column for pivot operations"}),
-                "index_columns": ("STRING", {"default": "", "description": "Comma-separated row ID columns for pivot operations"}),
+                "index_column": (
+                    "STRING",
+                    {"default": "", "description": "Row ID column for pivot operations, or several with commas between them"},
+                ),
                 "names_from": ("STRING", {"default": "", "description": "Column whose values become wide headers"}),
-                "columns_column": ("STRING", {"default": "", "description": "Column whose values become wide headers"}),
                 "values_from": ("STRING", {"default": "", "description": "Column whose values fill pivot cells"}),
-                "values_column": ("STRING", {"default": "", "description": "Column whose values fill pivot cells"}),
                 "fill_value": ("STRING", {"default": ""}),
                 "id_columns": ("STRING", {"default": "", "description": "Comma-separated columns to preserve when melting"}),
-                "id_vars": ("STRING", {"default": "", "description": "Comma-separated columns to preserve when melting"}),
                 "value_columns": ("STRING", {"default": "", "description": "Comma-separated columns to melt"}),
-                "value_vars": ("STRING", {"default": "", "description": "Comma-separated columns to melt"}),
-                "variable_name": ("STRING", {"default": "variable"}),
-                "var_name": ("STRING", {"default": "", "description": "Name of the long-format variable column"}),
+                "var_name": (
+                    "STRING",
+                    {"default": "", "description": "Name of the long-format variable column; empty names it variable"},
+                ),
                 "value_name": ("STRING", {"default": "value"}),
                 "agg_func": ("STRING", {"default": "sum", "options": ["sum", "mean", "count", "min", "max", "median", "std"]}),
                 "delimiter": ("STRING", {"default": "auto", "options": ["auto", "tsv", "csv"]}),
@@ -104,9 +114,9 @@ class PivotTableNode(PythonDataTransformNode):
             out_fields, out_rows = self._pivot_wide(
                 fieldnames,
                 rows,
-                self._first_value(kwargs, "index_column", "index_columns"),
-                self._first_value(kwargs, "names_from", "columns_column"),
-                self._first_value(kwargs, "values_from", "values_column"),
+                self._text(kwargs, "index_column"),
+                self._text(kwargs, "names_from"),
+                self._text(kwargs, "values_from"),
                 str(kwargs.get("fill_value", "") or ""),
                 aggregate=False,
             )
@@ -115,9 +125,9 @@ class PivotTableNode(PythonDataTransformNode):
             out_fields, out_rows = self._melt_long(
                 fieldnames,
                 rows,
-                self._first_value(kwargs, "id_columns", "id_vars"),
-                self._first_value(kwargs, "value_columns", "value_vars"),
-                self._first_value(kwargs, "var_name", "variable_name", default="variable"),
+                self._text(kwargs, "id_columns"),
+                self._text(kwargs, "value_columns"),
+                self._text(kwargs, "var_name") or "variable",
                 str(kwargs.get("value_name", "value") or "value"),
             )
         elif operation == "pivot_table_agg":
@@ -125,9 +135,9 @@ class PivotTableNode(PythonDataTransformNode):
             out_fields, out_rows = self._pivot_wide(
                 fieldnames,
                 rows,
-                self._first_value(kwargs, "index_column", "index_columns"),
-                self._first_value(kwargs, "names_from", "columns_column"),
-                self._first_value(kwargs, "values_from", "values_column"),
+                self._text(kwargs, "index_column"),
+                self._text(kwargs, "names_from"),
+                self._text(kwargs, "values_from"),
                 str(kwargs.get("fill_value", "") or ""),
                 aggregate=True,
                 agg_func=str(kwargs.get("agg_func", "sum") or "sum"),
@@ -170,12 +180,8 @@ class PivotTableNode(PythonDataTransformNode):
         raise ValueError(f"Unsupported output_type: {value}")
 
     @staticmethod
-    def _first_value(kwargs: dict[str, Any], *names: str, default: str = "") -> str:
-        for name in names:
-            value = str(kwargs.get(name, "") or "").strip()
-            if value:
-                return value
-        return default
+    def _text(kwargs: dict[str, Any], name: str) -> str:
+        return str(kwargs.get(name, "") or "").strip()
 
     def _pivot_wide(
         self,
@@ -288,6 +294,8 @@ class ReshapeTableNode(PivotTableNode):
     DISPLAY_NAME = "Reshape Table"
     VERSION = "1.0.0"
     PRODUCT_SOURCE_SYMBOL = "ReshapeTableNode"
+    # id_vars and value_vars are the names this step has.
+    OLDER_INPUTS = {}
     UPSTREAM_SOURCE = f"{PivotTableNode.PRODUCT_SOURCE_PATH}:{PRODUCT_SOURCE_SYMBOL}"
     SOURCE_AUTHORITIES = {
         "product_contract": PivotTableNode.SOURCE_URL,

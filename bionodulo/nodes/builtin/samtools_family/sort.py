@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
 from bionodulo.nodes.builtin._samtools_sort import sort_threads
 
 from .adapter import SAMTOOLS_FORMAT_CITATION_EVIDENCE, SamtoolsCommandNode
@@ -28,6 +29,7 @@ class SamtoolsSortNode(SamtoolsCommandNode):
     DOCUMENTATION_URL = "https://www.htslib.org/doc/samtools-sort.html"
     UPSTREAM_MANPAGE = "doc/samtools-sort.1"
     UPSTREAM_SOURCE = "bam_sort.c"
+    OLDER_INPUTS = {"bam": OlderInput("alignment", ("BAM", {}))}
     KNOWLEDGE = {
         **SamtoolsCommandNode.KNOWLEDGE,
         "citation_evidence": [

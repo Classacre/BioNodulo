@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from bionodulo.core.older_inputs import OlderInput
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.builtin.api.http import APICache, APIHttpClient, TokenBucketRateLimiter
 
@@ -91,16 +92,9 @@ def _coerce_optional_int(value: Any, name: str) -> int | None:
         raise ValueError(f"Input '{name}' must be an integer") from exc
 
 
-def _resolve_search_size(inputs: dict[str, Any]) -> int:
-    """Resolve the canonical limit and the legacy ``size`` alias once."""
-
-    max_results = _coerce_optional_int(inputs.get("max_results"), "max_results")
-    legacy_size = _coerce_optional_int(inputs.get("size"), "size")
-    if legacy_size is not None:
-        if max_results not in (None, DEFAULT_SEARCH_SIZE, legacy_size):
-            raise ValueError("Inputs 'max_results' and legacy 'size' must not conflict")
-        return legacy_size
-    return DEFAULT_SEARCH_SIZE if max_results is None else max_results
+def _search_size(inputs: dict[str, Any]) -> int:
+    size = _coerce_optional_int(inputs.get("max_results"), "max_results")
+    return DEFAULT_SEARCH_SIZE if size is None else size
 
 
 def _search_params(
@@ -371,6 +365,8 @@ class UniProtSearchNode(BaseNode):
         "reviewed_at": "2026-09-25",
     }
 
+    OLDER_INPUTS = {"size": OlderInput("max_results", ("INT", {"default": None}))}
+
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
@@ -383,16 +379,6 @@ class UniProtSearchNode(BaseNode):
             "optional": {
                 "database": ("STRING", {"default": "uniprotkb", "options": list(UNIPROT_SEARCH_DATABASES)}),
                 "max_results": ("INT", {"default": DEFAULT_SEARCH_SIZE, "min": 1, "max": MAX_SEARCH_SIZE}),
-                "size": (
-                    "INT",
-                    {
-                        "default": None,
-                        "min": 1,
-                        "max": MAX_SEARCH_SIZE,
-                        "advanced": True,
-                        "description": "Legacy alias for max_results",
-                    },
-                ),
                 "format": ("STRING", {"default": "json", "options": list(UNIPROT_SEARCH_FORMATS), "advanced": True}),
                 "reviewed_only": (
                     "BOOLEAN",
@@ -430,7 +416,7 @@ class UniProtSearchNode(BaseNode):
         if database != "uniprotkb" and bool(inputs.get("include_isoform", False)):
             return "Input 'include_isoform' is supported only for database 'uniprotkb'"
         try:
-            size = _resolve_search_size(inputs)
+            size = _search_size(inputs)
         except ValueError as exc:
             return str(exc)
         if not 1 <= size <= MAX_SEARCH_SIZE:
@@ -443,7 +429,7 @@ class UniProtSearchNode(BaseNode):
         if validation is not True:
             raise ValueError(str(validation))
         query = str(kwargs.get("query", "") or "").strip()
-        max_results = _resolve_search_size(kwargs)
+        max_results = _search_size(kwargs)
         database = str(kwargs.get("database", "uniprotkb") or "uniprotkb").strip().lower()
         output_format = str(kwargs.get("format", "json") or "json").strip().lower()
 
@@ -596,6 +582,8 @@ class UniProtRetrieveNode(BaseNode):
         "reviewed_at": "2026-09-25",
     }
 
+    OLDER_INPUTS = {"accession": OlderInput("uniprot_ids", ("STRING", {"default": ""}))}
+
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
@@ -603,14 +591,6 @@ class UniProtRetrieveNode(BaseNode):
                 "uniprot_ids": ("STRING", {"default": "", "description": "UniProt accession(s), comma-separated"}),
             },
             "optional": {
-                "accession": (
-                    "STRING",
-                    {
-                        "default": "",
-                        "advanced": True,
-                        "description": "Backward-compatible UniProt accession(s), comma-separated",
-                    },
-                ),
                 "include_fasta": ("BOOLEAN", {"default": True}),
                 "include_isoform": ("BOOLEAN", {"default": False, "advanced": True}),
                 "output_name": ("STRING", {"default": "", "description": "Optional FASTA filename stem"}),
@@ -629,13 +609,10 @@ class UniProtRetrieveNode(BaseNode):
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        effective_inputs = dict(inputs)
-        if not _coerce_accessions(effective_inputs.get("uniprot_ids", "")):
-            effective_inputs["uniprot_ids"] = effective_inputs.get("accession", "")
-        validation = super().VALIDATE_INPUTS(effective_inputs)
+        validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        if not _coerce_accessions(effective_inputs.get("uniprot_ids", "")):
+        if not _coerce_accessions(inputs.get("uniprot_ids", "")):
             return "Input 'uniprot_ids' must contain at least one accession"
         legacy_format = str(inputs.get("format", "") or "").lower()
         if legacy_format and legacy_format not in {"json", "fasta"}:
@@ -647,7 +624,7 @@ class UniProtRetrieveNode(BaseNode):
         validation = self.__class__.VALIDATE_INPUTS(kwargs)
         if validation is not True:
             raise ValueError(str(validation))
-        accessions = _coerce_accessions(kwargs.get("uniprot_ids", "") or kwargs.get("accession", ""))
+        accessions = _coerce_accessions(kwargs.get("uniprot_ids", ""))
         entries: list[dict[str, Any]] = []
         fasta_records: list[str] = []
         legacy_format = str(kwargs.get("format", "") or "").strip().lower()

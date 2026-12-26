@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from bionodulo.api.app_state import AppState
 from bionodulo.api.deps import State
+from bionodulo.api.program_readers import Reader, log_page_for_a_program
 from bionodulo.api.routes.previews import SANDBOX_POLICY
 from bionodulo.core.config import Settings
 from bionodulo.core.paths import plain_name_problem, safe_run_dir
@@ -174,6 +175,7 @@ async def get_run_logs(
     limit: int = LOG_DEFAULT_LIMIT,
     tail: int | None = Query(None, ge=1, le=LOG_MAX_LIMIT),
     node_id: str | None = Query(None, min_length=1, max_length=256),
+    reader: Reader = "person",
 ) -> dict[str, Any]:
     """Retrieve logs for a specific run from on-disk log files.
 
@@ -194,6 +196,10 @@ async def get_run_logs(
     the step a loop took as its result, bypassed nodes, warnings, and those
     of a subgraph's inner run (``subgraph_notes``), which are shown on the
     subgraph node and carry ``subgraph_path`` and ``inner_node_id``.
+
+    ``reader=program`` is for an MCP program or another AI client: the lines
+    are masked, and the passwords and keys this application knows read ``***``
+    however the step printed them.
     """
     settings = state.settings
     run_dir = _safe_run_dir(settings, run_id)
@@ -456,6 +462,8 @@ async def get_run_logs(
 
     total = len(logs)
     page = logs[offset : offset + limit]
+    if reader == "program":
+        page = await log_page_for_a_program(state, run_dir, logs, offset, limit)
     return {
         "run_id": run_id,
         "logs": page,

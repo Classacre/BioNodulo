@@ -35,7 +35,7 @@ tighter control.
 | `--text-3` | Tertiary text and compact metadata | Derived from `--text` when omitted |
 | `--text-muted` | Low-priority captions and placeholders | Derived from `--text` when omitted |
 | `--text-inverse` | Text on dark or saturated surfaces | White in light mode, dark canvas in dark mode unless overridden |
-| `--text-link` | Link text | Defaults to `--accent` |
+| `--text-link` | Link text | `--accent`, moved toward `--text` only as far as it takes to read on a tint of itself |
 | `--border` | Default 1px border | Core palette anchor |
 | `--border-2` | Stronger border and separator | Core palette anchor |
 | `--border-strong` | High-emphasis border | Derived from `--text` |
@@ -61,6 +61,9 @@ tighter control.
 | `--warning-border` | Warning border | Alpha blend from `--warning` |
 | `--success-border` | Success border | Alpha blend from `--success` |
 | `--info-border` | Informational border | Alpha blend from `--info` |
+| `--danger-text`, `--warning-text`, `--success-text`, `--info-text` | A status color as text on a tint of itself (up to 14 % over `--surface`) | The status color, taken toward `--text` only as far as it takes to reach 4.5:1 there |
+| `--danger-contrast` | Text and marks on a `--danger` fill | `--text-inverse` if it reaches 4.5:1 there, else white or near-black, whichever has the higher contrast |
+| `--danger-hover` | A `--danger` fill under the pointer | Mixed from `--danger`, away from `--danger-contrast` so the text stays readable |
 | `--focus-ring` | Keyboard and focus outline | Alpha blend from `--accent` |
 | `--focus-ring-soft` | Secondary focus glow | Softer alpha blend from `--accent` |
 | `--selection-bg` | Canvas/UI selection fill | Alpha blend from `--accent` |
@@ -99,7 +102,7 @@ tighter control.
 | Text | `--text`, `--text-2`, `--text-3`, `--text-muted`, `--text-inverse`, `--text-link` |
 | Borders and dividers | `--border`, `--border-2`, `--border-strong`, `--border-subtle`, `--divider` |
 | Accent | `--accent`, `--accent-light`, `--accent-dark`, `--accent-hover`, `--accent-active`, `--accent-soft`, `--accent-soft-2`, `--accent-contrast` |
-| Status | `--danger`, `--warning`, `--success`, `--info`, `--danger-soft`, `--warning-soft`, `--success-soft`, `--info-soft`, `--danger-border`, `--warning-border`, `--success-border`, `--info-border` |
+| Status | `--danger`, `--warning`, `--success`, `--info`, `--danger-soft`, `--warning-soft`, `--success-soft`, `--info-soft`, `--danger-border`, `--warning-border`, `--success-border`, `--info-border`, `--danger-text`, `--warning-text`, `--success-text`, `--info-text`, `--danger-contrast`, `--danger-hover` |
 | Focus and selection | `--focus-ring`, `--focus-ring-soft`, `--selection-bg`, `--selection-fg`, `--highlight` |
 | Canvas and graph | `--minimap-bg`, `--minimap-fg`, `--minimap-mask`, `--edge-default`, `--edge-hover`, `--edge-selected`, `--grid-line`, `--grid-dot` |
 | Code and mono | `--code-bg`, `--code-fg`, `--code-comment`, `--code-keyword` |
@@ -112,11 +115,13 @@ tighter control.
 ## Rules For One Palette
 
 `applyPalette()` also writes the palette's id to
-`document.documentElement.dataset.palette`. Tokens are the way to give a palette
+`document.documentElement.dataset.palette`; for a copy of a built-in palette
+(`base` in an exported file) it writes the id of the original, so that these
+rules hold for the copy too. Tokens are the way to give a palette
 its look; a rule under `:root[data-palette="..."]` is for what tokens cannot say.
 Only Fluorescence has such rules, in `web/src/styles/fluorescence.css`: its
-`--muted`, and the places where white text on a status colour, a fixed colour or
-opacity would leave a text below 4.5:1 on its petrol surfaces.
+`--muted`, and the places where a fixed colour or opacity would leave a text
+below 4.5:1 on its petrol surfaces.
 
 ---
 
@@ -162,6 +167,7 @@ interface ThemePalette {
   light: PaletteTokens;
   dark: PaletteTokens;
   canvasPattern?: 'none' | 'dots' | 'grid' | 'mesh';
+  base?: string; // id of the built-in palette this one is a copy of
 }
 ```
 
@@ -200,7 +206,14 @@ interface ThemePalette {
 ```
 
 Custom palettes can be imported through Settings -> Appearance -> Import
-Palette as JSON matching this shape.
+Palette as JSON matching this shape. A file that still has the id of a built-in
+palette is imported as a copy of it, with `-copy` added to the id.
+
+Text on a status colour reaches 4.5:1 in every built-in palette and in every
+state of the control; `web/src/test/statusButtonsReadable.test.ts` computes it
+from the stylesheets and fails for a new rule it does not know. Draw text on a
+danger fill with `--danger-contrast`, and text in a status colour on its tint
+with `--danger-text`, `--warning-text`, `--success-text` or `--info-text`.
 
 ---
 
