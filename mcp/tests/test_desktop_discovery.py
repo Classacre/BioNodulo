@@ -23,12 +23,13 @@ class _Backend(BaseHTTPRequestHandler):
     runs: dict = {}
 
     def do_GET(self):  # noqa: N802 - the http.server interface
-        if self.path == "/api/health":
+        path = self.path.partition("?")[0]
+        if path == "/api/health":
             body = {"status": "ok"}
-        elif self.path == "/api/object_info":
+        elif path == "/api/object_info":
             body = self.catalogue
-        elif self.path.startswith("/api/runs/") and self.path[len("/api/runs/"):] in self.runs:
-            body = self.runs[self.path[len("/api/runs/"):]]
+        elif path.startswith("/api/runs/") and path[len("/api/runs/"):] in self.runs:
+            body = self.runs[path[len("/api/runs/"):]]
         else:
             self.send_error(404)
             return
