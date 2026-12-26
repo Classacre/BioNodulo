@@ -37,6 +37,12 @@ export default addSurfaceStrings({
     installing: 'Installing...',
     neededBy: 'Needed by {{nodes}}',
     inSubgraph: 'In {{path}}',
+    refused: {
+      missing: 'Not available for this Mac: {{tools}}.',
+      together: 'These cannot be installed together on this Mac: {{tools}}.',
+      without: 'Run the workflow on the cloud, or take out the steps that need them.',
+      separate: 'Run the workflow on the cloud, or put the steps that need them into separate workflows.',
+    },
     host: {
       optional: 'Optional, not found: {{tools}}',
     },
@@ -64,6 +70,8 @@ export default addSurfaceStrings({
       body_other: 'Install them now and the run starts when they are ready, or run anyway: the steps that need them will fail.',
       bodyNotInstallable_one: 'It cannot be installed from here; Issues says more about it. Run anyway and the steps that need it will fail.',
       bodyNotInstallable_other: 'They cannot be installed from here; Issues says more about them. Run anyway and the steps that need them will fail.',
+      bodyRefused: 'The workflow can run on the cloud. Run it here anyway and the steps that need a missing tool will fail.',
+      unproven: 'Not every tool exists for a Mac. The installation says which ones do not, and the workflow can then run on the cloud.',
       installAndRun: 'Install and run',
       runAnyway: 'Run anyway',
     },

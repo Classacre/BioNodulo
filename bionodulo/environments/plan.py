@@ -2,8 +2,9 @@
 
 A workflow is reduced to a :class:`WorkflowEnvironmentPlan`: one default
 package set plus optional named Pixi environments. The plan's id and its
-manifest text are pure functions of the plan, so a committed or cached lock
-can be compared byte for byte with what the app would write.
+manifest text are pure functions of the plan (and of the platform a lock is
+wanted for), so a committed or cached lock can be compared byte for byte with
+what the app would write.
 """
 from __future__ import annotations
 
@@ -60,18 +61,23 @@ _CONSTRAINT_TEXT_FIELDS = ("PACKAGE_CONSTRAINTS", "PACKAGE_CONSTRAINT", "BIOCOND
 # keyed by it instead of assuming it.
 DEFAULT_LOCK_PLATFORM = "linux-64"
 
+# The platforms of a Mac: with an Intel processor, and with Apple Silicon.
+MAC_PLATFORMS = ("osx-64", "osx-arm64")
+
 # Platforms a workflow environment may target. linux-64 is what the cloud
 # workers run and is never dropped; the macOS entries let the desktop app
 # install environments natively. Windows is absent on purpose -- bioconda
 # publishes no win-64 packages at all (see pixi.explain_unsupported_platform).
-SUPPORTED_LOCK_PLATFORMS = ("linux-64", "osx-64", "osx-arm64")
+SUPPORTED_LOCK_PLATFORMS = (DEFAULT_LOCK_PLATFORM, *MAC_PLATFORMS)
 
-# macOS support is recorded, never predicted. A table of package names cannot
-# express it: a pin whose exact version has no macOS build (blast 2.17.0), a
+# macOS support is asked for, never predicted. A table of package names cannot
+# express it: a pin whose exact version has no macOS build (bracken 3.1), a
 # linux-only build string (macs2 py311hdad781d_1), and a transitive dead end
-# (bcftools 1.24 -> htslib >=1.24) all produce the same unsolvable result from
-# package names that each look fine in isolation. scripts/solve_macos_locks.py
-# asks the solver and writes the answer into platform_support.py.
+# (bcftools 1.24 -> htslib >=1.24) all produce the same unsolvable result
+# from package names that each look fine in isolation. For the committed
+# environments scripts/solve_macos_locks.py asks the solver and writes the
+# answer into platform_support.py; for every other one the Mac that wants it
+# asks (needs_own_solve).
 
 
 @dataclass(frozen=True)
@@ -544,9 +550,9 @@ def _platforms_for_env(env_id: str) -> list[str]:
     anything host-dependent here would mark every committed lock stale on the
     machines that did not generate it.
 
-    An unrecorded environment falls back to linux-64 alone. That is the safe
-    direction -- a new environment runs in the cloud immediately, and gains
-    macOS once someone runs the solver script.
+    An unrecorded environment falls back to linux-64 alone, so a new
+    environment runs in the cloud before anyone has asked about macOS. A Mac
+    that wants it gets a manifest of its own (:func:`needs_own_solve`).
     """
     recorded = ENVIRONMENT_PLATFORMS.get(env_id)
     if not recorded:
@@ -554,24 +560,39 @@ def _platforms_for_env(env_id: str) -> list[str]:
     return [p for p in SUPPORTED_LOCK_PLATFORMS if p in recorded]
 
 
-def _render_platforms(env_id: str) -> str:
-    """Render the platforms array as TOML, for embedding in manifest text."""
-    inner = ", ".join(f'"{p}"' for p in _platforms_for_env(env_id))
-    return f"[{inner}]"
+def needs_own_solve(env_id: str, platform: str) -> bool:
+    """Whether no committed lock covers this environment for *platform*, a Mac's.
+
+    The manifest for such a Mac names its platform and no other, so linux-64
+    stays out of the solve. It keeps the id of the environment, which says
+    what the tools are and not where they run, and it is never the committed
+    manifest: that one, and everything on Linux, does not change by it.
+    """
+    return platform in MAC_PLATFORMS and platform not in _platforms_for_env(env_id)
 
 
-def _manifest_text_for_plan(plan: WorkflowEnvironmentPlan) -> str:
+def _manifest_text_for_plan(plan: WorkflowEnvironmentPlan, platform: str = DEFAULT_LOCK_PLATFORM) -> str:
     """Render the canonical manifest for a workflow environment plan.
 
     A default-only plan renders its packages sorted, without feature or
     environment tables: the bytes every committed bundle was made from.
+    *platform* is the one a lock is wanted for. It changes the text only for
+    a Mac that no committed lock covers.
     """
+    env_id = get_environment_plan_id(plan)
+    platforms = [platform] if needs_own_solve(env_id, platform) else _platforms_for_env(env_id)
+    return manifest_text(plan, platforms)
+
+
+def manifest_text(plan: WorkflowEnvironmentPlan, platforms: Iterable[str]) -> str:
+    """Render the manifest that asks for the packages of *plan* on exactly *platforms*."""
+    quoted_platforms = ", ".join(f'"{platform}"' for platform in platforms)
     toml_lines = [
         "[workspace]",
         'name = "bionodulo-workflow"',
         'version = "0.1.0"',
         'channels = ["conda-forge", "bioconda"]',
-        f"platforms = {_render_platforms(get_environment_plan_id(plan))}",
+        f"platforms = [{quoted_platforms}]",
         "",
         "[dependencies]",
     ]
@@ -601,12 +622,13 @@ def _manifest_text_for_plan(plan: WorkflowEnvironmentPlan) -> str:
 def generate_environment_manifest(
     env_dir: str | Path,
     plan: WorkflowEnvironmentPlan,
+    platform: str = DEFAULT_LOCK_PLATFORM,
 ) -> Path:
-    """Write the canonical manifest of *plan* into *env_dir* and return its path."""
+    """Write the canonical manifest of *plan* for *platform* into *env_dir* and return its path."""
     env_dir = Path(env_dir)
     env_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = env_dir / "pixi.toml"
-    manifest_path.write_text(_manifest_text_for_plan(plan), encoding="utf-8")
+    manifest_path.write_text(_manifest_text_for_plan(plan, platform), encoding="utf-8")
     logger.info(
         "Generated environment plan %s with %d default and %d named environments",
         manifest_path,

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import shlex
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -112,3 +113,37 @@ def test_the_browser_suite_is_split_without_leaving_a_part_out() -> None:
     # The MCP host regression has a configuration of its own and runs once.
     workbench = [step for step in job["steps"] if "e2e/mcp-workbench.config.ts" in step.get("run", "")]
     assert [step["if"] for step in workbench] == ["matrix.shard == 1"]
+
+
+def quoted(path: str, before: str) -> str:
+    """The value that follows `before` in a file, up to a quote or a space."""
+    found = re.findall(re.escape(before) + r"""([^"' ]+)""", (ROOT / path).read_text(encoding="utf-8"))
+    assert len(found) == 1, f"{path}: {len(found)} values after {before!r}"
+    return found[0]
+
+
+@pytest.mark.parametrize(
+    ("path", "before"),
+    [
+        ("tests/environments/test_r_script_packages.py", 'KEY_WITHOUT_PACKAGES = "'),
+        ("tests/contract/test_known_values.py", "curl -u "),
+        ("tests/ai/test_config_ordinary_values.py", '\nKEY = "'),
+        ("tests/catalog/test_oci_audit_bad_address.py", "?token="),
+        ("web/src/test/secretInputs.test.tsx", "const KEY = '"),
+        ("web/src/test/AIWorkflowModal.test.tsx", "type: 'llm_prompt', params: { api_key: '"),
+    ],
+)
+def test_the_secret_scan_excepts_a_made_up_value_and_nothing_near_it(path: str, before: str) -> None:
+    value = quoted(path, before)
+    config = tomllib.loads((ROOT / ".gitleaks.toml").read_text(encoding="utf-8"))
+    # The value is excepted, not the file: a real key in one of these tests is still found.
+    assert not any(re.search(pattern, path) for pattern in config["allowlist"]["paths"])
+
+    def excepted(secret: str) -> bool:
+        return any(re.search(pattern, secret) for pattern in config["allowlist"]["regexes"])
+
+    assert excepted(value)
+    middle = len(value) // 2
+    other = "a" if value[middle] != "a" else "b"
+    for near in (f"{value[:middle]}{other}{value[middle + 1:]}", f"{other}{value}", f"{value}{other}"):
+        assert not excepted(near), "a value that differs by one character is excepted as well"

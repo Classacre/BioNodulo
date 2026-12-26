@@ -194,6 +194,22 @@ describe('tool issues', () => {
     ]);
   });
 
+  it('says which tools this Mac cannot get, once each, and offers no installation', () => {
+    const issues = toolIssues(report({
+      installable: false, required_packages: ['fastp', 'multiqc', 'python'], refused_tools: [['fastp 0.24.0'], ['multiqc 1.25', 'python 3.12.*']],
+      missing_executables: [
+        { name: 'fastp', conda_package: 'fastp', node_types: ['fastp'], message: '' },
+        { name: 'other', conda_package: 'other', node_types: ['fastp'], message: '' },
+      ],
+    }), flow(), objectInfo);
+    expect(issues.map(issue => [issue.title, issue.message.key, issue.fix ?? null])).toEqual([
+      ['fastp 0.24.0', 'issues.tools.notOnMac', null],
+      ['multiqc 1.25 + python 3.12.*', 'issues.tools.notOnMac', null],
+      ['other', 'issues.tools.program', null],
+    ]);
+    expect(issues.map(issue => issue.nodeId)).toEqual(['trim', 'report', 'trim']);
+  });
+
   it('says what to do about a Python package, which an install of the environment does not bring', () => {
     const issues = toolIssues(report({
       missing_packages: [{ name: 'pandas', source: 'pip', node_types: ['fastp'], message: 'Install it with: python -m pip install -r requirements.txt' }],
@@ -203,6 +219,18 @@ describe('tool issues', () => {
       ['pandas', null, 'Install it with: python -m pip install -r requirements.txt'],
       ['fastp', 'issues.installEnvironment', null],
     ]);
+  });
+
+  it('says what to do about an R package that no installation brings, before and after one', () => {
+    const lost = { name: 'myPlots', source: 'cran', node_types: ['fastp'], message: "Name it in REQUIRED_CONDA_PACKAGES of fastp, for example 'r-myplots'.", installable: false };
+    const known = { name: 'ggplot2', source: 'cran', node_types: ['multiqc'], message: 'R package', installable: true };
+    const rows = (patch: Partial<ResolveReport>) => toolIssues(report(patch), flow(), objectInfo)
+      .map(issue => [issue.title, issue.fix?.commandId ?? null, issue.detail ?? null]);
+    expect(rows({ missing_r_packages: [lost, known] })).toEqual([
+      ['myPlots', null, lost.message],
+      ['ggplot2', 'issues.installEnvironment', null],
+    ]);
+    expect(rows({ missing_r_packages: [lost], env_ready: true, installable: false })).toEqual([['myPlots', null, lost.message]]);
   });
 
   it('outlines the nodes that need a missing tool and names the tools for the tooltip', () => {

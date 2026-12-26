@@ -33,7 +33,7 @@ whether it stays.
 | `generate_emboss_nodes.py` | EMBOSS nodes from the suite's ACD parameter definitions, with the per-node entries of `emboss_corrections/` | operator | tests (regenerates the committed nodes) |
 | `dump_tool_help.py` | Captures the `--help` pages the generators read, from a digest-pinned image | operator | `generate_vcflib_nodes.py` |
 | `solve_env_lock.py` | Solves one workflow environment and publishes its lock to the shared cache | operator | by hand |
-| `solve_macos_locks.py` | Records which platforms each committed environment solves for, in `bionodulo/environments/platform_support.py`; `--check` reports a stale table | operator | by hand |
+| `solve_macos_locks.py` | Records which platforms each committed environment solves for, in `bionodulo/environments/platform_support.py`; `--check` reports a stale table; `--library` reports which steps and templates a Mac gets its tools for | operator | by hand |
 | `relayout_templates.py` | Lays out templates and draws their thumbnails. Naming no template rewrites all of them, hand-made layouts included; `--render-only` redraws a picture without moving a node | operator | tests (thumbnails) |
 
 The captured inputs of the three node generators are retained in

@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from bionodulo.execution.line_reader import iter_lines
+from bionodulo.execution.line_reader import CHUNK_SIZE, iter_lines
 from bionodulo.execution.subprocess_runner import sanitized_parent_env, working_folder
 
 logger = logging.getLogger(__name__)
@@ -435,6 +435,27 @@ def explain_unsupported_platform(declared: list[str], host: str) -> str:
     )
 
 
+# How a person knows the two kinds of Mac.
+_MAC_PROCESSORS = {"osx-64": "Intel", "osx-arm64": "Apple Silicon"}
+
+
+def explain_refused_tools(refused: Iterable[Sequence[str]], platform: str) -> str:
+    """Why a workflow's tools cannot be installed on a Mac of *platform*, and what to do.
+
+    *refused* holds groups of tools: one alone does not exist for this Mac, or
+    needs something that does not; several cannot stand in one environment
+    there.
+    """
+    mac = f"this Mac ({_MAC_PROCESSORS[platform]})"
+    groups = [", ".join(group) for group in refused if len(group) > 1]
+    missing = [group[0] for group in refused if len(group) == 1]
+    sentences = [f"Not available for {mac}: {', '.join(missing)}."] if missing else []
+    sentences.extend(f"These cannot be installed together on {mac}: {group}." for group in groups)
+    without = "take out the steps that need them" if missing else "put the steps that need them into separate workflows"
+    sentences.append(f"Run the workflow on the cloud, or {without}.")
+    return " ".join(sentences)
+
+
 # ANSI escape sequence pattern (colors, cursor movement, etc.)
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 _PIXI_LOCK_TIMEOUT = 1800
@@ -443,18 +464,21 @@ _PIXI_INSTALL_TIMEOUT = 3600
 _PIXI_KEPT_LINES = 2000
 _PIXI_LINE_MAX_CHARS = 8192
 
-_INCOMPATIBLE_HEADING = "The following packages are incompatible"
+_CAUSE = "Cannot solve the request because of: "
 # The box-drawing characters a line of pixi's failure tree begins with, once
 # the indentation in front of them has been stripped off.
 _TREE_CHARACTERS = "│├└╰╭─▶× "
 _TREE_LINE_START = "│├└╰╭─×"
-# A tool of the first level: its name, the version the manifest asks for, and
-# the verdict, with nothing between them. An entry deeper in the tree is a
-# dependency and reads "<name> <range>, which cannot be installed ..." or
-# "<name> <version> would require", so it never matches.
-_INCOMPATIBLE_TOOL_RE = re.compile(
-    r"(?P<name>[^\s,]+) (?P<version>[^\s,]+) (?:cannot be installed because|can be installed with any of)"
+# A tool of the first level: its name, the version (and the build, if one is
+# pinned) the manifest asks for, and the verdict, with nothing between them. An
+# entry deeper in the tree is a dependency and reads "<name> <range>, which
+# cannot be installed ..." or "<name> <version> would require", so it never
+# matches.
+_REFUSED_TOOL_RE = re.compile(
+    r"(?P<name>[^\s,]+) (?P<version>\S*[^\s,])(?: [^\s,]+)? "
+    r"(?:cannot be installed because|can be installed with any of)"
 )
+_NO_CANDIDATES_RE = re.compile(r"No candidates were found for (?P<name>\S+) (?P<version>\S*[^\s.])(?: \S+)?\.?$")
 
 
 async def _read_stream(
@@ -478,12 +502,22 @@ async def _read_stream(
                 emit("install.log", {"job_id": job_id, "stream": name, "message": decoded})
 
 
+async def _drain(stream: asyncio.StreamReader) -> None:
+    while await stream.read(CHUNK_SIZE):
+        pass
+
+
 async def _stop_process(proc: asyncio.subprocess.Process | None) -> None:
-    """Stop a timed-out Pixi child so it does not keep solving in the background."""
+    """Stop a Pixi child nobody waits for any longer; one that has ended is left alone.
+
+    ``wait`` returns only when both pipes have been read to their end, so what
+    pixi printed before it was stopped is read here and thrown away.
+    """
     if proc is None or proc.returncode is not None:
         return
+    assert proc.stdout is not None and proc.stderr is not None
     proc.kill()
-    await proc.wait()
+    await asyncio.gather(proc.wait(), _drain(proc.stdout), _drain(proc.stderr))
 
 
 def _pixi_failure_excerpt(stderr_lines: Iterable[str], stdout_lines: Iterable[str]) -> str:
@@ -494,33 +528,29 @@ def _pixi_failure_excerpt(stderr_lines: Iterable[str], stdout_lines: Iterable[st
     return "\n".join(lines)[-500:]
 
 
-def incompatible_tools(lines: Sequence[str]) -> list[str]:
-    """The tools pixi reports as impossible to install together, as ``<name> <version>``.
+def refused_tools(lines: Sequence[str]) -> list[str]:
+    """The tools pixi names as the reason it has no answer, as ``<name> <version>``.
 
-    Only the entries of the first level under "The following packages are
-    incompatible" are tools of the workflow. Everything below them is a
-    dependency of one of those tools (perl-moo, libzlib), which tells a person
-    nothing they can act on.
+    One tool cannot be had at all: no channel has it for the platform, or
+    something it needs is missing there. Several exclude each other. Only the
+    entries of the first level are tools of the workflow. Everything below
+    them is a dependency of one of those tools (perl-moo, libzlib), which
+    tells a person nothing they can act on.
 
     The lines come as they were read: pixi breaks its text at about eighty
-    characters, so the tail of a line carries none of the tree it belongs to
-    and is joined back onto the entry above it.
+    characters, also behind the hyphen of a name, so the tail of a line carries
+    none of the tree it belongs to and is joined back onto the entry above it.
     """
     entries: list[str] = []
     for line in lines:
         if entries and line[:1] not in _TREE_LINE_START:
-            entries[-1] = f"{entries[-1]} {line}"
+            entries[-1] += line if entries[-1].endswith("-") else f" {line}"
         else:
             entries.append(line)
     tools: list[str] = []
-    reached = False
     for entry in entries:
-        if _INCOMPATIBLE_HEADING in entry:
-            reached = True
-            continue
-        if not reached:
-            continue
-        found = _INCOMPATIBLE_TOOL_RE.match(entry.lstrip(_TREE_CHARACTERS))
+        text = entry.lstrip(_TREE_CHARACTERS).removeprefix(_CAUSE)
+        found = _REFUSED_TOOL_RE.match(text) or _NO_CANDIDATES_RE.match(text)
         if found is None:
             continue
         tool = f"{found['name']} {found['version']}"
@@ -529,7 +559,7 @@ def incompatible_tools(lines: Sequence[str]) -> list[str]:
     return tools
 
 
-def _explain_incompatible_tools(lines: Sequence[str]) -> str:
+def explain_incompatible_tools(lines: Sequence[str]) -> str:
     """One sentence naming the tools that exclude each other, or ``""``.
 
     Below two names there is nothing to say: a single tool whose version has
@@ -537,7 +567,7 @@ def _explain_incompatible_tools(lines: Sequence[str]) -> str:
     no viable options" about itself alone, and this sentence would be wrong
     about it.
     """
-    tools = incompatible_tools(lines)
+    tools = refused_tools(lines)
     if len(tools) < 2:
         return ""
     return (
@@ -553,12 +583,18 @@ async def _read_until_exit(
     emit: EmitCallback | None,
     job_id: str | None,
 ) -> int:
-    """Stream both pipes to their end, then return the exit code."""
+    """Stream both pipes to their end, then return the exit code.
+
+    When *emit* fails, both readers have ended before its error is raised: a
+    pipe has one reader at a time, and ``_stop_process`` is the next one.
+    """
     assert proc.stdout is not None and proc.stderr is not None
-    await asyncio.gather(
-        _read_stream(proc.stdout, "stdout", stdout_lines, emit, job_id),
-        _read_stream(proc.stderr, "stderr", stderr_lines, emit, job_id),
-    )
+    try:
+        async with asyncio.TaskGroup() as readers:
+            readers.create_task(_read_stream(proc.stdout, "stdout", stdout_lines, emit, job_id))
+            readers.create_task(_read_stream(proc.stderr, "stderr", stderr_lines, emit, job_id))
+    except BaseExceptionGroup as failed:
+        raise failed.exceptions[0] from None
     # Both pipes at their end does not mean the child has been reaped: on
     # Windows returncode is still None at this point.
     return await proc.wait()
@@ -612,13 +648,15 @@ async def _run_pixi(
             _read_until_exit(proc, stdout_lines, stderr_lines, emit, job_id), timeout=timeout,
         )
     except asyncio.TimeoutError:
-        await _stop_process(proc)
         return False, f"pixi {command} timed out after {timeout}s"
     except FileNotFoundError:
         return False, "pixi executable not found"
     except OSError as exc:
         await asyncio.to_thread(_forget_managed_copy, pixi)
         return False, f"pixi at {pixi} could not be started: {exc}. Install pixi again, then repeat this step."
+    finally:
+        # Also when *emit* fails or the job is cancelled: pixi would go on writing into the folder.
+        await _stop_process(proc)
 
     if returncode == 0:
         return True, done_message
@@ -633,6 +671,7 @@ async def run_pixi_lock(
     timeout: int = _PIXI_LOCK_TIMEOUT,
     emit: EmitCallback | None = None,
     job_id: str | None = None,
+    explain: Callable[[Sequence[str]], str] = explain_incompatible_tools,
 ) -> tuple[bool, str]:
     """Run `pixi lock` in the environment directory.
 
@@ -640,8 +679,8 @@ async def run_pixi_lock(
     ``emit("install.log", {"job_id": ..., "stream": "stdout|stderr", "message": ...})``.
 
     A failure because two of the workflow's tools exclude each other names
-    them in one sentence in front of pixi's own text
-    (:func:`incompatible_tools`).
+    them in one sentence in front of pixi's own text. *explain* finds that
+    sentence in the lines pixi printed, and may be replaced.
 
     Returns (success, message).
     """
@@ -655,7 +694,7 @@ async def run_pixi_lock(
     return await _run_pixi(
         pixi, env_dir, ["lock"], timeout=timeout, emit=emit, job_id=job_id,
         done_message="Lockfile updated",
-        explain=_explain_incompatible_tools,
+        explain=explain,
     )
 
 

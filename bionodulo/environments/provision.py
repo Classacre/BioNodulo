@@ -2,7 +2,8 @@
 
 :func:`provision` takes the committed or cached lock when there is one and
 installs exactly that lock. Without one it solves a lock first, but only when
-the caller allows it (the desktop app does; a cloud worker never solves).
+the caller allows it (the desktop app does; a cloud worker never solves). A Mac
+that no lock covers solves for itself, and learns which tools it cannot get.
 :class:`DependencyInstaller` runs provisioning as background jobs, one per
 environment at a time.
 """
@@ -10,9 +11,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import tempfile
+import time
 import uuid
 from collections import deque
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -27,12 +31,15 @@ from bionodulo.environments.lockfiles import (
 )
 from bionodulo.environments.plan import (
     DEFAULT_LOCK_PLATFORM,
+    MAC_PLATFORMS,
     WorkflowEnvironmentPlan,
     generate_environment_manifest,
     get_environment_plan_id,
+    manifest_text,
+    needs_own_solve,
     workflow_to_environment_plan,
 )
-from bionodulo.environments.store import get_env_dir, get_env_name, set_env_meta
+from bionodulo.environments.store import get_env_dir, get_env_name, remember_refusal, set_env_meta
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +49,13 @@ StepCallback = Callable[[str], None]
 # The editor translates these progress messages by their exact text.
 GENERATING_MANIFEST = "Generating pixi.toml manifest..."
 LOCKING_DEPENDENCIES = "Locking dependencies with pixi (this may take a moment)..."
+FINDING_REFUSED_TOOLS = "Finding out which tools are not available for this Mac..."
 INSTALLING_PACKAGES = "Installing packages into environment..."
 INSTALLATION_CANCELLED = "Installation cancelled"
+
+# A solve for one platform takes seconds, and a refusal needs one per tool that
+# is missing. What was not found by then is not named.
+_REFUSED_TOOLS_SECONDS = 120
 
 # Finished jobs answered by /manager/status; older ones are forgotten.
 MAX_FINISHED_JOBS = 50
@@ -55,11 +67,24 @@ class ProvisionResult:
 
     ``lock_digest`` is the sha256 of the committed or cached lock the
     environment was installed from, None when the lock was solved here.
+    ``refused_tools`` are the tools this Mac cannot get, in the groups of
+    :func:`tools_refused_for`.
     """
 
     ok: bool
     message: str
     lock_digest: str | None = None
+    refused_tools: tuple[tuple[str, ...], ...] = ()
+
+
+def platform_to_install() -> str:
+    """The platform whose lock this computer installs: its own on a Mac, linux-64 everywhere else.
+
+    Nothing is installed natively on Windows, and ``pixi.run_pixi_install``
+    says so there.
+    """
+    host = pixi.host_conda_subdir()
+    return host if host in MAC_PLATFORMS else DEFAULT_LOCK_PLATFORM
 
 
 async def solve_lock(
@@ -69,23 +94,79 @@ async def solve_lock(
     emit: EmitCallback | None = None,
     job_id: str | None = None,
     on_step: StepCallback | None = None,
+    platform: str = DEFAULT_LOCK_PLATFORM,
+    explain: Callable[[Sequence[str]], str] = pixi.explain_incompatible_tools,
 ) -> tuple[bool, str]:
-    """Write the canonical manifest of *plan* into *env_dir* and solve its lock with pixi.
+    """Write the canonical manifest of *plan* for *platform* into *env_dir* and solve its lock with pixi.
 
     The message of a failed solve starts with the versions that custom steps
     name, with their steps: pixi knows the packages only.
     """
     env_dir = Path(env_dir)
-    if not is_environment_manifest_current(env_dir, plan):
+    if not is_environment_manifest_current(env_dir, plan, platform):
         _step(on_step, GENERATING_MANIFEST)
-        generate_environment_manifest(env_dir, plan)
+        generate_environment_manifest(env_dir, plan, platform)
         # pixi keeps a lock that still satisfies a changed manifest; the lock
         # must be solved for exactly this one.
         (env_dir / "pixi.lock").unlink(missing_ok=True)
     _step(on_step, LOCKING_DEPENDENCIES)
-    ok, message = await pixi.run_pixi_lock(env_dir, emit=emit, job_id=job_id)
+    ok, message = await pixi.run_pixi_lock(env_dir, emit=emit, job_id=job_id, explain=explain)
     note = "" if ok else named_versions_note(plan.named_versions)
     return ok, f"{note}\n{message}" if note else message
+
+
+async def tools_refused_for(plan: WorkflowEnvironmentPlan, platform: str) -> tuple[tuple[str, ...], ...]:
+    """The tools of *plan* that keep it from being installed on *platform*, in groups.
+
+    A group of one is a tool no channel has for the platform, or one that
+    needs something no channel has. A group of several exclude each other
+    there. pixi stops at the first thing in its way, so each environment of
+    the plan is asked about alone, without the tools named so far, until the
+    rest of it solves or a group excludes each other: which of them to leave
+    out is not for the app to say.
+    """
+    groups: list[tuple[str, ...]] = []
+    end = time.monotonic() + _REFUSED_TOOLS_SECONDS
+    with tempfile.TemporaryDirectory(prefix="bionodulo-solve-", ignore_cleanup_errors=True) as folder:
+        for environment in plan.environment_names:
+            packages = plan.packages_for(environment)
+            while packages and time.monotonic() < end:
+                is_default = environment == "default"
+                part = replace(
+                    plan,
+                    default_packages=packages if is_default else (),
+                    named_environments=() if is_default else ((environment, packages),),
+                )
+                (Path(folder) / "pixi.toml").write_text(manifest_text(part, [platform]), encoding="utf-8")
+                (Path(folder) / "pixi.lock").unlink(missing_ok=True)
+                named: list[str] = []
+                await pixi.run_pixi_lock(
+                    folder, timeout=max(1, int(end - time.monotonic())), explain=_collect_refused_tools(named),
+                )
+                group = tuple(_spelled(tool) for tool in named)
+                if group and group not in groups:
+                    groups.append(group)
+                names = {tool.split(" ")[0] for tool in named}
+                left = tuple(package for package in packages if package not in names)
+                if len(named) != 1 or left == packages:
+                    break
+                packages = left
+    return tuple(groups)
+
+
+def _collect_refused_tools(named: list[str]) -> Callable[[Sequence[str]], str]:
+    """An ``explain`` for pixi that writes the refused tools into *named* and adds no sentence."""
+
+    def explain(lines: Sequence[str]) -> str:
+        named.extend(pixi.refused_tools(lines))
+        return ""
+
+    return explain
+
+
+def _spelled(tool: str) -> str:
+    """A tool as pixi names it, written for a person: ``manta ==1.6.0`` is manta 1.6.0, ``r-qgraph *`` is r-qgraph."""
+    return tool.replace(" ==", " ").removesuffix(" *")
 
 
 async def provision(
@@ -96,7 +177,7 @@ async def provision(
     emit: EmitCallback | None = None,
     job_id: str | None = None,
     on_step: StepCallback | None = None,
-    platform: str = DEFAULT_LOCK_PLATFORM,
+    platform: str | None = None,
 ) -> ProvisionResult:
     """Install the environment of *plan* into *env_dir*.
 
@@ -106,11 +187,17 @@ async def provision(
     such a lock the lock is solved here when *allow_solve* is true, else
     nothing is done and the result says why. Pixi output goes to *emit* as
     ``install.log`` events; *on_step* receives each step's message.
+
+    *platform* is the one the lock is for, by default this computer's
+    (:func:`platform_to_install`). When the solver has no answer for a Mac, the
+    result names the tools that are in the way, and they are kept beside the
+    environment for the next look at the workflow (``store.remembered_refusal``).
     """
     if not plan.environment_names:
         # Nothing to install: such a workflow runs without a Pixi environment.
         return ProvisionResult(True, "No packages to install")
     env_dir = Path(env_dir)
+    platform = platform or platform_to_install()
     lock_digest = materialize_committed_environment(env_dir, plan, platform=platform)
     if lock_digest is not None:
         if is_environment_ready_for_lock(env_dir, lock_digest, plan):
@@ -123,7 +210,21 @@ async def provision(
         )
     else:
         if not is_env_ready(env_dir, plan.environment_names):
-            ok, message = await solve_lock(plan, env_dir, emit=emit, job_id=job_id, on_step=on_step)
+            own = needs_own_solve(get_environment_plan_id(plan), platform)
+            named: list[str] = []
+            ok, message = await solve_lock(
+                plan, env_dir, emit=emit, job_id=job_id, on_step=on_step, platform=platform,
+                explain=_collect_refused_tools(named) if own else pixi.explain_incompatible_tools,
+            )
+            refused: tuple[tuple[str, ...], ...] = ()
+            if named:
+                _step(on_step, FINDING_REFUSED_TOOLS)
+                refused = await tools_refused_for(plan, platform) or (tuple(_spelled(tool) for tool in named),)
+            if own and (ok or refused):
+                remember_refusal(env_dir, platform, refused)
+            if refused:
+                sentences = (pixi.explain_refused_tools(refused, platform), named_versions_note(plan.named_versions))
+                return ProvisionResult(False, " ".join(filter(None, sentences)), refused_tools=refused)
             if not ok:
                 return ProvisionResult(False, message)
         if is_env_ready(env_dir, plan.environment_names):
@@ -166,6 +267,7 @@ class InstallProgress:
     current_step: str = ""
     message: str = ""
     errors: list[str] = field(default_factory=list)
+    refused_tools: tuple[tuple[str, ...], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -176,6 +278,7 @@ class InstallProgress:
             "current_step": self.current_step,
             "message": self.message,
             "errors": self.errors,
+            "refused_tools": self.refused_tools,
         }
 
 
@@ -271,6 +374,7 @@ class DependencyInstaller:
                 job.progress.status = "failed"
                 job.progress.message = result.message
                 job.progress.errors.append(result.message)
+                job.progress.refused_tools = result.refused_tools
         except Exception as exc:
             logger.exception("Install job %s failed", job.job_id)
             job.progress.status = "failed"

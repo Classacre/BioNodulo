@@ -407,7 +407,8 @@ jobs:
           cargo test --manifest-path desktop/src-tauri/Cargo.toml --features tauri/custom-protocol --test start_and_leave -- --ignored --test-threads=1
 
   # Quit, the Dock and the end of a session reach an app on macOS by ways no
-  # other system has, and nobody who works on this has a Mac.
+  # other system has, a Mac asks the solver for its own tools, and nobody who
+  # works on this has one.
   macos:
     name: macOS
     runs-on: macos-latest
@@ -415,6 +416,24 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" "$PYDANTIC_PIN"
+
+      # Downloads pixi and some 20 MB of tools, installs a workflow that is no
+      # template and runs it.
+      - name: Tools of a workflow a person built
+        env:
+          BIONODULO_INSTALL_ON_THIS_MAC: "1"
+        run: python -m pytest -q --tb=short -rs --durations=2 tests/environments/test_own_platform.py
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

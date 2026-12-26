@@ -157,6 +157,27 @@ describe('an install job the engine no longer knows', () => {
   });
 });
 
+describe('an install the solver refused on a Mac', () => {
+  const failed = (refused_tools?: string[][]) => ({ ...status('failed'), message: 'pixi lock failed', refused_tools });
+
+  it.each([
+    [[['manta 1.6.0'], ['samtools 1.23.1', 'fastp 0.24.0']],
+      'Not available for this Mac: manta 1.6.0. These cannot be installed together on this Mac: samtools 1.23.1, fastp 0.24.0. '
+      + 'Run the workflow on the cloud, or take out the steps that need them.'],
+    [[['samtools 1.23.1', 'fastp 0.24.0']],
+      'These cannot be installed together on this Mac: samtools 1.23.1, fastp 0.24.0. '
+      + 'Run the workflow on the cloud, or put the steps that need them into separate workflows.'],
+    [[], undefined],
+    [undefined, undefined],
+  ])('says in its message which tools were in the way: %j', async (refused, message) => {
+    api.apiGet.mockImplementation(async () => failed(refused));
+    const pressed = press(wf('wf-a'), host([MISSING]));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(pressed.state.started).toEqual([]);
+    expect(getNotificationsSnapshot().find(note => note.title === 'The tools could not be installed')?.message).toBe(message);
+  });
+});
+
 describe('a press that waits on an install', () => {
   it('ends when the person closes the progress message; the install goes on and its end is still told', async () => {
     let done = false;

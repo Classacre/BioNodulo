@@ -10,7 +10,9 @@ import json
 import logging
 import shutil
 import threading
+import time
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +26,10 @@ logger = logging.getLogger(__name__)
 
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _CONDA_ARCHIVE_SUFFIXES = (".conda", ".tar.bz2")
+
+# How long the solver's refusal of a workflow's tools counts. After that the
+# app offers the installation again: the channels may have got the tool since.
+REFUSAL_KEPT_SECONDS = 7 * 24 * 60 * 60
 
 # Locked versions per lock file, kept until the file changes.
 _LOCKED_VERSIONS: dict[tuple[str, str], tuple[tuple[int, int], dict[str, str]]] = {}
@@ -68,6 +74,26 @@ def set_env_meta(env_dir: str | Path, **kwargs: Any) -> None:
 def get_env_name(env_dir: str | Path, fallback: str = "") -> str:
     """Get the display name for an environment."""
     return get_env_meta(env_dir).get("name") or fallback
+
+
+def remember_refusal(env_dir: str | Path, platform: str, refused: Sequence[Sequence[str]]) -> None:
+    """Keep which tools the solver refused for *platform*, in groups; none of them forgets an earlier refusal."""
+    if refused:
+        groups = [list(group) for group in refused]
+        set_env_meta(env_dir, refused={"platform": platform, "tools": groups, "at": time.time()})
+    elif get_env_meta(env_dir).get("refused"):
+        set_env_meta(env_dir, refused=None)
+
+
+def remembered_refusal(env_dir: str | Path, platform: str) -> list[list[str]]:
+    """The groups of tools the solver refused for *platform* lately, so that nobody is offered the same refusal again."""
+    entry = get_env_meta(env_dir).get("refused")
+    if not isinstance(entry, dict) or entry.get("platform") != platform:
+        return []
+    at, groups = entry.get("at"), entry.get("tools")
+    if not isinstance(at, (int, float)) or not 0 <= time.time() - at < REFUSAL_KEPT_SECONDS:
+        return []
+    return [[str(tool) for tool in group] for group in groups if group] if isinstance(groups, list) else []
 
 
 def _conda_name_and_version(url: str) -> tuple[str, str] | None:

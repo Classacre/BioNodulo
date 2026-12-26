@@ -26,7 +26,7 @@ function choiceKey(workflow: Workflow, report: ResolveReport): string {
 }
 
 /** Asks the one question; Cancel when the dialog closes or another takes its place without an answer. */
-function askMissingTools(tools: readonly string[], installable: boolean, environmentPresent: boolean): Promise<MissingToolsChoice> {
+function askMissingTools(tools: readonly string[], report: ResolveReport): Promise<MissingToolsChoice> {
   return new Promise(resolve => {
     let settled = false;
     let opened = false;
@@ -43,7 +43,14 @@ function askMissingTools(tools: readonly string[], installable: boolean, environ
       if (current?.id === 'missingTools') opened = true;
       else if (opened) settle('cancel');
     });
-    openModal('missingTools', { tools, installable, environmentPresent, onChoice: settle });
+    openModal('missingTools', {
+      tools,
+      installable: report.installable,
+      environmentPresent: Boolean(report.env_ready),
+      unproven: Boolean(report.own_platform),
+      refused: report.refused_tools,
+      onChoice: settle,
+    });
   });
 }
 
@@ -57,7 +64,7 @@ export async function settleMissingTools(
   const tools = [...new Set(issues.map(issue => issue.title).filter(Boolean))];
   const installOnRun = getSetting('bionodulo.dependencies.installOnRun') && report.installable;
   if (auto && (!installOnRun || installFailed.has(key))) return false;
-  const choice = installOnRun ? 'install' : await askMissingTools(tools, report.installable, Boolean(report.env_ready));
+  const choice = installOnRun ? 'install' : await askMissingTools(tools, report);
   if (choice === 'cancel') return false;
   if (choice === 'runAnyway') {
     runAnyway.add(key);
@@ -66,8 +73,9 @@ export async function settleMissingTools(
   const installed = await installWorkflowEnvironment(workflow, stopped);
   // The person stopped waiting while the install goes on: nothing failed.
   if (!installed && store.get(environmentInstallAtom)?.workflowId === (workflow.id ?? '')) return false;
-  const after = installed ? await host.resolve(workflow) : null;
-  if (after && reportReady(after)) {
+  // Also after a failed install: Issues then shows what the solver refused.
+  const after = await host.resolve(workflow);
+  if (installed && after && reportReady(after)) {
     installFailed.delete(key);
     return true;
   }
