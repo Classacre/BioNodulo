@@ -235,8 +235,8 @@ async def get_run_logs(
     }
     # Lines a step wrote to its log when it ended: which step a loop or a
     # try/catch took as its result, why a stored result was not used, which
-    # input a link left empty, and what a subgraph's inner run kept (a bypassed node, a warning), on the
-    # subgraph node on the canvas.
+    # input a link left empty, and what a subgraph's inner run kept (a
+    # bypassed node, a warning), on the subgraph node on the canvas.
     node_notes: dict[str, list[dict[str, Any]]] = {}
     for key, level in (("result_steps", "info"), ("made_again", "info"), ("links_without_a_value", "warn")):
         raw_notes = meta.get(key)
