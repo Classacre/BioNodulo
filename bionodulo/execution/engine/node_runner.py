@@ -14,19 +14,22 @@ from __future__ import annotations
 import asyncio
 import dis
 import enum
+import functools
 import json
 import logging
+import re
 import threading
 import time
 import traceback
 import weakref
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bionodulo.core.credentials import redact_error_text
 from bionodulo.core.older_inputs import older_inputs
-from bionodulo.execution.cache import files_of_result
+from bionodulo.execution.cache import Fingerprints, files_of_result
 from bionodulo.execution.engine import control_flow
 from bionodulo.execution.engine.artifacts import (
     collect_previews,
@@ -40,10 +43,11 @@ from bionodulo.execution.engine.artifacts import (
 )
 from bionodulo.execution.engine.attempts import FinishedSteps, clear_attempt, folder_entries
 from bionodulo.execution.engine.context import ExecutionContext, api_secrets_for_options
-from bionodulo.execution.engine.env_prefix import env_prefix_for_node, result_cache_key
+from bionodulo.execution.engine.env_prefix import env_prefix_for_node, result_cache_key, result_cache_keys
 from bionodulo.execution.engine.inputs import (
     inputs_without_a_value,
     links_without_a_value,
+    list_input_ports,
     missing_input_reason,
     note_ignored_run_plumbing,
     note_links_without_a_value,
@@ -53,6 +57,16 @@ from bionodulo.execution.engine.inputs import (
     resolve_inputs,
     values_for_step,
     with_defaults,
+)
+from bionodulo.execution.engine.made_from import (
+    digest,
+    made_from_key,
+    passes_on,
+    saves_checkpoint,
+    says_it_all,
+    source_key,
+    starts_a_run,
+    texts_in,
 )
 from bionodulo.execution.engine.mute_bypass import (
     announce_skip,
@@ -64,6 +78,7 @@ from bionodulo.execution.engine.mute_bypass import (
 from bionodulo.execution.engine.node_policy import (
     auto_scale_threads,
     bump_memory_directive,
+    cache_hash_mode,
     cache_policy,
     continues_on_fail,
     declared_hidden_inputs,
@@ -79,6 +94,7 @@ from bionodulo.execution.engine.node_policy import (
     without_run_plumbing,
 )
 from bionodulo.execution.engine.plan import workflow_nodes
+from bionodulo.execution.engine.resume_check import record_of
 from bionodulo.execution.engine.run_state import RunState
 from bionodulo.execution.engine.subgraph import execute_subgraph_node, is_subgraph_node
 from bionodulo.execution.errors import NodeCancelledError, NodeMemoryError
@@ -531,6 +547,10 @@ class NodeStep:
     params: dict[str, Any] = field(default_factory=dict)
     upstream_keys: dict[str, str | None] = field(default_factory=dict)
     cache_key: str | None = None
+    # When a person asked for a new result: every key an older one may be found under.
+    older_keys: tuple[str, ...] = ()
+    # The same for a step without a stored result: the key it hands on, which a new result takes over.
+    remade_key: str | None = None
     marker: dict[str, Any] | None = None
     ctx: ExecutionContext | None = None
 
@@ -562,10 +582,10 @@ async def process_node(state: RunState, index: int, node_id: str) -> str:
         if outcome is None:
             await finish_node(state, step, await run_node(state, step))
             outcome = NodeOutcome.DONE
-    except NodeCancelledError:
-        outcome = cancel_node(state, step)
     except Exception as exc:
-        outcome = fail_node(state, step, exc)
+        # A step that says it was cancelled in a run nobody cancelled has failed.
+        cancelled = isinstance(exc, NodeCancelledError) and state.cancel_event.is_set()
+        outcome = cancel_node(state, step) if cancelled else fail_node(state, step, exc)
     return "stop" if outcome is NodeOutcome.STOP else "done"
 
 
@@ -584,6 +604,9 @@ def gate_node(state: RunState, step: NodeStep, index: int) -> NodeOutcome | None
         state.note_cancelled_at(node_id)
         return NodeOutcome.STOP
 
+    # Until it hands on something: a body can hold a step that also ran around it.
+    state.node_cache_keys[node_id] = None
+    state.files_read_by(node_id)
     # Already skipped by a flow-control node upstream (skip_downstream).
     if node_id in state.skipped_nodes and node_id in state.node_results:
         return NodeOutcome.SKIPPED
@@ -600,7 +623,7 @@ def gate_node(state: RunState, step: NodeStep, index: int) -> NodeOutcome | None
             cache_key=None,
         )
         state.node_outputs[node_id] = resume.outputs
-        state.node_cache_keys[node_id] = None
+        state.node_cache_keys[node_id] = resume.hands_on
         return NodeOutcome.DONE
 
     step.started_at = time.time()
@@ -660,8 +683,110 @@ def gate_node(state: RunState, step: NodeStep, index: int) -> NodeOutcome | None
             state.node_inactive_outputs,
         )
         state.node_outputs[node_id] = state.node_results[node_id]["outputs"]
+        state.node_cache_keys[node_id] = _keys_passed_on(state, node_id, node, state.node_results[node_id]["passed"])
         return NodeOutcome.DONE
     return None
+
+
+def _key_into(state: RunState, node_id: str, node: dict[str, Any], port: str) -> str | None:
+    """One key for everything that comes into *port* of the node, None when nothing there has one."""
+    return state.key_into(node_id, port, gathers=port in list_input_ports(state.executor.registry, node))
+
+
+def _keys_passed_on(
+    state: RunState, node_id: str, node: dict[str, Any], passed: dict[str, str]
+) -> dict[str, str | None]:
+    """The keys of a node whose outputs *passed* hold the value of an input, by output."""
+    return {output: _key_into(state, node_id, node, source) for output, source in passed.items()}
+
+
+def _linked_inputs(state: RunState, node_id: str, node: dict[str, Any]) -> dict[str, bool]:
+    """The inputs whose value comes through a link, each with whether the keys of what comes in there say it all."""
+    lists = list_input_ports(state.executor.registry, node)
+    ports = [edge_target_port(edge) for edge in state.plan.edge_map.get(node_id, ())]
+    ports += state.input_overrides.get(node_id, {})
+    keys = {port: state.keys_into(node_id, port, gathers=port in lists) for port in dict.fromkeys(ports)}
+    return {port: all(says_it_all(key) for key in found) for port, found in keys.items() if found}
+
+
+def _is_a_source(state: RunState, step: NodeStep, linked: dict[str, bool]) -> bool:
+    """Whether nothing but its content says what the node hands on: it always runs, and nothing came in through a link."""
+    return (
+        cache_policy(step.node_class) == "always_run"
+        and not linked
+        and not passes_on(step.node_class)
+        and state.filled_in.key_for(step.node_id) is None
+    )
+
+
+async def _key_without_a_stored_result(
+    state: RunState, step: NodeStep, params: dict[str, Any], linked: dict[str, bool]
+) -> str | dict[str, str | None] | None:
+    """What a node hands on whose result is not stored (see :mod:`~bionodulo.execution.engine.made_from`)."""
+    node_id, node, node_class = step.node_id, step.node, step.node_class
+    passed = passes_on(node_class)
+    is_a_source = _is_a_source(state, step, linked)
+    reads, by = state.files_read_by(node_id), _shown_place(state, node_id)
+    key: str | None = None
+    if reads is not None or not (passed or is_a_source):
+        declared = declared_hidden_inputs(node_class)
+        try:
+            key = await asyncio.to_thread(
+                made_from_key,
+                state.executor,
+                node_type=step.node_type,
+                node_class=node_class,
+                params=params,
+                linked=linked,
+                upstream_keys=step.upstream_keys,
+                hidden={name: value for name, value in state.hidden_keys.items() if name in declared},
+                by=by,
+                runs_others=executes_loop_body(node_class) or executes_try_catch_branches(node_class),
+                settled=state.settled_keys,
+                reads=reads,
+            )
+        except Exception:
+            # The step itself needs no key. Those behind it must not take an
+            # older result for this one, so it hands on a key no other run has.
+            logger.warning("Could not say what step %s was made from", node_id, exc_info=True)
+            key = digest("nobody knows", state.run_id, by)
+            if reads is not None:
+                reads.note_unknown(by)
+        if reads is not None and saves_checkpoint(node_class):
+            saved = [step.inputs.get(name) for name in passed.values()]
+            await asyncio.to_thread(reads.note_value, saved, cache_hash_mode(state.executor.settings), by)
+    if passed:
+        return _keys_passed_on(state, node_id, node, passed)
+    return None if is_a_source else key
+
+
+async def _hand_on_without_a_stored_result(state: RunState, step: NodeStep, params: dict[str, Any]) -> None:
+    """Give the steps behind a node whose result is not stored the key to know it by.
+
+    A person may have asked for the node because of a change no key sees. Its
+    key is the same then, so the steps behind it need the making of it too, as
+    for a stored result. A source has no key at all, and gets one by that
+    request only. When a whole body runs again, the control node around it says
+    so to the steps outside, and only a subgraph or a Sub-Workflow in the body
+    has stored results that could be taken for the new ones. Without one the
+    steps of the body note nothing: a loop of many passes makes one note then.
+    """
+    linked = _linked_inputs(state, step.node_id, step.node)
+    is_a_source = _is_a_source(state, step, linked)
+    key = await _key_without_a_stored_result(state, step, params, linked)
+    if is_a_source:
+        key = source_key(step.node_type, params)
+    if isinstance(key, str):
+        if step.node_id in state.force_nodes or (state.force and state.stores_results):
+            step.remade_key = key
+        known = state.executor.cache.key_for_readers(key)
+        key = None if is_a_source and known == key else known
+    state.node_cache_keys[step.node_id] = key
+
+
+def _shown_place(state: RunState, node_id: str) -> str:
+    """The node's id behind the steps it runs in, the same in every pass."""
+    return re.sub(r"@[^/]+", "", f"{state.scoped_prefix}{node_id}")
 
 
 def _fail_before_run(state: RunState, step: NodeStep, reason: str, exc: Exception) -> NodeOutcome:
@@ -721,46 +846,74 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
 
     for edge in plan.edge_map.get(node_id, []):
         source = edge_source(edge)
-        step.upstream_keys[f"{source}:{edge_source_port(edge)}->{edge_target_port(edge)}"] = (
-            state.node_cache_keys.get(source)
-        )
+        step.upstream_keys[f"{source}:{edge_source_port(edge)}->{edge_target_port(edge)}"] = state.key_behind(edge)
+    for port, handed_in in state.input_keys.get(node_id, {}).items():
+        if handed_in is not None:
+            step.upstream_keys[f"->{port}"] = handed_in
+    written_in = state.filled_in.key_for(node_id)
+    if written_in is not None:
+        step.upstream_keys["{{}}"] = written_in
 
+    asked_again = state.force or node_id in state.force_nodes
     # A subgraph, a loop and a try/catch node always run again: what they
-    # run inside keeps its own caching.
+    # run inside keeps its own caching. So does every node of a body.
     not_whole: str | None = None
-    forced = (
-        state.force
-        or node_id in state.force_nodes
+    always_runs = (
+        state.in_body
         or is_subgraph_node(node)
         or executes_loop_body(node_class)
         or executes_try_catch_branches(node_class)
         or cache_policy(node_class) == "always_run"
     )
-    if not forced:
+    if always_runs:
+        if not is_subgraph_node(node):
+            await _hand_on_without_a_stored_result(state, step, params)
+    else:
         # Keyed on content fingerprints instead of absolute paths, so a
         # rerun in a fresh run directory still hits entries from an earlier
         # run whose inputs are byte-identical. Hashing reads the input
         # files, so it runs off the event loop.
-        key = await asyncio.to_thread(
-            node_cache_key,
-            executor,
-            node_type=step.node_type,
-            node_class=node_class,
-            # Not the share of a pass, and not the values as the node gets
-            # them: the key must not change with the number of passes, and an
-            # empty number and a declared maximum keep the key they always had.
-            params=auto_scale_threads(params),
-            inputs=step.inputs,
-            upstream_keys=step.upstream_keys,
-        )
-        # A key that does not depend on paths lets a rerun hit entries written
-        # by an earlier run, whose outputs point at that run's directory. The
-        # lookup treats an entry whose files are not what they were as a miss,
-        # so the node then runs again under this run.
-        step.cache_key, step.marker, not_whole = await result_cache_key(
-            executor, node, key, plan.workflow_env, trust_times=not executor.takes_over
-        )
-    state.node_cache_keys[node_id] = step.cache_key
+        seen = Fingerprints()
+        try:
+            key = await asyncio.to_thread(
+                node_cache_key,
+                executor,
+                node_type=step.node_type,
+                node_class=node_class,
+                # Not the share of a pass, and not the values as the node gets
+                # them: the key must not change with the number of passes, and an
+                # empty number and a declared maximum keep the key they always had.
+                params=auto_scale_threads(params),
+                inputs=step.inputs,
+                upstream_keys=step.upstream_keys,
+                seen=seen,
+            )
+        except (TypeError, ValueError):
+            # A value no key can hold, such as an object of another step. It
+            # does not keep a step from running whose stored result nobody wants.
+            if not asked_again:
+                raise
+            key = None
+        reads = state.files_read_by(node_id)
+        if reads is not None:
+            linked = _linked_inputs(state, node_id, node)
+            reads.note(seen, _shown_place(state, node_id), texts_in([step.inputs.get(port) for port in linked]))
+        if asked_again and key is not None:
+            # The older result is not looked for, and the new one takes its place.
+            step.cache_key, step.older_keys = result_cache_keys(executor, node, key, plan.workflow_env)
+        else:
+            # A key that does not depend on paths lets a rerun hit entries written
+            # by an earlier run, whose outputs point at that run's directory. The
+            # lookup treats an entry whose files are not what they were as a miss,
+            # so the node then runs again under this run.
+            step.cache_key, step.marker, not_whole = await result_cache_key(
+                executor, node, key, plan.workflow_env, trust_times=not executor.takes_over
+            )
+        if step.cache_key is not None:
+            state.node_cache_keys[node_id] = executor.cache.key_for_readers(step.cache_key)
+        else:
+            # It runs without the cache, but those behind it still have to see what it was made from.
+            await _hand_on_without_a_stored_result(state, step, params)
 
     try:
         node_dir = make_step_folder(state.run_root, node_id)
@@ -787,6 +940,20 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
         # A step of the run's own graph starts a record; one inside a subgraph adds to that subgraph's.
         finished_steps=state.finished_steps if state.finished_steps is not None else FinishedSteps(state.stored_before),
         typed=state.typed,
+        force=asked_again,
+        input_keys=(
+            {port: _key_into(state, node_id, node, port) for port in _linked_inputs(state, node_id, node)}
+            if is_subgraph_node(node) or starts_a_run(node_class)
+            else {}
+        ),
+        filled_in=state.filled_in,
+        files_read=state.files_read_by(node_id),
+        # Only a step of the run's own graph can be resumed from.
+        made_from=(
+            functools.partial(record_of, state, node_id)
+            if state.files_read is not None and saves_checkpoint(node_class)
+            else None
+        ),
     )
     if step.marker is None and not_whole is not None:
         message = f"Runs again, because its stored result is not whole: {not_whole}"
@@ -915,8 +1082,45 @@ async def run_node(state: RunState, step: NodeStep) -> dict[str, Any]:
         return await control_flow.execute_try_catch_node(state, ctx, step.node, step.inputs)
     if not is_subgraph_node(step.node):
         _leave_stored_files_alone(state, step)
+        ctx.finished_steps.starts_again(ctx.node_dir)
     policy = retry_policy_for_node(node_id, upstream_node_ids(node_id, plan.upstream_of), state.run_metadata)
-    return await run_one_node(ctx, step.node, step.inputs, policy)
+    try:
+        return await run_one_node(ctx, step.node, step.inputs, policy)
+    finally:
+        if state.finished_steps is None:
+            ctx.finished_steps.store_now()
+
+
+def _in_place_of_older_results(state: RunState, step: NodeStep, store: Callable[[], None] | None) -> str | None:
+    """Let no older result of a step that was run again on request be found any more, and *store* the new one.
+
+    Without a new result (*store* is None: the step failed) the older one goes
+    all the same: whoever asked for a new result knows that it is out of date.
+    Returns the key the steps behind it put into their own, which differs from
+    the one they had for the older result.
+    """
+    cache, ctx = state.executor.cache, step.context()
+
+    def replace() -> None:
+        for key in step.older_keys:
+            cache.made_again(key, state.run_id)
+        if store is not None:
+            store()
+
+    if state.finished_steps is None:
+        replace()
+    else:
+        ctx.finished_steps.store_later(ctx.node_dir, replace)
+    return None if step.cache_key is None else cache.key_made_in(step.cache_key, state.run_id)
+
+
+def _count_as_made_again(state: RunState, step: NodeStep) -> None:
+    """Let the steps behind a node without a stored result, run again on request, not find what was made from an older one.
+
+    A node that a cancelled run stopped does not come here.
+    """
+    if step.remade_key is not None:
+        state.node_cache_keys[step.node_id] = state.executor.cache.made_again(step.remade_key, state.run_id)
 
 
 def _runs_of(state: RunState) -> Path:
@@ -952,18 +1156,25 @@ async def finish_node(state: RunState, step: NodeStep, result: dict[str, Any]) -
     skip_downstream = apply_skip_downstream(
         run_id, node_id, result, node_class, state.plan.nodes, state.node_results, state.skipped_nodes, state.emit
     )
+    _count_as_made_again(state, step)
+    if is_subgraph_node(step.node):
+        state.node_cache_keys[node_id] = result.pop("output_keys", None)
+    elif ctx.inside and state.node_cache_keys[node_id] is not None:
+        state.node_cache_keys[node_id] = digest("with", state.node_cache_keys[node_id], ctx.inside)
     attempts = result.get("attempts", 1)
     state.record_node(
         node_id,
         {"status": "completed", "outputs": outputs, "cache_key": step.cache_key, "attempts": attempts},
         cache_key=step.cache_key,
         started_at=step.started_at,
+        stored=not step.older_keys or state.finished_steps is None,
     )
     # Durable progress record, as for a cache hit.
     state.record_event(NODE_FINISHED, {"node_id": node_id, "node_type": step.node_type, "attempts": attempts})
     state.node_outputs[node_id] = outputs
     if step.cache_key is not None:
-        state.executor.cache.write_marker(
+        store = functools.partial(
+            state.executor.cache.write_marker,
             cache_key=step.cache_key,
             outputs=outputs,
             params=step.params,
@@ -974,6 +1185,10 @@ async def finish_node(state: RunState, step: NodeStep, result: dict[str, Any]) -
             previews=registered_previews(ctx),
             files=files,
         )
+        if step.older_keys:
+            state.node_cache_keys[node_id] = _in_place_of_older_results(state, step, store)
+        else:
+            store()
     state.previews.extend(previews)
     # The cloud worker keeps what is in this folder when the run breaks off later.
     folder = str(state.folder_of(node_id))
@@ -1001,6 +1216,9 @@ def fail_node(state: RunState, step: NodeStep, exc: Exception) -> NodeOutcome:
     node, all masked.
     """
     run_id, node_id, node = state.run_id, step.node_id, step.node
+    if step.older_keys and step.ctx is not None:
+        state.node_cache_keys[node_id] = _in_place_of_older_results(state, step, None)
+    _count_as_made_again(state, step)
     trace = redact_error_text(traceback.format_exc())
     message = redact_error_text(f"Execution failed for {node_id}: {exc}")
     attempts = getattr(exc, "attempts", 1)

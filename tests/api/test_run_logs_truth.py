@@ -139,6 +139,24 @@ def test_the_log_comes_from_the_folder_the_step_worked_in(monkeypatch, tmp_path,
     assert [line["message"] for line in body["logs"] if line["stream"] == "stdout"] == [shown]
 
 
+def test_the_log_says_from_which_checkpoint_the_run_went_on(monkeypatch, tmp_path) -> None:
+    from server import create_app
+
+    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
+    run_dir = _write_run(tmp_path, "run_notes", nodes={"a": {"type": "string_primitive", "status": "completed"}})
+    (run_dir / "a").mkdir()
+    record = json.loads((run_dir / "run_metadata.json").read_text(encoding="utf-8"))
+    record["start_notes"] = [{"level": "warn", "message": "Does not go on from there"}, {"level": "info", "message": "Goes on"}]
+    (run_dir / "run_metadata.json").write_text(json.dumps(record), encoding="utf-8")
+
+    with TestClient(create_app()) as client:
+        lines = client.get("/api/runs/run_notes/logs").json()["logs"]
+
+    assert [(line["node_id"], line["level"], line["message"]) for line in lines[1:4]] == [
+        ("engine", "warn", "Does not go on from there"), ("engine", "info", "Goes on"), ("a", "info", "Node completed"),
+    ]  # fmt: skip
+
+
 def test_reason_without_the_engine_prefix_is_kept_whole(monkeypatch, tmp_path) -> None:
     from server import create_app
 
