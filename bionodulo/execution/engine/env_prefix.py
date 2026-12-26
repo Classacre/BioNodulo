@@ -177,13 +177,18 @@ def tool_bin_dirs_for_node(
     return workflow_env.tool_bin_dirs
 
 
-def result_cache_key(
+async def result_cache_key(
     executor: WorkflowExecutor,
     node: dict[str, Any],
     key: str | None,
     workflow_env: WorkflowEnv | None,
-) -> tuple[str | None, dict[str, Any] | None]:
-    """The key *node*'s result is stored under in this run, and the usable result already stored there.
+    *,
+    trust_times: bool = True,
+) -> tuple[str | None, dict[str, Any] | None, str | None]:
+    """The key *node*'s result is stored under in this run, the usable result already stored there, and why there is none.
+
+    The reason is given only when one is stored whose files are not whole any
+    more (:func:`~bionodulo.execution.cache.why_not_whole`).
 
     *key* is what :func:`~bionodulo.execution.engine.node_policy.node_cache_key`
     returned; it says nothing about where the step's tool comes from. A
@@ -204,16 +209,17 @@ def result_cache_key(
     the system PATH and be stored as a result of the environment.
     """
     if key is None:
-        return None, None
+        return None, None, None
     cache = executor.cache
     if workflow_env is None or workflow_env.isolation not in ("auto", "always"):
-        return key, cache.lookup(key)
+        return key, *await cache.find(key, trust_times=trust_times)
     identity = node_environment_identity(node, executor.registry)
     env_spec = getattr(node_class_for(executor.registry, node), "ENVIRONMENT", {})
     if identity is None or APP_LIBRARY_PACKAGE in identity["packages"] or _runs_its_own_runtime(env_spec):
-        return key, cache.lookup(key)
+        return key, *await cache.find(key, trust_times=trust_times)
     environment_key = hashlib.sha256(json.dumps([key, identity], sort_keys=True).encode("utf-8")).hexdigest()
-    stored = cache.lookup(environment_key)
+    stored, why_not = await cache.find(environment_key, trust_times=trust_times)
     if stored is not None or workflow_env.ready or workflow_env.isolation == "always":
-        return environment_key, stored
-    return key, cache.lookup(key)
+        return environment_key, stored, why_not
+    stored, why_not_either = await cache.find(key, trust_times=trust_times)
+    return key, stored, why_not or why_not_either

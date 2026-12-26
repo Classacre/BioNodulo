@@ -1840,7 +1840,7 @@ class MemoizeNode(WorkflowEnhancementContract):
         cache_key = f"memoize_{input_hash[:24]}"
         cache_dir = self._cache_dir(kwargs.get("cache_dir", ""), context)
 
-        from bionodulo.execution.cache import CacheStore
+        from bionodulo.execution.cache import CacheStore, files_of_result
 
         cache = CacheStore(cache_dir)
         try:
@@ -1854,14 +1854,15 @@ class MemoizeNode(WorkflowEnhancementContract):
             }
 
             cached_output = data
-            if cache.is_hit(cache_key):
-                marker = cache.read_marker(cache_key) or {}
-                outputs = marker.get("outputs", {}) if isinstance(marker, dict) else {}
+            marker, _why_not = await cache.find(cache_key)
+            if marker is not None:
+                outputs = marker.get("outputs", {})
                 cached_output = outputs.get("data", data)
                 memo_info.update({"status": "hit", "cached_at": marker.get("cached_at"), "cache_marker_found": True})
                 _ctx_log(context, "info", f"Memoize hit: hash={input_hash[:16]}...")
             else:
-                cache.write_marker(cache_key, outputs={"data": data, "hash": input_hash})
+                files = await asyncio.to_thread(files_of_result, {"data": data})
+                cache.write_marker(cache_key, outputs={"data": data, "hash": input_hash}, files=files)
                 memo_info.update({"status": "miss", "cached_at": None})
                 _ctx_log(context, "info", f"Memoize miss: stored hash={input_hash[:16]}...")
         finally:
@@ -1971,11 +1972,11 @@ class CacheControlNode(WorkflowEnhancementContract):
         in_a_try = self._in_a_try_catch(context)
         now = time.time()
 
-        from bionodulo.execution.cache import CacheStore
+        from bionodulo.execution.cache import CacheStore, files_of_result
 
         cache = CacheStore(cache_dir)
         try:
-            marker = cache.read_marker(cache_key) if cache.is_hit(cache_key) else None
+            marker, _why_not = await cache.find(cache_key)
             outputs = marker.get("outputs", {}) if isinstance(marker, dict) else {}
             stored_at = outputs.get("stored_at")
             age_seconds = round(now - float(stored_at), 3) if stored_at is not None else None
@@ -2041,6 +2042,7 @@ class CacheControlNode(WorkflowEnhancementContract):
                     "force_refresh": force_refresh,
                 },
                 inputs={"input": data},
+                files=await asyncio.to_thread(files_of_result, {"data": data}),
             )
             if isinstance(this_run, dict) and not in_a_try:
                 this_run.setdefault("cache_control_keys", []).append(stored_here)

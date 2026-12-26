@@ -7,10 +7,14 @@ node execution results based on parameters, inputs, and upstream cache keys.
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import hashlib
 import json
 import os
 import stat
+import zlib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, BinaryIO, Collection, Sequence
 
@@ -345,6 +349,210 @@ def _sha256_content(content: _Content) -> str:
     return digest.hexdigest()
 
 
+# A stored result also holds what its files were when the step had made them.
+# Every file counts with its size and its modification time, which a check reads
+# without opening it: 20,000 files take 0.1 s, a file of 200 GB no longer than an
+# empty one. The content of small files is noted as well, for the case that only
+# the time differs (a copy, a restored checkpoint, a picture a run wrote its
+# workflow into): of files up to WHOLE_FILE_LIMIT, up to this many of them and
+# this many bytes for one result. The step has just written them, so they are
+# still in memory: 1,000 files take 0.2 s on Windows, 256 MiB 0.2 s.
+NOTED_CONTENT_FILES = 1_000
+NOTED_CONTENT_BYTES = 256 * 1024 * 1024
+
+# How many files the reason a stored result is not used names.
+_NAMED_FILES = 3
+
+# What a result's file was: [size, modification time, hash or None]. A link in a
+# folder counts with where it leads and the size there: [size, None, None, target].
+_Noted = list[Any]
+
+
+def _output_paths(outputs: Any) -> Iterator[str]:
+    """Every absolute path in *outputs*. Other values are ignored: numbers, inline JSON, relative names."""
+    if isinstance(outputs, (str, Path)):
+        text = str(outputs)
+        if text and len(text) < 4096 and os.path.isabs(text):
+            yield text
+    elif isinstance(outputs, dict):
+        for value in outputs.values():
+            yield from _output_paths(value)
+    elif isinstance(outputs, (list, tuple)):
+        for value in outputs:
+            yield from _output_paths(value)
+
+
+def _exists(path: str) -> bool:
+    try:
+        return os.path.exists(path)
+    except (OSError, ValueError):
+        return False
+
+
+def _files_below(folder: str, own: Collection[str]) -> dict[str, tuple[str, os.stat_result]]:
+    """Every file and link below *folder* by its name there, with its path and what lstat says of it.
+
+    What a run adds beside its results at its end (``<name>.bionodulo.json``)
+    is no part of them, an empty sub-folder is none that a checkpoint could
+    keep, and the files in *own* are outputs that are noted themselves.
+    """
+    found: dict[str, tuple[str, os.stat_result]] = {}
+    pending = [("", folder)]
+    while pending:
+        inside, directory = pending.pop()
+        try:
+            with os.scandir(directory) as scan:
+                entries = list(scan)
+        except OSError:
+            continue
+        names = {entry.name for entry in entries}
+        for entry in entries:
+            if entry.name.endswith(SIDECAR_ENDING) and entry.name.removesuffix(SIDECAR_ENDING) in names:
+                continue
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append((f"{inside}{entry.name}/", entry.path))
+                elif os.path.normcase(entry.path) not in own:
+                    found[inside + entry.name] = entry.path, entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+    return found
+
+
+def _content_hash(path: str) -> str | None:
+    """The SHA-256 of a file without the workflow a run wrote into it, or None when it cannot be read."""
+    try:
+        with open(path, "rb") as handle:
+            return _sha256_content(_Content(handle))
+    except OSError:
+        return None
+
+
+def _linked(path: str) -> _Noted:
+    try:
+        size: int | None = os.stat(path).st_size if os.path.isfile(path) else None
+        return [size, None, None, os.readlink(path)]
+    except (OSError, ValueError):
+        return [None, None, None, ""]
+
+
+class _Notes:
+    """What the files of one result were, while the budget for their content lasts."""
+
+    def __init__(self) -> None:
+        self._files, self._bytes = 0, 0
+
+    def of(self, path: str, status: os.stat_result, *, is_output: bool) -> _Noted:
+        size = status.st_size
+        # A run writes into a picture that is an output itself, whatever its size.
+        always = is_output and path.lower().endswith(".png")
+        fits = (
+            size <= WHOLE_FILE_LIMIT
+            and self._files < NOTED_CONTENT_FILES
+            and self._bytes + size <= NOTED_CONTENT_BYTES
+        )
+        if not stat.S_ISREG(status.st_mode) or not (always or fits):
+            return [size, status.st_mtime_ns, None]
+        self._files += 1
+        self._bytes += size
+        return [size, status.st_mtime_ns, _content_hash(path)]
+
+
+def files_of_result(outputs: dict[str, Any]) -> str:
+    """What the files in *outputs*, and those in every folder there, are now: what :func:`why_not_whole` compares with.
+
+    A folder of 20,000 files takes 150 kB, packed as it is. It reads files,
+    so the engine calls it in a worker thread.
+    """
+    notes = _Notes()
+    noted: dict[str, Any] = {}
+    paths = {os.path.normcase(path): path for path in _output_paths(outputs) if _exists(path)}
+    own = frozenset(paths)
+    for path in sorted(paths.values(), key=os.path.isdir):  # Files first: they are named by the step itself.
+        if os.path.isdir(path):
+            noted[path] = {
+                name: _linked(place) if stat.S_ISLNK(status.st_mode) else notes.of(place, status, is_output=False)
+                for name, (place, status) in sorted(_files_below(path, own).items())
+            }
+        else:
+            try:
+                noted[path] = notes.of(path, os.stat(path), is_output=True)
+            except OSError:
+                continue
+    packed = zlib.compress(json.dumps(noted, separators=(",", ":")).encode("ascii"), 1)
+    return base64.b64encode(packed).decode("ascii")
+
+
+def why_not_whole(marker: dict[str, Any], *, trust_times: bool = True) -> str | None:
+    """Why the files of a stored result are not what the step made, as part of a sentence, or None when they are.
+
+    A file that is gone, that was written to, or that somebody added to a
+    folder the step handed on: the steps behind it would calculate with it.
+    With *trust_times* off, a file whose content is known is read although its
+    size and time are right, as after a restore from a checkpoint.
+
+    A result stored before this was noted counts when its paths exist.
+    """
+    outputs = marker.get("outputs")
+    paths = {os.path.normcase(path): path for path in _output_paths(outputs)}
+    gone = [path for path in paths.values() if not _exists(path)]
+    if gone:
+        return _counted(gone, "is gone", "are gone")
+    record = marker.get("files")
+    if record is None:
+        return None
+    changed: list[str] = []
+    added: list[str] = []
+
+    def compare(path: str, before: _Noted, status: os.stat_result) -> None:
+        if stat.S_ISLNK(status.st_mode):
+            same = _linked(path) == before
+        else:
+            same = len(before) == 3 and _is_the_same(path, before, status, trust_times)
+        if not same:
+            changed.append(path)
+
+    own = frozenset(paths)
+    for path, before in json.loads(zlib.decompress(base64.b64decode(record))).items():
+        if isinstance(before, dict):
+            now = _files_below(path, own)
+            gone += [os.path.join(path, *name.split("/")) for name in before if name not in now]
+            for name, (place, status) in now.items():
+                if name in before:
+                    compare(place, before[name], status)
+                else:
+                    added.append(place)
+        elif os.path.isdir(path):
+            changed.append(path)
+        else:
+            try:
+                compare(path, before, os.stat(path))
+            except OSError:
+                gone.append(path)
+    if gone:
+        return _counted(gone, "is gone", "are gone")
+    if changed:
+        return _counted(changed, "is not as the step left it", "are not as the step left them")
+    return _counted(added, "was added since", "were added since") if added else None
+
+
+def _is_the_same(path: str, before: _Noted, status: os.stat_result, trust_times: bool) -> bool:
+    size, modified, content = before
+    same_time = status.st_size == size and status.st_mtime_ns == modified
+    if content is None or (same_time and trust_times):
+        return same_time
+    if status.st_size != size and not path.lower().endswith(".png"):
+        return False
+    return _content_hash(path) == content
+
+
+def _counted(paths: list[str], one: str, several: str) -> str:
+    paths = sorted(paths)
+    named = ", ".join(paths[:_NAMED_FILES])
+    more = f" and {len(paths) - _NAMED_FILES:,} more" if len(paths) > _NAMED_FILES else ""
+    return f"{named}{more} {one if len(paths) == 1 else several}"
+
+
 class CacheStore:
     """Persistent cache store for workflow node execution results.
 
@@ -623,57 +831,53 @@ class CacheStore:
 
         return {key: _convert(str(key), value) for key, value in values.items()}
 
-    @staticmethod
-    def marker_outputs_exist(outputs: dict[str, Any]) -> bool:
-        """Return True when every absolute file path in *outputs* still exists.
-
-        Cache markers record output paths from the run that produced them. With
-        content-addressed (path-independent) keys a later run may hit such an
-        entry after the old run directory was deleted; replaying those paths
-        would hand downstream nodes dangling references. Non-path values
-        (numbers, inline JSON, relative names) are ignored.
-        """
-        def _walk(value: Any) -> bool:
-            if isinstance(value, str):
-                if value and len(value) < 4096 and os.path.isabs(value):
-                    try:
-                        return os.path.exists(value)
-                    except (OSError, ValueError):
-                        return False
-                return True
-            if isinstance(value, (list, tuple)):
-                return all(_walk(item) for item in value)
-            if isinstance(value, dict):
-                return all(_walk(item) for item in value.values())
-            return True
-
-        return all(_walk(value) for value in outputs.values())
-
     def is_hit(self, cache_key: str) -> bool:
         """Return *True* if a usable cached result exists for *cache_key*."""
         return self.read_marker(cache_key) is not None
 
-    def lookup(self, cache_key: str) -> dict[str, Any] | None:
-        """Return the usable marker for *cache_key*, or *None* on a miss."""
-        return self.read_marker(cache_key)
+    def stored(self, cache_key: str) -> dict[str, Any] | None:
+        """What is stored under *cache_key*, whether or not its files are still what they were."""
+        marker = self._metadata.get(cache_key, default=None)
+        return marker if isinstance(marker, dict) else None
 
     def read_marker(self, cache_key: str) -> dict[str, Any] | None:
-        """Return the cached metadata for *cache_key*, or *None*.
+        """Return the cached metadata for *cache_key*, or *None* when there is none or its files are not whole.
 
         Content-addressed keys make cross-run hits possible long after the run
         directory that produced an entry is gone; replaying such a hit hands
         downstream nodes dangling paths (seen live when old run dirs were
-        reclaimed). A marker whose recorded outputs vanished is treated as a
-        miss and deleted.
+        reclaimed), or a folder of which half is left (:func:`why_not_whole`).
         """
-        marker = self._metadata.get(cache_key, default=None)
-        if not isinstance(marker, dict):
-            return None
-        outputs = marker.get("outputs")
-        if isinstance(outputs, dict) and not self.marker_outputs_exist(outputs):
+        marker = self.stored(cache_key)
+        if marker is None or why_not_whole(marker) is None:
+            return marker
+        self.drop_if_unnoted(cache_key, marker)
+        return None
+
+    async def find(self, cache_key: str, *, trust_times: bool = True) -> tuple[dict[str, Any] | None, str | None]:
+        """:meth:`read_marker` off the event loop, with the reason why a result that is stored is not usable."""
+        marker = self.stored(cache_key)
+        if marker is None:
+            return None, None
+        why = await asyncio.to_thread(why_not_whole, marker, trust_times=trust_times)
+        if why is None:
+            return marker, None
+        self.drop_if_unnoted(cache_key, marker)
+        return None, why
+
+    def drop_if_unnoted(self, cache_key: str, marker: dict[str, Any]) -> None:
+        """Forget a result that is not whole when it does not say what its files were.
+
+        A file written again under its name would make it usable again, as a
+        result of something else. Any other result stays: its files may only
+        be out of reach, on a disk that is not mounted.
+        """
+        if marker.get("files") is None:
             self._metadata.delete(cache_key)
-            return None
-        return marker
+
+    def note_files(self, cache_key: str, marker: dict[str, Any], files: str) -> None:
+        """Add what its files are (:func:`files_of_result`) to a result that was stored without it."""
+        self._metadata.set(cache_key, {**marker, "files": files})
 
     def folders_in_use(self, root: Path) -> frozenset[Path]:
         """The folders below *root* that the outputs of a stored result lead into, with the outputs themselves.
@@ -722,6 +926,7 @@ class CacheStore:
         inactive_outputs: list[str] | None = None,
         skip_downstream: list[str] | None = None,
         previews: list[dict[str, Any]] | None = None,
+        files: str | None = None,
     ) -> None:
         """Write metadata marker for a successful node execution.
 
@@ -734,6 +939,7 @@ class CacheStore:
             inactive_outputs: Flow-control output ports that should not execute downstream branches.
             skip_downstream: Downstream node IDs that should be skipped when this cached result is reused.
             previews: Previews the node registered itself (path and label), shown again when the result is reused.
+            files: What :func:`files_of_result` says of *outputs*; asked here when it is not given.
         """
         marker = {
             "cache_key": cache_key,
@@ -741,6 +947,7 @@ class CacheStore:
             "params": redact_tree(params or {}),
             "inputs": redact_tree(inputs or {}),
             "upstream_keys": upstream_keys or {},
+            "files": files_of_result(outputs) if files is None else files,
         }
         if inactive_outputs is not None:
             marker["inactive_outputs"] = inactive_outputs

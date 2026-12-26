@@ -389,7 +389,7 @@ async def preview_run(
                     inputs=resolved_inputs,
                     upstream_keys=upstream_keys,
                 )
-                cache_key, stored = result_cache_key(executor, node, key, plan.workflow_env)
+                cache_key, stored, _why_not = await result_cache_key(executor, node, key, plan.workflow_env)
             cache_hit = stored is not None
             node_cache_keys[node_id] = cache_key
 

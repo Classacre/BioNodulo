@@ -27,6 +27,7 @@ def build_executor(
     registry: NodeRegistry | None = None,
     cache_dir: str | Path | None = None,
     run_store: RunStore | None = None,
+    takes_over: bool = False,
 ) -> WorkflowExecutor:
     """A WorkflowExecutor for *workspace*.
 
@@ -35,7 +36,8 @@ def build_executor(
     imported only when the node index is missing) and the workspace's custom
     nodes are loaded; a custom node that cannot be loaded is logged and left
     out rather than stopping the run. The cache lives in ``settings.cache_dir``
-    unless *cache_dir* names another place.
+    unless *cache_dir* names another place. *takes_over* says that the workspace
+    may be what another machine left (see :class:`WorkflowExecutor`).
     """
     workspace = Path(workspace)
     if settings is None:
@@ -54,4 +56,5 @@ def build_executor(
         registry=registry,
         settings=settings,
         run_store=run_store,
+        takes_over=takes_over,
     )

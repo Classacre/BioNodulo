@@ -45,6 +45,11 @@ class WorkflowExecutor:
 
     Executes a workflow graph node by node in topological order,
     handling caching, muting, bypassing, and error recovery.
+
+    With *takes_over* the workspace may be what a machine saved before it was
+    taken away, as on the cloud worker: whatever is in the folder of a step
+    that is about to start was left half done and goes, and the files of a
+    stored result are read before they count.
     """
 
     # Node tests build the cache key a run would use from this.
@@ -58,8 +63,10 @@ class WorkflowExecutor:
         settings: Any | None = None,
         hpc_backend: Any | None = None,
         run_store: Any | None = None,
+        takes_over: bool = False,
     ) -> None:
         self.workspace_dir = Path(workspace_dir)
+        self.takes_over = takes_over
         self.cache = CacheStore(cache_dir or self.workspace_dir / "cache")
         self.workspace_dir.mkdir(parents=True, exist_ok=True)
         self.registry = registry
