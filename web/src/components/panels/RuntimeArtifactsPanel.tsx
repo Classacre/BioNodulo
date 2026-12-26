@@ -400,16 +400,18 @@ export default function RuntimeArtifactsPanel({ onClose, onResumeCheckpointSelec
           {checkpoints.length > 0 ? (
             <div className="runtime-artifacts-list">
               {checkpoints.slice(0, 5).map(checkpoint => (
-                <div className="runtime-artifact-row" key={checkpoint.id}>
-                  <Icon name="layers" size={14} />
-                  <div>
-                    <div className="runtime-artifact-title">{checkpoint.name}</div>
-                    {checkpoint.nodeId && <div className="runtime-artifact-meta">{checkpoint.nodeId}</div>}
-                    {checkpointResumeBadges(t, checkpoint.resumeManifestSupported, checkpoint.resumeSupported).map(label => (
-                      <div className="runtime-artifact-meta" key={label}>{label}</div>
-                    ))}
+                <div className="runtime-artifact-row runtime-artifact-row-stacked" key={checkpoint.id}>
+                  <div className="runtime-artifact-main">
+                    <Icon name="layers" size={14} />
+                    <div>
+                      <div className="runtime-artifact-title">{checkpoint.name}</div>
+                      {checkpoint.nodeId && <div className="runtime-artifact-meta">{checkpoint.nodeId}</div>}
+                      {checkpointResumeBadges(t, checkpoint.resumeManifestSupported, checkpoint.resumeSupported).map(label => (
+                        <div className="runtime-artifact-meta" key={label}>{label}</div>
+                      ))}
+                    </div>
                   </div>
-                  <div className="runtime-artifact-actions runtime-artifact-actions-inline">
+                  <div className="runtime-artifact-actions">
                     <button
                       className="btn btn-sm"
                       onClick={() => void handleResolveCheckpoint(checkpoint)}
