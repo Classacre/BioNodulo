@@ -13,8 +13,8 @@ same answer, so the two cannot disagree about which control node runs a
 step, nor about which wiring is a cycle. The answer follows from the wiring
 alone: it is the same for every order of a workflow's node list and edge
 list, with the one exception :func:`_owners` names. It also lists the links by
-which a step reads a result of the loop it runs in, which exists only after
-the last pass: neither side runs such a workflow.
+which a step reads a result of the loop or try/catch node it runs in, which
+exists only after that node has ended: neither side runs such a workflow.
 """
 
 from __future__ import annotations
@@ -37,10 +37,10 @@ TRY_CATCH_RESULT_INPUTS = frozenset({"_try_result", "_catch_result"})
 
 
 class OwnResultRead(NamedTuple):
-    """The node *reader*, somewhere in the body of *loop*, has a link from that loop's result *output*."""
+    """The node *reader*, somewhere in the body of *control*, has a link from its *output*, which that body never gets."""
 
     reader: str
-    loop: str
+    control: str
     output: str
 
 
@@ -64,8 +64,9 @@ class ControlBodies(NamedTuple):
     nothing can start.
 
     *own_results* are the links that can never carry a value, because the
-    loop's outputs other than ``iteration`` exist only after its last pass
-    (:func:`_reads_of_own_results`).
+    outputs of a loop other than ``iteration`` exist only after its last
+    pass, and those of a try/catch node other than the one that starts the
+    branch only after it has ended (:func:`_reads_of_own_results`).
     """
 
     loop_bodies: dict[str, set[str]]
@@ -339,14 +340,16 @@ def control_bodies(
     links: Iterable[Any],
     node_class: Callable[[str], Any],
     reads_loop_state: Callable[[str], bool],
+    list_inputs: Callable[[str], Container[str]],
 ) -> ControlBodies:
     """Find what every loop and try/catch node among *nodes* runs itself, and what is left to the outer graph.
 
     *nodes* are the nodes that run (no note, no frame), by id, and *links*
     every link of the level, also one that does not name both its ends.
-    *node_class* gives the class of a node id (None when there is none) and
+    *node_class* gives the class of a node id (None when there is none),
     *reads_loop_state* says whether that class declares the hidden input
-    ``_loop_state``.
+    ``_loop_state``, and *list_inputs* names the inputs that gather the values
+    of all their links.
 
     A body is what the walk from the control node's body ports reaches
     (``_Wiring.walk``). A node the walks of two nested control nodes both
@@ -399,7 +402,7 @@ def control_bodies(
         waits=_control_ordering_links(outer, wiring.ends, owner_of),
         circled=circled,
         # Two control nodes in each other's body are refused first, and have no body to be inside of.
-        own_results=[] if circled else _reads_of_own_results(wiring, owner_of),
+        own_results=[] if circled else _reads_of_own_results(wiring, branches, owner_of, list_inputs),
     )
 
 
@@ -447,29 +450,52 @@ def _around(node_id: str, owner_of: Mapping[str, str]) -> list[str]:
     return found
 
 
-def _reads_of_own_results(wiring: _Wiring, owner_of: Mapping[str, str]) -> list[OwnResultRead]:
-    """The links by which a node in a loop's body, at any depth, reads a result of that same loop.
+def branches_that_run(
+    node_id: str, control_id: str, branches: Mapping[str, Mapping[str, set[str]]], owner_of: Mapping[str, str]
+) -> tuple[str, ...]:
+    """The branches of the try/catch node *control_id* in which *node_id* runs, however deep in a control node there.
 
-    While a pass runs, the loop has handed out its ``iteration`` and nothing
-    else, so the reader would run on the value it holds itself, in every
-    pass and without a word. A link that names no output of the loop carries
-    nothing either.
+    Both for a step the two branches share, none for a node outside them and for a loop's *control_id*.
+    """
+    direct = next((step for step in (node_id, *_around(node_id, owner_of)) if owner_of.get(step) == control_id), None)
+    return tuple(name for name, steps in branches.get(control_id, {}).items() if direct in steps)
+
+
+def _reads_of_own_results(
+    wiring: _Wiring,
+    branches: Mapping[str, Mapping[str, set[str]]],
+    owner_of: Mapping[str, str],
+    list_inputs: Callable[[str], Container[str]],
+) -> list[OwnResultRead]:
+    """The links by which a node in the body of a loop or try/catch node, at any depth, reads what that body never gets.
+
+    While a pass runs, a loop has handed out its ``iteration`` and nothing
+    else, and a try/catch node the output that starts the branch: the reader
+    would run on the value it holds itself, every time and without a word. A
+    link that names no output of the control node carries nothing either.
 
     Not listed is a link that does no such harm: into a node that does not
     run, being muted or bypassed itself or by a control node around it; into
     an input a control node takes its body's result on, which the engine
     fills from that body only; and into an input that another link fills in
-    the same pass. A step that the reader itself runs fills nothing in that
-    sense: it hands its value back for the reader's next pass, and the first
-    one starts without it.
+    the same pass, unless it gathers a list, which would come out short. A
+    step that the reader itself runs fills nothing in that sense: it hands
+    its value back for the reader's next pass, and the first one starts
+    without it.
     """
+
+    def handed_out(control_id: str, reader: str) -> tuple[str, ...]:
+        if wiring.is_loop(control_id):
+            return LOOP_BODY_PORTS
+        return branches_that_run(reader, control_id, branches, owner_of)
+
     empty: list[EdgeRef] = []
     filled_from: dict[tuple[str, str | None], list[str]] = {}
     for link in wiring.links:
         if (
-            wiring.is_loop(link.source)
-            and link.source_port not in LOOP_BODY_PORTS
+            link.source in wiring.body_ports
             and link.source in _around(link.target, owner_of)
+            and link.source_port not in handed_out(link.source, link.target)
         ):
             empty.append(link)
         else:
@@ -488,19 +514,41 @@ def _reads_of_own_results(wiring: _Wiring, owner_of: Mapping[str, str]) -> list[
         if link.target_port in control_result_inputs(wiring.node_class(reader), wiring.nodes[reader].get("type")):
             continue
         others = filled_from.get((reader, link.target_port), ())
-        if any(source in wiring.nodes and reader not in _around(source, owner_of) for source in others):
+        filled = any(source in wiring.nodes and reader not in _around(source, owner_of) for source in others)
+        if filled and link.target_port not in list_inputs(reader):
             continue
         if runs(reader):
             found.add(OwnResultRead(reader, link.source, str(link.source_port)))
     return sorted(found)
 
 
-def own_result_text(read: OwnResultRead) -> str:
-    """Why a workflow with *read* is refused, and what to do instead."""
+# What the step of a branch can read of its own try/catch node, by the branch.
+_BRANCH_INPUT = {
+    "try": "output 'try' of '{control}', the value this attempt starts from",
+    "catch": "output 'catch' of '{control}', the input and the error the try branch ended with",
+}
+
+
+def own_result_text(read: OwnResultRead, control: ControlBodies) -> str:
+    """Why a workflow with *read*, one of the ``own_results`` of *control*, is refused, and what to do instead."""
+    reader, around, output = read
+    if around in control.loop_bodies:
+        return (
+            f"Node '{reader}' is inside the loop '{around}' and reads its output '{output}', which exists "
+            f"only after the last pass: use output 'iteration' of '{around}', the item or value of the current pass, "
+            f"or move '{reader}' behind the loop"
+        )
+    runs_in = branches_that_run(reader, around, control.branches, control.owner_of)
+    place = f"in the {runs_in[0]} branch" if len(runs_in) == 1 else "in both branches"
+    instead = " or ".join(_BRANCH_INPUT[branch].format(control=around) for branch in runs_in)
+    if output in TRY_CATCH_PORTS:
+        return (
+            f"Node '{reader}' is {place} of '{around}' and reads its output '{output}', which only the steps of the "
+            f"{output} branch get: use {instead}, or move '{reader}' to the {output} branch"
+        )
     return (
-        f"Node '{read.reader}' is inside the loop '{read.loop}' and reads its output '{read.output}', which exists "
-        f"only after the last pass: use output 'iteration' of '{read.loop}', the item or value of the current pass, "
-        f"or move '{read.reader}' behind the loop"
+        f"Node '{reader}' is {place} of '{around}' and reads its output '{output}', which exists only after "
+        f"'{around}' has ended: use {instead}, or move '{reader}' behind '{around}'"
     )
 
 

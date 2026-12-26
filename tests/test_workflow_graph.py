@@ -225,7 +225,9 @@ def test_control_bodies_finds_loop_and_try_catch_bodies_and_leaves_a_nested_body
     }
     graph = WorkflowGraph.read(workflow, registry)
 
-    bodies = control_bodies(graph.nodes, (link.ref for link in graph.links), graph.node_class, graph.reads_loop_state)
+    bodies = control_bodies(
+        graph.nodes, (link.ref for link in graph.links), graph.node_class, graph.reads_loop_state, graph.list_input_names
+    )
 
     assert bodies.loop_bodies == {"loop": {"a", "inner"}}
     assert bodies.try_catch_regions == {"inner": {"b", "c"}}

@@ -59,6 +59,17 @@ runs in a named Pixi environment inside the same workflow bundle, listed in
 `bionodulo/environments/tool_versions.py`. Two steps of one workflow can
 therefore use two releases of the same tool.
 
+A tool that cannot be installed beside samtools and bcftools, which nearly
+every workflow has in its common environment, also runs in a named environment,
+with the shared version: VEP, Prokka and about twenty others, listed in
+`TOOLS_APART_FROM_SAMTOOLS` in the same file. The solver decides who belongs
+there; `tests/environments/test_tools_beside_samtools.py` holds the list to its
+recorded answers and says when a node needs a line or no longer needs it.
+
+A step in a named environment finds only the programs of its own packages, not
+those another step of the workflow brought. A program its command calls belongs
+to the packages the node names.
+
 So, to give a node another release of its tool:
 
 1. Name that version in one of the fields above.
@@ -88,6 +99,13 @@ neither empty nor at its default (`without_unchanged_additions` in
 `bionodulo/execution/engine/node_policy.py`). The command must leave the
 option out in the same cases.
 
+A repair that changes the result raises `CACHE_VERSION`, and with it every
+stored result of the step, and of all steps behind it, is lost. When only some
+inputs gave a wrong result, let `IS_CHANGED(inputs)` return a text for those
+and `None` for all others instead: `None` adds nothing to the key. The same
+hook tells an empty input of `KEYED_WHEN_CHANGED` from its default where the
+two mean different things, as for the mitochondrial code of SnpEff.
+
 A node whose tool no channel has is marked `DEPRECATED` with a message that
 says so, never removed. The workflow check adds that message as a warning for
 each such step that will run, and the editor lists it under "Withdrawn steps"
@@ -99,8 +117,9 @@ weekly check.
 
 `python scripts/check_node_environments.py --write-names` asks the solver
 whether every node can get its packages, and whether every named environment
-can be installed with all of its nodes in one workflow, and records the package
-names and the exact versions it found; the tests in
+can be installed with all of its nodes in one workflow, and whether the tools of
+the common environment stand beside samtools and bcftools, and records the
+package names, the exact versions and those answers; the tests in
 `tests/environments/` hold every node to them without a network, and the weekly
 `audit.yml` runs the same check. An environment the solver has not been asked
 about is offered for `linux-64` only, so a pin added here takes nothing away on
@@ -197,6 +216,11 @@ column, and names the table, the column and how many there are. Look at what the
 program does with such a number before you leave it to the program: datamash,
 csvtk and bcftools refuse it, sort and join take the cell for an empty one, and
 others read the last column instead or write an empty result with exit code 0.
+For those the step looks into the file first, in `CHECK_FILES` of its class,
+which runs off the event loop before the program starts. `require_columns` in
+`bionodulo/nodes/table_columns.py` compares each row with the numbers asked for. Tell it what the program takes for a row and which packed files it reads:
+taxonkit takes a comment for a row, and Krona takes a gzip file for text.
+Numbers of samples in a VCF or a count table are looked at in the same way.
 
 A program can rewrite cells as well. csvtk keeps the value of every cell and
 writes its quotes anew, so its steps say that in the text of their table input

@@ -231,7 +231,7 @@ class BodyRunner:
                 if node_id not in body.plan.nodes
             },
             node_withheld_outputs=dict(state.node_withheld_outputs),
-            failed_nodes=set(),
+            failed_nodes=state.failed_nodes - body.plan.nodes.keys(),
             skipped_nodes=set(state.skipped_nodes),
             cancelled_at=None,
             scope=scope,

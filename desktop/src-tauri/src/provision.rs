@@ -180,7 +180,90 @@ pub async fn sync_dependencies(app: &AppHandle) -> Result<(), String> {
     finish(app, install(app, true, true).await, "Dependencies up to date.")
 }
 
+/// The file in a kept runtime that says which AppImage it was copied from.
+const KEPT_FROM_FILE: &str = ".kept-from";
+
+/// Keep what the environment is built from outside the AppImage, whose folder
+/// has another name at each start. Copied once per AppImage; every other
+/// installation has its files in one place and needs no copy.
+pub async fn keep_appimage_runtime(app: &AppHandle) -> Result<(), String> {
+    if paths::appimage_mount().is_none() {
+        return Ok(());
+    }
+    let (mounted, kept) = (paths::resources_root(app), paths::appimage_runtime_path(app));
+    let appimage = std::env::var_os("APPIMAGE").unwrap_or_default();
+    let identity = appimage_identity(Path::new(&appimage), env!("CARGO_PKG_VERSION"));
+    let copied = tauri::async_runtime::spawn_blocking(move || keep_runtime(&mounted, &kept, &identity))
+        .await
+        .map_err(|e| e.to_string())??;
+    if copied {
+        log::info!("[provision] copied the runtime of this AppImage into the data folder");
+    }
+    Ok(())
+}
+
+/// What tells one AppImage from another: the version, and the size and time of
+/// the file, which change when it is replaced. Not where it is, nor where it is
+/// mounted.
+fn appimage_identity(file: &Path, app_version: &str) -> String {
+    let metadata = std::fs::metadata(file).ok();
+    let size = metadata.as_ref().map_or(0, std::fs::Metadata::len);
+    let changed = metadata
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    format!("{app_version} {size} {changed}")
+}
+
+/// Copy the runtime folders from `mounted` to `kept` unless the copy there
+/// came from the same AppImage. The copy gets its name only when it is whole,
+/// so one that was cut off is made again. Answers whether it copied.
+fn keep_runtime(mounted: &Path, kept: &Path, identity: &str) -> Result<bool, String> {
+    if std::fs::read_to_string(kept.join(KEPT_FROM_FILE)).is_ok_and(|from| from == identity) {
+        return Ok(false);
+    }
+    let failed = |e: std::io::Error| {
+        format!("Could not copy BioNodulo's Python from the AppImage to \"{}\": {e}", kept.display())
+    };
+    let unfinished = kept.with_extension("partial");
+    for old in [&unfinished, kept] {
+        match std::fs::remove_dir_all(old) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(failed(e)),
+            _ => {}
+        }
+    }
+    for folder in paths::RUNTIME_FOLDERS {
+        copy_folder(&mounted.join(folder), &unfinished.join(folder)).map_err(failed)?;
+    }
+    std::fs::write(unfinished.join(KEPT_FROM_FILE), identity).map_err(failed)?;
+    std::fs::rename(&unfinished, kept).map_err(failed)?;
+    Ok(true)
+}
+
+/// Copy a folder with its links as links: the interpreter is one file under
+/// several names.
+fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else if kind.is_symlink() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(std::fs::read_link(entry.path())?, &target)?;
+            #[cfg(not(unix))]
+            std::fs::copy(entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
 async fn install(app: &AppHandle, venv_usable: bool, upgrade: bool) -> Result<(), String> {
+    keep_appimage_runtime(app).await?;
     let venv = paths::venv_path(app);
     let stamp = deps_stamp(&paths::backend_path(app))?;
     if !venv_usable {
@@ -244,7 +327,7 @@ pub(crate) fn diagnostics(app: &AppHandle) -> String {
     for path in recorded {
         out.push_str(&format!("\n  recorded: {} [{}]", path.display(), mark(&path)));
     }
-    // Stripped before uv runs, but worth naming: a report where one of these is
+    // Stripped before anything runs, but worth naming: a report where one of these is
     // set explains a failure that otherwise looks impossible.
     for key in HOSTILE_TO_INHERIT {
         if let Ok(value) = std::env::var(key) {
@@ -482,7 +565,10 @@ async fn run_uv(app: &AppHandle, args: &[String]) -> Result<(), String> {
     run_stream(app, uv.to_string_lossy().as_ref(), args, &extra).await
 }
 
-/// Inherited variables that redirect a Python or uv invocation.
+/// Inherited variables that lead a Python or uv astray: to another
+/// interpreter or library, to another encoding of its output and its files, or
+/// away from ending as the app expects. The one list, for every program the
+/// shell starts ([`clean_environment`]).
 ///
 /// A user hit a failure naming an interpreter from an installation removed
 /// versions ago, on a machine where the venv was correct and the bundled
@@ -493,7 +579,11 @@ async fn run_uv(app: &AppHandle, args: &[String]) -> Result<(), String> {
 ///
 /// The two `MANAGED_PYTHON` switches do worse than redirect: uv refuses to run
 /// at all when one of them meets the `UV_PYTHON_PREFERENCE` set in `run_uv`.
-const HOSTILE_TO_INHERIT: [&str; 8] = [
+///
+/// An AppImage sets three of them itself before the app starts, for a Python
+/// it does not hold: `PYTHONHOME`, `PYTHONPATH` and `PYTHONDONTWRITEBYTECODE`.
+/// With the last one every start would compile every module again.
+const HOSTILE_TO_INHERIT: [&str; 16] = [
     "UV_PYTHON",
     "UV_MANAGED_PYTHON",
     "UV_NO_MANAGED_PYTHON",
@@ -501,8 +591,59 @@ const HOSTILE_TO_INHERIT: [&str; 8] = [
     "UV_SYSTEM_PYTHON",
     "PYTHONHOME",
     "PYTHONPATH",
+    "PYTHONPLATLIBDIR",
+    "PYTHONEXECUTABLE",
     "__PYVENV_LAUNCHER__",
+    "PYTHONIOENCODING",
+    "PYTHONLEGACYWINDOWSSTDIO",
+    "PYTHONLEGACYWINDOWSFSENCODING",
+    "PYTHONWARNINGS",
+    "PYTHONINSPECT",
+    "PYTHONDONTWRITEBYTECODE",
 ];
+
+/// Makes Python use UTF-8 for its output, its arguments and every file it
+/// opens without naming an encoding. On Windows a pipe otherwise takes the
+/// code page of the system, and printing a path fails for a person whose name
+/// that code page does not hold.
+pub(crate) const PYTHON_IN_UTF8: (&str, &str) = ("PYTHONUTF8", "1");
+
+/// Prepare the environment a program of the app starts in: what the computer
+/// or an AppImage would tell it about another Python is taken out, and Python
+/// works in UTF-8. Call it before the program's own variables are set.
+pub(crate) fn clean_environment(cmd: &mut std::process::Command) {
+    for key in HOSTILE_TO_INHERIT {
+        cmd.env_remove(key);
+    }
+    cmd.env(PYTHON_IN_UTF8.0, PYTHON_IN_UTF8.1);
+    #[cfg(target_os = "linux")]
+    if let Some(mount) = paths::appimage_mount() {
+        for (key, value) in std::env::vars_os() {
+            let Some(value) = value.to_str().filter(|value| value.contains(&mount)) else {
+                continue;
+            };
+            match outside_the_mount(value, &mount) {
+                Some(rest) => cmd.env(key, rest),
+                None => cmd.env_remove(key),
+            };
+        }
+    }
+}
+
+/// A list of folders without those inside the mounted AppImage; `None` when
+/// nothing is left. An AppImage puts its own folders in front of `PATH`,
+/// `LD_LIBRARY_PATH` and a dozen others for the window. A tool of a workflow
+/// must not load the libraries of the window instead of the system's, and an
+/// empty entry, which such a list gets when there was none before, would name
+/// the folder the tool works in.
+#[cfg(any(target_os = "linux", test))]
+fn outside_the_mount(value: &str, mount: &str) -> Option<String> {
+    let inside = |folder: &str| {
+        folder.strip_prefix(mount).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let kept: Vec<&str> = value.split(':').filter(|folder| !folder.is_empty() && !inside(folder)).collect();
+    (!kept.is_empty()).then(|| kept.join(":"))
+}
 
 async fn run_stream(
     app: &AppHandle,
@@ -512,9 +653,7 @@ async fn run_stream(
 ) -> Result<(), String> {
     let mut cmd = Command::new(exe);
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
-    for key in HOSTILE_TO_INHERIT {
-        cmd.env_remove(key);
-    }
+    clean_environment(cmd.as_std_mut());
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -688,9 +827,10 @@ mod tests {
     }
 
     use super::{
-        before_start, deps_stamp, installed_stamp, log_event, stamp_of, write_stamp, wsl_phase_event,
-        BeforeStart, NativeVenv, Runtime,
+        before_start, clean_environment, deps_stamp, installed_stamp, keep_runtime, log_event,
+        outside_the_mount, stamp_of, write_stamp, wsl_phase_event, BeforeStart, NativeVenv, Runtime,
     };
+    use crate::paths;
     use crate::wsl::SetupPhase;
 
     fn scratch(name: &str) -> std::path::PathBuf {
@@ -698,6 +838,142 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// What another Python on the computer has set reaches no program of the
+    /// app: a Python that is asked for its library finds its own.
+    #[test]
+    fn no_setting_of_another_python_reaches_a_program_of_the_app() {
+        let mut cmd = std::process::Command::new("python");
+        for key in ["PYTHONHOME", "PYTHONPATH", "PYTHONIOENCODING", "PYTHONDONTWRITEBYTECODE"] {
+            cmd.env(key, "from elsewhere");
+        }
+        clean_environment(&mut cmd);
+        let set: Vec<(&str, &str)> = cmd
+            .get_envs()
+            .filter_map(|(key, value)| Some((key.to_str().unwrap(), value?.to_str().unwrap())))
+            .collect();
+        assert_eq!(set, [("PYTHONUTF8", "1")], "{set:?}");
+        // `None` is a variable that is taken out of what the program inherits.
+        for key in super::HOSTILE_TO_INHERIT {
+            assert!(cmd.get_envs().any(|(name, value)| name == key && value.is_none()), "{key} is inherited");
+        }
+    }
+
+    #[test]
+    fn a_program_of_the_app_does_not_look_inside_the_appimage() {
+        let mount = "/tmp/.mount_BioNodAbCdEf";
+        let outside = |value: &str| outside_the_mount(value, mount);
+        assert_eq!(
+            outside("/tmp/.mount_BioNodAbCdEf/usr/bin/:/tmp/.mount_BioNodAbCdEf/usr/sbin/:/usr/bin:/bin"),
+            Some("/usr/bin:/bin".into())
+        );
+        // There was no such list before: what is left of it is an empty entry.
+        assert_eq!(outside("/tmp/.mount_BioNodAbCdEf/usr/lib/:/tmp/.mount_BioNodAbCdEf/lib/:"), None);
+        assert_eq!(outside("/tmp/.mount_BioNodAbCdEf"), None);
+        assert_eq!(outside("/tmp/.mount_BioNodAbCdEfG/bin"), Some("/tmp/.mount_BioNodAbCdEfG/bin".into()));
+    }
+
+    /// Lay out what an AppImage brings, as it lies below its mount.
+    fn mounted(root: &std::path::Path, version: &str) {
+        let python = paths::embedded_python_exe(&root.join("python-embedded"));
+        std::fs::create_dir_all(python.parent().unwrap()).unwrap();
+        std::fs::write(&python, version).unwrap();
+        let backend = root.join("bionodulo-backend");
+        std::fs::create_dir_all(backend.join("bionodulo").join("api")).unwrap();
+        std::fs::write(backend.join("main.py"), version).unwrap();
+        std::fs::write(backend.join("bionodulo").join("api").join("x.py"), version).unwrap();
+        std::fs::write(backend.join("pyproject.toml"), "[project]\n").unwrap();
+    }
+
+    /// The mount has another name at each start. The environment made at the
+    /// first start names an interpreter that is still there at the second one,
+    /// so nothing is built, and nothing asks for the network.
+    #[test]
+    fn an_appimage_finds_its_environment_again_under_another_mount() {
+        let dir = scratch("appimage");
+        let (first, second) = (dir.join(".mount_BioNodAAAAAA"), dir.join(".mount_BioNodBBBBBB"));
+        let kept = dir.join("data").join("appimage-runtime");
+        let interpreter = paths::embedded_python_exe(&kept.join("python-embedded"));
+        mounted(&first, "1");
+
+        assert_eq!(keep_runtime(&first, &kept, "0.1.1 5 7"), Ok(true));
+        let venv = dir.join("data").join("venv");
+        std::fs::create_dir_all(&venv).unwrap();
+        std::fs::write(venv.join("pyvenv.cfg"), format!("executable = {}\n", interpreter.display())).unwrap();
+        let stamp = deps_stamp(&kept.join("bionodulo-backend")).unwrap();
+        write_stamp(&venv, &stamp).unwrap();
+
+        std::fs::rename(&first, &second).unwrap();
+        assert_eq!(keep_runtime(&second, &kept, "0.1.1 5 7"), Ok(false), "copied once per AppImage");
+        assert!(paths::venv_was_built_by(&venv, &interpreter));
+        assert_eq!(
+            before_start(
+                Runtime::Native(NativeVenv::Usable),
+                installed_stamp(&venv).as_deref(),
+                &deps_stamp(&kept.join("bionodulo-backend")).unwrap()
+            ),
+            BeforeStart::Start
+        );
+    }
+
+    #[test]
+    fn another_appimage_replaces_the_copy_and_a_copy_that_was_cut_off_is_made_again() {
+        let dir = scratch("appimage-update");
+        let (mount, kept) = (dir.join("mount"), dir.join("appimage-runtime"));
+        let script = kept.join("bionodulo-backend").join("bionodulo").join("api").join("x.py");
+        mounted(&mount, "old");
+        assert_eq!(keep_runtime(&mount, &kept, "1"), Ok(true));
+        std::fs::write(kept.join("left over from the old version"), "").unwrap();
+
+        std::fs::remove_dir_all(&mount).unwrap();
+        mounted(&mount, "new");
+        assert_eq!(keep_runtime(&mount, &kept, "2"), Ok(true));
+        assert_eq!(std::fs::read_to_string(&script).unwrap(), "new");
+        assert!(!kept.join("left over from the old version").exists());
+
+        // Cut off: the copy has not got its name, or not said where it is from.
+        std::fs::create_dir_all(kept.with_extension("partial").join("python-embedded")).unwrap();
+        std::fs::remove_file(kept.join(super::KEPT_FROM_FILE)).unwrap();
+        assert_eq!(keep_runtime(&mount, &kept, "2"), Ok(true));
+        assert!(!kept.with_extension("partial").exists());
+
+        let failed = keep_runtime(&dir.join("nothing here"), &kept, "3").unwrap_err();
+        assert!(failed.contains("from the AppImage to"), "{failed}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_copy_keeps_the_links_and_the_modes_of_the_interpreter() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = scratch("appimage-links");
+        let bin = dir.join("mount").join("python-embedded").join("bin");
+        mounted(&dir.join("mount"), "x");
+        std::fs::remove_file(bin.join("python3")).unwrap();
+        std::fs::write(bin.join("python3.12"), "elf").unwrap();
+        std::fs::set_permissions(bin.join("python3.12"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        symlink("python3.12", bin.join("python3")).unwrap();
+
+        assert_eq!(keep_runtime(&dir.join("mount"), &dir.join("kept"), "1"), Ok(true));
+
+        let copied = dir.join("kept").join("python-embedded").join("bin");
+        assert_eq!(std::fs::read_link(copied.join("python3")).unwrap(), std::path::Path::new("python3.12"));
+        let mode = std::fs::metadata(copied.join("python3")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111);
+    }
+
+    #[test]
+    fn an_appimage_is_told_by_its_file_and_not_by_where_it_is() {
+        let dir = scratch("appimage-identity");
+        let file = dir.join("BioNodulo.AppImage");
+        std::fs::write(&file, b"one").unwrap();
+        let first = super::appimage_identity(&file, "0.1.1");
+        let moved = dir.join("Renamed.AppImage");
+        std::fs::rename(&file, &moved).unwrap();
+        assert_eq!(super::appimage_identity(&moved, "0.1.1"), first);
+        assert_ne!(super::appimage_identity(&moved, "0.1.2"), first);
+        std::fs::write(&moved, b"another").unwrap();
+        assert_ne!(super::appimage_identity(&moved, "0.1.1"), first);
     }
 
     #[test]

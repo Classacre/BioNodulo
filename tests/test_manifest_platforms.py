@@ -18,6 +18,7 @@ by host would mark every committed lock stale on other machines.
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -47,12 +48,13 @@ def test_generated_text_reproduces_every_committed_manifest_exactly() -> None:
     """
     for manifest in _committed_manifests():
         text = manifest.read_text(encoding="utf-8")
-        packages = [
-            line.split("=", 1)[0].strip()
-            for line in text.split("[dependencies]", 1)[-1].splitlines()
-            if "=" in line and not line.startswith("[")
-        ]
-        rendered = m._manifest_text_for_plan(m.WorkflowEnvironmentPlan(default_packages=tuple(packages)))
+        document = tomllib.loads(text)
+        rendered = m._manifest_text_for_plan(m.WorkflowEnvironmentPlan(
+            default_packages=tuple(document.get("dependencies", {})),
+            named_environments=tuple(
+                (name, tuple(feature["dependencies"])) for name, feature in document.get("feature", {}).items()
+            ),
+        ))
 
         assert _platforms_of(rendered) == _platforms_of(text), manifest.parent.name
 

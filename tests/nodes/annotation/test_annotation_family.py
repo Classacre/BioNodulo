@@ -2,20 +2,25 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from bionodulo.execution.executor import WorkflowExecutor
+from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.builtin.annotation_family import (
     IntersectGenesNode,
     ProkkaNode,
     SnpEffNode,
     VEPNode,
 )
+from bionodulo.nodes.builtin.annotation_family.snpeff import SNPEFF_CODON_TABLES
 from bionodulo.nodes.registry import NodeRegistry
 from tests.support.builtin_registry import shared_builtin_registry
 from tests.support.paths import posix
+from tests.support.step_keys import step_key
 
 
 @pytest.mark.parametrize(
@@ -243,6 +248,153 @@ def test_snpeff_config_declares_the_codon_tables_and_the_mitochondrion(tmp_path:
     assert "GRCh38.105.M.codonTable : Vertebrate_Mitochondrial" in config
     assert config.startswith("data.dir = ")
     assert "GRCh38.105.genome : GRCh38.105" in config
+
+
+def _codon_entries(tmp_path: Path, own: str | None = None, **overrides: object) -> list[str]:
+    """The lines of the config SnpEff is started with that give a chromosome its code; *own* is the person's config."""
+    if own is not None:
+        genome_dir = tmp_path / "source-data" / "GRCh38.105"
+        genome_dir.mkdir(parents=True, exist_ok=True)
+        (genome_dir / "snpEff.config").write_text(own, encoding="utf-8")
+        overrides["data_dir"] = str(tmp_path / "source-data")
+    inputs = _snpeff_inputs(tmp_path, **overrides)
+    outputs = SnpEffNode.PLAN_OUTPUTS(inputs, tmp_path / "runs")
+    SnpEffNode.PREPARE_EXECUTION(inputs, outputs)
+    config = (outputs[0].parent / "snpeff_data" / "snpEff.config").read_text(encoding="utf-8")
+    return [line for line in config.splitlines() if ".codonTable" in line]
+
+
+VERTEBRATE_ENTRIES = [
+    "GRCh38.105.M.codonTable : Vertebrate_Mitochondrial",
+    "GRCh38.105.MT.codonTable : Vertebrate_Mitochondrial",
+]
+
+
+@pytest.mark.parametrize("chosen", [{}, {"mitochondrial_code": "Vertebrate_Mitochondrial"}, {"mitochondrial_code": None}])
+def test_snpeff_reads_the_mitochondrion_of_a_vertebrate_as_before(tmp_path: Path, chosen: dict[str, object]) -> None:
+    assert _codon_entries(tmp_path, **chosen) == VERTEBRATE_ENTRIES
+
+
+def test_snpeff_reads_the_mitochondrion_with_the_code_that_was_chosen(tmp_path: Path) -> None:
+    _type, config = SnpEffNode.INPUT_TYPES()["optional"]["mitochondrial_code"]
+    tables = [line.split(" : ")[0].removeprefix("codon.") for line in SNPEFF_CODON_TABLES]
+    assert config["options"][0] == config["default"] == "Vertebrate_Mitochondrial"
+
+    for code in filter(None, config["options"]):
+        assert code in tables
+        assert _codon_entries(tmp_path, mitochondrial_code=code) == [
+            f"GRCh38.105.M.codonTable : {code}", f"GRCh38.105.MT.codonTable : {code}",
+        ]
+    assert "" in config["options"] and _codon_entries(tmp_path, mitochondrial_code="") == []
+    # What a plant, a yeast and an insect need reads other amino acids than the code of a vertebrate.
+    amino_acids = {line.split(" : ")[0]: dict(re.findall(r"([ACGT]{3})/(.)", line)) for line in SNPEFF_CODON_TABLES}
+    assert [amino_acids[f"codon.{code}"]["AGA"] + amino_acids[f"codon.{code}"]["TGA"] for code in (
+        "Vertebrate_Mitochondrial", "Standard", "Yeast_Mitochondrial", "Invertebrate_Mitochondrial",
+    )] == ["*W", "R*", "RW", "SW"]
+
+
+def test_snpeff_refuses_a_code_it_does_not_know(tmp_path: Path) -> None:
+    answer = SnpEffNode.VALIDATE_INPUTS(_snpeff_inputs(tmp_path, mitochondrial_code="Plant"))
+    assert isinstance(answer, str) and "'mitochondrial_code' must be empty or one of: Vertebrate_Mitochondrial" in answer
+
+
+@pytest.mark.parametrize(
+    ("own", "written"),
+    [
+        ("GRCh38.105.MT.codonTable : Invertebrate_Mitochondrial\n", VERTEBRATE_ENTRIES[:1]),
+        ("GRCh38.105.M.codonTable=Standard\r\n  GRCh38.105.MT.codonTable Standard", []),
+        # SnpEff takes these for M and MT, and an entry of its own for M beside them would be a matter of chance.
+        ("GRCh38.105.chrM.codonTable : Standard\nGRCh38.105.Chr_MT.codonTable : Standard\n", []),
+        ("GRCh38.105.M\\\n   .codonTable : Standard\n", VERTEBRATE_ENTRIES[1:]),
+        ("# GRCh38.105.M.codonTable : Standard\n! GRCh38.105.MT.codonTable : Standard\n", VERTEBRATE_ENTRIES),
+        ("GRCh38.105.codonTable : Ciliate_Nuclear\nGRCh38.105.mt2.codonTable : Standard\n", VERTEBRATE_ENTRIES),
+        ("other.M.codonTable : Standard\nGRCh38.105.genome : mine\n", VERTEBRATE_ENTRIES),
+    ],
+)
+def test_snpeff_never_writes_over_an_entry_of_a_persons_own_config(tmp_path: Path, own: str, written: list[str]) -> None:
+    assert _codon_entries(tmp_path, own) == written
+
+
+def test_snpeff_keeps_a_persons_own_entry_beside_a_code_that_was_chosen(tmp_path: Path) -> None:
+    own = "GRCh38.105.M.codonTable : Invertebrate_Mitochondrial\n"
+
+    assert _codon_entries(tmp_path, own, mitochondrial_code="Standard") == ["GRCh38.105.MT.codonTable : Standard"]
+    assert _codon_entries(tmp_path, own, mitochondrial_code="") == []
+
+
+def test_snpeff_keeps_the_key_of_every_result_that_had_the_right_code(tmp_path: Path) -> None:
+    values = {name: value for name, value in _snpeff_inputs(tmp_path).items() if name != "output"}
+
+    class AsItWas(SnpEffNode):
+        """The step before it had the choice."""
+
+        KEYED_WHEN_CHANGED = frozenset()
+        IS_CHANGED = classmethod(BaseNode.IS_CHANGED.__func__)  # type: ignore[attr-defined]
+
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
+            inputs = SnpEffNode.INPUT_TYPES()
+            optional = {name: spec for name, spec in inputs["optional"].items() if name != "mitochondrial_code"}
+            return {**inputs, "optional": optional}
+
+    def own(text: str) -> dict[str, object]:
+        folder = tmp_path / f"own-{len(list(tmp_path.glob('own-*')))}"
+        (folder / "GRCh38.105").mkdir(parents=True)
+        (folder / "GRCh38.105" / "snpEff.config").write_text(text, encoding="utf-8")
+        return {**values, "data_dir": str(folder)}
+
+    before = step_key(tmp_path, AsItWas, **values)
+    assert before is not None
+    assert step_key(tmp_path, SnpEffNode, **values) == before
+    assert step_key(tmp_path, SnpEffNode, **values, mitochondrial_code="Vertebrate_Mitochondrial") == before
+    others = {step_key(tmp_path, SnpEffNode, **values, mitochondrial_code=code) for code in ("", "Standard", "Coelenterate")}
+    assert len(others | {before}) == 4
+
+    for text, moved in (
+        ("GRCh38.105.genome : mine\n", False),
+        ("GRCh38.105.MT.codonTable : Vertebrate_Mitochondrial\n", False),
+        ("GRCh38.105.MT.codonTable : Standard\n", True),
+    ):
+        given = own(text)
+        assert (step_key(tmp_path, SnpEffNode, **given) != step_key(tmp_path, AsItWas, **given)) is moved, text
+
+
+@pytest.mark.asyncio
+async def test_snpeff_says_in_its_log_which_code_it_wrote_for_which_name(tmp_path: Path) -> None:
+    folder = tmp_path / "data" / "GRCh38.105"
+    folder.mkdir(parents=True)
+    (folder / "snpEff.config").write_text("GRCh38.105.chrM.codonTable : Standard\n", encoding="utf-8")
+
+    async def log_of(**chosen: object) -> list[str]:
+        said: list[str] = []
+
+        class Context:
+            node_dir = tmp_path / "runs"
+            cancel_event = None
+
+            def log(self, level: str, message: str) -> None:
+                assert level == "info"
+                said.append(message)
+
+            async def run_command(self, command: list[str], **streams: Any) -> dict[str, Any]:
+                for name in SnpEffNode.OUTPUT_FILENAMES:
+                    (tmp_path / "runs" / "snpeff" / name).write_text("made", encoding="utf-8")
+                return {"returncode": 0, "stdout": "", "stderr": ""}
+
+        inputs = _snpeff_inputs(tmp_path, **chosen)
+        del inputs["output"]
+        await SnpEffNode().run(context=Context(), **inputs)
+        return [message for message in said if "genetic code" in message.lower()]
+
+    assert await log_of() == [
+        "Genetic code of chromosome M: Vertebrate_Mitochondrial", "Genetic code of chromosome MT: Vertebrate_Mitochondrial",
+    ]
+    assert await log_of(mitochondrial_code="Mold_Mitochondrial", data_dir=str(tmp_path / "data")) == [
+        "Genetic code of chromosome MT: Mold_Mitochondrial",
+        "Genetic code of chromosome M: Standard, from your own snpEff.config",
+    ]
+    (nothing_written,) = await log_of(mitochondrial_code="")
+    assert nothing_written.startswith("No genetic code is written for M and MT")
 
 
 def test_snpeff_requires_materialized_inputs_and_stages_a_separate_predictor(tmp_path: Path) -> None:

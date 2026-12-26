@@ -42,8 +42,10 @@ from bionodulo.execution.engine.context import ExecutionContext, api_secrets_for
 from bionodulo.execution.engine.env_prefix import env_prefix_for_node, result_cache_key
 from bionodulo.execution.engine.inputs import (
     inputs_without_a_value,
+    links_without_a_value,
     missing_input_reason,
     note_ignored_run_plumbing,
+    note_links_without_a_value,
     note_older_names,
     refuse_app_files,
     resolve_file_paths,
@@ -91,7 +93,12 @@ from bionodulo.execution.events import (
     RUN_CANCELLED,
 )
 from bionodulo.nodes.planned_outputs import outputs_by_name, outputs_not_made, says_which_output
-from bionodulo.workflow.control_flow import executes_loop_body, executes_try_catch_branches
+from bionodulo.workflow.control_flow import (
+    control_result_inputs,
+    executes_loop_body,
+    executes_try_catch_branches,
+    runner_in,
+)
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target_port
 from bionodulo.workflow.ui_nodes import node_flag
 
@@ -766,7 +773,32 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
     if older_inputs(node_class):
         # Without its class: the values the workflow holds, and none of the type's defaults.
         note_older_names(step.ctx, node_class, with_defaults(node, step.inputs, None, plan.workflow_parameters))
+    note_links_without_a_value(step.ctx, _empty_links(state, step))
     return None
+
+
+def _empty_links(state: RunState, step: NodeStep) -> list[str]:
+    """What :func:`links_without_a_value` says of the links this node waited for.
+
+    Left out are the links by which a body hands its result back to this
+    control node, and those a skipped step or a branch not taken left empty:
+    only a Merge runs behind one of these, and the run warns by itself where
+    a mute or a bypass is the reason.
+    """
+    plan, node_id = state.plan, step.node_id
+    results = control_result_inputs(step.node_class, step.node_type)
+    waited_for = [
+        edge
+        for edge in plan.edge_map.get(node_id, [])
+        if edge_target_port(edge) not in results
+        and runner_in({node_id}, edge_source(edge), plan.owner_of) is None
+        and edge_source(edge) not in state.skipped_nodes
+        and edge_source_port(edge) not in state.node_inactive_outputs.get(edge_source(edge), ())
+    ]
+    return links_without_a_value(
+        state.executor.registry, step.node, waited_for, plan.all_nodes, state.node_outputs, state.failed_nodes,
+        state.input_overrides.get(node_id, {}),
+    )
 
 
 def _leave_stored_files_alone(state: RunState, step: NodeStep) -> None:

@@ -90,6 +90,7 @@ DECIDING = {
     "matrix": "emboss_emma",
     "max_rank": "taxonomy_krona_chart",
     "menu": "emboss_digest emboss_jaspscan emboss_pepdigest emboss_tfscan",
+    "mitochondrial_code": "snpeff",
     "mode": "chewbbaca_allelecall",
     "motif_masking": "bg_diamond",
     "multi_overlaps": "bcftools_norm",
