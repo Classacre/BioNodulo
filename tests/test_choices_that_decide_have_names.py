@@ -143,7 +143,6 @@ DECIDING = {
     "strand_specificity": "feature_counts featurecounts",
     "stranded": "chira_map htseq_count",
     "strandedness": "arriba",
-    "strandness": "feature_counts featurecounts",
     "table": (
         "emboss_backtranambig emboss_fuzztran emboss_getorf emboss_prettyseq emboss_remap emboss_showorf "
         "emboss_showseq emboss_sixpack emboss_tranalign"
@@ -240,11 +239,10 @@ def test_a_code_that_is_typed_is_explained_beside_the_field(builtin_registry: An
 def test_featurecounts_names_the_strands_also_when_it_refuses_one(node_id: str, builtin_registry: Any) -> None:
     node = builtin_registry.get(node_id)
     inputs = _inputs(node)
-    for name in ("strand_specificity", "strandness"):
-        assert inputs[name][1]["option_labels"] == {
-            "0": "Unstranded", "1": "Forward stranded", "2": "Reversely stranded",
-        }
-        assert "RSeQC Infer Experiment" in inputs[name][1]["description"]
+    assert inputs["strand_specificity"][1]["option_labels"] == {
+        "0": "Unstranded", "1": "Forward stranded", "2": "Reversely stranded",
+    }
+    assert "RSeQC Infer Experiment" in inputs["strand_specificity"][1]["description"]
 
     answer = node.VALIDATE_INPUTS({"alignment": "a.bam", "reference_gene_sets": "g.gtf", "strand_specificity": "yes"})
 

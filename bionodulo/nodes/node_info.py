@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any, Type
 
+from bionodulo.core.older_inputs import older_inputs_info
 from bionodulo.nodes.base import BaseNode
 
 # Node types whose primary artifact is a figure/report and so should render
@@ -121,6 +122,8 @@ def node_info(
         "citation_urls": list(getattr(node_class, "CITATION_URLS", [])),
         "citation_text": getattr(node_class, "CITATION_TEXT", ""),
     }
+    if older := older_inputs_info(node_class):
+        info["older_inputs"] = older
     if package is not None:
         info["custom_node_package"] = dict(package)
     if getattr(node_class, "REGISTRY_ORIGIN", None):

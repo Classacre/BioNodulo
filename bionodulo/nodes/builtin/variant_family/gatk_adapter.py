@@ -63,45 +63,6 @@ def path_values(value: Any, *, key: str, split_commas: bool = False) -> list[str
     return paths
 
 
-def resolve_single_path_alias(
-    inputs: Mapping[str, Any],
-    *,
-    canonical_key: str,
-    alias_key: str,
-    split_alias_commas: bool = False,
-) -> str | None:
-    """Resolve a compatibility alias, rejecting multiplicity and conflicts."""
-    canonical = path_values(inputs.get(canonical_key), key=canonical_key)
-    if isinstance(canonical, str):
-        raise ValueError(canonical)
-    alias = path_values(
-        inputs.get(alias_key),
-        key=alias_key,
-        split_commas=split_alias_commas,
-    )
-    if isinstance(alias, str):
-        raise ValueError(alias)
-    if len(canonical) > 1:
-        raise ValueError(f"Input '{canonical_key}' accepts exactly one path")
-    if len(alias) > 1:
-        raise ValueError(
-            f"Compatibility input '{alias_key}' must resolve to exactly one path; "
-            f"GATK GenotypeGVCFs does not accept multiple GVCFs"
-        )
-    if canonical and alias:
-        canonical_path = _absolute_path(canonical[0], key=canonical_key)
-        alias_path = _absolute_path(alias[0], key=alias_key)
-        if canonical_path != alias_path:
-            raise ValueError(
-                f"Inputs '{canonical_key}' and compatibility alias '{alias_key}' conflict"
-            )
-    if canonical:
-        return canonical[0]
-    if alias:
-        return alias[0]
-    return None
-
-
 def validate_gatk_bam_index(
     inputs: Mapping[str, Any],
     *,
@@ -310,32 +271,6 @@ class GATKCommandNode(CommandNode):
         materialization, where each uploaded object may start in a different
         directory.
         """
-        # Capture whether both spellings referred to the same original path.
-        # Staging rewrites the canonical path; only an equivalent compatibility
-        # alias may be rewritten along with it.  A conflicting alias must remain
-        # visible to ``VALIDATE_INPUTS`` instead of being silently overwritten.
-        gvcf_alias_matches = False
-        if inputs.get("gvcf") not in (None, "") and inputs.get("gvcfs") not in (None, ""):
-            canonical_values = path_values(inputs.get("gvcf"), key="gvcf")
-            alias_values = path_values(
-                inputs.get("gvcfs"),
-                key="gvcfs",
-                split_commas=True,
-            )
-            if (
-                isinstance(canonical_values, list)
-                and isinstance(alias_values, list)
-                and len(canonical_values) == 1
-                and len(alias_values) == 1
-            ):
-                canonical_path = _absolute_path(canonical_values[0], key="gvcf")
-                alias_path = _absolute_path(alias_values[0], key="gvcfs")
-                gvcf_alias_matches = (
-                    isinstance(canonical_path, Path)
-                    and isinstance(alias_path, Path)
-                    and canonical_path == alias_path
-                )
-
         bam_pairs = tuple(
             pair
             for pair in (
@@ -351,13 +286,8 @@ class GATKCommandNode(CommandNode):
             ("panel_of_normals", "panel_of_normals_index", "panel_of_normals", False),
             ("known_sites", "known_sites_indexes", "known_sites", True),
         ]
-        # GenotypeGVCFs has a compatibility alias (gvcfs) for its canonical
-        # scalar input.  Stage whichever spelling the user supplied, while
-        # retaining a single canonical value for post-stage validation.
         if inputs.get("gvcf") not in (None, ""):
             variant_pairs.append(("gvcf", "gvcf_index", "gvcf", False))
-        elif inputs.get("gvcfs") not in (None, ""):
-            variant_pairs.append(("gvcfs", "gvcf_index", "gvcf", True))
 
         stage_variant_sidecars(
             inputs,
@@ -365,10 +295,6 @@ class GATKCommandNode(CommandNode):
             bam_pairs=bam_pairs,
             variant_pairs=tuple(variant_pairs),
         )
-        if gvcf_alias_matches:
-            # Avoid a false alias-conflict after the canonical path has been
-            # rewritten by staging.
-            inputs["gvcfs"] = inputs["gvcf"]
 
     @classmethod
     def output_path(cls, inputs: Mapping[str, Any], index: int = 0) -> Path:

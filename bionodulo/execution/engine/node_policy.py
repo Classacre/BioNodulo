@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, TypeVar, cast
 from bionodulo.core.credentials import (
     redact_error_text,
 )
+from bionodulo.core.older_inputs import with_older_inputs
 from bionodulo.execution.engine.scheduler import detected_vcpus
 from bionodulo.execution.errors import (
     EnvironmentMissingError,
@@ -66,6 +67,9 @@ def input_types_once_per_run(method: _Run) -> _Run:
 def declared_input_types(node_class: Any) -> dict[str, Any] | None:
     """Return ``node_class.INPUT_TYPES()``, evaluated once per class per run.
 
+    With the inputs the class had under older names: a workflow may still hold
+    a value, a file or a link under one, and its cache key holds their defaults.
+
     ``None`` when the class has no ``INPUT_TYPES`` or it fails. Outside a run
     every call evaluates it. Callers must not modify the returned mapping: it
     is shared by every later call of the same run.
@@ -85,6 +89,8 @@ def declared_input_types(node_class: Any) -> dict[str, Any] | None:
         spec = None
     if not isinstance(spec, dict):
         spec = None
+    else:
+        spec = with_older_inputs(node_class, spec)
     if evaluated is not None:
         evaluated[node_class] = spec
     return spec

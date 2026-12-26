@@ -117,6 +117,33 @@ as a file as well, unless it is one of the plain ones or `ANY`. Every built-in
 node with a declaration has a case in
 `tests/execution/test_files_named_in_text.py`.
 
+## An input that gets another name
+
+A step has one field for one thing. With two, the one people use and an older
+one for saved workflows, it cannot tell a default a person chose from one nobody
+touched, and the older one wins without a word. So an input that gets another
+name leaves `INPUT_TYPES`, and the class says what it was called:
+
+```python
+OLDER_INPUTS = {"strandness": OlderInput("strand_specificity", ("STRING", {"default": "0"}))}
+```
+
+- The second argument is the declaration the input had. Its type and its default
+  are part of the key of stored results: change neither.
+- `words={"hap": "hap_sample"}` gives values that are written otherwise today.
+- `always=True` is for a field whose value counted also over another one in
+  today's input. Do not use it for anything new.
+
+Read only today's name in the node. The engine moves an older value there when it
+hands a step its values, after the cache key is made, and the editor does so when
+it opens a workflow; both by the rule in `bionodulo/core/older_inputs.py`, with
+one set of cases in `tests/fixtures/older_inputs.json`. Where a workflow holds two
+different values, today's counts unless it is empty or at its default; the
+workflow check, the log of the step and the editor say which one it was.
+
+Add the name to `tests/test_one_field_for_one_thing.py`. That file also looks
+through the whole library for two inputs that do the same.
+
 ## Steps that hand on a table
 
 A step that takes a table and gives its rows or columns back changes only what

@@ -34,14 +34,7 @@ def test_uniprot_retrieve_is_registered_for_frontend_discovery(builtin_registry:
         "STRING",
         {"description": ("Legacy compatibility only: when include_fasta is absent, fasta enables sequence output")},
     )
-    assert info["uniprot_retrieve"]["input"]["optional"]["accession"] == (
-        "STRING",
-        {
-            "default": "",
-            "advanced": True,
-            "description": "Backward-compatible UniProt accession(s), comma-separated",
-        },
-    )
+    assert info["uniprot_retrieve"]["older_inputs"] == {"accession": {"now": "uniprot_ids", "default": ""}}
 
 
 def test_uniprot_search_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
@@ -55,16 +48,8 @@ def test_uniprot_search_is_registered_for_frontend_discovery(builtin_registry: N
         "STRING",
         {"default": "uniprotkb", "options": ["uniprotkb", "uniref", "uniparc"]},
     )
-    assert info["uniprot_search"]["input"]["optional"]["size"] == (
-        "INT",
-        {
-            "default": None,
-            "min": 1,
-            "max": 500,
-            "advanced": True,
-            "description": "Legacy alias for max_results",
-        },
-    )
+    assert info["uniprot_search"]["input"]["optional"]["max_results"] == ("INT", {"default": 25, "min": 1, "max": 500})
+    assert info["uniprot_search"]["older_inputs"] == {"size": {"now": "max_results", "default": None}}
 
 
 @pytest.mark.asyncio
@@ -157,7 +142,7 @@ async def test_uniprot_retrieve_fetches_json_and_writes_fasta(
     context = SimpleNamespace(node_dir=tmp_path)
 
     result = await node_class().run(
-        accession="P04637",
+        uniprot_ids="P04637",
         output_name="tp53",
         include_fasta=True,
         context=context,
@@ -249,7 +234,7 @@ async def test_uniprot_retrieve_supports_comma_separated_accessions(
     context = SimpleNamespace(node_dir=tmp_path)
 
     result = await node_class().run(
-        accession="P04637, Q9Y6K9",
+        uniprot_ids="P04637, Q9Y6K9",
         include_fasta=True,
         context=context,
     )
@@ -385,7 +370,7 @@ async def test_uniprot_search_summarizes_uniparc_json_results(
 
 
 @pytest.mark.asyncio
-async def test_uniprot_search_accepts_planned_size_alias(
+async def test_uniprot_search_asks_for_max_results_entries(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -401,7 +386,7 @@ async def test_uniprot_search_accepts_planned_size_alias(
 
     await node_class().run(
         query="gene:TP53",
-        size=7,
+        max_results=7,
         context=SimpleNamespace(node_dir=tmp_path),
     )
 
@@ -658,7 +643,7 @@ async def test_uniprot_nodes_forward_include_isoform(monkeypatch: pytest.MonkeyP
     assert retrieve_class.INPUT_TYPES()["optional"]["include_isoform"][0] == "BOOLEAN"
 
     await search_class().run(query="gene:TP53", include_isoform=True, context=context)
-    await retrieve_class().run(accession="P04637", include_isoform=True, include_fasta=True, context=context)
+    await retrieve_class().run(uniprot_ids="P04637", include_isoform=True, include_fasta=True, context=context)
 
     assert calls[0][1] == {
         "query": "gene:TP53",

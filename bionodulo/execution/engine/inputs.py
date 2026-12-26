@@ -12,7 +12,9 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.credentials import redact_tree
 from bionodulo.core.files_read import beside, each_path, is_looked_up, paths_in, text_shapes
+from bionodulo.core.older_inputs import held_values, in_two_words, told, under_todays_names
 from bionodulo.core.paths import WalkStopped, app_file_check, app_file_holder_check
 from bionodulo.execution.cache import directory_input_roles, writes_to_directory
 from bionodulo.execution.engine.context import ExecutionContext
@@ -600,6 +602,27 @@ def _bare_folder_as_path(text: str) -> str:
     return os.path.join(os.curdir, text) if _is_plain_name(text) and os.path.isdir(text) else text
 
 
+def note_older_names(ctx: ExecutionContext, node_class: Any, given: Mapping[str, Any]) -> None:
+    """Say in the step's log, and once per step in the run's metadata, what it takes from a field its type no longer has.
+
+    *given* are the values the workflow holds, without the defaults of the
+    type: the default of today's input is nobody's choice.
+    """
+    found = held_values(node_class, given)
+    if not found:
+        return
+    noted = ctx.run_metadata.setdefault("older_input_names", [])
+    if any(entry.get("node_id") == ctx.node_id for entry in noted):
+        return
+    for held in found:
+        shown = redact_tree({held.older: held.value, held.now: held.beside})
+        if in_two_words(held):
+            ctx.log("warn", f"{told(held, shown[held.older], shown[held.now])}.")
+        elif held.used:
+            ctx.log("info", f"'{held.older}' is an older name of '{held.now}': the step uses {shown[held.older]}.")
+        noted.append({"node_id": ctx.node_id, "older": held.older, "now": held.now, "used": held.used})
+
+
 def note_ignored_run_plumbing(ctx: ExecutionContext, names: list[str]) -> None:
     """Warn once per step, in its log and in the run's metadata, that the workflow's values for *names* were dropped.
 
@@ -781,6 +804,17 @@ def _chosen_number(choices: Any, text: str) -> int | float | None:
         elif isinstance(choice, int) and not isinstance(choice, bool) and text == str(choice):
             return choice
     return None
+
+
+def values_for_step(node_class: Any, values: dict[str, Any]) -> dict[str, Any]:
+    """*values* of a workflow, defaults included, as the step gets them.
+
+    A value under an older name of an input stands under the name the input
+    has today (:func:`~bionodulo.core.older_inputs.under_todays_names`), and an
+    empty text is no number (:func:`without_empty_numbers`). Every place that
+    hands a step its values asks here, and never before the cache key.
+    """
+    return without_empty_numbers(node_class, under_todays_names(node_class, values))
 
 
 def without_empty_numbers(node_class: Any, values: dict[str, Any]) -> dict[str, Any]:
