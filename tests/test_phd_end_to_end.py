@@ -159,7 +159,10 @@ def test_real_biopython_translation_and_protein_stats(tmp_path):
     evidence("biopython-translation", {"biopython_version": bio_version, "workflow": workflow, "result": result, "proteins": proteins, "stats": stats})
 
 
-def test_real_api_rejects_contract_and_executes_positive_control(tmp_path, monkeypatch):
+@pytest.mark.parametrize("one_at_a_time", [False, True], ids=["equal steps side by side", "equal steps one after the other"])
+def test_real_api_rejects_contract_and_executes_positive_control(one_at_a_time, tmp_path, monkeypatch):
+    if one_at_a_time:
+        monkeypatch.setenv("BIONODULO_MAX_WORKERS", "1")
     for key, value in {"BIONODULO_ROOT": str(tmp_path / "api"), "BIONODULO_EDITOR_MODE": "0", "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "", "BIONODULO_EXECUTION__ON_INTERRUPT": "manual"}.items():
         monkeypatch.setenv(key, value)
     from server import create_app
@@ -185,7 +188,13 @@ def test_real_api_rejects_contract_and_executes_positive_control(tmp_path, monke
                 break
             time.sleep(0.05)
         assert details["status"] == "completed", details
-        assert all(node["status"] == "completed" for node in details["result"]["node_results"].values())
+        # The second of two equal steps takes the result of the first when that is there before it looks. Side by side
+        # either may happen, one after the other it always does.
+        statuses = sorted(node["status"] for node in details["result"]["node_results"].values())
+        assert statuses in ([["cached", "completed"]] if one_at_a_time else [["cached", "completed"], ["completed", "completed"]])
+        tables = {node: read_table(outputs["normalized_table"]) for node, outputs in details["result"]["outputs"].items()}
+        normalized = [{"gene": "A", "s1": "750000", "s2": "250000"}, {"gene": "B", "s1": "250000", "s2": "750000"}]
+        assert tables == {"norm": normalized, "norm_cached": normalized}
         crate = client.get(f"/api/runs/{run_id}/ro-crate")
         assert crate.status_code == 200, crate.text
         manifest = client.get(f"/api/runs/{run_id}/manifest")

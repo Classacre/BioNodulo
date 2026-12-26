@@ -4,11 +4,16 @@ The room writes each update to pycrdt-store in a background task, and
 stopping the room cancelled the writes still waiting: a room whose last
 socket left right after a burst of edits came back with only the first few.
 A room stops only when the last of its sockets leaves.
+
+A socket can also close while its room is still being opened or stopped. The
+test client cancels the handler at that moment, as a server that shuts down
+does, and nothing of the room may be left behind.
 """
 
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -18,9 +23,10 @@ from typing import Any
 import pycrdt
 import pytest
 from fastapi.testclient import TestClient
+from pycrdt.websocket import YRoom
 
 from bionodulo.collab import yjs_native_handler
-from bionodulo.collab.doc_store import load_doc_from_ystore
+from bionodulo.collab.doc_store import BioNoduloSQLiteYStore, load_doc_from_ystore
 
 # Inside the default update budget of one socket (burst 60).
 BURST = 55
@@ -158,3 +164,82 @@ def test_a_room_stays_open_until_its_last_socket_leaves(
     assert _snapshot_nodes(client, headers, workflow_id) == {"from-first", "from-second"}
     assert workflow_id not in yjs_native_handler._room_cache
     assert _stored_nodes(workflow_id) == {"from-first", "from-second"}
+
+
+class _Gate:
+    """Holds a coroutine of the server at one place until the test opens it."""
+
+    def __init__(self) -> None:
+        self.reached = threading.Event()
+        self.opened = threading.Event()
+        self.left_open = False
+
+    async def wait(self) -> None:
+        self.reached.set()
+        try:
+            while not self.opened.is_set():
+                await asyncio.sleep(0.01)
+        except asyncio.CancelledError:
+            self.left_open = True
+            raise
+
+
+def _hold(monkeypatch: pytest.MonkeyPatch, owner: Any, name: str) -> _Gate:
+    """Let ``owner.name`` wait at a gate before it does its work, a read of the store with its connection open."""
+    gate, method = _Gate(), getattr(owner, name)
+
+    async def _held(*args: Any, **kwargs: Any) -> Any:
+        if name == "apply_updates":
+            await args[0].db_initialized.wait()
+        await gate.wait()
+        return await method(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, _held)
+    return gate
+
+
+@pytest.mark.parametrize(("owner", "name"), [
+    pytest.param(BioNoduloSQLiteYStore, "start", id="the store starts"),
+    pytest.param(BioNoduloSQLiteYStore, "apply_updates", id="the document is read"),
+    pytest.param(BioNoduloSQLiteYStore, "stop", id="the store closes"),
+    pytest.param(YRoom, "start", id="the room starts"),
+])
+def test_a_guest_who_leaves_while_the_room_is_being_opened_leaves_nothing_behind(
+    owner: Any, name: str, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workflow_id = f"wf-left-{uuid.uuid4().hex}"
+    token, headers = _host(client, workflow_id)
+    with monkeypatch.context() as held:
+        gate = _hold(held, owner, name)
+        with client.websocket_connect(f"/ws/collab/{workflow_id}?token={token}&client=y-websocket"):
+            assert gate.reached.wait(10)
+            if name == "stop":
+                # The store always closes its connection, so what leaves here has to wait for it.
+                threading.Timer(0.2, gate.opened.set).start()
+        _wait_until(lambda: gate.left_open or gate.opened.is_set())
+        _wait_until(lambda: workflow_id not in yjs_native_handler._room_teardowns)
+
+    assert workflow_id not in yjs_native_handler._room_cache
+    assert workflow_id not in yjs_native_handler._room_connections
+    # The next one finds a room that works.
+    _apply_burst(client, token, workflow_id)
+    assert _snapshot_nodes(client, headers, workflow_id) == {f"n{i}" for i in range(BURST)}
+
+
+def test_a_guest_whose_socket_ends_while_the_room_stops_loses_no_edit(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workflow_id = f"wf-stopping-{uuid.uuid4().hex}"
+    token, headers = _host(client, workflow_id)
+    gate = _hold(monkeypatch, yjs_native_handler, "_stop_room")
+
+    _apply_burst(client, token, workflow_id)
+
+    # The handler has ended, and the room has not begun to stop.
+    assert gate.reached.wait(10)
+    assert workflow_id in yjs_native_handler._room_teardowns
+    gate.opened.set()
+    expected = {f"n{i}" for i in range(BURST)}
+    assert _snapshot_nodes(client, headers, workflow_id) == expected
+    assert not gate.left_open
+    assert _stored_nodes(workflow_id) == expected

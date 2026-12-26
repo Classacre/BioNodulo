@@ -1169,6 +1169,10 @@ _COOKIE_PIECE_MIN_LENGTH = 8
 # What the text rule masks after a secret's name although it is no secret: a
 # braced shell variable, or a call up to its first argument (os.environ.get().
 _CODE_REFERENCE_RE = re.compile(r"\$\{\w+\}|\w+(?:\.\w+)+\(\)?")
+_VARIABLE_RE = re.compile(r"\$(?:[A-Za-z_]|\{[A-Za-z0-9_]+\})")
+# What a shell word may hold beside its quoted parts. A blank, a bracket or what joins pairs says that a text is none:
+# JSON, a query, the lines of a block.
+_AROUND_QUOTED_PARTS_RE = re.compile(r"(?:\$\{[A-Za-z0-9_]+\}|[^\s{}()\[\]&=;,])*")
 _MASK_RUN_RE = re.compile(r"(?:\*\*\*)+")
 _BETWEEN_PUNCTUATION_RE = re.compile(r"""[^\s"'\\,;&=:@()\[\]{}]+""")
 
@@ -1204,9 +1208,21 @@ def masked_pieces(original: str, masked: str) -> set[str]:
             found.add(span[scheme.end() :])
         if "\n" in span:
             found |= {line.strip() for line in span.split("\n") if any(map(str.isalnum, line))}
+        found |= _quoted_beside_a_variable(span)
         # Behind a value in escaped quotes the quoting may have been taken along.
         pieces |= found | {piece.rstrip("\\\"'") for piece in found}
     return {piece for piece in pieces if piece.strip("*") and not _CODE_REFERENCE_RE.fullmatch(piece)}
+
+
+def _quoted_beside_a_variable(word: str) -> set[str]:
+    """The texts in quotes of a shell word that a variable is a part of (``$PRE"x"``).
+
+    What the variable holds is not known, so the whole password cannot be found elsewhere: these parts of it can.
+    """
+    if not _VARIABLE_RE.search(word) or not _AROUND_QUOTED_PARTS_RE.fullmatch(_WORD_PART_RE.sub("", word)):
+        return set()
+    quoted = (part for part in _WORD_PART_RE.finditer(word) if part.lastgroup not in (None, "character"))
+    return {value for value in map(_part_value, quoted) if _is_credential(value)}
 
 
 def _short_cookie_values(text: str) -> set[tuple[int, int]]:
@@ -2108,6 +2124,8 @@ class _Run:
 
     column: int
     names_a_user: bool = False
+    # Whether nothing stands behind its last name ("roles:"), so that a list below it may stand in the same column.
+    opens_a_list: bool = False
     passwords: list[tuple[int, re.Match[str]]] = field(default_factory=list)
 
 
@@ -2206,8 +2224,9 @@ class _NamedLines:
         if line.startswith("#", column):
             return
         pair = _PAIR_LINE_RE.fullmatch(line)
-        if pair is None or line.startswith("-", column):
-            # A deeper line, a list or a text below one of the names of a run, does not end it.
+        # A deeper line, a list or a text below one of the names of a run, does not end it.
+        self._end_runs(column)
+        if (pair is None or line.startswith("-", column)) and not self._is_item_of_a_run(line, column):
             self._end_runs(column - 1)
         if pair is None:
             return
@@ -2216,11 +2235,19 @@ class _NamedLines:
         if not self._runs or self._runs[-1].column < column:
             self._runs.append(_Run(column))
         name, value = pair.group("name").lower(), pair.group("value").strip(_LINE_BLANKS)
-        if name in _USER_NAMES and value and not value.startswith("#"):
+        is_empty = not value or value.startswith("#")
+        self._runs[-1].opens_a_list = is_empty and line[: pair.start("value")].rstrip(_LINE_BLANKS).endswith(":")
+        if name in _USER_NAMES and not is_empty:
             self._runs[-1].names_a_user = True
         elif name in _PASS_NAMES and has_a_value and (lone := _LONE_VALUE_RE.fullmatch(line, pair.start("value"))):
             if _is_password(lone.group(lone.lastgroup or 0)):
                 self._runs[-1].passwords.append((index, lone))
+
+    def _is_item_of_a_run(self, line: str, column: int) -> bool:
+        """Whether *line* is an item of a list that YAML lets stand in the column of the name above it."""
+        run = self._runs[-1] if self._runs else None
+        is_item = line.startswith("-", column) and _is_blank(line[column + 1 : column + 2])
+        return is_item and run is not None and run.column == column and run.opens_a_list
 
     def _end_runs(self, column: int) -> None:
         """End the runs that stand deeper than *column*: what follows does not belong to them."""
@@ -3127,6 +3154,9 @@ _BEFORE_A_LOGGED_COMMAND_RE = re.compile(
     re.IGNORECASE,
 )
 _PROMPT_FOLDER_RE = re.compile(r"[A-Za-z]:\\[^\n]*")
+# The prompt of zsh, the shell of macOS, has blanks in it: "ada@mac ~ %". In front of its "%" stand the name of the
+# person, that of the computer and the folder, or only the first or the first two of them.
+_PROMPT_PERSON_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*(?P<computer>@[A-Za-z0-9_.-]+)?")
 # A program by its Windows path, whose backslashes are no escapes.
 _WINDOWS_PATH_RE = re.compile(r"""(?:[A-Za-z]:|\.{1,2})(?:\\{1,2}[^\n\\"']+)+""")
 
@@ -3212,6 +3242,8 @@ def _read_program_command(
     """Follow one command as :func:`redact_argument_list` does an argument list."""
     reader, htpasswd, expected = _CommandReader(), _HtpasswdArguments(), ""
     starts = True
+    # Where a prompt of several words ends.
+    prompt_end = 0
     # Whether a log word or a Windows path stands in front, which leaves open what a colon ends:
     # "INFO mysql started: docker login -p x".
     in_a_log = False
@@ -3224,7 +3256,11 @@ def _read_program_command(
         if names_what_follows and not reader.runs_a_known_program():
             reader, starts, in_a_log = _CommandReader(), True, False
             continue
-        if starts and (value in _BEFORE_A_COMMAND or _stands_before_a_logged_command(script, word, value)):
+        if starts and position >= prompt_end:
+            prompt_end = _prompt_end(script, words, position)
+        if starts and (
+            position < prompt_end or value in _BEFORE_A_COMMAND or _stands_before_a_logged_command(script, word, value)
+        ):
             reader, in_a_log = _CommandReader(), in_a_log or value not in _BEFORE_A_COMMAND
             continue
         starts = False
@@ -3251,6 +3287,21 @@ def _read_program_command(
             reader, expected, starts, in_a_log = _CommandReader(), "", True, False
     if (password := htpasswd.password_position()) is not None:
         _add_password(text, script, words[password], 0, offset, found)
+
+
+def _prompt_end(script: str, words: list[_Word], position: int) -> int:
+    """Behind which word the prompt ends that begins with the word at *position*; *position* where none does."""
+    first, *others = (script[word.start : word.end].replace("\0", "") for word in words[position : position + 3])
+    person = _PROMPT_PERSON_RE.fullmatch(first)
+    if person is None or "%" not in others:
+        return position
+    if not person.group("computer"):
+        # A word alone is a name unless it is the command: "docker % login -p x".
+        name = _program_name(first)
+        is_prompt = others[0] == "%" and name not in _LAUNCHERS and not _PASSWORD_PROGRAM_RE.fullmatch(name)
+        return position + 2 if is_prompt else position
+    folder = words[position + 1]
+    return position + 2 + others.index("%") if others[0] == "%" or folder.quoted_start < 0 else position
 
 
 def _stands_before_a_logged_command(script: str, word: _Word, value: str) -> bool:

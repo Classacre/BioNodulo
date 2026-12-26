@@ -14,6 +14,7 @@ import logging
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+from types import TracebackType
 from typing import Any
 
 import pycrdt
@@ -54,6 +55,34 @@ class BioNoduloSQLiteYStore(SQLiteYStore):
     def __init__(self, path: str, *args: Any, **kwargs: Any) -> None:
         super().__init__(path, *args, **kwargs)
         self.db_path = str(_ystore_db_path())
+
+    # The store runs in a task group that pycrdt-store leaves open when the
+    # task that reads is cancelled while the store starts or closes its
+    # connection. The scope of that group then stays the innermost one of the
+    # task, and the next scope around it that ends fails with "Attempted to
+    # exit a cancel scope that isn't the current task's current cancel scope".
+
+    async def __aenter__(self) -> BioNoduloSQLiteYStore:
+        before = self._task_group
+        try:
+            await super().__aenter__()
+        except BaseException as exc:
+            if self._task_group is not before:
+                await self._exit_stack.__aexit__(type(exc), exc, exc.__traceback__)
+            raise
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> bool | None:
+        try:
+            await self.stop()
+        finally:
+            handled = await self._exit_stack.__aexit__(exc_type, exc_value, exc_tb)
+        return handled
 
 
 CRDT_TOP_LEVEL_MAPS = ("meta", "nodes", "edges", "groups", "comments", "viewport")

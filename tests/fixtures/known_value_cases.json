@@ -448,6 +448,41 @@
     "dddd-3333",
     "eeee-44445555"
    ]
+  },
+  {
+   "why": "the text in quotes of a word that a variable is a part of",
+   "tree": {
+    "steps": [
+     "mysql -p$PRE\"aaaa1111-bbbb\" reads",
+     "curl -u ada:${PRE}'cccc-2222' https://h",
+     "bash -c \"mysql -p$PRE\\\"dddd-3333\\\" reads\""
+    ]
+   },
+   "values": [
+    "$PRE\"aaaa1111-bbbb",
+    "$PRE\"aaaa1111-bbbb\"",
+    "$PRE\\\"dddd-3333",
+    "$PRE\\\"dddd-3333\\\"",
+    "${PRE}'cccc-2222",
+    "${PRE}'cccc-2222'",
+    "aaaa1111-bbbb",
+    "cccc-2222",
+    "dddd-3333"
+   ]
+  },
+  {
+   "why": "the quotes of a word without a variable, and another variable in quotes",
+   "tree": {
+    "steps": [
+     "mysql -paa\"database\"11 reads",
+     "mysql -p$PRE\"$other_part\" reads"
+    ]
+   },
+   "values": [
+    "$PRE\"$other_part",
+    "$PRE\"$other_part\"",
+    "aa\"database\"11"
+   ]
   }
  ],
  "ordinary": [
