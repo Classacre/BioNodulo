@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasEditing } from '../app/useCanvasEditing';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import { useCanvasActions } from '../components/canvas/hooks/useCanvasActions';
+import '../components/canvas/hooks/regroup';
 import { useConnections } from '../components/canvas/hooks/useConnections';
 import { useSubgraphView } from '../components/canvas/hooks/useSubgraphView';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
@@ -117,7 +118,11 @@ function open(workflow: Partial<Workflow>) {
       } as Connection);
       result.current.connections.onReconnectEnd(null, { id } as RFEdge);
     }),
-    unpack: () => act(() => result.current.view.unpackSubgraphNode('sub')),
+    // The action loads on first use.
+    unpack: () => act(async () => {
+      result.current.view.unpackSubgraphNode('sub');
+      await import('../components/canvas/hooks/regroup');
+    }),
     /** Drags backwards from an inner input onto empty canvas and picks a node from Quick Add. */
     quickAdd: (target: string, targetHandle: string, dataType = 'FASTQ') => act(() => {
       result.current.actions.addFromQuickAdd(catalogue.trimmer, {
@@ -210,14 +215,14 @@ describe('a link into an input a subgraph port already feeds', () => {
 });
 
 describe('unpacking a subgraph that holds both', () => {
-  it('keeps the port s link, leaves the one inside out and says so', () => {
+  it('keeps the port s link, leaves the one inside out and says so', async () => {
     const inner = [{ id: 'spare-reads', from: { node: 'spare', output: 'trimmed' }, to: { node: 'inner', input: 'reads' } }];
     const bench = open({
       nodes: [node('outside', 'trimmer'), hosted([PORT], inner)],
       edges: [{ id: 'outside-sub', from: { node: 'outside', output: 'trimmed' }, to: { node: 'sub', input: 'in1' } }],
     });
 
-    bench.unpack();
+    await bench.unpack();
 
     const into = bench.tab().edges.filter(edge => edge.to.node === 'inner' && edge.to.input === 'reads');
     expect(into.map(edge => edge.from.node)).toEqual(['outside']);
@@ -227,7 +232,7 @@ describe('unpacking a subgraph that holds both', () => {
     ]);
   });
 
-  it('keeps both where the inner input gathers values', () => {
+  it('keeps both where the inner input gathers values', async () => {
     const gathering = { name: 'in2', type: 'FASTQ', innerNodeId: 'inner', innerSlot: 'extras' };
     const inner = [{ id: 'spare-extras', from: { node: 'spare', output: 'trimmed' }, to: { node: 'inner', input: 'extras' } }];
     const bench = open({
@@ -235,7 +240,7 @@ describe('unpacking a subgraph that holds both', () => {
       edges: [{ id: 'outside-sub', from: { node: 'outside', output: 'trimmed' }, to: { node: 'sub', input: 'in2' } }],
     });
 
-    bench.unpack();
+    await bench.unpack();
 
     const into = bench.tab().edges.filter(edge => edge.to.node === 'inner' && edge.to.input === 'extras');
     expect(into.map(edge => edge.from.node)).toEqual(['outside', 'spare']);

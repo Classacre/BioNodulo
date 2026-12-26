@@ -1,9 +1,12 @@
 import type { TFunction } from 'i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkflowCanvasRef } from '../../components/canvas/canvasModel';
+import { serializeSelection } from '../../components/canvas/clipboard';
+import { toast } from '../../state/notifications';
 import { listWorkflowSnippets } from '../../state/workflowSnippets';
-import type { Workflow } from '../../types';
+import type { Workflow, WorkflowNode } from '../../types';
 import { LOCAL_BROWSER_STORAGE_SCOPE, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
+import { deriveView } from '../../utils/subgraphView';
 import { saveSelectionAsSnippet, type SnippetSave } from './saveSelectionAsSnippet';
 
 const asked = vi.hoisted(() => ({ answer: vi.fn(async (): Promise<string | null> => 'My snippet') }));
@@ -18,16 +21,24 @@ const workflow: Workflow = {
     { id: 'bc', from: { node: 'b', output: 'out' }, to: { node: 'c', input: 'in' } },
   ],
 };
-const canvas = (ids: string[]) => ({ getSelectedNodeIds: () => ids }) as unknown as WorkflowCanvasRef;
+/** The canvas on the level at `path`, with these nodes selected. */
+const canvas = (ids: string[], { nodes, edges } = workflow, path: string[] = []) => {
+  const shown = deriveView(nodes, edges, path)!;
+  return {
+    getSelectedNodeIds: () => ids,
+    actions: { copy: (picked: string[]) => serializeSelection(shown.nodes, shown.edges, picked, { prefix: path.map(id => `${id}.`).join('') }) },
+  } as unknown as WorkflowCanvasRef;
+};
 
 function save(patch: Partial<SnippetSave> = {}): SnippetSave {
   const owner = {};
-  return { workflow, storageScope: LOCAL_BROWSER_STORAGE_SCOPE, owner, ownerRef: { current: owner }, canvas: canvas(['a', 'b']), t, ...patch };
+  return { storageScope: LOCAL_BROWSER_STORAGE_SCOPE, owner, ownerRef: { current: owner }, canvas: canvas(['a', 'b']), t, ...patch };
 }
 
 afterEach(() => {
   localStorage.clear();
   asked.answer.mockClear();
+  vi.restoreAllMocks();
 });
 
 describe('saving the selection as a snippet', () => {
@@ -37,6 +48,29 @@ describe('saving the selection as a snippet', () => {
     expect(snippet.name).toBe('My snippet');
     expect(snippet.nodes.map(node => node.id)).toEqual(['a', 'b']);
     expect(snippet.edges.map(edge => edge.id)).toEqual(['ab']);
+  });
+
+  it('keeps the steps selected inside a subgraph, under their own ids, with the nodes of a selected frame', async () => {
+    const frame: WorkflowNode = { id: 'g', type: 'group', position: [0, 0], params: {} };
+    const inner = { nodes: [frame, ...workflow.nodes.map((node, index) => (index < 2 ? { ...node, parentId: 'g' } : node))], edges: workflow.edges };
+    const nested: Workflow = { ...workflow, nodes: [{ id: 'sub', type: 'subgraph', position: [0, 0], params: { workflow: inner } }], edges: [] };
+    const success = vi.spyOn(toast, 'success');
+    await saveSelectionAsSnippet(save({ canvas: canvas(['sub.g'], nested, ['sub']) }));
+    const [snippet] = listWorkflowSnippets(LOCAL_BROWSER_STORAGE_SCOPE);
+    expect(snippet.nodes.map(node => [node.id, node.parentId])).toEqual([['g', undefined], ['a', 'g'], ['b', 'g']]);
+    expect(snippet.edges.map(edge => [edge.from.node, edge.to.node])).toEqual([['a', 'b']]);
+    expect(success).toHaveBeenCalledOnce();
+  });
+
+  it('keeps nothing and says so when the selection holds no node of the workflow', async () => {
+    const nested: Workflow = {
+      ...workflow, nodes: [{ id: 'sub', type: 'subgraph', position: [0, 0], params: { workflow: { nodes: workflow.nodes, edges: [] } } }], edges: [],
+    };
+    const info = vi.spyOn(toast, 'info');
+    await saveSelectionAsSnippet(save({ canvas: canvas(['sub.__subgraph_io_inputs__'], nested, ['sub']) }));
+    expect(info).toHaveBeenCalledExactlyOnceWith('snippets.selectAtLeastOne');
+    expect(asked.answer).not.toHaveBeenCalled();
+    expect(listWorkflowSnippets(LOCAL_BROWSER_STORAGE_SCOPE)).toEqual([]);
   });
 
   it('asks nothing without a selection or where nothing may be kept', async () => {
