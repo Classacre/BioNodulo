@@ -11,7 +11,9 @@ skipped in favour of an incomplete cached index.
 """
 from __future__ import annotations
 
+import asyncio
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -146,6 +148,43 @@ async def test_a_node_specific_check_can_veto_the_publish(
         await node.run(output_dir=str(tmp_path), context=_OkContext(produce=produced))
 
     assert spy.published == [], "a node that rejected its own output must not publish it"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("usable", [True, False])
+async def test_the_app_goes_on_while_a_fresh_result_is_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, usable: bool
+) -> None:
+    """A check that reads a large index must not hold up everything else.
+
+    It still decides before anything is stored, and a failed one stops the step.
+    """
+    spy = _SpyCache()
+    _install(monkeypatch, spy)
+    loop = asyncio.get_running_loop()
+    seen: list[tuple[bool, int]] = []
+
+    class _SlowCheckNode(_CachedNode):
+        NODE_ID = "slow_check_probe"
+
+        @classmethod
+        def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+            loop_ran = threading.Event()
+            loop.call_soon_threadsafe(loop_ran.set)
+            seen.append((loop_ran.wait(5), len(spy.published)))
+            if not usable:
+                raise FileNotFoundError("index is incomplete")
+
+    produced = tmp_path / _SlowCheckNode.NODE_ID / "artifact.txt"
+    run = _SlowCheckNode().run(output_dir=str(tmp_path), context=_OkContext(produce=produced))
+    if usable:
+        await run
+    else:
+        with pytest.raises(FileNotFoundError, match="index is incomplete"):
+            await run
+
+    assert seen == [(True, 0)], "the check held up the event loop, or came after the result was stored"
+    assert [ref for ref, _ in spy.published] == (["probe-ref-id"] if usable else [])
 
 
 @pytest.mark.asyncio

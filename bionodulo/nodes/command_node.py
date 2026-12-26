@@ -1071,8 +1071,9 @@ class CommandNode(BaseNode):
                     f"Command failed (exit {result.get('returncode')}): {stderr[:500]}"
                 )
 
-            # Runs before publishing so a node can veto its own result.
-            _check_outputs(self.__class__, kwargs, outputs)
+            # Runs before publishing so a node can veto its own result. Off the
+            # loop: a check may read a large index, and the app waits meanwhile.
+            await asyncio.to_thread(_check_outputs, self.__class__, kwargs, outputs)
 
             # Publish a freshly-built reference to the shared cache so every later
             # run (any user) stages it instead of rebuilding. Best-effort.
