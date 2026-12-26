@@ -132,8 +132,8 @@ export default function CollabBadge({ currentWorkflowId, workflowNames = {} }: C
     session.status, session.endedByHost, signingIn, waitsForAnswer,
   ]);
 
-  // The app's own backend keeps versions and an audit log of a room; the cloud
-  // room has neither, so the menu does not offer them there.
+  // The app's own backend keeps an audit log of a room; the cloud room has
+  // none, so the menu does not offer it there.
   const localRoom = COLLAB_TRANSPORT === 'local';
   const items: MenuItem[] = [
     {
@@ -176,8 +176,9 @@ export default function CollabBadge({ currentWorkflowId, workflowNames = {} }: C
     }] : []),
     // Comments are kept with the workflow, in a session or not.
     { key: 'comments', icon: 'comment', label: t('collab.commentsTitle'), onClick: toggleComments },
+    // So are versions; an MCP host has no way to them (the command's own rule).
+    { key: 'versions', icon: 'clock', commandId: 'workflow.versions' },
     ...(localRoom ? [
-      { key: 'versions', icon: 'clock', label: t('collab.versionHistoryTitle'), disabled: !enabled, onClick: () => openModal('versions') },
       { key: 'audit', icon: 'activity', label: t('collab.badgeAuditLog'), disabled: !enabled, onClick: () => openModal('audit') },
     ] : []),
     ...(enabled ? [{ key: 'stop', icon: 'circle', label: t('collab.badgeStopCollaboration'), onClick: () => requestCollab({ type: 'leave' }) }] : []),

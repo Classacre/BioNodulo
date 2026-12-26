@@ -16,7 +16,8 @@ whether it stays.
 | --- | --- | --- | --- |
 | `gen_node_index.py` | Writes `node_index.json`, `node_metadata.json` and `node_deferred_imports.json`; `--check` detects drift | gate | `make catalog`, CI, desktop release, tests |
 | `compile_catalog.py` | Writes the catalog lock whose `catalog_digest` the release gives the worker image and the website; `--check` detects drift. Run it after `gen_node_index.py` | gate | `make catalog`, CI, tests |
-| `check_node_environments.py` | Asks the solver about each node's packages, and about each named environment with all of its nodes in one workflow, and which tools stand beside samtools and bcftools; installs nothing. Needs the channels. `--write-names` refreshes the package names and the exact versions in `tests/fixtures/conda_packages.json` and the answers in `tests/fixtures/tools_beside_samtools.json` | gate | `.github/workflows/audit.yml` (weekly) |
+| `check_node_environments.py` | Asks the solver about each node's packages, and about each named environment with all of its nodes in one workflow, which tools stand beside samtools and bcftools, and whether a Python tool would miss a module when it starts; installs nothing. Needs the channels. `--write-names` refreshes the package names and the exact versions in `tests/fixtures/conda_packages.json`, the answers in `tests/fixtures/tools_beside_samtools.json` and what each Python tool imports in `tests/fixtures/python_tool_imports.json` | gate | `.github/workflows/audit.yml` (weekly) |
+| `python_tool_imports.py` | Reads the source of a conda package for modules that Python or setuptools dropped; no command of its own | gate | `check_node_environments.py`, tests |
 | `audit_template_environment_locks.py` | Every bundled template resolves to a committed environment lock | gate | `make`, CI, tests |
 | `mypy_ratchet.py` | The mypy error count may not grow | gate | `make typecheck`, CI |
 | `secret_scan_range.py` | Which commits the secret scan of a push or pull request reads, merged ones included | gate | `.github/workflows/secret-scan.yml`, `tests/ci` |
@@ -33,7 +34,7 @@ whether it stays.
 | `generate_emboss_nodes.py` | EMBOSS nodes from the suite's ACD parameter definitions, with the per-node entries of `emboss_corrections/` | operator | tests (regenerates the committed nodes) |
 | `dump_tool_help.py` | Captures the `--help` pages the generators read, from a digest-pinned image | operator | `generate_vcflib_nodes.py` |
 | `solve_env_lock.py` | Solves one workflow environment and publishes its lock to the shared cache | operator | by hand |
-| `solve_macos_locks.py` | Records which platforms each committed environment solves for, in `bionodulo/environments/platform_support.py`; `--check` reports a stale table | operator | by hand |
+| `solve_macos_locks.py` | Records which platforms each committed environment solves for, in `bionodulo/environments/platform_support.py`; `--check` reports a stale table; `--library` reports which steps and templates a Mac gets its tools for | operator | by hand |
 | `relayout_templates.py` | Lays out templates and draws their thumbnails. Naming no template rewrites all of them, hand-made layouts included; `--render-only` redraws a picture without moving a node | operator | tests (thumbnails) |
 
 The captured inputs of the three node generators are retained in

@@ -224,6 +224,13 @@ export interface CloudSaveHost {
   onCreated(draftId: string, rowId: string, closed: boolean): void;
 }
 
+/** The rows of the open tabs, for what reads and replaces them beside the saves (features/versions). */
+export interface CloudRows {
+  queue: CloudSaveQueue;
+  /** The row's content replaces the tab's, as one undo step, and goes to the tab's open room. */
+  adopt: (row: Workflow, revision?: string) => void;
+}
+
 /** What a queue leaves behind for the next queue of the same account and team. */
 export interface ParkedQueue {
   serverIds: Set<string>;

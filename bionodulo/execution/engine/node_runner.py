@@ -12,6 +12,7 @@ the same stages, on the state of the pass it runs in (see
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dis
 import enum
 import functools
@@ -99,6 +100,7 @@ from bionodulo.execution.engine.node_policy import (
 from bionodulo.execution.engine.plan import workflow_nodes
 from bionodulo.execution.engine.resume_check import record_of
 from bionodulo.execution.engine.run_state import RunState
+from bionodulo.execution.engine.scheduler import until_stopped
 from bionodulo.execution.engine.subgraph import execute_subgraph_node, is_subgraph_node
 from bionodulo.execution.errors import NodeCancelledError, NodeMemoryError
 from bionodulo.execution.events import (
@@ -213,7 +215,12 @@ async def execute_node(
         if asyncio.iscoroutinefunction(node_class.run) and run_body_awaits(
             node_class.run
         ):
-            raw = await node_instance.run(context=ctx, **kwargs)
+            raw = await until_stopped(
+                node_instance.run(context=ctx, **kwargs),
+                ctx.cancel_event,
+                starts_programs=lambda: ctx.commands_running > 0,
+                name=ctx.node_id,
+            )
         elif asyncio.iscoroutinefunction(node_class.run):
             # Declared async but never awaits (a widespread builtin bug
             # class): the body executes synchronously on the first send, so
@@ -338,7 +345,8 @@ async def run_one_node(
             staged = await _start_clean(ctx, node, attempts, staged)
             delay = retry_delay(policy, attempts)
             if delay > 0 and not ctx.cancel_event.is_set():
-                await asyncio.sleep(delay)
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(ctx.cancel_event.wait(), delay)
             if ctx.cancel_event.is_set():
                 raise NodeCancelledError(f"Node '{ctx.node_id}' was cancelled before attempt {next_attempt}") from exc
 

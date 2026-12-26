@@ -44,6 +44,12 @@ names in conda-forge or bioconda, and the programs it starts in
 program is taken to come with a package the node names, and only for a node that
 names none does it count as the package of its own name.
 
+`REQUIRED_R_PACKAGES` names R packages as R does. Only the names in
+`R_PACKAGE_TO_CONDA_PACKAGE` add their conda package. A custom step that needs
+another one names it in `REQUIRED_CONDA_PACKAGES` too, as `r-<name>` or
+`bioconductor-<name>`; until it does, the app reports the R package as missing,
+also when the workflow's environment is installed.
+
 ### The version of its tool
 
 A node names the version of each package it needs in `PACKAGE_CONSTRAINTS`,
@@ -65,10 +71,21 @@ with the shared version: VEP, Prokka and about twenty others, listed in
 `TOOLS_APART_FROM_SAMTOOLS` in the same file. The solver decides who belongs
 there; `tests/environments/test_tools_beside_samtools.py` holds the list to its
 recorded answers and says when a node needs a line or no longer needs it.
+BLAST Search has an environment of its own for the same reason with QUAST, which
+needs an older BLAST (`TOOLS_APART_FROM_QUAST`).
 
 A step in a named environment finds only the programs of its own packages, not
 those another step of the workflow brought. A program its command calls belongs
 to the packages the node names.
+
+The solver cannot see what a Python tool imports. Python 3.12 dropped
+`distutils`, and only setuptools has it still; `pkg_resources` comes with
+setuptools below 81. A node whose tool imports one of them when it starts names
+`setuptools` in `REQUIRED_CONDA_PACKAGES`, as QUAST, Medaka, Kleborate, HybPiper
+and EukRep do. The shared version still has both modules; a tool on a Python too
+old for that version pins `"setuptools": "<81"` in its environment.
+`tests/environments/test_python_tools_find_setuptools.py` holds the nodes to what
+each tool imports, and lists the tools whose own package already sees to it.
 
 So, to give a node another release of its tool:
 
@@ -134,11 +151,16 @@ weekly check.
 whether every node can get its packages, and whether every named environment
 can be installed with all of its nodes in one workflow, and whether the tools of
 the common environment stand beside samtools and bcftools, and records the
-package names, the exact versions and those answers; the tests in
+package names, the exact versions and those answers. It also reads the source
+of a Python tool's release that `tests/fixtures/python_tool_imports.json` does
+not know yet, and names a tool whose environment lacks a module the tool imports
+when it starts. The tests in
 `tests/environments/` hold every node to them without a network, and the weekly
-`audit.yml` runs the same check. An environment the solver has not been asked
-about is offered for `linux-64` only, so a pin added here takes nothing away on
-macOS: outside the shipped templates the app installs nothing natively there.
+`audit.yml` runs the same check. All of this asks for `linux-64`. A Mac solves
+for itself whatever no committed lock covers there, so a version or a build
+that has no macOS package takes the node away on a Mac; the installation then
+names the package. `python -m scripts.solve_macos_locks --library` shows which
+nodes and templates a Mac gets.
 
 ## Files a node reads
 

@@ -7,6 +7,7 @@
 import i18n from '../../i18n';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
 import { isDesktop } from '../../desktop/host';
+import { getMcpRuntime } from '../../mcp/runtime';
 import { getCommandContext, type CommandContext } from '../context';
 import type { PaletteProvider, PaletteRow } from '../paletteProviders';
 import type { Command } from '../registry';
@@ -67,6 +68,17 @@ export const DOCUMENT_COMMANDS: Command[] = [
     keywords: ['closed', 'reopen', 'remove'],
     enabled: ctx => ctx.services.closedTabs().length > 0,
     run: ctx => ctx.services.openDialog('recentlyClosed'),
+  },
+  {
+    // The states the open workflow had before. An MCP host reaches none.
+    id: 'workflow.versions',
+    titleKey: 'versions.title',
+    descriptionKey: 'versions.description',
+    group: COMMAND_GROUPS.Workflow,
+    icon: 'clock',
+    keywords: ['history', 'restore', 'go back', 'snapshot'],
+    when: () => !getMcpRuntime(),
+    run: ctx => ctx.services.openDialog('versions'),
   },
   {
     id: 'workflow.loadLatest',

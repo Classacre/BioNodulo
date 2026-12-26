@@ -1,11 +1,14 @@
-"""The macOS solver only changes a committed lock bundle when it is asked to write."""
+"""The macOS solver only changes a committed lock bundle when it is asked to write, and reports on the library."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from bionodulo.environments.plan import WorkflowEnvironmentPlan
 from scripts import solve_macos_locks as solver
 
 
@@ -66,3 +69,39 @@ def test_write_replaces_the_bundle_and_the_table_and_then_checks_clean(bundles: 
     assert b'"abc": ("linux-64", "osx-64",),\n' in solver.TABLE.read_bytes()
     assert b"\r" not in solver.TABLE.read_bytes()
     assert solver.main(["--check"]) == 0
+
+
+def test_the_library_report_names_what_a_mac_lacks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Three steps and a template; no Mac has manta, and an Intel Mac has no answer for bwa."""
+    nodes = {
+        name: SimpleNamespace(DEPRECATED=name == "old", REQUIRED_CONDA_PACKAGES=[name] if name != "text" else [])
+        for name in ("bwa", "manta", "old", "samtools", "text")
+    }
+    registry = SimpleNamespace(load_builtin_nodes=lambda: None, all=lambda: nodes, get=nodes.get)
+    monkeypatch.setattr(solver, "NodeRegistry", SimpleNamespace(create_isolated=lambda: registry))
+    monkeypatch.setattr(solver, "_pixi", lambda: "pixi")
+    monkeypatch.setattr(solver, "TEMPLATES", tmp_path)
+    steps = [{"id": name, "type": name} for name in ("samtools", "manta")]
+    (tmp_path / "variants.json").write_text(json.dumps({"nodes": steps}), encoding="utf-8")
+    (tmp_path / "words.json").write_text(json.dumps({"nodes": [{"id": "text", "type": "text"}]}), encoding="utf-8")
+
+    def solves(pixi: str, manifest: Path) -> bool:
+        text = manifest.read_text(encoding="utf-8")
+        return "manta" not in text and not ("bwa" in text and "osx-64" in text)
+
+    async def refused(plan: WorkflowEnvironmentPlan, platform: str) -> tuple[tuple[str, ...], ...]:
+        return (("manta 1.6.0",),) if "manta" in plan.all_packages else ()
+
+    monkeypatch.setattr(solver, "_solves", solves)
+    monkeypatch.setattr(solver, "tools_refused_for", refused)
+
+    assert solver.main(["--library"]) == 0
+
+    assert capsys.readouterr().out.splitlines() == [
+        "", "osx-64, templates", "  variants: no (manta 1.6.0)", "  words: yes",
+        "osx-64, steps: 1 of 3 get their tools; the others lack", "  manta 1.6.0: manta", "  no answer: bwa",
+        "", "osx-arm64, templates", "  variants: no (manta 1.6.0)", "  words: yes",
+        "osx-arm64, steps: 2 of 3 get their tools; the others lack", "  manta 1.6.0: manta",
+    ]

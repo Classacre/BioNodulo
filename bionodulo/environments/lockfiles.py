@@ -19,6 +19,7 @@ from bionodulo.environments.plan import (
     WorkflowEnvironmentPlan,
     _manifest_text_for_plan,
     get_environment_plan_id,
+    needs_own_solve,
 )
 
 _COMMITTED_LOCKS_ROOT = Path(__file__).with_name("locks")
@@ -77,12 +78,16 @@ def _lock_from_cache(
     return manifest_text, lock_bytes
 
 
-def _committed_bundle(env_id: str, expected_manifest: str) -> tuple[Path, Path] | None:
+def _committed_bundle(env_id: str, platform: str, expected_manifest: str) -> tuple[Path, Path] | None:
     """The committed manifest and lock of *env_id*, or None when none is committed.
 
-    A partial bundle, or one whose manifest is not the expected text, is an
-    error: it can never be installed and must not be mistaken for a miss.
+    None too for a Mac the committed lock does not cover: nothing in it could
+    be installed there. A partial bundle, or one whose manifest is not the
+    expected text, is an error: it can never be installed and must not be
+    mistaken for a miss.
     """
+    if needs_own_solve(env_id, platform):
+        return None
     source_dir = _COMMITTED_LOCKS_ROOT / env_id
     source_manifest = source_dir / "pixi.toml"
     source_lock = source_dir / "pixi.lock"
@@ -104,11 +109,12 @@ def materialize_committed_environment(
     """Copy the manifest and lock of *plan* into ``env_dir``; return the lock's digest.
 
     The committed bundle wins over the lock cache. A partial or stale bundle
-    is an error; ``None`` means this plan has no lock from any source.
+    is an error; ``None`` means this plan has no lock for *platform* from any
+    source.
     """
     env_id = get_environment_plan_id(plan)
-    expected_manifest = _manifest_text_for_plan(plan)
-    committed = _committed_bundle(env_id, expected_manifest)
+    expected_manifest = _manifest_text_for_plan(plan, platform)
+    committed = _committed_bundle(env_id, platform, expected_manifest)
     env_path = Path(env_dir)
     if committed is None:
         cached = _lock_from_cache(env_id, platform, expected_manifest)
@@ -143,9 +149,9 @@ def environment_lock_available(
     with _AVAILABLE_LOCKS_GUARD:
         if key in _AVAILABLE_LOCKS:
             return True
-    expected_manifest = _manifest_text_for_plan(plan)
+    expected_manifest = _manifest_text_for_plan(plan, platform)
     available = (
-        _committed_bundle(env_id, expected_manifest) is not None
+        _committed_bundle(env_id, platform, expected_manifest) is not None
         or _lock_from_cache(env_id, platform, expected_manifest) is not None
     )
     if available:
@@ -157,11 +163,12 @@ def environment_lock_available(
 def is_environment_manifest_current(
     env_dir: str | Path,
     plan: WorkflowEnvironmentPlan,
+    platform: str = DEFAULT_LOCK_PLATFORM,
 ) -> bool:
-    """Whether ``env_dir`` holds exactly the canonical manifest of *plan*."""
+    """Whether ``env_dir`` holds exactly the canonical manifest of *plan* for *platform*."""
     manifest_path = Path(env_dir) / "pixi.toml"
     try:
-        return manifest_path.read_text(encoding="utf-8") == _manifest_text_for_plan(plan)
+        return manifest_path.read_text(encoding="utf-8") == _manifest_text_for_plan(plan, platform)
     except (OSError, UnicodeError):
         return False
 

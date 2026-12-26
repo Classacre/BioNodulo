@@ -151,7 +151,11 @@ def test_every_contract_has_exact_wrapper_packages_and_failure_semantics(node: t
     assert node.WRAPPER_TOOL_ID == (evidence.wrapper_id or node.NODE_ID)
     assert node.SOURCE_URL == evidence.source_url
     assert node.PACKAGE_CONSTRAINTS == evidence.package_constraints
-    assert [name.lower() for name in node.REQUIRED_CONDA_PACKAGES] == [name.lower() for name in package_names]
+    # EukRep imports pkg_resources, which its wrapper takes for granted.
+    beyond_the_wrapper = ["setuptools"] if node.NODE_ID == "eukrep" else []
+    assert [name.lower() for name in node.REQUIRED_CONDA_PACKAGES] == [
+        *(name.lower() for name in package_names), *beyond_the_wrapper,
+    ]
     assert node.WRAPPER_ERROR_DETECTION == ERROR_DETECTION_BY_ID[node.NODE_ID]
     assert node.EXIT_SEMANTICS
     assert node.AUDIT_STATUS == "contract-checked-no-external-execution"

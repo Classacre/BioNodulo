@@ -26,7 +26,7 @@ export const MODALS = {
   recentlyClosed: { component: lazy(() => import('../workflow/RecentlyClosedDialog')) },
   share: { component: lazy(() => import('../../collab/ShareDialog')) },
   invite: { component: lazy(() => import('../../collab/InviteDialog')) },
-  versions: { component: lazy(() => import('../../collab/VersionHistory')) },
+  versions: { component: lazy(() => import('../versions/VersionsDialog')) },
   audit: { component: lazy(() => import('../../collab/AuditLog')) },
 } as const;
 
@@ -43,7 +43,10 @@ export interface ModalArgs {
   /** How the Atlas adds a node; it shows the shell's catalogue. */
   toolAtlas: { onAddNode: (meta: NodeMetadata) => void };
   /** The tools a run would need installed, and where the person's answer goes. */
-  missingTools: { tools: readonly string[]; installable: boolean; environmentPresent?: boolean; onChoice: (choice: MissingToolsChoice) => void };
+  missingTools: {
+    tools: readonly string[]; installable: boolean; environmentPresent?: boolean;
+    unproven?: boolean; refused?: readonly (readonly string[])[]; onChoice: (choice: MissingToolsChoice) => void;
+  };
 }
 
 type ArgsOf<Id extends ModalId> = Id extends keyof ModalArgs ? ModalArgs[Id] : undefined;

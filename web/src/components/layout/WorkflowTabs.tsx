@@ -312,6 +312,7 @@ function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onR
             name={displayName(menuTab.name)}
             anchorRef={menuAnchor}
             onClose={() => setMenu(null)}
+            onShow={() => onChange(menuIndex)}
             onRename={onRename ? () => setRenaming({ id: menuTab.id, name: displayName(menuTab.name) }) : undefined}
             onDuplicate={onDuplicate ? () => onDuplicate(menuIndex) : undefined}
             onCloseTab={() => onClose(menuIndex)}

@@ -2,6 +2,7 @@
 // on the tab). Loaded the first time a tab's menu opens.
 import type { RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
+import { executeCommand } from '../../commands/registry';
 import { Menu, type MenuItem } from '../ui/Menu';
 import type { WorkflowTab } from './WorkflowTabs';
 import '../../i18n/locales/en-surfaces/topbar';
@@ -34,6 +35,8 @@ export interface WorkflowTabMenuProps {
   name: string;
   anchorRef: RefObject<HTMLElement | null>;
   onClose: () => void;
+  /** Brings the tab on screen. */
+  onShow: () => void;
   onRename?: () => void;
   onDuplicate?: () => void;
   onCloseTab: () => void;
@@ -41,7 +44,7 @@ export interface WorkflowTabMenuProps {
 }
 
 export default function WorkflowTabMenu({
-  tabs, index, name, anchorRef, onClose, onRename, onDuplicate, onCloseTab, onCloseMany,
+  tabs, index, name, anchorRef, onClose, onShow, onRename, onDuplicate, onCloseTab, onCloseMany,
 }: WorkflowTabMenuProps) {
   const { t } = useTranslation();
   const tab = tabs[index];
@@ -58,6 +61,15 @@ export default function WorkflowTabMenu({
         ...(actions.length ? [...actions, { key: 'sep-save', kind: 'separator' as const }] : []),
         ...(onRename ? [{ key: 'rename', label: t('workflowTabs.rename'), hint: 'F2', onClick: onRename }] : []),
         ...(onDuplicate ? [{ key: 'duplicate', label: t('common.duplicate'), onClick: onDuplicate }] : []),
+        {
+          key: 'versions',
+          commandId: 'workflow.versions',
+          onClick: () => {
+            // The dialog is about the open workflow.
+            onShow();
+            void executeCommand('workflow.versions');
+          },
+        },
         { key: 'sep', kind: 'separator' },
         { key: 'close', label: t('topbar.closeTab'), disabled: tabs.length < 2, onClick: onCloseTab },
         { key: 'close-left', label: t('workflowTabs.closeTabsLeft'), disabled: index === 0, onClick: () => closeMany(tabs.slice(0, index).map(item => item.id)) },

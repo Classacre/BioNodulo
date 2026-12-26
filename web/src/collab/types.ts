@@ -44,18 +44,6 @@ export type Comment = {
   replies: Comment[];
 };
 
-export interface WorkflowVersion {
-  id: string;
-  workflow_id: string;
-  user_id: string;
-  user_name: string;
-  name: string | null;
-  auto_save: boolean;
-  node_count: number;
-  edge_count: number;
-  created_at: string;
-}
-
 export interface WorkflowTemplate {
   id: string;
   workflow_id: string;
@@ -78,28 +66,4 @@ export interface AuditEntry {
   target_id: string;
   payload: Record<string, unknown>;
   performed_at: string;
-}
-
-interface VersionDiffSummary {
-  id: string;
-  name: string | null;
-  created_at?: string;
-}
-
-export interface VersionDiffResult {
-  version_a?: VersionDiffSummary;
-  version_b?: VersionDiffSummary;
-  nodes: {
-    added: string[];
-    removed: string[];
-    modified?: string[];
-    common?: string[];
-  };
-  edges: {
-    added: string[];
-    removed: string[];
-    modified?: string[];
-    common?: string[];
-  };
-  meta_changes: Record<string, { before: unknown; after: unknown }>;
 }

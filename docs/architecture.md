@@ -263,6 +263,19 @@ around it. A retry policy, continue on failure and a catch branch then act as
 after any other failure. In the same way a step that says it was cancelled in a
 run nobody cancelled has failed.
 
+Stop reaches a step in one of two ways. A tool or a run inside the step is
+ended by the stop itself. A step that only waits, for a clock, a file or an
+answer from the network, is broken off by the engine half a second later
+(`until_stopped` in the same file, for every step whose `run` awaits), in a
+body, a group and a Sub-Workflow as on the top level. The step needs no code
+for it, so this holds for a custom step too; one that has something to put in
+order watches `context.cancel_event` or uses `finally`. A step is not broken
+off while a worker thread of `asyncio.to_thread` or a program is at work,
+because these would go on writing into the folder of a run that has ended:
+long work in a thread still holds up Stop until it is done. What a step
+returns or raises after it was broken off does not count: it is cancelled, not
+failed, no catch branch or retry policy acts on it, and nothing is stored.
+
 The run of a Sub-Workflow step lies beside the run the step belongs to, and
 only its record ties the two together: `started_by` in its `run_metadata.json`
 holds the id of that run, the folder of the step in it and the time. It is
@@ -409,7 +422,22 @@ whose stored result the run would replay does not carry it. The editor names
 these steps in the message of the dry run and in the console
 (`web/src/features/runs/dryRunStops.ts`). Named environments, pins, existing
 installs and committed locks are covered in
-`docs/design/subgraph-environments.md`. Pixi itself starts with the
+`docs/design/subgraph-environments.md`.
+
+The id says which tools an environment has, not where they run. Committed
+locks cover `linux-64`, which the cloud and Linux install, and for some
+templates one or both kinds of Mac (`platform_support.py`). A Mac that no lock
+covers gets a manifest for its own platform alone and solves it itself
+(`needs_own_solve` in `plan.py`), in the environment folder of the workspace:
+the committed manifests, which are compared byte for byte, never change by it.
+When the solver refuses, `tools_refused_for` in `provision.py` finds every tool
+in the way, the message of the installation names them, and the refusal stays
+beside the environment for a week, so `/api/manager/resolve` answers
+`refused_tools` and does not offer the installation again. Before the first
+attempt it answers `own_platform`: whether every tool exists for this Mac is
+found out by the installation.
+
+Pixi itself starts with the
 process's environment without its credentials, as a tool step does
 (`bionodulo/environments/pixi.py`): an install may run a package's build
 scripts, and a cloud worker provisions with its run token and storage keys in
@@ -2028,7 +2056,7 @@ live in two places, and the editor is built for one of them
 | Room token | The sign-in token, no expiry of its own | 15 minutes; renewed about every 10 by `POST /api/collab/token` (members with their session, guests with the invitation session, which lasts one hour) |
 | Who is in the room | `GET /api/collab/presence` (roles, other rooms) and the room's awareness | The room's awareness only |
 | Share with a named user | `POST /api/collab/share`, `GET /api/collab/shares/{id}` | Not offered |
-| Versions | `/api/collab/workflows/{id}/versions`, restore, diff | Not offered |
+| Versions | Those made in the sessions of the workflow: `/api/collab/workflows/{id}/versions` and `/api/collab/versions/{id}`, with the role in the room. The host also sees those its own editor made | Those of the saved workflow, for the members of its team ([versions of a workflow](#versions-of-a-workflow)) |
 | Audit log | `/api/collab/workflows/{id}/audit`, export | Not offered |
 | Starting point for late joiners | `POST /api/collab/workflows/{id}/snapshot`, once, when the link is created, into an empty room | The room's own stored document |
 
@@ -2273,6 +2301,56 @@ reload. A guest whose editor was served through the host's tunnel can reach
 the editor, the node catalogue and the room, nothing else: for them the editor
 hides Run, Files and the assistant and does not open the host's event socket
 (the editor knows them by a quick-tunnel address opened with an invitation).
+
+### Versions of a workflow
+
+A workflow has versions, the states it had before, with or without a session
+and on every plan. The rule is the same wherever they are kept:
+
+- A save keeps the state it replaces when no version of the workflow is younger
+  than ten minutes, and in the cloud also whenever somebody else saves than the
+  time before. The newest 50 stay. The empty state a new workflow begins with
+  is not kept, nor one of which only the name or the description changed.
+- A version a person saves with a name stays until it is deleted, at most 100
+  for a workflow.
+- A restore keeps the state it replaces first, whatever its age. It brings back
+  the steps, the links, the frames and the workflow parameters. The name, the
+  description and the comments stay as they are.
+
+| | Kept by | Handed over |
+|---|---|---|
+| Workflow in the cloud | The website, `workflow_versions` in its database | By the save itself: one statement writes the row and keeps what it held |
+| Workflow on this computer | The app's backend, `bionodulo/workflow/versions.py`, in `collab.db`; `/api/workflow_versions` | By the editor, which keeps these workflows in the browser's storage: `LocalWorkflowWriter` tells what a write replaced (`keepReplaced.ts`) |
+| Workflow joined at a host | That host, in the same table as its own | By the people in the session, through `/api/collab` |
+
+The people of a session see what was made in sessions and nothing the host's
+editor kept, before the session or during it: an earlier state can hold what the
+host took out before sharing. The two kinds are counted apart, 50 of each, so
+that nobody in a session can push out the host's.
+
+A save never waits for a version and never fails because of one. While a
+session is open, `/api/workflow_versions` asks for the host's own sign-in, and
+the tunnel does not let a guest through to it. A version made in a shared
+session holds the maps of the room; `document_of` reads both forms.
+
+In the editor everything is in `web/src/features/versions`, loaded with the
+Versions dialog: `versionStores.ts` is the one interface over the three places,
+`versionContent.ts` says what a version brings into a workflow and what differs
+from it. A restore is one undo step. In the cloud it first saves what is on
+screen, then names the revision like any save, so it is refused when somebody
+outside the session changed the row; what the row holds then goes into the tab
+and its room as "Load latest" does. The people in a live session get it
+through the room, and the room's stamp tells their save queues that the new
+revision is theirs. Seen from a session that knows nothing of it (restored in
+another window, say) it is a change from outside: its next save is refused and
+the person chooses.
+
+A version holds what the saved workflow held, passwords in its fields included,
+so it can hold one that was taken out since; deleting the version removes it. No
+tool of the assistant or of an MCP server reads versions, and the website refuses
+them to a connected third-party program. The comparison names the settings that
+differ and not their values. A workflow of the desktop app that is removed from
+Recently closed takes its versions along.
 
 ### Runs nobody pressed
 

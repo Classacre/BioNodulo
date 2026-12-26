@@ -7,6 +7,7 @@ import '../../styles/ux/issues.css';
 import { useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/ui/Dialog';
+import { refusedToolsText } from './refusedTools';
 import '../../i18n/locales/en-surfaces/issues';
 
 export type MissingToolsChoice = 'install' | 'runAnyway' | 'cancel';
@@ -18,11 +19,17 @@ export interface MissingToolsDialogProps {
   installable: boolean;
   /** The workflow's environment is installed; it is not ready to run in for another reason. */
   environmentPresent?: boolean;
+  /** This is a Mac, and whether every tool exists for it is found out by the installation. */
+  unproven?: boolean;
+  /** What an installation already found out: groups of tools this Mac cannot get (refusedTools.ts). */
+  refused?: readonly (readonly string[])[];
   onChoice: (choice: MissingToolsChoice) => void;
   onClose: () => void;
 }
 
-export default function MissingToolsDialog({ tools, installable, environmentPresent = false, onChoice, onClose }: MissingToolsDialogProps) {
+export default function MissingToolsDialog({
+  tools, installable, environmentPresent = false, unproven = false, refused = [], onChoice, onClose,
+}: MissingToolsDialogProps) {
   const { t } = useTranslation();
   const describedBy = useId();
   // Answered once: a second press while the dialog closes does nothing.
@@ -70,8 +77,11 @@ export default function MissingToolsDialog({ tools, installable, environmentPres
         )}
         <p className="missing-tools-note">
           {/* With no tool named, the tools of the environment are meant: the plural. */}
-          {t(installable ? 'issues.missingTools.body' : 'issues.missingTools.bodyNotInstallable', { count: tools.length || 2 })}
+          {refused.length > 0
+            ? `${refusedToolsText(refused)} ${t('issues.missingTools.bodyRefused')}`
+            : t(installable ? 'issues.missingTools.body' : 'issues.missingTools.bodyNotInstallable', { count: tools.length || 2 })}
         </p>
+        {unproven && installable && <p className="missing-tools-note">{t('issues.missingTools.unproven')}</p>}
       </div>
     </Dialog>
   );

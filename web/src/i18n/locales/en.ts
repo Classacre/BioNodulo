@@ -975,8 +975,11 @@ const en = {
     userListKickUser: 'Kick user',
     shareDialogTitle: 'Share workflow',
     commentsTitle: 'Comments',
-    versionHistoryTitle: 'Version history',
     inviteTitle: 'Invite collaborator',
+  },
+  versions: {
+    title: 'Versions',
+    description: 'See the earlier states of this workflow and go back to one',
   },
   resolveReport: {
     checkFailed: 'Could not check workflow dependencies. Try again before running.',
@@ -999,6 +1002,7 @@ const en = {
       environmentNotReady: "The workflow's environment is not ready to run in",
       nodeType: 'This kind of node is not installed',
       checkFailed: 'The check of the tools reported a problem',
+      notOnMac: 'Cannot be installed on this Mac. The workflow can run on the cloud.',
     },
     host: {
       missing: 'Not found on this computer',

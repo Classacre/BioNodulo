@@ -63,7 +63,7 @@ const PLACES: Record<string, string> = {
   'an error in the version history': onSurface('<div class="collab-sheet-error" data-read>Error</div>'),
   'an error in the sign-in dialog': onSurface('<div class="auth-dialog-error" data-read>Error</div>'),
   'an action in the audit log': each(['added', 'removed', 'comment'], tone => `<span class="audit-action" data-tone="${tone}" data-read>Action</span>`),
-  'a changed entry of two versions': each(['added', 'removed', 'modified'], change => `<div class="version-diff-cell" data-change="${change}"><div class="version-diff-label" data-read>Step</div><code data-read>x = 1</code></div>`),
+  'a changed entry of two versions': each(['added', 'removed', 'modified'], change => `<div class="version-diff-cell" data-change="${change}"><div class="version-diff-label" data-read>Step</div><span data-read>FastQC</span></div>`),
   'the state of a mode in Settings': onSurface('<span class="collab-mode-pill online" data-read>On</span>'),
   'the state of a run in Compare runs': `<div class="diff-summary-col">${['ok', 'err', 'warn', 'run'].map(tone => `<div class="diff-status diff-status-${tone}" data-read>State</div>`).join('')}</div>`,
   'a row that differs in Compare runs': onSurface('<div class="diff-row differs"><div class="diff-cell" data-read>x<span class="diff-empty" data-read>-</span></div></div>'),

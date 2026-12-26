@@ -200,7 +200,7 @@ def test_eukrep_exposes_galaxy_metadata_and_citation() -> None:
         "prokaryote_names",
     ]
     assert node_info["required_executables"] == ["EukRep"]
-    assert node_info["required_conda_packages"] == ["eukrep"]
+    assert node_info["required_conda_packages"] == ["eukrep", "setuptools"]
     assert node_info["documentation_url"] == "https://github.com/patrickwest/EukRep"
     assert node_info["citation_dois"] == ["10.1101/gr.228429.117"]
     assert node_info["citation_urls"] == ["https://doi.org/10.1101/gr.228429.117"]

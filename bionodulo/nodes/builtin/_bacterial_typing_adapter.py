@@ -38,7 +38,9 @@ class _KleborateContract(KleborateContractNode):
 
     LEGACY_NODE_ID = "kleborate"
     DISPLAY_NAME = "Kleborate"
-    REQUIRED_CONDA_PACKAGES = ["kleborate", "kaptive"]
+    # Kleborate imports pkg_resources when it starts (kleborate/__main__.py),
+    # and its Bioconda package does not ask for setuptools, which has it.
+    REQUIRED_CONDA_PACKAGES = ["kleborate", "kaptive", "setuptools"]
     CATEGORY = "typing"
     DESCRIPTION = "Screen Klebsiella genome assemblies for species, MLST, virulence, resistance, and K/O loci."
     SEARCH_ALIASES = [

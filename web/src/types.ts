@@ -308,6 +308,8 @@ export interface MissingRPackage {
   source: string;
   node_types: string[];
   message: string;
+  /** False when the workflow's environment does not hold it: the step has to name its conda package, as `message` says. */
+  installable?: boolean;
   recommended_env?: string;
 }
 
@@ -322,6 +324,10 @@ export interface ResolveReport {
   /** Backend execution policy; absent on older servers that require env_ready. */
   execution_ready?: boolean;
   installable: boolean;
+  /** The platform of this Mac when only the installation finds out whether every tool exists for it; empty otherwise. */
+  own_platform?: string;
+  /** What the solver refused for this Mac: a tool alone does not exist for it, several in one group exclude each other. */
+  refused_tools?: string[][];
   errors: string[];
   has_issues: boolean;
   summary: string;
@@ -335,6 +341,8 @@ export interface InstallJobStatus {
   current_step: string;
   message: string;
   errors: string[];
+  /** As in ResolveReport, once the installation failed because of it. */
+  refused_tools?: string[][];
   percent: number;
 }
 

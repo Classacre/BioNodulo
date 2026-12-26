@@ -1,6 +1,6 @@
 {
   "written_by": "scripts/check_node_environments.py --write-names",
-  "checked": "2026-12-26",
+  "checked": "2026-12-27",
   "channels": [
     "conda-forge",
     "bioconda"
@@ -621,7 +621,7 @@
     "biopython": [
       "1.77",
       "1.79",
-      "1.81",
+      "1.80",
       "1.87"
     ],
     "biscot": [

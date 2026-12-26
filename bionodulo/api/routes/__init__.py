@@ -18,6 +18,7 @@ from bionodulo.api.routes import (
     system,
     system_stats,
     templates,
+    versions,
     workflow,
     workspace,
 )
@@ -37,5 +38,6 @@ for _domain in (
     desktop_auth,
     environments,
     templates,
+    versions,
 ):
     router.include_router(_domain.router)
