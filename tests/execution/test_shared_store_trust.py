@@ -12,6 +12,7 @@ import hashlib
 import io
 import logging
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -498,7 +499,15 @@ def test_the_store_holds_the_archive_of_the_maker(
     assert list(refs.iterdir()) == [], "nor an emptied copy, which a later step would take for the stored one"
 
 
-@pytest.mark.parametrize("what", ["another program", "an unpacked program", "a cut-off archive"])
+@pytest.mark.parametrize("what", [
+    "another program",
+    "an unpacked program",
+    "a cut-off archive",
+    "a folder with the name of the archive",
+    pytest.param("a link with the name of the archive", marks=pytest.mark.skipif(
+        os.name == "nt", reason="an ordinary Windows account cannot make symbolic links"
+    )),
+])
 def test_a_changed_program_in_the_store_is_not_unpacked(
     what: str, maker: Maker, unpacked: list[str], store: Store, tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -509,6 +518,13 @@ def test_a_changed_program_in_the_store_is_not_unpacked(
         (planted / "toolx-1.2.3" / "bin").mkdir(parents=True)
         (planted / "toolx-1.2.3" / "bin" / "toolx").write_text("#!/bin/sh\necho planted\n", encoding="utf-8")
         (planted / "toolx-1.2.3" / "bin" / "toolx").chmod(0o755)
+    elif what == "a folder with the name of the archive":
+        (planted / "download.tar.gz").mkdir(parents=True)
+        (planted / "download.tar.gz" / "toolx").write_bytes(GOOD)
+    elif what == "a link with the name of the archive":
+        planted.mkdir()
+        (planted / "toolx.tar.gz").write_bytes(GOOD)
+        (planted / "download.tar.gz").symlink_to("toolx.tar.gz")
     else:
         planted.mkdir()
         (planted / "download.tar.gz").write_bytes(CHANGED if what == "another program" else GOOD[:-1])
@@ -586,19 +602,6 @@ def test_a_step_from_outside_brings_its_own_checksum(maker: Maker, monkeypatch: 
         external_binary.provision(_Theirs, "toolx")
 
 
-def test_a_program_nobody_recorded_yet_comes_from_its_maker_only(
-    maker: Maker, store: Store, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setitem(external_binary.PROGRAM_SHA256, SOURCE, None)
-
-    with caplog.at_level(logging.WARNING):
-        assert _says(external_binary.provision(_Tool, "toolx")) == "toolx"
-
-    assert maker.asked == [SOURCE]
-    assert (store.asked, store.objects) == ([], {}), "a copy nobody can check is neither taken nor given"
-    assert f"its SHA-256 is {GOOD_SHA256}" in caplog.text
-
-
 def test_a_zip_archive_is_compared_too(maker: Maker, unpacked: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w") as packing:
@@ -619,10 +622,6 @@ def test_a_zip_archive_is_compared_too(maker: Maker, unpacked: list[str], monkey
     assert unpacked == []
 
 
-# Programs of this app whose maker publishes no checksum and for which nobody has recorded one. May only get shorter.
-WITHOUT_A_CHECKSUM: set[str] = set()
-
-
 def test_every_program_this_app_downloads_is_on_record() -> None:
     """A new version of a program is refused until its checksum is recorded, and an old one leaves the record."""
     named = {
@@ -633,5 +632,4 @@ def test_every_program_this_app_downloads_is_on_record() -> None:
     recorded = external_binary.PROGRAM_SHA256
 
     assert named and named == set(recorded)
-    assert {source for source, sha256 in recorded.items() if sha256 is None} == WITHOUT_A_CHECKSUM
-    assert all(len(sha256) == 64 and int(sha256, 16) for sha256 in recorded.values() if sha256 is not None)
+    assert all(re.fullmatch("[0-9a-f]{64}", sha256) for sha256 in recorded.values())

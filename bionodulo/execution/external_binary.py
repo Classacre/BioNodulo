@@ -54,11 +54,7 @@ PROVISIONING_KEY = "external_worker_binary"
 
 #: SHA-256 of the archive at each address a node of this app names. A new
 #: version of a program comes with its number.
-#:
-#: None: the maker publishes no checksum and nobody has recorded one yet. Such
-#: a program is taken from its maker only, never from the shared store, and the
-#: log gives the SHA-256 of what arrived.
-PROGRAM_SHA256: dict[str, str | None] = {
+PROGRAM_SHA256: dict[str, str] = {
     # Neither maker publishes a checksum. Both were read once from the maker on 2026-12-26; for Dorado the ETag of the
     # server (the MD5 of its 482 parts) agreed with the same bytes.
     # Dorado 0.9.6, 4,038,871,998 bytes.
@@ -116,8 +112,8 @@ def spec_for(node_class: Any) -> dict[str, str] | None:
     }
 
 
-def _sha256_on_record(spec: dict[str, str]) -> str | None:
-    """The SHA-256 the archive of a program must have; None where PROGRAM_SHA256 says that none is known yet."""
+def _sha256_on_record(spec: dict[str, str]) -> str:
+    """The SHA-256 the archive of a program must have."""
     source = spec["source"]
     if source in PROGRAM_SHA256:
         return PROGRAM_SHA256[source]
@@ -284,9 +280,12 @@ def _archive_from_store(identity: str, sha256: str, archive: Path) -> bool:
     staged = reference_cache.stage(identity)
     if staged is None:
         return False
+    stored = staged / archive.name
     try:
-        # Moved first and compared then: what is compared is what gets unpacked.
-        shutil.move(staged / archive.name, archive)
+        # A folder or a link of that name would stand in the way of the download.
+        if stored.is_file() and not stored.is_symlink():
+            # Moved first and compared then: what is compared is what gets unpacked.
+            shutil.move(stored, archive)
     except OSError:
         pass
     reference_cache.discard(identity)
@@ -298,34 +297,24 @@ def _archive_from_store(identity: str, sha256: str, archive: Path) -> bool:
     return known
 
 
-def _fetch_archive(spec: dict[str, str], executable: str, identity: str, archive: Path) -> str:
-    """Put the archive of a program at `archive` and return its SHA-256.
+def _fetch_archive(source: str, sha256: str, executable: str, identity: str, archive: Path) -> None:
+    """Put the archive of a program at `archive`.
 
     Raises, without unpacking anything, when it is not the archive on record.
     """
-    known = _sha256_on_record(spec)
-    # A copy nobody can check is neither taken from the store nor put there.
-    shared = known is not None and reference_cache.cache_enabled()
-    if known is not None and shared and _archive_from_store(identity, known, archive):
-        return known
+    if _archive_from_store(identity, sha256, archive):
+        return
 
-    _download(spec["source"], archive)
+    _download(source, archive)
     arrived = reference_cache.file_identity(archive)
     if arrived is None:
-        raise RuntimeError(f"{executable} from {spec['source']} could not be read after the download")
-    if known is None:
-        logger.warning(
-            "%s from %s is used without a check, because no checksum is on record for it; its SHA-256 is %s",
-            executable, spec["source"], arrived,
-        )
-    elif arrived != known:
+        raise RuntimeError(f"{executable} from {source} could not be read after the download")
+    if arrived != sha256:
         raise RuntimeError(
-            f"{executable} is not used: {spec['source']} gave another file than the one on record "
-            f"(SHA-256 {arrived} instead of {known}). Nothing of it was unpacked or started"
+            f"{executable} is not used: {source} gave another file than the one on record "
+            f"(SHA-256 {arrived} instead of {sha256}). Nothing of it was unpacked or started"
         )
-    if shared:
-        reference_cache.publish(identity, archive.parent)
-    return arrived
+    reference_cache.publish(identity, archive.parent)
 
 
 def _unpack(archive: Path, folder: Path) -> None:
@@ -348,11 +337,11 @@ def _is_from(tree: Path, sha256: str) -> bool:
 
 def _provision_tree(spec: dict[str, str], executable: str, identity: str) -> Path:
     tree = _root_dir() / identity
-    known = _sha256_on_record(spec)
+    sha256 = _sha256_on_record(spec)
 
     relative = spec.get("executable_path", "")
     existing = _find_executable(tree, executable, relative) if tree.is_dir() else None
-    if existing is not None and (known is None or _is_from(tree, known)):
+    if existing is not None and _is_from(tree, sha256):
         return existing.parent
 
     staging = Path(f"{tree}.partial")
@@ -364,7 +353,7 @@ def _provision_tree(spec: dict[str, str], executable: str, identity: str) -> Pat
         is_zip = spec["source"].lower().endswith(".zip")
         archive = staging / "archive" / ("download.zip" if is_zip else "download.tar.gz")
         archive.parent.mkdir()
-        sha256 = _fetch_archive(spec, executable, identity, archive)
+        _fetch_archive(spec["source"], sha256, executable, identity, archive)
         unpacked = staging / "unpacked"
         unpacked.mkdir()
         _unpack(archive, unpacked)

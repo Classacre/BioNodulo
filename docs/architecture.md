@@ -472,9 +472,7 @@ outside this app the `sha256` in its `ENVIRONMENT`; the step stops with a
 message otherwise. The store holds the maker's archive as it came, so the same
 number answers for the store and for the maker, whoever wrote the entry. A new
 version of a program needs its number, and a test names the program without
-one. Two programs have none yet, because their makers publish none (Dorado
-0.9.6 and COPASI 4.45.298). They come from their makers only, never from the
-store, and the log gives the SHA-256 of what arrived.
+one.
 
 What the store itself does not know is who made an entry. All workers write to
 it with the same key, and a worker stores what lies in the step's folder, so
