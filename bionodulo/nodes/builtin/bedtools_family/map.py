@@ -17,7 +17,7 @@ class BEDToolsMapNode(BEDToolsStdoutNode):
     OUTPUT_FILENAMES = ("mapped.bed",)
     DOCUMENTATION_URL = "https://bedtools.readthedocs.io/en/latest/content/tools/map.html"
     UPSTREAM_SOURCE = "src/mapFile/mapFile.cpp"
-    CACHE_VERSION = "2.31.1-eitherfraction"
+    CACHE_VERSION = "2.31.1-columns-there"
     REQUIRED_PATH_INPUTS = ("inputA", "inputB")
 
     @classmethod
@@ -25,7 +25,10 @@ class BEDToolsMapNode(BEDToolsStdoutNode):
         return {
             "required": {
                 "inputA": ("BED", {}), "inputB": ("BED", {}),
-                "columns": ("STRING", {"default": "5"}),
+                "columns": (
+                    "STRING",
+                    {"default": "5", "description": "Columns of inputB to summarize, counted from 1, separated by commas"},
+                ),
                 "operations": ("STRING", {"default": "mean"}),
             },
             "optional": {
@@ -57,6 +60,10 @@ class BEDToolsMapNode(BEDToolsStdoutNode):
             if validation is not True:
                 return validation
         return cls.validate_overlap_options(inputs)
+
+    @classmethod
+    def CHECK_FILES(cls, inputs: dict[str, Any]) -> None:
+        cls.require_table_columns(inputs, "inputB", "columns", empty_result=False)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

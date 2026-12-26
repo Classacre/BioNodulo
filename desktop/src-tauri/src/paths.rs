@@ -67,6 +67,7 @@ pub fn venv_is_usable_against(venv: &Path, bundled: &Path) -> bool {
     }
     let mut cmd = std::process::Command::new(&python);
     cmd.arg("--version");
+    crate::provision::clean_environment(&mut cmd);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -87,14 +88,21 @@ pub fn venv_is_usable_against(venv: &Path, bundled: &Path) -> bool {
 /// be resolved -- running unbundled, or a broken install -- there is nothing to
 /// compare against, so fall back to requiring only that the recorded ones exist.
 pub fn venv_was_built_by(venv: &Path, bundled: &Path) -> bool {
-    let recorded = recorded_interpreters(venv);
-    if recorded.is_empty() {
+    let recorded = Recorded::of(venv);
+    if recorded.executables.is_empty() && recorded.home.is_none() {
         return true;
     }
-    let Ok(bundled) = bundled.canonicalize() else {
-        return recorded.iter().all(|p| p.exists());
+    let (Ok(bundled), Some(Ok(bundled_folder))) =
+        (bundled.canonicalize(), bundled.parent().map(Path::canonicalize))
+    else {
+        return recorded.interpreters().iter().all(|p| p.exists());
     };
-    recorded.iter().all(|p| matches!(p.canonicalize(), Ok(p) if same_path(&p, &bundled)))
+    let leads_to = |recorded: &Path, ours: &Path| matches!(recorded.canonicalize(), Ok(recorded) if same_path(&recorded, ours));
+    // `home` names a folder. Outside Windows the bundled one holds the same
+    // interpreter as three files (python, python3, python3.12), so asking
+    // whether one of them is the other would reject our own environment.
+    recorded.executables.iter().all(|p| leads_to(p, &bundled))
+        && recorded.home.iter().all(|folder| leads_to(folder, &bundled_folder))
 }
 
 /// Compare two already-canonical paths.
@@ -120,33 +128,43 @@ fn same_path(a: &Path, b: &Path) -> bool {
 /// so which key is authoritative depends on who built the venv, and the reader
 /// is not always the writer.
 pub fn recorded_interpreters(venv: &Path) -> Vec<PathBuf> {
-    let Ok(cfg) = std::fs::read_to_string(venv.join("pyvenv.cfg")) else {
-        return Vec::new();
-    };
+    Recorded::of(venv).interpreters()
+}
 
-    let value_of = |key: &str| -> Option<String> {
-        cfg.lines()
-            .find_map(|line| {
-                // Split on the FIRST `=` only: a Windows path contains no `=`, but
-                // "C:\Program Files\..." must survive intact.
-                let (k, v) = line.split_once('=')?;
-                (k.trim() == key).then(|| v.trim().to_string())
-            })
-            .filter(|v| !v.is_empty())
-    };
+/// What `pyvenv.cfg` says about the interpreter: full paths, and a folder.
+#[derive(Default)]
+struct Recorded {
+    executables: Vec<PathBuf>,
+    home: Option<PathBuf>,
+}
 
-    let exe_name = if cfg!(target_os = "windows") { "python.exe" } else { "python" };
-
-    let mut found: Vec<PathBuf> = Vec::new();
-    for key in ["base-executable", "executable"] {
-        if let Some(path) = value_of(key) {
-            found.push(PathBuf::from(path));
+impl Recorded {
+    fn of(venv: &Path) -> Recorded {
+        let Ok(cfg) = std::fs::read_to_string(venv.join("pyvenv.cfg")) else {
+            return Recorded::default();
+        };
+        let value_of = |key: &str| -> Option<PathBuf> {
+            cfg.lines()
+                .find_map(|line| {
+                    // Split on the FIRST `=` only: a Windows path contains no `=`, but
+                    // "C:\Program Files\..." must survive intact.
+                    let (k, v) = line.split_once('=')?;
+                    (k.trim() == key).then(|| v.trim())
+                })
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
+        Recorded {
+            executables: ["base-executable", "executable"].into_iter().filter_map(value_of).collect(),
+            home: value_of("home"),
         }
     }
-    if let Some(home) = value_of("home") {
-        found.push(PathBuf::from(home).join(exe_name));
+
+    fn interpreters(self) -> Vec<PathBuf> {
+        let exe_name = if cfg!(target_os = "windows") { "python.exe" } else { "python" };
+        let in_home = self.home.map(|home| home.join(exe_name));
+        self.executables.into_iter().chain(in_home).collect()
     }
-    found
 }
 
 fn is_dev() -> bool {
@@ -168,11 +186,43 @@ pub fn data_root(app: &AppHandle) -> PathBuf {
     app.path().app_data_dir().expect("app_data_dir unavailable")
 }
 
+/// Where the AppImage this app was started from is mounted; `None` for every
+/// other installation. The two variables alone do not say so: a program that
+/// another AppImage has started inherits them.
+pub fn appimage_mount() -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    std::env::var_os("APPIMAGE")?;
+    let mount = std::env::var_os("APPDIR")?.into_string().ok()?;
+    let exe = std::env::current_exe().ok()?;
+    exe.starts_with(Path::new(&mount).canonicalize().ok()?).then_some(mount)
+}
+
+/// The bundled folders that the Python environment and the backend run from.
+pub const RUNTIME_FOLDERS: [&str; 2] = ["python-embedded", "bionodulo-backend"];
+
+/// Where those folders are. An AppImage is mounted under another name at each
+/// start, and an environment made from an interpreter in there would be dead
+/// at the next one, so an AppImage works from the copy that
+/// `provision::keep_appimage_runtime` keeps in the data folder.
+fn runtime_root(app: &AppHandle) -> PathBuf {
+    if appimage_mount().is_some() {
+        appimage_runtime_path(app)
+    } else {
+        resources_root(app)
+    }
+}
+
+pub fn appimage_runtime_path(app: &AppHandle) -> PathBuf {
+    data_root(app).join("appimage-runtime")
+}
+
 pub fn backend_path(app: &AppHandle) -> PathBuf {
     if is_dev() {
         dev_assets_root().join("bionodulo-backend")
     } else {
-        resources_root(app).join("bionodulo-backend")
+        runtime_root(app).join("bionodulo-backend")
     }
 }
 
@@ -184,7 +234,7 @@ pub fn embedded_python_dir(app: &AppHandle) -> PathBuf {
     if is_dev() {
         dev_assets_root().join("python-embedded").join(os_key())
     } else {
-        resources_root(app).join("python-embedded")
+        runtime_root(app).join("python-embedded")
     }
 }
 
@@ -397,6 +447,35 @@ mod tests {
             write_cfg(&venv, &format!("base-executable = {}\n", bundled.to_string_lossy()));
 
             assert!(venv_was_built_by(&venv, &bundled));
+        }
+
+        /// The bundled tree holds no links (`cpDir` in prepare-python.mjs), so
+        /// outside Windows the interpreter lies there three times, and uv
+        /// records only the folder. Taken for another interpreter's, the
+        /// environment was built again at every start.
+        #[test]
+        fn accepts_a_venv_that_names_the_folder_of_the_bundled_interpreter() {
+            let dir = tmp("home");
+            let bundled_dir = dir.join("python-embedded");
+            let bin = if cfg!(windows) { bundled_dir.clone() } else { bundled_dir.join("bin") };
+            std::fs::create_dir_all(&bin).unwrap();
+            for name in ["python.exe", "python", "python3", "python3.12"] {
+                interpreter(&bin, name);
+            }
+            let bundled = embedded_python_exe(&bundled_dir);
+            let venv = dir.join("venv");
+            std::fs::create_dir_all(&venv).unwrap();
+            write_cfg(&venv, &format!("home = {}\nuv = 0.13.17\n", bin.display()));
+
+            assert!(venv_was_built_by(&venv, &bundled));
+
+            let other = dir.join("other").join("bin");
+            std::fs::create_dir_all(&other).unwrap();
+            for name in ["python.exe", "python", "python3"] {
+                interpreter(&other, name);
+            }
+            write_cfg(&venv, &format!("home = {}\n", other.display()));
+            assert!(!venv_was_built_by(&venv, &bundled));
         }
 
         #[test]

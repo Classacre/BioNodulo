@@ -1663,8 +1663,9 @@ _FLOW_CONTROL_NODE_GUIDE: list[dict[str, Any]] = [
         "outputs": "try, catch, output, succeeded, error_info, retry_count",
         "wiring": (
             "Feed the risky step's output into `try_input`. Continue downstream from the `try` "
-            "output on success or the `catch` output on failure; `error_info`/`retry_count` "
-            "describe what happened."
+            "output on success or the `catch` output on failure. A step of the catch branch reads the "
+            "error from `catch`; `output`, `succeeded`, `error_info` and `retry_count` exist only when the "
+            "node has ended, so only steps behind it may read them."
         ),
     },
     {

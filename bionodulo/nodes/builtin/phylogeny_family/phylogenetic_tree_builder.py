@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from io import StringIO
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from bionodulo.nodes.base import BaseNode
 
@@ -23,6 +24,17 @@ def _canonical_newick(path: Path) -> str:
 
 
 MAJORITY_CUTOFF = 0.5
+
+ROOTED_ELSEWHERE = (
+    "Rooted elsewhere than the other trees: {trees}. In trees with a root a grouping is what stands below a node, so "
+    "one that these trees hold from its other side is not counted for them: its support is lower than the number of "
+    "trees that hold it, or it is left out. If the roots say nothing, write the trees without one, with three "
+    "branches at the base"
+)
+ROOT_LEFT_OUT = (
+    "Compared without their roots: {trees}. Another tree has none (it has three branches at its base), so all of "
+    "them are compared as trees without a root"
+)
 
 
 def _leaf_names(tree: Any) -> list[str]:
@@ -51,9 +63,112 @@ def _mean_length(lengths: list[float | None], over: int) -> float:
     return sum(length for length in lengths if length is not None) / over
 
 
-def _majority_consensus_newick(paths: list[Path]) -> str:
+def _branches_of(tree: Any) -> dict[frozenset[str], float | None]:
+    """Every branch of a tree with its length, by the leaves that are below it."""
+    branches = _clades_of(tree)
+    branches.update({frozenset({leaf.name or ""}): leaf.branch_length for leaf in tree.get_terminals()})
+    branches.pop(frozenset(_leaf_names(tree)), None)
+    return branches
+
+
+def _base_of(tree: Any) -> list[Any]:
+    """The parts a tree begins with, at the first place where it branches."""
+    parts = list(tree.root.clades)
+    while len(parts) == 1 and parts[0].clades:
+        parts = list(parts[0].clades)
+    return parts
+
+
+def _is_rooted(tree: Any) -> bool:
+    """Whether a Newick tree has a root, or only had to begin somewhere.
+
+    Newick writes every tree from a base. A program that knows no root gives it
+    three branches there (PHYLIP: "An unrooted tree should have its bottommost
+    fork have a three-way split"; is.rooted of ape reads it the same way), and
+    [&R] or [&U] in front of the tree says it outright.
+    """
+    said = re.match(r"&([RU])\b", str(tree.root.comment or "").strip(), re.IGNORECASE)
+    return said.group(1).upper() == "R" if said else len(_base_of(tree)) <= 2
+
+
+def _without_a_root(trees: list[Any], first: Any) -> list[dict[frozenset[str], float | None]]:
+    """The branches of *trees*, the same one under the same leaves wherever a tree begins.
+
+    Without a root a branch only splits the leaves in two. Of the two sides the
+    one is taken that is below the branch when the tree begins where *first*
+    does: beside a leaf at its base, as programs write it that begin at an
+    outgroup or at the first name, else between three of its parts. A root cuts
+    a branch in two, so the lengths of its pieces are added up.
+    """
+    everything = frozenset(_leaf_names(first))
+    parts = _base_of(first)
+    while len(parts) == 2 and any(part.clades for part in parts):
+        inner = next(part for part in parts if part.clades)
+        parts = [*(part for part in parts if part is not inner), *inner.clades]
+    beside = min((part.name or "" for part in parts if not part.clades), default=None)
+    between = [min(_leaf_names(part)) for part in parts[:3]]
+
+    def below(side: frozenset[str]) -> frozenset[str]:
+        if len(side) == 1 or len(side) == len(everything) - 1:
+            return min(side, everything - side, key=len)
+        above = beside in side if beside is not None else sum(leaf in side for leaf in between) > 1
+        return everything - side if above else side
+
+    found = []
+    for tree in trees:
+        branches: dict[frozenset[str], float | None] = {}
+        for side, length in _branches_of(tree).items():
+            known = branches.get(below(side))
+            branches[below(side)] = length if known is None else known if length is None else known + length
+        found.append(branches)
+    return found
+
+
+def _rooted_elsewhere(branches: list[dict[frozenset[str], float | None]], everything: frozenset[str]) -> list[int]:
+    """The rooted trees that hold a split of at least half of the trees from the side that fewer trees do."""
+
+    def stands_below(side: frozenset[str], held: dict[frozenset[str], float | None]) -> bool:
+        # A leaf is below its branch in every tree, but the rest of the leaves only where the root is beside it.
+        return side in held if len(side) > 1 else everything - side not in held
+
+    elsewhere: set[int] = set()
+    sides = {side for held in branches for side in held if len(side) > 1}
+    for side in {min(side, everything - side, key=sorted) for side in sides}:
+        holders = [
+            {index for index, held in enumerate(branches) if stands_below(one, held)}
+            for one in (side, everything - side)
+        ]
+        usual, other = sorted(holders, key=lambda held: (-len(held), min(held, default=len(branches))))
+        if len(usual | other) >= MAJORITY_CUTOFF * len(branches):
+            elsewhere |= other - usual
+    return sorted(elsewhere)
+
+
+class Consensus(NamedTuple):
+    """A consensus tree and how the trees were compared.
+
+    *root_left_out* are the positions of the trees whose root does not count,
+    and *rooted_elsewhere* those of the trees whose root keeps a grouping they
+    share with the others from being counted. *as_rooted* is what the trees
+    give when every one is taken as it is written.
+    """
+
+    newick: str
+    compared_as: str
+    root_left_out: list[int]
+    rooted_elsewhere: list[int]
+    as_rooted: str
+
+
+def _majority_consensus(paths: list[Path]) -> Consensus:
+    """The majority-rule consensus of the trees, which does not depend on where a tree without a root begins.
+
+    Trees that all have a root are compared by their clades, because what
+    stands together below a node is what a root says. As soon as one tree has
+    none, all are compared by the splits of their branches, as Consense and ape
+    do: where such a tree begins is the choice of the program that wrote it.
+    """
     from Bio import Phylo
-    from Bio.Phylo import BaseTree
 
     trees = [Phylo.read(str(path), "newick") for path in paths]
     for path, tree in zip(paths, trees):
@@ -69,21 +184,40 @@ def _majority_consensus_newick(paths: list[Path]) -> str:
         raise ValueError("The trees do not all have the same taxa, so a majority-rule consensus cannot be built")
 
     everything = frozenset(taxa[0])
-    counts: dict[frozenset[str], list[float | None]] = {}
-    for tree in trees:
-        for names, length in _clades_of(tree).items():
-            counts.setdefault(names, []).append(length)
+    branches = [_branches_of(tree) for tree in trees]
+    as_rooted = _newick_of(branches, everything, rooted=True)
+    rooted = [index for index, tree in enumerate(trees) if _is_rooted(tree)]
+    if len(rooted) == len(trees):
+        return Consensus(as_rooted, "rooted trees", [], _rooted_elsewhere(branches, everything), as_rooted)
+    first = next(tree for index, tree in enumerate(trees) if index not in rooted)
+    splits = _newick_of(_without_a_root(trees, first), everything, rooted=False)
+    return Consensus(splits, "unrooted trees", rooted, [], as_rooted)
 
-    # Most supported first, then the widest, then by name, so that the choice between
-    # two clades that cannot both stand does not depend on the files' leaf order.
-    candidates = sorted(
-        (names for names in counts if names != everything),
-        key=lambda names: (len(counts[names]), len(names), tuple(sorted(names))),
-        reverse=True,
-    )
+
+def _newick_of(branches: list[dict[frozenset[str], float | None]], everything: frozenset[str], *, rooted: bool) -> str:
+    """The tree of the groupings that at least half of the trees hold, whose *branches* are given."""
+    from Bio import Phylo
+    from Bio.Phylo import BaseTree
+
+    counts: dict[frozenset[str], list[float | None]] = {}
+    for held in branches:
+        for names, length in held.items():
+            if len(names) > 1:
+                counts.setdefault(names, []).append(length)
+
+    def rank(names: frozenset[str]) -> tuple[int, int, tuple[str, ...]]:
+        """Most supported first, then the widest, then by name.
+
+        So the choice between two groupings that cannot both stand does not
+        depend on the files' leaf order, nor on where a tree without a root
+        begins: there the smaller side of a split stands for it.
+        """
+        shown = names if rooted else min(names, everything - names, key=lambda side: (len(side), sorted(side)))
+        return len(counts[names]), len(shown), tuple(sorted(shown))
+
     kept: list[frozenset[str]] = []
-    for names in candidates:
-        if len(counts[names]) < MAJORITY_CUTOFF * len(trees):
+    for names in sorted(counts, key=rank, reverse=True):
+        if len(counts[names]) < MAJORITY_CUTOFF * len(branches):
             break
         if all(names <= taken or taken <= names or not (names & taken) for taken in kept):
             kept.append(names)
@@ -95,11 +229,9 @@ def _majority_consensus_newick(paths: list[Path]) -> str:
         holder = min((other for other in children if names < other), key=len)
         children[holder].append(names)
 
-    gathered: dict[str, list[float | None]] = {name: [] for name in everything}
-    for tree in trees:
-        for leaf in tree.get_terminals():
-            gathered[leaf.name or ""].append(leaf.branch_length)
-    leaf_lengths = {name: _mean_length(lengths, len(trees)) for name, lengths in gathered.items()}
+    leaf_lengths = {
+        name: _mean_length([held.get(frozenset({name})) for held in branches], len(branches)) for name in everything
+    }
 
     def build(names: frozenset[str]) -> Any:
         clade = BaseTree.Clade()
@@ -110,7 +242,7 @@ def _majority_consensus_newick(paths: list[Path]) -> str:
             BaseTree.Clade(name=name, branch_length=leaf_lengths[name]) for name in sorted(names - covered)
         )
         if names != everything:
-            clade.confidence = 100.0 * len(counts[names]) / len(trees)
+            clade.confidence = 100.0 * len(counts[names]) / len(branches)
             clade.branch_length = _mean_length(counts[names], len(counts[names]))
         return clade
 
@@ -129,9 +261,10 @@ class PhylogeneticTreeBuilderNode(BaseNode):
     DESCRIPTION = (
         "Build phylogenetic trees using multiple methods with consensus from existing Newick outputs. "
         "majority builds the majority-rule consensus (clades in at least half of the trees, written as "
-        "the percentage of trees that hold them; all trees need the same taxa and no repeated leaf name); "
-        "first returns the first tree. support_count in the manifest counts trees identical to this one, "
-        "not clade support."
+        "the percentage of trees that hold them; all trees need the same taxa and no repeated leaf name). "
+        "A tree with three branches at its base has no root: as soon as one is among them, the trees are compared "
+        "without their roots. first returns the first tree. support_count in the manifest counts trees identical "
+        "to this one, not clade support."
     )
     SEARCH_ALIASES = [
         "phylo tree builder",
@@ -170,6 +303,17 @@ class PhylogeneticTreeBuilderNode(BaseNode):
             "hidden": {},
         }
 
+    @classmethod
+    def IS_CHANGED(cls, inputs: dict[str, Any]) -> Any:
+        """Something to tell a key by only where the root of a tree counted before and does not now."""
+        if str(inputs.get("consensus_method") or "majority") != "majority":
+            return None
+        try:
+            consensus = _majority_consensus([Path(path) for path in _split_text_list(inputs.get("tree_files"))])
+        except Exception:  # noqa: BLE001 - the step stops over the same trees and says why
+            return None
+        return None if consensus.newick == consensus.as_rooted else "compared without roots"
+
     async def run(self, **kwargs: Any) -> tuple[str, str]:
         context = kwargs.pop("context", None)
         tree_files = [Path(path) for path in _split_text_list(kwargs.get("tree_files"))]
@@ -197,12 +341,27 @@ class PhylogeneticTreeBuilderNode(BaseNode):
             )
 
         selected_index: int | None
+        comparison: dict[str, Any] = {}
         if consensus_method == "first":
             selected_newick = entries[0]["newick"]
             selected_index = 0
         else:
-            selected_newick = _majority_consensus_newick(tree_files)
+            consensus = _majority_consensus(tree_files)
+            selected_newick = consensus.newick
             selected_index = None
+            left_out, elsewhere = (
+                [str(tree_files[index]) for index in positions]
+                for positions in (consensus.root_left_out, consensus.rooted_elsewhere)
+            )
+            comparison = {
+                "compared_as": consensus.compared_as, "root_left_out": left_out, "rooted_elsewhere": elsewhere,
+            }
+            if context is not None:
+                context.log("info", f"Compared as {consensus.compared_as}")
+                for said, named in ((ROOT_LEFT_OUT, left_out), (ROOTED_ELSEWHERE, elsewhere)):
+                    if named:
+                        more = f" and {len(named) - 8} more" if len(named) > 8 else ""
+                        context.log("warn", said.format(trees=", ".join(Path(path).name for path in named[:8]) + more))
 
         for entry in entries:
             entry["support_count"] = counts[entry["newick"]]
@@ -216,6 +375,7 @@ class PhylogeneticTreeBuilderNode(BaseNode):
             json.dumps(
                 {
                     "consensus_method": consensus_method,
+                    **comparison,
                     "selected_tree_index": selected_index,
                     "tree_count": len(entries),
                     "trees": entries,

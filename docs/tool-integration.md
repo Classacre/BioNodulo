@@ -101,6 +101,13 @@ neither empty nor at its default (`without_unchanged_additions` in
 `bionodulo/execution/engine/node_policy.py`). The command must leave the
 option out in the same cases.
 
+A repair that changes the result raises `CACHE_VERSION`, and with it every
+stored result of the step, and of all steps behind it, is lost. When only some
+inputs gave a wrong result, let `IS_CHANGED(inputs)` return a text for those
+and `None` for all others instead: `None` adds nothing to the key. The same
+hook tells an empty input of `KEYED_WHEN_CHANGED` from its default where the
+two mean different things, as for the mitochondrial code of SnpEff.
+
 A node whose tool no channel has is marked `DEPRECATED` with a message that
 says so, never removed. The workflow check adds that message as a warning for
 each such step that will run, and the editor lists it under "Withdrawn steps"
@@ -211,6 +218,11 @@ column, and names the table, the column and how many there are. Look at what the
 program does with such a number before you leave it to the program: datamash,
 csvtk and bcftools refuse it, sort and join take the cell for an empty one, and
 others read the last column instead or write an empty result with exit code 0.
+For those the step looks into the file first, in `CHECK_FILES` of its class,
+which runs off the event loop before the program starts. `require_columns` in
+`bionodulo/nodes/table_columns.py` compares each row with the numbers asked for. Tell it what the program takes for a row and which packed files it reads:
+taxonkit takes a comment for a row, and Krona takes a gzip file for text.
+Numbers of samples in a VCF or a count table are looked at in the same way.
 
 A program can rewrite cells as well. csvtk keeps the value of every cell and
 writes its quotes anew, so its steps say that in the text of their table input

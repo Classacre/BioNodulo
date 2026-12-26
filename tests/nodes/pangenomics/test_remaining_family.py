@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shlex
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -717,6 +718,56 @@ def test_cactus_export_stops_before_hal2vg_when_the_reference_is_not_in_the_hal(
         assert f'ref_level "{missing}" is not a genome of this HAL file; use one of: Anc0 hg38 mm10' in done.stderr
         assert not graph.exists()
         assert not (step / "x").exists()
+
+
+NO_HAL_MODULES = """echo "Traceback (most recent call last):" >&2
+echo "ModuleNotFoundError: No module named 'hal'" >&2
+exit 1"""
+MAKES_A_HUB = '[ "$*" = --help ] && exit 0\nmkdir assemblyhub && echo "$*" > assemblyhub/hub.txt'
+
+
+@pytest.mark.parametrize(
+    ("programs", "problem"),
+    [
+        ({"hal2assemblyHub.py": NO_HAL_MODULES}, "hal2assemblyHub.py cannot start (ModuleNotFoundError: No module named 'hal')"),
+        ({"hal2assemblyHub.py": "exit 1"}, "hal2assemblyHub.py cannot start (it does not say why)"),
+        ({"hal2assemblyHub.py": MAKES_A_HUB}, "faToTwoBit is not installed"),
+        ({"hal2assemblyHub.py": MAKES_A_HUB, "faToTwoBit": "exit 0"}, None),
+    ],
+)
+def test_cactus_export_makes_a_hub_with_a_full_cactus_and_says_what_is_missing_without_one(
+    programs: dict[str, str], problem: str | None, tmp_path: Path
+) -> None:
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    for name, script in programs.items():
+        (folder / name).write_text(f"#!/bin/bash\n{script}\n", encoding="utf-8", newline="\n")
+        (folder / name).chmod(0o755)
+    hal = tmp_path / "in.hal"
+    hal.write_text("hal\n", encoding="utf-8")
+    step = tmp_path / "step"
+    step.mkdir()
+    command, _shown = render_command_for_run(
+        CactusExportNode, {"hal_file": hal.as_posix(), "format": "ah_selector", "output": step.as_posix()}
+    )
+
+    done = subprocess.run(
+        [posix_shell_program(), "-c", f'PATH="$PWD/bin:$PATH"\n{command}'],
+        cwd=tmp_path, capture_output=True, text=True, check=False,
+    )
+
+    if problem is None:
+        assert done.returncode == 0, done.stderr
+        with tarfile.open(step / "assemblyhub.tar") as hub:
+            made = hub.extractfile("assemblyhub/hub.txt")
+            assert made is not None and made.read().decode().split() == [
+                "--maxCores", "4", "--maxMemory", "8196M", "./jobStore", "alignment.hal", "assemblyhub",
+            ]
+    else:
+        assert done.returncode != 0
+        (sentence,) = done.stderr.strip().splitlines()
+        assert sentence.startswith(f"No assembly hub can be made, because {problem}: the Cactus package contains neither")
+        assert not (step / "assemblyhub.tar").exists()
 
 
 def test_cactus_export_validation_fails_closed() -> None:

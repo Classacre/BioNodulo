@@ -14,6 +14,7 @@ import re
 import shlex
 import signal
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -302,6 +303,36 @@ def _windows_system_program(name: str) -> str:
     folder and its working folder before System32.
     """
     return os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", name)
+
+
+# The longest path CreateProcess takes for a working folder: MAX_PATH without the
+# backslash and the NUL it adds. The system's long path setting does not change it.
+_WINDOWS_LONGEST_WORKING_FOLDER = 258
+
+
+def working_folder(folder: str | Path) -> str:
+    """*folder* as a program can be started in it.
+
+    On Windows a folder whose path is too long for that is named by its short
+    (8.3) name, which leads to the same place. A drive that keeps no short
+    names has none to offer: then an ``OSError`` says what is wrong, instead of
+    the system's "The directory name is invalid".
+    """
+    path = str(folder)
+    if sys.platform != "win32" or len(path) <= _WINDOWS_LONGEST_WORKING_FOLDER:
+        return path
+    import ctypes
+
+    prefix = "" if path.startswith("\\\\?\\") else "\\\\?\\"
+    name = ctypes.create_unicode_buffer(32768)
+    if ctypes.windll.kernel32.GetShortPathNameW(prefix + path, name, len(name)):
+        short = name.value.removeprefix("\\\\?\\")
+        if len(short) <= _WINDOWS_LONGEST_WORKING_FOLDER:
+            return short
+    raise OSError(
+        f"Windows starts no program in a folder whose path is longer than {_WINDOWS_LONGEST_WORKING_FOLDER} "
+        f"characters, and this one has {len(path)}: {path}. Move the workspace to a folder with a shorter path."
+    )
 
 
 async def _terminate_process(process: "asyncio.subprocess.Process") -> None:
@@ -624,7 +655,7 @@ async def run_subprocess(
                 shell_kwargs["executable"] = "/bin/bash"
             process = await asyncio.create_subprocess_shell(
                 cmd,
-                cwd=str(cwd) if cwd else None,
+                cwd=working_folder(cwd) if cwd else None,
                 env=merged_env,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -634,7 +665,7 @@ async def run_subprocess(
         else:
             process = await asyncio.create_subprocess_exec(
                 *(str(part) for part in cmd),
-                cwd=str(cwd) if cwd else None,
+                cwd=working_folder(cwd) if cwd else None,
                 env=merged_env,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

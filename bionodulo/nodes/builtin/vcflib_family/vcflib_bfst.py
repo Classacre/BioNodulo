@@ -27,6 +27,7 @@ class VcflibBfstNode(VcflibBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_bfst.out',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '1.0.15-samples'
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['bFst']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -36,8 +37,8 @@ class VcflibBfstNode(VcflibBase):
         return {
             "required": {
                 'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
-                "target": ('STRING', {'description': 'a zero bases comma separated list of target individuals corrisponding to VCF columns', 'default': ''}),
-                "background": ('STRING', {'description': 'a zero bases comma separated list of background individuals corrisponding to VCF columns', 'default': ''}),
+                "target": ('STRING', {'description': 'numbers of the target samples, separated by commas. They count the samples of the VCF from 0, so the first one is 0', 'default': ''}),
+                "background": ('STRING', {'description': 'numbers of the background samples, separated by commas. They count the samples of the VCF from 0, so the first one is 0', 'default': ''}),
                 "deltaaf": ('STRING', {'description': 'skip sites were the difference in allele frequency is less than deltaaf', 'default': ''}),
             },
             "optional": {
@@ -81,3 +82,5 @@ class VcflibBfstNode(VcflibBase):
                 command.extend([token, str(value)])
         command.extend(['--file', str(inputs.get('input', ""))])
         return command
+
+    SAMPLE_LISTS = ("target", "background")

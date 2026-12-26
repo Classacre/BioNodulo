@@ -16,16 +16,20 @@ desktop/
     src/
       main.rs          Binary entry; suppresses the extra console window on Windows
       lib.rs           App builder, plugins, setup, the start / restart / failure paths
-      main_window.rs   Main window: first page, light or dark, hidden until painted, title, close
+      main_window.rs   Main window: first page, light or dark, hidden until painted, title, save
+      leaving.rs       The way out, from every side: ask, save, close, stop the backend, end
+      macos_quit.rs    What macOS asks an app that is to quit (menu, Dock, Cmd+Q, end of session)
       editor_theme.js  Asked of the editor's page: the light or dark theme saved in it
       command_list.rs  The one list of commands; build.rs and lib.rs both read it
       commands.rs      #[tauri::command] handlers for the bundled pages and the editor
       supervisor.rs    Spawn, watch and stop the backend; health wait, startup state, logs
+      processes.rs     The tools a backend started, and a backend an earlier run left behind
       failure.rs       Classify a failed start (headline, detail, suggested fix)
       log_mask.rs      Mask credentials in every log line the shell keeps or shows
       backend_log.rs   backend.log in the platform log directory, with rotation
       provision.rs     The venv on this computer: build, install, verify; the dependency stamp;
-                       the setup events the pages follow
+                       the setup events the pages follow; the environment variables of every
+                       program the shell starts; the runtime an AppImage keeps
       wsl.rs           Private WSL2 distribution for local execution on Windows: readiness,
                        setup, the engine install, starting and stopping the backend in it
       download.rs      A file fetched straight to disk and accepted only with its pinned SHA-256
@@ -259,6 +263,23 @@ sources are in the install directory, which a standard user cannot write to.
 Only the backend itself uses it: the tools it starts do not inherit the
 variable.
 
+An AppImage is mounted under another folder name at each start, so nothing that
+lasts may name a file in it. Its interpreter and backend are copied into
+`appimage-runtime/` in the app data directory, once per AppImage (told by the
+version and by the size and time of the file), and the environment is built from
+that copy and the backend runs from it. The second start and every later one
+need no internet. `uv` and `cloudflared` are used from the mount.
+
+Every program the shell starts (uv, the check of the environment, the backend,
+`wsl.exe`) gets its environment from one place, `clean_environment` in
+`provision.rs`. It takes out the variables with which another Python or uv on the
+computer would lead ours astray, `PYTHONHOME` first of all, and, in an AppImage,
+the folders of the mount, which its start script puts in front of `PATH`,
+`LD_LIBRARY_PATH` and others for the window. It sets `PYTHONUTF8=1`: on Windows a
+pipe takes the code page of the system otherwise, and the backend, which prints
+the path of the workspace, would not start for a person whose user name that code
+page does not hold. The tools of a workflow inherit both.
+
 ### Setup events
 
 Building or updating an environment tells the bundled pages two kinds of
@@ -455,7 +476,45 @@ first) and ends `wsl.exe`. For the same reason a start under WSL2 first looks
 inside the distribution for a backend of ours that is still listening on the
 home or the temporary port (after a crash of the shell, or a restart of the WSL
 service) and ends it the same way, instead of finding its own home port taken.
-On macOS and Linux stopping sends SIGTERM, then SIGKILL after 10 s.
+On macOS and Linux stopping sends SIGTERM and, after 10 s, SIGKILL to the
+backend and to every process it started: tools run in sessions of their own and
+would go on without it. There the backend is also started with
+`--stop-when-stdin-closes`: the shell holds the other end of its standard input,
+the system closes that when the shell is gone, however it went, and the backend
+then ends itself and its tools as after SIGTERM. A start looks for a backend
+that an earlier run left all the same (`processes.rs`), because earlier versions
+left one at every Quit on macOS: a process whose arguments are those of this
+person's backend on the home or the temporary port, and whose shell is gone, is
+ended with its tools. Any other program on the port is asked about as described
+above, and never touched.
+
+### Leaving the app
+
+Every way out runs the same steps (`leaving.rs`): ask when a workflow runs on
+this computer, let the editor save (at most about 1.3 s), close the windows,
+stop the backend and its tools, end.
+
+- **Asked** are the close button and, on macOS, Quit in the menu and the Dock and
+  Cmd+Q. The shell asks the backend for its queue (`GET /api/queue`, at most 3 s).
+  When a run is running or waiting, a native dialog says what is lost and what is
+  kept, in the words of the question before an update; "Keep open" changes
+  nothing. When nothing runs, or the backend does not answer, there is no
+  question. Runs on the cloud are not in that queue and go on.
+- **Not asked** is the end of the session (log out, restart, shut down) or a
+  SIGTERM or SIGINT: the system does not wait for a person, and a question that
+  is open at that moment is passed over. On Windows the app hears of it only when
+  the session is ending, and gives the editor 0.3 s to send what it holds.
+- An update asks its own question and stops the backend itself.
+
+Windows opened beside the main one (a report, a picture) close with it. A start
+of the app, or a link, that arrives while the app is on its way out opens it
+again once it has ended.
+
+macOS asks an application whether it may terminate
+(`applicationShouldTerminate:`), and the window library of Tauri 2.11 (tao 0.35)
+does not answer; the process then ends where it stands. `macos_quit.rs` adds the
+answer to its delegate. If a later version brings its own, `shell.log` says so at
+start, and that file has to go.
 
 ## Development
 
@@ -543,6 +602,13 @@ the version bump. Without it the release has no notes, and the run says so in a
 warning.
 The "Desktop shell" job of `ci.yml` runs the packaging script tests, the page
 tests (`npm run test:frontend`) and the Rust unit tests (`cargo test --lib`).
+It and the "Windows" and "macOS" jobs then run `tests/start_and_leave.rs`: the
+built app, with its window, the bundled Python and uv and a stand-in for the
+backend, is started and left in every way listed under "Leaving the app", killed,
+started over a backend that was left behind, and started twice to see that the
+environment is built once, on Linux also under the changing mount of an
+AppImage. It opens windows and, on Windows, uses the data folder of the installed
+app (it refuses to run when there is one), so leave it to CI.
 
 **Signing status:**
 

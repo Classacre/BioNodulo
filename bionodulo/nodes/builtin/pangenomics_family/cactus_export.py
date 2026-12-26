@@ -16,6 +16,19 @@ for name in "${names[@]}"; do
   exit 1
 done"""
 
+# The Cactus package holds the script without the modules it imports (setup.py installs src only) and without the UCSC
+# program it calls. A full release (bin on PATH, lib on PYTHONPATH) has the modules, so the script itself is asked.
+_CHECK_HUB = r"""if ! said=$(hal2assemblyHub.py --help 2>&1 >/dev/null </dev/null); then
+  said=${said##*$'\n'}
+  problem="hal2assemblyHub.py cannot start (${said:-it does not say why})"
+elif ! command -v faToTwoBit >/dev/null; then
+  problem="faToTwoBit is not installed"
+else
+  exit 0
+fi
+printf "No assembly hub can be made, because %s: the Cactus package contains neither the hal Python modules nor faToTwoBit, so start BioNodulo with a full Cactus release on PATH and PYTHONPATH and faToTwoBit of the UCSC tools on PATH, or export MAF or VG.\n" "$problem" >&2
+exit 1"""
+
 
 class CactusExportNode(PangenomicsCommandContract):
     """Export Cactus HAL alignments to Galaxy-supported downstream formats."""
@@ -134,6 +147,11 @@ class CactusExportNode(PangenomicsCommandContract):
             assert isinstance(max_cores, int)
             assert isinstance(max_memory, int)
             cmd.extend([
+                "bash",
+                "-c",
+                _CHECK_HUB,
+                "check_hub",
+                "&&",
                 "hal2assemblyHub.py",
                 "--maxCores",
                 str(max_cores),

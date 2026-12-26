@@ -8,6 +8,14 @@ _PHASED_VCF = "Input VCF file, phased and bgzipped, with its .tbi index beside i
 LOST_HAPLOTYPE = "cannot give a right result: vcflib 1.0.13 to 1.0.15 lose the second haplotype of every sample, so it"
 
 
+def samples(which: str) -> dict[str, Any]:
+    """An input that lists samples by number. VcflibBase.CHECK_FILES compares the numbers with the VCF."""
+    return {
+        "description": f"numbers of the {which} samples, separated by commas. They count the samples of the VCF from 0, so the "
+                       "first one is 0",
+    }
+
+
 def _table_by_f(description: str) -> dict[str, Any]:
     """A command that reads its table only through -f. A path typed into the older input ``f`` still comes first."""
     return {
@@ -35,16 +43,30 @@ def _second_file(first: str, second: str, name: str = "input2") -> dict[str, Any
 
 
 CORRECTIONS: dict[str, dict[str, Any]] = {
+    "vcflib_abba_baba": {
+        "inputs": {
+            "tree": {
+                "description": "numbers of four samples, separated by commas, from the most basal to the most derived. They "
+                               "count the samples of the VCF from 0, so the first one is 0",
+            },
+        },
+        "cache": "1.0.15-samples",
+        "members": 'SAMPLE_LISTS = ("tree",)',
+    },
     "vcflib_bfst": {
         "description": "bFst is a Bayesian approach to Fst that accounts for genotype uncertainty by using genotype "
                        "likelihoods. In 1.0.15 columns 3 and 4 of its table hold the background group and columns 5 and 6 "
                        "the target group.",
+        "inputs": {"target": samples("target"), "background": samples("background")},
+        "cache": "1.0.15-samples",
+        "members": 'SAMPLE_LISTS = ("target", "background")',
     },
     "vcflib_genotypesummary": {
         "description": "Counts the genotypes of each target individual over the bi-allelic SNVs and indels: not called, "
                        "homozygous reference, heterozygous and homozygous alternate.",
-        "inputs": {"ancestral": {"switch": True}},
-        "cache": "1.0.15-switch",
+        "inputs": {"target": samples("target"), "ancestral": {"switch": True}},
+        "cache": "1.0.15-samples",
+        "members": 'SAMPLE_LISTS = ("target",)',
     },
     "vcflib_haplrt": {
         "description": "HapLRT is a likelihood ratio test for haplotype lengths. The lengths are modeled with an exponential "
@@ -95,15 +117,25 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         },
     },
     "vcflib_pfst": {
-        "cache": "1.0.15-switch",
+        "inputs": {"target": samples("target"), "background": samples("background")},
+        "cache": "1.0.15-samples",
+        "members": 'SAMPLE_LISTS = ("target", "background")',
+    },
+    "vcflib_popstats": {
+        "inputs": {"target": samples("target")},
+        "cache": "1.0.15-samples",
+        "members": 'SAMPLE_LISTS = ("target",)',
     },
     "vcflib_pvst": {
         "description": "pVst calculates vst, a measure of CNV stratification. In 1.0.15 the table lists the copy numbers of "
                        "the background group before those of the target group.",
         "inputs": {
+            "target": samples("target"),
+            "background": samples("background"),
             "cpu": {"no_effect": "with more than one CPU the tool leaves out the last records, so it always runs with one"},
         },
-        "cache": "1.0.15-records",
+        "cache": "1.0.15-samples",
+        "members": 'SAMPLE_LISTS = ("target", "background")',
     },
     "vcflib_segmentfst": _table_by_f("Output of wcFst"),
     "vcflib_segmentihs": {

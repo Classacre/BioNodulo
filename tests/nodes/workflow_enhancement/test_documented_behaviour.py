@@ -17,6 +17,7 @@ from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.artifact_semantics import ArtifactValidationError, validate_artifact_semantics
 from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
 from tests.support.builtin_registry import builtin_node_class
+from tests.support.step_keys import step_key, without_own_is_changed
 
 
 def _context(tmp_path: Path, node_id: str = "node", run_id: str = "run-1", **extra: Any) -> SimpleNamespace:
@@ -617,6 +618,144 @@ async def test_a_bgzipped_fasta_is_unpacked_like_a_gzipped_one(tmp_path: Path) -
     assert answer["checks"]["detected_format"] == "fasta"
     assert answer["passed"] is True
     assert answer["checks"]["record_count"] == 1
+
+
+async def _check_files(data: Any, expected_format: str, **settings: Any) -> dict[str, Any]:
+    _, passed, report, _, _ = await _run(
+        "data_validator", input=data, expected_format=expected_format, fail_on_error=False, **settings
+    )
+    answer = json.loads(report)
+    assert answer["passed"] is passed
+    return answer
+
+
+GOOD_FILES = {
+    "fasta": b">a\nACGT\n",
+    "fastq": b"@r\nACGT\n+\nIIII\n",
+    "vcf": b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n1\t1\t.\tA\tC\t.\t.\t.\n",
+    "bam": b"BAM\1rest",
+    "csv": b"a,b\n1,2\n",
+    "tsv": b"a\tb\n1\t2\n",
+    "json": b'[{"a": 1}, {"a": 2}]',
+    "yaml": b"- a: 1\n- a: 2\n",
+    "text": b"one line\n",
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("expected_format", [*GOOD_FILES, "auto", "directory"])
+async def test_every_file_of_a_list_is_opened_in_every_format(tmp_path: Path, expected_format: str) -> None:
+    offered = builtin_node_class("data_validator").INPUT_TYPES()["optional"]["expected_format"][0]
+    assert {*GOOD_FILES, "auto", "directory"} == set(offered)
+    if expected_format == "directory":
+        good = tmp_path / "good"
+        good.mkdir()
+    else:
+        ending = "json" if expected_format == "auto" else expected_format
+        good = tmp_path / f"good.{ending}"
+        good.write_bytes(GOOD_FILES[ending])
+    missing = tmp_path / "missing.json"
+
+    for listed in ([str(good), str(good)], [[str(good)], [str(good)]], (good, good)):
+        assert (await _check_files(listed, expected_format))["errors"] == []
+    for listed, position in (([str(good), str(missing)], 2), ([str(missing)], 1), ([[str(good), str(missing)]], 2)):
+        answer = await _check_files(listed, expected_format)
+        assert answer["errors"] == [f"Input {position} ({missing}): File not found: {missing}"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("expected_format", "broken", "reason"),
+    [
+        ("json", b"{not json", "JSON validation error"),
+        ("yaml", b"a: [1", "YAML validation error"),
+        ("json", b"", "JSON validation error"),
+        ("json", gzip.compress(b"[1, 2, 3]")[:-6], "The file cannot be read"),
+        ("yaml", gzip.compress(b"- 1\n")[:-6], "YAML validation error"),
+        ("json", b"[" * 200_000, "The file cannot be read"),
+    ],
+    ids=["no JSON", "no YAML", "empty", "cut-off JSON", "cut-off YAML", "nested too deep"],
+)
+async def test_a_broken_file_among_json_or_yaml_files_fails_with_its_name(
+    tmp_path: Path, expected_format: str, broken: bytes, reason: str
+) -> None:
+    good = tmp_path / f"good.{expected_format}"
+    good.write_bytes(GOOD_FILES[expected_format])
+    bad = tmp_path / (f"bad.{expected_format}.gz" if broken[:1] == b"\x1f" else f"bad.{expected_format}")
+    bad.write_bytes(broken)
+
+    listed = await _check_files([str(good), str(bad)], expected_format, min_records=1)
+    alone = await _check_files(str(bad), expected_format)
+
+    ((message,), (single,)) = listed["errors"], alone["errors"]
+    assert message.startswith(f"Input 2 ({bad}): {reason}") and single.startswith(reason)
+    with pytest.raises(RuntimeError, match="bad"):
+        await _run("data_validator", input=[str(good), str(bad)], expected_format=expected_format)
+
+
+@pytest.mark.asyncio
+async def test_a_gap_in_a_list_of_files_is_no_file_and_does_not_pass(tmp_path: Path) -> None:
+    good = tmp_path / "good.json"
+    good.write_bytes(GOOD_FILES["json"])
+
+    for expected_format in ("json", "auto"):
+        assert (await _check_files([str(good), None], expected_format))["errors"] == [
+            "Input 2 (None): This entry of the list is not a file"
+        ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("data", [["n/a", "liver", "Homo sapiens"], [1, "liver", None], [{"path": "/data/a.fq"}]])
+async def test_a_list_that_is_the_data_itself_is_still_checked_as_data(tmp_path: Path, data: list[Any]) -> None:
+    context = _context(tmp_path, "check")
+
+    answer = await _check_files(data, "json", min_records=len(data), context=context)
+
+    assert answer["passed"] is True and answer["checks"]["record_count"] == len(data)
+    said = ["No entry of the list is the name of a file: the list itself was checked, as data"]
+    said = said if all(isinstance(entry, str) for entry in data) else []
+    assert answer["warnings"] == said == [message for level, message in context.logs if level == "warning"]
+
+
+@pytest.mark.asyncio
+async def test_records_and_fields_are_counted_in_each_file_of_a_json_list(tmp_path: Path) -> None:
+    rows, more, one = tmp_path / "rows.json", tmp_path / "more.json", tmp_path / "one.json"
+    rows.write_text('[{"a": 1}, {"a": 2}]', encoding="utf-8")
+    more.write_text('[{"a": 3, "b": 4}]', encoding="utf-8")
+    one.write_text('{"a": 1}', encoding="utf-8")
+    several = [str(rows), str(more)]
+
+    assert (await _check_files(several, "json", min_records=3))["checks"]["record_count"] == 3
+    assert (await _check_files(several, "json", min_records=4))["errors"] == ["Too few records: 3 (min: 4)"]
+    assert (await _check_files([str(one)], "json", min_records=1))["errors"] == [
+        "min_records cannot be checked for json: it has no record count"
+    ]
+    assert (await _check_files(several, "json", required_fields="b"))["errors"] == [
+        f"Input 1 ({rows}): Missing required fields: ['b']"
+    ]
+
+
+def test_only_the_results_of_lists_that_were_not_opened_are_lost(tmp_path: Path) -> None:
+    """Behind this step stand assemblies that take days: a check whose answer cannot have changed keeps its key."""
+    served = builtin_node_class("data_validator")
+    before = without_own_is_changed(served)
+    files = []
+    for name in ("a.json", "b.json"):
+        (tmp_path / name).write_text("[1]", encoding="utf-8")
+        files.append(str(tmp_path / name))
+
+    def moved(data: Any, expected_format: str) -> bool:
+        values = {"input": data, "expected_format": expected_format}
+        keys = [step_key(tmp_path, node_class, **values) for node_class in (before, served)]
+        assert None not in keys
+        return keys[0] != keys[1]
+
+    for data, expected_format in ((files, "json"), (files, "yaml"), ([files], "auto"), ([files[0], None], "auto")):
+        assert moved(data, expected_format), (data, expected_format)
+    for data, expected_format in (
+        (files[0], "json"), (files, "auto"), (files, "text"), (["x", "y"], "json"), ({"a": 1}, "json"),
+    ):
+        assert not moved(data, expected_format), (data, expected_format)
 
 
 # --- notification -------------------------------------------------------------

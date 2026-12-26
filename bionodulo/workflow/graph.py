@@ -596,7 +596,7 @@ class WorkflowGraph:
 
         running = {node_id: node for node_id, node in self.nodes.items() if not self.is_ui_only(node_id)}
         links = [*(link.ref for link in self.links), *self.unreadable_edges]
-        return control_bodies(running, links, self.node_class, self.reads_loop_state)
+        return control_bodies(running, links, self.node_class, self.reads_loop_state, self.list_input_names)
 
     @cached_property
     def feedback_links(self) -> list[Link]:
