@@ -11,7 +11,7 @@ use tauri::window::Color;
 use tauri::{App, AppHandle, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_window_state::{StateFlags, WindowExt};
 
-use crate::settings;
+use crate::{leaving, settings};
 
 pub const LABEL: &str = "main";
 const APP_TITLE: &str = "BioNodulo";
@@ -26,8 +26,6 @@ const THEME_KEY: &str = "editorTheme";
 /// Shown even if the first page never reports that it finished loading.
 const SHOW_AT_THE_LATEST: Duration = Duration::from_secs(3);
 
-/// Set once the editor has been asked to save before the window closes.
-static CLOSE_FLUSHED: AtomicBool = AtomicBool::new(false);
 /// Set once the window has been shown for the first time.
 static REVEALED: AtomicBool = AtomicBool::new(false);
 /// How long the page gets to run a script of the shell, such as the one that
@@ -72,26 +70,13 @@ pub fn window_title(document_title: &str) -> &str {
     }
 }
 
-/// Whether closing should first let the page save: only the editor (served by
-/// the backend) has anything to save, and only once.
-pub fn close_needs_flush(
-    already_flushed: bool,
-    page_url: Option<&str>,
-    backend_origin: Option<&str>,
-) -> bool {
-    if already_flushed {
-        return false;
-    }
+/// Whether the page has anything to save before the backend goes away: only
+/// the editor, served by the backend, has.
+pub fn page_needs_save(page_url: Option<&str>, backend_origin: Option<&str>) -> bool {
     match (page_url.and_then(|u| tauri::Url::parse(u).ok()), backend_origin) {
         (Some(url), Some(origin)) => crate::security::origin_of(&url).as_deref() == Some(origin),
         _ => false,
     }
-}
-
-/// Whether the page has anything to save before the backend goes away: only
-/// the editor, served by the backend, has.
-pub fn page_needs_save(page_url: Option<&str>, backend_origin: Option<&str>) -> bool {
-    close_needs_flush(false, page_url, backend_origin)
 }
 
 /// The appearance the settings ask for; `None` leaves it to the system.
@@ -237,17 +222,15 @@ pub fn build(app: &App, page: &str) -> tauri::Result<WebviewWindow> {
         reveal(&late);
     });
 
-    let closing = window.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
-            let page = closing.url().ok().map(|u| u.to_string());
-            let origin = crate::backend_origin_opt();
-            if close_needs_flush(CLOSE_FLUSHED.load(Ordering::SeqCst), page.as_deref(), origin.as_deref()) {
-                CLOSE_FLUSHED.store(true, Ordering::SeqCst);
-                api.prevent_close();
-                flush_then_close(closing.clone());
-            }
+    let handle = app.handle().clone();
+    window.on_window_event(move |event| match event {
+        // The way out closes the window again once it is decided and saved.
+        WindowEvent::CloseRequested { api, .. } if !leaving::decided() => {
+            api.prevent_close();
+            leaving::ask_to_leave(&handle);
         }
+        WindowEvent::Destroyed => leaving::close_other_windows(&handle),
+        _ => {}
     });
     Ok(window)
 }
@@ -262,23 +245,28 @@ pub fn reveal(window: &WebviewWindow) {
     let _ = window.show();
 }
 
-/// Let the editor send what it has not saved yet, then close for real.
-fn flush_then_close(window: WebviewWindow) {
-    tauri::async_runtime::spawn(async move {
-        let_page_save(&window).await;
-        let _ = window.close();
-    });
-}
-
-/// Give the editor in the main window the same save as closing it, while its
-/// backend still runs: an update stops the backend and ends the app without
-/// the page ever going away on its own. Returns at once for any other page.
+/// Let the editor in the main window send what it has not saved yet, while its
+/// backend still runs. Every way out goes through here: neither closing the
+/// window nor an update lets the page go away on its own. Returns at once for
+/// any other page.
 pub async fn let_editor_save(app: &AppHandle) {
     let Some(window) = app.get_webview_window(LABEL) else {
         return;
     };
     if shows_editor(&window) {
         let_page_save(&window).await;
+    }
+}
+
+/// The same save when the process may not go on until it is done: Windows ends
+/// the session, and waits only while the app is still handling that message.
+/// No answer can come in the meantime, so the page just gets the time.
+pub fn save_without_waiting(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(LABEL).filter(shows_editor) else {
+        return;
+    };
+    if window.eval(FLUSH_PAGE_SCRIPT).is_ok() {
+        std::thread::sleep(FLUSH_SEND_WAIT);
     }
 }
 
@@ -338,19 +326,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_editor_is_given_time_to_save_and_only_once() {
-        let origin = Some("http://127.0.0.1:8188");
-        assert!(close_needs_flush(false, Some("http://127.0.0.1:8188/?tab=1"), origin));
-        assert!(!close_needs_flush(true, Some("http://127.0.0.1:8188/"), origin));
-        assert!(!close_needs_flush(false, Some("http://tauri.localhost/loading.html"), origin));
-        assert!(!close_needs_flush(false, Some("tauri://localhost/error.html"), origin));
-        assert!(!close_needs_flush(false, Some("http://127.0.0.1:9999/"), origin));
-        assert!(!close_needs_flush(false, Some("http://127.0.0.1:8188/"), None));
-        assert!(!close_needs_flush(false, None, origin));
-    }
-
-    #[test]
-    fn only_the_editor_is_asked_to_save_before_an_update() {
+    fn only_the_editor_is_asked_to_save() {
         let origin = Some("http://127.0.0.1:8188");
         assert!(page_needs_save(Some("http://127.0.0.1:8188/?tab=1"), origin));
         assert!(page_needs_save(Some("http://127.0.0.1:8188/"), origin));
@@ -405,6 +381,20 @@ mod tests {
         assert!(build.contains("if editor {\n                        learn_theme(window);"), "{build}");
         assert!(body("fn learn_theme(").contains("follow_system(&window);"));
         assert!(body("async fn let_page_save(").contains("keep_theme("));
+    }
+
+    /// Closing goes through the way out, which asks and saves, until that has
+    /// decided; and the windows beside the main one go with it.
+    #[test]
+    fn closing_the_window_goes_through_the_way_out() {
+        let source = include_str!("main_window.rs").replace("\r\n", "\n");
+        let build = &source[source.find("pub fn build(").unwrap()..source.find("pub fn reveal(").unwrap()];
+        assert!(build.contains("WindowEvent::CloseRequested { api, .. } if !leaving::decided()"), "{build}");
+        assert!(
+            build.contains("api.prevent_close();\n            leaving::ask_to_leave(&handle);"),
+            "{build}"
+        );
+        assert!(build.contains("WindowEvent::Destroyed => leaving::close_other_windows(&handle)"), "{build}");
     }
 
     #[test]

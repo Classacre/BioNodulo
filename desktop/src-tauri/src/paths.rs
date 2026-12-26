@@ -67,6 +67,7 @@ pub fn venv_is_usable_against(venv: &Path, bundled: &Path) -> bool {
     }
     let mut cmd = std::process::Command::new(&python);
     cmd.arg("--version");
+    crate::provision::clean_environment(&mut cmd);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -168,11 +169,43 @@ pub fn data_root(app: &AppHandle) -> PathBuf {
     app.path().app_data_dir().expect("app_data_dir unavailable")
 }
 
+/// Where the AppImage this app was started from is mounted; `None` for every
+/// other installation. The two variables alone do not say so: a program that
+/// another AppImage has started inherits them.
+pub fn appimage_mount() -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    std::env::var_os("APPIMAGE")?;
+    let mount = std::env::var_os("APPDIR")?.into_string().ok()?;
+    let exe = std::env::current_exe().ok()?;
+    exe.starts_with(Path::new(&mount).canonicalize().ok()?).then_some(mount)
+}
+
+/// The bundled folders that the Python environment and the backend run from.
+pub const RUNTIME_FOLDERS: [&str; 2] = ["python-embedded", "bionodulo-backend"];
+
+/// Where those folders are. An AppImage is mounted under another name at each
+/// start, and an environment made from an interpreter in there would be dead
+/// at the next one, so an AppImage works from the copy that
+/// `provision::keep_appimage_runtime` keeps in the data folder.
+fn runtime_root(app: &AppHandle) -> PathBuf {
+    if appimage_mount().is_some() {
+        appimage_runtime_path(app)
+    } else {
+        resources_root(app)
+    }
+}
+
+pub fn appimage_runtime_path(app: &AppHandle) -> PathBuf {
+    data_root(app).join("appimage-runtime")
+}
+
 pub fn backend_path(app: &AppHandle) -> PathBuf {
     if is_dev() {
         dev_assets_root().join("bionodulo-backend")
     } else {
-        resources_root(app).join("bionodulo-backend")
+        runtime_root(app).join("bionodulo-backend")
     }
 }
 
@@ -184,7 +217,7 @@ pub fn embedded_python_dir(app: &AppHandle) -> PathBuf {
     if is_dev() {
         dev_assets_root().join("python-embedded").join(os_key())
     } else {
-        resources_root(app).join("python-embedded")
+        runtime_root(app).join("python-embedded")
     }
 }
 
