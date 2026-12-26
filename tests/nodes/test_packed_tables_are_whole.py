@@ -54,6 +54,8 @@ OTHERS: dict[str, tuple[str, ...]] = {
     "seqtk_subseq": ("regions",),
     "vcflib_vcf2tsv": ("input",),
     "vcflib_vcfecho": ("input",),
+    "vcflib_vcfintersect": ("intersect_vcf", "union_vcf"),
+    "vcflib_vcfroc": ("truth_vcf",),
 }
 LISTS = {"bedtools_unionbedgraph": "inputs", "bedtools_intersectbed": "inputB"}
 CASES = [(step, name) for step, names in OTHERS.items() for name in names]
@@ -129,7 +131,10 @@ def test_other_steps_whose_program_goes_on_without_a_word(step: str, name: str, 
 
 
 def test_all_steps_of_bedtools_and_vcflib_take_part() -> None:
-    """The families name the types of their inputs, so a new step of theirs is checked without a word of its own."""
+    """The families name the types of their inputs, so a new step of theirs needs no word of its own for those.
+
+    An input that is declared as STRING and holds the path of a table has to be named in PACKED_TABLES of the step.
+    """
     for step, node in shared_builtin_registry().all().items():
         if step.startswith(("bedtools_", "vcflib_")) and node.__module__.split(".")[-2] in ("bedtools_family", "vcflib_family"):
             assert issubclass(node, UnpacksTablesNode) and "FILE" in node.PACKED_TABLE_TYPES, step

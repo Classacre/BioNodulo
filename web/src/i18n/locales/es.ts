@@ -1696,7 +1696,7 @@ const es = {
     run: 'Ejecutar',
     stoppedTitle: 'Detenido. No se ha iniciado ninguna ejecución.',
     stoppedMessage: '{{name}} ya se estaba enviando y llegará a tus archivos en la nube.',
-    whereFound: 'Si reinicias la aplicación, encontrarás esta ejecución en tu cuenta en la nube, en el sitio web.',
+    whereFound: 'Si reinicias la aplicación, encontrarás esta ejecución en el editor en la nube: su panel Ejecuciones muestra las más recientes. El editor en la nube se abre desde tu cuenta en la nube.',
     openAccount: 'Abrir la cuenta en la nube',
     accountChanged: 'Mientras tanto cerraste la sesión o cambiaste de cuenta. No se ha iniciado ninguna ejecución. Pulsa Ejecutar en la nube otra vez.',
   },
@@ -2671,7 +2671,7 @@ const es = {
     },
     formatsLabel: 'Formato de archivo',
     formatHelp: {
-      image: 'Una imagen PNG del flujo de trabajo que lleva dentro el flujo completo: suéltala en el lienzo o impórtala para volver a abrirlo.',
+      image: 'Una imagen PNG del flujo de trabajo que lleva dentro el flujo completo: suéltala en el lienzo o impórtala para volver a abrirlo. Las contraseñas y claves escritas en sus pasos también están en el archivo.',
       json: 'El flujo de trabajo tal como lo guarda BioNodulo. Importar lo vuelve a abrir.',
       snakemake: 'Admite FastQC a MultiQC con un archivo de entrada. Indica la clave generada <nodo>_input con --config e instala las herramientas antes de ejecutar.',
       nextflow: 'Admite FastQC a MultiQC con un archivo de entrada. Indica el argumento generado --<nodo>_input e instala las herramientas antes de ejecutar.',
