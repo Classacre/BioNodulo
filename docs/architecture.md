@@ -2181,6 +2181,9 @@ unpack, cut, paste, duplicate, Alt+drag, snippets and templates
   that names steps has to be added there. A Retry step beside a new subgraph
   lists the subgraph as well as the step that went into it, since the engine
   tries the steps of a level again.
+  A name that leads nowhere, as in workflows opened from the gallery by an older
+  version, is a warning of the workflow check (`_warn_of_names_without_a_step` in
+  `bionodulo/workflow/validation.py`), which Issues shows on the step.
 - A comment keeps the place its step had when it was written. `findStep` finds
   the step from it, wherever it is now, so nothing has to be written, and an Undo
   has nothing to take back.
