@@ -4,7 +4,7 @@
 // says so, and switching one off clears both.
 import type { WorkflowNode } from '../../../types';
 
-export type NodeFlag = 'muted' | 'bypassed' | 'pinned' | 'output';
+export type NodeFlag = 'muted' | 'bypassed' | 'pinned';
 
 type TemplateMeta = Record<string, unknown>;
 

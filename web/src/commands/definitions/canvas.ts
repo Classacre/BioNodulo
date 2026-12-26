@@ -48,7 +48,6 @@ export const CANVAS_COMMANDS: Command[] = [
   nodeCommand('canvas.enterSubgraph', 'canvas.subgraphEnter', View, (actions, id) => actions.enterSubgraph(id)),
   nodeCommand('canvas.unpackSubgraph', 'canvas.subgraphUnpack', Edit, (actions, id) => actions.unpackSubgraph(id)),
   menuCommand('canvas.convertToSubgraph', 'canvas.subgraphConvertSelection', Edit, actions => actions.convertSelectionToSubgraph()),
-  nodeCommand('canvas.setOutput', 'canvas.menu.setOutput', Edit, (actions, id) => actions.toggleFlag([id], 'output')),
   nodeCommand('canvas.selectGroupContents', 'canvas.group.selectContents', Edit, (actions, id) => actions.selectGroupContents(id)),
   nodeCommand('canvas.deleteFrame', 'canvas.group.deleteFrame', Edit, (actions, id) => actions.deleteFrame(id)),
   nodeCommand('canvas.deleteFrameAndContents', 'canvas.group.delete', Edit, (actions, id) => actions.deleteGroup(id)),

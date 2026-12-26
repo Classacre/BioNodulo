@@ -194,6 +194,17 @@ describe('tool issues', () => {
     ]);
   });
 
+  it('says what to do about a Python package, which an install of the environment does not bring', () => {
+    const issues = toolIssues(report({
+      missing_packages: [{ name: 'pandas', source: 'pip', node_types: ['fastp'], message: 'Install it with: python -m pip install -r requirements.txt' }],
+      required_packages: ['fastp'],
+    }), flow(), objectInfo);
+    expect(issues.map(issue => [issue.title, issue.fix?.commandId ?? null, issue.detail ?? null])).toEqual([
+      ['pandas', null, 'Install it with: python -m pip install -r requirements.txt'],
+      ['fastp', 'issues.installEnvironment', null],
+    ]);
+  });
+
   it('outlines the nodes that need a missing tool and names the tools for the tooltip', () => {
     publish({ resolveReport: report({ missing_packages: [{ name: 'pandas', source: 'pip', node_types: ['fastp'], message: '' }] }) });
     expect([...store.get(missingToolNodeIdsAtom)]).toEqual(['trim']);

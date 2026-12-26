@@ -24,6 +24,19 @@ Define stable input names, output names, display metadata, and required
 executables. Clear metadata makes the node easier to find in the library and
 lets the help panel render useful node documentation.
 
+An input that takes a password or a key is hidden on the screen until the
+person presses Show. BioNodulo does this by itself for a text whose name says so
+(`api_key`, `db_password`, `token`). Declare `"password": True` for one with
+another name, and `"password": False` where the name only reads like a secret:
+
+```python
+"pin": ("STRING", {"password": True}),
+"key": ("STRING", {"password": False, "description": "Column to sort by"}),
+```
+
+This changes only what the editor shows. The value is stored in the workflow
+and handed to the node like any other.
+
 ## Practical Checks
 
 - Keep command construction deterministic and validate required inputs before

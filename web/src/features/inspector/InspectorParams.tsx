@@ -124,7 +124,8 @@ function ParamRow({ row, meta, params, link, kept, onParam, onShowOnNode }: Para
   // A required parameter without a default has nothing to go back to.
   const canReset = changed && !link && row.used && (section !== 'required' || !isBlankValue(spec.default));
   const switchedBy = row.used ? switchedOnBy(key, spec, meta, params) : [];
-  const fallback = shown(spec.default, spec);
+  // Beside a hidden field its default would say what the field holds.
+  const fallback = spec.password ? undefined : shown(spec.default, spec);
   const range = spec.min !== undefined && spec.max !== undefined ? t('canvas.tooltip.range', { min: spec.min, max: spec.max })
     : spec.min !== undefined ? t('canvas.tooltip.atLeast', { min: spec.min })
       : spec.max !== undefined ? t('canvas.tooltip.atMost', { max: spec.max })

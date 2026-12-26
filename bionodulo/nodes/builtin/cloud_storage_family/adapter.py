@@ -79,6 +79,12 @@ NO_CREDENTIALS_MESSAGE = (
     "where the AWS CLI is signed in ('profile' picks another sign-in). AWS_ variables are not passed on to steps, "
     "and a cloud run has no AWS credentials of its own."
 )
+# The AWS CLI replaces an option value that starts with file:// or fileb:// by
+# the content of that file of the computer, and so it does behind "key@=".
+# The key of an encrypted object is the exception: a binary one can be given in
+# no other way, and S3 neither stores it nor hands it on.
+KEY_FILE_OPTIONS = {"--sse-c-key", "--sse-c-copy-source-key"}
+_VALUE_FROM_FILE_RE = re.compile(r"(?:^|^--?[\w-]+=|@=.*?)[\s\"']*fileb?://", re.IGNORECASE | re.DOTALL)
 _BUCKET_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{1,254}")
 S3_STORAGE_CLASSES = (
     "STANDARD",
@@ -127,18 +133,34 @@ def may_name(option: str, names: set[str]) -> bool:
     )
 
 
+def value_from_file_refusal(display_name: str, field: str, argument: str) -> str | None:
+    """Why *argument* would send the content of a file of this computer to S3, or None."""
+    if _VALUE_FROM_FILE_RE.search(argument) is None:
+        return None
+    return (
+        f"{display_name} {field} may not hold a value that starts with file:// or fileb://: the AWS CLI would send "
+        "the content of that file. Write the value itself"
+    )
+
+
 def extra_args_refusal(display_name: str, arguments: list[str]) -> str | None:
     """Why ``aws s3 cp`` arguments would send the transfer elsewhere, or None.
 
-    Refused: an option of ``REDIRECTING_AWS_OPTIONS`` or ``LOGGING_AWS_OPTIONS``
+    Refused: a value the CLI would read from a file of the computer, an option
+    of ``REDIRECTING_AWS_OPTIONS`` or ``LOGGING_AWS_OPTIONS``
     or any abbreviation of one (also written ``--option=value``), an ``s3://`` location, ``-`` and
     ``--``, and a bare word that is not the value of the option before it (a
     second source or target). An abbreviation of a flag-only option takes no
     value either.
     """
     value_expected = False
+    key_expected = False
     for argument in arguments:
         option = argument.split("=", 1)[0].lower()
+        from_file = value_from_file_refusal(display_name, "extra_args", argument)
+        if from_file is not None and not key_expected and option not in KEY_FILE_OPTIONS:
+            return from_file
+        key_expected = argument in KEY_FILE_OPTIONS
         if argument.startswith("-") and argument not in ("-", "--"):
             if may_name(option, REDIRECTING_AWS_OPTIONS):
                 return (
@@ -276,6 +298,10 @@ class S3BaseNode(BaseNode):
         bucket_validation = validate_bucket(inputs.get("bucket"))
         if bucket_validation is not True:
             return bucket_validation
+        for field in ("profile", "region"):
+            refusal = value_from_file_refusal(cls.DISPLAY_NAME, field, str(inputs.get(field, "") or "").strip())
+            if refusal is not None:
+                return refusal
         try:
             parsed_extra_args = extra_args(inputs.get("extra_args", ""))
         except ValueError as exc:

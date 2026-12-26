@@ -84,6 +84,13 @@ describe('the Issues panel', () => {
     setRuns([]);
   });
 
+  it('shows the whole of what the check says about a tool', () => {
+    publish({ report: { ...report, missing_executables: [], installable: false, errors: ["Step 'a' names samtools 1.20"] } });
+    render(<IssuesPanel onClose={vi.fn()} />);
+    // A run's text is cut after a few lines, because its log holds the rest.
+    expect(screen.getByText("Step 'a' names samtools 1.20")).not.toHaveClass('issue-detail');
+  });
+
   it('says the workflow is ready to run when there is nothing to show', () => {
     store.set(issueSourcesAtom, { workflow: { ...workflow, nodes: [] }, objectInfo, resolveReport: null, localHost: true, hostChecks: true });
     render(<IssuesPanel onClose={vi.fn()} />);
