@@ -4,6 +4,9 @@ import { collabRoom, type CollabRoomSync } from '../../state/collabSession';
 import type { Workflow } from '../../types';
 import { useWorkflowComments, type WorkflowComment, type WorkflowCommentsInput } from './useWorkflowComments';
 
+const located = vi.hoisted(() => ({ locateNode: vi.fn(async () => true) }));
+vi.mock('../issues/locateNode', () => located);
+
 const comment = (id: string, patch: Partial<WorkflowComment> = {}): WorkflowComment => ({
   id, workflow_id: 'wf', node_id: null, parent_id: null, user_id: 'u', user_name: 'U', user_color: '#123456',
   content: id, resolved: false, created_at: '2026-12-01T00:00:00.000Z', updated_at: '2026-12-01T00:00:00.000Z', replies: [], ...patch,
@@ -51,6 +54,30 @@ describe('the open workflow\'s comments', () => {
     expect(result.current.onDeleteComment).toBe(first.onDeleteComment);
     act(() => result.current.onDeleteComment('c1'));
     expect(edit.mock.calls[0][0].comments!.map(item => item.id)).toEqual(['c2']);
+  });
+
+  it('shows a comment on its node wherever that is now, and leaves what is stored as it was', () => {
+    const align = flow([]).nodes[0];
+    const sub = (nodes: Workflow['nodes'], id = 'sub') => ({ id, type: 'subgraph', position: [0, 0] as [number, number], params: { workflow: { nodes, edges: [] } } });
+    const comments = [comment('c1', { node_id: 'align' }), comment('c2', { node_id: 'sub.align' }), comment('c3'), comment('c4', { node_id: 'gone' })];
+    const places = (nodes: Workflow['nodes']) => {
+      const { result, unmount } = mount({ ...flow(comments), nodes });
+      const now = result.current.comments.map(item => item.node_id);
+      const names = now.map(id => (id ? result.current.nodeName(id) : null));
+      act(() => result.current.focusNode(now[0]!));
+      unmount();
+      return { now, names };
+    };
+
+    expect(places([align]).now).toEqual(['align', 'align', null, 'gone']);
+    expect(located.locateNode).toHaveBeenLastCalledWith({ nodeId: 'align', path: [] });
+    const deeper = places([sub([sub([align], 'inner')])]);
+    expect(deeper).toEqual({ now: ['sub.inner.align', 'sub.inner.align', null, 'gone'], names: ['Align reads', 'Align reads', null, null] });
+    expect(located.locateNode).toHaveBeenLastCalledWith({ nodeId: 'align', path: ['sub', 'inner'] });
+
+    const { result, edit } = mount({ ...flow(comments), nodes: [sub([align])] });
+    act(() => result.current.onResolveComment('c3'));
+    expect(edit.mock.calls[0][0].comments!.map(item => item.node_id)).toEqual(['align', 'sub.align', null, 'gone']);
   });
 
   it('names a node of the open workflow by its title, and none that is not there', () => {

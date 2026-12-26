@@ -125,7 +125,7 @@ describe('pasting a copy', () => {
 
   it('puts the level prefix on new ids, on link ids and on sources from outside', () => {
     const made = instantiate(payload, { x: 0, y: 0 }, {
-      prefix: 'sub.', withIncoming: true, canLink: link => link.from.node === 'sub.source',
+      path: ['sub'], withIncoming: true, canLink: link => link.from.node === 'sub.source',
     });
 
     expect(made.edges).toHaveLength(3);

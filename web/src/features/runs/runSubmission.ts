@@ -23,7 +23,7 @@ import { computeRatesAtom, computeSpecAtom } from '../../state/appAtoms';
 import { promptDialog } from '../../state/dialogs';
 import { appendLog } from '../../state/logs';
 import { toast } from '../../state/notifications';
-import { runQuestionOpenAtom, runSubmittingAtom } from '../../state/runAtoms';
+import { resumeCheckpointAtom, resumeCheckpointsAtom, runQuestionOpenAtom, runSubmittingAtom } from '../../state/runAtoms';
 import { logError } from '../../state/logging';
 import { addRun, getRuns, updateRun } from '../../state/runs';
 import { logTelemetry } from '../../state/telemetry';
@@ -62,6 +62,7 @@ export interface RunRequest {
   batch?: number;
   /** Ask the engine for its plan instead of running. */
   dryRun?: boolean;
+  /** The checkpoint chosen for the workflow. The first run queued from it takes the choice away; a dry run and a refused press keep it. */
   resumeCheckpoint?: Record<string, unknown>;
   /** A sample sheet: one run per row, each with its own workflow, name and parameters. */
   samples?: SampleSheetRun[];
@@ -222,7 +223,11 @@ async function passesEngineCheck(request: RunRequest, host: RunSubmissionHost): 
     const runAnyway = () => {
       // As the tab is by then, if it is still open.
       const open = host.openWorkflow?.();
-      void submitWorkflowRun({ ...request, workflow: open && open.id === workflow.id ? open : workflow, trigger: undefined, unchecked: true }, host);
+      void submitWorkflowRun({
+        ...request, workflow: open && open.id === workflow.id ? open : workflow, trigger: undefined, unchecked: true,
+        // The choice as it is by then too: it may have been cleared, replaced or used.
+        resumeCheckpoint: request.resumeCheckpoint && store.get(resumeCheckpointsAtom)[workflow.id ?? '']?.checkpoint,
+      }, host);
     };
     toast.warning(i18n.t('console.actions.uncheckedTitle'), {
       id: RUN_GATE_TOAST_ID, message: i18n.t('console.actions.uncheckedMessage'), duration: 0,
@@ -568,6 +573,12 @@ export function haltSubmission(workflowId: string): Promise<void> | null {
 /** The ways of starting runs that run all of the tab: the person has run what it holds. */
 const RUNS_WHOLE_TAB: ReadonlySet<RunKind> = new Set(['run', 'runOnCloud', 'sampleSheet']);
 
+/** Takes away the checkpoint a run was just queued from: it counts for one press. One chosen since the press stays. */
+function spendCheckpoint({ workflow, resumeCheckpoint }: RunRequest): void {
+  const id = workflow.id ?? '';
+  if (resumeCheckpoint && store.get(resumeCheckpointsAtom)[id]?.checkpoint === resumeCheckpoint) store.set(resumeCheckpointAtom, null, id);
+}
+
 /** The ids of the runs this press listed as this person's, in the order they were sent. */
 async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise<string[]> {
   const started: string[] = [];
@@ -647,6 +658,7 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
         continue;
       }
       submitted = true;
+      if (kind === 'run') spendCheckpoint(request);
       // Listed even when Stop came while it was on its way, so Stop can cancel it.
       const runId = registerSubmitted(result, next, request, host, press.note);
       if (runId) started.push(runId);

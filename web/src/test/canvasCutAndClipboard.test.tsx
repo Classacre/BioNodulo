@@ -167,6 +167,29 @@ describe('Cut removes exactly what it puts on the clipboard', () => {
     const [, first, second] = harness.current.nodes();
     expect(harness.current.edges()).toEqual([expect.objectContaining({ from: { node: first.id, output: 'trimmed' }, to: { node: second.id, input: 'reads' } })]);
   });
+
+  it('what is pasted into the same workflow is the same nodes, so a comment or a Retry step that names one still does; a second paste is a copy', async () => {
+    const { view, harness } = await mount([trimNode('a', 0, 0), trimNode('b', 400, 0)], [link('a', 'b')]);
+    await select(view.container, ['a', 'b']);
+    const cut = clipboardKey('x', 'cut');
+    await waitFor(() => expect(harness.current.nodes()).toEqual([]));
+
+    await pasteText(cut.text);
+    await waitFor(() => expect(ids(harness.current.nodes())).toEqual(['a', 'b']));
+    await pasteText(cut.text);
+    await waitFor(() => expect(harness.current.nodes()).toHaveLength(4));
+    for (const id of ids(harness.current.nodes()).slice(2)) expect(id).toMatch(/^trim_[0-9a-f]{8}$/);
+  });
+
+  it('cut out of another workflow they get new ids: what this one says of a node of that id is about another', async () => {
+    const { view, harness } = await mount([trimNode('a', 0, 0), trimNode('b', 400, 0)]);
+    await select(view.container, ['a']);
+    const cut = clipboardKey('x', 'cut');
+    await waitFor(() => expect(ids(harness.current.nodes())).toEqual(['b']));
+    await pasteText(clipboardText({ ...payloadOf(cut.text), cutFrom: 'another workflow' }));
+    await waitFor(() => expect(harness.current.nodes()).toHaveLength(2));
+    expect(harness.current.nodes()[1].id).toMatch(/^trim_[0-9a-f]{8}$/);
+  });
 });
 
 describe('Ctrl+C and Ctrl+X after text was selected elsewhere on the page', () => {
