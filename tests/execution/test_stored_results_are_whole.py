@@ -277,6 +277,37 @@ async def test_a_copy_with_new_times_is_still_whole(tmp_path: Path) -> None:
     assert set(statuses(await runs.run("second", FOLDER)).values()) == {"cached"}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name",
+    [".DS_Store", "Thumbs.db", "thumbs.DB", "Desktop.ini", "._s0.txt", "~$s0.xlsx", ".~lock.s0.txt#"],
+)
+async def test_looking_at_a_result_does_not_make_it_again(tmp_path: Path, name: str) -> None:
+    """A file manager or an office program leaves its file there, and takes it away or writes it again."""
+    runs = Runs(tmp_path, CLASSES)
+    await runs.run("first", FOLDER)
+    left = runs.folder("first", "split", "samples", "lane0", name)
+    left.write_bytes(b"0")  # The reader behind it adds up every *.txt.
+    assert statuses(await runs.run("second", FOLDER))["split"] == "cached"
+    assert not [line for line in runs.log if "stored result" in line]
+
+    # One that lay there when the files were noted may go as well.
+    folder = str(runs.folder("first", "split", "samples"))
+    marker = _marker(tmp_path, {"out": folder})
+    left.unlink()
+    assert why_not_whole(marker) is None
+
+
+@pytest.mark.parametrize("name", [".hidden", ".~lock.s0.txt", "s0.txt~", "my_desktop.ini", "._folder/s0.txt"])
+def test_any_other_added_file_counts_hidden_or_not(tmp_path: Path, made: Path, name: str) -> None:
+    (made / "s0.txt").write_text("10", encoding="utf-8")
+    marker = _marker(tmp_path, {"out": str(made)})
+    added = made / name
+    added.parent.mkdir(exist_ok=True)
+    added.write_text("90", encoding="utf-8")
+    assert why_not_whole(marker) == f"{added} was added since"
+
+
 def _marker(tmp_path: Path, outputs: dict[str, Any]) -> dict[str, Any]:
     return {"outputs": outputs, "files": files_of_result(outputs, tmp_path / "runs")}
 

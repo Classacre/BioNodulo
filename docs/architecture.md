@@ -553,9 +553,13 @@ key of the step does not move, and the steps behind it are found as before.
 
 What the application itself adds later does not count: the workflow in a picture
 and beside a result (`<name>.bionodulo.json`), which a run writes at its end. An
-empty sub-folder does not count either, because no checkpoint can hold one. A
-tool that writes an index into an *output folder* of the step before it does
-change that result: the step before runs once more in the next run.
+empty sub-folder does not count either, because no checkpoint can hold one. Nor
+do the files that looking at a folder leaves there: `.DS_Store`, `Thumbs.db`,
+`desktop.ini`, `._*`, and the locks of LibreOffice and Office (`.~lock.*#`,
+`~$*`); any other hidden file counts. The key of a step that reads the folder
+still counts every file in it, these included. A tool that writes an index into
+an *output folder* of the step before it does change that result: the step
+before runs once more in the next run.
 
 The check costs less than the key of a step that reads the same files. Measured
 on Windows 11 with on-access scanning (Linux in brackets): 20,000 files 0.13 s

@@ -390,12 +390,26 @@ def _exists(path: str) -> bool:
         return False
 
 
+def _comes_from_looking(name: str) -> bool:
+    """Whether a file of this name is what a file manager or an office program leaves when somebody looks at a folder.
+
+    Finder and the Windows Explorer keep their view of it there, macOS the
+    attributes of a file, and LibreOffice and Office a lock beside an open table.
+    """
+    return (
+        name.lower() in {".ds_store", "thumbs.db", "desktop.ini"}
+        or name.startswith(("._", "~$"))
+        or (name.startswith(".~lock.") and name.endswith("#"))
+    )
+
+
 def _files_below(folder: str, own: Collection[str]) -> dict[str, tuple[str, os.stat_result | None]]:
     """Every file and link below *folder* by its name there, with its path and, for a file, its size and time.
 
     What a run adds beside its results at its end (``<name>.bionodulo.json``)
-    is no part of them, an empty sub-folder is none that a checkpoint could
-    keep, and the files in *own* are outputs that are noted themselves.
+    is no part of them, nor is what looking at the folder leaves there. An empty
+    sub-folder is none that a checkpoint could keep, and the files in *own* are
+    outputs that are noted themselves.
     """
     found: dict[str, tuple[str, os.stat_result | None]] = {}
     pending = [("", folder)]
@@ -415,7 +429,7 @@ def _files_below(folder: str, own: Collection[str]) -> dict[str, tuple[str, os.s
                     found[inside + entry.name] = entry.path, None
                 elif entry.is_dir(follow_symlinks=False):
                     pending.append((f"{inside}{entry.name}/", entry.path))
-                elif os.path.normcase(entry.path) not in own:
+                elif os.path.normcase(entry.path) not in own and not _comes_from_looking(entry.name):
                     found[inside + entry.name] = entry.path, entry.stat(follow_symlinks=False)
             except OSError:
                 continue
