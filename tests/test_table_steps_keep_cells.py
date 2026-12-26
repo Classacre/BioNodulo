@@ -254,13 +254,13 @@ CASES = [
     ),
     Case(
         "pivot_table",
-        {"operation": "pivot_wide", "index_columns": "id,end", "names_from": "group", "values_from": "cell"},
+        {"operation": "pivot_wide", "index_column": "id,end", "names_from": "group", "values_from": "cell"},
         lambda t: [_wide(t)],
         refuses=STRICT - {SHORT},
     ),
     Case(
         "pivot_table",
-        {"operation": "pivot_table_agg", "index_columns": "cell,end", "names_from": "group", "values_from": "value"},
+        {"operation": "pivot_table_agg", "index_column": "cell,end", "names_from": "group", "values_from": "value"},
         lambda t: [
             [
                 ["cell", "end", "g1", "g2"],

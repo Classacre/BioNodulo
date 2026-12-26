@@ -137,6 +137,7 @@ export function normalizeObjectInfo(data: unknown): ObjectInfo {
       description: raw.description ? String(raw.description) : undefined,
       search_aliases: Array.isArray(raw.search_aliases) ? raw.search_aliases.map(String) : [],
       input_types: normalizeInputs(raw.input),
+      older_inputs: raw.older_inputs as NodeMetadata['older_inputs'],
       files_in_text: raw.files_in_text && typeof raw.files_in_text === 'object'
         ? raw.files_in_text as NodeMetadata['files_in_text'] : undefined,
       return_types: Array.isArray(raw.output) ? raw.output.map(String) : [],

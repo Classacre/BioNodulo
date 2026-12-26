@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from bionodulo.core.older_inputs import under_todays_names
 from bionodulo.execution.engine.inputs import with_defaults
 from bionodulo.nodes.command_node import render_command_for_run
 
@@ -60,7 +61,8 @@ def test_the_command_is_what_the_documentation_asks_for(
     step = tmp_path / "run" / node.NODE_ID
     step.mkdir(parents=True)
     given = _placed(case["inputs"], folder)
-    inputs = {**with_defaults({"params": {}}, dict(given), node), **given, "output": str(step), "output_dir": str(step)}
+    held = {**with_defaults({"params": {}}, dict(given), node), **given}
+    inputs = {**under_todays_names(node, held), "output": str(step), "output_dir": str(step)}
 
     answer = node.VALIDATE_INPUTS(dict(inputs))
     if "refuses" in case:

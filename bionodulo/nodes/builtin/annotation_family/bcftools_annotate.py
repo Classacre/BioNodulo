@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
 from bionodulo.nodes.builtin._choice_names import REGION_OVERLAPS, WHICH_OVERLAP
 from bionodulo.nodes.command_node import CommandNode
 
@@ -54,6 +55,11 @@ class BcftoolsAnnotateNode(CommandNode):
     ANNOTATION_FORMATS = ["", "none", "vcf", "tab"]
     # An annotation source is no longer left out by the default "none".
     CACHE_VERSION = "1.24-annotations-used"
+    OLDER_INPUTS = {
+        "vcf": OlderInput("input_file", ("VCF_GZ", {})),
+        "annotation_file": OlderInput("annotations", ("FILE", {})),
+        "annotation_columns": OlderInput("columns", ("STRING", {"default": ""})),
+    }
 
     @classmethod
     def _out(cls, inputs: dict[str, Any]) -> str:
@@ -61,15 +67,11 @@ class BcftoolsAnnotateNode(CommandNode):
 
     @classmethod
     def _input_file(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("input_file", inputs.get("vcf", "")))
+        return str(inputs.get("input_file") or "")
 
     @classmethod
     def _annotations(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("annotations") or inputs.get("annotation_file") or "")
-
-    @classmethod
-    def _columns(cls, inputs: dict[str, Any]) -> Any:
-        return inputs.get("columns") or inputs.get("annotation_columns")
+        return str(inputs.get("annotations") or "")
 
     @classmethod
     def _output_suffix(cls, inputs: dict[str, Any]) -> str:
@@ -134,7 +136,7 @@ class BcftoolsAnnotateNode(CommandNode):
         header_path: str,
     ) -> list[str]:
         command = ["bcftools", "annotate"]
-        columns = cls._columns(inputs)
+        columns = inputs.get("columns")
         header_lines = str(inputs.get("header_lines", "") or "")
         header_file = header_path or inputs.get("header_file")
         if not header_file and header_lines and cls._inline_header_lines(inputs) is None:
@@ -222,7 +224,7 @@ class BcftoolsAnnotateNode(CommandNode):
             )
         if annotation_format in {"vcf", "tab"} and not cls._annotations(inputs).strip():
             return f"annotations is required when annotation_format is {annotation_format}"
-        columns = str(cls._columns(inputs) or "").strip()
+        columns = str(inputs.get("columns") or "").strip()
         if annotation_format in {"vcf", "tab"} and not columns:
             return f"columns is required when annotation_format is {annotation_format}"
         for name in ("targets", "targets_overlap"):
@@ -326,11 +328,6 @@ class BcftoolsAnnotateNode(CommandNode):
                     {"default": "z", "options": cls.OUTPUT_TYPES, "description": "BCFtools output type"},
                 ),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128, "display": "slider"}),
-                "vcf": ("VCF_GZ", {"description": "Compatibility alias for input_file", "advanced": True}),
-                "annotation_columns": (
-                    "STRING",
-                    {"default": "", "description": "Compatibility alias for columns", "advanced": True},
-                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

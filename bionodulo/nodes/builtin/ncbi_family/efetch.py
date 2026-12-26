@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
 from bionodulo.nodes.base import BaseNode
 
 from .adapter import (
@@ -98,6 +99,8 @@ class NCBIEFetchNode(BaseNode):
         "responses are never written as artifacts."
     )
 
+    OLDER_INPUTS = {"id_list": OlderInput("accessions", ("ANY", {"default": ""}))}
+
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
@@ -117,10 +120,6 @@ class NCBIEFetchNode(BaseNode):
                 "batch_size": ("INT", {"default": 100, "min": 1}),
                 "email": ("STRING", {"default": "", "advanced": True}),
                 "api_key": ("STRING", {"default": "", "advanced": True}),
-                "id_list": (
-                    "ANY",
-                    {"default": "", "advanced": True, "description": "Backward-compatible ID input"},
-                ),
                 "output_name": ("STRING", {"default": ""}),
             },
             "hidden": {},
@@ -128,7 +127,7 @@ class NCBIEFetchNode(BaseNode):
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        ids = coerce_ids(inputs.get("accessions", "") or inputs.get("id_list", ""))
+        ids = coerce_ids(inputs.get("accessions", ""))
         if not ids:
             return "Input 'accessions' must contain at least one UID or accession"
         if not str(inputs.get("database", "")).strip():
@@ -156,7 +155,7 @@ class NCBIEFetchNode(BaseNode):
         if validation is not True:
             raise ValueError(str(validation))
 
-        ids = coerce_ids(kwargs.get("accessions", "") or kwargs.get("id_list", ""))
+        ids = coerce_ids(kwargs.get("accessions", ""))
         database = normalize_database(kwargs["database"], default="nuccore")
         rettype = str(kwargs.get("rettype", "fasta") or "fasta").strip()
         retmode = str(kwargs.get("retmode", "text") or "text").lower()

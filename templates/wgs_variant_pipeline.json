@@ -242,7 +242,7 @@
         113
       ],
       "params": {
-        "expr": "QUAL>20 && INFO/DP>5"
+        "include": "QUAL>20 && INFO/DP>5"
       },
       "ui": {
         "title": "bcftools filter"

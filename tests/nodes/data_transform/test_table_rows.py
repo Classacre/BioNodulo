@@ -393,7 +393,7 @@ async def test_the_smallest_and_the_largest_number_are_handed_on_as_they_are(
         "aggregate": {"group_columns": "g", "agg_column": "v", "agg_function": function},
         "aggregate_by_group": {"group_by": "g", "value_column": "v", "operation": function},
         "pivot_table": {
-            "operation": "pivot_table_agg", "index_columns": "g", "names_from": "n", "values_from": "v", "agg_func": function,
+            "operation": "pivot_table_agg", "index_column": "g", "names_from": "n", "values_from": "v", "agg_func": function,
         },
     }
     for step, more in settings.items():
@@ -411,7 +411,7 @@ async def test_a_nan_shows_in_the_result_wherever_it_stands(tmp_path: Path, func
         (got,) = await _run("aggregate", folder, table, group_columns="g", agg_column="v", agg_function=function)
         assert got.decode().splitlines()[1] == "a\tnan"
         (got,) = await _run(
-            "pivot_table", folder, table, operation="pivot_table_agg", index_columns="g", names_from="n", values_from="v", agg_func=function
+            "pivot_table", folder, table, operation="pivot_table_agg", index_column="g", names_from="n", values_from="v", agg_func=function
         )
         assert got.decode().splitlines()[1] == "a\tnan"
 
@@ -466,7 +466,7 @@ async def test_whole_numbers_are_added_with_every_digit(tmp_path: Path, values: 
     for function, result in expected.items():
         for step, settings in (
             ("aggregate", {"group_columns": "g", "agg_column": "v", "agg_function": function}),
-            ("pivot_table", {"operation": "pivot_table_agg", "index_columns": "g", "names_from": "n", "values_from": "v", "agg_func": function}),
+            ("pivot_table", {"operation": "pivot_table_agg", "index_column": "g", "names_from": "n", "values_from": "v", "agg_func": function}),
             ("aggregate_by_group", {"group_by": "g", "value_column": "v", "operation": function}),
         ):
             if step == "aggregate_by_group" and function == "median":
@@ -475,7 +475,7 @@ async def test_whole_numbers_are_added_with_every_digit(tmp_path: Path, values: 
             assert got.decode().splitlines()[1] == f"a\t{result}", (step, function)
 
 
-PIVOT = {"operation": "pivot_wide", "index_columns": "gene", "names_from": "sample", "values_from": "n"}
+PIVOT = {"operation": "pivot_wide", "index_column": "gene", "names_from": "sample", "values_from": "n"}
 
 
 @pytest.mark.asyncio
@@ -503,7 +503,7 @@ async def test_a_pivot_takes_the_same_value_twice_and_an_empty_one_without_a_nam
 async def test_a_cell_that_becomes_a_column_name_keeps_its_text(tmp_path: Path) -> None:
     content = 'id\tn\tv\nr1\tgene_id "A";\t1\nr1\t"q"\t2\n'
 
-    (got,) = await _run("pivot_table", tmp_path, content, operation="pivot_wide", index_columns="id", names_from="n", values_from="v")
+    (got,) = await _run("pivot_table", tmp_path, content, operation="pivot_wide", index_column="id", names_from="n", values_from="v")
     assert got.decode() == 'id\tgene_id "A";\t"q"\nr1\t1\t2\n'
     (got,) = await _run("transpose_table", tmp_path, content, id_column="n")
     assert got.decode() == 'n\tgene_id "A";\t"q"\nid\tr1\tr1\nv\t1\t2\n'
