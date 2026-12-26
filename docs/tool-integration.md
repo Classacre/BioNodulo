@@ -146,6 +146,14 @@ quotes, and written anew the attributes `gene_id "A";` of a GTF file become
 difficult cells and files. It fails for a new step until the step stands in its
 list with what it should give back, or among the others with the reason.
 
+awk, join and datamash take every line for a row and every tab for the end of a
+cell, and know no quotes. A step that starts such a program gives it what
+`table_for_program` returns: a plain table as it is, another one as a copy with
+the same values. It stops, with the line, where no copy can say the same: a tab
+or a line break in a cell, rows of different length, comments above the table.
+Their tests run in `tests/test_table_steps_keep_cells.py` too, with what
+datamash 1.9 wrote (`tests/support/table_programs.py`).
+
 A program can rewrite cells as well. csvtk keeps the value of every cell and
 writes its quotes anew, so its steps say that in the text of their table input
 and, when a table has such a cell, in the log of the step

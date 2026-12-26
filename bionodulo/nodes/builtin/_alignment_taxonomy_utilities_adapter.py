@@ -2,9 +2,13 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+import asyncio
+from itertools import islice
+
 from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._alignment_taxonomy_contracts import ToolsIUCBaseContract, ToolsIUCCommandContract
+from bionodulo.nodes.builtin.data_transform_family.table_rows import table_for_program
 from bionodulo.nodes.command_node import NodeConfigError
 
 # Galaxy's column_maker.py builds a Python lambda from each expression and
@@ -685,9 +689,66 @@ class _CollectionColumnJoinContract(ToolsIUCCommandContract):
     CITATION_URLS = [COLLECTION_COLUMN_JOIN_CITATION_URL]
     CITATION_TEXT = COLLECTION_COLUMN_JOIN_CITATION_TEXT
     VERSION = "0.0.3"
+    CACHE_VERSION = "0.0.3-whole-cells"
     SHELL = True
 
     OPTIONAL_OUTPUTS = ["output_shell_script"]
+
+    async def run(self, **kwargs: Any) -> Any:
+        if self.VALIDATE_INPUTS(kwargs) is True:
+            context = kwargs.get("context")
+            folder = Path(kwargs.get("output_dir") or getattr(context, "node_dir", "."), self.NODE_ID)
+            # The tables are read off the event loop, which serves the app meanwhile.
+            changed, notes = await asyncio.to_thread(self._with_tables_for_join, kwargs, folder)
+            kwargs.update(changed)
+            if hasattr(context, "log"):
+                for note in notes:
+                    context.log("info", note)
+        return await super().run(**kwargs)
+
+    @classmethod
+    def _with_tables_for_join(cls, inputs: dict[str, Any], folder: Path) -> tuple[dict[str, Any], list[str]]:
+        """The inputs that change so that awk, sort and join read every table right, and what to say about it.
+
+        Raises ValueError for a table of which they would divide, move or lose a cell.
+        """
+        header_rows = cls._positive_int(inputs, "has_header", 0)
+        column = cls._positive_int(inputs, "identifier_column", 1)
+        items = cls._tabular_items(inputs)
+        given: list[dict[str, str]] = []
+        notes: list[str] = []
+        changed: dict[str, Any] = {}
+        for number, item in enumerate(items, start=1):
+            path = Path(item["path"])
+            copy = folder / f"table_{number}_without_quotes.tsv"
+            table = table_for_program(
+                path, cls._delimiter_of(path), copy, program="Column join", header_rows=header_rows
+            )
+            with table.path.open(encoding="utf-8", errors="surrogateescape", newline="\n") as lines:
+                header = [line.removesuffix("\n") for line in islice(lines, header_rows)]
+                if not next(lines, ""):
+                    raise ValueError(
+                        f"{path.name} has no row{' below its header' if header_rows else ''}, so join cannot tell its "
+                        "columns, and those of other tables would move. Take this table out of the list"
+                    )
+            if number == 1 and header:
+                # awk divides the first line at blanks too, takes a % for its own and leaves out the lines below it.
+                name = header[0].split("\t")[column - 1 : column]
+                if header_rows > 1 or header[0].split()[column - 1 : column] != name or "%" in "".join(name):
+                    changed["whole_key_names"] = True
+            given.append({"path": str(table.path), "element_identifier": item["label"]})
+            if table.path != path:
+                changed["input_tabular"] = given
+                notes.append(table.note)
+        return changed, notes
+
+    @staticmethod
+    def _delimiter_of(path: Path) -> str:
+        """A comma for a file that is called .csv, unless its first line holds a tab."""
+        if path.suffix.lower() != ".csv":
+            return "\t"
+        with path.open("rb") as lines:
+            return "\t" if b"\t" in lines.readline() else ","
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any]) -> str:
@@ -833,7 +894,12 @@ class _CollectionColumnJoinContract(ToolsIUCCommandContract):
 
             if index == 0:
                 lines.append(f"mv input_file.tmp output{(index + 1) % 2}.tmp &&")
-                if has_header:
+                if inputs.get("whole_key_names"):
+                    lines.append(
+                        f"head -n {has_header} {path} | awk -F '\\t' '{{ print ${identifier_column} }}' "
+                        f"> header{index % 2}.tmp &&"
+                    )
+                elif has_header:
                     lines.append(f"awk '{{ printf ${identifier_column}; exit }}' {path} > header{index % 2}.tmp &&")
                 else:
                     lines.append(f'echo "#KEY" > header{index % 2}.tmp &&')
@@ -909,7 +975,11 @@ class _CollectionColumnJoinContract(ToolsIUCCommandContract):
                     "JSON",
                     {
                         "is_list": True,
-                        "description": "Tabular collection elements with path and element_identifier metadata",
+                        "description": "Tabular collection elements with path and element_identifier metadata. A file "
+                        "called .csv is read with commas. The step stops and names the table and the line where a cell "
+                        "holds a tab or a line break, where a row has another number of cells than the first one, and "
+                        "where lines of comment stand above a table; it stops too at a table without rows. Quotes, "
+                        "Windows line ends, a byte order mark and blank lines are taken out in a copy first",
                     },
                 ),
             },

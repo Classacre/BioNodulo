@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import csv
 import re
+import sys
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from itertools import pairwise
+from itertools import chain, pairwise
 from pathlib import Path
 from typing import IO, NamedTuple
 
@@ -237,3 +238,178 @@ def read_whole_table(path: Path, delimiter: str, *, has_header: bool = True) -> 
         (breaks if several and [cell.strip() for cell in row.cells] == ["###"] else kept).append(row)
     header = kept.pop(0) if has_header and kept else None
     return WholeTable(delimiter, top, header, kept, tuple(breaks))
+
+
+class ProgramTable(NamedTuple):
+    """The file a program is given for a table, the character between its columns, and what to say about a copy."""
+
+    path: Path
+    delimiter: str
+    note: str = ""
+
+
+def table_for_program(
+    path: Path, delimiter: str, copy: Path, *, program: str, takes: str = "\t", header_rows: int = 1
+) -> ProgramTable:
+    """*path* for a *program* that takes every line for a row and every delimiter for the end of a cell.
+
+    Such a program knows neither quotes nor comments. A table that it reads
+    right gets there as it is, if its *delimiter* is one the program *takes*.
+    Otherwise *copy* is written: the same values with a tab between the
+    columns, and without what the program would take for a part of a cell. What
+    no copy can put right is an error with the line and the reason.
+    *header_rows* is the number of lines the program takes for the header.
+    """
+    if delimiter in takes and _reads_as_it_stands(path, delimiter):
+        return ProgramTable(path, delimiter)
+    # A cell may be longer than the reader takes by default (a sequence).
+    csv.field_size_limit(min(sys.maxsize, 2**31 - 1))
+    table = _TableForProgram(path, delimiter, program, header_rows)
+    needed = False
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with copy.open("w", newline="", encoding="utf-8", errors="surrogateescape") as handle:
+            handle.writelines(table.lines())
+        if delimiter in takes and not table.left_out and not table.divided:
+            return ProgramTable(path, delimiter)
+        if table.tab:
+            raise ValueError(table.tab)
+        needed = True
+    except ValueError as exc:
+        raise ValueError(f"{path.name}: {exc}") from exc
+    finally:
+        if not needed:
+            copy.unlink(missing_ok=True)
+    left_out = [*table.left_out, *(["commas between the columns"] if delimiter == "," else [])]
+    return ProgramTable(
+        copy,
+        "\t",
+        f"{program} takes every line for a row and knows no quotes, so it was given a copy of {path.name} without "
+        f"{' and '.join([', '.join(left_out[:-1]), left_out[-1]] if left_out[1:] else left_out)}. "
+        "The values of the cells are the same",
+    )
+
+
+def _reads_as_it_stands(path: Path, delimiter: str) -> bool:
+    """Whether the bytes alone show that a program reads *path* right.
+
+    It is no table for one if a cell begins with a quote, a line has another
+    number of cells than the first, or a cell holds the tab that divides the
+    columns of the result.
+    """
+    divider = delimiter.encode()
+    width = None
+    with path.open("rb") as lines:
+        for line in lines:
+            if width is None:
+                if line.startswith(BYTE_ORDER_MARK.encode()):
+                    return False
+                width = line.count(divider)
+            if (
+                line.count(divider) != width
+                or divider + b'"' in line
+                or line.startswith((b'"', b"\n"))
+                or b"\r" in line
+                or divider != b"\t" and b"\t" in line
+            ):
+                return False
+    return True
+
+
+class _TableForProgram:
+    """A table on its way to a program, and what was found in it."""
+
+    def __init__(self, path: Path, delimiter: str, program: str, header_rows: int) -> None:
+        self.path = path
+        self.delimiter = delimiter
+        self.program = program
+        self.header_rows = header_rows
+        # What a copy is without, in the order it was met.
+        self.left_out: dict[str, None] = {}
+        # Whether the program would divide a cell of the file as it is.
+        self.divided = False
+        # What to say about the first cell that holds a tab.
+        self.tab = ""
+        # A quote with something on both sides, which does not stand around a whole cell.
+        self._quote_inside = re.compile(f'[^{delimiter}\r\n]"[^{delimiter}\r\n]')
+
+    def lines(self) -> Iterator[str]:
+        """The lines of a copy."""
+        # Bytes that are no UTF-8 stay as they are: the program does not read them as letters.
+        with self.path.open(newline="", encoding="utf-8", errors="surrogateescape") as lines:
+            if take_mark(lines):
+                self.left_out["a byte order mark"] = None
+            rows = read_rows(lines, self.delimiter)
+            above: list[Row] = []
+            for row in rows:
+                above.append(row)
+                if row.cells and not row.text.startswith("#"):
+                    break
+            filled = [row for row in above if row.cells]
+            if comments_above(filled):
+                raise ValueError(
+                    f"line {filled[0].number} is a comment above the table, `{_shown(filled[0].text)}`, and "
+                    f"{self.program} takes every line for a row. Take such lines out first; csvtk Convert to tab leaves "
+                    "out all that begin with #"
+                )
+            for row in chain(above, rows) if filled else ():
+                if self._is_row(row, filled[0]):
+                    yield f"{self._line(row)}\n"
+
+    def _is_row(self, row: Row, first: Row) -> bool:
+        """Whether *row* is one with as many cells as the *first*, and not a blank line that can go."""
+        if len(row.cells) == len(first.cells):
+            return True
+        among_the_header = 1 < self.header_rows >= row.number
+        if row.cells or len(first.cells) == 1 or among_the_header:
+            raise ValueError(
+                f"line {row.number} has {len(row.cells)} cell{'' if len(row.cells) == 1 else 's'} and line "
+                f"{first.number} has {len(first.cells)}, so {self.program} could put cells into other columns. Give "
+                "every row the same number of cells first"
+            )
+        self.left_out["blank lines"] = None
+        return False
+
+    def _line(self, row: Row) -> str:
+        if not row.text.endswith("\n") or row.text.endswith("\r\n"):
+            self.left_out["Windows line ends"] = None
+        line = "\t".join(row.cells)
+        if '"' not in row.text and (self.delimiter == "\t" or "\t" not in row.text):
+            return line
+        # Most tables with quotes have them around whole cells, with nothing in these that is difficult.
+        simple = '"' not in line and "\n" not in line and "\r" not in line and line.count("\t") == len(row.cells) - 1
+        if simple and line and not self._quote_inside.search(row.text):
+            self.left_out["quotes"] = None
+            self.divided = self.divided or self.delimiter in "".join(row.cells)
+            return line
+        texts = cell_texts(row, self.delimiter)
+        return "\t".join([self._cell(row, number, cell) for number, cell in enumerate(texts, start=1)])
+
+    def _cell(self, row: Row, column: int, cell: str) -> str:
+        text = str(getattr(cell, "text", cell))
+        if "\n" in cell or "\r" in cell:
+            raise ValueError(self._held(row, column, cell, f"a line break, and {self.program} takes every line for a row"))
+        if "\t" in cell and not self.tab:
+            self.tab = self._held(row, column, cell, f"a tab, which is the end of a cell for {self.program}")
+        in_quotes = text == '"' + cell.replace('"', '""') + '"'
+        if self.delimiter in cell or "\t" in cell and not in_quotes:
+            self.divided = True
+        # A cell needs its quotes when it begins with one or holds a tab, and when it is all there is on its line.
+        if in_quotes and not cell.startswith('"') and "\t" not in cell and (cell or len(row.cells) > 1):
+            self.left_out["quotes"] = None
+            return str(cell)
+        return text
+
+    def _held(self, row: Row, column: int, cell: str, what: str) -> str:
+        return (
+            f"line {row.number}, column {column}: the cell `{_shown(cell)}` holds {what}. Put another character there "
+            "first (csvtk replace)"
+        )
+
+
+def _shown(text: str) -> str:
+    """The beginning of *text*, for a sentence."""
+    text = text.rstrip("\r\n").encode("utf-8", "replace").decode()
+    for sign, name in (("\t", "\\t"), ("\n", "\\n"), ("\r", "\\r")):
+        text = text.replace(sign, name)
+    return text if len(text) <= 60 else f"{text[:60]}..."
