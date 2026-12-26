@@ -95,6 +95,17 @@ def test_no_taxonkit_step_takes_a_packing_that_cannot_be_checked(step: str, tmp_
         _check(step, _inputs(step, _table_input(step), packed))
 
 
+@pytest.mark.parametrize("step", ["seqkit_grep", "seqtk_subseq", "bedtools_mergebed"])
+def test_other_steps_refuse_a_packing_too_that_nobody_can_check_or_read(step: str, tmp_path: Path) -> None:
+    """seqkit unpacks zstd and does not notice the end either; seqtk takes the packed bytes for names and finds none."""
+    name = OTHERS[step][0]
+    with pytest.raises(ValueError, match="table.zst is packed with zstd.* Unpack it first"):
+        _check(step, _inputs(step, name, _file(tmp_path, "table.zst", b"\x28\xb5\x2f\xfd\x04\x58")))
+    if step != "seqkit_grep":
+        with pytest.raises(ValueError, match="table.xz is packed with xz, which .* does not read. Unpack it first"):
+            _check(step, _inputs(step, name, _file(tmp_path, "table.xz", lzma.compress(TABLE))))
+
+
 def test_there_are_ten_taxonkit_steps() -> None:
     """The list above comes from the registry, and must not be empty by mistake."""
     assert len(TAXONKIT) == 10

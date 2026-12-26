@@ -76,13 +76,13 @@ def _ends_as_bgzip_ends(path: Path) -> bool:
 
 
 def require_whole(path: Path, program: str, reads: tuple[str, ...]) -> None:
-    """Raise ValueError when *path* is packed in one of the ways *reads* names and breaks off.
+    """Raise ValueError when *path* is packed and breaks off, or is packed in a way *program* does not read.
 
     The file is unpacked to its end, which takes about as long as the program
     needs to unpack it. Not so one that ends the way bgzip ends a file. A table
-    that is not packed, or in a way *program* does not read, is not looked into.
+    that is not packed is not read. *reads* as in :func:`open_table`.
     """
-    if _packing(path) not in reads or _ends_as_bgzip_ends(path):
+    if _packing(path) is None or _ends_as_bgzip_ends(path):
         return
     try:
         with open_table(path, program, reads) as unpacked:
@@ -157,7 +157,7 @@ class UnpacksTablesNode(CommandNode):
 
     @classmethod
     def packed_tables(cls, inputs: Mapping[str, Any]) -> list[Path]:
-        """The files in these inputs that are packed in a way the program reads."""
+        """The packed files in these inputs."""
         names = dict.fromkeys(cls.PACKED_TABLES)
         if cls.PACKED_TABLE_TYPES:
             declared = cls.INPUT_TYPES()
@@ -170,7 +170,7 @@ class UnpacksTablesNode(CommandNode):
             value = inputs.get(name)
             items = list(value) if isinstance(value, (list, tuple)) else [value]
             for item in items + (paths_in(value, shapes[name]) if name in shapes else []):
-                if os.path.isfile(str(item or "")) and _packing(Path(str(item))) in cls.PACKINGS:
+                if os.path.isfile(str(item or "")) and _packing(Path(str(item))) is not None:
                     found[Path(str(item))] = None
         return list(found)
 

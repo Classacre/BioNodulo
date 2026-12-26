@@ -22,8 +22,8 @@ from typing import Any, ClassVar
 from bionodulo.nodes.table_columns import UnpacksTablesNode
 
 SEQKIT_VERSION = "2.13.0"
-# What it unpacks by itself and Python can check. It reads zstd as well, where a broken copy still goes unseen.
-SEQKIT_PACKINGS = ("gzip", "bzip2", "xz")
+# What seqkit 2.13.0 unpacks by itself (xopen).
+SEQKIT_PACKINGS = ("gzip", "bzip2", "xz", "zstd")
 SEQKIT_GIT_URL = "https://github.com/galaxyproject/tools-iuc"
 # The tools-iuc wrapper revision this family is pinned to, matching the eight
 # hand-written owners.
