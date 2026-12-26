@@ -304,6 +304,13 @@ def test_pixi_does_not_outlive_the_installation_that_started_it(
         return started[-1]
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", start_and_note)
+    stop = pixi._stop_process
+
+    async def stop_once_the_pipe_is_full(process: asyncio.subprocess.Process | None) -> None:
+        await asyncio.sleep(0.5)
+        await stop(process)
+
+    monkeypatch.setattr(pixi, "_stop_process", stop_once_the_pipe_is_full)
 
     async def install() -> None:
         solving = asyncio.Event()
@@ -324,6 +331,7 @@ def test_pixi_does_not_outlive_the_installation_that_started_it(
             job.result()
         [process] = started
         assert process.returncode is not None
+        assert asyncio.all_tasks() == {asyncio.current_task()}, "a pipe is still being read"
 
     asyncio.run(install())
 

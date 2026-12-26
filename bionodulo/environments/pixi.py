@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from bionodulo.execution.line_reader import iter_lines
+from bionodulo.execution.line_reader import CHUNK_SIZE, iter_lines
 from bionodulo.execution.subprocess_runner import sanitized_parent_env, working_folder
 
 logger = logging.getLogger(__name__)
@@ -502,12 +502,22 @@ async def _read_stream(
                 emit("install.log", {"job_id": job_id, "stream": name, "message": decoded})
 
 
+async def _drain(stream: asyncio.StreamReader) -> None:
+    while await stream.read(CHUNK_SIZE):
+        pass
+
+
 async def _stop_process(proc: asyncio.subprocess.Process | None) -> None:
-    """Stop a Pixi child nobody waits for any longer; one that has ended is left alone."""
+    """Stop a Pixi child nobody waits for any longer; one that has ended is left alone.
+
+    ``wait`` returns only when both pipes have been read to their end, so what
+    pixi printed before it was stopped is read here and thrown away.
+    """
     if proc is None or proc.returncode is not None:
         return
+    assert proc.stdout is not None and proc.stderr is not None
     proc.kill()
-    await proc.wait()
+    await asyncio.gather(proc.wait(), _drain(proc.stdout), _drain(proc.stderr))
 
 
 def _pixi_failure_excerpt(stderr_lines: Iterable[str], stdout_lines: Iterable[str]) -> str:
@@ -573,12 +583,18 @@ async def _read_until_exit(
     emit: EmitCallback | None,
     job_id: str | None,
 ) -> int:
-    """Stream both pipes to their end, then return the exit code."""
+    """Stream both pipes to their end, then return the exit code.
+
+    When *emit* fails, both readers have ended before its error is raised: a
+    pipe has one reader at a time, and ``_stop_process`` is the next one.
+    """
     assert proc.stdout is not None and proc.stderr is not None
-    await asyncio.gather(
-        _read_stream(proc.stdout, "stdout", stdout_lines, emit, job_id),
-        _read_stream(proc.stderr, "stderr", stderr_lines, emit, job_id),
-    )
+    try:
+        async with asyncio.TaskGroup() as readers:
+            readers.create_task(_read_stream(proc.stdout, "stdout", stdout_lines, emit, job_id))
+            readers.create_task(_read_stream(proc.stderr, "stderr", stderr_lines, emit, job_id))
+    except BaseExceptionGroup as failed:
+        raise failed.exceptions[0] from None
     # Both pipes at their end does not mean the child has been reaped: on
     # Windows returncode is still None at this point.
     return await proc.wait()
