@@ -18,6 +18,7 @@ const GENERATIONS: usize = 32;
 
 /// Everything `root` has started and what those processes started, not `root`
 /// itself.
+#[cfg(any(unix, test))]
 pub fn descendants(table: &[Process], root: u32) -> Vec<u32> {
     let mut found = vec![root];
     let mut next = 0;

@@ -75,3 +75,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "ti
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 # Checks the pkill pattern as a regular expression; already in the lock.
 regex = "1"
+
+# Closes the window of the real app and ends its session, as Windows does.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
