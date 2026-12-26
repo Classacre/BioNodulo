@@ -186,6 +186,8 @@ describe('on random workflows', () => {
       expect(everyStep(back.nodes).map(({ node, path: at }) => [...at, node.id].join('/')).sort())
         .toEqual(everyStep(flow.nodes).map(({ node, path: at }) => [...at, node.id].join('/')).sort());
       expect(frames(back)).toEqual(frames(flow));
+      const spots = (whole: Flow) => Object.fromEntries(everyStep(whole.nodes).map(({ node }) => [node.id, node.position]));
+      if (unique) expect(spots(back)).toEqual(spots(flow));
       expect(lists(back)).toEqual(lists(flow));
       expect(filtered(back)).toEqual(filtered(flow));
       expect(commented(back, places)).toEqual(commented(flow, places));

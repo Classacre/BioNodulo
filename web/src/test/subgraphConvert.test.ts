@@ -90,6 +90,14 @@ describe('unpackSubgraph', () => {
     expect(byId.get('e-bs')!.from).toEqual({ node: 'b', output: 'result' });
   });
 
+  it('puts the nodes where they were, or, when the subgraph node was moved, as far from there as it is', () => {
+    const { nodes, edges } = makeLevel();
+    const { nodes: made, edges: outside, subgraphId } = convertSelectionToSubgraph(nodes, edges, ['a', 'b'], 'Sub')!;
+    const spots = (level: WorkflowNode[]) => unpackSubgraph(level, outside, subgraphId)!.nodes.filter(n => 'ab'.includes(n.id)).map(n => n.position);
+    expect(spots(made)).toEqual([[100, 0], [300, 0]]);
+    expect(spots(made.map(n => (n.id === subgraphId ? { ...n, position: [n.position[0] + 40, 500] } : n)))).toEqual([[140, 500], [340, 500]]);
+  });
+
   it('returns null for non-subgraph nodes or a missing embedded workflow', () => {
     const { nodes, edges } = makeLevel();
     expect(unpackSubgraph(nodes, edges, 'a')).toBeNull();

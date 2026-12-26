@@ -100,6 +100,12 @@ function synthesizeSubgraphNodeInfo(
   } as WorkflowNode['node_info'];
 }
 
+/** The middle of the places of some nodes: where the subgraph node made of them goes. */
+function middleOf(nodes: readonly WorkflowNode[]): [number, number] {
+  const mean = (axis: 0 | 1) => Math.round(nodes.reduce((sum, node) => sum + node.position[axis], 0) / Math.max(1, nodes.length));
+  return [mean(0), mean(1)];
+}
+
 /** `node` with `id` added to the steps its setting lists when it lists one of `moved`, which are in the group `id` now. */
 function alsoListing(node: WorkflowNode, moved: ReadonlySet<string>, id: string): WorkflowNode {
   const key = stepListKey(node);
@@ -196,23 +202,13 @@ export function convertSelectionToSubgraph(
     return { ...port, innerNodeId: subgraphId, innerSlot: portName };
   });
 
-  // Centroid of the selection for the new node.
-  let cx = 0;
-  let cy = 0;
-  for (const n of selectedNodes) {
-    cx += n.position[0];
-    cy += n.position[1];
-  }
-  cx = Math.round(cx / selectedNodes.length);
-  cy = Math.round(cy / selectedNodes.length);
-
   // Taken out of one frame together, the nodes leave their subgraph in it.
   const frame = selectedNodes[0].parentId;
   const inFrame = frame && !selected.has(frame) && selectedNodes.every(n => n.parentId === frame);
   const subgraphNode: WorkflowNode = {
     id: subgraphId,
     type: 'subgraph',
-    position: [cx, cy],
+    position: middleOf(selectedNodes),
     params: {
       workflow: {
         version: '2.0',
@@ -286,7 +282,9 @@ function listingUnpacked(node: WorkflowNode, id: string, steps: readonly string[
  * in (`held`); edges to ports without a mapping are dropped and counted in
  * `lostLinks`.
  *
- * The nodes keep their ids. Where a node of this level has the id of one that
+ * The nodes come out around the place of the subgraph node: where they were
+ * when it has not moved, and beside the steps of its original when it is a copy.
+ * They keep their ids. Where a node of this level has the id of one that
  * comes out (a file can hold copies of a subgraph made when its nodes kept
  * their ids in every copy), that one gets another, and its links, the frame it
  * holds and the settings that list it follow.
@@ -386,12 +384,28 @@ export function unpackSubgraph(
     nextEdges.push({ ...(alsoFed ? withoutPlace(edge) : edge), id, from, to });
   }
 
+  const middle = middleOf(inner.nodes);
+  const shift = [host.position[0] - middle[0], host.position[1] - middle[1]];
   const steps = inner.nodes.filter(n => !isDrawingOnly(n)).map(n => nameOf(n.id));
-  const frames = new Set([...others, ...inner.nodes.map(n => ({ ...n, id: nameOf(n.id) }))].filter(n => n.type === 'group').map(n => n.id));
+  const moved = shift.some(Boolean);
+  const framesIn = (level: WorkflowNode[]) => new Set(level.filter(n => n.type === 'group').map(n => n.id));
+  const own = framesIn(inner.nodes);
+  const outside = framesIn(others);
   const out = inner.nodes.map(({ parentId, ...n }) => {
-    // A frame that stayed inside or is gone holds nothing any more.
-    const frame = parentId && nameOf(parentId);
-    return { ...renameListed(n, ids), id: nameOf(n.id), ...(frame && frames.has(frame) ? { parentId: frame } : {}) };
+    // A frame that comes out as well holds what it held inside. Of the frames
+    // here, a node goes back into the one it was in, or, when the subgraph node
+    // went elsewhere since or it was in none, into the one the subgraph node is in.
+    const frame = [
+      parentId && own.has(parentId) ? nameOf(parentId) : undefined,
+      moved ? undefined : parentId,
+      n.type === 'group' ? undefined : host.parentId,
+    ].find((id, place) => id && (place === 0 || outside.has(id)));
+    return {
+      ...renameListed(n, ids),
+      id: nameOf(n.id),
+      position: [n.position[0] + shift[0], n.position[1] + shift[1]] as [number, number],
+      ...(frame ? { parentId: frame } : {}),
+    };
   });
   return {
     nodes: [...others.map(n => listingUnpacked(n, subgraphId, steps)), ...out],

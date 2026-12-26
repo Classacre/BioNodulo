@@ -169,5 +169,8 @@ describe('on the canvas', () => {
     expect(nodes).toHaveLength(5);
     expect(idsInUse(nodes).size).toBe(5);
     expect(nodes.filter(found => found.params.q === 20)).toHaveLength(2);
+    // None lies exactly on another, where only one of the two could be seen.
+    const [first, second] = nodes.filter(found => found.params.q === 20).map(found => found.position);
+    expect(second).not.toEqual(first);
   });
 });

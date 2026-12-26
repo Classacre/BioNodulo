@@ -147,7 +147,16 @@ describe('a frame', () => {
   it('around steps that go into a subgraph without it holds the subgraph, and the steps again after unpacking', () => {
     const made = convertSelectionToSubgraph(framed, [link('a', 'b')], ['a', 'b'], 'Group')!;
     expect(made.nodes.map(node => [node.type, node.parentId])).toEqual([['group', undefined], ['subgraph', 'g']]);
-    expect(unpackSubgraph(made.nodes, made.edges, made.subgraphId)!.nodes.map(node => [node.id, node.parentId]))
-      .toEqual([['g', undefined], ['a', 'g'], ['b', 'g']]);
+    const unpacked = (nodes: WorkflowNode[]) => unpackSubgraph(nodes, made.edges, made.subgraphId)!.nodes
+      .filter(node => node.type !== 'group').map(node => [node.id, node.parentId]);
+    expect(unpacked(made.nodes)).toEqual([['a', 'g'], ['b', 'g']]);
+
+    // Dragged out of it, or into another one, the subgraph takes its steps along.
+    const other: WorkflowNode = { ...frame, id: 'h', position: [280, 900] };
+    const dragged = (parentId?: string) => [other, ...made.nodes.map(node => (
+      node.type === 'subgraph' ? { ...node, position: [450, 1000] as [number, number], parentId } : node
+    ))];
+    expect(unpacked(dragged())).toEqual([['a', undefined], ['b', undefined]]);
+    expect(unpacked(dragged('h'))).toEqual([['a', 'h'], ['b', 'h']]);
   });
 });
