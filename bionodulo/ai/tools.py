@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sys
 import tempfile
 import uuid
@@ -2636,7 +2637,7 @@ def _custom_node_name_refusal(stem: str, folder: Path) -> str | None:
         importable = True
     if importable:
         return f"'{stem}' is already an importable Python module; choose another name."
-    if (folder / f"{stem}.py").exists() or (folder / f"{stem}.requirements.txt").exists():
+    if (folder / f"{stem}.py").exists() or (folder / stem).exists():
         return f"A custom node named '{stem}' already exists; choose another name."
     return None
 
@@ -2650,10 +2651,16 @@ def _write_custom_node(
 ) -> dict[str, Any]:
     """Write a Python custom-node module into the custom_nodes directory.
 
-    The module is imported at the next backend start. ``requirements`` lists
-    conda/pip packages the node needs; they are recorded next to the module so
-    the dependency resolver can install them. Returns the written path.
+    The module is imported at the next backend start. ``requirements`` are the
+    lines of a ``requirements.txt``. The app reads that name beside a step,
+    so a node with requirements gets a folder of its own to keep them apart
+    from those of the other nodes. Nothing installs them: the note says how.
+    Returns the written paths.
     """
+    from packaging.requirements import InvalidRequirement, Requirement
+
+    from bionodulo.manager.requirements_file import REQUIREMENTS_FILE, install_command
+
     if not name or not code:
         return {"error": "Both 'name' and 'code' are required."}
     settings = ctx.settings
@@ -2676,32 +2683,42 @@ def _write_custom_node(
     refusal = plain_name_refusal(name) or _custom_node_name_refusal(name, base)
     if refusal:
         return {"error": refusal}
-    base.mkdir(parents=True, exist_ok=True)
-    module_path = base / f"{name}.py"
-    req_path = base / f"{name}.requirements.txt"
+    lines = [str(line).strip() for line in requirements or [] if str(line).strip()]
+    for line in lines:
+        try:
+            Requirement(line)
+        except InvalidRequirement:
+            return {"error": (
+                f"'{line}' is no line of a requirements.txt: write a Python package as 'numpy>=2'. "
+                "A conda package goes into REQUIRED_CONDA_PACKAGES of the node instead."
+            )}
+    folder = base / name if lines else base
+    module_path = folder / "__init__.py" if lines else base / f"{name}.py"
+    req_path = folder / REQUIREMENTS_FILE
+    note = f"Wrote {module_path.relative_to(base).as_posix()}. Restart BioNodulo to register the node it defines."
     try:
-        _write_new_text_file(module_path, code)
+        base.mkdir(parents=True, exist_ok=True)
+        if lines:
+            folder.mkdir()
     except FileExistsError:
         return {"error": f"A custom node named '{name}' already exists; choose another name."}
     except OSError as exc:
         return {"error": f"Could not write custom node: {exc}"}
     written = [str(module_path)]
-    if requirements:
-        try:
-            _write_new_text_file(req_path, "\n".join(str(r) for r in requirements) + "\n")
-        except OSError as exc:
-            # A module without the requirements it was written with would fail
-            # later and less clearly: take it back.
-            _discard(module_path)
-            if isinstance(exc, FileExistsError):
-                return {"error": f"A custom node named '{name}' already exists; choose another name."}
-            return {"error": f"Could not write custom node: {exc}"}
-        written.append(str(req_path))
-    return {
-        "success": True,
-        "written": written,
-        "note": f"Wrote {module_path.name}. Restart BioNodulo to register the node it defines.",
-    }
+    try:
+        if lines:
+            _write_new_text_file(req_path, "\n".join(lines) + "\n")
+            written.append(str(req_path))
+            note += f" BioNodulo does not install its Python packages; the user does, before the restart: {install_command(req_path)}"
+        # Last: the loader takes a folder for a node once it holds the module.
+        _write_new_text_file(module_path, code)
+    except OSError as exc:
+        if lines:
+            shutil.rmtree(folder, ignore_errors=True)
+        if isinstance(exc, FileExistsError):
+            return {"error": f"A custom node named '{name}' already exists; choose another name."}
+        return {"error": f"Could not write custom node: {exc}"}
+    return {"success": True, "written": written, "note": note}
 
 
 #: Words in a file name that say the file keeps a login (token.txt,
@@ -3395,11 +3412,11 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         "write_custom_node",
-        "Write a new Python custom-node module into the custom_nodes directory so a tool not covered by the built-in nodes can be used; it loads at the next start. Provide the full module source and any conda/pip requirements. The name must be new, must not be an importable Python module, and is used exactly as the file name.",
+        "Write a new Python custom-node module into the custom_nodes directory so a tool not covered by the built-in nodes can be used; it loads at the next start. Provide the full module source; conda packages go into REQUIRED_CONDA_PACKAGES of the node class, an exact version as 'samtools==1.23.1'. The name must be new, must not be an importable Python module, and is used exactly as the file name.",
         [
             ToolParameter("name", "string", "Module/file name without extension: a letter, then letters, digits or underscores"),
             ToolParameter("code", "string", "Full Python source for the custom node module"),
-            ToolParameter("requirements", "array", "conda/pip packages the node needs", required=False, default=None),
+            ToolParameter("requirements", "array", "Python packages the module imports, as lines of a requirements.txt; no conda packages", required=False, default=None),
         ],
         _write_custom_node,
         requires_opt_in=True,

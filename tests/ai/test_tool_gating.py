@@ -27,6 +27,8 @@ from bionodulo.ai.tools import (
     tool_available,
 )
 from bionodulo.core.config import SettingsManager
+from bionodulo.manager.resolver import resolve_workflow
+from bionodulo.nodes.registry import NodeRegistry
 
 CODE_TOOLS = {"write_custom_node", "import_skills", "run_feynman"}
 
@@ -130,16 +132,58 @@ async def test_advertised_tool_list_follows_the_setting(
 def test_write_custom_node_writes_a_new_module_when_allowed(tmp_path: Path) -> None:
     result = execute_tool(
         "write_custom_node",
-        {"name": "my_unique_tool_node", "code": "# a custom node\n", "requirements": ["samtools"]},
+        {"name": "my_unique_tool_node", "code": "# a custom node\n"},
         _ctx(tmp_path),
     )
 
     assert result["status"] == "ok", result
     folder = tmp_path / "custom_nodes"
     assert (folder / "my_unique_tool_node.py").read_text(encoding="utf-8") == "# a custom node\n"
-    assert (folder / "my_unique_tool_node.requirements.txt").read_text(encoding="utf-8").strip() == "samtools"
     # Custom nodes are imported only when the backend starts.
     assert "restart" in result["result"]["note"].lower()
+
+
+def test_the_requirements_of_a_written_node_are_the_file_the_app_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    code = (
+        "from bionodulo.nodes.base import BaseNode\n\n\n"
+        "class Mine(BaseNode):\n"
+        "    NODE_ID = 'cp_written_node'\n"
+        "    DISPLAY_NAME = 'Mine'\n\n"
+        "    async def run(self, **kwargs):\n"
+        "        return {'outputs': {}}\n"
+    )
+    result = execute_tool(
+        "write_custom_node",
+        {"name": "cp_written_node", "code": code, "requirements": ["pydantic>=2", "cp-no-such-package"]},
+        _ctx(tmp_path),
+    )
+
+    assert result["status"] == "ok", result
+    folder = tmp_path / "custom_nodes" / "cp_written_node"
+    assert result["result"]["written"] == [str(folder / "__init__.py"), str(folder / "requirements.txt")]
+    assert str(folder / "requirements.txt") in result["result"]["note"].split("before the restart")[1]
+    registry = NodeRegistry.create_isolated()
+    try:
+        assert registry.load_custom_nodes(tmp_path / "custom_nodes") == 1
+        workflow = {"nodes": [{"id": "a", "type": "cp_written_node"}], "edges": []}
+        report = resolve_workflow(workflow, registry, tmp_path)
+    finally:
+        sys.modules.pop("cp_written_node", None)
+    assert [package.name for package in report.missing_packages] == ["cp-no-such-package"]
+    again = execute_tool("write_custom_node", {"name": "cp_written_node", "code": "X = 1\n"}, _ctx(tmp_path))
+    assert "already exists" in str(again)
+
+
+@pytest.mark.parametrize("line", ["samtools=1.20", "bioconda::samtools", "two words"])
+def test_a_requirement_pip_cannot_read_is_refused(tmp_path: Path, line: str) -> None:
+    result = execute_tool(
+        "write_custom_node", {"name": "my_unique_tool_node", "code": "X = 1\n", "requirements": [line]}, _ctx(tmp_path)
+    )
+    assert result["status"] == "error"
+    assert "REQUIRED_CONDA_PACKAGES" in str(result)
+    assert not (tmp_path / "custom_nodes").exists()
 
 
 @pytest.mark.parametrize(

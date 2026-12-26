@@ -10,7 +10,7 @@ from bionodulo.manager.resolver import (
 from bionodulo.nodes.registry import NodeRegistry
 
 
-def test_real_builtin_without_packages_can_use_explicit_host_runtime(tmp_path: Path):
+def test_real_builtin_without_packages_needs_no_environment(tmp_path: Path):
     workflow = {"nodes": [{"id": "normalize", "type": "normalize_data"}], "edges": []}
     registry = NodeRegistry.create_isolated()
     host = resolve_workflow(workflow, registry, tmp_path, env_isolation="off")
@@ -20,8 +20,9 @@ def test_real_builtin_without_packages_can_use_explicit_host_runtime(tmp_path: P
     assert host.to_dict()["execution_ready"] is True
     for mode in ("auto", "always"):
         isolated = resolve_workflow(workflow, registry, tmp_path, env_isolation=mode)
-        assert not isolated.execution_ready
-        assert "environment is not installed" in isolated.summary
+        assert not isolated.legacy_runtime_required
+        assert isolated.execution_ready
+        assert isolated.summary == "All dependencies satisfied"
 
 
 @pytest.mark.parametrize("issue", [
