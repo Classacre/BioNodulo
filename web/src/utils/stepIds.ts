@@ -100,7 +100,8 @@ export function withOwnIds(
   level: Level, taken: Set<string>, { keep = false, path = [] }: { keep?: boolean; path?: readonly string[] } = {},
 ): Level & { ids: Map<string, string> } {
   const folders = new Map<string, string>();
-  const rename = ({ nodes, edges }: Level, keepFree: boolean, was: string, is: string) => {
+  interface Renamed extends Level { ids: Map<string, string>; names: Map<string, string> }
+  const rename = ({ nodes, edges }: Level, keepFree: boolean, was: string, is: string): Renamed => {
     const ids = new Map<string, string>();
     for (const node of nodes) {
       const id = keepFree && !taken.has(idKey(node.id)) ? node.id : newNodeId(node.type);
@@ -109,15 +110,21 @@ export function withOwnIds(
       folders.set(`${was}${node.id}`, `${is}${id}`);
     }
     const nameOf = (id: string) => ids.get(id) ?? id;
+    const within = new Map(nodes.flatMap(node => {
+      const inner = getInnerWorkflow(node);
+      return inner ? [[node, rename(inner, true, `${was}${node.id}/`, `${is}${nameOf(node.id)}/`)] as const] : [];
+    }));
+    // Beside a group a list still names the step that went into it (utils/subgraph.ts).
+    const names = new Map([...[...within.values()].flatMap(held => [...held.names]), ...ids]);
     return {
       ids,
+      names,
       nodes: nodes.map(node => {
-        const next = { ...renameListed(node, ids), id: nameOf(node.id) };
+        const next = { ...renameListed(node, names), id: nameOf(node.id) };
         // A frame can be listed after its members, so this reads the full map.
         if (node.parentId) next.parentId = nameOf(node.parentId);
-        const inner = getInnerWorkflow(node);
-        if (!inner) return next;
-        const held = rename(inner, true, `${was}${node.id}/`, `${is}${next.id}/`);
+        const held = within.get(node);
+        if (!held) return next;
         const portsOf = (side: 'input_ports' | 'output_ports') => getSubgraphPorts(node, side)
           .map(port => ({ ...port, innerNodeId: held.ids.get(port.innerNodeId) ?? port.innerNodeId }));
         next.params = {
@@ -134,8 +141,8 @@ export function withOwnIds(
     };
   };
   const base = path.map(id => `${id}/`).join('');
-  const named = rename(level, keep, base, base);
-  return { ...named, nodes: renameFolders(named.nodes, folders) };
+  const { nodes, edges, ids } = rename(level, keep, base, base);
+  return { nodes: renameFolders(nodes, folders), edges, ids };
 }
 
 /**

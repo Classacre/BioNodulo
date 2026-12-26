@@ -5,6 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { instantiate, serializeSelection } from '../components/canvas/clipboard';
 import { boundaryOfCut, restoreBoundary } from '../components/canvas/model/cutBoundary';
+import { groupAround } from '../components/canvas/model/layout';
+import { remapTemplateWorkflow } from '../features/templates/templateIds';
 import type { WorkflowNode } from '../types';
 import { inputGathers } from '../utils/inputLinks';
 import { findStep, idsInUse } from '../utils/stepIds';
@@ -257,6 +259,26 @@ describe('on random workflows', () => {
       expect(Object.keys(frames(copied))).toEqual(Object.keys(frames(alone)));
       const originals = Object.fromEntries(Object.entries(view(next)).map(([uid, steps]) => [uid, steps.slice(0, 1)]));
       expect(originals).toEqual(view(flow));
+    });
+    expect(done).toBe(seeds.length);
+  }, LIMIT);
+
+  it('opened as a template, or with a frame drawn around steps, it is the same work', () => {
+    const done = forAll((roll, flow) => {
+      const opened = remapTemplateWorkflow({ id: 't', version: '2.0', app: 'bionodulo', name: 'T', description: '', outputs: {}, ...structuredClone(flow) });
+      expectWhole(opened, true);
+      expect(view(opened)).toEqual(view(flow));
+      expect(retried(opened)).toEqual(retried(flow));
+      expect(filtered(opened)).toEqual(filtered(flow));
+
+      const { path, ids } = pickOn(roll, flow, 1)!;
+      const prefix = viewPrefix(path);
+      const shown = deriveView(flow.nodes, flow.edges, path)!;
+      const framed = groupAround(shown.nodes, new Set(ids.map(id => `${prefix}${id}`)), () => ({ width: 220, height: 90 }), { id: `${prefix}frame`, title: 'F', color: '#fff' });
+      if (!framed) return;
+      const next = writeViewBack(flow.nodes, flow.edges, path, framed, shown.edges);
+      expect(view(next)).toEqual(view(flow));
+      expect(levelAt(next, path).nodes.filter(node => node.parentId === 'frame').length).toBeGreaterThan(0);
     });
     expect(done).toBe(seeds.length);
   }, LIMIT);

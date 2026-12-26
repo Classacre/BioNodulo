@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkflowEdge, WorkflowNode } from '../types';
+import { idsInUse, withOwnIds } from '../utils/stepIds';
 import { convertSelectionToSubgraph, unpackSubgraph } from '../utils/subgraph';
 
 function node(id: string, x = 0, y = 0): WorkflowNode {
@@ -151,6 +152,16 @@ describe('a Retry step that lists steps', () => {
     const made = convertSelectionToSubgraph(nodes, [link('retry', 'a')], ['a', 'b'], 'Sub')!;
     expect(listed(made.nodes)).toEqual(withGroup(made.subgraphId));
     expect(listed(unpackSubgraph(made.nodes, made.edges, made.subgraphId)!.nodes)).toEqual(value);
+  });
+
+  it('and is copied with the subgraph lists the copy of the step once that is unpacked', () => {
+    const nodes = [retry('a'), node('a'), node('b')];
+    const made = convertSelectionToSubgraph(nodes, [link('retry', 'a')], ['a', 'b'], 'Sub')!;
+    const copy = withOwnIds(made, idsInUse(made.nodes));
+    const out = unpackSubgraph(copy.nodes, copy.edges, copy.ids.get(made.subgraphId)!)!;
+    const [step] = out.edges.map(edge => edge.to.node);
+    expect(step).not.toBe('a');
+    expect(out.nodes.find(n => n.type === 'retry')!.params.only_retry_specific_nodes).toBe(step);
   });
 
   it.each([['x'], [''], [undefined]])('%s: stays as it is when it lists none of the steps', value => {
