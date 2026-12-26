@@ -51,7 +51,7 @@ Python contains these libraries. The texts are in `bionodulo/licenses/python/`:
 | mpdecimal 4.0.0 | all | Copyright (c) 2008-2020 Stefan Krah. BSD-2-Clause, `mpdecimal.txt` |
 | SQLite | all | Public domain, `sqlite.txt` |
 | liblzma of XZ Utils 5.8.5 | all | Copyright (C) The XZ Utils authors and contributors. 0BSD, `liblzma.txt` |
-| zlib | all | (C) 1995-2026 Jean-loup Gailly and Mark Adler. zlib license, `zlib.txt` |
+| zlib | Windows, Linux | (C) 1995-2026 Jean-loup Gailly and Mark Adler. zlib license, `zlib.txt` |
 | libuuid 1.0.3 | Linux, macOS | Copyright (C) 1996, 1997 Theodore Ts'o. BSD-3-Clause, `libuuid.txt` |
 | ncurses 6.5 | Linux | Copyright 2018-2020,2021 Thomas E. Dickey, Copyright 1998-2017,2018 Free Software Foundation, Inc. X11 license, `ncurses.txt` |
 | libedit 20260512-3.1 | Linux | Copyright (c) 1992, 1993 The Regents of the University of California. BSD-3-Clause, `libedit.txt` |
