@@ -138,15 +138,27 @@ quotes, and written anew the attributes `gene_id "A";` of a GTF file become
   with `WholeTable.write`, which hands on the text and the line end of each row.
 - A step that puts rows together reads cells with `read_table` and writes them
   with `write_table`. A cell it only passes on keeps the text it had; never
-  turn it into a number and back. New rows end with a line feed.
+  turn it into a number and back. New rows end with a line feed: give a csv
+  writer `lineterminator="\n"` and a text file `newline="\n"`.
+- A number that is compared or added is read with `read_number` or `as_number`
+  and added with `total` or `mean`, which keep every digit of whole numbers.
 - Only for another table format is a cell written anew, with quotes around it
   where it holds a quote, a line break or the character between two columns.
 - What would lose something, such as a repeated column name or a quote that is
-  never closed, is an error with a sentence.
+  never closed, is an error with a sentence. So is a repeated name in JSON or
+  YAML (`load_json`, `unique_pairs`).
+- Sequences keep their small letters, which mark the repeats of a genome.
+  Compare them in capitals, and write them as they came.
 
 `tests/test_table_steps_keep_cells.py` runs every such step on the same
 difficult cells and files. It fails for a new step until the step stands in its
 list with what it should give back, or among the others with the reason.
+
+A program can rewrite cells as well. csvtk keeps the value of every cell and
+writes its quotes anew, so its steps say that in the text of their table input
+and, when a table has such a cell, in the log of the step
+(`csvtk_family/_rewritten_cells.py`). What csvtk 0.31.0 makes of single cells
+is recorded in `tests/nodes/csvtk_family/fixtures/csvtk_cells.json`.
 
 ## Acceptance and further work
 

@@ -36,7 +36,7 @@ class AIVariantInterpretationNode(LiteLLMNode):
     REQUIRES_EXTERNAL_TOOLS = False
     REQUIRED_CONDA_PACKAGES = ["litellm", "pandas"]
     EXPERIMENTAL = True
-    CACHE_VERSION = "1.87.1-matching-by-id-first"
+    CACHE_VERSION = "1.87.1-unix-line-ends"
     AUDIT_STATUS = "contract-checked-no-provider-execution"
     ACMG_GUIDELINE_VERSION = "2015"
     ACMG_GUIDELINE_DOI = "10.1038/gim.2015.30"
@@ -144,7 +144,7 @@ class AIVariantInterpretationNode(LiteLLMNode):
                 "against curated resources and qualified clinical review."
             ),
         }
-        json_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        json_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
         if variants:
             _report_the_matching(context, len(variants), answered, unmatched, json_path)
         _write_scores_csv(csv_path, interpretations)
@@ -303,7 +303,7 @@ def _coerce_confidence(value: Any) -> float:
 
 def _write_scores_csv(path: Path, interpretations: list[dict[str, Any]]) -> None:
     with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=["variant_id", "gene", "pathogenicity", "confidence", "summary"])
+        writer = csv.DictWriter(handle, fieldnames=["variant_id", "gene", "pathogenicity", "confidence", "summary"], lineterminator="\n")
         writer.writeheader()
         for interpretation in interpretations:
             writer.writerow(

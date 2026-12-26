@@ -9,6 +9,7 @@ from typing import Any
 from .adapter import (
     COMMENT_CHAR_INPUT,
     CSVTK_OPERATION_FEATURE_SELECTION,
+    QUOTES_DESCRIPTION,
     TABLE_DESCRIPTION,
     CsvtkStdoutNode,
 )
@@ -24,6 +25,7 @@ class CsvtkCutNode(CsvtkStdoutNode):
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("selected",)
     OUTPUT_FILENAMES = ("selected.tsv",)
+    HANDS_ON_NAMED_COLUMNS = True
     CACHE_VERSION = "0.31.0-tsv"
     DOCUMENTATION_URL = "https://bioinf.shenwei.me/csvtk/usage/#cut"
     KNOWLEDGE = {
@@ -37,11 +39,15 @@ class CsvtkCutNode(CsvtkStdoutNode):
             "required": {
                 "table": (
                     ("CSV", "TSV", "FILE"),
-                    {"description": TABLE_DESCRIPTION},
+                    {"description": f"{TABLE_DESCRIPTION}. {QUOTES_DESCRIPTION}"},
                 ),
                 "columns": (
                     "STRING",
-                    {"default": "", "description": "Comma-separated column names, in the desired output order"},
+                    {
+                        "default": "",
+                        "description": "Comma-separated column names, in the desired output order. With one column an "
+                        "empty cell becomes an empty line, which other programs skip",
+                    },
                 ),
             },
             "optional": {
@@ -89,7 +95,7 @@ class CsvtkCutNode(CsvtkStdoutNode):
         # Column numbers are not names.
         if line is None or re.fullmatch(r"[-+\d]+|[-\d]+?-[-\d]*", names[0]):
             return None
-        header = next(csv.reader([line], delimiter="," if inputs.get("delimiter") == "comma" else "\t"), [])
+        header = next(csv.reader([line], delimiter=cls.delimiter(inputs)), [])
         if names[0].startswith("-"):
             # Columns left out by name: every other column with a capital in its header is lost too.
             left_out = {name[1:].lower() for name in names}

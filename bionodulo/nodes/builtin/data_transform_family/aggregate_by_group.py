@@ -11,9 +11,11 @@ from .adapter import (
     PythonDataTransformNode,
     as_number,
     delimiter_for,
+    mean,
     node_output_dir,
     path_value,
     read_table,
+    total,
     validate_choice,
     write_table,
 )
@@ -33,7 +35,7 @@ class AggregateByGroupNode(PythonDataTransformNode):
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("aggregated_table",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/functions.html"
-    CACHE_VERSION = "2.0.0-cells-as-they-are"
+    CACHE_VERSION = "2.0.0-every-digit"
     UPSTREAM_SOURCE = "built-in len, sum, min, max; ordered dict insertion semantics"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
@@ -109,9 +111,9 @@ class AggregateByGroupNode(PythonDataTransformNode):
                 except ValueError as exc:
                     raise ValueError(f"Group {key!r} contains an invalid numeric value") from exc
                 if operation == "sum":
-                    value = sum(values)
+                    value = total(values)
                 elif operation == "mean":
-                    value = sum(values) / len(values)
+                    value = mean(values)
                 elif operation == "min":
                     value = cells[values.index(min(values))]
                 else:
