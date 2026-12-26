@@ -61,6 +61,26 @@ describe('the missing tools question', () => {
     expect(screen.getByRole('alertdialog', { name: "This workflow's environment is not ready to run in" })).toBeInTheDocument();
   });
 
+  it('says on a Mac that a tool may not exist for it, before the installation has found out', () => {
+    show({ unproven: true });
+    expect(screen.getByText(/^Install them now/)).toBeInTheDocument();
+    expect(screen.getByText('Not every tool exists for a Mac. The installation says which ones do not, and the workflow can then run on the cloud.')).toBeInTheDocument();
+  });
+
+  it('names what the solver refused for this Mac, with the way out, and offers no second installation', () => {
+    show({
+      tools: ['manta 1.6.0', 'samtools 1.23.1', 'fastp 0.24.0', 'seqkit'], installable: false, unproven: true,
+      refused: [['manta 1.6.0'], ['samtools 1.23.1', 'fastp 0.24.0']],
+    });
+    expect(screen.getByText(
+      'Not available for this Mac: manta 1.6.0. These cannot be installed together on this Mac: samtools 1.23.1, fastp 0.24.0. '
+      + 'The workflow can run on the cloud. Run it here anyway and the steps that need a missing tool will fail.',
+    )).toBeInTheDocument();
+    expect(screen.queryByText(/Not every tool exists for a Mac/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Install and run' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Run anyway' })).toHaveFocus();
+  });
+
   it('reads in Spanish', async () => {
     await setLanguage('es');
     show({ tools: ['fastp'] });

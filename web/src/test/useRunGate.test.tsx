@@ -216,6 +216,27 @@ describe('the run gate', () => {
     expect(store.get(openPanelsAtom)).toContain('issues');
   });
 
+  it('looks again after an install that failed, and asks with what the solver refused for this Mac', async () => {
+    const own: ResolveReport = { ...MISSING, own_platform: 'osx-arm64', refused_tools: [] };
+    const refused: ResolveReport = { ...own, installable: false, refused_tools: [['fastp 0.24.0']] };
+    const resolve = vi.fn<RunSubmissionHost['resolve']>().mockResolvedValueOnce(own).mockResolvedValue(refused);
+    const h = host({ resolve });
+    install.environment.mockResolvedValueOnce(false);
+    const workflow = flow();
+    const first = press({ workflow }, h);
+    expect(await answer('install')).toMatchObject({ installable: true, unproven: true, refused: [] });
+    await first;
+    expect(resolve).toHaveBeenCalledTimes(2);
+
+    // The setting to install without asking does not try the same again.
+    setSetting('bionodulo.dependencies.installOnRun', true);
+    const second = press({ workflow }, h);
+    expect(await answer('cancel')).toMatchObject({ tools: ['fastp 0.24.0'], installable: false, refused: [['fastp 0.24.0']] });
+    await second;
+    expect(install.environment).toHaveBeenCalledOnce();
+    expect(h.submit).not.toHaveBeenCalled();
+  });
+
   it('installs without asking when the setting says so, and asks when it is off', async () => {
     setSetting('bionodulo.dependencies.installOnRun', true);
     const h = host();

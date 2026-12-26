@@ -433,7 +433,7 @@ jobs:
       - name: Tools of a workflow a person built
         env:
           BIONODULO_INSTALL_ON_THIS_MAC: "1"
-        run: python -m pytest -q --tb=short tests/environments/test_own_platform.py
+        run: python -m pytest -q --tb=short -rs --durations=2 tests/environments/test_own_platform.py
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

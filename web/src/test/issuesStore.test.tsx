@@ -194,6 +194,22 @@ describe('tool issues', () => {
     ]);
   });
 
+  it('says which tools this Mac cannot get, once each, and offers no installation', () => {
+    const issues = toolIssues(report({
+      installable: false, required_packages: ['fastp', 'multiqc', 'python'], refused_tools: [['fastp 0.24.0'], ['multiqc 1.25', 'python 3.12.*']],
+      missing_executables: [
+        { name: 'fastp', conda_package: 'fastp', node_types: ['fastp'], message: '' },
+        { name: 'other', conda_package: 'other', node_types: ['fastp'], message: '' },
+      ],
+    }), flow(), objectInfo);
+    expect(issues.map(issue => [issue.title, issue.message.key, issue.fix ?? null])).toEqual([
+      ['fastp 0.24.0', 'issues.tools.notOnMac', null],
+      ['multiqc 1.25 + python 3.12.*', 'issues.tools.notOnMac', null],
+      ['other', 'issues.tools.program', null],
+    ]);
+    expect(issues.map(issue => issue.nodeId)).toEqual(['trim', 'report', 'trim']);
+  });
+
   it('outlines the nodes that need a missing tool and names the tools for the tooltip', () => {
     publish({ resolveReport: report({ missing_packages: [{ name: 'pandas', source: 'pip', node_types: ['fastp'], message: '' }] }) });
     expect([...store.get(missingToolNodeIdsAtom)]).toEqual(['trim']);

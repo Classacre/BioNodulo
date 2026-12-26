@@ -35,10 +35,6 @@ export default addSurfaceStrings({
     installing: 'Installing...',
     neededBy: 'Needed by {{nodes}}',
     inSubgraph: 'In {{path}}',
-    tools: {
-      notForMac: 'Not available for this Mac. The workflow can run on the cloud.',
-      apartOnMac: 'Does not fit beside another tool of this workflow on this Mac. The workflow can run on the cloud.',
-    },
     refused: {
       missing: 'Not available for this Mac: {{tools}}.',
       together: 'These cannot be installed together on this Mac: {{tools}}.',

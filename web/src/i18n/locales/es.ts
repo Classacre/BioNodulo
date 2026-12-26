@@ -2417,8 +2417,7 @@ const es = {
       environmentNotReady: 'El entorno del flujo de trabajo no está listo para ejecutar',
       nodeType: 'Este tipo de nodo no está instalado',
       checkFailed: 'La comprobación de las herramientas informó de un problema',
-      notForMac: 'No está disponible para este Mac. El flujo de trabajo se puede ejecutar en la nube.',
-      apartOnMac: 'No se puede instalar en este Mac junto con otra herramienta de este flujo de trabajo. El flujo de trabajo se puede ejecutar en la nube.',
+      notOnMac: 'No se puede instalar en este Mac. El flujo de trabajo se puede ejecutar en la nube.',
     },
     refused: {
       missing: 'No disponibles para este Mac: {{tools}}.',
