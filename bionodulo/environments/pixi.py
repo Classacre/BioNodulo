@@ -202,8 +202,6 @@ def _forget_managed_copy(pixi: Path) -> None:
     """
     if pixi != managed_pixi_path():
         return
-    from bionodulo.manager.diagnostics import invalidate_host_diagnostics
-
     try:
         (pixi.parent / _VERSION_MARKER).unlink(missing_ok=True)
     except OSError as exc:
@@ -213,7 +211,6 @@ def _forget_managed_copy(pixi: Path) -> None:
         with _VERSIONS_GUARD:
             _VERSIONS.pop(key, None)
             _STARTS.pop(key, None)
-    invalidate_host_diagnostics()
 
 
 def pixi_version(pixi: Path) -> str | None:

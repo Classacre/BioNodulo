@@ -272,6 +272,51 @@ WSL2.
     (cloudflared 2026.12.2) and once on macOS (2024.12.2), where such a
     computer is at hand.
 
+The checks from here on are about starting and leaving the packaged app
+("Leaving the app" and "One environment, kept in step with the app" in
+`README.md`). CI does most of them with the built app and a stand-in for the
+backend (`tests/start_and_leave.rs`); here they are done with the real one.
+"No process is left" means: no `python` of the app and none of its tools, in Task
+Manager (Details), or `pgrep -fl com.bionodulo.desktop` on macOS and Linux.
+
+42. A user name in another script, on Windows. Create a local account whose name
+    the code page of the system does not hold (`Łukasz` or `山田` on a western
+    Windows; the name of the folder below `C:\Users` counts, not the name shown),
+    install, skip local execution in the wizard: the editor opens. Run a workflow
+    with a Shell Command step (`echo hello`): it finishes and its output shows.
+    `backend.log` shows the name as it is written.
+43. Leaving during a run, on Windows, macOS and Linux. Start a workflow on this
+    computer that takes minutes (a Shell Command step with `sleep 600`) and click
+    the close button: a dialog says that one workflow is running on this computer,
+    what is lost and what is kept, and that workflows on the cloud keep running.
+    "Keep open": the run goes on. Again, "Stop and close": the app closes and no
+    process is left. After the next start the run reads "Stopped by restart", and
+    Retry takes the finished steps from the cache. With no run, and with a run on
+    the cloud only, closing asks nothing.
+44. Log out during a run, on Windows, macOS and Linux: start the run of 43 and log
+    out, once as it is and once with the question of 43 open. The session ends
+    without waiting for BioNodulo and without a message that it holds the session
+    up. After the next log in no process is left and the app starts on its usual
+    address.
+45. Quit on macOS. Move a node and quit at once, once with Cmd+Q, once with Quit
+    in the menu and once with Quit in the Dock: each time no process is left, the
+    next start opens without a question about the port, and the node is where it
+    was moved to. Do 43 with Cmd+Q too. End the app with Force Quit during a run:
+    within half a minute no process is left.
+46. A report window. Open a report with "Open in window" and close the main
+    window: both windows go and no process is left. Close the main window and start
+    the app again at once: it opens.
+47. AppImage, on Linux. Start it, go through the setup, quit, disconnect the
+    network and start it again: the editor opens after a few seconds, without
+    "Setting up" or "Rebuilding the Python environment". Move the file to another
+    folder and start it once more: the same. Do it with the .deb and, on macOS,
+    with the .dmg as well: neither shows "Rebuilding the Python environment" at
+    the second start.
+48. Over the previous release on macOS. Start that release, quit it with Cmd+Q
+    (it leaves its backend running), install this one over it and start it: no
+    question about the port, `shell.log` says that a backend left by an earlier
+    run was ended, and the editor opens with its drafts.
+
 ## First release after 0.1.1-alpha.10
 
 Every installed copy up to and including 0.1.1-alpha.10 has an uninstaller that

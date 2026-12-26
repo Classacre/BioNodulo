@@ -379,7 +379,7 @@ fn kill(pid: u32) {
 /// on macOS, which sends the same request as the menu and Cmd+Q.
 #[cfg(windows)]
 fn leave(_app: &Child) {
-    windows::send(windows::WM_CLOSE, 0, 0);
+    windows::close_the_main_window();
 }
 
 #[cfg(target_os = "linux")]
@@ -401,9 +401,8 @@ fn leave(app: &Child) {
 
 /// The system ends the session and does not wait for a person.
 #[cfg(windows)]
-fn end_the_session(_app: &Child) {
-    windows::send(windows::WM_QUERYENDSESSION, 0, windows::ENDSESSION_LOGOFF);
-    windows::send(windows::WM_ENDSESSION, 1, windows::ENDSESSION_LOGOFF);
+fn end_the_session(app: &Child) {
+    windows::end_the_session(app.id());
 }
 
 #[cfg(target_os = "linux")]
@@ -446,21 +445,58 @@ const INFO_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 
 #[cfg(windows)]
 mod windows {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SendNotifyMessageW};
-    pub use windows_sys::Win32::UI::WindowsAndMessaging::{WM_CLOSE, WM_ENDSESSION, WM_QUERYENDSESSION};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, FindWindowW, GetWindowThreadProcessId, SendNotifyMessageW, WM_CLOSE, WM_ENDSESSION,
+        WM_QUERYENDSESSION,
+    };
 
-    pub const ENDSESSION_LOGOFF: isize = 0x8000_0000;
+    const ENDSESSION_LOGOFF: isize = 0x8000_0000;
 
-    /// Send a message to the main window, which is titled after its page.
-    pub fn send(message: u32, wparam: usize, lparam: isize) {
+    /// The main window is titled after the page it shows.
+    pub fn close_the_main_window() {
         let title: Vec<u16> = "stand-in editor\0".encode_utf16().collect();
-        // SAFETY: `title` ends with a NUL and lives through the call; the
-        // message carries no pointer.
-        unsafe {
-            let window = FindWindowW(std::ptr::null(), title.as_ptr());
-            assert!(!window.is_null(), "no window to send a message to");
-            assert_ne!(SendNotifyMessageW(window, message, wparam, lparam), 0);
+        // SAFETY: `title` ends with a NUL and lives through the call.
+        let window = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
+        assert!(!window.is_null(), "no window to close");
+        send(window, WM_CLOSE, 0, 0);
+    }
+
+    /// Windows asks every window that is not inside another one, also those
+    /// nobody sees, and then tells them all.
+    pub fn end_the_session(pid: u32) {
+        let windows = windows_of(pid);
+        assert!(!windows.is_empty(), "no window to tell");
+        for (message, wparam) in [(WM_QUERYENDSESSION, 0), (WM_ENDSESSION, 1)] {
+            for &window in &windows {
+                send(window, message, wparam, ENDSESSION_LOGOFF);
+            }
         }
+    }
+
+    fn send(window: HWND, message: u32, wparam: usize, lparam: isize) {
+        // SAFETY: the messages used here carry no pointer.
+        unsafe { SendNotifyMessageW(window, message, wparam, lparam) };
+    }
+
+    fn windows_of(pid: u32) -> Vec<HWND> {
+        unsafe extern "system" fn keep(window: HWND, found: LPARAM) -> i32 {
+            // SAFETY: `found` is the list below, which outlives the call.
+            unsafe { (*(found as *mut Vec<HWND>)).push(window) };
+            1
+        }
+        let mut found: Vec<HWND> = Vec::new();
+        // SAFETY: `keep` gets a pointer to `found`, which lives through the
+        // call; the owner of each window is written to `owner`.
+        unsafe {
+            EnumWindows(Some(keep), std::ptr::from_mut(&mut found) as LPARAM);
+            found.retain(|&window| {
+                let mut owner = 0;
+                GetWindowThreadProcessId(window, &mut owner);
+                owner == pid
+            });
+        }
+        found
     }
 }
 
