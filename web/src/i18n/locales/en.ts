@@ -1002,6 +1002,7 @@ const en = {
       environmentNotReady: "The workflow's environment is not ready to run in",
       nodeType: 'This kind of node is not installed',
       checkFailed: 'The check of the tools reported a problem',
+      notOnMac: 'Cannot be installed on this Mac. The workflow can run on the cloud.',
     },
     host: {
       missing: 'Not found on this computer',

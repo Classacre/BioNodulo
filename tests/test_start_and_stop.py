@@ -283,6 +283,59 @@ def test_an_environment_is_built_in_a_folder_with_every_kind_of_name(
     assert (_long(environment) / "pixi.lock").is_file()
 
 
+@pytest.mark.parametrize("ended_by", ["a failing emit", "a cancelled job"])
+@pytest.mark.parametrize("prints_a_lot", [False, True], ids=["quiet", "prints a lot"])
+def test_pixi_does_not_outlive_the_installation_that_started_it(
+    ended_by: str, prints_a_lot: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The interpreter plays pixi. What it prints after nobody reads any more must not hold up its end."""
+    (tmp_path / "pixi.toml").write_text("[workspace]\n", encoding="utf-8")
+    (tmp_path / "lock").write_text(
+        f"import time\nprint('solving', flush=True)\nprint('x' * {3_000_000 if prints_a_lot else 1}, flush=True)\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(pixi, "get_pixi_path", lambda: Path(sys.executable))
+    started: list[asyncio.subprocess.Process] = []
+    start = asyncio.create_subprocess_exec
+
+    async def start_and_note(*args: Any, **options: Any) -> asyncio.subprocess.Process:
+        started.append(await start(*args, **options))
+        return started[-1]
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start_and_note)
+    stop = pixi._stop_process
+
+    async def stop_once_the_pipe_is_full(process: asyncio.subprocess.Process | None) -> None:
+        await asyncio.sleep(0.5)
+        await stop(process)
+
+    monkeypatch.setattr(pixi, "_stop_process", stop_once_the_pipe_is_full)
+
+    async def install() -> None:
+        solving = asyncio.Event()
+
+        def emit(_event: str, data: dict[str, Any]) -> None:
+            if data["message"] == "solving":
+                solving.set()
+                if ended_by == "a failing emit":
+                    raise ValueError("nobody listens")
+
+        job = asyncio.create_task(pixi.run_pixi_lock(tmp_path, emit=emit))
+        await asyncio.wait_for(solving.wait(), 30)
+        if ended_by == "a cancelled job":
+            job.cancel()
+        done, _ = await asyncio.wait({job}, timeout=20)
+        assert done, "the installation still waits for pixi"
+        with pytest.raises(asyncio.CancelledError if ended_by == "a cancelled job" else ValueError):
+            job.result()
+        [process] = started
+        assert process.returncode is not None
+        assert asyncio.all_tasks() == {asyncio.current_task()}, "a pipe is still being read"
+
+    asyncio.run(install())
+
+
 @pytest.mark.skipif(os.name != "nt", reason="only Windows limits the length of a working folder")
 def test_a_folder_too_long_to_work_in_is_named_by_its_short_name(tmp_path: Path) -> None:
     short = tmp_path / "short"

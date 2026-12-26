@@ -110,15 +110,7 @@ function ExclusiveModal({ open, workflow, objectInfo }: { open: OpenModal; workf
     case 'missingTools': {
       const Modal = MODALS.missingTools.component;
       const args = open.args as ModalArgs['missingTools'];
-      return (
-        <Modal
-          tools={args.tools}
-          installable={args.installable}
-          environmentPresent={args.environmentPresent}
-          onChoice={args.onChoice}
-          onClose={close}
-        />
-      );
+      return <Modal {...args} onClose={close} />;
     }
     case 'share': {
       const Modal = MODALS.share.component;

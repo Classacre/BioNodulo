@@ -44,6 +44,12 @@ names in conda-forge or bioconda, and the programs it starts in
 program is taken to come with a package the node names, and only for a node that
 names none does it count as the package of its own name.
 
+`REQUIRED_R_PACKAGES` names R packages as R does. Only the names in
+`R_PACKAGE_TO_CONDA_PACKAGE` add their conda package. A custom step that needs
+another one names it in `REQUIRED_CONDA_PACKAGES` too, as `r-<name>` or
+`bioconductor-<name>`; until it does, the app reports the R package as missing,
+also when the workflow's environment is installed.
+
 ### The version of its tool
 
 A node names the version of each package it needs in `PACKAGE_CONSTRAINTS`,
@@ -136,9 +142,11 @@ can be installed with all of its nodes in one workflow, and whether the tools of
 the common environment stand beside samtools and bcftools, and records the
 package names, the exact versions and those answers; the tests in
 `tests/environments/` hold every node to them without a network, and the weekly
-`audit.yml` runs the same check. An environment the solver has not been asked
-about is offered for `linux-64` only, so a pin added here takes nothing away on
-macOS: outside the shipped templates the app installs nothing natively there.
+`audit.yml` runs the same check. All of this asks for `linux-64`. A Mac solves
+for itself whatever no committed lock covers there, so a version or a build
+that has no macOS package takes the node away on a Mac; the installation then
+names the package. `python -m scripts.solve_macos_locks --library` shows which
+nodes and templates a Mac gets.
 
 ## Files a node reads
 

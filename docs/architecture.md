@@ -409,7 +409,22 @@ whose stored result the run would replay does not carry it. The editor names
 these steps in the message of the dry run and in the console
 (`web/src/features/runs/dryRunStops.ts`). Named environments, pins, existing
 installs and committed locks are covered in
-`docs/design/subgraph-environments.md`. Pixi itself starts with the
+`docs/design/subgraph-environments.md`.
+
+The id says which tools an environment has, not where they run. Committed
+locks cover `linux-64`, which the cloud and Linux install, and for some
+templates one or both kinds of Mac (`platform_support.py`). A Mac that no lock
+covers gets a manifest for its own platform alone and solves it itself
+(`needs_own_solve` in `plan.py`), in the environment folder of the workspace:
+the committed manifests, which are compared byte for byte, never change by it.
+When the solver refuses, `tools_refused_for` in `provision.py` finds every tool
+in the way, the message of the installation names them, and the refusal stays
+beside the environment for a week, so `/api/manager/resolve` answers
+`refused_tools` and does not offer the installation again. Before the first
+attempt it answers `own_platform`: whether every tool exists for this Mac is
+found out by the installation.
+
+Pixi itself starts with the
 process's environment without its credentials, as a tool step does
 (`bionodulo/environments/pixi.py`): an install may run a package's build
 scripts, and a cloud worker provisions with its run token and storage keys in

@@ -60,7 +60,7 @@ def solve_and_publish(workflow: dict, platform: str, check_only: bool) -> int:
 
     plan = workflow_to_environment_plan(workflow, registry)
     env_id = get_environment_plan_id(plan)
-    manifest_text = _manifest_text_for_plan(plan)
+    manifest_text = _manifest_text_for_plan(plan, platform)
 
     if not plan.all_packages:
         print(f"{env_id}: no external packages; nothing to solve")
@@ -79,7 +79,7 @@ def solve_and_publish(workflow: dict, platform: str, check_only: bool) -> int:
 
     with tempfile.TemporaryDirectory() as workdir:
         env_dir = Path(workdir)
-        ok, message = asyncio.run(solve_lock(plan, env_dir))
+        ok, message = asyncio.run(solve_lock(plan, env_dir, platform=platform))
         if not ok:
             # An unsatisfiable package set is a real answer, not a transient
             # failure: report it so the caller can reject the workflow instead

@@ -238,11 +238,11 @@ ONE_TOOL = [
 @pytest.mark.parametrize("lines, named", [
     (TWO_TOOLS, ["bcftools ==1.24", "mlst ==2.22.0"]),
     (WITH_AN_OPTIONS_ENTRY, ["snippy ==4.6.0", "samtools ==1.23.1"]),
-    (ONE_TOOL, []),
+    (ONE_TOOL, ["metabat2 ==2.18.23"]),
 ])
 def test_only_the_tools_of_the_workflow_are_named(lines: list[str], named: list[str]) -> None:
     """perl-bioperl, libzlib and zlib are dependencies of those tools, not steps of a workflow."""
-    assert pixi.incompatible_tools(lines) == named
+    assert pixi.refused_tools(lines) == named
 
 
 def _pixi_that_fails_with(lines: list[str], env_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

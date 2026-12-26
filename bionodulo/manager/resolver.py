@@ -15,16 +15,21 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from bionodulo.environments.constants import conda_package_for_program, normalize_conda_package
+from bionodulo.environments.constants import brings_r_package, conda_package_for_program, normalize_conda_package
 from bionodulo.environments.custom_steps import is_custom_step, packages_a_step_names
 from bionodulo.environments.lockfiles import is_env_ready
+from bionodulo.environments.pixi import explain_refused_tools
 from bionodulo.environments.plan import (
+    WorkflowEnvironmentPlan,
     get_environment_plan_id,
+    needs_own_solve,
+    node_environment_name,
     node_packages,
     nodes_at_every_level,
     workflow_to_environment_plan,
 )
-from bionodulo.environments.store import get_env_dir
+from bionodulo.environments.provision import platform_to_install
+from bionodulo.environments.store import get_env_dir, remembered_refusal
 from bionodulo.manager.requirements_file import REQUIREMENTS_FILE, install_command, missing_requirements
 from bionodulo.nodes.command_node import CommandNode
 from bionodulo.workflow.ui_nodes import is_ui_only
@@ -35,6 +40,11 @@ from bionodulo.workflow.validation import (
 )
 
 logger = logging.getLogger(__name__)
+
+_BIOCONDUCTOR_R_PACKAGES = frozenset({
+    "deseq2", "edger", "limma", "biostrings", "genomicranges", "rtracklayer", "complexheatmap", "summarizedexperiment",
+    "tximport", "ape", "phyloseq", "variantannotation",
+})
 
 
 def _is_declarative_cwl_class(node_class: Any) -> bool:
@@ -351,6 +361,8 @@ class MissingRPackage:
     source: str = "cran"  # cran or bioconductor
     node_types: list[str] = field(default_factory=list)
     message: str = ""
+    # False when the workflow's environment does not hold it: the step has to name its conda package.
+    installable: bool = True
 
 
 @dataclass
@@ -369,6 +381,11 @@ class ResolutionReport:
     declarative_runtime_ready: bool = False
     legacy_runtime_required: bool = True
     installable: bool = True
+    # The platform of this Mac when no lock covers it: whether every tool
+    # exists for it is found out by the installation.
+    own_platform: str = ""
+    # What the solver refused for it lately, in the groups of provision.tools_refused_for.
+    refused_tools: list[list[str]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
     @property
@@ -410,6 +427,8 @@ class ResolutionReport:
             parts.append(f"{len(self.missing_packages)} Python package(s)")
         if self.missing_r_packages:
             parts.append(f"{len(self.missing_r_packages)} R package(s)")
+        if self.refused_tools:
+            parts.append(explain_refused_tools(self.refused_tools, self.own_platform))
         if self.env_isolation == "off" and self.required_packages:
             parts.append("host package requirements are unverified; select an isolated environment")
         elif not self.env_ready and self.required_packages:
@@ -455,6 +474,7 @@ class ResolutionReport:
                     "source": p.source,
                     "node_types": p.node_types,
                     "message": p.message,
+                    "installable": p.installable,
                 }
                 for p in self.missing_r_packages
             ],
@@ -467,6 +487,8 @@ class ResolutionReport:
             "legacy_runtime_required": self.legacy_runtime_required,
             "execution_ready": self.execution_ready,
             "installable": self.installable,
+            "own_platform": self.own_platform,
+            "refused_tools": self.refused_tools,
             "errors": self.errors,
             "has_issues": self.has_issues,
             "summary": self.summary,
@@ -649,6 +671,31 @@ def _needs_workflow_environment(workflow: dict[str, Any], registry: Any) -> bool
     return False
 
 
+def _unlisted_r_packages(
+    workflow: dict[str, Any], registry: Any, plan: WorkflowEnvironmentPlan,
+) -> dict[str, list[str]]:
+    """The R packages custom steps name that the environment of the step does not hold, with the types of the steps.
+
+    The plan leaves out a name the app's table lacks. Builtin steps are
+    checked against that table by the tests of the library.
+    """
+    unlisted: dict[str, list[str]] = {}
+    for node in nodes_at_every_level(workflow):
+        packages, node_class = node_packages(node, registry)
+        if not is_custom_step(node_class):
+            continue
+        node_type = node.get("type", "") if isinstance(node, dict) else node.type
+        held = plan.packages_for(node_environment_name(node_class, packages) or "default")
+        for name in getattr(node_class, "REQUIRED_R_PACKAGES", []):
+            if not brings_r_package(name, held) and node_type not in unlisted.setdefault(name, []):
+                unlisted[name].append(node_type)
+    return unlisted
+
+
+def _r_package_source(name: str) -> str:
+    return "bioconductor" if name.lower() in _BIOCONDUCTOR_R_PACKAGES else "cran"
+
+
 async def resolve_workflow_async(
     workflow: dict[str, Any],
     registry: Any,
@@ -742,9 +789,18 @@ async def resolve_workflow_async(
     report.env_id = get_environment_plan_id(environment_plan)
     env_dir = get_env_dir(report.env_id, workspace_dir)
     report.env_ready = is_env_ready(env_dir, environment_plan.environment_names)
-    if report.missing_packages and (report.env_ready or not environment_plan.environment_names):
-        # An install fills the workflow's environment and leaves the app's own Python alone.
+    unlisted_r_packages = _unlisted_r_packages(workflow, registry, environment_plan)
+    if (report.missing_packages or unlisted_r_packages) and (
+        report.env_ready or not environment_plan.environment_names
+    ):
+        # An install fills the workflow's environment with what its plan holds, and leaves the app's own Python alone.
         report.installable = False
+    platform = platform_to_install()
+    if report.required_packages and not report.env_ready and needs_own_solve(report.env_id, platform):
+        report.own_platform = platform
+        report.refused_tools = remembered_refusal(env_dir, platform)
+        if report.refused_tools:
+            report.installable = False
 
     # Filter executables: available if on PATH or in ready env
     deduped_exes: dict[str, MissingExecutable] = {}
@@ -768,32 +824,32 @@ async def resolve_workflow_async(
                 continue
         report.missing_executables.append(exe)
 
-    # Filter R packages: available if env is ready (they're in the manifest)
-    if r_packages_to_check and (not report.env_ready or env_isolation == "off"):
-        for pkg_name, node_types in r_packages_to_check.items():
-            source = (
-                "bioconductor"
-                if pkg_name.lower()
-                in {
-                    "deseq2",
-                    "edger",
-                    "limma",
-                    "biostrings",
-                    "genomicranges",
-                    "rtracklayer",
-                    "complexheatmap",
-                    "summarizedexperiment",
-                    "tximport",
-                    "ape",
-                    "phyloseq",
-                    "variantannotation",
-                }
-                else "cran"
+    # An R package the environment has is there once the environment is ready.
+    # One it does not have stays missing, whatever is installed.
+    for pkg_name, node_types in unlisted_r_packages.items():
+        conda_name = pkg_name.strip().lower()
+        report.missing_r_packages.append(
+            MissingRPackage(
+                name=pkg_name,
+                source=_r_package_source(pkg_name),
+                node_types=node_types,
+                installable=False,
+                message=(
+                    f"BioNodulo does not know the conda package of the R package '{pkg_name}', so an installation "
+                    f"does not bring it. Name it in REQUIRED_CONDA_PACKAGES of {', '.join(node_types)}, for example "
+                    f"'r-{conda_name}' (CRAN) or 'bioconductor-{conda_name}' (Bioconductor)."
+                ),
             )
+        )
+    if not report.env_ready or env_isolation == "off":
+        for pkg_name, node_types in r_packages_to_check.items():
+            node_types = [name for name in node_types if name not in unlisted_r_packages.get(pkg_name, ())]
+            if not node_types:
+                continue
             report.missing_r_packages.append(
                 MissingRPackage(
                     name=pkg_name,
-                    source=source,
+                    source=_r_package_source(pkg_name),
                     node_types=node_types,
                     message=f"R package '{pkg_name}' required by {', '.join(node_types)}",
                 )

@@ -118,6 +118,79 @@ def test_a_program_no_package_brings_is_asked_for_only_while_it_is_missing(
     assert resolve(registry, tmp_path, "dorado_demux").execution_ready
 
 
+# --- R packages ------------------------------------------------------------------------
+
+
+@pytest.fixture
+def installed(monkeypatch: pytest.MonkeyPatch) -> Callable[[bool], None]:
+    """Says whether the workflow's environment is installed."""
+    return lambda ready: monkeypatch.setattr("bionodulo.manager.resolver.is_env_ready", lambda *_args: ready)
+
+
+def test_an_r_package_the_app_does_not_know_is_reported_before_and_after_the_installation(
+    load: Load, tmp_path: Path, installed: Callable[[bool], None],
+) -> None:
+    registry = load({
+        "r.py": step("Plots", 'REQUIRED_R_PACKAGES = ["notInTheTable", "ggplot2"]\nREQUIRED_CONDA_PACKAGES = ["samtools"]'),
+    })
+
+    installed(False)
+    before = resolve(registry, tmp_path, "plots", "plots")
+    installed(True)
+    after = resolve(registry, tmp_path, "plots", "plots")
+
+    assert before.required_packages == after.required_packages == ["r-base", "r-ggplot2", "samtools"]
+    rows = [(row["name"], row["node_types"], row["installable"]) for row in before.to_dict()["missing_r_packages"]]
+    assert rows == [("notInTheTable", ["plots"], False), ("ggplot2", ["plots"], True)]
+    # The other tools of the workflow can still be installed.
+    assert (before.installable, before.execution_ready) == (True, False)
+    [lost] = after.missing_r_packages
+    assert (lost.name, lost.node_types) == ("notInTheTable", ["plots"])
+    assert "REQUIRED_CONDA_PACKAGES of plots" in lost.message
+    assert "'r-notinthetable'" in lost.message and "'bioconductor-notinthetable'" in lost.message
+    assert (after.installable, after.execution_ready) == (False, False)
+
+
+@pytest.mark.parametrize("fields", [
+    'REQUIRED_CONDA_PACKAGES = ["r-notinthetable"]',
+    'REQUIRED_CONDA_PACKAGES = ["bioconductor-notinthetable==1.2"]',
+    'PACKAGE_CONSTRAINTS = ["r-notinthetable>=1.2"]',
+])
+def test_an_r_package_whose_conda_package_the_step_names_is_there_once_installed(
+    load: Load, tmp_path: Path, installed: Callable[[bool], None], fields: str,
+) -> None:
+    registry = load({"r.py": step("Plots", f'REQUIRED_R_PACKAGES = ["notInTheTable", "stats"]\n{fields}')})
+
+    installed(False)
+    before = resolve(registry, tmp_path, "plots")
+    installed(True)
+    after = resolve(registry, tmp_path, "plots")
+
+    assert before.installable and all(package.installable for package in before.missing_r_packages)
+    assert after.missing_r_packages == []
+    assert after.execution_ready
+
+
+def test_the_environment_of_the_step_has_to_hold_the_r_package(
+    load: Load, tmp_path: Path, installed: Callable[[bool], None],
+) -> None:
+    own = "ENVIRONMENT = {'type': 'pixi', 'name': 'mine'}\n"
+    named, unnamed = 'REQUIRED_CONDA_PACKAGES = ["r-lost"]', 'REQUIRED_CONDA_PACKAGES = ["samtools"]\nREQUIRED_R_PACKAGES = ["lost"]'
+    registry = load({"a.py": step("Named", named), "b.py": step("Beside", unnamed), "c.py": step("Apart", own + unnamed)})
+    installed(True)
+
+    assert resolve(registry, tmp_path, "named", "beside").execution_ready
+    [lost] = resolve(registry, tmp_path, "named", "apart").missing_r_packages
+    assert (lost.name, lost.node_types) == ("lost", ["apart"])
+
+
+def test_nothing_is_installed_for_an_r_package_alone_that_the_app_does_not_know(load: Load, tmp_path: Path) -> None:
+    registry = load({"r.py": step("Plots", 'REQUIRED_R_PACKAGES = ["notInTheTable"]')})
+    report = resolve(registry, tmp_path, "plots")
+    assert report.required_packages == []
+    assert (report.installable, report.execution_ready) == (False, False)
+
+
 # --- requirements.txt ------------------------------------------------------------------
 
 
