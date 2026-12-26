@@ -5,17 +5,13 @@
 
 import { atom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
-import { deriveLatestPreviews, type NodePreviewRef } from '../utils/nodePreview';
+import { deriveLatestPreviews, samePreview, type NodePreviewRef } from '../utils/nodePreview';
 import { canvasRunScopeAtom, isRunOf, runsAtom } from './runs';
 
 function samePreviews(a: Record<string, NodePreviewRef>, b: Record<string, NodePreviewRef>): boolean {
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
-  return keys.every(nodeId => {
-    const left = a[nodeId];
-    const right = b[nodeId];
-    return right !== undefined && left.runId === right.runId && left.path === right.path;
-  });
+  return keys.every(nodeId => samePreview(a[nodeId], b[nodeId]));
 }
 
 // On its own, so that an edit of the workflow does not derive the previews anew.

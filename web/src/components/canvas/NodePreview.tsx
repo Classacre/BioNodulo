@@ -14,12 +14,13 @@ import { cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { cloudLogStorageKey } from '../../hooks/cloud/useCloudLogStorage';
 import { openLightboxAtom, htmlPreviewStateAtom } from '../../state/lightboxAtoms';
-import { appPath } from '../../utils/appBase';
 import { apiGetText } from '../../api/client';
 import type { CloudPreviewOutput } from '../../utils/cloudPreview';
 import {
   parseDelimitedPreview,
   previewKindForPath,
+  previewUrl,
+  samePreview,
   type NodePreviewRef,
   type TablePreviewData,
 } from '../../utils/nodePreview';
@@ -87,7 +88,7 @@ function NodePreviewBody({ preview }: { preview: NodePreviewRef }) {
   // persisted). Expanded by default when a preview exists.
   const [collapsed, setCollapsed] = useState(false);
   const kind = previewKindForPath(preview.path);
-  const src = appPath(`/api/previews/${preview.runId}/${preview.nodeId}?path=${encodeURIComponent(preview.path)}`);
+  const src = previewUrl(preview);
   const filename = preview.path.split(/[\\/]/).pop() || preview.path;
 
   return (
@@ -133,10 +134,6 @@ function sameCloudOutputs(a: CloudNodeOutputs | undefined, b: CloudNodeOutputs |
   if (a === b) return true;
   if (!a || !b || a.runId !== b.runId || a.outputs.length !== b.outputs.length) return false;
   return a.outputs.every((output, index) => JSON.stringify(output) === JSON.stringify(b.outputs[index]));
-}
-
-function samePreview(a: NodePreviewRef | undefined, b: NodePreviewRef | undefined): boolean {
-  return a === b || (!!a && !!b && a.runId === b.runId && a.nodeId === b.nodeId && a.path === b.path);
 }
 
 /** Header-sized picker preserves the template node geometry after cloud runs. */

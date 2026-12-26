@@ -117,6 +117,28 @@ def test_failed_node_line_carries_the_stored_reason(monkeypatch, tmp_path) -> No
     assert body["logs"][-1]["message"] == "Workflow failed"
 
 
+@pytest.mark.parametrize(
+    ("folder", "shown"), [("a-run2", "hello from the second run of a"), ("../other", "hello from a"), (None, "hello from a")]
+)
+def test_the_log_comes_from_the_folder_the_step_worked_in(monkeypatch, tmp_path, folder: str | None, shown: str) -> None:
+    """The folder with the step's own name can hold the files of an older result."""
+    from server import create_app
+
+    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
+    run_dir = _failed_run(tmp_path, "run_failed")
+    for place, text in ((run_dir / "a-run2", "hello from the second run of a\n"), (tmp_path / "runs" / "other", "secret\n")):
+        place.mkdir()
+        (place / "stdout.log").write_text(text, encoding="utf-8")
+    metadata = json.loads((run_dir / "run_metadata.json").read_text(encoding="utf-8"))
+    metadata["nodes"]["a"]["folder"] = folder
+    (run_dir / "run_metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+
+    with TestClient(create_app()) as client:
+        body = client.get("/api/runs/run_failed/logs").json()
+
+    assert [line["message"] for line in body["logs"] if line["stream"] == "stdout"] == [shown]
+
+
 def test_reason_without_the_engine_prefix_is_kept_whole(monkeypatch, tmp_path) -> None:
     from server import create_app
 

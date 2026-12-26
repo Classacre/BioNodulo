@@ -12,6 +12,7 @@ import { logError } from '../../state/logging';
 import { appendLog } from '../../state/logs';
 import {
   capNodeOutputs,
+  forgetPreviews,
   getRuns,
   isCloudRun,
   setNodeRunStatus,
@@ -211,7 +212,9 @@ export function handleRunEvent(message: unknown, { t, quiet = false }: RunEventD
       const runId = String(payload.run_id || data.source || '');
       const nodeId = String(payload.node_id || '');
       const path = String(payload.path || '');
-      if (runId && nodeId && path) updateRun(runId, { previews: { [nodeId]: path } });
+      if (runId && nodeId && path) {
+        updateRun(runId, { previews: { [nodeId]: path }, preview_places: { [nodeId]: String(payload.scoped_id || nodeId) } });
+      }
       return;
     }
   }
@@ -245,6 +248,9 @@ export function handleRunEvent(message: unknown, { t, quiet = false }: RunEventD
   }
 
   switch (type) {
+    case 'node_retry':
+      forgetPreviews(runId, String(payload.scoped_id || payload.node_id));
+      return;
     case 'start': {
       const count = Number(payload.total_nodes || 0);
       log({
