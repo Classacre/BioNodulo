@@ -5,8 +5,13 @@ you write a step for yourself, start with [Custom steps](custom-nodes.md); most
 of what stands here holds for it too.
 
 In the code a step is called a node. Each rule names the place in the code that
-decides it, or the test that holds it. The reasons are in
-[Architecture](architecture.md).
+decides it, or the test that holds it. The reasons are in the architecture pages on
+[steps](architecture/steps.md), [stored results](architecture/result-cache.md) and
+[environments](architecture/environments.md).
+
+Two sections are only for some steps: [steps that hand on a
+table](#steps-that-hand-on-a-table), and [generated, withdrawn and broken
+steps](#generated-withdrawn-and-broken-steps).
 
 ## What a step is
 
