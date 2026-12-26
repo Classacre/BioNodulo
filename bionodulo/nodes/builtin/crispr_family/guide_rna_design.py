@@ -78,7 +78,7 @@ class GuideRNADesignNode(BaseNode):
     """Run BioNodulo's bounded pure-Python guide and candidate off-target scan."""
 
     NODE_ID = "guide_rna_design"
-    CACHE_VERSION = "1.0.0-minusstrand"
+    CACHE_VERSION = "1.0.0-unix-line-ends"
     DISPLAY_NAME = "Guide RNA Design"
     CATEGORY = "crispr"
     DESCRIPTION = "Design candidate CRISPR/Cas9 guides with BioNodulo's internal sequence scanner."
@@ -339,6 +339,6 @@ class GuideRNADesignNode(BaseNode):
     def _write_tsv(path: Path, fieldnames: list[str], rows: list[dict[str, str]]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=fieldnames, delimiter="\t", extrasaction="ignore")
+            writer = csv.DictWriter(handle, fieldnames=fieldnames, delimiter="\t", extrasaction="ignore", lineterminator="\n")
             writer.writeheader()
             writer.writerows(rows)

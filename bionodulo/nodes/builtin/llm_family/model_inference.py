@@ -85,6 +85,7 @@ class ModelInferenceNode(BaseNode):
     REQUIRED_CONDA_PACKAGES = ["numpy", "torch", "transformers"]
     EXPERIMENTAL = True
     VERSION = TRANSFORMERS_VERSION
+    CACHE_VERSION = f"{TRANSFORMERS_VERSION}-unix-line-ends"
     DOCUMENTATION_URL = TRANSFORMERS_DOCUMENTATION_URL
     GIT_URL = TRANSFORMERS_SOURCE_URL
     GIT_COMMIT = TRANSFORMERS_SOURCE_COMMIT
@@ -299,6 +300,7 @@ class ModelInferenceNode(BaseNode):
         json_path.write_text(
             json.dumps(payload, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
+            newline="\n",
         )
         _write_model_scores_csv(
             csv_path,
@@ -523,7 +525,7 @@ def _write_model_scores_csv(
     scientific_prediction: bool | None,
 ) -> None:
     with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle)
+        writer = csv.writer(handle, lineterminator="\n")
         writer.writerow(
             [
                 "status",

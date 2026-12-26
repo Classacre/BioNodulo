@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .adapter import (
+    COMMENT_LINES,
     DELIMITER_MODES,
     OUTPUT_TYPES,
     PythonDataTransformNode,
@@ -72,7 +73,7 @@ class FilterRowsNode(PythonDataTransformNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("filtered_table",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/re.html"
-    CACHE_VERSION = "2.0.0-rows-as-they-are"
+    CACHE_VERSION = "2.0.0-strict-numbers"
     UPSTREAM_SOURCE = "Lib/csv.py; Lib/re; built-in string and float comparisons"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
@@ -84,7 +85,7 @@ class FilterRowsNode(PythonDataTransformNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "table": ("FILE", {"description": "CSV or TSV table with a header row"}),
+                "table": ("FILE", {"description": f"CSV or TSV table with a header row. {COMMENT_LINES}"}),
                 "column": ("STRING", {"description": "Column to test"}),
                 "operator": (list(FILTER_OPERATORS), {"default": "equals"}),
                 "value": ("STRING", {"default": "", "description": "Comparison value"}),

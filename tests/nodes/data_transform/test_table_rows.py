@@ -144,6 +144,57 @@ async def test_a_comment_above_the_table_stays_there(tmp_path: Path, comment: st
     assert got == [f"{comment}\n#chrom\tstart\tend\nchr1\t1\t4\nchr2\t5\t9\n".encode()]
 
 
+GFF3 = [
+    "chr2\tx\tgene\t9\t20\t.\t+\t.\tID=b\n",
+    "chr2\tx\tmRNA\t9\t20\t.\t+\t.\tID=b1;Parent=b\n",
+    "###\n",
+    "chr1\tx\tgene\t100\t200\t.\t+\t.\tID=a\n",
+    "###\n",
+    "chr1\tx\tgene\t1\t5\t.\t-\t.\tID=c\n",
+    "###\n",
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("top", ["", "##gff-version 3\n##sequence-region chr1 1 900\n"])
+async def test_a_gff3_file_is_sorted_with_one_break_below_its_rows(tmp_path: Path, top: str) -> None:
+    (written,) = await _run(
+        "sort_file", tmp_path, top + "".join(GFF3), "a.gff3", sort_column="3", sort_type="numeric", has_header=False
+    )
+
+    assert written.decode() == top + GFF3[5] + GFF3[0] + GFF3[1] + GFF3[3] + "###\n"
+
+
+@pytest.mark.asyncio
+async def test_rows_that_stay_in_their_order_keep_the_breaks_that_close_them(tmp_path: Path) -> None:
+    given = "seqid\tkind\n" + "a\t1\na\t2\n###\nb\t3\n###\n###\na\t4\n###\n"
+
+    async def kept(value: str) -> str:
+        (written,) = await _run("filter_rows", tmp_path, given, column="seqid", operator="not_equals", value=value)
+        return written.decode()
+
+    assert await kept("z") == given
+    assert await kept("b") == "seqid\tkind\na\t1\na\t2\n###\na\t4\n###\n"
+
+
+@pytest.mark.asyncio
+async def test_the_break_behind_a_first_feature_that_is_taken_for_the_header_stays(tmp_path: Path) -> None:
+    given = "".join([GFF3[3], GFF3[2], *GFF3[5:]])
+
+    assert await _run("sample_subset", tmp_path, given, n=5, mode="first_n") == [given.encode()]
+
+
+@pytest.mark.asyncio
+async def test_a_line_with_words_between_the_rows_is_still_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="row 3 has 1 fields; expected 2"):
+        await _run("sort_file", tmp_path, "id\tn\nb\t1\n### second half\na\t2\n", sort_column="id")
+
+
+@pytest.mark.asyncio
+async def test_a_table_of_one_column_has_no_breaks(tmp_path: Path) -> None:
+    assert await _run("sort_file", tmp_path, "word\nb\n###\na\n", sort_column="word") == [b"word\n###\na\nb\n"]
+
+
 @pytest.mark.asyncio
 async def test_a_provenance_footer_is_no_row(tmp_path: Path) -> None:
     settings = {"column": "id", "operator": "is_not_empty", "value": ""}
@@ -223,6 +274,54 @@ async def test_chunks_in_another_format_keep_to_their_size_and_their_rows(tmp_pa
     assert b"".join(got).decode() == "".join(f'S{number},"two\nlines","x,{number}"\n' for number in range(30))
 
 
+BED = ["chr1\t1\t5\tx\n", "chr1\t9\t12\ty\n", "chr2\t1\t5\tz\n"]
+TWO_COMMENTS = "# made by hand\n#!build X\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("split_mode", ["by_line_count", "by_record_count"])
+@pytest.mark.parametrize(
+    ("name", "top", "rows"),
+    [
+        ("t.tsv", TWO_COMMENTS + "chrom\tstart\n", ["a\t1\n", "b\t2\n", "c\t3\n"]),
+        ("t.tsv", "\ufeff" + TWO_COMMENTS + "\nchrom\tstart\n", ["a\t1\n", "b\t2\n", "c\t3\n"]),
+        ("t.vcf", "##fileformat=VCFv4.2\n#CHROM\tPOS\n", ["1\t1\n", "1\t2\n", "1\t3\n"]),
+        ("t.tsv", "#chrom\tstart\n", ["a\t1\n", "b\t2\n", "c\t3\n"]),
+        ("t.gtf", GTF_TOP, GTF),
+        ("t.gtf", "", GTF),
+        ("t.gff3", "##gff-version 3\n", [GFF3[0], GFF3[1], GFF3[3]]),
+        ("t.bed", "# regions\n", BED),
+        ("t.bed", 'track name="x"\n', BED),
+    ],
+)
+async def test_every_chunk_has_the_comments_and_the_names_and_no_row_twice(
+    tmp_path: Path, name: str, top: str, rows: list[str], split_mode: str
+) -> None:
+    size = {"by_line_count": "lines_per_chunk", "by_record_count": "records_per_chunk"}[split_mode]
+
+    written = await _run("split_file", tmp_path, top + "".join(rows), name, split_mode=split_mode, **{size: 2})
+
+    assert [chunk.decode() for chunk in written] == [top + rows[0] + rows[1], top + rows[2]]
+
+
+@pytest.mark.asyncio
+async def test_without_a_header_the_comments_are_lines_like_the_others(tmp_path: Path) -> None:
+    given = TWO_COMMENTS + "".join(BED)
+
+    written = await _run("split_file", tmp_path, given, split_mode="by_line_count", lines_per_chunk=2, has_header=False)
+
+    assert written == [TWO_COMMENTS.encode(), (BED[0] + BED[1]).encode(), BED[2].encode()]
+
+
+@pytest.mark.asyncio
+async def test_a_table_with_comments_is_split_by_column_and_written_as_csv(tmp_path: Path) -> None:
+    given = TWO_COMMENTS + "id\tg\nx\ta,b\ny\tc\n"
+
+    written = await _run("split_file", tmp_path, given, split_mode="by_column_value", split_column="g", output_type="CSV")
+
+    assert written == [(TWO_COMMENTS + row).encode() for row in ('id,g\nx,"a,b"\n', "id,g\ny,c\n")]
+
+
 @pytest.mark.asyncio
 async def test_bytes_that_are_no_table_stay_what_they_are_when_cut_for_csv(tmp_path: Path) -> None:
     content = b"\x00\x01\tBAM\xff\n\xfe\t\n"
@@ -294,6 +393,58 @@ async def test_a_repeated_column_nobody_uses_disturbs_no_group(tmp_path: Path) -
     assert got == b"g\tsum_v\na\t3\n"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sort_type", ["numeric", "auto"])
+async def test_long_whole_numbers_sort_by_their_last_digits_too(tmp_path: Path, sort_type: str) -> None:
+    numbers = ["12345678901234567892", "12345678901234567890", "12345678901234567891", "1.5", "-3"]
+
+    (got,) = await _run("sort_file", tmp_path, "\n".join(["n", *numbers, ""]), sort_column="n", sort_type=sort_type)
+
+    assert got.decode().split() == ["n", "-3", "1.5", "12345678901234567890", "12345678901234567891", "12345678901234567892"]
+
+
+@pytest.mark.asyncio
+async def test_a_number_with_an_underscore_is_a_word(tmp_path: Path) -> None:
+    table = "n\tv\na\t1_2\nb\t7\nc\t30\n"
+
+    assert await _run("filter_rows", tmp_path, table, column="v", operator="greater_than", value="5") == [b"n\tv\nb\t7\nc\t30\n"]
+    # Sorted in auto mode, words stand behind the numbers.
+    assert await _run("sort_file", tmp_path, table, sort_column="v") == [b"n\tv\nb\t7\nc\t30\na\t1_2\n"]
+    for step, settings in (
+        ("sort_file", {"sort_column": "v", "sort_type": "numeric"}),
+        ("aggregate", {"group_columns": "n", "agg_column": "v", "agg_function": "sum"}),
+        ("aggregate_by_group", {"group_by": "n", "value_column": "v", "operation": "sum"}),
+        ("normalize_data", {"id_columns": "n"}),
+    ):
+        with pytest.raises(ValueError):
+            await _run(step, tmp_path, table, **settings)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        (["9007199254740993", "9007199254740993"], {"sum": "18014398509481986", "mean": "9007199254740993", "median": "9007199254740993"}),
+        (["9007199254740993", "2", "1"], {"sum": "9007199254740996", "mean": "3002399751580332", "median": "2"}),
+        (["1", "2"], {"sum": "3", "mean": "1.5", "median": "1.5"}),
+        (["1", "0.5", "1e3"], {"sum": "1001.5", "mean": "333.8333333333333", "median": "1"}),
+        (["0.1", "0.2"], {"sum": "0.30000000000000004", "mean": "0.15000000000000002", "median": "0.15000000000000002"}),
+    ],
+)
+async def test_whole_numbers_are_added_with_every_digit(tmp_path: Path, values: list[str], expected: dict[str, str]) -> None:
+    table = "g\tn\tv\n" + "".join(f"a\tx\t{value}\n" for value in values)
+    for function, result in expected.items():
+        for step, settings in (
+            ("aggregate", {"group_columns": "g", "agg_column": "v", "agg_function": function}),
+            ("pivot_table", {"operation": "pivot_table_agg", "index_columns": "g", "names_from": "n", "values_from": "v", "agg_func": function}),
+            ("aggregate_by_group", {"group_by": "g", "value_column": "v", "operation": function}),
+        ):
+            if step == "aggregate_by_group" and function == "median":
+                continue  # It has no median.
+            (got,) = await _run(step, tmp_path, table, **settings)
+            assert got.decode().splitlines()[1] == f"a\t{result}", (step, function)
+
+
 PIVOT = {"operation": "pivot_wide", "index_columns": "gene", "names_from": "sample", "values_from": "n"}
 
 
@@ -346,6 +497,34 @@ async def test_a_number_from_json_stands_in_the_table_as_it_stood_there(tmp_path
 
     (got,) = await _run("format_converter", tmp_path, "{" + '"a": 1.10' + "}\n", "t.jsonl", output_format="json")
     assert json.loads(got) == [{"a": 1.1}]
+
+
+@pytest.mark.asyncio
+async def test_true_and_a_list_from_json_stay_json_in_a_table(tmp_path: Path) -> None:
+    records = '[{"a": true, "b": false, "c": [1.10, "x", null], "d": {"e": 1e5, "f": "\u00fc"}, "g": []}]'
+    expected = [["a", "b", "c", "d", "g"], ["true", "false", '[1.10, "x", null]', '{"e": 1e5, "f": "\u00fc"}', "[]"]]
+
+    for output_format, divider in (("tsv", "\t"), ("csv", ",")):
+        (got,) = await _run("format_converter", tmp_path, records, "t.json", output_format=output_format)
+        assert list(csv.reader(io.StringIO(got.decode(), newline=""), delimiter=divider)) == expected
+
+    (got,) = await _run("set_fields", tmp_path, "id\nx\n", assignments='{"ok": true, "tags": [1.10, 2]}')
+    assert got == b"id\tok\ttags\nx\ttrue\t[1.10, 2]\n"
+
+
+@pytest.mark.asyncio
+async def test_a_name_that_json_has_twice_loses_no_value_without_a_word(tmp_path: Path) -> None:
+    for content, name in (('[{"a": 1, "b": 2, "a": 3}]', "t.json"), ('{"x": {"a": 1, "a": 3}}\n', "t.jsonl")):
+        with pytest.raises(ValueError, match="has the name 'a' twice"):
+            await _run("format_converter", tmp_path, content, name, output_format="tsv")
+    with pytest.raises(ValueError, match="has the name 'a' twice"):
+        await _run("set_fields", tmp_path, "id\nx\n", assignments='{"a": 1, "a": 2}')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["t.json", "t.jsonl"])
+async def test_a_byte_order_mark_before_json_is_read_past(tmp_path: Path, name: str) -> None:
+    assert await _run("format_converter", tmp_path, '\ufeff{"a": 1}\n', name, output_format="tsv") == [b"a\n1\n"]
 
 
 @pytest.mark.asyncio

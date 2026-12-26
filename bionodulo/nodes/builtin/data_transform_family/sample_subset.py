@@ -8,7 +8,7 @@ from typing import Any, Iterable, TypeVar
 
 from bionodulo.nodes.base import BaseNode
 
-from .adapter import PythonDataTransformNode
+from .adapter import COMMENT_LINES, PythonDataTransformNode
 from .table_rows import Row, read_whole_table
 
 RecordT = TypeVar("RecordT")
@@ -131,7 +131,7 @@ class SampleSubsetNode(PythonDataTransformNode):
     RETURN_NAMES = ("subset_file",)
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "1.0.0"
-    CACHE_VERSION = "1.0.0-rows-as-they-are"
+    CACHE_VERSION = "1.0.0-breaks-are-no-rows"
     PRODUCT_SOURCE_COMMIT = "45518cfd3754b40ae44304bd65bc17d5ee6e2816"
     PRODUCT_SOURCE_PATH = "bionodulo/nodes/builtin/data_transform_family/sample_subset.py"
     PRODUCT_SOURCE_SYMBOL = "SampleSubsetNode"
@@ -161,7 +161,7 @@ class SampleSubsetNode(PythonDataTransformNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "file": ("FASTQ,FASTA,CSV,TSV,FASTQ_LIST", {}),
+                "file": ("FASTQ,FASTA,CSV,TSV,FASTQ_LIST", {"description": f"Sequences, or a table. {COMMENT_LINES}"}),
                 "n": ("INT", {"default": 1000, "min": 1, "max": 100000000}),
             },
             "optional": {
