@@ -16,6 +16,7 @@ import type { ObjectInfo, WorkflowNode } from '../../../types';
 import { isDrawingOnly } from '../../../utils/drawingOnly';
 import { inputGathers } from '../../../utils/inputLinks';
 import { NODE_WIDTH } from '../../../utils/nodeLayout';
+import { idsInUse } from '../../../utils/stepIds';
 import { isIOPanelNode, viewPrefix, writeViewBack } from '../../../utils/subgraphView';
 import type { Box } from '../../../utils/cameraPolicy';
 import { typesCompatible } from '../../../utils/typeCompat';
@@ -72,7 +73,7 @@ export function useSelectionEdits({
 }: SelectionEditsInput): SelectionEdits {
   const rf = useReactFlow();
   const { t } = useTranslation();
-  const { refs, emitView, emitNodes, emitRoot } = view;
+  const { refs, emitView, emitNodes, emitRoot, workflowId } = view;
   const lastPasteRef = useRef<{ x: number; y: number; count: number } | null>(null);
 
   const sizeOf = useCallback((node: WorkflowNode) => {
@@ -131,7 +132,10 @@ export function useSelectionEdits({
       const at = reader
         ? findFreePosition(desired, size, reader.occupiedRects(), reader.visibleRect(), { grid: reader.snapGrid(), overlays: reader.overlayRects?.() })
         : desired;
-      const made = instantiate(payload, at, { withIncoming, prefix: prefix(), canLink });
+      const made = instantiate(payload, at, {
+        withIncoming, path: refs.path.current, taken: idsInUse(refs.root.current.nodes),
+        keepIds: Boolean(workflowId) && payload.cutFrom === workflowId, canLink,
+      });
       const ids = made.nodes.map(node => node.id);
       const added = new Set(ids);
       const next = settleFrames([...nodes(), ...made.nodes], added, node => newSizeOf(node, linkedInputs(made.edges, node.id)));
@@ -211,7 +215,7 @@ export function useSelectionEdits({
           : null;
         const boundary = payload ? boundaryOfCut(refs.root.current, refs.path.current, plan.gone) : undefined;
         remove([...plan.asked]);
-        return payload && boundary ? { ...payload, boundary } : payload;
+        return payload && { ...payload, cutFrom: workflowId, ...(boundary ? { boundary } : {}) };
       },
       paste: (payload, { at, withIncoming = false } = {}) => {
         let desired = at;
@@ -302,7 +306,7 @@ export function useSelectionEdits({
       },
     };
   }, [
-    rf, t, objectInfo, refs, emitView, emitNodes, emitRoot, onPushHistory, onBeginHistory, onEndHistory, pastePoint, sizeOf, newSizeOf,
+    rf, t, objectInfo, refs, workflowId, emitView, emitNodes, emitRoot, onPushHistory, onBeginHistory, onEndHistory, pastePoint, sizeOf, newSizeOf,
     setRfNodes, deleteRequestRef, revealBox,
   ]);
 }

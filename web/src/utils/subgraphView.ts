@@ -113,17 +113,32 @@ export function getSubgraphPorts(node: WorkflowNode, key: 'input_ports' | 'outpu
   return out;
 }
 
+/**
+ * The nodes of a level, each naming its frame by the id the frame has there. A
+ * node put into a frame inside a subgraph was once stored with the path of the
+ * level in front of that id, which no frame has.
+ */
+function inTheirFrames(nodes: WorkflowNode[]): WorkflowNode[] {
+  if (!nodes.some(n => n.parentId?.includes('.'))) return nodes;
+  return nodes.map(n => {
+    if (!n.parentId?.includes('.') || nodes.some(other => other.id === n.parentId)) return n;
+    const frame = nodes.find(other => other.type === 'group' && n.parentId!.endsWith(`.${other.id}`));
+    return frame ? { ...n, parentId: frame.id } : n;
+  });
+}
+
 /** The embedded inner workflow of a subgraph node, or null when missing. */
 export function getInnerWorkflow(node: WorkflowNode): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } | null {
-  const raw = node.params?.workflow as { nodes?: WorkflowNode[]; edges?: WorkflowEdge[] } | undefined;
+  const raw = node.type === 'subgraph' && node.params?.workflow as { nodes?: WorkflowNode[]; edges?: WorkflowEdge[] } | undefined;
   if (!raw || !Array.isArray(raw.nodes)) return null;
-  return { nodes: raw.nodes, edges: Array.isArray(raw.edges) ? raw.edges : [] };
+  return { nodes: inTheirFrames(raw.nodes), edges: Array.isArray(raw.edges) ? raw.edges : [] };
 }
 
 /**
  * What a subgraph node's ports are called: the name of the inner port each
  * leads to, as that port's node shows it, and as Issues names it; with the
  * inner node's title where two ports of one side would read the same. A port
+ * that leads to a subgraph inside is called what it is called there, and one
  * whose inner node is gone keeps its stored name.
  */
 export function subgraphPortLabels(
@@ -134,6 +149,8 @@ export function subgraphPortLabels(
     const target = inner?.nodes.find(candidate => candidate.id === port.innerNodeId);
     if (!target || !port.innerSlot) return { port, label: port.name, owner: '' };
     const meta = objectInfo[target.type] ?? target.node_info;
+    const within = subgraphPortLabels(target, key, objectInfo).get(port.innerSlot);
+    if (within) return { port, label: within, owner: target.ui?.title ?? '' };
     const spec = key === 'input_ports'
       ? meta?.input_types?.required?.[port.innerSlot] ?? meta?.input_types?.optional?.[port.innerSlot]
       : null;
@@ -237,7 +254,9 @@ export function deriveView(
   );
 
   const innerNodeIds = new Set(level.nodes.map(n => n.id));
-  const nodes: WorkflowNode[] = level.nodes.map(n => ({ ...n, id: `${prefix}${n.id}` }));
+  const nodes: WorkflowNode[] = level.nodes.map(n => ({
+    ...n, id: `${prefix}${n.id}`, ...(n.parentId ? { parentId: `${prefix}${n.parentId}` } : {}),
+  }));
   // With their places, as the tab gives them to the links of the root: a link
   // an edit takes out of the level can then come back where it was.
   const edges: WorkflowEdge[] = inLinkOrder(level.edges).map(e => ({
@@ -372,7 +391,7 @@ export function writeViewBack(
   const prefix = viewPrefix(path);
   const levelNodes = viewNodes
     .filter(n => !isIOPanelNode(n))
-    .map(n => ({ ...n, id: n.id.slice(prefix.length) }));
+    .map(n => ({ ...n, id: n.id.slice(prefix.length), ...(n.parentId ? { parentId: n.parentId.slice(prefix.length) } : {}) }));
   const levelEdges = viewEdges
     .filter(e => !isBoundaryEdgeId(e.id, prefix))
     .map(e => ({
@@ -422,6 +441,15 @@ function updateHostPorts(
     });
   }
   return writeLevelBack(rootNodes, rootEdges, path.slice(0, -1), nextLevelNodes, level.edges);
+}
+
+/** The document with other ports on the subgraph node whose level is at `path`; unchanged at the root. */
+export function withHostPorts(
+  rootNodes: WorkflowNode[], rootEdges: WorkflowEdge[], path: string[], inputs: SubgraphPortView[], outputs: SubgraphPortView[],
+): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } {
+  return updateHostPorts(rootNodes, rootEdges, path, host => ({
+    node: { ...host, params: { ...host.params, input_ports: inputs, output_ports: outputs } },
+  }));
 }
 
 /**

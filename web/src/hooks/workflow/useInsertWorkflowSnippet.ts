@@ -29,7 +29,10 @@ export function useInsertWorkflowSnippet({ storageScope, isCurrent, getCanvas }:
     const canvas = getCanvas();
     if (!snippet || !canvas) return;
     const payload = serializeSelection(snippet.nodes, snippet.edges, snippet.nodes.map(node => node.id));
-    if (!payload) return;
+    if (!payload) {
+      toast.info(t('snippets.empty'), { message: snippet.name });
+      return;
+    }
     if (canvas.actions.paste(payload).length) toast.success(t('snippets.insertedTitle'), { message: snippet.name });
   }, [storageScope, isCurrent, getCanvas, t]);
 
