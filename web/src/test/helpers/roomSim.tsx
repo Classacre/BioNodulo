@@ -12,6 +12,8 @@ import { vi } from 'vitest';
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness';
 import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
+import type { CommandContext } from '../../commands/context';
+import type { VersionStore } from '../../features/versions/versionStores';
 import type { Workflow, WorkflowNode } from '../../types';
 import type { Editor } from './editorWithRoom';
 
@@ -61,6 +63,8 @@ export const ROOM = roomOfProtocol('wf', 2);
 
 export class Sim {
   rows = new Map<string, Row>();
+  /** What the website kept of each row before a restore or under a name, newest first. */
+  versions = new Map<string, Array<{ id: string; name: string | null; definition: Row['definition'] }>>();
   rooms = new Map<string, Room>();
   clients: Client[] = [];
   log: string[] = [];
@@ -175,6 +179,23 @@ export class Sim {
         this.say(`site: ${who?.key} PUT ${row.id} -> ${row.updatedAt.slice(11)} ${JSON.stringify(((row.definition.nodes ?? []) as WorkflowNode[]).map(n => `${n.id}=${String(n.params.v)}`))}`);
         return ok({ id: row.id, name: row.name, description: row.description, updatedAt: row.updatedAt, version: 1 });
       }
+    }
+    const versions = /^\/workflows\/([^/]+)\/versions(?:\/([^/]+)\/restore)?$/.exec(path);
+    const row = versions && this.rows.get(versions[1]);
+    if (row && method === 'POST') {
+      if (body!.expectedUpdatedAt !== undefined && body!.expectedUpdatedAt !== row.updatedAt) {
+        this.say(`site: ${who?.key} version refused 409`);
+        return no(409, 'changed');
+      }
+      const kept = this.versions.get(row.id) ?? [];
+      const restored = kept.find(version => version.id === versions[2]);
+      if (versions[2] && !restored) return no(404, 'Version not found');
+      const version = { id: `v${kept.length + 1}`, name: (body!.name as string | undefined) ?? null, definition: row.definition };
+      this.versions.set(row.id, [version, ...kept]);
+      if (!restored) return ok({ ...version, automatic: false });
+      Object.assign(row, { definition: { ...restored.definition, comments: row.definition.comments }, updatedAt: this.revision() });
+      this.say(`site: ${who?.key} restored ${restored.id} -> ${row.updatedAt.slice(11)}`);
+      return ok({ ...row, definition: jsonb(row.definition) });
     }
     return no(404, `no route ${method} ${path}`);
   }
@@ -397,6 +418,8 @@ type Modules = {
   apply: typeof import('../../features/templates/applyInRoom');
   documents: typeof import('../../features/workflow/documents');
   notifications: typeof import('../../state/notifications');
+  commands: typeof import('../../commands/context');
+  versions: typeof import('../../features/versions/versionStores');
 };
 
 export type Kind = 'member' | 'guest' | 'viewer';
@@ -435,6 +458,8 @@ export class Client {
       apply: await import('../../features/templates/applyInRoom'),
       documents: await import('../../features/workflow/documents'),
       notifications: await import('../../state/notifications'),
+      commands: await import('../../commands/context'),
+      versions: await import('../../features/versions/versionStores'),
     };
     await import('../../i18n');
     const store = getDefaultStore();
@@ -511,6 +536,17 @@ export class Client {
     this.online = true; this.line = 'up';
   }
   dieLine() { this.sim.say(`${this.key} line dies silently`); this.line = 'dead'; }
+
+  /** The versions of the open workflow, as the Versions dialog reaches them. */
+  versions(): VersionStore {
+    const services = {
+      getActiveWorkflow: () => this.api.current!.activeWorkflow, cloudRows: () => this.api.current!.cloudRows,
+    };
+    this.m.commands.setCommandContext({ activeWorkflowId: 'wf', canvas: null, services } as unknown as CommandContext);
+    const kept = this.m.versions.versionsOf('wf');
+    if (!kept.store) throw new Error(`no versions: ${kept.why}`);
+    return kept.store;
+  }
 
   dialogs() { return this.m.dialogs.getDialogSnapshot(); }
   answer(value: string | null, index = 0) {

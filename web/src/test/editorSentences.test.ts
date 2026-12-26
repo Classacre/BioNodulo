@@ -2,6 +2,8 @@
 // language of the editor. Each says a few things that must not be left out.
 import { afterAll, describe, expect, it } from 'vitest';
 import '../i18n/locales/en-surfaces/aiWorkflow';
+import '../i18n/locales/en-surfaces/cloudRunQuestion';
+import '../i18n/locales/en-surfaces/exportModal';
 import '../i18n/locales/en-surfaces/runsDrawer';
 import '../i18n/locales/en-surfaces/settings';
 import i18n, { setLanguage, supportedLanguages } from '../i18n';
@@ -23,6 +25,10 @@ const SENTENCES: Record<string, Said> = {
     // The website's dashboard lists no runs; the cloud editor does.
     'runsDrawer.older.goneCloud': { says: [/cloud editor/, /Runs panel/], never: /on the website, under/ },
     'runsDrawer.older.goneUnknown': { says: [/cloud editor/, /Runs panel/], never: /on the website, under/ },
+    // Its button opens the dashboard, which has the way to the cloud editor.
+    'cloudRunQuestion.whereFound': { says: [/cloud editor/, /from your cloud account/, /Runs panel/], never: /run in your cloud account/ },
+    // embedWorkflowInPngDataUrl writes the workflow with every value typed into it.
+    'exportModal.formatHelp.image': { says: [/whole workflow/, /Passwords and keys/, /in the file/] },
   },
   es: {
     'settings.ai.allowCodeToolsDescription': {
@@ -33,6 +39,8 @@ const SENTENCES: Record<string, Said> = {
     'aiWorkflow.runProposal.kind.store': { says: [/carpeta de caché de la aplicación/], never: /indica el flujo/ },
     'runsDrawer.older.goneCloud': { says: [/editor en la nube/, /panel Ejecuciones/], never: /en el sitio web, en/ },
     'runsDrawer.older.goneUnknown': { says: [/editor en la nube/, /panel Ejecuciones/], never: /en el sitio web, en/ },
+    'cloudRunQuestion.whereFound': { says: [/editor en la nube/, /desde tu cuenta en la nube/, /panel Ejecuciones/], never: /ejecución en tu cuenta/ },
+    'exportModal.formatHelp.image': { says: [/flujo completo/, /contraseñas y claves/, /en el archivo/] },
   },
 };
 

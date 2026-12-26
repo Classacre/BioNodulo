@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.table_columns import UnpacksTablesNode
+
 from .adapter import SeqtkStdoutNode
 
 
-class SeqTKMutFANode(SeqtkStdoutNode):
+class SeqTKMutFANode(UnpacksTablesNode, SeqtkStdoutNode):
     """Apply point mutations from Seqtk's four-column SNP format."""
 
     NODE_ID = "seqtk_mutfa"
+    PACKED_TABLES = ("in_snp",)
     DISPLAY_NAME = "SeqTK Mutate FASTA"
     DESCRIPTION = "Apply one-base substitutions from a four-column, 1-based SNP table."
     SEARCH_ALIASES = ["BioNodulo builtin", "Seqtk", "mutfa", "point mutation", "SNP table"]

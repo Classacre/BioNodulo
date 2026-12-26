@@ -99,3 +99,5 @@ class SeqkitReplaceNode(SeqkitBase):
         command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('sequence', "")))
         return command
+
+    PACKED_TABLES = ("f_pattern_file", "kv_file")

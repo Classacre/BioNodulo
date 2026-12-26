@@ -82,6 +82,8 @@ class SeqkitFaidxNode(SeqkitBase):
         command.append(str(inputs.get('sequence', "")))
         return command
 
+    PACKED_TABLES = ("region_file",)
+
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         planned = super().PLAN_OUTPUTS(inputs, output_dir)

@@ -17,7 +17,7 @@ export default addSurfaceStrings({
     },
     formatsLabel: 'File format',
     formatHelp: {
-      image: 'A PNG picture of the workflow that carries the whole workflow inside it: drop it on the canvas or import it to open the workflow again.',
+      image: 'A PNG picture of the workflow that carries the whole workflow inside it: drop it on the canvas or import it to open the workflow again. Passwords and keys typed into its steps are in the file too.',
       json: 'The workflow as BioNodulo stores it. Import opens it again.',
       snakemake: 'Supports FastQC to MultiQC with one root input file. Supply the generated <node>_input key via --config and install the referenced tools before running.',
       nextflow: 'Supports FastQC to MultiQC with one root input file. Supply the generated --<node>_input argument and install the referenced tools before running.',

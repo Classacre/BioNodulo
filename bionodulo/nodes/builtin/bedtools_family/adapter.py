@@ -10,15 +10,14 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, ClassVar
 
-from bionodulo.nodes.command_node import CommandNode
-from bionodulo.nodes.table_columns import no_column, open_table
+from bionodulo.nodes.table_columns import UnpacksTablesNode, no_column, open_table
 
 # What bedtools 2.31.1 takes for a header line (isHeaderLine in ParseTools.cpp), and the columns it knows of a BAM file.
 HEADER_LINE = re.compile(rb"[>!#]|chrom\s|chr\s\d|browser|track|visibility", re.IGNORECASE)
 ALIGNMENT_COLUMNS = 11
 
 
-class BEDToolsCommandNode(CommandNode):
+class BEDToolsCommandNode(UnpacksTablesNode):
     """Common source and environment identity for focused BEDTools operations."""
 
     CATEGORY = "genomics"
@@ -38,6 +37,8 @@ class BEDToolsCommandNode(CommandNode):
     CITATION_URLS = ["https://doi.org/10.1093/bioinformatics/btq033"]
     CITATION_TEXT = "BEDTools: a flexible suite of utilities for comparing genomic features."
     SHELL = False
+    # bedtools 2.31.1 stops where a broken copy ends inside a row, but not where the last row looks whole.
+    PACKED_TABLE_TYPES = ("BED", "BED_LIST", "BEDGRAPH_LIST", "FILE", "FILE_LIST")
 
     OUTPUT_FILENAMES: ClassVar[tuple[str, ...]] = ()
     UPSTREAM_SOURCE = ""

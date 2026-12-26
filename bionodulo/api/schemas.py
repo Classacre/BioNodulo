@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from bionodulo.contract.preflight import CloudRunValues
 
@@ -322,7 +322,36 @@ class AuthMeResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+VersionName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
 class CreateVersionRequest(BaseModel):
     """Request body for POST /api/collab/workflows/{id}/versions."""
 
     name: str | None = Field(None, description="Version name; None for auto-generated")
+    before_restore: bool = Field(False, description="Keep the state a restore is about to replace; it gets no name")
+
+
+class RenameVersionRequest(BaseModel):
+    """Request body for PUT /api/workflow_versions/{id} and PUT /api/collab/versions/{id}."""
+
+    name: VersionName
+
+
+class KeepVersionRequest(BaseModel):
+    """Request body for POST /api/workflow_versions: a state of a workflow the editor keeps."""
+
+    workflow_id: str = Field(min_length=1, max_length=500)
+    definition: dict[str, Any] = Field(description="The workflow document")
+    kind: Literal["replaced", "before_restore", "named"] = Field(
+        description="A save replaced it (kept only when one is due), a restore is about to, or the person names it",
+    )
+    name: VersionName | None = Field(None, description="What the person calls it; for kind 'named'")
+    saved_at: str | None = Field(None, description="When the workflow was last like this (ISO 8601); now when left out")
+    saved_by: str = Field("", max_length=200, description="The person's display name, when the editor knows one")
+
+    @model_validator(mode="after")
+    def _named_has_a_name(self) -> KeepVersionRequest:
+        if (self.kind == "named") != (self.name is not None):
+            raise ValueError("name goes with kind 'named', and only with it")
+        return self

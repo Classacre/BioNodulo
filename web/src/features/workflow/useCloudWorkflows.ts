@@ -627,6 +627,6 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     restored: !scopeChanging && restored,
     loadError: scopeChanging ? 0 : loadError,
     retryCloudSave, addCloudWorkflow, openCloudWorkflow, newCloudWorkflow, loadLatest, saveAsCopy, saveNow,
-    persistForRun, revisionForRun, setShared,
+    persistForRun, revisionForRun, setShared, adopt,
   };
 }

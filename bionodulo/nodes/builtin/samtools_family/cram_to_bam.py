@@ -8,6 +8,8 @@ from bionodulo.nodes.builtin._reference_sidecars import (
     validate_colocated_reference_index,
 )
 
+from bionodulo.nodes.table_columns import UnpacksTablesNode
+
 from .adapter import (
     SamtoolsCommandNode,
     GALAXY_ALIAS,
@@ -21,10 +23,11 @@ from .adapter import (
 )
 
 
-class SamtoolsCramToBamNode(SamtoolsCommandNode):
+class SamtoolsCramToBamNode(UnpacksTablesNode, SamtoolsCommandNode):
     """Convert CRAM alignments to BAM using a reference genome."""
 
     NODE_ID = "samtools_cram_to_bam"
+    PACKED_TABLES = ("regions_bed_file",)
     DISPLAY_NAME = "Samtools CRAM to BAM"
     REQUIRED_CONDA_PACKAGES = ["samtools"]
     CATEGORY = "samtools"

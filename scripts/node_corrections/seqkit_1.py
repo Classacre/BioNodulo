@@ -91,6 +91,8 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
                 command, inputs = cls.with_its_own_index(command[:-2], inputs, output_dir)
         """,
         "members": """
+            PACKED_TABLES = ("region_file",)
+
             @classmethod
             def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
                 planned = super().PLAN_OUTPUTS(inputs, output_dir)
@@ -131,6 +133,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
             "pattern_file": {"path": "file"},
         },
         "rules": (("only_one", "deletion", "insertion"),),
+        "members": 'PACKED_TABLES = ("pattern_file",)',
     },
     "seqkit_pair": {
         "arguments": ("read1", "read2"),
@@ -159,5 +162,6 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     },
     "seqkit_replace": {
         "inputs": {"pattern": {"blanks": True}, "f_pattern_file": {"path": "file"}, "kv_file": {"path": "file"}},
+        "members": 'PACKED_TABLES = ("f_pattern_file", "kv_file")',
     },
 }
