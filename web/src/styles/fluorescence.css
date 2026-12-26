@@ -18,6 +18,9 @@
   .collab-comment-pin.open,
   .collab-comment-pin.resolved
 ) { color: var(--text-inverse); }
+/* Under the pointer every .bn-ui-button takes a panel colour (ui.css), on which
+   that petrol text is lost: a destructive one keeps its dye, a step lighter. */
+:root[data-palette="fluorescence"] .bn-ui-button-danger:hover { background: color-mix(in srgb, var(--danger) 88%, white); }
 
 /* The palette's own dyes in place of fixed colours. */
 :root[data-palette="fluorescence"] :is(

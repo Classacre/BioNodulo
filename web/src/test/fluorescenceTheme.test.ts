@@ -156,6 +156,16 @@ describe('styles/fluorescence.css', () => {
     expect(unanswered).toEqual([]);
   });
 
+  it('keeps a destructive button readable under the pointer, where the shared rule would put a panel under its petrol text', () => {
+    expect(ownSelectors('color').get('.bn-ui-button-danger')).toBe('var(--text-inverse)');
+    expect(ratio(colour('text-inverse'), colour('surface-2'))).toBeLessThan(4.5);
+    const fill = ownSelectors('background').get('.bn-ui-button-danger:hover') ?? '';
+    const [, token, share] = /^color-mix\(in srgb, var\(--([\w-]+)\) (\d+)%, white\)$/.exec(fill) ?? [];
+    expect(token, `the background under the pointer: '${fill}'`).toBe('danger');
+    const ground = mix(colour(token), [255, 255, 255], Number(share) / 100);
+    expect(ratio(colour('text-inverse'), ground)).toBeGreaterThanOrEqual(4.5);
+  });
+
   it('dims a text only as far as the muted colour still reads on a card', () => {
     const dimmed = [...ownSelectors('opacity')].filter(([selector]) => !selector.startsWith('.wf-tab-close'));
     expect(dimmed.length).toBeGreaterThan(10);
