@@ -160,6 +160,13 @@
 .run-row > .cloud-run-outputs {
   margin: 0 10px 8px;
 }
+.cloud-run-output small {
+  display: block;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
 
 /* --- The end of the list: older runs from the engine's store ------------- */
 .runs-older {
