@@ -1238,7 +1238,7 @@ async def test_whatever_stands_in_front_and_behind_the_new_result_counts(
         asked: dict[str, Any] = {"force": True}
         if way == "a setting is changed":
             if first in (WITHOUT_A_LINK, "a step that always runs in a group"):
-                continue  # Known by its samples, as docs/architecture.md says.
+                continue  # Known by its samples, as docs/architecture/limits.md says.
             at, asked = f"at{number}", {}
             steps, front, back = workflow(at)
         else:

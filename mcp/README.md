@@ -18,7 +18,7 @@ The Python package in this directory provides a local MCP server for desktop too
 2. The running desktop app: it writes `backend.json` into its data folder (`%APPDATA%\com.bionodulo.desktop` on Windows, `~/Library/Application Support/com.bionodulo.desktop` on macOS, `$XDG_DATA_HOME/com.bionodulo.desktop` or `~/.local/share/com.bionodulo.desktop` on Linux) while its backend runs. The address in it is used only when it is a loopback address and `/api/health` answers there within 1.5 seconds, so a file left behind by a crashed app is ignored. `BIONODULO_DESKTOP_DISCOVERY_FILE` names another file.
 3. `http://127.0.0.1:8765`, the address of a development backend started with `python main.py --dev --port 8765`.
 
-`desktop_status` reports the address in use and which of the three found it. What a tool returns of a workflow or a run has secrets masked (see "AI assistant" in [architecture](../docs/architecture.md)).
+`desktop_status` reports the address in use and which of the three found it. What a tool returns of a workflow or a run has secrets masked (see [passwords and masking](../docs/architecture/secrets.md#what-an-ai-reads)).
 
 The app's `backend.json` always names `127.0.0.1`, and these tools accept a loopback address only. With local execution on Windows, when WSL's localhost forwarding is broken, the app still works but these tools cannot reach it.
 
