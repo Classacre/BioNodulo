@@ -110,3 +110,67 @@ describe('unpackSubgraph', () => {
     expect(restored.edges.some(e => e.id === 'e-bad')).toBe(false);
   });
 });
+
+describe('a Retry step that lists steps', () => {
+  const retry = (value: unknown): WorkflowNode => ({ id: 'retry', type: 'retry', position: [0, 0], params: { only_retry_specific_nodes: value } });
+  const link = (from: string, to: string): WorkflowEdge => ({ id: `${from}-${to}`, from: { node: from, output: 'out' }, to: { node: to, input: 'in' } });
+  const listed = (nodes: WorkflowNode[]) => nodes.find(n => n.id === 'retry')!.params.only_retry_specific_nodes;
+
+  it.each([
+    ['a', (id: string) => `a, ${id}`],
+    ['x,a', (id: string) => `x,a, ${id}`],
+    [['a', 'b'], (id: string) => ['a', 'b', id]],
+  ])('%s: also lists the subgraph the step went into, and is as it was after unpacking', (value, withGroup) => {
+    const nodes = [retry(value), node('a'), node('b'), node('x')];
+    const made = convertSelectionToSubgraph(nodes, [link('retry', 'a')], ['a', 'b'], 'Sub')!;
+    expect(listed(made.nodes)).toEqual(withGroup(made.subgraphId));
+    expect(listed(unpackSubgraph(made.nodes, made.edges, made.subgraphId)!.nodes)).toEqual(value);
+  });
+
+  it.each([['x'], [''], [undefined]])('%s: stays as it is when it lists none of the steps', value => {
+    const made = convertSelectionToSubgraph([retry(value), node('a'), node('b'), node('x')], [], ['a', 'b'], 'Sub')!;
+    expect(listed(made.nodes)).toEqual(value);
+    expect(listed(unpackSubgraph(made.nodes, made.edges, made.subgraphId)!.nodes)).toEqual(value);
+  });
+
+  it('that lists the subgraph by its own name lists every step that came out of it, notes left out', () => {
+    const made = convertSelectionToSubgraph([node('a'), { ...node('n'), type: 'note' }, node('b')], [], ['a', 'n', 'b'], 'Sub')!;
+    for (const [value, after] of [[made.subgraphId, 'a, b'], [`x, ${made.subgraphId}`, 'x, a, b'], [[made.subgraphId, 'x'], ['a', 'b', 'x']]] as const) {
+      expect(listed(unpackSubgraph([retry(value), node('x'), ...made.nodes], [], made.subgraphId)!.nodes)).toEqual(after);
+    }
+  });
+
+  it('inside the subgraph follows a step that gets another id on the way out', () => {
+    const made = convertSelectionToSubgraph([retry('a,b'), node('a'), node('b')], [link('retry', 'a')], ['retry', 'a', 'b'], 'Sub')!;
+    const out = unpackSubgraph([node('a'), ...made.nodes], made.edges, made.subgraphId)!;
+    const other = out.ids.get('a')!;
+    expect(other).toMatch(/^python_code_[0-9a-f]{8}$/);
+    expect(listed(out.nodes)).toBe(`${other},b`);
+    expect(out.edges.map(edge => edge.to.node)).toEqual([other]);
+  });
+});
+
+describe('a subgraph whose steps have the ids of steps outside, as copies made before had', () => {
+  it('gives those steps ids of their own, the same ones each time, and keeps links apart that had one id', () => {
+    const inside = [node('a'), node('b')];
+    const edges: WorkflowEdge[] = [{ id: 'ab', from: { node: 'a', output: 'result' }, to: { node: 'b', input: 'data' } }];
+    const copy: WorkflowNode = {
+      ...node('copy'), type: 'subgraph',
+      params: { workflow: { nodes: inside, edges }, input_ports: [{ name: 'in1', innerNodeId: 'A', innerSlot: 'in' }, { name: 'in2', innerNodeId: 'a', innerSlot: 'in' }], output_ports: [] },
+    };
+    const level = [node('src'), node('A'), node('b'), copy];
+    const outside: WorkflowEdge[] = [
+      { id: 'ab', from: { node: 'A', output: 'result' }, to: { node: 'b', input: 'data' } },
+      { id: 'sc', from: { node: 'src', output: 'out' }, to: { node: 'copy', input: 'in2' } },
+      { id: 'lost', from: { node: 'src', output: 'out' }, to: { node: 'copy', input: 'in1' } },
+    ];
+    const out = unpackSubgraph(level, outside, 'copy')!;
+    const [a, b] = [out.ids.get('a')!, out.ids.get('b')!];
+    // Ids that differ in upper and lower case alone would share a folder.
+    expect(new Set(out.nodes.map(n => n.id.toLowerCase())).size).toBe(5);
+    expect(out.edges.map(edge => `${edge.from.node}->${edge.to.node}`)).toEqual(['A->b', `src->${a}`, `${a}->${b}`]);
+    expect(new Set(out.edges.map(edge => edge.id)).size).toBe(3);
+    expect(out.lostLinks).toBe(1);
+    expect(unpackSubgraph(level, outside, 'copy')).toEqual(out);
+  });
+});

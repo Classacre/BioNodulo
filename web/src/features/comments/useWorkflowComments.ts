@@ -2,11 +2,18 @@
 // collaboration session, handed to its room as they change. The canvas shows
 // them on their nodes and the comments panel lists them; both act through the
 // handlers here, which keep their identity while the comments are edited.
+//
+// A comment keeps the place its node had when it was written: the ids of the
+// subgraphs around it and its own, as the canvas names the node. The node may
+// have gone into a subgraph or come out of one since, so both are shown the
+// comments with the place it has now (utils/stepIds.ts findStep); what is
+// stored stays, so an Undo has nothing to put back.
 import { useMemo, useRef } from 'react';
 import type { EditorIdentity } from '../../auth/identity';
 import { collabRoom } from '../../state/collabSession';
 import type { ObjectInfo, Workflow } from '../../types';
 import { nodeTitle } from '../../utils/runDisplay';
+import { findStep } from '../../utils/stepIds';
 import { createWorkflowId } from '../../utils/workflowId';
 import { locateNode } from '../issues/locateNode';
 
@@ -34,6 +41,19 @@ export interface WorkflowCommentsInput {
 }
 
 const NO_COMMENTS: WorkflowComment[] = [];
+
+/** The comments with the place each one's node has now; one whose node is gone keeps the place it names. */
+function whereTheyAre(comments: WorkflowComment[], nodes: Workflow['nodes']): WorkflowComment[] {
+  let moved = false;
+  const placed = comments.map(comment => {
+    const step = comment.node_id ? findStep(nodes, comment.node_id) : null;
+    const place = step ? [...step.path, step.node.id].join('.') : comment.node_id;
+    if (place === comment.node_id) return comment;
+    moved = true;
+    return { ...comment, node_id: place };
+  });
+  return moved ? placed : comments;
+}
 
 export function useWorkflowComments({ workflow, currentUser, objectInfo, edit }: WorkflowCommentsInput): CommentsHost {
   const latest = useRef({ workflow, currentUser, objectInfo, edit });
@@ -72,14 +92,17 @@ export function useWorkflowComments({ workflow, currentUser, objectInfo, edit }:
       },
       nodeName: (nodeId: string) => {
         const { workflow: open, objectInfo: catalog } = latest.current;
-        const node = open.nodes.find(candidate => candidate.id === nodeId);
+        const node = findStep(open.nodes, nodeId)?.node;
         return node ? nodeTitle(nodeId, { naming: { title: node.ui?.title, type: node.type }, objectInfo: catalog }) : null;
       },
-      focusNode: (nodeId: string) => { void locateNode({ nodeId }); },
+      focusNode: (nodeId: string) => {
+        const step = findStep(latest.current.workflow.nodes, nodeId);
+        if (step) void locateNode({ nodeId: step.node.id, path: step.path });
+      },
     };
   }, []);
 
-  const comments = workflow.comments ?? NO_COMMENTS;
+  const comments = useMemo(() => whereTheyAre(workflow.comments ?? NO_COMMENTS, workflow.nodes), [workflow.comments, workflow.nodes]);
   const workflowId = workflow.id ?? '';
   return useMemo(
     () => ({ ...handlers, workflowId, comments, currentUser }),

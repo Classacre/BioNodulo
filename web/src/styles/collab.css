@@ -70,7 +70,12 @@
 }
 .collab-comment-pin.open { background: #f59e0b; }
 .collab-comment-pin.resolved { background: #22c55e; }
+/* Comments on steps inside a subgraph: hollow, so it reads as "in here", and
+   beside the subgraph's own pin when it has one. */
+.collab-comment-pin.inside { background: var(--surface); color: var(--text); border: 2px dashed #f59e0b; }
+.collab-comment-pin.inside.is-second { left: 20px; }
 .collab-comment-anchor.is-beside .collab-comment-pin { bottom: auto; top: 6px; left: 8px; }
+.collab-comment-anchor.is-beside .collab-comment-pin.is-second { top: 40px; }
 
 /* Unread: bounce until the thread is opened. Motion is the only thing that
    reliably catches the eye on a canvas the user is panning around. */
