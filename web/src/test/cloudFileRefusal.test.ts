@@ -70,7 +70,7 @@ describe('the words of the refusal', () => {
 
   it('never tells anyone to upload a file named inside a longer text', () => {
     expect(say([inText('data/egfp.fa')]).message).toBe(
-      "A file named inside a longer text cannot be sent to the cloud. 'data/egfp.fa' in Campaign Config Builder, field Target list. Run this workflow on your own computer.",
+      "A file named inside a longer text cannot be sent to the cloud. 'data/egfp.fa' in Campaign Config Builder, field Target list. If the step can take the file alone, put nothing else in the field; otherwise run this workflow on your own computer.",
     );
     const both = say([inText('data/egfp.fa'), missing('data/a.txt')]).message;
     expect(both).toMatch(/^Nothing was started or charged\. 'data\/a\.txt' .* A file named inside a longer text cannot be sent/);

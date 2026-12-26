@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any, Type
 
+from bionodulo.core.files_read import is_looked_up, text_shapes
 from bionodulo.nodes.base import BaseNode
 
 # Node types whose primary artifact is a figure/report and so should render
@@ -121,6 +122,10 @@ def node_info(
         "citation_urls": list(getattr(node_class, "CITATION_URLS", [])),
         "citation_text": getattr(node_class, "CITATION_TEXT", ""),
     }
+    # Where a file stands in a longer text, for the files the editor sends to a cloud run.
+    in_text = {name: shape for name, shape in text_shapes(node_class).items() if is_looked_up(shape)}
+    if in_text:
+        info["files_in_text"] = in_text
     if package is not None:
         info["custom_node_package"] = dict(package)
     if getattr(node_class, "REGISTRY_ORIGIN", None):

@@ -19,7 +19,7 @@ from bionodulo.execution.engine.env_prefix import (
 )
 from bionodulo.execution.errors import EnvironmentMissingError
 from bionodulo.execution.events import LOG, PREVIEW
-from bionodulo.execution.posix_shell import posix_shell_program, posix_shell_script
+from bionodulo.execution.posix_shell import posix_shell_arguments, posix_shell_program
 from bionodulo.execution.subprocess_runner import display_command, run_subprocess
 
 
@@ -132,12 +132,13 @@ class ExecutionContext:
         ended the line there.
 
         ``shell`` is the POSIX shell program (``posix_shell_program()``: the
-        full path of Git Bash on Windows, where a bare ``bash`` starts WSL).
+        full path of Git Bash on Windows, where a bare ``bash`` starts WSL),
+        and ``posix_shell_arguments`` says how it is handed the command.
         """
         if not env_prefix:
             return cmd
         if isinstance(cmd, str):
-            return [*env_prefix, shell, "-c", cmd]
+            return [*env_prefix, shell, *posix_shell_arguments(cmd)]
         return env_prefix + list(cmd)
 
     def _env_with_tool_environments(self, env: dict[str, str] | None) -> dict[str, str] | None:
@@ -197,9 +198,7 @@ class ExecutionContext:
         if self.env_prefix and isinstance(cmd, str):
             # Looking for the shell can wait for a network folder on PATH.
             shell = await asyncio.to_thread(posix_shell_program)
-            wrapped_cmd: str | list[str] = self._wrap_with_env_prefix(
-                posix_shell_script(cmd), self.env_prefix, shell=shell
-            )
+            wrapped_cmd: str | list[str] = self._wrap_with_env_prefix(cmd, self.env_prefix, shell=shell)
             # A shell command wrapped for an environment is shown as one quoted
             # argument of "<shell> -c", without the PATH line in front of it. Its
             # secrets are masked before that quoting, which would hide them from

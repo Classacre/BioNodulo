@@ -26,6 +26,7 @@ from bionodulo.execution.errors import (
     looks_like_oom,
 )
 from bionodulo.execution.line_reader import CHUNK_SIZE, LineSplitter
+from bionodulo.execution.posix_shell import PosixShellText, posix_shell_command
 
 
 STREAM_CAPTURE_LIMIT = 1024 * 1024
@@ -123,12 +124,12 @@ _UNSAFE_INHERITED_ENV = frozenset({"PERL_USE_UNSAFE_INC"})
 # an empty one. ("Rscript --vanilla" reads neither, as before.)
 _R_START_UP_FILES = (("R_PROFILE_USER", ".Rprofile"), ("R_ENVIRON_USER", ".Renviron"))
 
-# On Windows a shell command runs through cmd.exe, which looks for a program
-# named without a path in its working folder before PATH, with every PATHEXT
-# ending: a python.bat an earlier step left there would start instead of
-# python. While this variable is set, to any value, Windows looks on PATH
-# only, as bash does. The child's tools inherit it, so a cmd.exe they start
-# skips the folder too.
+# On Windows a shell command that somebody typed runs through cmd.exe, which
+# looks for a program named without a path in its working folder before PATH,
+# with every PATHEXT ending: a python.bat an earlier step left there would
+# start instead of python. While this variable is set, to any value, Windows
+# looks on PATH only, as bash does. The child's tools inherit it, so a cmd.exe
+# they start skips the folder too.
 _NO_WORKING_FOLDER_LOOKUP = "NoDefaultCurrentDirectoryInExePath"
 
 
@@ -419,7 +420,8 @@ async def run_subprocess(
     """Run an external command asynchronously with streaming log capture.
 
     Args:
-        cmd: Shell command string or argument list.
+        cmd: Shell command string or argument list. On Windows a string runs in
+            cmd.exe, and in Git Bash when it is a :class:`PosixShellText`.
         cwd: Working directory for the subprocess.
         env: Additional environment variables (merged with current env).
         replace_env: Use exactly the supplied environment, without parent inheritance.
@@ -452,6 +454,7 @@ async def run_subprocess(
         CommandExecutionError: If the process exits with any other non-zero code.
         NodeTimeoutError: If the process exceeds *timeout* seconds (also an
             ``asyncio.TimeoutError`` for backwards compatibility).
+        PosixShellUnavailableError: If *cmd* needs Git Bash and there is none.
     """
     cwd = Path(cwd) if cwd else None
     stdout_path = Path(stdout_path) if stdout_path else None
@@ -501,6 +504,10 @@ async def run_subprocess(
         shown_cmd = redact_error_text(cmd)
     else:
         shown_cmd = display_command(cmd)
+
+    if os.name == "nt" and isinstance(cmd, PosixShellText):
+        # Looking for the shell can wait for a network folder on PATH.
+        cmd = await asyncio.to_thread(posix_shell_command, cmd)
 
     def _emit(level: str, message: str) -> None:
         if emit:

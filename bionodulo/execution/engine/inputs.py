@@ -764,6 +764,48 @@ def with_defaults(
     return params
 
 
+def inputs_without_a_value(node_class: Any, values: dict[str, Any]) -> list[str]:
+    """The required inputs of *node_class* for which *values*, what its run is handed, hold nothing.
+
+    An input that takes a value of any kind takes none as well: If chooses on
+    it, Reroute hands it on, and a step behind the error output of another
+    one is told by it that nothing failed.
+    """
+    required = (declared_input_types(node_class) or {}).get("required") or {}
+    return [
+        str(name)
+        for name, declaration in required.items()
+        if values.get(name) is None and _type_names(_type_token(declaration)).isdisjoint({"ANY", "*"})
+    ]
+
+
+def missing_input_reason(
+    registry: Any, node: dict[str, Any], names: list[str], edges: list[dict[str, Any]], nodes: dict[str, dict[str, Any]]
+) -> str:
+    """Why the step *node* cannot start: the required inputs *names* got no value, and the links that carried none.
+
+    *edges* are the links into the step and *nodes* the steps they come from, by id.
+    """
+
+    def named(step: dict[str, Any], node_id: str) -> str:
+        ui = step.get("ui")
+        title = ui.get("title") if isinstance(ui, dict) else ""
+        title = title or getattr(node_class_for(registry, step), "DISPLAY_NAME", "") or step.get("type", "")
+        return f"'{node_id}' ({title})"
+
+    sentences: list[str] = []
+    for name in names:
+        links = [
+            f"the link from {named(nodes.get(edge_source(edge), {}), edge_source(edge))}, output "
+            f"'{edge_source_port(edge)}', carried nothing"
+            for edge in edges
+            if edge_target_port(edge) == name
+        ]
+        why = " and ".join(links) if links else "none is set there, and none was handed in"
+        sentences.append(f"Step {named(node, str(node.get('id', '')))} got no value for its required input '{name}': {why}.")
+    return " ".join(sentences)
+
+
 # A number as the editor writes a choice: "33", "0.5", "1e-7".
 _CHOICE_TEXT = re.compile(r"-?\d+(\.\d+)?(e[+-]\d+)?", re.ASCII)
 

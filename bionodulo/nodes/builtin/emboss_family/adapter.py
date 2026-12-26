@@ -83,17 +83,27 @@ class EmbossBase(CommandNode):
 
     @classmethod
     def OTHER_FILES_READ(cls, inputs: dict[str, Any]) -> list[str]:
-        """The files a list of addresses names (``@list.txt``, ``list::list.txt``), one address on each line."""
+        """The files a list of addresses names (``@list.txt``, ``list::list.txt``), one address on each line.
+
+        An address in a list may name another list.
+        """
         files: list[str] = []
-        for name in cls.FILES_IN_TEXT:
-            address = str(inputs.get(name) or "").strip()
-            if address.startswith(("@", "list::")):
-                for listing in paths_in(address, "address"):
-                    try:
-                        lines = Path(listing).read_text(encoding="utf-8", errors="replace").splitlines()
-                    except (OSError, ValueError):
-                        continue
-                    files += [path for line in lines for path in (line.strip(), *paths_in(line, "address"))]
+        read: set[str] = set()
+        # Grows while it is walked: each list is read behind the one that names it.
+        texts = [str(inputs.get(name) or "") for name in cls.FILES_IN_TEXT]
+        for text in texts:
+            named = [piece for piece in map(str.strip, text.split(",")) if piece.startswith(("@", "list::"))]
+            for listing in (path for piece in named for path in paths_in(piece, "address")):
+                place = os.path.realpath(listing)
+                if place in read:
+                    continue  # a list can name itself, also by way of another one
+                read.add(place)
+                try:
+                    lines = Path(listing).read_text(encoding="utf-8", errors="replace").splitlines()
+                except (OSError, ValueError):
+                    continue
+                files += [path for line in lines for path in (line.strip(), *paths_in(line, "address"))]
+                texts += lines
         return files
 
     @classmethod

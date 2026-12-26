@@ -22,11 +22,12 @@ from bionodulo.environments.plan import (
     workflow_to_environment_plan,
 )
 from bionodulo.execution.cache import CacheStore
-from bionodulo.execution.engine.inputs import with_defaults
+from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
 from bionodulo.execution.engine.node_policy import node_cache_key
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.manager.resolver import resolve_workflow
 from bionodulo.nodes.registry import NodeRegistry
+from bionodulo.workflow.validation import validate_for_run, validate_selection
 
 # What a stored workflow with an R Script step had before the step had the field.
 KEY_WITHOUT_PACKAGES = "4813bf9ed1004b03b16631a8739a2670032b699fe05b27a1bc27c5020b1864b9"
@@ -197,3 +198,55 @@ async def test_a_wrong_name_stops_the_run_before_its_first_step(builtin_registry
     assert result["status"] == "failed"
     assert "Node 'script': r_packages: 'ggplot2==3.5' is not the name of an R package" in result["error"]
     assert "node_start" not in started
+
+
+# Where a workflow file can hold the names, and the ones the run hands the step.
+@pytest.mark.parametrize(
+    ("held", "packages"),
+    [
+        ({"inputs": {"r_packages": "ampvis2"}}, {"r-ampvis2"}),
+        ({"inputs": {"r_packages": {"value": "ampvis2"}}}, {"r-ampvis2"}),
+        ({"inputs": {"r_packages": "ampvis2"}, "params": {"r_packages": "DESeq2"}}, {"r-ampvis2"}),
+        ({"inputs": {"args": "--fast"}, "params": {"r_packages": "DESeq2"}}, {"bioconductor-deseq2"}),
+        ({"params": {"r_packages": "DESeq2"}, "widgets": {"r_packages": "ampvis2"}}, {"bioconductor-deseq2"}),
+        ({"widgets": {"r_packages": "ampvis2"}}, {"r-ampvis2"}),
+        # The type an importer writes for an input that a link feeds.
+        ({"inputs": {"r_packages": {"type": "STRING"}}}, set()),
+    ],
+)
+def test_the_names_are_read_where_the_run_reads_them(
+    held: dict[str, Any], packages: set[str], builtin_registry: NodeRegistry
+) -> None:
+    node = {"id": "script", "type": "r_script", **held}
+    runs = with_defaults(node, resolve_inputs(builtin_registry, "script", node, {}, {}), None)
+
+    plan = workflow_to_environment_plan(_workflow(node), builtin_registry)
+
+    assert set(plan.default_packages) == packages | {"r-base"}
+    if packages:
+        assert set(conda_packages_for_r(runs["r_packages"])) == packages
+
+
+@pytest.mark.parametrize("level", [_workflow, _in_a_subgraph])
+def test_a_run_of_other_steps_is_refused_for_a_wrong_name_the_environment_is_planned_with(
+    level: Any, builtin_registry: NodeRegistry
+) -> None:
+    other = {"id": "text", "type": "string_primitive", "params": {"value": "x"}}
+    wrong = {"id": "script", "type": "r_script", "inputs": {"script": "a.R", "r_packages": "ggplot2==3.5"}}
+    around = level(wrong)
+    workflow = {"nodes": [other, *around["nodes"]], "edges": []}
+    message = "Node 'script': r_packages: 'ggplot2==3.5' is not the name of an R package"
+    [host] = [str(node["id"]) for node in around["nodes"]]
+    said = message if host == "script" else f"Subgraph 'group': {message}"
+    with pytest.raises(ValueError, match="is not the name of an R package"):
+        workflow_to_environment_plan(workflow, builtin_registry)
+
+    result, _part = validate_selection(workflow, builtin_registry, ["text"])
+    refusal = validate_for_run(workflow, builtin_registry, check_semantics=None, options={"target_nodes": ["text"]})
+
+    assert result.errors == [said]
+    assert [error["code"] for error in result.node_errors[host]] == ["invalid_node_values"]
+    assert refusal is not None and refusal.reasons() == [said]
+    # A selection that holds the step names it once.
+    both, _part = validate_selection(workflow, builtin_registry, ["text", host])
+    assert both.errors == [said]
