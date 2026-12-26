@@ -461,7 +461,7 @@ async def get_run_logs(
     total = len(logs)
     page = logs[offset : offset + limit]
     if reader == "program":
-        page = await log_page_for_a_program(state, run_id, logs, offset, limit)
+        page = await log_page_for_a_program(state, run_dir, logs, offset, limit)
     return {
         "run_id": run_id,
         "logs": page,

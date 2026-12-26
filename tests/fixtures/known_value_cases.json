@@ -7,6 +7,15 @@
  ],
  "hidden": [
   {
+   "why": "one that begins as a variable does, and one in braces",
+   "values": [
+    "$ummer2026x",
+    "{aaaa1111}"
+   ],
+   "text": "plain $ummer2026x end {aaaa1111} '$ummer2026x' %24ummer2026x",
+   "shown": "plain *** end *** '***' ***"
+  },
+  {
    "why": "as it is, wherever it stands",
    "values": [
     "aaaa1111-bbbb"
@@ -456,8 +465,10 @@
   "C:\\Users\\ada\\key",
   "~/.aws/credentials",
   "$API_KEY",
+  "${db_password}",
   "{{ db_password }}",
   "credential://ncbi",
+  "Credential://NCBI",
   "-----BEGIN KEY-----"
  ],
  "secret": [
@@ -467,6 +478,8 @@
   "pä/ss+1111=&<x>",
   "12345678",
   "hunter22",
+  "$ummer2026x",
+  "{aaaa1111}",
   "chromosome",
   "/bPxRfiCYEXAMPLE",
   "aaaa/bbbb+1111=",

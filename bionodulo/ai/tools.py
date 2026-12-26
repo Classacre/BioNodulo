@@ -46,6 +46,7 @@ from bionodulo.core.paths import (
     TEMPLATES_DIR,
     ensure_within,
     is_sensitive_workspace_path,
+    name_on_disk,
     new_run_id,
     plain_name_problem,
     resolve_inside,
@@ -2496,9 +2497,9 @@ def _read_run_logs(
         return {"error": "Invalid run or node id."}
     if node_dir == run_dir:
         return {"error": "Invalid run or node id."}
-    ctx.remember_run(str(run_id))
     if not run_dir.is_dir():
         return {"error": f"Run directory not found for '{run_id}'."}
+    ctx.remember_run(name_on_disk(run_dir))
     try:
         line_cap = int(tail) if tail is not None else 100
     except (TypeError, ValueError):
@@ -2738,8 +2739,10 @@ def _read_workspace_file(ctx: ToolContext, path: str, max_bytes: int | None = 16
     data = decoder.decode(raw, final=whole)
     if _PRIVATE_KEY_RE.search(data):
         return {"error": "This workspace file holds a private key; it is not accessible to the assistant."}
-    if target.is_relative_to(runs := ctx.runs_dir.resolve()) and target.parent != runs:
-        ctx.remember_run(target.relative_to(runs).parts[0])
+    if (runs := ctx.runs_dir).is_dir():
+        for folder in target.parents:
+            if folder.parent.samefile(runs):
+                ctx.remember_run(name_on_disk(folder))
     suffix = target.suffix.lower()
 
     def masked(text: str) -> str:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import Query
@@ -18,6 +19,7 @@ from fastapi import Query
 from bionodulo.api.app_state import AppState
 from bionodulo.core.credentials import read_view
 from bionodulo.core.known_values import KnownValues
+from bionodulo.core.paths import name_on_disk
 from bionodulo.execution.known_credentials import application_credentials
 
 Reader = Annotated[
@@ -44,18 +46,19 @@ async def for_a_program(state: AppState, answer: dict[str, Any], run_ids: Iterab
 
 
 async def log_page_for_a_program(
-    state: AppState, run_id: str, logs: list[dict[str, Any]], offset: int, limit: int,
+    state: AppState, run_dir: Path, logs: list[dict[str, Any]], offset: int, limit: int,
 ) -> list[dict[str, Any]]:
-    """One page of the lines of a run's log as a program reads it.
+    """One page of the lines of the log in a run's folder as a program reads it.
 
     The lines of one stream are read as the one text they are, with those next
-    to the page: a value may be split over the end of the page.
+    to the page: a value may be split over the end of the page. The run is the
+    one the folder belongs to, however the request spelled its id.
     """
-    return await asyncio.to_thread(_log_page, state, run_id, logs, offset, limit)
+    return await asyncio.to_thread(_log_page, state, run_dir, logs, offset, limit)
 
 
-def _log_page(state: AppState, run_id: str, logs: list[dict[str, Any]], offset: int, limit: int) -> list[dict[str, Any]]:
-    known = _known_values(state, [run_id])
+def _log_page(state: AppState, run_dir: Path, logs: list[dict[str, Any]], offset: int, limit: int) -> list[dict[str, Any]]:
+    known = _known_values(state, [name_on_disk(run_dir)])
     offset, last = min(offset, len(logs)), min(offset + limit, len(logs))
     first = _further(logs, range(offset - 1, -1, -1), known.reach, offset)
     streams: dict[tuple[str, str], list[int]] = {}

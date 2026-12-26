@@ -101,6 +101,17 @@ def test_a_value_split_over_the_end_of_a_page_does_not_show(app: SimpleNamespace
     assert _get(app, "/api/runs/r1/logs", offset=whole["total"] + 5, **PROGRAM)["logs"] == []
 
 
+@pytest.mark.parametrize("spelling", ["R1", "r1.", "R1..", "r1:"])
+def test_another_spelling_of_the_run_shows_no_known_value(app: SimpleNamespace, spelling: str) -> None:
+    """Windows and macOS open the folder of r1 under some of these."""
+    answer = app.http.get(f"/api/runs/{spelling}/logs", params=PROGRAM)
+
+    assert answer.status_code in {200, 400, 404}
+    assert shows(json.dumps(answer.json(), ensure_ascii=False)) == []
+    if answer.status_code == 200:
+        assert "plain *** end" in _messages(answer.json())
+
+
 def test_a_program_reads_the_run_and_the_lists_without_the_known_values(app: SimpleNamespace) -> None:
     person, run = _get(app, "/api/runs/r1"), _get(app, "/api/runs/r1", **PROGRAM)
 

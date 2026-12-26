@@ -68,7 +68,8 @@ _PATH_RE = re.compile(
 )
 _ADDRESS_RE = re.compile(r"https?://[^/\s]+(/\S+)", re.IGNORECASE)
 _KEY_FRAME_RE = re.compile("-----(?:BEGIN|END) [A-Z ]+-----")
-_REFERENCE_RE = re.compile(r"credential://.*|\$\w+|\$?\{\{?[^{}]*\}?\}", re.IGNORECASE)
+# Only what is written as a reference is: a password may begin with a dollar sign or stand in braces.
+_REFERENCE_RE = re.compile(r"(?i:credential://.*)|\$[A-Z_][A-Z0-9_]*|\$\{\w+\}|\$?\{\{[^{}]*\}\}")
 
 
 def is_ordinary_value(value: str) -> bool:

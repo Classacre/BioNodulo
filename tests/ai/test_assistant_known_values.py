@@ -71,6 +71,24 @@ async def test_the_model_reads_no_known_value(ctx: ToolContext, tool: str, argum
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("tool", "arguments"), [
+    ("read_run_logs", {"run_id": "R1"}),
+    ("read_run_logs", {"run_id": "r1."}),
+    ("read_run_logs", {"run_id": "R1", "node_id": "SAY"}),
+    ("read_workspace_file", {"path": "runs/R1/say/stdout.log"}),
+    ("read_workspace_file", {"path": "RUNS/r1./SAY/stdout.log"}),
+])
+async def test_another_spelling_of_the_run_shows_no_known_value(ctx: ToolContext, tool: str, arguments: dict[str, Any]) -> None:
+    """The ids and paths come from the model; Windows and macOS open the folder of r1 under some of these."""
+    result = await aexecute_tool(tool, arguments, ctx)
+
+    read = json.dumps(tool_result_for_model(tool, result["result"], ctx), ensure_ascii=False)
+
+    assert shows(read) == []
+    assert "error" in result["result"] or "plain *** end" in read
+
+
+@pytest.mark.asyncio
 async def test_every_length_of_the_tail_hides_a_value_split_over_a_line_end(ctx: ToolContext) -> None:
     for tail in range(1, 60):
         result = await aexecute_tool("read_run_logs", {"run_id": "r1", "tail": tail}, ctx)

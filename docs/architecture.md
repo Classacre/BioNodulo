@@ -1148,7 +1148,8 @@ pieces, split over a line end, with colours in it, and cut off where a text was 
 Such a mask only adds to the rules: what they hide in the text as it was stays hidden.
 
 Not hidden by its value is one of fewer than eight characters, a word that says nothing
-(`password`, `administrator`, `postgres`), the name or the path of a file, a variable, an
+(`password`, `administrator`, `postgres`), the name or the path of a file, what is written
+as a reference (`$NAME` in capitals, `${name}`, `{{ name }}`, `credential://name`), an
 input that is known to hold no credential (`ORDINARY_VALUES_UNDER_SECRET_NAMES`), and a
 step's default. The rules above still read what stands around it.
 
