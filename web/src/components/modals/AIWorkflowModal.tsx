@@ -8,6 +8,7 @@ import type { RoomContent } from '../../collab/yjsDoc';
 import type { Workflow } from '../../types';
 import { apiGet, ApiError } from '../../api/client';
 import { streamAIChat, type AIChatStep } from '../../api/aiChat';
+import { getCommandContext } from '../../commands/context';
 import { promptDialog } from '../../state/dialogs';
 import { logError } from '../../state/logging';
 import { toast } from '../ui';
@@ -31,6 +32,7 @@ import {
   type RunProposalOutcome,
   type SkillSummary,
 } from '../../utils/aiAssistant';
+import { hideSecrets } from '../../utils/secretInputs';
 import {
   holdRunProposalDecisions,
   markRunProposalLive,
@@ -1496,6 +1498,11 @@ const PROPOSAL_ROW_TEXT: Record<RunProposalState, string> = {
   past: 'aiWorkflow.steps.proposedPast',
 };
 
+/** What a tool was given or answered as text, without the passwords and keys typed into the steps it holds. */
+function shownJson(value: unknown): string {
+  return JSON.stringify(hideSecrets(value, getCommandContext()?.services.nodeCatalog()), null, 2);
+}
+
 function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome, elsewhere = null, onShowWorkflow }: {
   step: ChatStep;
   onApply: (step: ChatStep) => void;
@@ -1549,7 +1556,7 @@ function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome
             <span className="ai-step-name" title={step.name}>{displayToolName(step.name, t('aiWorkflow.steps.tool'))}</span>
             <span className="ai-step-state">{t(typeof toolOutcome === 'object' ? PROPOSAL_ROW_TEXT[toolOutcome.proposal] : toolOutcome === 'cancelled' ? 'aiWorkflow.steps.cancelled' : toolOutcome === 'error' ? 'aiWorkflow.steps.failed' : toolOutcome ? 'aiWorkflow.steps.completed' : 'aiWorkflow.steps.running')}</span>
           </button>
-          {expanded && <pre className="ai-step-pre">{JSON.stringify(step.arguments, null, 2)}</pre>}
+          {expanded && <pre className="ai-step-pre">{shownJson(step.arguments)}</pre>}
         </div>
       );
 
@@ -1562,7 +1569,7 @@ function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome
             <span className="ai-step-state">{t(toolResultState(step) === 'cancelled' ? 'aiWorkflow.steps.cancelled' : toolResultState(step) === 'error' ? 'aiWorkflow.steps.failed' : 'aiWorkflow.steps.completed')}</span>
             {typeof step.duration_ms === 'number' && <span>{(step.duration_ms / 1000).toFixed(1)}s</span>}
           </button>
-          {expanded && <pre className="ai-step-pre">{JSON.stringify(step.result, null, 2)}</pre>}
+          {expanded && <pre className="ai-step-pre">{shownJson(step.result)}</pre>}
         </div>
       );
 
@@ -1615,7 +1622,7 @@ function StepRenderer({ step, onApply, toolOutcome, applyDisabled, statusOutcome
           )}
           {expanded && step.workflow && (
             <pre className="ai-step-pre" style={{ maxHeight: 300, overflow: 'auto' }}>
-              {JSON.stringify(step.workflow, null, 2)}
+              {shownJson(step.workflow)}
             </pre>
           )}
         </div>
