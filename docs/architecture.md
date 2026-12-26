@@ -263,6 +263,19 @@ around it. A retry policy, continue on failure and a catch branch then act as
 after any other failure. In the same way a step that says it was cancelled in a
 run nobody cancelled has failed.
 
+Stop reaches a step in one of two ways. A tool or a run inside the step is
+ended by the stop itself. A step that only waits, for a clock, a file or an
+answer from the network, is broken off by the engine half a second later
+(`until_stopped` in the same file, for every step whose `run` awaits), in a
+body, a group and a Sub-Workflow as on the top level. The step needs no code
+for it, so this holds for a custom step too; one that has something to put in
+order watches `context.cancel_event` or uses `finally`. A step is not broken
+off while a worker thread of `asyncio.to_thread` or a program is at work,
+because these would go on writing into the folder of a run that has ended:
+long work in a thread still holds up Stop until it is done. What a step
+returns or raises after it was broken off does not count: it is cancelled, not
+failed, no catch branch or retry policy acts on it, and nothing is stored.
+
 The run of a Sub-Workflow step lies beside the run the step belongs to, and
 only its record ties the two together: `started_by` in its `run_metadata.json`
 holds the id of that run, the folder of the step in it and the time. It is

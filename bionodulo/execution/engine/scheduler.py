@@ -5,14 +5,22 @@ from __future__ import annotations
 import asyncio
 import os
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any, TypeVar
+
+from bionodulo.execution.errors import NodeCancelledError
+from bionodulo.execution.subprocess_runner import run_subprocess
 
 _Result = TypeVar("_Result")
 
 # How long an inner run that is over its time limit gets to stop by itself,
 # with its steps recorded, before it is broken off.
 STOP_GRACE_SECONDS = 10.0
+
+# A step sees the stop of its run as well. One that does something about it, as
+# a review request that is withdrawn, gets this long before its wait is ended.
+WAIT_GRACE_SECONDS = 0.5
+_LOOK_AGAIN_SECONDS = 0.1
 
 
 def detected_vcpus() -> int:
@@ -211,3 +219,93 @@ async def run_within(
         if not run.done():
             run.cancel()
         await asyncio.gather(run, follower, return_exceptions=True)
+
+
+# What goes on when the step that waits for it is broken off: a worker thread,
+# a program, a run inside the step. A program and a run are ended by the stop
+# itself, and a thread by nobody; it would write into the folder of a run that
+# has ended.
+_OUTLIVES_ITS_STEP = frozenset(
+    function.__code__
+    for function in (
+        asyncio.to_thread,
+        asyncio.subprocess.Process.wait,
+        asyncio.subprocess.Process.communicate,
+        # How the output of a program is read. A network stream looks the same.
+        asyncio.StreamReader.read,
+        asyncio.StreamReader.readline,
+        asyncio.StreamReader.readuntil,
+        asyncio.StreamReader.readexactly,
+        run_subprocess,
+        run_within,
+        drive_node_scheduler,
+    )
+)
+
+
+def _only_waits(work: Any) -> bool:
+    """Whether nothing goes on without the coroutine *work* when it is broken off where it stands now."""
+    while work is not None:
+        code = getattr(work, "cr_code", None) or getattr(work, "gi_code", None)
+        if code in _OUTLIVES_ITS_STEP:
+            return False
+        work = getattr(work, "cr_await", None) or getattr(work, "gi_yieldfrom", None)
+    return True
+
+
+async def until_stopped(
+    work: Coroutine[Any, Any, _Result],
+    stop: asyncio.Event,
+    *,
+    starts_programs: Callable[[], bool],
+    name: str,
+) -> _Result:
+    """The result of *work*, the own work of step *name*; ``NodeCancelledError`` when *stop* ended it.
+
+    Once *stop* is set, work that only waits (for a clock, a file, an answer
+    from the network) is broken off, whatever step it belongs to. Work with a
+    program, a worker thread or a run of its own is left to end that first;
+    *starts_programs* tells of programs that run in tasks beside *work*. A
+    thread started in such a task is not seen.
+
+    An error after the stop counts as the stop, so that no retry and no catch
+    branch takes it for a failure. A result that *work* reached by itself counts.
+    """
+    task = asyncio.current_task()
+    assert task is not None
+    cancelled_before = task.cancelling()
+    broken_off = False
+
+    async def break_off() -> None:
+        nonlocal broken_off
+        await stop.wait()
+        await asyncio.sleep(WAIT_GRACE_SECONDS)
+        while starts_programs() or not _only_waits(work):
+            await asyncio.sleep(_LOOK_AGAIN_SECONDS)
+        if task.cancelling() > cancelled_before:
+            return  # Somebody else broke it off, and it is putting things in order.
+        broken_off = True
+        task.cancel()
+
+    stopped = f"Node '{name}' was stopped with its run"
+    watcher = asyncio.create_task(break_off())
+    try:
+        result = await work
+        if broken_off:
+            # It went on after it was broken off, and this is what it had by then.
+            raise NodeCancelledError(stopped)
+        return result
+    except asyncio.CancelledError:
+        if not broken_off or task.cancelling() > cancelled_before + 1:
+            raise  # Somebody else cancelled this task: the loop closes, or the run is broken off.
+        raise NodeCancelledError(stopped) from None
+    except NodeCancelledError:
+        raise
+    except Exception as exc:
+        if stop.is_set():
+            raise NodeCancelledError(stopped) from exc
+        raise
+    finally:
+        watcher.cancel()
+        if broken_off:
+            task.uncancel()
