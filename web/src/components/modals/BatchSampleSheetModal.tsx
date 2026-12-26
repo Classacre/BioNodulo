@@ -92,6 +92,23 @@ function parseSheet(text: string): ParsedSheet | null {
   return headers ? { delimiter, headers, rows } : null;
 }
 
+/**
+ * What a chosen mapping is kept under: the name of its column, so that it
+ * stays with it when a corrected sheet has its columns in another order. A
+ * name that is missing or stands there twice does not tell which column it is:
+ * such a choice holds only while the first row stays as it is.
+ */
+function columnKeys(headers: readonly string[]): string[] {
+  const names = headers.map(header => `:${header.toLowerCase()}`);
+  return names.map((name, index) => (isOneOfAKind(headers, index) ? name : JSON.stringify([index, ...names])));
+}
+
+/** Whether the name of a column tells it from the others. */
+function isOneOfAKind(headers: readonly string[], index: number): boolean {
+  const name = headers[index].toLowerCase();
+  return Boolean(name) && headers.every((header, other) => other === index || header.toLowerCase() !== name);
+}
+
 function nodeLabel(node: WorkflowNode): string {
   return node.ui?.title || node.node_info?.display_name || node.type;
 }
@@ -205,7 +222,8 @@ export default function BatchSampleSheetModal({ workflow, objectInfo = NO_CATALO
   const { t } = useTranslation();
   const runsInCloud = Boolean(useAtomValue(cloudConfigAtom)?.editorMode);
   const [rawText, setRawText] = useState('');
-  const [columnMap, setColumnMap] = useState<Record<number, string>>({});
+  // What the person chose for a column, by columnKeys; the other columns are matched by name.
+  const [chosenMap, setChosenMap] = useState<Readonly<Record<string, string>>>({});
   const [namePrefix, setNamePrefix] = useState(workflow.name || t('batchSampleSheet.defaultNamePrefix'));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -220,39 +238,37 @@ export default function BatchSampleSheetModal({ workflow, objectInfo = NO_CATALO
     return workflow.nodes.map(node => ({ node, keys: [...paramKeys(node, objectInfo)].filter(key => !isLinked(linked, node, key)) }));
   }, [workflow.nodes, workflow.edges, objectInfo]);
 
-  useEffect(() => {
-    if (!parsed) {
-      setColumnMap({});
-      return;
-    }
-    setColumnMap(prev => {
-      const next: Record<number, string> = {};
-      let nameAssigned = false;
-      parsed.headers.forEach((header, index) => {
-        const lower = header.toLowerCase();
-        if (prev[index]) {
-          next[index] = prev[index];
-          if (prev[index] === NAME_VALUE) nameAssigned = true;
-          return;
-        }
-        const workflowParameter = workflow.parameters?.find(parameter => parameter.name.toLowerCase() === lower);
-        if (workflowParameter) {
-          next[index] = workflowParameterMapping(workflowParameter);
-          return;
-        }
-        if (!nameAssigned && (lower === 'sample' || lower === 'name' || lower === 'sample_id' || lower === 'id')) {
-          next[index] = NAME_VALUE;
-          nameAssigned = true;
-          return;
-        }
-        const named = settable.flatMap(({ node, keys }) => keys.filter(key => key.toLowerCase() === lower).map(key => ({ node, key })));
-        // A step that stores the parameter goes before one that only could.
-        const guess = named.find(({ node, key }) => key in (node.params ?? {})) ?? named[0];
-        next[index] = guess ? `${guess.node.id}::${guess.key}` : SKIP_VALUE;
-      });
-      return next;
+  // An emptied sheet starts over.
+  const empty = parsed === null;
+  useEffect(() => { if (empty) setChosenMap({}); }, [empty]);
+
+  const keys = useMemo(() => columnKeys(parsed?.headers ?? []), [parsed]);
+  const columnMap = useMemo(() => {
+    const next: Record<number, string> = {};
+    let nameAssigned = keys.some(key => chosenMap[key] === NAME_VALUE);
+    keys.forEach((columnKey, index) => {
+      if (chosenMap[columnKey]) {
+        next[index] = chosenMap[columnKey];
+        return;
+      }
+      const lower = parsed!.headers[index].toLowerCase();
+      const workflowParameter = workflow.parameters?.find(parameter => parameter.name.toLowerCase() === lower);
+      if (workflowParameter) {
+        next[index] = workflowParameterMapping(workflowParameter);
+        return;
+      }
+      if (!nameAssigned && (lower === 'sample' || lower === 'name' || lower === 'sample_id' || lower === 'id')) {
+        next[index] = NAME_VALUE;
+        nameAssigned = true;
+        return;
+      }
+      const named = settable.flatMap(({ node, keys: own }) => own.filter(key => key.toLowerCase() === lower).map(key => ({ node, key })));
+      // A step that stores the parameter goes before one that only could.
+      const guess = named.find(({ node, key }) => key in (node.params ?? {})) ?? named[0];
+      next[index] = guess ? `${guess.node.id}::${guess.key}` : SKIP_VALUE;
     });
-  }, [parsed, settable, workflow.parameters]);
+    return next;
+  }, [parsed, keys, chosenMap, settable, workflow.parameters]);
 
   const paramOptions = useMemo(() => {
     const options: { value: string; label: string; group: string }[] = [];
@@ -288,8 +304,28 @@ export default function BatchSampleSheetModal({ workflow, objectInfo = NO_CATALO
     ];
   };
 
+  const columnName = (index: number) => {
+    const headers = parsed?.headers ?? [];
+    const place = isOneOfAKind(headers, index) ? '' : t('batchSampleSheet.columnFallback', { index: index + 1 });
+    return `"${[headers[index], place].filter(Boolean).join(' ')}"`;
+  };
+  // Columns that set one thing between them: only the last would count, so the sheet is not sent.
+  const clashes = useMemo(() => {
+    const byTarget = new Map<string, number[]>();
+    for (const [index, target] of Object.entries(columnMap)) {
+      if (target !== SKIP_VALUE) byTarget.set(target, [...(byTarget.get(target) ?? []), Number(index)]);
+    }
+    return [...byTarget].filter(([, columns]) => columns.length > 1);
+  }, [columnMap]);
+  const clashText = (target: string, columns: readonly number[]) => t('batchSampleSheet.errors.sameTarget', {
+    columns: columns.map(columnName).join(', '),
+    target: target === NAME_VALUE ? t('batchSampleSheet.runName') : paramOptions.find(({ value }) => value === target)?.label ?? target,
+  });
+
   const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    // The browser reports no change when the same file is chosen again, as after a correction.
+    event.target.value = '';
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -318,6 +354,10 @@ export default function BatchSampleSheetModal({ workflow, objectInfo = NO_CATALO
     }
     if (mappedColumnCount === 0) {
       setError(t('batchSampleSheet.errors.noMapping'));
+      return;
+    }
+    if (clashes.length > 0) {
+      setError(clashes.map(([target, columns]) => clashText(target, columns)).join('\n'));
       return;
     }
     // A cell that is wrong or left empty is named here, where the sheet can be fixed.
@@ -418,7 +458,7 @@ export default function BatchSampleSheetModal({ workflow, objectInfo = NO_CATALO
                   <span style={{ fontSize: 11, color: 'var(--text-muted)', overflowWrap: 'anywhere' }}>{header || t('batchSampleSheet.columnFallback', { index: index + 1 })}</span>
                   <select
                     value={columnMap[index] ?? SKIP_VALUE}
-                    onChange={event => setColumnMap(prev => ({ ...prev, [index]: event.target.value }))}
+                    onChange={event => setChosenMap(prev => ({ ...prev, [keys[index]]: event.target.value }))}
                     style={INPUT_STYLE}
                   >
                     <option value={SKIP_VALUE}>{t('batchSampleSheet.skip')}</option>
@@ -427,6 +467,9 @@ export default function BatchSampleSheetModal({ workflow, objectInfo = NO_CATALO
                       <option key={option.value} value={option.value}>{option.label}</option>
                     ))}
                   </select>
+                  {clashes.filter(([, columns]) => columns.includes(index)).map(([target, columns]) => (
+                    <span key={target} style={{ fontSize: 11, color: 'var(--danger, #dc3545)', overflowWrap: 'anywhere' }}>{clashText(target, columns)}</span>
+                  ))}
                   {columnHints(columnMap[index]).map(hint => (
                     <span key={hint} style={{ fontSize: 11, color: 'var(--muted)', overflowWrap: 'anywhere' }}>{hint}</span>
                   ))}

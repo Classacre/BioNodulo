@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasEditing } from '../app/useCanvasEditing';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import { instantiate, serializeSelection } from '../components/canvas/clipboard';
+import '../components/canvas/hooks/regroup';
 import { useConnections } from '../components/canvas/hooks/useConnections';
 import { useLinkEdits } from '../components/canvas/hooks/useLinkEdits';
 import { useSubgraphView } from '../components/canvas/hooks/useSubgraphView';
@@ -348,9 +349,9 @@ describe('a node made for a link from an input that gathers', () => {
 
 describe('a copy', () => {
   const edges = [link('a', 'report', 'tables', 0), link('b', 'report', 'tables', 1), link('c', 'report', 'tables', 2)];
-  const paste = (from: WorkflowEdge[], picked: string[], prefix = '') => {
-    const payload = serializeSelection(NODES.map(item => ({ ...item, id: `${prefix}${item.id}` })), from, picked.map(id => `${prefix}${id}`), { prefix })!;
-    return { payload, made: instantiate(payload, { x: 0, y: 0 }, { withIncoming: true, prefix, canLink: () => true }) };
+  const paste = (from: WorkflowEdge[], picked: string[]) => {
+    const payload = serializeSelection(NODES, from, picked)!;
+    return { payload, made: instantiate(payload, { x: 0, y: 0 }, { withIncoming: true, canLink: () => true }) };
   };
 
   it('pasted with its links has them in the order of the original, those from inside the copy between those from outside', () => {
@@ -422,7 +423,7 @@ describe('inside a subgraph', () => {
     const bench = enter([link('a'), link('b'), link('c')]);
     const { view } = bench.now;
     const payload = serializeSelection(view.nodes, view.edges, ['sub.b', 'sub.report'], { prefix: 'sub.' })!;
-    const made = instantiate(payload, { x: 0, y: 0 }, { withIncoming: true, prefix: 'sub.', canLink: () => true });
+    const made = instantiate(payload, { x: 0, y: 0 }, { withIncoming: true, path: ['sub'], canLink: () => true });
     act(() => view.emitView([...view.nodes, ...made.nodes], [...view.edges, ...made.edges]));
     const report = made.idMap.get('report')!.slice('sub.'.length);
     const pasted = innerEdges(bench).filter(edge => edge.to.node === report).map(edge => edge.from.node);
@@ -484,14 +485,20 @@ describe('inside a subgraph', () => {
   });
 });
 
+/** Both actions load on first use. */
+const regrouped = (action: () => void) => act(async () => {
+  action();
+  await import('../components/canvas/hooks/regroup');
+});
+
 describe('making a subgraph of a report and unpacking it', () => {
-  it('gives the links their first order again', () => {
+  it('gives the links their first order again', async () => {
     const bench = open({ edges: [link('c'), link('a'), link('b')] });
-    act(() => bench.now.view.convertSelection(['report', 'one']));
+    await regrouped(() => bench.now.view.convertSelection(['report', 'one']));
     const host = bench.tab().nodes.find(item => item.type === 'subgraph')!;
     expect(getSubgraphPorts(host, 'input_ports')).toHaveLength(3);
     expect(bench.tab().edges.map(edge => edge.from.node)).toEqual(['c', 'a', 'b']);
-    act(() => bench.now.view.unpackSubgraphNode(host.id));
+    await regrouped(() => bench.now.view.unpackSubgraphNode(host.id));
     expect(bench.links()).toBe('c a b');
   });
 
@@ -501,10 +508,10 @@ describe('making a subgraph of a report and unpacking it', () => {
     ['the ports before the links inside', ['p', 'q'], [], 'x y c d'],
     ['that also where the links from outside have places of their own', ['p', 'q'], [0, 1], 'x y c d'],
     ['the order of the ports, not of the links onto them', ['q', 'p'], [], 'y x c d'],
-  ])('unpacked it keeps %s', (_, ports, [first, second], expected) => {
+  ])('unpacked it keeps %s', async (_, ports, [first, second], expected) => {
     const inner = [link('c', 'report', 'tables', 0), link('d', 'report', 'tables', 1), link('a', 'report', 'images', 4)];
     const bench = open({ nodes: [node('x'), node('y'), hosted(inner, ports)], edges: [link('x', 'sub', 'p', first), link('y', 'sub', 'q', second)] });
-    act(() => bench.now.view.unpackSubgraphNode('sub'));
+    await regrouped(() => bench.now.view.unpackSubgraphNode('sub'));
     expect(bench.links()).toBe(expected);
     expect(bench.tab().edges.filter(edge => edge.to.input === 'tables').map(edge => edge.order)).toEqual([0, 1, 2, 3]);
     // An input no port leads to keeps the places it has.
@@ -514,19 +521,19 @@ describe('making a subgraph of a report and unpacking it', () => {
     expect(bench.links()).toBe(`${expected} b`);
   });
 
-  it('a link drawn inside meanwhile stays behind the ones that came from outside', () => {
+  it('a link drawn inside meanwhile stays behind the ones that came from outside', async () => {
     const bench = open();
     bench.draw('a');
     bench.draw('b');
     // Put in another order, the links have the places 2 and 3; the one drawn inside, behind two ports, gets 2.
     act(() => bench.now.edits.orderLinks(bench.tab().edges.map(edge => edge.id).reverse()));
-    act(() => bench.now.view.convertSelection(['report', 'd']));
+    await regrouped(() => bench.now.view.convertSelection(['report', 'd']));
     const host = bench.tab().nodes.find(item => item.type === 'subgraph')!;
     bench.enter(host.id);
     bench.draw(`${host.id}.d`, `${host.id}.report`);
     expect(innerEdges(bench).map(edge => [edge.from.node, edge.order])).toEqual([['d', 2]]);
     act(() => store.set(resetSubgraphNavAtom));
-    act(() => bench.now.view.unpackSubgraphNode(host.id));
+    await regrouped(() => bench.now.view.unpackSubgraphNode(host.id));
     expect(bench.links()).toBe('b a d');
   });
 });

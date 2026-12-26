@@ -1,5 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { openWorkflowAtom, openWorkflowNamesAtom } from '../state/openTab';
+import { resumeCheckpointAtom } from '../state/runAtoms';
 
 const runtimeMocks = vi.hoisted(() => ({
   useWorkflowRuntimeArtifacts: vi.fn(),
@@ -114,7 +117,7 @@ describe('RuntimeArtifactsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Evaluar activadores' }));
     await waitFor(() => expect(evaluateWorkflowTriggers).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Resolver after_qc' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reanudar desde aquí la próxima ejecución: after_qc' }));
     await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledWith({ checkpoint_name: 'after_qc' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Aprobar pause-node' }));
@@ -165,7 +168,7 @@ describe('RuntimeArtifactsPanel', () => {
     expect(screen.queryByText('pause resolve failed')).not.toBeInTheDocument();
     expect(loggingMock.logError).toHaveBeenCalledWith('runtimeArtifacts.pauseRequests.resolve', pauseError);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Resolver after_qc' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reanudar desde aquí la próxima ejecución: after_qc' }));
     await waitFor(() => expect(screen.getByText('No se pudo resolver el punto de control: checkpoint resolve failed')).toBeInTheDocument());
     expect(screen.queryByText('checkpoint resolve failed')).not.toBeInTheDocument();
     expect(loggingMock.logError).toHaveBeenCalledWith('runtimeArtifacts.checkpoints.resolve', checkpointError);
@@ -247,7 +250,7 @@ describe('RuntimeArtifactsPanel', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Resolve after_qc' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resume next run from here: after_qc' }));
 
     await waitFor(() => expect(onResumeCheckpointSelect).toHaveBeenCalledWith({
       label: 'after_qc / qc-node',
@@ -259,6 +262,25 @@ describe('RuntimeArtifactsPanel', () => {
         node_outputs: { report: 'qc.html' },
       },
     }));
+  });
+
+  it('says that the next run of the open workflow resumes from the chosen checkpoint, until it did', async () => {
+    const { default: RuntimeArtifactsPanel } = await import('../components/panels/RuntimeArtifactsPanel');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    const store = getDefaultStore();
+    store.set(openWorkflowAtom, { id: 'wf', version: '1', app: 'bionodulo', name: 'Exome', description: '', nodes: [], edges: [], outputs: {} });
+    store.set(openWorkflowNamesAtom, { wf: 'Exome' });
+    render(<RuntimeArtifactsPanel onClose={onClose} onResumeCheckpointSelect={selection => store.set(resumeCheckpointAtom, selection, 'wf')} />);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    act(() => store.set(resumeCheckpointAtom, { label: 'after_qc / qc-node', checkpoint: { checkpoint_name: 'after_qc' } }));
+    expect(screen.getByRole('status')).toHaveTextContent('The next run of "Exome" starts from this checkpoint. It counts for that run only.');
+    expect(screen.getByText('after_qc / qc-node')).toBeInTheDocument();
+
+    act(() => store.set(resumeCheckpointAtom, null));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    act(() => store.set(openWorkflowAtom, null));
   });
 
   it('renders loading and error states', async () => {
