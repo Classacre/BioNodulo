@@ -239,6 +239,7 @@
 .inspector-param[data-unused] .inspector-param-label { color: var(--muted); }
 .inspector-field > :not(.inspector-param-label) { grid-area: control; min-width: 0; margin-top: 3px; }
 .inspector-param > .bio-field-error { grid-area: error; font-size: 11px; }
+.inspector-param > .bio-field-hint { grid-area: error; color: var(--muted); font-size: 11px; line-height: 1.4; }
 .inspector-param-key { grid-area: key; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
 .inspector-param-key code {
   min-width: 0;
@@ -321,8 +322,8 @@
 .inspector-param textarea { min-height: 64px; resize: vertical; }
 .inspector-param :is(input[type="text"], select, textarea):focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 /* Also while it has the keyboard: a value out of range keeps its red edge as it is typed. */
-.inspector-param :is(input, textarea)[aria-invalid="true"],
-.inspector-param :is(input, textarea)[aria-invalid="true"]:focus { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+.inspector-param :is(input, textarea, select)[aria-invalid="true"],
+.inspector-param :is(input, textarea, select)[aria-invalid="true"]:focus { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
 .inspector-field.is-bool > input[type="checkbox"] { justify-self: start; width: 16px; height: 16px; accent-color: var(--accent); }
 .inspector-field.is-color > input[type="color"] {
   justify-self: start;

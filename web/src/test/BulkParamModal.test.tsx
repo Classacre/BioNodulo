@@ -104,6 +104,7 @@ const catalogue: ObjectInfo = {
     counts: { type: 'INT', multiple: true, min: 1 },
     source: { type: 'STRING', default: 'none', options: ['none', 'files', 'keywords'] },
     reference: { type: 'STRING_LIST', default: [], options: ['adapters', 'phix'], options_when: { source: ['keywords'] } },
+    species: { type: 'STRING', options: ['1', '5', '16'], option_labels: { 1: 'Streptococcus pyogenes', 5: 'Escherichia coli', 16: 'Clostridium neonatale' } },
   }),
   sort: type('sort', { threads: { type: 'INT', default: 1, max: 16 }, quality: { type: 'STRING' }, ratio: { type: 'INT' } }),
 };
@@ -230,7 +231,7 @@ describe('a bulk edit of the open workflow', () => {
   it('takes one or several choices where the input gathers them, by name or as the list the field shows', async () => {
     const values = { outputs: ['plot'], panels: ['fusion'] };
     await open(aligners(values, { outputs: ['plot'] }));
-    expect(field('outputs').placeholder).toBe('["plot"]');
+    expect(field('outputs').placeholder).toBe('plot');
     enter('outputs', 'tsv, gff4');
     enter('panels', '["fusion", "circle"]');
     apply();
@@ -304,6 +305,47 @@ describe('a bulk edit of the open workflow', () => {
     apply();
     expect(saved('groups')).toEqual([['a', 'b'], ['a', 'b']]);
     expect(saved('counts')).toEqual([[2, 3], [2, 3]]);
+  });
+
+  it('takes one value on each line where the input takes several, says so, and shows what is held the same way', async () => {
+    await open(aligners({ groups: ['a', 'b'], counts: 4 }, { groups: ['a', 'b'], counts: 4 }));
+    expect(field('groups').placeholder).toBe('a\nb');
+    expect(field('groups')).toHaveAccessibleDescription('Several values: one per line');
+    expect(field('reads')).not.toHaveAccessibleDescription();
+    enter('groups', 'x, y\nz');
+    enter('counts', '2\n3');
+    apply();
+    expect(saved('groups')).toEqual([['x, y', 'z'], ['x, y', 'z']]);
+    expect(saved('counts')).toEqual([[2, 3], [2, 3]]);
+  });
+
+  it.each(['[ACGT]+', '[12]', 'red blue', 'a,b'])('keeps %s one text where the input takes several', async text => {
+    await open(aligners({ groups: ['a'] }, {}));
+    enter('groups', text);
+    apply();
+    expect(saved('groups')).toEqual([text, text]);
+  });
+
+  it('shows the names a step gives its choices, takes a name or the stored value, and names them in the reason', async () => {
+    await open(aligners({ species: '5' }, { species: '5' }));
+    const box = screen.getByRole<HTMLInputElement>('combobox', { name: 'species' });
+    expect(box.placeholder).toBe('Escherichia coli (5)');
+    expect(Array.from(box.list?.options ?? []).map(option => option.value))
+      .toEqual(['Streptococcus pyogenes (1)', 'Escherichia coli (5)', 'Clostridium neonatale (16)']);
+    fireEvent.change(box, { target: { value: 'Salmonella' } });
+    apply();
+    expect(screen.getByRole('alert'))
+      .toHaveTextContent('Enter one of: Streptococcus pyogenes (1), Escherichia coli (5), Clostridium neonatale (16)');
+    fireEvent.change(box, { target: { value: 'clostridium neonatale' } });
+    apply();
+    expect(saved('species')).toEqual(['16', '16']);
+  });
+
+  it.each(['1', 'Streptococcus pyogenes', 'Streptococcus pyogenes (1)'])('stores the value of the choice that is called %s', async text => {
+    await open(aligners({ species: '5' }, {}));
+    fireEvent.change(screen.getByRole('combobox', { name: 'species' }), { target: { value: text } });
+    apply();
+    expect(saved('species')).toEqual(['1', '1']);
   });
 
   it.each([

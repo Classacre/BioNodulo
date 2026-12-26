@@ -1,6 +1,7 @@
-// What a number typed into a parameter field means. A field keeps the text the
-// user typed; only text that is a number within the parameter's bounds is
-// committed, and anything else gets a reason instead of turning into 0.
+// What a text typed into a parameter field means: a number, or several values.
+// A field keeps the text the user typed; only text that is a number within the
+// parameter's bounds is committed, and anything else gets a reason instead of
+// turning into 0.
 import type { InputSpec } from '../types';
 
 export type NumberError = 'not-a-number' | 'below-min' | 'above-max' | 'not-integer' | 'too-large';
@@ -37,6 +38,61 @@ export function validateNumber(text: string, spec: Pick<InputSpec, 'type' | 'min
   if (typeof spec.min === 'number' && value < spec.min) return { error: 'below-min' };
   if (typeof spec.max === 'number' && value > spec.max) return { error: 'above-max' };
   return { value };
+}
+
+// A list of texts that somebody began to write as JSON. A pattern can start
+// with a bracket and a quote too (["']), but not with a whole text in quotes.
+const BEGUN_LIST = /^\s*\[\s*"[^"]*"\s*(,\s*"|$)/;
+
+/** The JSON list a text is, or null; 'broken' for a list of texts that is not complete. */
+export function listIn(text: string): unknown[] | 'broken' | null {
+  if (!/^\s*\[/.test(text)) return null;
+  try {
+    return JSON.parse(text) as unknown[];
+  } catch {
+    return BEGUN_LIST.test(text) ? 'broken' : null;
+  }
+}
+
+/**
+ * What a text means for an input that takes several values: one value on each
+ * line, or a JSON list. Anything else is one value and stays one, commas and
+ * spaces included: some steps take such a text apart themselves, and for others
+ * a comma belongs to the value (the samples of one comparison of MAGeCK).
+ */
+export function validateSeveral(text: string, spec: Pick<InputSpec, 'type' | 'min' | 'max'>): { value: unknown } | { error: NumberError | 'invalid-json' } {
+  const list = listIn(text);
+  if (list === 'broken') return { error: 'invalid-json' };
+  // Where texts are asked for, "[12]" is a pattern and not a list of one number.
+  const isList = list !== null && (spec.type !== 'STRING'
+    || (list.every(item => ['string', 'number'].includes(typeof item)) && !(list.length === 1 && typeof list[0] === 'number')));
+  const values = isList ? list : text.split('\n').map(line => line.trim()).filter(Boolean);
+  const one = !isList && values.length < 2;
+  if (spec.type !== 'INT' && spec.type !== 'FLOAT') return { value: !one ? values : text.includes('\n') ? values[0] ?? '' : text };
+  if (one) return validateNumber(text, spec);
+  const numbers: number[] = [];
+  for (const value of values) {
+    const check = validateNumber(String(value), spec);
+    if ('error' in check) return check;
+    if (check.value === undefined) return { error: 'not-a-number' };
+    numbers.push(check.value);
+  }
+  return { value: numbers };
+}
+
+/**
+ * The text a field for several values shows: a list one value on each line, or
+ * as JSON where its lines would be read as something else (a value with a line
+ * break, or a single one with a space or a comma, which a step may take apart).
+ */
+export function severalText(value: unknown): string {
+  if (!Array.isArray(value)) return value === undefined || value === null ? '' : String(value);
+  const texts = value.map(String);
+  const lines = texts.join('\n');
+  if (texts.length === 0) return '';
+  const read = validateSeveral(lines, { type: 'STRING' });
+  const same = 'value' in read && JSON.stringify([read.value].flat()) === JSON.stringify(texts);
+  return same && !(texts.length === 1 && /[\s,]/.test(lines)) ? lines : JSON.stringify(value);
 }
 
 /** Whether a value leaves a parameter empty: nothing, or text of blanks only. */
