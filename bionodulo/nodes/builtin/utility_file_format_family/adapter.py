@@ -513,6 +513,7 @@ class _PathOperationsContract(UtilityFileFormatNode):
     RETURN_TYPES = ("STRING", "BOOLEAN")
     RETURN_NAMES = ("result", "exists")
     REQUIRES_EXTERNAL_TOOLS = False
+    FILES_ONLY_NAMED = ("path", "path_b")
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

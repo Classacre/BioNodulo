@@ -100,7 +100,7 @@ class Reading:
 
     def stop_if_asked(self) -> None:
         if self.over or self.stopped():
-            raise NodeCancelledError("The run was stopped while a packed file was read to its end")
+            raise NodeCancelledError("The run was stopped while the step brought in its files")
 
 
 _READING: contextvars.ContextVar[Reading | None] = contextvars.ContextVar("bionodulo_reading", default=None)
@@ -119,6 +119,11 @@ def reading_for(reading: Reading) -> Iterator[Reading]:
     finally:
         reading.over = True
         _READING.reset(token)
+
+
+def stop_if_asked() -> None:
+    """Raise :class:`NodeCancelledError` when the run of the step that this thread works for was stopped."""
+    (_READING.get() or Reading()).stop_if_asked()
 
 
 def reading_of_step(ctx: Any, cores: int) -> Reading:

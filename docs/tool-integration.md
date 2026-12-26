@@ -266,8 +266,10 @@ is read to its end once when it is packed with gzip, bzip2 or xz. The files are
 those in the key of a stored result (`files_brought_in` in
 `bionodulo/execution/engine/inputs.py`), so what a step reads besides its inputs
 has to be declared in `FILES_IN_TEXT`, `FILES_BESIDE` or `OTHER_FILES_READ`. A
-file that a step before it made is not read, and zstd is left to the program. A
-step that brings files into the workflow itself calls `require_whole` in
+file that a step before it made is not read, and zstd is left to the program.
+An input whose file the step only names, watches or hands on stands in
+`FILES_ONLY_NAMED`: it is not read, because Wait For may wait until a transfer has
+ended. A step that brings files into the workflow itself calls `require_whole` in
 `bionodulo/nodes/packed_files.py`, as the input steps do.
 
 A table can also come from a step before. taxonkit, bedtools, vcflib, samtools,

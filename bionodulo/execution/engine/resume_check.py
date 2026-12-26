@@ -24,7 +24,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from bionodulo.core.paths import plain_name_problem
-from bionodulo.execution.cache import fingerprint_now
+from bionodulo.execution.cache import fingerprint_now, place_of
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, environment_identity, uses_environment
 from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
 from bionodulo.execution.engine.made_from import (
@@ -35,6 +35,7 @@ from bionodulo.execution.engine.made_from import (
     passes_on,
     plain,
     saves_checkpoint,
+    texts_in,
 )
 from bionodulo.execution.engine.node_policy import (
     cache_hash_mode,
@@ -203,12 +204,23 @@ class _Now:
                 if node_flag(self.plan.nodes[step], "muted") or node_flag(self.plan.nodes[step], "bypassed"):
                     continue
                 return f"it does not say what step '{step}' read"
+            only_named = self._only_named(step)
             for path, noted in files.items():
                 changed = self._changed(path, noted, str(record.get("hash_mode") or "fast"))
                 if changed:
                     return changed
-                held.setdefault(path, noted[1])
+                if path not in only_named:
+                    held.setdefault(path, noted[1])
         return self._broken(held)
+
+    def _only_named(self, node_id: str) -> set[str]:
+        """The files that a person typed into an input of step *node_id* whose file it never opens."""
+        node = self.plan.nodes[node_id]
+        names = getattr(node_class_for(self.executor.registry, node), "FILES_ONLY_NAMED", ())
+        if not names:
+            return set()
+        given = resolve_inputs(self.executor.registry, node_id, node, {}, {}, self.plan.workflow_parameters)
+        return {place_of(text) for name in names for text in texts_in(given.get(name)) if text}
 
     def _broken(self, files: dict[str, Any]) -> str | None:
         """What a packed file among *files*, each with the step that reads it, lacks when it breaks off.

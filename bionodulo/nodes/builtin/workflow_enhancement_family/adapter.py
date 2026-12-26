@@ -2936,6 +2936,7 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
     RETURN_TYPES = ("JSON", "BOOLEAN")
     RETURN_NAMES = ("trigger_info", "triggered")
     REQUIRES_EXTERNAL_TOOLS = False
+    FILES_ONLY_NAMED = ("watch_path",)
     SUPPORTED_TRIGGER_TYPES = {"webhook", "schedule", "file_watch"}
     SUPPORTED_WATCH_EVENTS = {"create", "modify", "delete", "move"}
     # A replayed result would post nothing and register nothing.

@@ -69,6 +69,9 @@ class BaseNode(abc.ABC):
     FILES_IN_TEXT: ClassVar[dict[str, str]] = {}
     # Inputs next to whose file the node reads others, each with their endings.
     FILES_BESIDE: ClassVar[dict[str, tuple[str, ...]]] = {}
+    # Inputs whose file the node only names, watches or hands on and never opens. It may be one that is still being
+    # written, so nobody asks whether it is whole.
+    FILES_ONLY_NAMED: ClassVar[tuple[str, ...]] = ()
     # Names an input had before, which saved workflows may hold; see bionodulo/core/older_inputs.py.
     OLDER_INPUTS: ClassVar[dict[str, OlderInput]] = {}
 

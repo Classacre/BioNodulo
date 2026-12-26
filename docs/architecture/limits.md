@@ -46,11 +46,11 @@ plain. When you remove a limit, take its line out; when you find one, write it h
 
 **Files that broke off**
 
-- Several programs take a packed sequence file that breaks off for a whole one and end with exit code 0 and part of the reads: seqkit,
-  seqtk, bwa mem, minimap2, kallisto and, with a single file, hisat2. Check a download before you use it. Packed tables are read to their
-  end by the steps that need it.
-- gffread takes a packed GFF for text and gives an empty result.
-- A packed file of several parts that breaks off exactly between two parts looks whole.
+- A packed file that breaks off stops the run before a step reads it
+  ([how](result-cache.md#packed-files-that-break-off)). Not noticed is one that breaks off exactly between two of its parts, or at its
+  very first byte. For a file that bgzip made, the log of the step has a warning then.
+- Files packed with zstd are left to the program, and a file that is not packed is taken as it is. Check such a download before you use it.
+- In a folder with more than 200,000 files not every packed file is looked at. The log of the step says so.
 
 ## Stored results
 

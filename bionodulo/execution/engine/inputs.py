@@ -618,14 +618,16 @@ def files_brought_in(
     A file in the folder of a step that came through a link is left out: a
     step that finished has made it. One a person typed counts wherever it is,
     because the run it lies in may have been stopped while the file was
-    written. A folder the step writes to, and a plain text whose name says it
-    is such a place, are no files that were brought in.
+    written. A folder the step writes to, a plain text whose name says it is
+    such a place, and an input in ``FILES_ONLY_NAMED`` are no files that were
+    brought in.
     """
     # Imported here: reading a plan takes this module and loads nothing of the nodes.
     from bionodulo.nodes.packed_files import packed_files_in
 
     runs = os.path.normcase(os.path.abspath(workspace_dir / "runs"))
-    given = {name: value for name, value in values.items() if not str(name).startswith("_")}
+    only_named = getattr(node_class, "FILES_ONLY_NAMED", ())
+    given = {name: value for name, value in values.items() if not str(name).startswith("_") and name not in only_named}
     try:
         given = resolve_file_paths(workspace_dir, node_class, given)
     except (OSError, RuntimeError, ValueError):

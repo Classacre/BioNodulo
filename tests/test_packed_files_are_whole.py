@@ -14,11 +14,14 @@ import json
 import lzma
 import os
 import struct
+import tarfile
 import threading
 import time
 import zlib
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -28,12 +31,13 @@ from bionodulo.execution.cache import CacheStore
 from bionodulo.execution.engine import node_runner
 from bionodulo.execution.errors import NodeCancelledError
 from bionodulo.execution.executor import WorkflowExecutor
+from bionodulo.manager import example_data
 from bionodulo.nodes import packed_files
 from bionodulo.nodes.builtin.input_family import adapter as input_adapter
 from bionodulo.nodes.command_node import CommandNode
 from bionodulo.nodes.packed_files import Finding, Reading, look_into, reading_for, require_whole
 from tests.execution.test_stored_results_keep_their_files import Step, edge, executor_for, node, step
-from tests.support.builtin_registry import builtin_node_class
+from tests.support.builtin_registry import builtin_node_class, shared_builtin_registry
 
 READS = "".join(f"@r{number}\n{'ACGT'[number % 4] * 9}{number * 7919 % 1000}\n+\nFFFF\n" for number in range(600)).encode()
 END_OF_BGZIP = bytes.fromhex("1f8b08040000000000ff0600424302001b0003000000000000000000")
@@ -466,6 +470,49 @@ def test_a_text_that_names_a_file_the_step_writes_is_none_it_is_given(engine: Wo
     assert _run(engine, node("a", "tool", output_file=str(left)))["status"] == "completed"
 
 
+CUT = "the path of the cut file"
+
+
+@pytest.mark.parametrize(("kind", "params"), [
+    ("wait_for", {"condition": "file_not_exists", "path": CUT, "poll_interval": 0.1, "timeout": 20.0}),
+    ("wait_for", {"condition": "elapsed_time", "seconds": 0.0, "value": CUT}),
+    ("delay_wait", {"mode": "process_complete", "watch_path": CUT, "poll_interval": 0.1, "max_wait": 20.0}),
+    ("delay_wait", {"mode": "delay", "delay_seconds": 0.0, "value": CUT}),
+    ("sleep", {"seconds": 0.0, "value": CUT}),
+    ("path_operations", {"operation": "basename", "path": CUT}),
+    ("path_operations", {"operation": "join", "path": "folder", "path_b": CUT}),
+    ("workflow_trigger", {"trigger_type": "file_watch", "watch_path": CUT, "watch_event": "modify"}),
+])
+def test_a_step_that_only_names_a_file_is_not_stopped_by_it(
+    kind: str, params: dict[str, Any], engine: WorkflowExecutor, tmp_path: Path, read: list[str]
+) -> None:
+    """A file under transfer is one that breaks off, and two of these steps wait until it is gone."""
+    engine.registry._classes[kind] = builtin_node_class(kind)  # type: ignore[union-attr]
+    path = _broken(tmp_path, "incoming.fq.gz")
+    waits = CUT in (params.get("watch_path"), params.get("path")) and kind in ("wait_for", "delay_wait")
+    ended = threading.Timer(0.5, path.unlink)
+    if waits:
+        ended.start()
+    result = _run(engine, node("a", kind, **{name: str(path) if value == CUT else value for name, value in params.items()}))
+    ended.cancel()
+    assert result["status"] == "completed", result
+    assert read == [] and path.exists() is not waits
+
+
+def test_what_waited_is_looked_at_by_the_step_that_reads_it(engine: WorkflowExecutor, tmp_path: Path) -> None:
+    engine.registry._classes["sleep"] = builtin_node_class("sleep")  # type: ignore[union-attr]
+    flow = [node("wait", "sleep", seconds=0.0, value=str(_broken(tmp_path))), node("align", "tool")]
+    result = _run(engine, *flow, edges=[edge("wait", "align", "file", "value")])
+    assert result["node_results"]["wait"]["status"] == "completed" and Tool.ran == []
+    assert "cut_2.fq.gz could not be read to its end" in result["node_results"]["align"]["error"]
+
+
+def test_every_input_that_is_only_named_is_an_input() -> None:
+    for node_type, node_class in shared_builtin_registry().all().items():
+        inputs = {name for section in node_class.INPUT_TYPES().values() for name in section}
+        assert isinstance(node_class.FILES_ONLY_NAMED, tuple) and set(node_class.FILES_ONLY_NAMED) <= inputs, node_type
+
+
 def test_a_file_that_a_step_made_is_not_read_and_one_from_elsewhere_is(
     engine: WorkflowExecutor, tmp_path: Path, read: list[str]
 ) -> None:
@@ -568,6 +615,23 @@ def test_a_checkpoint_from_before_is_used_only_when_the_file_is_whole(
             assert result["status"] == "completed", result
         else:
             assert result["status"] == "failed" and f"{path}, which step 'in' reads, is not complete" in result["error"]
+
+
+def test_a_checkpoint_fits_when_a_step_before_it_only_names_a_broken_file(
+    engine: WorkflowExecutor, tmp_path: Path, read: list[str]
+) -> None:
+    engine.registry._classes["path_operations"] = builtin_node_class("path_operations")  # type: ignore[union-attr]
+    flow = [
+        node("name", "path_operations", operation="stem", path=str(_broken(tmp_path))),
+        {**node("cp", "checkpoint", checkpoint_name="cp"), "outputs": {}}, node("last", "tool"),
+    ]
+    links = [edge("name", "cp", "input", "result"), edge("cp", "last", "text", "output")]
+    assert _run(engine, *flow, edges=links)["status"] == "completed"
+    manifest = json.loads((engine.workspace_dir / "checkpoints" / "checkpoint_manifest.json").read_text(encoding="utf-8"))
+    entry = manifest["latest_by_run_node"]["r:cp"]
+    result = _run(engine, *flow, edges=links, run_id="s", options={"resume_checkpoint": entry})
+    assert result["status"] == "completed", result
+    assert read == []
 
 
 def test_stop_ends_the_reading_of_a_large_file(engine: WorkflowExecutor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -684,6 +748,101 @@ def test_a_broken_download_from_before_is_fetched_again(
     result = _run(engine, get, run_id="s")
     assert result["status"] == "completed" and server == []
     assert Path(result["node_results"]["in"]["outputs"]["read1"]).read_bytes() == packed
+
+
+class _Slow(_Answer):
+    """An answer that comes in small pieces, so that other steps ask while it does."""
+
+    def read(self, size: int | None = -1) -> bytes:
+        time.sleep(0.02)
+        return super().read(min(size or 1, 1500) if size != -1 else 1500)
+
+
+def _archive() -> bytes:
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w:gz") as tar:
+        entry = tarfile.TarInfo("db/reads.fq")
+        entry.size = len(READS)
+        tar.addfile(entry, io.BytesIO(READS))
+    return packed.getvalue()
+
+
+@pytest.mark.parametrize(("kind", "port", "name"), [
+    ("input_fastq", "reads", "reads.fq.gz"), ("input_file", "file", "reads.fq.gz"),
+    ("input_directory", "directory", "db.tar.gz"), ("input_directory", "directory", "reads.pod5"),
+])
+def test_steps_with_the_same_address_download_it_once(
+    kind: str, port: str, name: str, engine: WorkflowExecutor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = _archive() if name == "db.tar.gz" else gzip.compress(READS)
+    asked: list[str] = []
+
+    def answer(request: Any, timeout: float) -> _Slow:
+        asked.append(request.full_url)
+        return _Slow(content)
+
+    monkeypatch.setattr(input_adapter, "_urlopen", answer)
+    url = f"https://example.org/{name}"
+    result = _run(engine, *(node(f"in{number}", kind, **{port: [url] if port == "reads" else url}) for number in range(3)))
+    assert result["status"] == "completed", result
+    assert asked == [url]
+
+
+def test_steps_with_the_same_example_file_make_it_once(engine: WorkflowExecutor, monkeypatch: pytest.MonkeyPatch) -> None:
+    made: list[Path] = []
+
+    def make(path: Path) -> None:
+        made.append(path)
+        with path.open("wb") as file:
+            for start in range(0, len(READS), 5000):
+                file.write(READS[start : start + 5000])
+                time.sleep(0.02)
+
+    entry = SimpleNamespace(category="fewreads", filename="r.fq", url=None, generator=make)
+    monkeypatch.setattr(example_data, "EXAMPLE_DATA_MANIFEST", [entry])
+    result = _run(engine, *(node(f"in{number}", "input_file", file="examples/data/fewreads/r.fq") for number in range(3)))
+    assert result["status"] == "completed", result
+    assert len(made) == 1
+    for done in result["node_results"].values():
+        assert Path(done["outputs"]["file"]).read_bytes() == READS
+
+
+def test_stop_ends_a_download_and_the_steps_that_wait_for_it(engine: WorkflowExecutor, monkeypatch: pytest.MonkeyPatch) -> None:
+    started = threading.Event()
+    pieces: list[int] = []
+
+    class Endless(_Answer):
+        def read(self, size: int | None = -1) -> bytes:
+            started.set()
+            pieces.append(1)
+            time.sleep(0.02)
+            return b"A" if len(pieces) < 1500 else b""
+
+    monkeypatch.setattr(input_adapter, "_urlopen", lambda _request, timeout: Endless())
+
+    async def main() -> dict[str, Any]:
+        cancel = asyncio.Event()
+        flow = [node(f"in{number}", "input_file", file="https://example.org/reads.txt") for number in range(3)]
+        run = asyncio.create_task(engine.execute("r", {"nodes": flow, "edges": []}, cancel_event=cancel))
+        assert await asyncio.to_thread(started.wait, 20)
+        cancel.set()
+        return await asyncio.wait_for(run, 10)
+
+    assert asyncio.run(main())["status"] == "cancelled"
+    assert len(pieces) < 1000
+    assert not [path for path in (engine.workspace_dir / ".bionodulo" / "url_cache").rglob("*") if path.is_file()]
+
+
+def test_a_stopped_step_does_not_wait_for_a_download_that_goes_on(tmp_path: Path) -> None:
+    with input_adapter._alone_at(tmp_path / "entry"):
+        with reading_for(Reading(stopped=lambda: True)) as stopped, ThreadPoolExecutor(1) as pool:
+
+            def wait() -> None:
+                with reading_for(stopped), input_adapter._alone_at(tmp_path / "entry"):
+                    pytest.fail("It was handed on while another step had it")
+
+            with pytest.raises(NodeCancelledError):
+                pool.submit(wait).result(10)
 
 
 # Programs that take a packed file for text

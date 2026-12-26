@@ -22,17 +22,21 @@ import shutil
 import stat
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.parse
 import urllib.request
+import weakref
 import zipfile
 import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, ClassVar
 
 from bionodulo.core.netguard import assert_safe_url
 from bionodulo.nodes.command_node import CommandNode
-from bionodulo.nodes.packed_files import is_whole, packed_files_in, require_whole, what_is_known
+from bionodulo.nodes.packed_files import is_whole, packed_files_in, require_whole, stop_if_asked, what_is_known
 from bionodulo import __version__ as _BIONODULO_VERSION
 
 logger = logging.getLogger(__name__)
@@ -82,6 +86,30 @@ def _urlopen(request: urllib.request.Request, *, timeout: float) -> Any:
 
 class _CorruptDownload(ValueError):
     """The downloaded bytes are not what the file must hold; a second download may mend it."""
+
+
+# The lock of each cache entry that a step looks up or fills now.
+_ENTRY_LOCKS: weakref.WeakValueDictionary[str, threading.Lock] = weakref.WeakValueDictionary()
+_ENTRY_LOCKS_LOCK = threading.Lock()
+
+
+@contextmanager
+def _alone_at(entry: Path) -> Iterator[None]:
+    """Look up and fill the cache entry *entry* while no other step of this app does.
+
+    The input steps of a run work side by side. Without this, two with the
+    same address both download it, and on Windows the second cannot put its
+    file in place while the first is copied. A step that waits here still ends
+    when its run is stopped.
+    """
+    with _ENTRY_LOCKS_LOCK:
+        lock = _ENTRY_LOCKS.setdefault(os.path.normcase(os.path.abspath(entry)), threading.Lock())
+    while not lock.acquire(timeout=0.1):
+        stop_if_asked()
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 # A record next to every file or folder this downloader puts in the cache:
@@ -328,6 +356,7 @@ def _copy_with_progress(response: Any, fh: Any, context: Any, url: str) -> None:
         chunk = response.read(_DOWNLOAD_CHUNK_BYTES)
         if not chunk:
             break
+        stop_if_asked()
         fh.write(chunk)
         read += len(chunk)
         if emit is None or node_id is None:
@@ -458,10 +487,17 @@ def _download_to_cache(
     if gunzip:
         fname = fname[:-3] or "download"
     dest = cache_dir / fname
-    if _downloaded_here(dest, url):
-        logger.debug("URL cache hit: %s -> %s", url, dest)
-        return dest
+    with _alone_at(cache_dir):
+        if _downloaded_here(dest, url):
+            logger.debug("URL cache hit: %s -> %s", url, dest)
+        else:
+            _fetch_file(url, dest, context, gunzip=gunzip)
+    return dest
 
+
+def _fetch_file(url: str, dest: Path, context: Any, *, gunzip: bool) -> None:
+    """Download *url* to *dest*, unpacked with *gunzip*, and record it; a second time when the first is damaged."""
+    cache_dir, fname = dest.parent, dest.name
     is_fasta = fname.lower().endswith((".fa", ".fasta", ".fna"))
     logger.info("Downloading URL cache key %s -> %s", _url_cache_key(url)[:12], dest)
     for attempt in (1, 2):
@@ -517,8 +553,7 @@ def _download_to_cache(
                 download_path.unlink(missing_ok=True)
             if decoded_path is not None:
                 decoded_path.unlink(missing_ok=True)
-        return dest
-    raise RuntimeError("unreachable")
+        return
 
 
 _ARCHIVE_SUFFIXES = (".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar", ".zip")
@@ -601,23 +636,24 @@ def _wrap_file_in_directory(downloaded: Path) -> Path:
     """
     wrapper = downloaded.parent / f"{downloaded.name}.asdir"
     target = wrapper / downloaded.name
-    # The folder is handed to the tool whole: it holds the downloaded file
-    # and nothing else, whatever was left in it.
-    if wrapper.is_symlink() or (wrapper.exists() and not wrapper.is_dir()):
-        _remove_entry(wrapper)
-    wrapper.mkdir(parents=True, exist_ok=True)
-    for entry in list(wrapper.iterdir()):
-        if entry.name != downloaded.name or entry.is_symlink() or not entry.is_file():
-            _remove_entry(entry)
-    if target.exists() and not (
-        os.path.samefile(downloaded, target) or _file_digest(target) == _file_digest(downloaded)
-    ):
-        target.unlink()
-    if not target.exists():
-        try:
-            os.link(downloaded, target)
-        except OSError:
-            shutil.copy2(downloaded, target)
+    with _alone_at(downloaded.parent):
+        # The folder is handed to the tool whole: it holds the downloaded file
+        # and nothing else, whatever was left in it.
+        if wrapper.is_symlink() or (wrapper.exists() and not wrapper.is_dir()):
+            _remove_entry(wrapper)
+        wrapper.mkdir(parents=True, exist_ok=True)
+        for entry in list(wrapper.iterdir()):
+            if entry.name != downloaded.name or entry.is_symlink() or not entry.is_file():
+                _remove_entry(entry)
+        if target.exists() and not (
+            os.path.samefile(downloaded, target) or _file_digest(target) == _file_digest(downloaded)
+        ):
+            target.unlink()
+        if not target.exists():
+            try:
+                os.link(downloaded, target)
+            except OSError:
+                shutil.copy2(downloaded, target)
     return wrapper
 
 
@@ -631,10 +667,17 @@ def _download_archive_to_cache(url: str, context: Any) -> Path:
     cache_dir = _cache_root(context) / _url_cache_key(url)
     cache_dir.mkdir(parents=True, exist_ok=True)
     dest = cache_dir / "extracted"
-    if _downloaded_here(dest, url):
-        logger.debug("URL archive cache hit: %s -> %s", url, dest)
-        return _flatten_single_root(dest)
+    with _alone_at(cache_dir):
+        if _downloaded_here(dest, url):
+            logger.debug("URL archive cache hit: %s -> %s", url, dest)
+        else:
+            _fetch_archive(url, dest, context)
+    return _flatten_single_root(dest)
 
+
+def _fetch_archive(url: str, dest: Path, context: Any) -> None:
+    """Download the archive *url*, unpack it to *dest* and record it."""
+    cache_dir = dest.parent
     logger.info("Downloading archive %s -> %s", _url_cache_key(url)[:12], dest)
     req = urllib.request.Request(url, headers={"User-Agent": _HTTP_USER_AGENT})
     download_path = _temporary_path(cache_dir, prefix=".archive-", suffix=".part")
@@ -653,7 +696,6 @@ def _download_archive_to_cache(url: str, context: Any) -> Path:
         download_path.unlink(missing_ok=True)
         if staging is not None:
             shutil.rmtree(staging, ignore_errors=True)
-    return _flatten_single_root(dest)
 
 
 def _example_source(entry: Any) -> str:
@@ -690,15 +732,16 @@ def _move_record_out(dest: Path, record_path: Path) -> None:
 def _materialise_example_entry(entry: Any, dest: Path, examples_root: Path) -> bool:
     """Download or generate a single manifest entry into *dest*, and record it."""
     record_path = _example_record_path(dest, examples_root)
-    _move_record_out(dest, record_path)
-    if _downloaded_here(dest, _example_source(entry), record_path):
-        return True
-    stale = _set_aside(dest)
-    made = _make_example_entry(entry, dest)
-    _remove_entry(stale)
-    if made:
-        _record_download(dest, _example_source(entry), record_path)
-    return made
+    with _alone_at(dest):
+        _move_record_out(dest, record_path)
+        if _downloaded_here(dest, _example_source(entry), record_path):
+            return True
+        stale = _set_aside(dest)
+        made = _make_example_entry(entry, dest)
+        _remove_entry(stale)
+        if made:
+            _record_download(dest, _example_source(entry), record_path)
+        return made
 
 
 # How long a temporary file of a download stays untouched while that download
