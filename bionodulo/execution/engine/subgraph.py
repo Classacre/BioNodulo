@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -12,7 +13,7 @@ from bionodulo.execution.engine.env_prefix import WorkflowEnv
 from bionodulo.execution.engine.inputs import gathered, list_input_ports
 from bionodulo.execution.engine.plan import workflow_nodes
 from bionodulo.execution.errors import EnvironmentMissingError
-from bionodulo.execution.events import RUN_COMPLETE, RUN_START
+from bionodulo.execution.events import RUN_COMPLETE, RUN_ERROR, RUN_START, SCOPE_OUTER, SCOPE_SUBGRAPH
 from bionodulo.execution.subprocess_runner import CommandCancelledError
 
 if TYPE_CHECKING:
@@ -129,6 +130,44 @@ async def dry_run_subgraph(
     }
 
 
+# What a run says about itself as a whole. An inner run keeps it to itself: whoever
+# follows the run around it would take it for that run's start and end. An inner
+# run that cannot start or fails makes its step fail, and the step says why.
+ABOUT_THE_WHOLE_RUN = frozenset({RUN_START, RUN_COMPLETE, RUN_ERROR})
+
+
+def path_inside(ctx: ExecutionContext) -> str:
+    """The ``subgraph_path`` of the steps that the step of *ctx* runs."""
+    around = str(ctx.run_metadata.get("subgraph_path", "") or "")
+    return f"{around}.{ctx.node_id}" if around else ctx.node_id
+
+
+def emit_from_own_run(ctx: ExecutionContext) -> Callable[[str, dict[str, Any]], None]:
+    """The event callback of a run of its own that the step of *ctx* starts, as Sub-Workflow does.
+
+    Its events go to the stream of the run around it. That run may hold a
+    step with the id of an inner one, so every event is given its place behind
+    this step, as the steps inside a subgraph have it. The inner run knows
+    nothing of the one around it: the place it names begins at its own graph,
+    where its steps are the outer ones.
+    """
+    path = path_inside(ctx)
+
+    def emit(event: str, data: dict[str, Any]) -> None:
+        if event in ABOUT_THE_WHOLE_RUN:
+            return
+        deeper = data.get("subgraph_path")
+        placed = {**data, "subgraph_path": f"{path}.{deeper}" if deeper else path}
+        place = data.get("scoped_id") or data.get("node_id")
+        if place:
+            placed["scoped_id"] = f"{ctx.scoped_id}/{place}"
+        if data.get("scope") == SCOPE_OUTER:
+            placed["scope"] = SCOPE_SUBGRAPH
+        ctx.emit(event, placed)
+
+    return emit
+
+
 # What an inner run keeps in its own run_metadata.json for the run log, and
 # the level of its line.
 INNER_LOG_NOTES = (
@@ -157,7 +196,9 @@ class InnerNotes(list[dict[str, Any]]):
             self.append(note)
 
 
-def keep_inner_notes(run_metadata: dict[str, Any], inner_metadata: Any, child_path: str, host: str) -> None:
+def keep_inner_notes(
+    run_metadata: dict[str, Any], inner_metadata: Any, child_path: str, host: str, *, from_own_run: bool = False
+) -> None:
     """Copy the log lines an inner run kept in its own metadata into the outer run's, under ``subgraph_notes``.
 
     The stored run log reads only the outer run_metadata.json, so without
@@ -169,7 +210,8 @@ def keep_inner_notes(run_metadata: dict[str, Any], inner_metadata: Any, child_pa
     so in the end each names the step of the run's own workflow, or of a
     body in it, that shows its line: the path alone does not tell, because a
     node id may hold a dot. A subgraph run once per item of a loop notes
-    each line once.
+    each line once. *from_own_run* is for the run a Sub-Workflow step starts:
+    the paths it noted begin at its own graph.
     """
     if not isinstance(inner_metadata, dict):
         return
@@ -185,7 +227,11 @@ def keep_inner_notes(run_metadata: dict[str, Any], inner_metadata: Any, child_pa
                     "message": str(note["message"]),
                 })
     deeper = inner_metadata.get("subgraph_notes")
-    found.extend(note for note in (deeper if isinstance(deeper, list) else ()) if isinstance(note, dict))
+    for note in deeper if isinstance(deeper, list) else ():
+        if isinstance(note, dict):
+            if from_own_run:
+                note = {**note, "subgraph_path": f"{child_path}.{note['subgraph_path']}"}
+            found.append(note)
     if not found:
         return
     noted: InnerNotes = run_metadata.setdefault("subgraph_notes", InnerNotes())
@@ -315,20 +361,22 @@ async def execute_subgraph_node(
         gathers = len(values) > 1 and slot in list_input_ports(executor.registry, inner_nodes.get(inner_id, {}))
         input_overrides.setdefault(inner_id, {})[slot] = gathered(values) if gathers else values[-1]
 
-    parent_path = str(ctx.run_metadata.get("subgraph_path", "") or "")
-    child_path = f"{parent_path}.{ctx.node_id}" if parent_path else ctx.node_id
+    child_path = path_inside(ctx)
 
     parent_options = ctx.run_metadata.get("execution_options")
     parent_options = parent_options if isinstance(parent_options, dict) else {}
 
     def _inner_emit(event: str, data: dict[str, Any]) -> None:
         # Inner node events flow to the same stream as the parent run's,
-        # tagged with the nesting path; the inner run's own start/complete
-        # bookkeeping stays internal so consumers tracking run-level state
-        # see exactly one of each from the outermost execution. Events
+        # tagged with the nesting path; what the inner run says about itself
+        # stays internal so consumers tracking run-level state see exactly
+        # one start and one end, from the outermost execution. Events
         # already tagged by a deeper subgraph keep their deeper path.
-        if event in (RUN_START, RUN_COMPLETE):
+        if event in ABOUT_THE_WHOLE_RUN:
             return
+        if "scoped_id" not in data and data.get("node_id"):
+            # A log line names only its node, whose id a node outside may have too.
+            data = {**data, "scoped_id": f"{ctx.scoped_id}/{data['node_id']}"}
         if "subgraph_path" in data:
             ctx.emit(event, data)
         else:

@@ -204,6 +204,12 @@ or a line break in a cell, rows of different length, comments above the table.
 Their tests run in `tests/test_table_steps_keep_cells.py` too, with what
 datamash 1.9 wrote (`tests/support/table_programs.py`).
 
+A step that takes a column by its number stops when a table does not have that
+column, and names the table, the column and how many there are. Look at what the
+program does with such a number before you leave it to the program: datamash,
+csvtk and bcftools refuse it, sort and join take the cell for an empty one, and
+others read the last column instead or write an empty result with exit code 0.
+
 A program can rewrite cells as well. csvtk keeps the value of every cell and
 writes its quotes anew, so its steps say that in the text of their table input
 and, when a table has such a cell, in the log of the step

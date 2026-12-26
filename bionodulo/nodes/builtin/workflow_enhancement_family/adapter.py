@@ -31,6 +31,7 @@ from bionodulo.core.paths import TEMPLATES_DIR, file_name_problem, plain_name_pr
 from bionodulo.execution.engine.inputs import bind_workflow_parameters
 from bionodulo.execution.engine.node_policy import continues_on_fail
 from bionodulo.execution.engine.plan import workflow_nodes
+from bionodulo.execution.engine.subgraph import emit_from_own_run, keep_inner_notes, path_inside
 from bionodulo.execution.errors import NodeCancelledError
 from bionodulo.execution.pause_state import PauseStateStore
 from bionodulo.nodes._fsutil import atomic_write_bytes
@@ -3691,25 +3692,32 @@ class SubWorkflowNode(WorkflowEnhancementContract):
                     workflow=prepared_workflow,
                     options=options,
                     cancel_event=getattr(context, "cancel_event", None),
-                    emit=getattr(context, "emit", None),
+                    emit=emit_from_own_run(context),
+                    _started_by=context,
                 ),
                 timeout=timeout_seconds,
             )
         except asyncio.TimeoutError as exc:
             raise TimeoutError(f"Sub-workflow timed out after {timeout_seconds}s") from exc
 
+        # The stored log of the run around it shows the lines of the inner steps on this one, as on a subgraph.
+        inner_metadata = result.get("metadata", {})
+        keep_inner_notes(
+            context.run_metadata, inner_metadata, path_inside(context), context.node_id, from_own_run=True
+        )
         outputs = result.get("outputs", {})
         metadata = {
             "status": result.get("status", "unknown"),
             "executor_available": True,
             "execution_supported": True,
-            "sub_run_id": sub_run_id,
+            # The executor gives a run of the same id a new one: this names the run that was made.
+            "sub_run_id": result.get("run_id") or sub_run_id,
             "workflow_path": str(workflow_path),
             "workflow_name": prepared_workflow.get("name", workflow_path.stem),
             "prepared_workflow_file": str(prepared_file),
             "inputs": inputs,
             "target_nodes": target_nodes,
-            "executor_metadata": result.get("metadata", {}),
+            "executor_metadata": inner_metadata,
         }
         if result.get("error"):
             metadata["error"] = result["error"]

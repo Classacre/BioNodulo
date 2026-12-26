@@ -15,10 +15,12 @@ from bionodulo.execution.engine.artifacts import (
     folder_name,
     output_summary,
     record_run_event,
+    started_by_record,
     tag_subgraph_path,
     write_metadata,
 )
 from bionodulo.execution.engine.attempts import FinishedSteps
+from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.mute_bypass import EmptyOutputs
 from bionodulo.execution.engine.node_policy import continues_on_fail
 from bionodulo.execution.engine.plan import ExecutionPlan, leaves_its_body
@@ -226,12 +228,18 @@ def start_run(
     scoped_prefix: str = "",
     finished_steps: FinishedSteps | None = None,
     stored_before: frozenset[Path] = frozenset(),
+    started_by: ExecutionContext | None = None,
 ) -> RunState:
     """Build the state of a planned run and announce its start.
 
     *scoped_prefix* and *finished_steps* are set for the inner run of a
     subgraph: the place of the subgraph's own step, which the events of the
     inner nodes are named behind, and where the steps that finish are noted.
+
+    *started_by* is the step that began this run, when one did. Its record
+    says so from the start: the cloud worker saves the files of such a run
+    while it is at work. What its events say to the run around it is up to
+    the step's own callback (``emit_from_own_run``).
     """
     empty_outputs = EmptyOutputs(plan.edges, plan.all_nodes)
     for source, ports in plan.inner_outputs.items():
@@ -271,6 +279,18 @@ def start_run(
     }
     if subgraph_path:
         run_metadata["subgraph_path"] = subgraph_path
+    if started_by is not None:
+        origin = started_by_record(started_by)
+        run_metadata["started_by"] = origin
+        try:
+            write_metadata(
+                executor.workspace_dir,
+                run_id,
+                {"run_id": run_id, "status": "running", "started_by": origin},
+                meta_dir=run_root,
+            )
+        except OSError:  # The first step says why its folder cannot be made.
+            logger.warning("Could not record which step started run %s", run_id, exc_info=True)
     if input_overrides:
         run_metadata["input_overrides"] = input_overrides
     if plan.resume is not None:
