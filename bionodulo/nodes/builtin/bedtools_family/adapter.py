@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from collections.abc import Iterable, Mapping
+from itertools import islice
 from pathlib import Path
 from typing import Any, ClassVar
 
 from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.table_columns import no_column, open_table
+
+# What bedtools 2.31.1 takes for a header line (isHeaderLine in ParseTools.cpp), and the columns it knows of a BAM file.
+HEADER_LINE = re.compile(rb"[>!#]|chrom\s|chr\s\d|browser|track|visibility", re.IGNORECASE)
+ALIGNMENT_COLUMNS = 11
 
 
 class BEDToolsCommandNode(CommandNode):
@@ -245,6 +252,52 @@ class BEDToolsCommandNode(CommandNode):
             if column < 1:
                 return f"Input '{key}' columns must be positive and 1-based"
         return True
+
+    @classmethod
+    def require_table_columns(cls, inputs: Mapping[str, Any], table: str, *keys: str, empty_result: bool = True) -> None:
+        """Stop when the table input *table* lacks a column that one of the inputs *keys* names.
+
+        bedtools groups by an empty key, or says on stderr that there is no such column, writes nothing and ends with
+        exit code 0. It takes the number of columns from the first four rows and sees none where these differ.
+        *empty_result* is False where a table without rows does not mean a result without rows.
+        """
+        path = Path(str(inputs.get(table)))
+        named = [(key, int(end)) for key in keys for item in cls.csv_values(inputs.get(key)) for end in item.split("-")]
+        lines = open_table(path, "bedtools", ("gzip",)) if named and path.is_file() else None
+        if lines is None:
+            return
+        with lines:
+            if lines.peek(4)[:4] in (b"BAM\x01", b"CRAM"):  # type: ignore[attr-defined]
+                for key, column in named:
+                    if column == 2 or column > ALIGNMENT_COLUMNS:
+                        raise ValueError(
+                            f"{key} asks for column {column} of {path.name}, but bedtools reads the columns 1 and 3 to "
+                            f"{ALIGNMENT_COLUMNS} of an alignment file: 1 is the name of the read, 5 the mapping quality"
+                        )
+                return
+            # A line of blanks, and an empty one with a Windows line end, is a row for bedtools.
+            texts = ((number, line.rstrip(b"\n")) for number, line in enumerate(lines, start=1))
+            rows = [(number, text.count(b"\t") + 1) for number, text in islice(
+                ((number, text) for number, text in texts if text and not HEADER_LINE.match(text)), 4
+            )]
+        if not rows:
+            if empty_result:
+                return
+            raise ValueError(
+                f"{path.name} has no rows, so it has no column {named[0][1]}, which {named[0][0]} asks for. bedtools would "
+                "write an empty result"
+            )
+        line, there = rows[0]
+        other = next((row for row in rows if row[1] != there), None)
+        if other is not None:
+            raise ValueError(
+                f"{path.name} has {there} column{'' if there == 1 else 's'} in line {line} and {other[1]} in line "
+                f"{other[0]}, and bedtools finds no column in such a table, also not column {named[0][1]}, which "
+                f"{named[0][0]} asks for. Give every row the same number of columns, and begin a header with #"
+            )
+        for key, column in named:
+            if column > there:
+                raise ValueError(no_column(path.name, there, line, column, key))
 
     @classmethod
     def validate_column_operations(

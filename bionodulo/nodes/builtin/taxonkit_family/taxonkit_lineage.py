@@ -26,6 +26,7 @@ class TaxonkitLineageNode(TaxonkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('taxonkit_lineage.out',)
+    CACHE_VERSION = '0.20.0-columns'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/taxonkit/'
     REQUIRED_EXECUTABLES = ['taxonkit']
     REQUIRED_CONDA_PACKAGES = ['taxonkit']
@@ -44,7 +45,7 @@ class TaxonkitLineageNode(TaxonkitBase):
                 "show_name": ('BOOLEAN', {'description': 'appending scientific name', 'default': False}),
                 "show_rank": ('BOOLEAN', {'description': 'appending rank of taxids', 'default': False}),
                 "show_status_code": ('BOOLEAN', {'description': 'show status code before lineage', 'default': False}),
-                "taxid_field": ('INT', {'description': 'field index of taxid. input data should be tab-separated', 'default': 1}),
+                "taxid_field": ('INT', {'description': 'column of the taxid, counted from 1. Columns stand between tabs', 'default': 1}),
                 "data_dir": ('STRING', {'description': 'folder with nodes.dmp, names.dmp, merged.dmp and delnodes.dmp of the NCBI taxonomy. Needed unless the machine has them in ~/.taxonkit or TAXONKIT_DB names their folder. Give the full path of the folder.'}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -77,3 +78,5 @@ class TaxonkitLineageNode(TaxonkitBase):
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('input', "")))
         return command
+
+    COLUMN_INPUTS = ("taxid_field",)

@@ -797,6 +797,7 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
     /// on only what WSLENV names.
     pub(crate) fn wsl_command() -> Command {
         let mut cmd = Command::new("wsl.exe");
+        crate::provision::clean_environment(cmd.as_std_mut());
         cmd.env("WSL_UTF8", "1");
         #[cfg(windows)]
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
@@ -1387,7 +1388,9 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
             let cmd = wsl_command();
             let envs: Vec<_> = cmd.as_std().get_envs().collect();
             assert_eq!(cmd.as_std().get_program(), "wsl.exe");
-            assert_eq!(envs, [("WSL_UTF8".as_ref(), Some("1".as_ref()))]);
+            assert!(envs.contains(&("WSL_UTF8".as_ref(), Some("1".as_ref()))), "{envs:?}");
+            // WSLENV could name it, and a Python of Windows is none of Linux's.
+            assert!(envs.contains(&("PYTHONHOME".as_ref(), None)), "{envs:?}");
         }
 
         const LISTED: &str = "  NAME         STATE      VERSION\r\n* BioNodulo    Stopped    2\r\n";

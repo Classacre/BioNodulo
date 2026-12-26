@@ -25,6 +25,7 @@ class MAGeCKTestNode(MageckCommandNode):
     RETURN_NAMES = ("gene_summary", "sgrna_summary")
     REQUIRED_EXECUTABLES = ["mageck", "RRA"]
     REQUIRED_PATH_INPUTS = ("count_table",)
+    CACHE_VERSION = "0.5.9.5-samples"
     UPSTREAM_SOURCE = "mageck/argsParser.py:arg_test; mageck/crisprFunction.py:magecktest_main"
     NORM_METHODS = ("none", "median", "total", "control")
     ADJUST_METHODS = ("fdr", "holm", "pounds")
@@ -39,7 +40,10 @@ class MAGeCKTestNode(MageckCommandNode):
                     "STRING",
                     {
                         "multiple": True,
-                        "description": "One or more comparison groups of comma-separated treatment labels or indices",
+                        "description": (
+                            "One or more comparison groups of comma-separated treatment labels or sample numbers. The "
+                            "numbers count the samples of the count table from 0"
+                        ),
                     },
                 ),
             },
@@ -50,8 +54,8 @@ class MAGeCKTestNode(MageckCommandNode):
                     {
                         "multiple": True,
                         "description": (
-                            "Optional comparison groups of control labels or indices; "
-                            "defaults to all non-treatment samples"
+                            "Optional comparison groups of control labels or sample numbers, counted from 0 as for the "
+                            "treatment; defaults to all non-treatment samples"
                         ),
                     },
                 ),
@@ -123,6 +127,28 @@ class MAGeCKTestNode(MageckCommandNode):
         if inputs.get("norm_method", "median") == "control" and not (control_sgrna or control_gene):
             return "Input 'norm_method=control' requires control_sgrna or control_gene"
         return True
+
+    @classmethod
+    def CHECK_FILES(cls, inputs: dict[str, Any]) -> None:
+        """MAGeCK takes a group of whole numbers for sample numbers, and counts one below 0 back from the last sample."""
+        table = Path(path_value(inputs.get("count_table")))
+        if not table.is_file():
+            return
+        with table.open("rb") as lines:
+            first = lines.readline().strip()
+        count = first.count(b"," if table.name.upper().endswith(".CSV") else b"\t") - 1
+        for key in ("treatment_labels", "control_labels"):
+            for group in cls._comparison_groups(inputs.get(key)):
+                try:
+                    numbers = [int(entry) for entry in group.split(",")]
+                except ValueError:
+                    continue
+                missing = next((number for number in numbers if not 0 <= number < count), None)
+                if count > 0 and missing is not None:
+                    raise ValueError(
+                        f"{table.name} has {count} sample{'' if count == 1 else 's'}, so it has no sample {missing}, which "
+                        f"{key} asks for. Sample numbers count from 0 to {count - 1}"
+                    )
 
     @classmethod
     def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:

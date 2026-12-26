@@ -13,7 +13,7 @@ use crate::backend_log::BackendLog;
 use crate::discovery::{self, Discovery};
 use crate::failure::{local_execution_failure, ShellError, COMPONENTS_NOT_UPDATED, STOPPED_AFTER_START};
 use crate::provision::{self, BeforeStart, NativeVenv, Runtime};
-use crate::{paths, port, settings, wsl};
+use crate::{paths, port, processes, settings, wsl};
 
 const MAX_LOG_LINES: usize = 2000;
 /// Lines a page gets when it backfills its log view; also its DOM cap.
@@ -227,15 +227,30 @@ impl Launch {
         wsl::candidate_urls(self.port, self.vm_ip.as_deref())
     }
 
+    /// The first six are how `processes` and `wsl::backend_pattern` recognise
+    /// a backend, also one that another version of the app started: new ones
+    /// go behind them.
     fn app_args(&self, project_root: &str) -> Vec<String> {
-        vec![
+        let mut args: Vec<String> = vec![
             "--host".into(),
             self.bind_host().into(),
             "--port".into(),
             self.port.to_string(),
             "--project-root".into(),
             project_root.into(),
-        ]
+        ];
+        if self.watches_stdin() {
+            args.push("--stop-when-stdin-closes".into());
+        }
+        args
+    }
+
+    /// Whether the backend ends itself when its standard input does, which is
+    /// when this process is gone, however it went. On Windows the job object
+    /// does that for the native backend, and for `wsl.exe`, whose Linux
+    /// process the next start ends if it stayed.
+    fn watches_stdin(&self) -> bool {
+        cfg!(unix) && !self.via_wsl
     }
 
     /// The backend's environment. The Host allowlist turns on the backend's
@@ -256,6 +271,7 @@ impl Launch {
             if self.via_wsl { wsl::allowed_hosts(self.vm_ip.as_deref()) } else { "localhost".to_string() };
         let mut envs: Vec<(String, String)> = vec![
             ("PYTHONPATH".into(), py_path),
+            (provision::PYTHON_IN_UTF8.0.into(), provision::PYTHON_IN_UTF8.1.into()),
             ("PYTHONUNBUFFERED".into(), "1".into()),
             ("PYTHONPYCACHEPREFIX".into(), pycache),
             ("VIRTUAL_ENV".into(), venv_dir),
@@ -465,20 +481,6 @@ impl Supervisor {
         let workspace = paths::workspace_path(app);
         let logs = paths::logs_path(app);
 
-        if !main_script.exists() {
-            return Err(format!("Backend entry script not found at \"{}\".", main_script.display()));
-        }
-        self.prepare_runtime(app, via_wsl).await?;
-
-        // The backend's Host allowlist has to name the distribution's own
-        // address before it starts, for the fallback when loopback forwarding
-        // is broken, so it is resolved now, beside the port choice.
-        let vm_ip_lookup = via_wsl.then(|| tokio::spawn(wsl::runtime::vm_ip()));
-
-        let data_root = paths::data_root(app);
-        // Left behind by a shell that did not get to clean up.
-        discovery::remove(&discovery::file_in(&data_root));
-
         let keys = port::keys(via_wsl);
         let base_port = if via_wsl { wsl::MIN_FORWARDED_PORT } else { NATIVE_BASE_PORT };
         let mut stored = port::StoredPorts {
@@ -493,6 +495,27 @@ impl Supervisor {
             settings::set_internal(app, keys.home, serde_json::json!(home));
             stored.home = Some(home);
         }
+        if !via_wsl {
+            // Before the environment is looked at: one that is still in use
+            // cannot be replaced.
+            end_own_native_backends(stored, workspace.clone()).await;
+        }
+
+        provision::keep_appimage_runtime(app).await?;
+        if !main_script.exists() {
+            return Err(format!("Backend entry script not found at \"{}\".", main_script.display()));
+        }
+        self.prepare_runtime(app, via_wsl).await?;
+
+        // The backend's Host allowlist has to name the distribution's own
+        // address before it starts, for the fallback when loopback forwarding
+        // is broken, so it is resolved now, beside the port choice.
+        let vm_ip_lookup = via_wsl.then(|| tokio::spawn(wsl::runtime::vm_ip()));
+
+        let data_root = paths::data_root(app);
+        // Left behind by a shell that did not get to clean up.
+        discovery::remove(&discovery::file_in(&data_root));
+
         if via_wsl {
             // Ending wsl.exe does not end the Linux process: after a crash of
             // the shell, or a restart of the WSL service, a backend of ours
@@ -565,12 +588,18 @@ impl Supervisor {
         } else {
             let mut c = Command::new(&python);
             c.arg(&script).args(&app_args).current_dir(&backend);
+            provision::clean_environment(c.as_std_mut());
             for (key, value) in &envs {
                 c.env(key, value);
             }
             c
         };
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(false);
+        if launch.watches_stdin() {
+            // The other end stays with the child in `self.child`, so it closes
+            // when the backend is stopped and when this process ends.
+            cmd.stdin(Stdio::piped());
+        }
         #[cfg(windows)]
         {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -944,9 +973,10 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Unix: SIGTERM, then SIGKILL after the grace period. Windows has no
-    /// signal to ask with, so the job ends the backend and its children at
-    /// once.
+    /// Unix: SIGTERM, then SIGKILL after the grace period, for the tools of the
+    /// backend too: they run in sessions of their own and would go on.
+    /// Windows has no signal to ask with, so the job ends the backend and its
+    /// children at once.
     async fn stop_native(&self, child: &mut Child) {
         #[cfg(unix)]
         {
@@ -966,6 +996,11 @@ impl Supervisor {
 
         let ended = tokio::time::timeout(FORCE_KILL_GRACE, child.wait()).await;
         if ended.is_err() {
+            #[cfg(unix)]
+            if let Some(pid) = child.id() {
+                log::warn!("[supervisor] the backend did not end when asked to; ending it by force");
+                processes::end_tree(pid);
+            }
             let _ = child.start_kill(); // SIGKILL on Unix
             let _ = child.wait().await;
         }
@@ -1011,6 +1046,30 @@ async fn home_port_dialog(app: &AppHandle, text: String, offer_retry: bool) -> b
         let _ = answer.send(first_button);
     });
     answered.await.unwrap_or(false) && offer_retry
+}
+
+/// End what an earlier run of this app left on the ports it keeps. Looked for
+/// also while the port is free: a backend whose shell has just crashed lets go
+/// of it first and then stops its tools, in the workspace this start opens. On
+/// Windows none can stay (see [`Supervisor::adopt_into_job`]) but one of a
+/// version without the job object, so there only a taken port is a reason.
+async fn end_own_native_backends(ports: port::StoredPorts, workspace: PathBuf) {
+    let suspect: Vec<u16> = [ports.home, ports.away]
+        .into_iter()
+        .flatten()
+        .filter(|&port| cfg!(unix) || !port::is_port_free(port))
+        .collect();
+    if suspect.is_empty() {
+        return;
+    }
+    let looked = tauri::async_runtime::spawn_blocking(move || {
+        for port in suspect {
+            processes::end_left_behind(NATIVE_BIND_HOST, port, &workspace, FORCE_KILL_GRACE);
+        }
+    });
+    if let Err(error) = looked.await {
+        log::warn!("[supervisor] could not look for a backend left from an earlier run: {error}");
+    }
 }
 
 /// Wait, briefly, for a port we used last time to be released.
@@ -1349,6 +1408,25 @@ mod tests {
         assert!(!wsl::pycache_path().starts_with("/mnt/"));
     }
 
+    /// The workspace path holds the person's name, and the backend prints it.
+    #[test]
+    fn the_backend_writes_utf8_in_both_launch_modes() {
+        for via_wsl in [false, true] {
+            let launch = Launch::new(via_wsl, 8300, None).unwrap();
+            assert_eq!(env_value(&launch_env(&launch), "PYTHONUTF8"), Some("1"), "via WSL: {via_wsl}");
+        }
+    }
+
+    #[test]
+    fn a_backend_without_a_job_object_is_told_to_end_with_the_shell() {
+        let native = Launch::new(false, 8188, None).unwrap().app_args("/w");
+        assert_eq!(native.last().is_some_and(|last| last == "--stop-when-stdin-closes"), cfg!(unix));
+        assert_eq!(native[4..6], ["--project-root", "/w"]);
+        // The other end of its standard input is wsl.exe, not this process.
+        let wsl = Launch::new(true, 8300, None).unwrap().app_args("/w");
+        assert_eq!(wsl.len(), 6, "{wsl:?}");
+    }
+
     #[test]
     fn both_launch_modes_turn_the_host_allowlist_on() {
         let native = Launch::new(false, 8188, None).unwrap();
@@ -1623,6 +1701,32 @@ mod tests {
         assert!(sup.child.lock().await.is_none());
         #[cfg(windows)]
         assert!(sup.job.lock().unwrap().is_none());
+    }
+
+    /// A tool runs in a session of its own, so ending the backend alone would
+    /// leave it running with nobody to stop it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_backend_that_does_not_end_when_asked_takes_its_tools_along() {
+        let mut backend = Command::new("sh");
+        backend.args(["-c", "trap '' TERM; sleep 300 & echo $!; wait; sleep 300"]).stdout(Stdio::piped());
+        let mut child = backend.spawn().unwrap();
+        let mut said = String::new();
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut said).await.unwrap();
+        let tool = nix::unistd::Pid::from_raw(said.trim().parse().unwrap());
+        assert!(nix::sys::signal::kill(tool, None).is_ok(), "the tool runs");
+        let sup = running(child, 1, None).await;
+
+        sup.stop().await.unwrap();
+
+        // Ended, and taken off the list by the system, which is its parent now.
+        for _ in 0..100 {
+            if nix::sys::signal::kill(tool, None).is_err() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the tool outlived the backend that started it");
     }
 
     #[cfg(windows)]
