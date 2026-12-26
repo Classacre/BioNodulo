@@ -541,6 +541,9 @@ def test_this_mac_installs_a_workflow_that_is_no_template_and_runs_it(
     assert installed["status"] == "completed", installed
     environment = app.workspace / "envs" / before["env_id"]
     assert _platforms((environment / "pixi.toml").read_text(encoding="utf-8")) == [host]
+    packages = [json.loads(note.read_text(encoding="utf-8")) for note in environment.glob(".pixi/envs/default/conda-meta/*.json")]
+    built_for = {package["name"]: package["subdir"] for package in packages}
+    assert (built_for["seqtk"], built_for["seqkit"]) == (host, host)
     assert app.resolve(mine)["execution_ready"] is True
 
     run = app.until_over(f"/api/runs/{app.post('/api/runs', mine)['run_id']}", 300)
