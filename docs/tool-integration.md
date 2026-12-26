@@ -237,17 +237,28 @@ which runs off the event loop before the program starts. `require_columns` in
 taxonkit takes a comment for a row, and Krona takes a gzip file for text.
 Numbers of samples in a VCF or a count table are looked at in the same way.
 
-A copy of a packed table that breaks off must not pass for a shorter table.
-taxonkit, bedtools, vcflib, samtools, seqkit and seqtk unpack tables by
-themselves and end with exit code 0 where such a file ends too early. A step of
-a program like that is an `UnpacksTablesNode` (`table_columns.py`) and names the
-inputs in `PACKED_TABLES`, or their types in `PACKED_TABLE_TYPES`, and what the
-program unpacks in `PACKINGS`. The step then reads a packed table to its end
-before the program starts, and stops with the name of the file. A table that is
-not packed is not read, and one that ends the way bgzip ends a file is taken
-for whole. Python cannot unpack zstd, so a step that lists it refuses such a
-file. Break a file off in several places before you say that a program notices:
-some do only when the table is large, or when the last row lacks a column.
+A packed file that breaks off, for example after an interrupted download, stops
+the run before a program uses it. The engine does this for every step, so a step
+does not have to look itself: each file from outside the run that a step is given
+is read to its end once when it is packed with gzip, bzip2 or xz. The files are
+those in the key of a stored result (`files_brought_in` in
+`bionodulo/execution/engine/inputs.py`), so what a step reads besides its inputs
+has to be declared in `FILES_IN_TEXT`, `FILES_BESIDE` or `OTHER_FILES_READ`. A
+file that a step before it made is not read, and zstd is left to the program. A
+step that brings files into the workflow itself calls `require_whole` in
+`bionodulo/nodes/packed_files.py`, as the input steps do.
+
+A table can also come from a step before. taxonkit, bedtools, vcflib, samtools,
+seqkit and seqtk unpack tables by themselves and end with exit code 0 where one
+ends too early. A step of a program like that is an `UnpacksTablesNode`
+(`table_columns.py`) and names the inputs in `PACKED_TABLES`, or their types in
+`PACKED_TABLE_TYPES`, and what the program unpacks in `PACKINGS`. It reads such a
+table to its end wherever it comes from, and refuses a packing the program takes
+for text, and zstd, which Python cannot unpack. An input of which the program
+takes any packed file for text stands in `ONLY_UNPACKED`: gffread finds no gene
+in one and ends with exit code 0. Break a file off in several places before you
+say that a program notices: some do only when the table is large, or when the
+last row lacks a column.
 
 A program can rewrite cells as well. csvtk keeps the value of every cell and
 writes its quotes anew, so its steps say that in the text of their table input

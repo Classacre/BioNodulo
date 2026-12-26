@@ -1266,7 +1266,7 @@ class _InputFASTQContract(CopyInputNode):
         return {
             "required": {
                 "reads": ("FASTQ_LIST", {
-                    "description": "Path(s) or URL(s) to FASTQ file(s). For paired-end, provide two. URLs (http/https/ftp) are downloaded to the workspace cache on first run.",
+                    "description": "Path(s) or URL(s) to FASTQ file(s). For paired-end, provide two. URLs (http/https/ftp) are downloaded to the workspace cache on first run. A packed file that is not complete stops the run.",
                 }),
             },
             "optional": {
@@ -1345,7 +1345,7 @@ class _InputFASTAContract(CopyInputNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "reference": ("FASTA", {"description": "Local path, URL, or NCBI accession for the FASTA. With source=auto, http(s)/ftp URLs are downloaded (gzip auto-decompressed) and everything else is a local path."}),
+                "reference": ("FASTA", {"description": "Local path, URL, or NCBI accession for the FASTA. With source=auto, http(s)/ftp URLs are downloaded (gzip auto-decompressed) and everything else is a local path. A packed file that is not complete stops the run."}),
             },
             "optional": {
                 "source": ("STRING", {
@@ -1389,7 +1389,7 @@ class _InputFileContract(CopyInputNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "file": ("FILE", {"description": "Local path, URL, or NCBI accession for the file. With source=auto, http(s)/ftp URLs are downloaded byte-for-byte and everything else is a local path."}),
+                "file": ("FILE", {"description": "Local path, URL, or NCBI accession for the file. With source=auto, http(s)/ftp URLs are downloaded byte-for-byte and everything else is a local path. A packed file that is not complete stops the run."}),
             },
             "optional": {
                 "source": ("STRING", {
@@ -1433,7 +1433,7 @@ class _InputDirectoryContract(CopyInputNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "directory": ("DIRECTORY", {"description": "Path to directory"}),
+                "directory": ("DIRECTORY", {"description": "Path to directory. A packed file in it that is not complete stops the run."}),
             },
             "optional": {},
             "hidden": {},
@@ -1486,7 +1486,8 @@ class _InputVCFContract(CopyInputNode):
                     ("VCF", "VCF_GZ"),
                     {
                         "description": (
-                            "Path or URL to a VCF file; remote bgzip bytes are preserved"
+                            "Path or URL to a VCF file; remote bgzip bytes are preserved."
+                            " A packed file that is not complete stops the run."
                         )
                     },
                 ),
@@ -1601,7 +1602,7 @@ class _InputGFFContract(CopyInputNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "annotation": ("GFF_GTF", {"description": "Path or URL to a GFF3/GTF file. http(s)/ftp URLs are downloaded on first use (gzip auto-decompressed)."}),
+                "annotation": ("GFF_GTF", {"description": "Path or URL to a GFF3/GTF file. http(s)/ftp URLs are downloaded on first use (gzip auto-decompressed). A packed file that is not complete stops the run."}),
             },
             "optional": {},
             "hidden": {

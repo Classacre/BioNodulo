@@ -7,7 +7,7 @@ reads. Each packed file that a person brings into a workflow is therefore read
 to its end before a step uses it, and one that breaks off stops the step with
 its name.
 
-Reading costs about 16 seconds for a packed gigabyte of gzip. So a file is read
+Reading costs about 20 seconds for a packed gigabyte of gzip. So a file is read
 once: what was found is kept by path, size, times and inode, in the memory of the
 app and beside the stored results. Steps that need the same file at the same
 time wait for one reading.
@@ -53,7 +53,7 @@ _PACKED_ENDINGS = (".gz", ".bgz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".bam"
 _READ_AT_A_TIME = 1 << 18
 _UNPACKED_AT_A_TIME = 1 << 20
 _UNREADABLE = (EOFError, OSError, zlib.error, lzma.LZMAError)
-_BREAKS_OFF = "the packed data breaks off before its end"
+_BREAKS_OFF = "the data breaks off"
 # From this size on a person is told what the step is waiting for: it takes a second or more.
 _WORTH_A_WORD = 64 * 1024 * 1024
 _SAY_EVERY_S = 0.25

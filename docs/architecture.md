@@ -654,6 +654,32 @@ The log says in each case where the run starts and why (`start_notes`). A step
 that draws a random number is the same for this check, whatever it would draw
 now.
 
+### Packed files that break off
+
+bwa, minimap2, kallisto, hisat2, seqtk and others take the place where an
+interrupted download breaks off for its end and leave with exit code 0. So
+`check_files_brought_in` in `bionodulo/execution/engine/node_runner.py` has every
+packed file from outside the run read to its end before a step runs
+(`bionodulo/nodes/packed_files.py`), and the input steps do the same with what
+they download. It is asked before a stored result is handed on as well, and
+before a run goes on from a checkpoint: a result made from a broken file before
+this was checked does not come back. The key of the step does not move, so a
+result of a whole file does. A dry run reads no file to its end.
+
+- **Which files.** Those the key of the step holds, and the packed files in a
+  folder it is given, found there by their names. Left out is a file in the
+  folder of a step that came through a link: a finished step made it. A path that
+  a person typed counts wherever it leads, because the run it lies in may have
+  been stopped while the file was written.
+- **Once.** gzip takes about 20 seconds for a packed gigabyte. What was found is
+  kept by path, size, times and inode, in memory and in the store of results.
+  Steps that need a file at the same time wait for one reading, and the files of
+  one step are read side by side, on as many cores as the step has threads.
+- **bgzip** ends a file with an empty block. One that ends so is not read. One
+  without it that is whole otherwise gets a warning in the log of the step: it
+  may have broken off between two blocks, but some instruments write whole files
+  that way.
+
 ### What a stored result must hold
 
 A stored result is handed on only while its files are what the step left. The
