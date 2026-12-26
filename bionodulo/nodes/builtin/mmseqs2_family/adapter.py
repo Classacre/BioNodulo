@@ -238,6 +238,8 @@ _PARSER_LIMITS: dict[str, tuple[float, float, str]] = {
     "chain_alignments": (0, 1, "0 or 1"),
     "merge_query": (0, 1, "0 or 1"),
     "mask_prob": (0, 1, "a value from 0 to 1"),
+    # createtsv adds an empty column for the first number behind the last one, and never ends for a higher one.
+    "target_column": (0, 3, "1 for the taxon ID, 2 for the rank, 3 for the name or 0 for none, for its result has 3 columns"),
     **dict.fromkeys(
         ("max_seqs", "max_rejected", "max_accept", "max_iterations", "hash_shift", "min_length", "max_length"),
         (1, float("inf"), "1 or more"),
@@ -2271,7 +2273,19 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
                     {"default": "0", "options": ["0", "1", "2"], **_CHOICES["prefilter_mode"], "advanced": True},
                 ),
                 "first_seq_as_repr": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
-                "target_column": ("INT", {"default": 1, "min": 0, "advanced": True}),
+                "target_column": (
+                    "INT",
+                    {
+                        "default": 1,
+                        "min": 0,
+                        "max": 3,
+                        "advanced": True,
+                        "description": (
+                            "Column of the MMseqs2 result, counted from 1, that stands behind the name of the sequence: 1 is "
+                            "the taxon ID, 2 the rank, 3 the first word of the name. 0 leaves it empty"
+                        ),
+                    },
+                ),
                 "full_header": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "idx_seq_src": (
                     "STRING",

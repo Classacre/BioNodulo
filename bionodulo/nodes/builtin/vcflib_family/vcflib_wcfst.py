@@ -27,7 +27,7 @@ class VcflibWcfstNode(VcflibBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_wcfst.out',)
     STDOUT_OUTPUT_INDEX = 0
-    CACHE_VERSION = '1.0.15-groups'
+    CACHE_VERSION = '1.0.15-samples'
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['wcFst']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -37,8 +37,8 @@ class VcflibWcfstNode(VcflibBase):
         return {
             "required": {
                 'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
-                "target": ('STRING', {'description': 'argument: a zero based comma separated list of target individuals corrisponding to VCF columns. At least five samples.', 'default': ''}),
-                "background": ('STRING', {'description': 'argument: a zero based comma separated list of background individuals corrisponding to VCF columns. At least five samples.', 'default': ''}),
+                "target": ('STRING', {'description': 'numbers of the target samples, separated by commas. They count the samples of the VCF from 0, so the first one is 0. At least five samples.', 'default': ''}),
+                "background": ('STRING', {'description': 'numbers of the background samples, separated by commas. They count the samples of the VCF from 0, so the first one is 0. At least five samples.', 'default': ''}),
                 "type": ('STRING', {'description': 'argument: genotype likelihood format; genotype : GT,GL,PL,GP', 'default': ''}),
             },
             "optional": {
@@ -90,3 +90,5 @@ class VcflibWcfstNode(VcflibBase):
                 command.extend([token, str(value)])
         command.extend(['--file', str(inputs.get('input', ""))])
         return command
+
+    SAMPLE_LISTS = ("target", "background")
