@@ -5,7 +5,7 @@ Loads ``bionodulo.nodes.builtin`` once into an isolated registry and writes
 ``node_index.json`` mapping every builtin node_id → the module that defines it,
 plus ``node_metadata.json`` (the editor palette payload). The registry uses the
 index to LAZILY import only the module holding a requested node (worker path),
-instead of eagerly importing all ~1k (soon 10k+) modules on every run.
+instead of eagerly importing every builtin module on every run.
 
 It also writes ``node_deferred_imports.json``: for each family (the package or
 module directly under ``bionodulo/nodes/builtin``), the builtin modules its

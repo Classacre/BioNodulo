@@ -172,27 +172,27 @@ when the start succeeds. Every backend line is appended to `backend.log`
 own `shell.log`; "Open logs" opens that folder.
 
 Both logs, the loading page, the setup progress lines and "Copy diagnostics"
-mask credentials before they keep or show a line (`log_mask.rs`): the values
-of `token`, `access_token`, `refresh_token`, `id_token`, `code`, `password`,
-`sig` and `signature` query parameters, `Bearer` values, the value of an
-`Authorization` header behind its scheme (with `Digest` and
-`AWS4-HMAC-SHA256` the whole list of parameters), the values of `Cookie` and
-the first one of `Set-Cookie`, the user info of a URL
-(`https://user:password@host`), the password of curl's `-u` / `--user` and on
-the `-p` of `mysql` and its tools, `sshpass` and `docker login`, and values
-written after a password, secret, token or API key word, also in escaped
-quotes. The mask reads one line at a time and knows single forms, not a
-command's grammar. Not covered: a password on a line of its own below its name
-(a YAML block), one on a flag of any other program (`unzip -P x`,
-`redis-cli -a x`), one of those programs called by its path
-(`/usr/bin/mysql -px`), and a URL password that holds a `/`. The
-backend also masks the query
-values of its own request lines (`bionodulo/api/log_masking.py`), because
-uvicorn logs the editor's event socket as `/ws?token=<access token>`. Log files
-written before this was added are not rewritten: delete old `backend.log*`
-files before attaching them to a bug report. "Copy diagnostics" also replaces
-the home directory with `~` in every form it takes (both slash styles, any
-letter case, `/mnt/c/...`, escaped inside JSON, percent-encoded).
+mask credentials before they keep or show a line (`log_mask.rs`): the values of
+`token`, `access_token`, `refresh_token`, `id_token`, `code`, `password`, `sig`
+and `signature` query parameters, `Bearer` values, the value of an
+`Authorization` header behind its scheme (with `Digest` and `AWS4-HMAC-SHA256`
+the whole list of parameters), the values of `Cookie` and the first one of
+`Set-Cookie`, the user info of a URL (`https://user:password@host`), the
+password of curl's `-u` / `--user` and on the `-p` of `mysql` and its tools,
+`sshpass` and `docker login`, and values written after a password, secret, token
+or API key word, also in escaped quotes. The mask reads one line at a time and
+knows single forms, not a command's grammar. Not covered: a password on a line
+of its own below its name (a YAML block), one on a flag of any other program
+(`unzip -P x`, `redis-cli -a x`), one of those programs called by its path
+(`/usr/bin/mysql -px`), a URL password that holds a `/`, the parameters of a
+`Digest` header written with blanks around their `=`, and a cookie inside a JSON
+list (`"Cookie": ["sid=..."]`). The backend also masks the query values of its
+own request lines (`bionodulo/api/log_masking.py`), because uvicorn logs the
+editor's event socket as `/ws?token=<access token>`. Log files written before
+this was added are not rewritten: delete old `backend.log*` files before
+attaching them to a bug report. "Copy diagnostics" also replaces the home
+directory with `~` in every form it takes (both slash styles, any letter case,
+`/mnt/c/...`, escaped inside JSON, percent-encoded).
 
 ### Local execution after first run
 
@@ -221,7 +221,10 @@ Two layers:
      bootstrap the virtual environment;
    - `uv` for fast, deterministic dependency resolution;
    - `bionodulo-backend/` — the BioNodulo Python source + prebuilt `web/dist`;
-   - `cloudflared` — used by the share/collaboration tunnel.
+   - `cloudflared` — used by the share/collaboration tunnel. With local
+     execution on (Windows) the shell gives the backend none, on purpose: it is
+     a Windows program and the backend runs in Linux, so a shared session
+     started then has a local link only.
 2. **Per-user virtual environment**, created on first run and *not* shipped.
    `provision.rs` drives this and streams progress to the first-run screen.
 
