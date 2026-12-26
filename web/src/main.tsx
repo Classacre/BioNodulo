@@ -14,6 +14,7 @@ import './styles/console.css';
 import './styles/modals.css';
 import './styles/panels.css';
 import './styles/ui.css';
+import './styles/fluorescence.css';
 import { boot } from './boot';
 import { isMcpApp } from './mcp/hostUtils';
 import { bootFailed, bootProgress } from './state/bootLoader';
