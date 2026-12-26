@@ -10,6 +10,9 @@ deprecation and reason rather than silently reassigning its ID.
   and provides a headless executable accepting the node's arguments.
 - Check that each required executable has an environment provisioning spec.
   Specify the executable path inside multi-platform vendor archives explicitly.
+- Record the SHA-256 of a vendor archive in `PROGRAM_SHA256`
+  (`bionodulo/execution/external_binary.py`), from the maker's own page where
+  it publishes one. Without it the program is not used.
 - Test from the locked environment, including transitive dependencies. A binary
   on the developer's PATH is not evidence that the deployed environment has it.
 - Record why an older version is pinned when newer releases do not provide a

@@ -34,7 +34,7 @@ import os
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
@@ -55,6 +55,9 @@ _ID_RULE = "v2"
 
 # What an archive holds, packed beside the files themselves.
 _CONTENTS_NAME = ".bionodulo-reference.json"
+
+# What a tool notes about its own run is small; a larger text file is data (the genome itself has several GB).
+_LARGEST_NOTE_BYTES = 16 * 1024 * 1024
 
 
 def file_identity(path: Any) -> Optional[str]:
@@ -224,11 +227,54 @@ def stage(ref_id: str) -> Optional[Path]:
         return None
 
 
-def publish(ref_id: str, local_path: Path) -> None:
+def discard(ref_id: str) -> None:
+    """Drop this machine's copy of a stored reference, so that the next `stage` asks the store again.
+
+    For a copy that turned out to be unusable: without this, every later step
+    on this machine would be handed the same copy, also when the store holds a
+    good one by then.
+    """
+    try:
+        # Out of the way in one step: a `stage` at the same moment finds all of it or nothing.
+        with tempfile.TemporaryDirectory(
+            prefix=f"{ref_id}.", dir=_local_dir(), ignore_cleanup_errors=True
+        ) as scratch:
+            (_local_dir() / ref_id).rename(Path(scratch, "discarded"))
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        _eprint(f"could not discard {ref_id}: {exc}")
+
+
+def _note_with(folder: Path, names: Iterable[str], private: Sequence[str]) -> Optional[str]:
+    """The first of the text files *names* below *folder* that holds one of the *private* texts."""
+    wanted = [os.fsencode(text) for text in private]
+    for name in names:
+        path = folder / name
+        if path.is_symlink() or path.stat().st_size > _LARGEST_NOTE_BYTES:
+            continue
+        content = path.read_bytes()
+        if b"\0" not in content[:8192] and any(text in content for text in wanted):
+            return name
+    return None
+
+
+def publish(
+    ref_id: str,
+    local_path: Path,
+    *,
+    instead: Mapping[str, Optional[bytes]] | None = None,
+    private: Sequence[str] = (),
+) -> None:
     """Pack a freshly-built reference dir and upload to the shared store.
 
     The object appears in the store whole or not at all, so of two workers that
     publish the same reference the later one replaces the earlier.
+
+    `instead` holds, by name below the folder, the files that others get with
+    another content, or not at all (None). `local_path` itself is not changed.
+    `private` are texts nobody else may see, such as the folders of the person
+    who runs the step: with one of them left in a text file, nothing is stored.
     """
     if not cache_enabled():
         return
@@ -239,14 +285,33 @@ def publish(ref_id: str, local_path: Path) -> None:
         with tempfile.TemporaryDirectory(
             prefix=f"{ref_id}.", dir=_local_dir(), ignore_cleanup_errors=True
         ) as scratch:
-            archive = Path(scratch, "archive.tar.zst")
-            Path(scratch, _CONTENTS_NAME).write_text(
-                json.dumps({"id": ref_id, "contents": _contents(local_path)}), encoding="utf-8"
+            work = Path(scratch).absolute()
+            archive, names, changed = work / "archive.tar.zst", work / "names", work / "changed"
+            contents = _contents(local_path)
+            changes = {name: text for name, text in (instead or {}).items() if name in contents}
+            as_they_are = [name for name in contents if name not in changes]
+            for name, text in changes.items():
+                del contents[name]
+                if text is not None:
+                    contents[name] = len(text)
+                    (changed / name).parent.mkdir(parents=True, exist_ok=True)
+                    (changed / name).write_bytes(text)
+            replaced = [name for name in changes if name in contents]
+            note = _note_with(local_path, as_they_are, private) or _note_with(changed, replaced, private)
+            if note is not None:
+                _eprint(f"{ref_id} is not shared: {note} names a folder of this run")
+                return
+            (work / _CONTENTS_NAME).write_text(
+                json.dumps({"id": ref_id, "contents": contents}), encoding="utf-8"
             )
+            names.write_bytes(b"".join(os.fsencode(name) + b"\0" for name in as_they_are))
+            command = ["tar", "--use-compress-program=zstd -T0", "-cf", str(archive), "-C", str(work), _CONTENTS_NAME]
+            if replaced:
+                command += ["-C", str(changed), *replaced]
+            # The files by name: an archive holds what its list says and nothing that lies beside it.
+            command += ["-C", str(local_path.absolute()), "--null", "-T", str(names)]
             proc = subprocess.run(
-                ["tar", "--use-compress-program=zstd -T0", "-cf", str(archive),
-                 "-C", scratch, _CONTENTS_NAME, "-C", str(local_path.absolute()), "."],
-                capture_output=True, text=True, timeout=7200, env=sanitized_parent_env(),
+                command, capture_output=True, text=True, timeout=7200, env=sanitized_parent_env(),
             )
             if proc.returncode != 0 or not archive.exists():
                 _eprint(f"pack failed: {proc.stderr[-300:]}")

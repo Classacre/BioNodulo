@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import hashlib
 import io
 import tarfile
 import threading
@@ -23,6 +24,17 @@ from bionodulo.execution import external_binary
 from bionodulo.nodes.command_node import CommandNode
 
 
+def _tarball(name: str) -> bytes:
+    payload = b"#!/bin/sh\n"
+    info = tarfile.TarInfo(f"{name}-1.0-linux-x64/bin/{name}")
+    info.size = len(payload)
+    info.mode = 0o755
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w") as handle:
+        handle.addfile(info, io.BytesIO(payload))
+    return stream.getvalue()
+
+
 def _vendor_node(name: str) -> type:
     class _Vendor:
         REQUIRED_EXECUTABLES = [name]
@@ -30,18 +42,10 @@ def _vendor_node(name: str) -> type:
             "provisioning": "external_worker_binary",
             "source": f"https://vendor.example/{name}-1.0-linux-x64.tar.gz",
             "version": "1.0",
+            "sha256": hashlib.sha256(_tarball(name)).hexdigest(),
         }
 
     return _Vendor
-
-
-def _write_tarball(destination: Path, name: str) -> None:
-    payload = b"#!/bin/sh\n"
-    info = tarfile.TarInfo(f"{name}-1.0-linux-x64/bin/{name}")
-    info.size = len(payload)
-    info.mode = 0o755
-    with tarfile.open(destination, "w:gz") as handle:
-        handle.addfile(info, io.BytesIO(payload))
 
 
 @pytest.fixture
@@ -66,7 +70,7 @@ def test_a_second_caller_during_the_download_waits_for_it_and_downloads_nothing(
         downloads.append(url)
         started.set()
         assert finish.wait(timeout=30)
-        _write_tarball(destination, "cp12probe")
+        destination.write_bytes(_tarball("cp12probe"))
 
     monkeypatch.setattr(external_binary, "_download", _slow_download)
 
@@ -93,7 +97,7 @@ def test_different_binaries_download_at_the_same_time(
     def _download(url: str, destination: Path) -> None:
         # Fails with BrokenBarrierError if one download waits for the other.
         both_downloading.wait()
-        _write_tarball(destination, url.rsplit("/", 1)[-1].split("-", 1)[0])
+        destination.write_bytes(_tarball(url.rsplit("/", 1)[-1].split("-", 1)[0]))
 
     monkeypatch.setattr(external_binary, "_download", _download)
 

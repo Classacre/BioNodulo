@@ -18,8 +18,13 @@ A node opts in by declaring::
 prepends to PATH for that node's command. Placement is content-addressed by
 (url, version), so the download happens once per worker and is reused by every
 later node and run on the same VM. When the shared reference cache is
-configured the unpacked tree is published there too, so a *later VM* stages it
-from object storage in-region instead of re-pulling from the vendor.
+configured the maker's archive is published there too, so a *later VM* stages
+it from object storage in-region instead of re-pulling from the vendor.
+
+The archive is only unpacked when it has the SHA-256 on record for it
+(`PROGRAM_SHA256`), whether it comes from the maker or from the shared store.
+The store holds the archive as the maker made it, not the unpacked tree, so
+that the same number answers for both: every worker can write to the store.
 
 Failure is explicit: a node whose binary cannot be provisioned must not fall
 through to a confusing exit 127 from the tool itself.
@@ -28,6 +33,7 @@ through to a confusing exit 127 from the tool itself.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import shutil
 import subprocess
@@ -39,9 +45,30 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from bionodulo.execution import reference_cache
 from bionodulo.execution.subprocess_runner import sanitized_parent_env
 
+logger = logging.getLogger(__name__)
+
 PROVISIONING_KEY = "external_worker_binary"
+
+#: SHA-256 of the archive at each address a node of this app names. A new
+#: version of a program comes with its number.
+PROGRAM_SHA256: dict[str, str] = {
+    # Neither maker publishes a checksum. Both were read once from the maker on 2026-12-26; for Dorado the ETag of the
+    # server (the MD5 of its 482 parts) agreed with the same bytes.
+    # Dorado 0.9.6, 4,038,871,998 bytes.
+    "https://cdn.oxfordnanoportal.com/software/analysis/dorado-0.9.6-linux-x64.tar.gz": (
+        "d306e5dfd309f132ff07f9cb32c8835e0fcf797a69898f83da7939c1d16ffd55"
+    ),
+    # COPASI 4.45 (Build 298), 45,655,143 bytes.
+    "https://github.com/copasi/COPASI/releases/download/Build-298/COPASI-4.45.298-AllSE.tar.gz": (
+        "36d068113a9efb6cd2d60397dfb151bbd4ec1d9b838d7a9c8ab6764fb675a04e"
+    ),
+}
+
+#: Beside an unpacked program: the SHA-256 of the archive it came from.
+_UNPACKED_FROM = ".bionodulo-archive-sha256"
 
 _PROVISION_LOCKS: dict[str, threading.Lock] = {}
 _PROVISION_LOCKS_GUARD = threading.Lock()
@@ -80,7 +107,22 @@ def spec_for(node_class: Any) -> dict[str, str] | None:
         # tarball holds Linux64/, Linux/, Darwin-arm/, WIN64/ copies of CopasiSE,
         # and a search would pick whichever sorted first.
         "executable_path": str(environment.get("executable_path", "")).strip(),
+        # For a node outside this app, whose program PROGRAM_SHA256 does not know.
+        "sha256": str(environment.get("sha256", "")).strip().lower(),
     }
+
+
+def _sha256_on_record(spec: dict[str, str]) -> str:
+    """The SHA-256 the archive of a program must have."""
+    source = spec["source"]
+    if source in PROGRAM_SHA256:
+        return PROGRAM_SHA256[source]
+    if spec["sha256"]:
+        return spec["sha256"]
+    raise RuntimeError(
+        f"{source} is not used: no checksum is on record for it. A node that downloads a program names the "
+        'SHA-256 of the archive as "sha256" in its ENVIRONMENT'
+    )
 
 
 def cache_id(spec: dict[str, str]) -> str:
@@ -233,71 +275,97 @@ def _provision_lock(identity: str) -> threading.Lock:
         return _PROVISION_LOCKS.setdefault(identity, threading.Lock())
 
 
+def _archive_from_store(identity: str, sha256: str, archive: Path) -> bool:
+    """Put the maker's archive from the shared store at `archive`; False unless it is exactly the one on record."""
+    staged = reference_cache.stage(identity)
+    if staged is None:
+        return False
+    stored = staged / archive.name
+    try:
+        # A folder or a link of that name would stand in the way of the download.
+        if stored.is_file() and not stored.is_symlink():
+            # Moved first and compared then: what is compared is what gets unpacked.
+            shutil.move(stored, archive)
+    except OSError:
+        pass
+    reference_cache.discard(identity)
+    known = reference_cache.file_identity(archive) == sha256
+    if not known:
+        logger.warning(
+            "%s in the shared store is not the program on record (SHA-256 %s) and is not used", identity, sha256
+        )
+    return known
+
+
+def _fetch_archive(source: str, sha256: str, executable: str, identity: str, archive: Path) -> None:
+    """Put the archive of a program at `archive`.
+
+    Raises, without unpacking anything, when it is not the archive on record.
+    """
+    if _archive_from_store(identity, sha256, archive):
+        return
+
+    _download(source, archive)
+    arrived = reference_cache.file_identity(archive)
+    if arrived is None:
+        raise RuntimeError(f"{executable} from {source} could not be read after the download")
+    if arrived != sha256:
+        raise RuntimeError(
+            f"{executable} is not used: {source} gave another file than the one on record "
+            f"(SHA-256 {arrived} instead of {sha256}). Nothing of it was unpacked or started"
+        )
+    reference_cache.publish(identity, archive.parent)
+
+
+def _unpack(archive: Path, folder: Path) -> None:
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive) as zip_handle:
+            _reject_unsafe_members(folder, zip_handle.namelist())
+            zip_handle.extractall(folder)  # noqa: S202 — members checked above
+    else:
+        with tarfile.open(archive) as handle:
+            handle.extractall(folder, filter=_TAR_FILTER)  # noqa: S202 — data filter
+
+
+def _is_from(tree: Path, sha256: str) -> bool:
+    """Whether the program in `tree` was unpacked from the archive with this SHA-256."""
+    try:
+        return (tree / _UNPACKED_FROM).read_text(encoding="utf-8") == sha256
+    except (OSError, ValueError):
+        return False
+
+
 def _provision_tree(spec: dict[str, str], executable: str, identity: str) -> Path:
     tree = _root_dir() / identity
+    sha256 = _sha256_on_record(spec)
 
     relative = spec.get("executable_path", "")
     existing = _find_executable(tree, executable, relative) if tree.is_dir() else None
-    if existing is not None:
+    if existing is not None and _is_from(tree, sha256):
         return existing.parent
-
-    tree.parent.mkdir(parents=True, exist_ok=True)
-
-    # A later VM can stage the unpacked tree from the shared cache instead of
-    # re-pulling gigabytes from the vendor CDN. Best-effort: a miss just means
-    # we download.
-    try:
-        from bionodulo.execution import reference_cache as _refcache
-
-        if _refcache.cache_enabled():
-            staged = _refcache.stage(identity)
-            if staged is not None:
-                if tree.exists():
-                    shutil.rmtree(tree, ignore_errors=True)
-                shutil.copytree(staged, tree)
-                found = _find_executable(tree, executable, relative)
-                if found is not None:
-                    return found.parent
-    except Exception:  # noqa: BLE001 — cache is an accelerator, never a gate
-        pass
 
     staging = Path(f"{tree}.partial")
     if staging.exists():
         shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
-
-    is_zip = spec["source"].lower().endswith(".zip")
-    archive = staging / ("download.zip" if is_zip else "download.tar.gz")
-    _download(spec["source"], archive)
-    if is_zip:
-        with zipfile.ZipFile(archive) as zip_handle:
-            _reject_unsafe_members(staging, zip_handle.namelist())
-            zip_handle.extractall(staging)  # noqa: S202 — members checked above
-    else:
-        with tarfile.open(archive) as handle:
-            handle.extractall(staging, filter=_TAR_FILTER)  # noqa: S202 — data filter
-    archive.unlink(missing_ok=True)
-
-    found = _find_executable(staging, executable, relative)
-    if found is None:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise RuntimeError(
-            f"{executable} was not found in {spec['source']} after extraction"
-        )
-
-    # Publish before the rename so a crash mid-move cannot leave a half tree
-    # advertised in the shared cache.
     try:
-        from bionodulo.execution import reference_cache as _refcache
-
-        if _refcache.cache_enabled():
-            _refcache.publish(identity, staging)
-    except Exception:  # noqa: BLE001 — publish is best-effort
-        pass
-
-    if tree.exists():
-        shutil.rmtree(tree, ignore_errors=True)
-    staging.rename(tree)
+        # Alone in its folder: that folder is what the shared store gets.
+        is_zip = spec["source"].lower().endswith(".zip")
+        archive = staging / "archive" / ("download.zip" if is_zip else "download.tar.gz")
+        archive.parent.mkdir()
+        _fetch_archive(spec["source"], sha256, executable, identity, archive)
+        unpacked = staging / "unpacked"
+        unpacked.mkdir()
+        _unpack(archive, unpacked)
+        archive.unlink()
+        if _find_executable(unpacked, executable, relative) is None:
+            raise RuntimeError(f"{executable} was not found in {spec['source']} after extraction")
+        (unpacked / _UNPACKED_FROM).write_text(sha256, encoding="utf-8")
+        if tree.exists():
+            shutil.rmtree(tree, ignore_errors=True)
+        unpacked.rename(tree)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
     resolved = _find_executable(tree, executable, relative)
     if resolved is None:  # pragma: no cover — rename preserves layout

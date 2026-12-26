@@ -10,6 +10,22 @@ from bionodulo.core.paths import new_script_folder
 from bionodulo.nodes.command_node import CommandNode
 
 
+# Cell Ranger 9.0.1 asks for these files of a reference before it counts
+# (check_refdata in lib/python/cellranger/preflight.py), and for one of the two annotations.
+CELL_RANGER_REFERENCE_FILES = (
+    "reference.json",
+    "fasta/genome.fa",
+    "star/chrLength.txt",
+    "star/chrNameLength.txt",
+    "star/chrName.txt",
+    "star/chrStart.txt",
+    "star/Genome",
+    "star/genomeParameters.txt",
+    "star/SA",
+    "star/SAindex",
+)
+CELL_RANGER_ANNOTATION_FILES = ("genes/genes.gtf", "genes/genes.gtf.gz")
+
 SCANPY_COMMIT = "b8c7d1083c518f9a57e325f0e6574f9cd41afa21"
 SQUIDPY_COMMIT = "e36a6f833c7eccdce62a89c668f90dc12164ae6d"
 

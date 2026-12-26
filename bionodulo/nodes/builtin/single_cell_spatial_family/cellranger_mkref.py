@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Optional
 
+from bionodulo.nodes.builtin.alignment_family.star_adapter import star_genome_without_paths, unfinished_star_genome
 from bionodulo.nodes.command_node import CommandNode
 
-from .adapter import path_value, validate_int
+from .adapter import CELL_RANGER_ANNOTATION_FILES, CELL_RANGER_REFERENCE_FILES, path_value, validate_int
 
 
 class CellRangerMkrefNode(CommandNode):
@@ -116,6 +118,38 @@ class CellRangerMkrefNode(CommandNode):
         if ref_version:
             command.extend(["--ref-version", ref_version])
         return command
+
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Verify before the shared cache is written, not after run() returns.
+
+        ``mkref`` writes reference.json last (build_gex_reference in
+        lib/python/cellranger/reference_builder.py), after the STAR genome.
+        """
+        if not outputs:
+            return
+        reference = Path(outputs[0])
+
+        def _written(name: str) -> bool:
+            return (reference / name).is_file() and (reference / name).stat().st_size > 0
+
+        unfinished = [name for name in CELL_RANGER_REFERENCE_FILES if not _written(name)]
+        if not any(_written(name) for name in CELL_RANGER_ANNOTATION_FILES):
+            unfinished.append(" or ".join(CELL_RANGER_ANNOTATION_FILES))
+        if unfinished:
+            raise RuntimeError(f"Cell Ranger reference is incomplete; missing or empty: {', '.join(unfinished)}")
+        try:
+            json.loads((reference / "reference.json").read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise RuntimeError(f"Cell Ranger reference is incomplete; reference.json is cut off: {exc}") from exc
+        unfinished_genome = unfinished_star_genome(reference / "star")
+        if unfinished_genome is not None:
+            raise RuntimeError(f"Cell Ranger reference is incomplete; its STAR genome: {unfinished_genome}")
+
+    @classmethod
+    def SHARED_CHANGES(cls, inputs: dict[str, Any], node_out: Path) -> dict[str, bytes | None]:
+        star = f"{inputs.get('genome_name', 'custom_ref')}/star"
+        return {f"{star}/{name}": text for name, text in star_genome_without_paths(node_out / star).items()}
 
     @classmethod
     def reference_cache_id(cls, inputs: dict[str, Any], tool_version: Optional[str]) -> Optional[str]:
