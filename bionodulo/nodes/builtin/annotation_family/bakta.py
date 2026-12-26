@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._choice_names import WHICH_GENETIC_CODE, genetic_codes
 from bionodulo.nodes.command_node import CommandNode, _shell_join
 
 from .evidence import attach_evidence
@@ -167,7 +168,11 @@ class BaktaNode(CommandNode):
                     {
                         "default": "11",
                         "options": ["4", "11"],
-                        "description": "Genetic translation table",
+                        "option_labels": genetic_codes(("4", "11")),
+                        "description": (
+                            "Genetic code of the genome: 4 for Mycoplasma and Spiroplasma, 11 for most other bacteria. "
+                            f"{WHICH_GENETIC_CODE}"
+                        ),
                     },
                 ),
                 "keep_contig_headers": ("BOOLEAN", {"default": False}),

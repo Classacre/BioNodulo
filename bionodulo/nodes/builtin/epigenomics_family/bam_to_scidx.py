@@ -153,12 +153,24 @@ class BamToScidxNode(CommandNode):
                     {
                         "default": "1",
                         "options": cls.PROPER_MATE_PAIRING,
-                        "description": "Require proper mate-pairing when filtering by insert size",
+                        "option_labels": {"1": "Yes", "0": "No"},
+                        "description": (
+                            "Whether only reads in proper pairs count. Take 1 when you filter by insert size: "
+                            "otherwise single reads pass that filter"
+                        ),
                     },
                 ),
                 "read": (
                     "STRING",
-                    {"default": "0", "options": cls.READS, "description": "Read to output: 0 Read1, 1 Read2, or 2 combined"},
+                    {
+                        "default": "0",
+                        "options": cls.READS,
+                        "option_labels": {"0": "Read 1", "1": "Read 2", "2": "Both reads"},
+                        "description": (
+                            "Which reads are written. Read 1 is the usual choice for ChIP-exo data, for which this "
+                            "format was made"
+                        ),
+                    },
                 ),
                 "min_insert_size": ("INT", {"default": "", "min": 0, "description": "Minimum insert size to output"}),
                 "max_insert_size": ("INT", {"default": "", "min": 0, "description": "Maximum insert size to output"}),

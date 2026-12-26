@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from bionodulo.core.paths import label_refusal
+from bionodulo.nodes.builtin._choice_names import WHICH_GENETIC_CODE, genetic_codes
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.command_node import NodeConfigError
 
@@ -290,9 +291,10 @@ class ProdigalNode(CommandNode):
                     {
                         "default": "11",
                         "options": list(cls.TRANS_TABLES),
+                        "option_labels": genetic_codes(cls.TRANS_TABLES),
                         "description": (
-                            "NCBI translation table, used in single mode; "
-                            "meta mode takes the table of its preset models"
+                            "Genetic code, used in single mode; meta mode takes the code of its preset models. "
+                            f"11 for most bacteria. {WHICH_GENETIC_CODE}"
                         ),
                     },
                 ),

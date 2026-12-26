@@ -376,6 +376,26 @@ class SalmonQuantNode(_SalmonCommandNode):
                     {
                         "default": "A",
                         "options": list(cls.LIBRARY_TYPES),
+                        "option_labels": {
+                            "A": "Found out by Salmon",
+                            "IU": "Unstranded, pairs inward",
+                            "ISF": "Forward read 1, pairs inward",
+                            "ISR": "Reverse read 1, pairs inward",
+                            "OU": "Unstranded, pairs outward",
+                            "OSF": "Forward read 1, pairs outward",
+                            "OSR": "Reverse read 1, pairs outward",
+                            "MU": "Unstranded, pairs in one direction",
+                            "MSF": "Forward read 1, pairs in one direction",
+                            "MSR": "Reverse read 1, pairs in one direction",
+                            "U": "Unstranded single reads",
+                            "SF": "Forward single reads",
+                            "SR": "Reverse single reads",
+                        },
+                        "description": (
+                            "How the library was made: the direction of the two reads of a pair, and the strand. "
+                            "Leave A unless you know the kit; kits that use dUTP give ISR for pairs and SR for "
+                            "single reads"
+                        ),
                         "label": "Library Type",
                         "advanced": True,
                     },

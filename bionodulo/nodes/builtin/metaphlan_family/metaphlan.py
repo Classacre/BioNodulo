@@ -89,7 +89,28 @@ class MetaPhlAnNode(MetagenomicsCommandNode):
                 "minimum_mapq": ("INT", {"default": None, "min": 0}),
                 "minimum_alignment_length": ("INT", {"default": None, "min": 0}),
                 "analysis_type": ("STRING", {"default": "rel_ab", "options": list(cls.ANALYSIS_TYPES)}),
-                "taxonomic_level": ("STRING", {"default": "a", "options": list(cls.TAXONOMIC_LEVELS)}),
+                "taxonomic_level": (
+                    "STRING",
+                    {
+                        "default": "a",
+                        "options": list(cls.TAXONOMIC_LEVELS),
+                        "option_labels": {
+                            "a": "All levels",
+                            "k": "Kingdoms",
+                            "p": "Phyla",
+                            "c": "Classes",
+                            "o": "Orders",
+                            "f": "Families",
+                            "g": "Genera",
+                            "s": "Species",
+                            "t": "Species-level genome bins, SGBs",
+                        },
+                        "description": (
+                            "Taxonomic level of the abundance table. With a, every read is counted again at each "
+                            "level, so do not add up its rows"
+                        ),
+                    },
+                ),
                 "stat": ("STRING", {"default": "tavg_g", "options": list(cls.STATS)}),
                 "stat_q": ("FLOAT", {"default": 0.2, "min": 0.0, "max": 1.0}),
                 "perc_nonzero": ("FLOAT", {"default": 0.33, "min": 0.0, "max": 1.0}),

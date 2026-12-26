@@ -47,7 +47,7 @@ class EmbossShowpepNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "format": ('STRING', {'options': ['0', '1', '2', '3'], 'default': '2', 'description': 'Display format. Values: 0 = Enter your own list of things to display, 1 = Sequence only, 2 = Default sequence with features, 3 = Pretty sequence 4:Baroque'}),
+                "format": ('STRING', {'options': ['0', '1', '2', '3'], 'option_labels': {'0': 'Enter your own list of things to display', '1': 'Sequence only', '2': 'Default sequence with features', '3': 'Pretty sequence'}, 'default': '2', 'description': 'Display format. Values: 0 = Enter your own list of things to display, 1 = Sequence only, 2 = Default sequence with features, 3 = Pretty sequence 4:Baroque'}),
                 "things": ('STRING', {'default': 'B,N,T,S,A,F', 'description': 'Enter a list of things to display. Values: S = Sequence, B = Blank line, T = Ticks line, N = Number ticks line, F = Features, A = Annotation; up to 100, comma separated'}),
                 "uppercase": ('STRING', {'description': 'Regions to put in uppercase (eg: 4-57,78-94)'}),
                 "highlight": ('STRING', {'description': 'Regions to colour in HTML (eg: 4-57 red 78-94 green)'}),

@@ -31,7 +31,23 @@ class BEDToolsWindowNode(BEDToolsStdoutNode):
                 "right": ("INT", {"default": 1000, "min": 0}),
                 "strand_window": ("BOOLEAN", {"default": False}),
                 "strand": ("STRING", {"default": "", "options": ["", "same", "opposite"]}),
-                "report": ("STRING", {"default": "default", "options": list(cls.REPORTS)}),
+                "report": (
+                    "STRING",
+                    {
+                        "default": "default",
+                        "options": list(cls.REPORTS),
+                        "option_labels": {
+                            "default": "Every pair of A and B",
+                            "u": "With a match, once",
+                            "c": "Number of matches",
+                            "v": "Without a match",
+                        },
+                        "description": (
+                            "What is written. v is the opposite of u; with default an entry of A comes once for each "
+                            "match, so do not count its lines as entries"
+                        ),
+                    },
+                ),
                 "bed": ("BOOLEAN", {"default": False}),
                 "header": ("BOOLEAN", {"default": False}),
             },

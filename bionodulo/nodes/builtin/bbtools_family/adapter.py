@@ -367,7 +367,22 @@ class BBToolsBBDukNode(CommandNode):
                     {"default": [], "options": list(cls.HIST_OUTPUTS), "description": "Optional histogram outputs"},
                 ),
                 "k": ("INT", {"default": 27, "min": 1, "description": "K-mer length used for contaminant matching"}),
-                "ktrim": ("STRING", {"default": "", "options": ["", "r", "l"], "description": "Trim to the right or left after reference k-mer hits"}),
+                "ktrim": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", "r", "l"],
+                        "option_labels": {
+                            "": "No trimming",
+                            "r": "Right: the match and what follows",
+                            "l": "Left: the match and what comes before",
+                        },
+                        "description": (
+                            "What is cut off a read that holds a reference k-mer. Take r for adapters, which follow "
+                            "the insert, and l for primers, which stand before it"
+                        ),
+                    },
+                ),
                 "minlength": ("INT", {"default": 10, "min": 0, "description": "Minimum read length after k-trimming"}),
                 "rcomp": ("BOOLEAN", {"default": True, "description": "Search reverse-complement k-mers"}),
                 "maskmiddle": ("BOOLEAN", {"default": True, "description": "Treat middle k-mer base as wildcard"}),
@@ -383,7 +398,22 @@ class BBToolsBBDukNode(CommandNode):
                 "skipr1": ("BOOLEAN", {"default": False, "description": "Skip read 1 for k-mer operations"}),
                 "skipr2": ("BOOLEAN", {"default": False, "description": "Skip read 2 for k-mer operations"}),
                 "entropy": ("FLOAT", {"default": 0, "min": 0, "max": 1, "description": "Entropy threshold"}),
-                "entropymask": ("STRING", {"default": "f", "options": ["f", "t", "lc"], "description": "Entropy mask mode"}),
+                "entropymask": (
+                    "STRING",
+                    {
+                        "default": "f",
+                        "options": ["f", "t", "lc"],
+                        "option_labels": {
+                            "f": "Discard the reads",
+                            "t": "Replace the parts with N",
+                            "lc": "Write the parts in lower case",
+                        },
+                        "description": (
+                            "What becomes of reads with low-complexity parts when entropy is above 0. f takes out "
+                            "the whole read; take t or lc to keep it"
+                        ),
+                    },
+                ),
                 "entropywindow": ("INT", {"default": 50, "min": 1, "description": "Sliding entropy window"}),
                 "entropyk": ("INT", {"default": 5, "min": 1, "description": "Entropy k-mer size"}),
                 "log_file": ("BOOLEAN", {"default": False, "description": "Return BBDuk log output"}),
@@ -640,7 +670,23 @@ class BBToolsBBMergeNode(CommandNode):
                 "read1": ("FASTQ", {"default": "", "description": "Single interleaved or forward FASTQ; not used with a paired collection"}),
                 "read2": ("FASTQ", {"default": "", "description": "Reverse FASTQ reads for paired input"}),
                 "reads_collection": ("FASTQ_LIST", {"default": "", "description": "Paired collection mapping or [forward, reverse]"}),
-                "qtrim": ("STRING", {"default": "f", "options": ["f", "l", "r", "lr"], "description": "Quality trim mode"}),
+                "qtrim": (
+                    "STRING",
+                    {
+                        "default": "f",
+                        "options": ["f", "l", "r", "lr"],
+                        "option_labels": {
+                            "f": "No trimming",
+                            "l": "Left end only",
+                            "r": "Right end only",
+                            "lr": "Both ends",
+                        },
+                        "description": (
+                            "Which ends are trimmed for low quality; f means no trimming, not forward. Quality "
+                            "mostly falls towards the right end, and a FastQC report shows where"
+                        ),
+                    },
+                ),
                 "trimq": ("INT", {"default": 6, "min": 0, "description": "Trim below this average quality"}),
                 "minlength_after_trim": (
                     "INT",
@@ -1593,7 +1639,23 @@ class BBToolsBBMapNode(CommandNode):
                 "minhits": ("INT", {"default": 1, "min": 1, "description": "Minimum seed hits"}),
                 "local": ("BOOLEAN", {"default": False, "description": "Use local alignments"}),
                 "ambiguous": ("STRING", {"default": "best", "options": ["best", "toss", "random", "all"], "description": "Ambiguous mapping behavior"}),
-                "qtrim": ("STRING", {"default": "f", "options": ["f", "l", "r", "lr"], "description": "Quality trim mode"}),
+                "qtrim": (
+                    "STRING",
+                    {
+                        "default": "f",
+                        "options": ["f", "l", "r", "lr"],
+                        "option_labels": {
+                            "f": "No trimming",
+                            "l": "Left end only",
+                            "r": "Right end only",
+                            "lr": "Both ends",
+                        },
+                        "description": (
+                            "Which ends are trimmed for low quality; f means no trimming, not forward. Quality "
+                            "mostly falls towards the right end, and a FastQC report shows where"
+                        ),
+                    },
+                ),
                 "trimq": ("INT", {"default": 6, "description": "Trim quality threshold"}),
                 "secondary": ("BOOLEAN", {"default": False, "description": "Output secondary alignments"}),
                 "maxsites": ("INT", {"default": 5, "min": 1, "description": "Maximum alignments per read"}),

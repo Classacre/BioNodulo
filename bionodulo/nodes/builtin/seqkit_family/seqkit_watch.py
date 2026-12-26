@@ -54,7 +54,7 @@ class SeqkitWatchNode(ExtraFiles, SeqkitBase):
                 "log": ('BOOLEAN', {'description': 'log10(x+1) transform numeric values', 'default': False}),
                 "pass": ('BOOLEAN', {'description': "also return the input records, as the output 'records'", 'default': False}),
                 "print_freq": ('INT', {'description': 'print/report after this many records (-1 for print after EOF)', 'default': -1}),
-                "qual_ascii_base": ('INT', {'description': 'ASCII BASE, 33 for Phred+33', 'default': 33}),
+                "qual_ascii_base": ('INT', {'description': 'What the quality letters count from: 33 for Sanger and Illumina 1.8 and later, 64 for Illumina 1.3 to 1.7. FastQC names the encoding of a file; a wrong one shifts every quality value', 'default': 33}),
                 "quiet_mode": ('BOOLEAN', {'description': 'supress all plotting to stderr', 'default': False}),
                 "reset": ('BOOLEAN', {'description': 'reset histogram after every report', 'default': False}),
                 "validate_seq": ('BOOLEAN', {'description': 'validate bases according to the alphabet', 'default': False}),

@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from bionodulo.nodes.builtin._choice_names import QUALITY_BASE
 from scripts.node_corrections.seqkit_1 import ALWAYS_A_NEW_INDEX
 
 _ONE_SEED = ("only_one", "non_deterministic", "rand_seed")
@@ -54,10 +55,12 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "inputs": {"number": _NUMBER},
         "rules": (("any_of", "number", "proportion"), ("only_one", "number", "proportion"), _ONE_SEED),
     },
+    "seqkit_sana": {"inputs": {"qual_ascii_base": {"description": QUALITY_BASE}}},
     "seqkit_scat": {
         "description": "concatenate the FASTA or FASTQ files of a folder and its subfolders",
         "arguments": ("folder",),
         "inputs": {
+            "qual_ascii_base": {"description": QUALITY_BASE},
             "folder": {
                 "type": "DIRECTORY",
                 "description": "Folder with the files. Those that end in .fastq or .fq are read, or .fasta, .fa or .fas when "
@@ -81,6 +84,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     "seqkit_seq": {
         "inputs": {
             "f_pattern_file": {"path": "file"},
+            "qual_ascii_base": {"description": QUALITY_BASE},
             "color": {"no_effect": "the tool colours only what it prints to a terminal, and this result is a file"},
         },
         "rules": (("only_one", "lower_case", "upper_case"),),
@@ -179,6 +183,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
             "dump": {"description": "return the numbers of the histogram instead of a drawing"},
             "img": {"description": "save the histogram to this PDF or image file, returned as the output 'img'"},
             "list_fields": {"description": "only list the available fields, as the output 'records'"},
+            "qual_ascii_base": {"description": QUALITY_BASE},
             "pass": {"description": "also return the input records, as the output 'records'"},
         },
         "check": """

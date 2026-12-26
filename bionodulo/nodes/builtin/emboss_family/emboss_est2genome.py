@@ -55,7 +55,7 @@ class EmbossEst2genomeNode(EmbossBase):
                 "minscore": ('INT', {'default': 30, 'description': 'Minimum accepted score'}),
                 "reverse": ('BOOLEAN', {'description': 'Reverse orientation'}),
                 "usesplice": ('BOOLEAN', {'default': True, 'description': 'Use donor and acceptor splice sites'}),
-                "mode": ('STRING', {'options': ['both', 'forward', 'reverse'], 'default': 'both', 'description': 'Comparison mode. Values: both = Both strands, forward = Forward strand only, reverse = Reverse strand only'}),
+                "mode": ('STRING', {'options': ['both', 'forward', 'reverse'], 'option_labels': {'both': 'Both strands', 'forward': 'Forward strand only', 'reverse': 'Reverse strand only'}, 'default': 'both', 'description': 'Comparison mode. Values: both = Both strands, forward = Forward strand only, reverse = Reverse strand only'}),
                 "best": ('BOOLEAN', {'default': True, 'description': 'Print out only best alignment'}),
                 "space": ('FLOAT', {'default': 10.0, 'description': 'Space threshold (in megabytes)'}),
                 "shuffle": ('INT', {'description': 'Shuffle'}),
