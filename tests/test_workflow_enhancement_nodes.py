@@ -2063,7 +2063,6 @@ async def test_sub_workflow_executes_when_context_executor_exists(tmp_path: Path
     context.api_secrets = {"token": "secret"}
     context.cancel_event = asyncio.Event()
     context.force = True
-    context.input_keys, context.filled_in = {}, None
     calls: list[dict[str, Any]] = []
 
     class FakeExecutor:

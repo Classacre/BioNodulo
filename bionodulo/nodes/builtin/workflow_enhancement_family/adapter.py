@@ -30,10 +30,11 @@ from bionodulo.core.credentials import redact_tree
 from bionodulo.core.netguard import assert_safe_host_async, safe_request_event_hook
 from bionodulo.core.paths import TEMPLATES_DIR, file_name_problem, plain_name_problem, printable_name
 from bionodulo.execution.engine.inputs import bind_workflow_parameters
+from bionodulo.execution.engine.made_from import FilledIn
 from bionodulo.execution.engine.node_policy import continues_on_fail
 from bionodulo.execution.engine.plan import workflow_nodes
 from bionodulo.execution.engine.scheduler import run_within
-from bionodulo.execution.engine.subgraph import emit_from_own_run, filled_in_by, keep_inner_notes, path_inside
+from bionodulo.execution.engine.subgraph import emit_from_own_run, keep_inner_notes, path_inside, steps_filled_in
 from bionodulo.execution.errors import NodeCancelledError, NodeTimeoutError
 from bionodulo.execution.known_credentials import TypedCredentials
 from bionodulo.execution.pause_state import PauseStateStore
@@ -3791,6 +3792,10 @@ class SubWorkflowNode(WorkflowEnhancementContract):
         files_read = getattr(context, "files_read", None)
         if files_read is not None:
             await asyncio.to_thread(files_read.note_value, str(workflow_path), "strong", context.node_id)
+        filled_in = FilledIn(
+            context.key_into("inputs") if hasattr(context, "key_into") else None,
+            steps_filled_in(workflow, prepared_workflow),
+        )
         name = prepared_workflow.get("name", workflow_path.stem)
         result = await run_within(
             timeout_seconds,
@@ -3803,7 +3808,7 @@ class SubWorkflowNode(WorkflowEnhancementContract):
                 cancel_event=own_cancel_event,
                 emit=emit_from_own_run(context),
                 _started_by=context,
-                _filled_in=filled_in_by(context, workflow, prepared_workflow),
+                _filled_in=filled_in,
             ),
         )
         if result is None:

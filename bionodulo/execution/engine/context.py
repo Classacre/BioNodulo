@@ -102,6 +102,15 @@ class ExecutionContext:
         """This node's id behind the loop passes, try/catch branches and subgraphs it runs in."""
         return str(self.scope_tags.get("scoped_id") or self.node_id)
 
+    def key_into(self, port: str) -> str | None:
+        """The key of what this node was given on *port*, None when that has none.
+
+        A value typed there has none, unless a Sub-Workflow step around this run wrote it.
+        """
+        if port in self.input_keys or self.filled_in is None:
+            return self.input_keys.get(port)
+        return self.filled_in.key_for(self.node_id)
+
     def log(self, level: str, message: str) -> None:
         """Emit a log message for this node."""
         self.emit(LOG, {"node_id": self.node_id, "level": level, "message": message})

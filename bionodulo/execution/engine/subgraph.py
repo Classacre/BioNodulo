@@ -168,18 +168,8 @@ def emit_from_own_run(ctx: ExecutionContext) -> Callable[[str, dict[str, Any]], 
     return emit
 
 
-def filled_in_by(ctx: ExecutionContext, saved: dict[str, Any], filled: dict[str, Any]) -> FilledIn:
-    """What the Sub-Workflow step of *ctx* wrote into the workflow *saved*, which gave *filled*."""
-    return FilledIn(ctx.input_keys.get("inputs", _typed_key(ctx)), steps_filled_in(saved, filled))
-
-
-def _typed_key(ctx: ExecutionContext) -> str | None:
-    """The key of what is typed into the step of *ctx*, None unless a Sub-Workflow step around it wrote that."""
-    return None if ctx.filled_in is None else ctx.filled_in.key_for(ctx.node_id)
-
-
 def steps_filled_in(saved: dict[str, Any], filled: dict[str, Any]) -> frozenset[str]:
-    """The ids of the steps, at any level, that *filled* gives another text than *saved*.
+    """The ids of the steps, at any level, that *filled* gives another text than the workflow *saved*.
 
     A step that still names a parameter counts too: the workflow declares it,
     and its default may have been filled in.
@@ -394,9 +384,7 @@ async def execute_subgraph_node(
         else:
             continue
         handed_in.setdefault((port["inner_node_id"], port["inner_slot"]), []).append(value)
-        keys_in.setdefault((port["inner_node_id"], port["inner_slot"]), []).append(
-            ctx.input_keys.get(port["name"], _typed_key(ctx))
-        )
+        keys_in.setdefault((port["inner_node_id"], port["inner_slot"]), []).append(ctx.key_into(port["name"]))
     inner_nodes = {str(item.get("id", "")): item for item in workflow_nodes(inner_workflow) if isinstance(item, dict)}
     input_overrides: dict[str, dict[str, Any]] = {}
     input_keys: dict[str, dict[str, str | None]] = {}
