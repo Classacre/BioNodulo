@@ -27,7 +27,7 @@ from bionodulo.environments.plan import (
 )
 from bionodulo.environments.provision import DependencyInstaller
 from bionodulo.execution.engine import context as context_module
-from bionodulo.execution.errors import LinuxOnlyError
+from bionodulo.execution.errors import EnvironmentMissingError, LinuxOnlyError
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.manager.resolver import ResolutionReport, resolve_workflow
 from bionodulo.nodes.base import BaseNode
@@ -345,6 +345,62 @@ def test_a_group_that_also_fails_for_a_reason_of_its_own_stops_the_run(
     result = _run(_workflow(*steps, edges=(_edge("beside", "value", "later", "value"),)), tmp_path)
 
     assert _statuses(result)["group"] == "failed"
+    assert _statuses(result)["later"] == "skipped_cancelled"
+
+
+def _guarded(catch_errors: str, *handler: dict[str, Any], tried: dict[str, Any] = CODE) -> dict[str, Any]:
+    """A Try/Catch around *tried*, with *handler* as its catch branch, and two linked steps beside it."""
+    edges = [_edge("guard", "try", tried["id"], "inputs_json"), _edge(tried["id"], "stdout", "guard", "_try_result")]
+    for step in handler:
+        edges += [_edge("guard", "catch", step["id"], "value"), _edge(step["id"], "value", "guard", "_catch_result")]
+    guard = _node(
+        "guard", "try_catch", {"try_input": "{}", "catch_errors": catch_errors, "max_retries": 0, "retry_delay": 0}
+    )
+    return _workflow(
+        guard, tried, *handler, _text("beside"), _text("later"),
+        edges=(*edges, _edge("beside", "value", "later", "value")),
+    )
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        _guarded("tool_error"),
+        _guarded("tool_error", _text("rescue")),
+        _guarded("", {**_text("rescue"), "ui": {"muted": True}}),
+        _guarded("", _node("rescue", "python_code", {"code": "output = 2"})),
+    ],
+    ids=["not caught", "not caught by its handler", "handler is muted", "handler is refused too"],
+)
+def test_a_try_catch_that_does_not_deal_with_the_refusal_holds_nothing_up(
+    workflow: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, started: list[Any]
+) -> None:
+    monkeypatch.setattr(pixi, "host_conda_subdir", lambda: "osx-arm64")
+
+    result = _run(workflow, tmp_path)
+
+    guard = result["node_results"]["guard"]
+    assert result["status"] == "failed"
+    assert (guard["status"], guard["error_code"]) == ("failed", "linux_only"), guard
+    assert SENTENCE in guard["error"]
+    assert (_statuses(result)["beside"], _statuses(result)["later"]) == ("completed", "completed")
+    assert started == []
+
+
+def test_a_try_catch_whose_tried_step_lacks_its_tools_as_well_stops_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, started: list[Any]
+) -> None:
+    monkeypatch.setattr(pixi, "host_conda_subdir", lambda: "osx-arm64")
+
+    async def refuse(self: Any, **_: Any) -> dict[str, Any]:
+        raise EnvironmentMissingError("the environment is not installed")
+
+    monkeypatch.setattr(REGISTRY.get("string_primitive"), "run", refuse)
+    workflow = _guarded("", _node("rescue", "python_code", {"code": "output = 2"}), tried=_text("tried"))
+
+    result = _run(workflow, tmp_path)
+
+    assert result["node_results"]["guard"]["error_code"] == "environment_missing"
     assert _statuses(result)["later"] == "skipped_cancelled"
 
 
