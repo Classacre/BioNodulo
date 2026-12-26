@@ -413,7 +413,7 @@
    }
   },
   "the run hands on what is planned": {
-   "at_most": 29,
+   "at_most": 27,
    "nodes": {
     "bismark_genome_preparation": "needs real file content",
     "bwa_mem2_idx": "needs real file content",
@@ -426,7 +426,6 @@
     "fastqc": "needs real file content",
     "fragpipe": "needs real file content",
     "iqtree": "needs real file content",
-    "kallisto_index": "needs real file content",
     "kraken2_build": "needs real file content",
     "mafft": "needs real file content",
     "minigraph_cactus": "needs real file content",
@@ -438,7 +437,6 @@
     "rnaeval_energy": "needs real file content",
     "rnaplfold_accessibility": "needs real file content",
     "rseqc_tin": "needs real file content",
-    "salmon_index": "needs real file content",
     "spaceranger": "needs real file content",
     "spaceranger_count": "needs real file content",
     "squidpy": "needs real file content",

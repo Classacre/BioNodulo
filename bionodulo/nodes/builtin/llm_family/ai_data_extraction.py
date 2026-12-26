@@ -42,7 +42,7 @@ class AIDataExtractionNode(LiteLLMNode):
     REQUIRES_EXTERNAL_TOOLS = False
     REQUIRED_CONDA_PACKAGES = ["litellm"]
     EXPERIMENTAL = True
-    CACHE_VERSION = "1.87.1-fields"
+    CACHE_VERSION = "1.87.1-unix-line-ends"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -146,7 +146,7 @@ class AIDataExtractionNode(LiteLLMNode):
         if extraction_schema == "custom":
             payload["custom_entities"] = [entity["name"] for entity in custom_entities]
 
-        json_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        json_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
         _write_extraction_csv(csv_path, entities)
         require_artifacts(json_path, csv_path)
 
@@ -322,7 +322,7 @@ def _data_extraction_prompt(
 
 def _write_extraction_csv(path: Path, entities: dict[str, Any]) -> None:
     with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle)
+        writer = csv.writer(handle, lineterminator="\n")
         writer.writerow(["entity_type", "field", "value", "context"])
         for row in _flatten_extraction_rows(entities):
             writer.writerow(row)

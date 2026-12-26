@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from .adapter import (
+    COMMENT_LINES,
     DELIMITER_MODES,
     OUTPUT_TYPES,
     PythonDataTransformNode,
@@ -30,7 +31,10 @@ class DeduplicateNode(PythonDataTransformNode):
 
     NODE_ID = "deduplicate"
     DISPLAY_NAME = "Deduplicate"
-    DESCRIPTION = "Deduplicate CSV/TSV rows by selected columns or FASTA records by uppercase sequence."
+    DESCRIPTION = (
+        "Deduplicate CSV/TSV rows by selected columns or FASTA records by sequence. Capital and small letters count as "
+        "the same when sequences are compared, and stay as they are in the result."
+    )
     SEARCH_ALIASES = [
         "deduplicate",
         "remove duplicates",
@@ -42,7 +46,7 @@ class DeduplicateNode(PythonDataTransformNode):
     RETURN_TYPES = ("FILE", "FILE")
     RETURN_NAMES = ("deduplicated", "duplicates")
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/collections.html#collections.Counter"
-    CACHE_VERSION = "2.0.0-rows-as-they-are"
+    CACHE_VERSION = "2.0.0-letters-as-they-are"
     UPSTREAM_SOURCE = "Lib/csv.py; collections.Counter; stable list ordering"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
@@ -53,7 +57,7 @@ class DeduplicateNode(PythonDataTransformNode):
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
-            "required": {"table": ("FILE", {"description": "CSV, TSV, or FASTA input"})},
+            "required": {"table": ("FILE", {"description": f"CSV, TSV, or FASTA input. {COMMENT_LINES}"})},
             "optional": {
                 "subset_columns": ("STRING", {"default": "", "description": "Table key columns"}),
                 "keep": (list(KEEP_MODES), {"default": "first"}),
@@ -150,7 +154,7 @@ class DeduplicateNode(PythonDataTransformNode):
     @classmethod
     def deduplicate_fasta(cls, input_path: Path, keep: str, context: Any) -> tuple[str, str]:
         records = cls.read_fasta(input_path)
-        retained, duplicates = cls.partition_records(records, keep, key=lambda record: record[1])
+        retained, duplicates = cls.partition_records(records, keep, key=lambda record: record[1].upper())
         output_dir = node_output_dir(cls(), context)
         retained_path = output_dir / f"{input_path.stem}.deduplicated.fasta"
         duplicates_path = output_dir / f"{input_path.stem}.duplicates.fasta"
@@ -169,7 +173,7 @@ class DeduplicateNode(PythonDataTransformNode):
                 continue
             if line.startswith(">"):
                 if header:
-                    sequence = "".join(sequence_parts).upper()
+                    sequence = "".join(sequence_parts)
                     if not sequence:
                         raise ValueError(f"FASTA record {header} has an empty sequence")
                     records.append((header, sequence))
@@ -180,7 +184,7 @@ class DeduplicateNode(PythonDataTransformNode):
             else:
                 sequence_parts.append(line)
         if header:
-            sequence = "".join(sequence_parts).upper()
+            sequence = "".join(sequence_parts)
             if not sequence:
                 raise ValueError(f"FASTA record {header} has an empty sequence")
             records.append((header, sequence))
@@ -191,7 +195,7 @@ class DeduplicateNode(PythonDataTransformNode):
     @staticmethod
     def write_fasta(path: Path, records: list[tuple[str, str]]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w", encoding="utf-8") as handle:
+        with path.open("w", encoding="utf-8", newline="\n") as handle:
             for header, sequence in records:
                 handle.write(f"{header}\n")
                 for line in wrap_sequence(sequence, 60):

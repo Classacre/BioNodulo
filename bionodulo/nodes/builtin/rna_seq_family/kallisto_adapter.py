@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import mmap
 import os
 import struct
 from pathlib import Path
@@ -95,6 +96,45 @@ def _validate_kallisto_index(value: Any) -> bool | str:
         return f"index has no serialized de Bruijn graph: {index}"
     if file_size < prefix_size + graph_size:
         return f"index is truncated before its serialized de Bruijn graph: {index}"
+    return True
+
+
+def _validate_kallisto_index_end(index: Path, kmer: int) -> bool | str:
+    """Follow the parts of an index `kallisto index` has just written to the last one.
+
+    Kallisto never asks its output stream whether a write worked: on a full
+    disk it exits with 0 and leaves the beginning of the file, and later reads
+    it without a word. Every part says its own length, in this order
+    (KmerIndex::BuildDeBruijnGraph and KmerIndex::write in src/KmerIndex.cpp):
+    the graph, the hash of its minimizers, the D-list, per node its first
+    k-mer and its data, the length and the name of each target, and the list
+    of the targets that count.
+    """
+    word, count, length = struct.Struct("@N"), struct.Struct("@i"), struct.Struct("@I")
+    with index.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        try:
+            position = word.size
+            graph_size = word.unpack_from(data, position)[0] & ((1 << (word.size * 8 - 1)) - 1)
+            position += word.size + graph_size
+            position += word.size + word.unpack_from(data, position)[0]
+            if word.unpack_from(data, position)[0]:
+                # The size of a D-list entry depends on how Kallisto was compiled; this node never asks for a D-list.
+                return True
+            position += 2 * word.size
+            nodes = word.unpack_from(data, position)[0]
+            position += word.size
+            for _ in range(nodes):
+                position += kmer
+                position += length.size + length.unpack_from(data, position)[0]
+            targets = count.unpack_from(data, position)[0]
+            position += count.size + targets * length.size
+            for _ in range(targets):
+                position += word.size + word.unpack_from(data, position)[0]
+            position += word.size + word.unpack_from(data, position)[0]
+        except struct.error:
+            position = len(data) + 1
+        if position > len(data):
+            return f"index ends before its last part: {index}"
     return True
 
 
@@ -234,13 +274,15 @@ class KallistoIndexNode(_KallistoCommandNode):
             settings={"kmer": inputs.get("kmer", 31)},
         )
 
-    async def run(self, **kwargs: Any) -> Any:
-        result = await super().run(**kwargs)
-        index = Path(result[0])
-        validation = _validate_kallisto_index(index)
-        if validation is not True:
-            raise RuntimeError(f"Kallisto index output is invalid: {validation}")
-        return result
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Verify before the shared cache is written, not after run() returns."""
+        if outputs:
+            validation = _validate_kallisto_index(outputs[0])
+            if validation is True:
+                validation = _validate_kallisto_index_end(outputs[0], inputs.get("kmer", 31))
+            if validation is not True:
+                raise RuntimeError(f"Kallisto index output is invalid: {validation}")
 
 
 class KallistoQuantNode(_KallistoCommandNode):

@@ -36,7 +36,7 @@ class CsvtkFilter2Node(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
+                'table': ("FILE", {"description": 'Input table file. Lines that start with \'#\' are skipped, a header too; see comment_char. csvtk writes the quotes of a table anew: every cell keeps its value, but "NA" becomes NA. It stops at a quote inside a cell, as in a GTF file, unless csvtk fix-quotes runs before it and csvtk del-quotes after it.'}),
                 "filter": ('STRING', {'description': 'awk-like filter condition. e.g. \'$age>12\' or \'$1 > $3\' or \'$name=="abc"\' or \'$1 % 2 == 0\'. In csvtk 0.31.0 a cell that holds only \'.\' counts as 0, and so does a number smaller than about 5e-17: take out rows with \'.\' first.', 'default': ''}),
             },
             "optional": {

@@ -35,25 +35,29 @@ def _zeroed(before: str, after: str) -> bool:
     return False
 
 
-def _open(path: Path) -> IO[str]:
+class PackedTableError(RuntimeError):
+    """A table is packed in a way that cannot be read here."""
+
+
+def open_table(path: Path, encoding: str = "latin-1", errors: str = "strict") -> IO[str]:
     """The text of a table, packed or not. latin-1 keeps every byte as it is."""
     with path.open("rb") as handle:
         start = handle.read(6)
     if start.startswith(b"\x28\xb5\x2f\xfd"):
-        raise RuntimeError(
+        raise PackedTableError(
             "This table is zstd-compressed, which csvtk round cannot be checked on for cells it turns into 0; "
             "unpack it first"
         )
     opener: Any = next((opener for magic, opener in _PACKED if start.startswith(magic)), open)
-    return opener(path, "rt", encoding="latin-1", newline="")
+    return opener(path, "rt", encoding=encoding, errors=errors, newline="")
 
 
-def _lines(handle: IO[str], comment: str) -> Iterator[str]:
+def table_lines(handle: IO[str], comment: str) -> Iterator[str]:
     """The lines csvtk reads: no empty line and no comment line between two records."""
     quoted = False
     for number, line in enumerate(handle):
         if number == 0:
-            line = line.removeprefix("\xef\xbb\xbf")
+            line = line.removeprefix("\xef\xbb\xbf").removeprefix("\ufeff")
         if not quoted and (not line.rstrip("\r\n") or comment and line.startswith(comment)):
             continue
         quoted ^= line.count('"') % 2 == 1
@@ -66,9 +70,9 @@ def refuse_zeroed_cells(inputs: Mapping[str, Any], output: Path) -> None:
     comment = str(inputs.get("comment_char") or "#")
     # A cell may be longer than the reader takes by default (a sequence).
     csv.field_size_limit(min(sys.maxsize, 2**31 - 1))
-    with _open(Path(str(inputs.get("table", "")))) as table, _open(output) as written:
+    with open_table(Path(str(inputs.get("table", "")))) as table, open_table(output) as written:
         names: list[str] = []
-        rows = zip(csv.reader(_lines(table, comment), delimiter=delimiter),
+        rows = zip(csv.reader(table_lines(table, comment), delimiter=delimiter),
                    csv.reader(written, delimiter=delimiter), strict=False)
         for row, (before, after) in enumerate(rows, start=1):
             names = names or before
