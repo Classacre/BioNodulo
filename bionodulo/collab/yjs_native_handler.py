@@ -279,7 +279,13 @@ async def _get_room(workflow_id: str) -> YRoom:
             log=logger,
         )
         task = asyncio.create_task(room.start(), name=f"bionodulo-yroom-{workflow_id}")
-        await room.started.wait()
+        try:
+            await room.started.wait()
+        except asyncio.CancelledError:
+            # Whoever opened the room left before anybody was in it. No handler
+            # knows it yet, so none would stop it, and it holds no edit to save.
+            task.cancel()
+            raise
         _room_cache[workflow_id] = room
         _room_tasks[workflow_id] = task
         return room
