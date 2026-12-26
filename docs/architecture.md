@@ -207,9 +207,10 @@ a step before it gave something else this time, or without one) works in a new
 folder beside the old one, `<step>-run2`, `-run3` and so on, whenever a stored
 result can lead to the old files: its own, or one stored after the step had
 finished, which may name them, link to them or list them. The log says so, and
-`folder` in the step's entry of `run_metadata.json` names the new folder. A
-subgraph, loop or try/catch node keeps its own folder, because the steps in it
-are judged one by one.
+`folder` in the step's entry of `run_metadata.json` names the new folder, also
+when a later attempt replays the result that was made there. A subgraph, loop
+or try/catch node keeps its own folder, because the steps in it are judged one
+by one.
 
 A run whose folder is already there (a cloud run started again on another
 machine) reads from the cache, once, which folders of all runs the stored

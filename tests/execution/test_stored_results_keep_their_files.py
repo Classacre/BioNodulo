@@ -209,6 +209,39 @@ async def test_a_retried_group_leaves_the_first_result_of_a_step_as_it_was(tmp_p
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("contents", "folder"), [(("one", "two"), "write-run2"), (("one", "two", "one"), None)], ids=["second", "first"]
+)
+async def test_the_record_of_a_replayed_step_names_the_folder_with_its_files(
+    tmp_path: Path, contents: tuple[str, ...], folder: str | None
+) -> None:
+    """The third attempt of the group replays the result of an earlier one, and that one worked in a folder of its own."""
+    executor = executor_for(tmp_path, group_classes(Contents(*contents), attempts=3))
+    group = subgraph("A", GROUP_STEPS, GROUP_EDGES, text="read", file="write")
+    result = await executor.execute("run", {"nodes": [node("policy"), group], "edges": [edge("policy", "A")]})
+
+    assert result["status"] == "completed", result
+    place = tmp_path / "runs" / "run" / "A"
+    written = json.loads((place / "run_metadata.json").read_text(encoding="utf-8"))["nodes"]["write"]
+    assert (written["status"], written.get("folder")) == ("cached", folder)
+    assert Path(result["outputs"]["A"]["file"]).is_relative_to(place / (folder or "write"))
+    assert result["outputs"]["A"]["text"] == contents[-1]
+
+
+@pytest.mark.asyncio
+async def test_a_file_in_the_folder_of_another_step_does_not_make_it_the_folder_of_a_replayed_one(tmp_path: Path) -> None:
+    """The step ``pass`` hands on a file that ``pass-run2`` made, which is another step and not its second run."""
+    classes = {"make": step(write_result), "pass": step(lambda folder, file=None, **_: str(file))}
+    workflow = {"nodes": [node("pass-run2", "make", value="x"), node("pass")], "edges": [edge("pass-run2", "pass", "file")]}
+    for _start in range(2):  # The second one begins again in the folder of the first.
+        result = await executor_for(tmp_path, classes).execute("run", workflow)
+        assert result["status"] == "completed", result
+
+    steps = json.loads((tmp_path / "runs" / "run" / "run_metadata.json").read_text(encoding="utf-8"))["nodes"]
+    assert (steps["pass"]["status"], steps["pass"].get("folder")) == ("cached", None)
+
+
+@pytest.mark.asyncio
 async def test_a_reader_of_the_first_result_never_meets_the_second_one(tmp_path: Path, stored: Stored) -> None:
     """Another branch replayed the first result and reads both of its files over and over while the group runs again."""
     first_is_stored, first_is_read, second_is_made = threading.Event(), threading.Event(), threading.Event()

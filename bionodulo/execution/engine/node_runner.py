@@ -29,6 +29,7 @@ from bionodulo.execution.engine import control_flow
 from bionodulo.execution.engine.artifacts import (
     collect_previews,
     folder_name,
+    later_folder,
     make_step_folder,
     record_run_event,
     registered_previews,
@@ -791,11 +792,15 @@ async def replay_cache_hit(state: RunState, step: NodeStep, marker: dict[str, An
         NODE_CACHE_HIT,
         {"run_id": run_id, "node_id": node_id, "cache_key": step.cache_key, "outputs": cached_outputs},
     )
+    # The files can be those of an earlier attempt that worked beside a still
+    # older result: whoever looks for them by the record needs to know.
+    folder = later_folder(state.run_root, node_id, cached_outputs, state.plan.all_nodes)
     state.record_node(
         node_id,
         {"status": "cached", "cache_key": step.cache_key, "outputs": cached_outputs},
         cache_key=step.cache_key,
         started_at=step.started_at,
+        **({"folder": folder} if folder else {}),
     )
     # Replay pointer: a cached node materialises no files under this run,
     # so consumers that scan the run tree (campaign results, audits) see an

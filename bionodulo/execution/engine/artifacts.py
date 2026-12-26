@@ -6,7 +6,8 @@ import json
 import logging
 import math
 import os
-from collections.abc import Iterator
+import re
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -176,6 +177,22 @@ def iter_output_paths(outputs: dict[str, Any]) -> Iterator[tuple[str, Path]]:
         for item in value if isinstance(value, (list, tuple)) else [value]:
             if isinstance(item, (str, Path)) and path_exists(Path(item)):
                 yield str(port), Path(item)
+
+
+def later_folder(root: Path, node_id: str, outputs: dict[str, Any], other_steps: Iterable[str]) -> str | None:
+    """The name of the second or later folder (:func:`folder_name`) of a step in *root* that its *outputs* name files in.
+
+    None when they lie in its first folder or somewhere else, and for a
+    folder that belongs to one of *other_steps*, which can have such an id.
+    """
+    taken = {step_id.casefold() for step_id in other_steps}
+    for _port, path in iter_output_paths(outputs):
+        if not path.is_relative_to(root):
+            continue
+        name = next(iter(path.relative_to(root).parts), "")
+        if re.fullmatch(re.escape(node_id) + r"-run\d+", name) and name.casefold() not in taken:
+            return name
+    return None
 
 
 def _file_previews(node_id: str, outputs: dict[str, Any]) -> list[dict[str, Any]]:
