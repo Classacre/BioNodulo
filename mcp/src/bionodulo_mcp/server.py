@@ -1010,6 +1010,15 @@ def plan_cloud_run(workflow_id: str) -> str:
 
 def main() -> None:
     import argparse
+    import io
+    import sys
+
+    # On Windows a pipe takes the code page of the system, and the paths that
+    # "install" prints hold the person's name: a letter the code page has no
+    # code for is escaped, instead of ending the registration half-way.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
 
     parser = argparse.ArgumentParser(
         prog="bionodulo-mcp",

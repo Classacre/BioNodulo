@@ -8,6 +8,7 @@ release publishes, never "latest".
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import os
@@ -22,7 +23,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from bionodulo.execution.line_reader import iter_lines
-from bionodulo.execution.subprocess_runner import sanitized_parent_env
+from bionodulo.execution.subprocess_runner import sanitized_parent_env, working_folder
 
 logger = logging.getLogger(__name__)
 
@@ -63,10 +64,16 @@ _USER_AGENT = "BioNodulo-runtime-installer"
 
 _VERSION_RE = re.compile(r"\bpixi\s+v?(\d+\.\d+\.\d+\S*)")
 
-# Version per (binary path, mtime, size), so each binary is asked once.
-_VERSIONS: dict[tuple[str, int, int], str | None] = {}
+# Answers per (binary path, mtime, size), so each binary is asked once.
+_BinaryKey = tuple[str, int, int]
+_VERSIONS: dict[_BinaryKey, str | None] = {}
+_STARTS: dict[_BinaryKey, bool] = {}
 _VERSIONS_GUARD = threading.Lock()
 _WARNED: set[tuple[str, str]] = set()
+_INSTALLING = threading.Lock()
+# How long a freshly written program may take to answer: a virus scanner reads
+# all of it before its first start.
+_FIRST_START_SECONDS = 120
 
 
 def _normalise_machine(machine: str) -> str:
@@ -87,12 +94,11 @@ def _pixi_download_url(asset: str) -> str:
     return f"https://github.com/prefix-dev/pixi/releases/download/v{PIXI_VERSION}/{asset}"
 
 
-def _extract_pixi(archive: Path, bin_path: Path) -> None:
-    """Extract the single pixi executable from `archive` to `bin_path`."""
+def _extract_pixi(archive: Path, wanted: str, destination: Path) -> None:
+    """Write the executable called *wanted* (pixi or pixi.exe) in *archive* to *destination*."""
     import tarfile
     import zipfile
 
-    wanted = bin_path.name  # pixi or pixi.exe
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive) as zf:
             member = next(
@@ -102,7 +108,7 @@ def _extract_pixi(archive: Path, bin_path: Path) -> None:
             if member is None:
                 raise RuntimeError(f"{wanted} not found inside {archive.name}")
             with zf.open(member) as src:
-                bin_path.write_bytes(src.read())
+                destination.write_bytes(src.read())
         return
 
     with tarfile.open(archive, "r:gz") as tf:
@@ -114,7 +120,7 @@ def _extract_pixi(archive: Path, bin_path: Path) -> None:
         extracted = tf.extractfile(tar_member)
         if extracted is None:
             raise RuntimeError(f"could not read {wanted} from {archive.name}")
-        bin_path.write_bytes(extracted.read())
+        destination.write_bytes(extracted.read())
 
 
 def managed_pixi_root() -> Path:
@@ -136,14 +142,78 @@ def get_pixi_path() -> Path | None:
     if sys_path:
         return Path(sys_path)
     managed = managed_pixi_path()
-    if managed.exists():
-        return managed
-    return None
+    return managed if _is_whole(managed) else None
 
 
 def is_pixi_installed() -> bool:
     """Whether pixi is available on PATH or in the managed location."""
     return get_pixi_path() is not None
+
+
+def _binary_key(pixi: Path) -> _BinaryKey | None:
+    try:
+        stat = pixi.stat()
+    except OSError:
+        return None
+    return str(pixi), stat.st_mtime_ns, stat.st_size
+
+
+def _is_whole(managed: Path) -> bool:
+    """Whether the program in the managed location is there and works.
+
+    An installation writes its version marker last, so a copy with a marker was
+    written to its end. One without is somebody's own pixi (its installer uses
+    the same folder), or half a file that an earlier release of BioNodulo left
+    when it was cut off: it is asked, once.
+    """
+    key = _binary_key(managed)
+    if key is None:
+        return False
+    if _read_version_marker(managed) is not None:
+        return True
+    with _VERSIONS_GUARD:
+        if key in _STARTS:
+            return _STARTS[key]
+    starts = _start_problem(managed, timeout=10) is None
+    with _VERSIONS_GUARD:
+        _STARTS[key] = starts
+    return starts
+
+
+def _start_problem(pixi: Path, timeout: float) -> str | None:
+    """Why the program at *pixi* does not start, or None. One that is only slow to answer passes."""
+    try:
+        completed = subprocess.run(
+            [str(pixi), "--version"], stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
+            env=sanitized_parent_env(),
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    except OSError as exc:
+        return str(exc)
+    return None if completed.returncode == 0 else f"it ended with exit code {completed.returncode}"
+
+
+def _forget_managed_copy(pixi: Path) -> None:
+    """Take the word of the version marker back: a managed copy that did not start is asked again.
+
+    Until it answers it counts as not installed, so the app offers the
+    installation again instead of calling it done.
+    """
+    if pixi != managed_pixi_path():
+        return
+    from bionodulo.manager.diagnostics import invalidate_host_diagnostics
+
+    try:
+        (pixi.parent / _VERSION_MARKER).unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("Could not remove the version marker of %s: %s", pixi, exc)
+    key = _binary_key(pixi)
+    if key is not None:
+        with _VERSIONS_GUARD:
+            _VERSIONS.pop(key, None)
+            _STARTS.pop(key, None)
+    invalidate_host_diagnostics()
 
 
 def pixi_version(pixi: Path) -> str | None:
@@ -152,11 +222,9 @@ def pixi_version(pixi: Path) -> str | None:
     The managed copy says so in its version marker; any other binary is asked
     once (per path, size and modification time).
     """
-    try:
-        stat = pixi.stat()
-    except OSError:
+    key = _binary_key(pixi)
+    if key is None:
         return None
-    key = (str(pixi), stat.st_mtime_ns, stat.st_size)
     with _VERSIONS_GUARD:
         if key in _VERSIONS:
             return _VERSIONS[key]
@@ -218,6 +286,10 @@ def install_managed_pixi(
 ) -> bool:
     """Install pixi :data:`PIXI_VERSION` to the managed location.
 
+    The program is written under another name and gets its own only once it is
+    whole and has started, so an installation that is cut off leaves nothing
+    that looks like one, and a copy that was there stays until then.
+
     Args:
         prefix: Override the installation prefix.
         force: Re-install even if already present.
@@ -226,10 +298,12 @@ def install_managed_pixi(
     Returns:
         True if installation succeeded or was already present.
     """
-    root = prefix or managed_pixi_root()
-    bin_path = root / _PIXI_BIN
+    with _INSTALLING:
+        return _install_managed_pixi((prefix or managed_pixi_root()) / _PIXI_BIN, force, emit)
 
-    if bin_path.exists() and not force:
+
+def _install_managed_pixi(bin_path: Path, force: bool, emit: EmitCallback | None) -> bool:
+    if bin_path.exists() and not force and _start_problem(bin_path, _FIRST_START_SECONDS) is None:
         logger.info("pixi already installed at %s", bin_path)
         _emit_log(emit, "info", f"pixi already installed at {bin_path}")
         return True
@@ -261,6 +335,9 @@ def install_managed_pixi(
 
     url = _pixi_download_url(asset)
     archive = bin_path.parent / asset
+    # Ends in .exe where the program does: Windows starts nothing else.
+    partial = bin_path.with_name(f"{bin_path.stem}.partial{bin_path.suffix}")
+    marker = bin_path.parent / _VERSION_MARKER
     try:
         import urllib.request
 
@@ -283,21 +360,21 @@ def install_managed_pixi(
 
         archive.write_bytes(payload)
         _emit_log(emit, "info", "Extracting pixi ...")
-        _extract_pixi(archive, bin_path)
-
-        if bin_path.exists():
-            if platform.system() != "Windows":
-                bin_path.chmod(0o755)
-            (bin_path.parent / _VERSION_MARKER).write_text(f"{PIXI_VERSION}\n", encoding="ascii")
-            msg = f"pixi {PIXI_VERSION} installed successfully at {bin_path}"
-            logger.info(msg)
-            _emit_log(emit, "success", msg)
-            return True
-
-        err = f"pixi binary not found after installation: {bin_path}"
-        logger.error(err)
-        _emit_log(emit, "error", err)
-        return False
+        _extract_pixi(archive, bin_path.name, partial)
+        if platform.system() != "Windows":
+            partial.chmod(0o755)
+        problem = _start_problem(partial, _FIRST_START_SECONDS)
+        if problem is not None:
+            raise RuntimeError(f"the downloaded program does not start on this computer ({problem})")
+        # The marker speaks for the program beside it, so it goes before and
+        # comes after.
+        marker.unlink(missing_ok=True)
+        os.replace(partial, bin_path)
+        marker.write_text(f"{PIXI_VERSION}\n", encoding="ascii")
+        msg = f"pixi {PIXI_VERSION} installed successfully at {bin_path}"
+        logger.info(msg)
+        _emit_log(emit, "success", msg)
+        return True
 
     except Exception as exc:
         err = f"Failed to install pixi: {exc}"
@@ -305,7 +382,9 @@ def install_managed_pixi(
         _emit_log(emit, "error", err)
         return False
     finally:
-        archive.unlink(missing_ok=True)
+        for leftover in (archive, partial):
+            with contextlib.suppress(OSError):
+                leftover.unlink(missing_ok=True)
 
 
 def host_conda_subdir() -> str:
@@ -522,7 +601,7 @@ async def _run_pixi(
     try:
         proc = await asyncio.create_subprocess_exec(
             str(pixi), *args,
-            cwd=str(env_dir),
+            cwd=working_folder(env_dir),
             env=sanitized_parent_env(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -535,6 +614,9 @@ async def _run_pixi(
         return False, f"pixi {command} timed out after {timeout}s"
     except FileNotFoundError:
         return False, "pixi executable not found"
+    except OSError as exc:
+        await asyncio.to_thread(_forget_managed_copy, pixi)
+        return False, f"pixi at {pixi} could not be started: {exc}. Install pixi again, then repeat this step."
 
     if returncode == 0:
         return True, done_message
