@@ -59,6 +59,17 @@ runs in a named Pixi environment inside the same workflow bundle, listed in
 `bionodulo/environments/tool_versions.py`. Two steps of one workflow can
 therefore use two releases of the same tool.
 
+A tool that cannot be installed beside samtools and bcftools, which nearly
+every workflow has in its common environment, also runs in a named environment,
+with the shared version: VEP, Prokka and about twenty others, listed in
+`TOOLS_APART_FROM_SAMTOOLS` in the same file. The solver decides who belongs
+there; `tests/environments/test_tools_beside_samtools.py` holds the list to its
+recorded answers and says when a node needs a line or no longer needs it.
+
+A step in a named environment finds only the programs of its own packages, not
+those another step of the workflow brought. A program its command calls belongs
+to the packages the node names.
+
 So, to give a node another release of its tool:
 
 1. Name that version in one of the fields above.
@@ -106,8 +117,9 @@ weekly check.
 
 `python scripts/check_node_environments.py --write-names` asks the solver
 whether every node can get its packages, and whether every named environment
-can be installed with all of its nodes in one workflow, and records the package
-names and the exact versions it found; the tests in
+can be installed with all of its nodes in one workflow, and whether the tools of
+the common environment stand beside samtools and bcftools, and records the
+package names, the exact versions and those answers; the tests in
 `tests/environments/` hold every node to them without a network, and the weekly
 `audit.yml` runs the same check. An environment the solver has not been asked
 about is offered for `linux-64` only, so a pin added here takes nothing away on
