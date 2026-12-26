@@ -4,15 +4,22 @@ A tool node is written and checked against one release of its tool. Where the
 version the node names is not the one the whole app shares
 (``PACKAGE_MIN_VERSIONS`` in ``constants``), the node runs in a named Pixi
 environment of its own inside the same workflow bundle, so two nodes of one
-workflow can use two releases of the same tool.
+workflow can use two releases of the same tool. So does a node whose tool has
+the shared version but cannot be installed beside samtools and bcftools, which
+stand in the common environment of nearly every workflow.
 
-Three tables say it, and nothing else:
+Four tables say it, and nothing else:
 
 ``TOOL_ENVIRONMENT_VERSIONS``
     What one such environment pins. The first package of an entry is the
     tool the environment exists for; the rest are helpers it needs in a
     version of their own, each with the reason above it. A helper that is not
     named here keeps the app's one version.
+
+``TOOLS_APART_FROM_SAMTOOLS``
+    The part of that table for the tools that cannot stand beside samtools
+    and bcftools. ``scripts/check_node_environments.py`` asks the solver, and
+    a test holds this list to its answers.
 
 ``TOOL_ENVIRONMENTS``
     Which environment a tool belongs to, derived from the first package of
@@ -33,12 +40,41 @@ import from ``constants``.
 """
 from __future__ import annotations
 
+# Tools in the version the app shares that the solver refuses beside samtools
+# and bcftools. bcftools 1.24 needs zlib 1.3.2; all but three of these, or the
+# perl or Python they run on, are built for an older one. Cactus, canu and
+# OpenMS need other releases of further libraries the two bring.
+TOOLS_APART_FROM_SAMTOOLS: dict[str, dict[str, str]] = {
+    "bakta": {"bakta": "==1.9.4"},
+    "berokka": {"berokka": "==0.2.3"},
+    "bigscape": {"bigscape": "==1.1.9"},
+    "breseq": {"breseq": "==0.35.5"},
+    "cactus": {"cactus": "==2.9.9"},
+    "canu": {"canu": "==2.3"},
+    "centrifuge": {"centrifuge": "==1.0.4_beta"},
+    "comebin": {"comebin": "==1.0.4"},
+    "eggnog-mapper": {"eggnog-mapper": "==2.1.14"},
+    "ensembl-vep": {"ensembl-vep": "==113.4"},
+    "export2graphlan": {"export2graphlan": "==0.20"},
+    "fargene": {"fargene": "==0.1"},
+    "graphlan": {"graphlan": "==1.1.3"},
+    "mlst": {"mlst": "==2.22.0"},
+    "openms": {"openms": "==3.5.0"},
+    "panaroo": {"panaroo": "==1.5.0"},
+    "perl-bioperl": {"perl-bioperl": "==1.7.8"},
+    "preseq": {"preseq": "==3.2.0"},
+    "prokka": {"prokka": "==1.15.6"},
+    "seqsero2": {"seqsero2": "==1.3.2"},
+    "ucsc-bedgraphtobigwig": {"ucsc-bedgraphtobigwig": "==455"},
+}
+
 # Environment -> the versions it pins, the tool first. Exact versions are
 # written with "==": pixi warns that a bare "9.5" "will result in an error" in
 # a future release. The bare ones in PACKAGE_MIN_VERSIONS stay as they are --
 # their text is part of the environment ids the committed template locks were
 # made from.
 TOOL_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
+    **TOOLS_APART_FROM_SAMTOOLS,
     "abricate": {"abricate": "==1.4.0"},
     "abritamr": {"abritamr": "==1.3.0"},
     "adapterremoval": {"adapterremoval": "==2.3.4"},

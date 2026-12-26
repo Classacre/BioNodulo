@@ -39,6 +39,8 @@ PINNED = {
         "url": "https://github.com/ablab/quast.git",
         "commit": "c3eb988a2fa8a815e1b0bfff55a58cb8d6ff0152",
         "documentation": "https://github.com/ablab/quast/tree/quast_5.3.0",
+        # QUAST imports distutils, which only setuptools still has.
+        "beside": {"setuptools": "80.10.2"},
     },
 }
 
@@ -131,16 +133,17 @@ def test_assembly_ids_are_owned_by_focused_modules() -> None:
 
 
 @pytest.mark.parametrize("node,expected", list(PINNED.items()))
-def test_assembly_contracts_are_pinned_to_audited_releases(node: type[CommandNode], expected: dict[str, str]) -> None:
+def test_assembly_contracts_are_pinned_to_audited_releases(node: type[CommandNode], expected: dict[str, Any]) -> None:
+    beside = expected.get("beside", {})
     assert node.NODE_ID == expected["node_id"]
     assert node.VERSION == expected["version"]
     assert node.BIOCONDA_VERSION == expected["version"]
-    assert node.REQUIRED_CONDA_PACKAGES == [expected["package"]]
+    assert node.REQUIRED_CONDA_PACKAGES == [expected["package"], *beside]
     assert node.REQUIRED_EXECUTABLES == [expected["executable"]]
     assert node.GIT_URL == expected["url"]
     assert node.GIT_COMMIT == expected["commit"]
     assert node.DOCUMENTATION_URL == expected["documentation"]
-    assert node.CONDA_PACKAGE_CONSTRAINTS == {expected["package"]: expected["version"]}
+    assert node.CONDA_PACKAGE_CONSTRAINTS == {expected["package"]: expected["version"], **beside}
     assert node.PACKAGE_CONSTRAINTS == (f"{expected['package']}=={expected['version']}",)
     assert "non-zero" in node.EXIT_SEMANTICS
     assert node.SHELL is False
