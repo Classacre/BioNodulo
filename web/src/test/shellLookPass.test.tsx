@@ -201,7 +201,7 @@ describe('the failed run toast', () => {
     const toast = [...shown.values()].find(candidate => candidate.tone === 'error')!;
     expect(toast.actions?.map(action => action.label)).toEqual(['Show node', 'Show log', 'Copy error']);
     toast.actions![0].onClick(toast.id);
-    expect(showNode).toHaveBeenCalledWith('math');
+    expect(showNode).toHaveBeenCalledWith('math', 'r1');
     toast.actions![1].onClick(toast.id);
     expect(showConsole).toHaveBeenCalledExactlyOnceWith('r1', 'math');
     toast.actions![2].onClick(toast.id);

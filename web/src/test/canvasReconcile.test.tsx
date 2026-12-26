@@ -9,7 +9,7 @@ import { getHelperLines } from '../components/canvas/helperLineCalc';
 // The canvas loads the node log on first use. Under load that takes longer than the second a case waits for it.
 import '../components/canvas/NodeLogsPopover';
 import { workflowDocuments } from '../features/workflow/documents';
-import { nodeDownloadProgressAtom } from '../state/runAtoms';
+import { nodeDownloadKey, nodeDownloadProgressAtom } from '../state/runAtoms';
 import { canvasRunScopeAtom, setRuns } from '../state/runs';
 import { resetSubgraphNavAtom } from '../state/subgraphNav';
 import { installTestCommands } from './helpers/commands';
@@ -190,9 +190,13 @@ describe('canvas reconcile', () => {
   it('draws a download bar on the downloading node only', async () => {
     const view = render(canvas({ nodes: [node('a', 0, 0), node('b', 300, 0)] }));
     await screen.findAllByText('Trim');
+    act(() => setRuns([{
+      run_id: 'r1', workflow_id: 'wf-reconcile', workflow_name: 'Reconcile', status: 'running', execution_plan: ['a', 'b'],
+      node_statuses: [{ node_id: 'a', status: 'running' }], node_outputs: {}, previews: {}, artifacts: {},
+    } as RunRecord]));
     const rendersOfB = widgetRenders.get('b');
 
-    act(() => getDefaultStore().set(nodeDownloadProgressAtom, { a: { downloaded: 50, total: 100 } }));
+    act(() => getDefaultStore().set(nodeDownloadProgressAtom, { [nodeDownloadKey('r1', 'a')]: { downloaded: 50, total: 100 } }));
 
     const bar = await waitFor(() => {
       const found = view.container.querySelector('.bio-node[data-node-id="a"] [role="progressbar"]');

@@ -23,7 +23,7 @@ export const hostStatusAtom = atom<HostStatus | null>(null);
 
 
 /**
- * Per-node download progress, keyed by node id.
+ * Download progress of the steps of a run, keyed by nodeDownloadKey.
  *
  * Fetching a remote input used to be invisible on the canvas -- the only signal
  * was a toast in the corner, far from the node actually doing the work. Toasts
@@ -40,3 +40,8 @@ export interface NodeDownloadProgress {
 }
 
 export const nodeDownloadProgressAtom = atom<Record<string, NodeDownloadProgress>>({});
+
+/** A step of one run: two workflows with the same node ids may download at the same time. */
+export function nodeDownloadKey(runId: string, nodeId: string): string {
+  return `${runId}/${nodeId}`;
+}
