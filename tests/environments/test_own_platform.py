@@ -20,6 +20,7 @@ import sys
 import time
 import tomllib
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -28,6 +29,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from bionodulo.environments import lockfiles, pixi, provision, store
+from bionodulo.environments.custom_steps import NamedVersion, named_versions_note
 from bionodulo.environments.lockfiles import (
     environment_lock_available,
     materialize_committed_environment,
@@ -366,6 +368,22 @@ async def test_every_tool_in_the_way_is_named_in_every_environment(
     assert steps[-1] == provision.FINDING_REFUSED_TOOLS
     assert store.remembered_refusal(tmp_path, ARM) == [list(group) for group in result.refused_tools]
     assert store.remembered_refusal(tmp_path, "osx-64") == []
+
+
+@pytest.mark.asyncio
+async def test_a_version_of_a_person_s_own_step_is_asked_for_and_explained(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    solver = _Pixi(monkeypatch, missing=("manta", "seqkit"))
+    own = (NamedVersion("default", "seqkit", "==0.1", ("my_step",)), NamedVersion("manta", "manta", "==9.9", ("my_step",)))
+
+    result = await provision.provision(replace(OWN_TOOLS, named_versions=own), tmp_path, allow_solve=True)
+
+    assert result.refused_tools == (("seqkit 0.1",), ("manta 9.9",))
+    assert [manifest["dependencies"].get("seqkit", "left out") for manifest in solver.solved] == [
+        "==0.1", "==0.1", "left out", "left out",
+    ]
+    assert result.message == f"{pixi.explain_refused_tools(result.refused_tools, ARM)} {named_versions_note(own)}"
 
 
 @pytest.mark.asyncio

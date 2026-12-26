@@ -68,6 +68,22 @@ function LanguageRow({ row }: CustomRowProps) {
 
 const isBuiltInPalette = (id: string) => BUILT_IN_PALETTES.some(palette => palette.id === id);
 
+/** A theme file's colours of one mode: a text for each token it names. */
+const isTokenSet = (tokens: unknown) => typeof tokens === 'object' && tokens !== null && !Array.isArray(tokens)
+  && Object.values(tokens).every(color => typeof color === 'string');
+
+/**
+ * The colours that stand for a theme in the list: those it names, else its
+ * own accent, canvas and surface, as in a theme made here. A file made by hand
+ * can lack them, and so can a theme that was saved from one.
+ */
+function palettePreview(palette: ThemePalette): string[] {
+  const named: unknown = palette.preview;
+  if (Array.isArray(named) && named.length > 0 && named.every(color => typeof color === 'string')) return named;
+  const { accent, canvas, surface } = completePalette(palette)[palette.mode === 'dark' ? 'dark' : 'light'];
+  return [accent, canvas, surface];
+}
+
 function PaletteRow({ row }: CustomRowProps) {
   const { t } = useTranslation();
   const { paletteId, palettes, setPalette, resetPalette } = usePaletteTheme();
@@ -86,7 +102,9 @@ function PaletteRow({ row }: CustomRowProps) {
   const importPalette = async (file: File) => {
     try {
       let palette = JSON.parse(await file.text()) as ThemePalette;
-      if (!palette.id || !palette.name || !palette.light || !palette.dark) throw new Error(t('settings.appearance.invalidPaletteFile'));
+      if (!palette?.id || !palette.name || typeof palette.id !== 'string' || typeof palette.name !== 'string'
+        || !isTokenSet(palette.light) || !isTokenSet(palette.dark)) throw new Error(t('settings.appearance.invalidPaletteFile'));
+      palette = { ...palette, preview: palettePreview(palette) };
       // Under the id of a built-in theme that theme would be shown in its place.
       if (isBuiltInPalette(palette.id)) palette = { ...palette, base: palette.id, id: `${palette.id}-copy` };
       addCustomPalette(palette);
@@ -125,7 +143,7 @@ function PaletteRow({ row }: CustomRowProps) {
           >
             <span>{paletteDisplayName(palette, t)}</span>
             <span className="palette-swatches">
-              {palette.preview.map(color => <i key={color} style={{ background: color }} />)}
+              {palettePreview(palette).map((color, index) => <i key={index} style={{ background: color }} />)}
             </span>
           </button>
         ))}

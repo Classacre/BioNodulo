@@ -18,12 +18,15 @@
 // field typed in and emptied again unsets the parameter, as emptying it on the
 // node does, and says so; a text that is no value for one of the nodes gets
 // its reason under the field, and nothing is applied until it is right. A
+// password or a key is hidden, the value the nodes hold as well as the one
+// typed, which its Show button shows, as on the node. A
 // parameter that a link feeds on some of the nodes is not changed there, and
 // says so; one that a link feeds on all of them is not offered.
 
 import { useId, useMemo, useRef, useState, type ChangeEvent, type FocusEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
+import SecretField from '../canvas/SecretField';
 import { Dialog } from '../ui/Dialog';
 import {
   sharedParams, typedErrorText, typedTogether, type BulkField, type BulkParam, type TypedValue,
@@ -33,6 +36,7 @@ import type { ObjectInfo, WorkflowNode } from '../../types';
 import { gathersLinks } from '../../utils/inputLinks';
 import { choiceText } from '../../utils/nodeLayout';
 import { severalText } from '../../utils/paramValidation';
+import { isSecretInput } from '../../utils/secretInputs';
 import '../../i18n/locales/en-surfaces/paramBulk';
 
 interface BulkParamModalProps {
@@ -53,12 +57,19 @@ function describeValue({ current, spec }: BulkField): string {
   return choiceText(spec, current);
 }
 
+/** Stands for a password or a key that the nodes hold. */
+const HIDDEN_VALUE = '\u2022'.repeat(8);
+
+const isSecret = ({ key, fields }: BulkParam) => fields.some(({ spec }) => isSecretInput(key, spec));
+
 /** What the field shows before anything is typed: the value the nodes have in common, or that they differ. */
-function placeholderOf({ fields }: BulkParam, t: TFunction): string {
+function placeholderOf(param: BulkParam, t: TFunction): string {
+  const { fields } = param;
   const shown = fields.map(describeValue);
   if (shown.some(text => text !== shown[0])) return t('paramBulk.variesPlaceholder');
   const unset = fields.every(field => field.optional && (field.current === undefined || field.current === null));
-  return unset ? t('canvas.field.useToolDefault') : shown[0];
+  if (unset) return t('canvas.field.useToolDefault');
+  return shown[0] && isSecret(param) ? HIDDEN_VALUE : shown[0];
 }
 
 type Results = ReadonlyMap<string, TypedValue>;
@@ -94,6 +105,8 @@ export default function BulkParamModal({ nodes, objectInfo, linked = NONE_LINKED
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   // The fields left after an edit: from then on a reason shows, and follows the text.
   const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
+  // The passwords and keys whose text is shown as it is typed.
+  const [secretsShown, setSecretsShown] = useState<Readonly<Record<string, boolean>>>({});
   const isTouched = (key: string) => Object.prototype.hasOwnProperty.call(drafts, key);
   const edited = shared.filter(param => isTouched(param.key));
   const read = readDrafts(nodes, edited, drafts);
@@ -156,12 +169,14 @@ export default function BulkParamModal({ nodes, objectInfo, linked = NONE_LINKED
             const reason = settled.has(key) ? reasons.get(key) ?? null : null;
             const reasonId = `${id}-${index}`;
             const several = param.fields.some(({ spec }) => gathersLinks(spec));
+            const secret = isSecret(param);
+            const secretShown = Boolean(secretsShown[key]);
             const named = param.fields.every(({ spec }) => spec?.option_labels) ? param.fields[0].spec : undefined;
             const described = [reason && reasonId, several && `${reasonId}-hint`].filter(Boolean).join(' ');
             const props = {
               id: `${reasonId}-field`,
               name: key,
-              autoComplete: 'off',
+              autoComplete: secret ? 'new-password' : 'off',
               spellCheck: false,
               className: 'text-input',
               value: drafts[key] ?? '',
@@ -176,6 +191,8 @@ export default function BulkParamModal({ nodes, objectInfo, linked = NONE_LINKED
               onBlur: (e: FocusEvent) => { if (touched && !(e.relatedTarget instanceof HTMLButtonElement)) settle([key]); },
               style: { width: '100%', minWidth: 0, boxSizing: 'border-box', ...(reason ? { borderColor: 'var(--danger)' } : {}) } as const,
             };
+            const control = several ? <textarea {...props} rows={(props.value || props.placeholder).split('\n').length} wrap="off" />
+              : <input {...props} type={secret && !secretShown ? 'password' : 'text'} list={named && `${reasonId}-names`} />;
             return (
               <div
                 key={key}
@@ -184,8 +201,11 @@ export default function BulkParamModal({ nodes, objectInfo, linked = NONE_LINKED
                 <label htmlFor={`${reasonId}-field`} style={{ minWidth: 0 }}>
                   <code style={{ fontSize: 12, color: 'var(--text)', overflowWrap: 'anywhere' }}>{key}</code>
                 </label>
-                {several ? <textarea {...props} rows={(props.value || props.placeholder).split('\n').length} wrap="off" />
-                  : <input {...props} type="text" list={named && `${reasonId}-names`} />}
+                {secret ? (
+                  <SecretField label={key} shown={secretShown} onShow={show => setSecretsShown(prev => ({ ...prev, [key]: show }))}>
+                    {control}
+                  </SecretField>
+                ) : control}
                 {named && (
                   <datalist id={`${reasonId}-names`}>
                     {named.options?.map(option => <option key={option} value={choiceText(named, option)} />)}

@@ -16,11 +16,12 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
 from bionodulo.environments import pixi
+from bionodulo.environments.custom_steps import named_versions_note
 from bionodulo.environments.lockfiles import (
     is_env_ready,
     is_environment_manifest_current,
@@ -96,7 +97,11 @@ async def solve_lock(
     platform: str = DEFAULT_LOCK_PLATFORM,
     explain: Callable[[Sequence[str]], str] = pixi.explain_incompatible_tools,
 ) -> tuple[bool, str]:
-    """Write the canonical manifest of *plan* for *platform* into *env_dir* and solve its lock with pixi."""
+    """Write the canonical manifest of *plan* for *platform* into *env_dir* and solve its lock with pixi.
+
+    The message of a failed solve starts with the versions that custom steps
+    name, with their steps: pixi knows the packages only.
+    """
     env_dir = Path(env_dir)
     if not is_environment_manifest_current(env_dir, plan, platform):
         _step(on_step, GENERATING_MANIFEST)
@@ -105,7 +110,9 @@ async def solve_lock(
         # must be solved for exactly this one.
         (env_dir / "pixi.lock").unlink(missing_ok=True)
     _step(on_step, LOCKING_DEPENDENCIES)
-    return await pixi.run_pixi_lock(env_dir, emit=emit, job_id=job_id, explain=explain)
+    ok, message = await pixi.run_pixi_lock(env_dir, emit=emit, job_id=job_id, explain=explain)
+    note = "" if ok else named_versions_note(plan.named_versions)
+    return ok, f"{note}\n{message}" if note else message
 
 
 async def tools_refused_for(plan: WorkflowEnvironmentPlan, platform: str) -> tuple[tuple[str, ...], ...]:
@@ -123,9 +130,11 @@ async def tools_refused_for(plan: WorkflowEnvironmentPlan, platform: str) -> tup
         for environment in plan.environment_names:
             packages = plan.packages_for(environment)
             while packages and time.monotonic() < end:
-                part = (
-                    WorkflowEnvironmentPlan(packages) if environment == "default"
-                    else WorkflowEnvironmentPlan((), ((environment, packages),))
+                is_default = environment == "default"
+                part = replace(
+                    plan,
+                    default_packages=packages if is_default else (),
+                    named_environments=() if is_default else ((environment, packages),),
                 )
                 (Path(folder) / "pixi.toml").write_text(manifest_text(part, [platform]), encoding="utf-8")
                 (Path(folder) / "pixi.lock").unlink(missing_ok=True)
@@ -213,7 +222,8 @@ async def provision(
             if own and (ok or refused):
                 remember_refusal(env_dir, platform, refused)
             if refused:
-                return ProvisionResult(False, pixi.explain_refused_tools(refused, platform), refused_tools=refused)
+                sentences = (pixi.explain_refused_tools(refused, platform), named_versions_note(plan.named_versions))
+                return ProvisionResult(False, " ".join(filter(None, sentences)), refused_tools=refused)
             if not ok:
                 return ProvisionResult(False, message)
         if is_env_ready(env_dir, plan.environment_names):

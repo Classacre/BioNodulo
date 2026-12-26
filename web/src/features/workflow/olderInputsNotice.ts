@@ -6,6 +6,7 @@ import { toast } from '../../state/notifications';
 import type { ObjectInfo } from '../../types';
 import { choiceText } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
+import { REDACTED } from '../../utils/redaction';
 import { nodeTitleOf } from '../issues/graphChecks';
 import { specOf, type TwoValues } from './olderInputs';
 
@@ -14,7 +15,7 @@ export function tellOfTwoValues(id: string, name: string, told: readonly TwoValu
   const settings = told.map(({ node, input, counts, other }) => {
     const meta = objectInfo[node.type];
     const spec = specOf(meta, input);
-    const text = (value: unknown) => (value === undefined ? i18n.t('olderInputs.link') : choiceText(spec, value));
+    const text = (value: unknown) => (value === undefined ? i18n.t('olderInputs.link') : spec?.password ? REDACTED : choiceText(spec, value));
     return i18n.t('olderInputs.setting', {
       step: nodeTitleOf(node, meta), input: paramLabel(input, spec), value: text(counts), other: text(other),
     });

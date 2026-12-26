@@ -249,6 +249,55 @@ describe('SettingsPanel shell i18n', () => {
     }
   });
 
+  it('gives a theme file without preview colours the theme\'s own, and refuses one whose colours are none', async () => {
+    const { default: SettingsPanel } = await import('../components/panels/SettingsPanel');
+    const { applyPalette, getActivePaletteId, listPalettes, removeCustomPalette, setActivePaletteId } = await import('../state/palettes');
+    const { getNotificationsSnapshot } = await import('../state/notifications');
+    const theme = { id: 'by-hand', name: 'By hand', mode: 'dark', light: {}, dark: { accent: '#ff8800', canvas: '#101010', surface: '#202020' } };
+    const importTheme = (file: unknown) => fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File([JSON.stringify(file)], 'theme.palette.json', { type: 'application/json' })] },
+    });
+
+    try {
+      render(<SettingsPanel onClose={() => undefined} />);
+      importTheme(theme);
+      await waitFor(() => expect(getActivePaletteId()).toBe('by-hand'));
+      expect(listPalettes().find(palette => palette.id === 'by-hand')?.preview).toEqual(['#ff8800', '#101010', '#202020']);
+      expect(screen.getByRole('button', { name: 'By hand' }).querySelectorAll('.palette-swatches i')).toHaveLength(3);
+
+      for (const broken of [null, { ...theme, id: 'broken', dark: { accent: 5 } }, { ...theme, id: 'broken', name: { en: 'x' } }, { ...theme, id: 'broken', light: 'white' }]) {
+        loggingMock.logError.mockClear();
+        importTheme(broken);
+        await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('settings.palette.import', expect.any(Error)));
+        expect(getNotificationsSnapshot().at(0)?.message).toBe('Invalid theme file');
+      }
+      expect(listPalettes().some(palette => palette.id === 'broken')).toBe(false);
+      expect(getActivePaletteId()).toBe('by-hand');
+    } finally {
+      act(() => {
+        removeCustomPalette('by-hand');
+        setActivePaletteId('light');
+        applyPalette('light');
+      });
+    }
+  });
+
+  it.each([
+    ['none', undefined], ['an empty list', []], ['a text', '#ff8800'], ['no colours', [{}, 1]],
+  ])('lists a theme that was saved with %s as its preview', async (_name, preview) => {
+    const { default: SettingsPanel } = await import('../components/panels/SettingsPanel');
+    const { addCustomPalette, removeCustomPalette } = await import('../state/palettes');
+    addCustomPalette({ id: 'saved-before', name: 'Saved before', light: { accent: '#ff8800' }, dark: {}, preview } as never);
+    try {
+      render(<SettingsPanel onClose={() => undefined} />);
+      const swatches = screen.getByRole('button', { name: 'Saved before' }).querySelectorAll<HTMLElement>('.palette-swatches i');
+      expect(swatches).toHaveLength(3);
+      expect(swatches[0]).toHaveStyle({ background: '#ff8800' });
+    } finally {
+      act(() => removeCustomPalette('saved-before'));
+    }
+  });
+
   it('logs cache clear failures while preserving the error toast', async () => {
     const { default: SettingsPanel } = await import('../components/panels/SettingsPanel');
     const { getNotificationsSnapshot } = await import('../state/notifications');

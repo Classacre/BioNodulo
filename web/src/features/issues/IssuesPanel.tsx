@@ -51,8 +51,8 @@ function IssueRow({ issue, installing, place, sameReason }: {
       </p>
       {place.length > 0 && <p className="issue-meta">{t('issues.inSubgraph', { path: place.join(' › ') })}</p>}
       {nodes && <p className="issue-meta">{t('issues.neededBy', { nodes })}</p>}
-      {/* A run's log holds the whole of what it said; the reason of a withdrawn step stands nowhere else in the panel, so it is not cut. */}
-      {issue.detail && !sameReason && <p className={issue.kind === 'withdrawn' ? 'issue-meta' : 'issue-detail'}>{issue.detail}</p>}
+      {/* A run's log holds the whole of what it said; why a step was withdrawn and what to do about a tool stand nowhere else, so they are not cut. */}
+      {issue.detail && !sameReason && <p className={issue.kind === 'withdrawn' || issue.kind === 'tools' ? 'issue-meta' : 'issue-detail'}>{issue.detail}</p>}
       {issue.stale && <p className="issue-meta">{t('issues.run.stale')}</p>}
       <div className="issue-actions">
         {located && (

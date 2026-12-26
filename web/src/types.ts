@@ -33,6 +33,8 @@ export interface InputSpec {
   forceInput?: boolean;
   advanced?: boolean;
   multiline?: boolean;
+  /** What is typed is a password or a key and hidden on the screen (components/canvas/SecretField.tsx). */
+  password?: boolean;
   /** The input takes the values of several links (utils/inputLinks.ts). */
   multiple?: boolean;
   display?: 'number' | 'slider' | 'default' | 'color';
