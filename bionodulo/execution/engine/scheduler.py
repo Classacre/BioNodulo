@@ -5,7 +5,14 @@ from __future__ import annotations
 import asyncio
 import os
 from collections import deque
-from typing import Any, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any, TypeVar
+
+_Result = TypeVar("_Result")
+
+# How long an inner run that is over its time limit gets to stop by itself,
+# with its steps recorded, before it is broken off.
+STOP_GRACE_SECONDS = 10.0
 
 
 def detected_vcpus() -> int:
@@ -157,3 +164,50 @@ async def drive_node_scheduler(
         raise
     if error is not None:
         raise error
+
+
+class _OwnCancelEvent(asyncio.Event):
+    """The cancel event of a run inside a step. It is set by itself, and whenever the one of the run around it is."""
+
+    def __init__(self, outer: asyncio.Event | None) -> None:
+        super().__init__()
+        self._outer = outer
+
+    def is_set(self) -> bool:
+        # Asked at once and not when follow() has had its turn: no step may start after a Stop.
+        return super().is_set() or (self._outer is not None and self._outer.is_set())
+
+    async def follow(self) -> None:
+        """Wake whoever waits for this event when the outer one is set."""
+        if self._outer is not None:
+            await self._outer.wait()
+            self.set()
+
+
+async def run_within(
+    seconds: float, outer: asyncio.Event | None, start: Callable[[asyncio.Event], Awaitable[_Result]]
+) -> _Result | None:
+    """The result of the run *start* begins, a run of its own inside a step; None when it took more than *seconds*.
+
+    *start* is given a cancel event for that run alone. It is set when *outer*
+    is, the event of the run around it, and when the time is up; *outer* is
+    never set here, so a run that takes too long is a failure of its step and
+    ends nothing else.
+    """
+    own = _OwnCancelEvent(outer)
+    follower = asyncio.ensure_future(own.follow())
+    run = asyncio.ensure_future(start(own))
+    try:
+        finished, _ = await asyncio.wait({run}, timeout=seconds)
+        if finished:
+            return run.result()
+        own.set()
+        # Its tools are stopped by the event. A body in a worker thread cannot
+        # be, and is not waited for: the run is broken off then.
+        await asyncio.wait({run}, timeout=STOP_GRACE_SECONDS)
+        return None
+    finally:
+        follower.cancel()
+        if not run.done():
+            run.cancel()
+        await asyncio.gather(run, follower, return_exceptions=True)

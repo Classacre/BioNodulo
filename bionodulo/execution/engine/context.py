@@ -23,6 +23,7 @@ from bionodulo.execution.posix_shell import posix_shell_arguments, posix_shell_p
 from bionodulo.execution.subprocess_runner import display_command, run_subprocess
 
 if TYPE_CHECKING:
+    from bionodulo.execution.engine.made_from import FilesRead, FilledIn
     from bionodulo.execution.known_credentials import TypedCredentials
 
 
@@ -52,6 +53,20 @@ class ExecutionContext:
             is or runs in, over all its attempts; handed on to its inner run.
         typed: Hides what a person typed as a credential, for a node that
             writes the record of the run into a file.
+        force: Whether a person asked for a new result of this node: the run
+            goes without the cache, or this node or one around it is forced.
+            A node that runs others itself hands it on to them.
+        input_keys: For a node that runs a workflow, the key of what is linked
+            into each of its inputs (see :mod:`~bionodulo.execution.engine.made_from`).
+        filled_in: What the Sub-Workflow step around this run wrote into its
+            workflow; a node that runs a workflow hands it on.
+        inside: What the steps this node runs itself were made from, by pass,
+            branch or inner run. It is part of the key the node hands on.
+        files_read: Where the files are noted that the step of the run's own
+            graph this node is or runs in reads, for a later resume. None when
+            the run saves no checkpoint.
+        made_from: For a step that saves a checkpoint, what the value it saves
+            was made from (:func:`~bionodulo.execution.engine.resume_check.record_of`).
     """
 
     run_id: str
@@ -72,6 +87,12 @@ class ExecutionContext:
     scope_tags: dict[str, Any] = field(default_factory=dict, repr=False)
     finished_steps: FinishedSteps = field(default_factory=FinishedSteps, repr=False)
     typed: TypedCredentials | None = field(default=None, repr=False)
+    force: bool = False
+    input_keys: dict[str, str | None] = field(default_factory=dict, repr=False)
+    filled_in: FilledIn | None = field(default=None, repr=False)
+    inside: dict[str, Any] = field(default_factory=dict, repr=False)
+    files_read: FilesRead | None = field(default=None, repr=False)
+    made_from: Callable[[], dict[str, Any]] | None = field(default=None, repr=False)
 
     # Mutable state set during execution
     _previews: list[dict[str, Any]] = field(default_factory=list, repr=False)
@@ -80,6 +101,15 @@ class ExecutionContext:
     def scoped_id(self) -> str:
         """This node's id behind the loop passes, try/catch branches and subgraphs it runs in."""
         return str(self.scope_tags.get("scoped_id") or self.node_id)
+
+    def key_into(self, port: str) -> str | None:
+        """The key of what this node was given on *port*, None when that has none.
+
+        A value typed there has none, unless a Sub-Workflow step around this run wrote it.
+        """
+        if port in self.input_keys or self.filled_in is None:
+            return self.input_keys.get(port)
+        return self.filled_in.key_for(self.node_id)
 
     def log(self, level: str, message: str) -> None:
         """Emit a log message for this node."""
