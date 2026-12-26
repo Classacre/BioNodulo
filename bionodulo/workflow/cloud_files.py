@@ -14,14 +14,22 @@ The rule would rather miss a file than refuse a run that works:
   it, and so is every step behind a muted or bypassed one or behind a step
   that decides at run time where its data goes (If, Switch, Gate, Try/Catch).
   The steps in the body of a loop count.
-* Only inputs declared as a file or a folder are judged. A path in a plain
-  text field, a command or a script is not seen, with the exceptions of
-  ``FILES_IN_TEXT``, texts that are known to list files.
+* Only inputs declared as a file or a folder are judged, and texts of which
+  the step's class says where a file stands in them (``FILES_IN_TEXT``, the
+  shapes in bionodulo/core/files_read.py): the file in ``scores.tsv:delta`` is
+  named by itself. A path in any other text field, a command or a script is
+  not seen.
 * A text that may be something else (a name, a placeholder the step fills in,
   a place of the machine itself) is not taken for a missing file.
 
 It can refuse a run that might work in one case: a step names a relative path
 that an earlier step writes into the workspace, without a link between the two.
+
+A file inside a longer text is named and not uploaded (``whole_value`` false).
+The worker replaces whole texts only, by keys the website has checked against
+the person's uploads, and a path written into the middle of a text would have
+to follow the rules of that text: the name of an upload can hold the comma,
+the colon or the quote that ends the path there.
 
 A web address counts as held here. Whether the step that holds it can do
 anything with it is a second question about the same values, asked by
@@ -40,6 +48,7 @@ from types import MappingProxyType
 from typing import Any, NamedTuple
 
 from bionodulo.contract.preflight import CLOUD_FILE_TYPES, CLOUD_FOLDER_TYPES
+from bionodulo.core.files_read import is_looked_up, paths_in, text_shapes
 from bionodulo.core.paths import resolve_inside
 from bionodulo.workflow.graph import WorkflowGraph, reachable
 from bionodulo.workflow.ui_nodes import node_flag, port_types
@@ -50,9 +59,18 @@ from bionodulo.workflow.validation import (
     subgraph_inner_workflow,
 )
 
-# (node type, input) of the text inputs that list files, one per line, each
-# after a name: Campaign Config Builder's "target_id<TAB>cds_fasta_path".
-FILES_IN_TEXT: frozenset[tuple[str, str]] = frozenset({("campaign_config_builder", "targets")})
+# Shapes of a text that may as well hold data: a value to compare, the names in
+# a JSON list. Only what is written like a file is taken for one there: a full
+# path or a single word, with an ending and without a character that no file
+# name holds. The editor has the same pattern (web/src/utils/workflowFiles.ts).
+_FILE_OR_DATA = frozenset({"path", "json"})
+_WRITTEN_LIKE_A_FILE = re.compile(
+    r"""(?:(?:~?[/\\]|[A-Z]:[/\\])[^<>"|?*=\r\n]*|[^\s<>"|?*=]+)\.[A-Z][A-Z0-9]*""", re.IGNORECASE
+)
+# Shapes in which each file stands behind a name: a text without one names none.
+_BEHIND_A_NAME = frozenset({"name path", "name:path"})
+# Tool steps that open files only, so an address among the files is sure to fail.
+_OPENS_FILES_ONLY = frozenset({"campaign_config_builder"})
 
 # Types of data files that some steps also use for a word (gtf22, NA12878). An
 # input of one counts as a file input, and as in every tool step a text without
@@ -465,6 +483,8 @@ class _Step:
         computer because its own source says so.
         """
         for name, kind in self._file_inputs():
+            if kind is None and self.shapes[name] in _FILE_OR_DATA:
+                continue  # an address may be the data
             for text, _whole in self._named_in(name, kind):
                 stripped = text.strip()
                 address = _ADDRESS.match(stripped) or _FILE_ADDRESS.match(stripped)
@@ -474,7 +494,8 @@ class _Step:
                 if self._may_fetch(scheme):
                     continue
                 fetches = bool(self.sources)
-                yield name, scheme, fetches, fetches or kind is None, fetches and self._reads_locally
+                certain = fetches or self.type in _OPENS_FILES_ONLY
+                yield name, scheme, fetches, certain, fetches and self._reads_locally
 
     @cached_property
     def _reads_locally(self) -> bool:
@@ -498,8 +519,13 @@ class _Step:
             return not built_in or resolves is not shared
         return True
 
+    @cached_property
+    def shapes(self) -> dict[str, str]:
+        """The inputs that hold files inside a text, each with its shape; without commands and scripts."""
+        return {name: shape for name, shape in text_shapes(self.node_class).items() if is_looked_up(shape)}
+
     def _file_inputs(self) -> Iterator[tuple[str, str | None]]:
-        """The inputs that name files the step reads, each with the kind it takes; None for a text that lists files."""
+        """The inputs that name files the step reads, each with the kind it takes; None for a text that holds files."""
         from bionodulo.execution.cache import directory_input_roles, writes_to_directory
 
         if self.sources:
@@ -513,12 +539,9 @@ class _Step:
                 yield source, (declared and declared.kind) or "file"
         written, read = directory_input_roles(self.type, self.node_class)
         for name, (kind, options) in self.inputs.items():
-            lists_files = (self.type, name) in FILES_IN_TEXT
-            if name in self.sources or not (kind or lists_files) or not self.is_shown(options):
+            if name in self.sources or not (kind or name in self.shapes) or not self.is_shown(options):
                 continue
-            if lists_files:
-                yield name, None
-            elif not (kind == "directory" and writes_to_directory(name, written, read)):
+            if not (kind == "directory" and writes_to_directory(name, written, read)):
                 yield name, kind
 
     def _filled_source(self, sources: tuple[str, ...]) -> str | None:
@@ -533,23 +556,22 @@ class _Step:
 
     def _named_in(self, name: str, kind: str | None) -> Iterator[tuple[str, bool]]:
         """The texts of the input that may name a file, each with whether it is a whole text of the workflow."""
-        declared = self.inputs.get(name)
+        declared, shape = self.inputs.get(name), self.shapes.get(name)
         for given in self.brought(name):
-            if kind is None:
-                yield from ((text, False) for text in _listed_files(given.bound))
-            elif declared is None or "default" not in declared.options or given.bound != declared.options["default"]:
-                yield from _texts(given.raw, given.parameters)
+            if declared is not None and "default" in declared.options and given.bound == declared.options["default"]:
+                continue
+            for text, whole in _texts(given.raw, given.parameters, deep=shape == "json"):
+                # A blank around the text does not make its one path a part of it.
+                inside = [path for path in paths_in(text, shape) if path != text.strip()] if shape else []
+                if inside:
+                    yield from ((path, False) for path in inside if _may_be_a_file(path, shape, kind))
+                elif shape not in _BEHIND_A_NAME and _may_be_a_file(text, shape, kind):
+                    yield text, whole
 
 
-def _listed_files(listing: Any) -> Iterator[str]:
-    """The files of a text of ``FILES_IN_TEXT``: what follows the name on each line."""
-    lines = "\n".join(str(item) for item in listing if item is not None) if isinstance(listing, list) else listing
-    if not isinstance(lines, str):
-        return
-    for line in lines.replace(";", "\n").splitlines():
-        columns = line.strip().split("\t") if "\t" in line.strip() else line.split(None, 1)
-        if len(columns) == 2:
-            yield columns[1].strip()
+def _may_be_a_file(text: str, shape: str | None, kind: str | None) -> bool:
+    """Whether *text* is written like a file, where the input takes other texts as well."""
+    return kind is not None or shape not in _FILE_OR_DATA or bool(_WRITTEN_LIKE_A_FILE.fullmatch(text.strip()))
 
 
 def _without_references(raw: Any) -> Any:
@@ -582,21 +604,22 @@ def _choice_text(value: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _texts(raw: Any, parameters: dict[str, Any]) -> Iterator[tuple[str, bool]]:
+def _texts(raw: Any, parameters: dict[str, Any], *, deep: bool = False) -> Iterator[tuple[str, bool]]:
     """The texts of a value with the parameters bound, each with whether an upload under that text would replace it.
 
     The worker replaces whole texts, and before the parameters are bound: a
     path put together from a parameter and other text is never one of them.
+    With *deep* the values of an object count too.
     """
-    if isinstance(raw, (list, tuple)):
-        for item in raw:
-            yield from _texts(item, parameters)
+    if isinstance(raw, (list, tuple)) or (deep and isinstance(raw, dict)):
+        for item in raw.values() if isinstance(raw, dict) else raw:
+            yield from _texts(item, parameters, deep=deep)
         return
     if not isinstance(raw, str):
         return
     bound = _Given(raw, parameters).bound
     if WORKFLOW_PARAMETER_REFERENCE_RE.fullmatch(raw) and bound is not raw:
-        yield from _texts(bound, {})
+        yield from _texts(bound, {}, deep=deep)
     elif isinstance(bound, str):
         yield bound, bound == raw
 

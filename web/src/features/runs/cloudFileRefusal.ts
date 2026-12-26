@@ -14,7 +14,7 @@ import { toast } from '../../state/notifications';
 import type { ObjectInfo, Workflow, WorkflowNode } from '../../types';
 import { paramLabel } from '../../utils/paramLabels';
 import { getInnerWorkflow } from '../../utils/subgraphView';
-import { cloudFileName, collectLocalInputArtifacts, fileInputs, textsOf, topLevel } from '../../utils/workflowFiles';
+import { cloudFileName, collectLocalInputArtifacts, fileInputs, pathTextsOf, textsOf, topLevel } from '../../utils/workflowFiles';
 import { nodeTitleOf } from '../issues/graphChecks';
 import { RUN_GATE_TOAST_ID, upstreamOf } from '../issues/useRunGate';
 import '../../i18n/locales/en-surfaces/batchSampleSheet';
@@ -109,7 +109,7 @@ function unsentPlaces(
   const inputs = [...fileInputs(topLevel(workflow, parameters), objectInfo)].filter(input => atAnyDepth || input.path.length === 0)
     .sort((a, b) => a.path.length - b.path.length);
   return paths.map((path): Place => {
-    const at = inputs.find(input => textsOf(input.value).includes(path));
+    const at = inputs.find(input => pathTextsOf(input).includes(path));
     // A file parameter no step reads is named by the parameter itself.
     const parameter = at ? '' : Object.keys(parameters).find(name => textsOf(parameters[name]).includes(path)) ?? '';
     const titles = at ? [...nodesOn(at.path, workflow), at.node].map(node => nodeTitleOf(node, metaOf(node, objectInfo)))

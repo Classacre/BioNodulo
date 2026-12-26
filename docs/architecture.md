@@ -359,7 +359,11 @@ For any other file it reads a node class says so
   with the shape of the text: `table.tsv:column`, a list in a text field, JSON,
   a command line. A relative path in it is looked for in the workspace too, and
   written in full into the text the step gets; only a command line or a script
-  is handed on as it is written.
+  is handed on as it is written. The check before a cloud run names the file in
+  such a text as well, except in a command or a script. It is not uploaded:
+  the worker replaces whole texts only. The editor gets the shapes with the
+  node's metadata (`files_in_text`), and
+  `tests/fixtures/cloud_file_cases.json` keeps both sides in step.
 - `FILES_BESIDE` names the inputs next to whose file the step reads others: the
   index of an alignment or a reference, or the files of a database that is
   named by what they begin with. A tool that makes a missing index itself has no
@@ -1153,9 +1157,10 @@ not edited.
 A step that is sure to run and holds an address it cannot fetch is reported
 too. `unfetchable_addresses` in `bionodulo/workflow/cloud_files.py` finds them
 with the walk that lists the files a cloud run lacks: an `s3://` or `gs://`
-address in an input step and any address in a text that lists files are errors
-(`missing_required_value`), one in the file input of a tool step is a warning,
-since a few tools open an address themselves. An input step from outside the
+address in an input step and any address among the targets of Campaign Config
+Builder are errors (`missing_required_value`), one in the file input of another
+tool step, or in a text that holds a file, is a warning, since a few tools open
+an address themselves. An input step from outside the
 application is never judged. The sentence names the scheme, not the address,
 which can hold a key. The editor turns the sentence into a row of its own
 (`addressIssue` in `web/src/features/issues/engineIssues.ts`);

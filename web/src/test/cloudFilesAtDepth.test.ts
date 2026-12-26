@@ -264,6 +264,19 @@ describe('staging a run of a desktop workflow', () => {
     expect(engine.apiPost).toHaveBeenCalledExactlyOnceWith('/workflow/validate', { workflow, cloud_run: { parameters: {}, uploaded: ['data/reads.fq'] } });
   });
 
+  it('refuses a file that is named only inside a text, before it asks', async () => {
+    engine.apiPost.mockResolvedValue({ preflight: { cloud_missing_files: [
+      { node: 'stats', titles: ['Paired Stats'], input: 'values_a', path: 'data/a.tsv', kind: 'file', whole_value: false },
+    ] } });
+    const workflow = wf([node('stats', 'paired_stats', { values_a: 'data/a.tsv:score', values_b: '1, 2, 3' })]);
+    await expect(stage(workflow)).rejects.toThrow(
+      /^A file named inside a longer text cannot be sent to the cloud\. 'data\/a\.tsv' in Paired .*put nothing else in the field/,
+    );
+    expect(engine.apiPost).toHaveBeenCalledExactlyOnceWith('/workflow/validate', { workflow, cloud_run: { parameters: {}, uploaded: [] } });
+    expect(files.localFileSize).not.toHaveBeenCalled();
+    expect(dialogs.confirmDialog).not.toHaveBeenCalled();
+  });
+
   it('refuses a folder inside a subgraph the run would lack, with what the scan says, before it asks', async () => {
     const lacking: CloudMissingFile[] = [
       { node: 'sub/a', titles: ['sub', 'Input Directory'], input: 'directory', path: 'data/gone', kind: 'directory', whole_value: true },

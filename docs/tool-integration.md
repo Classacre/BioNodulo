@@ -105,7 +105,8 @@ reads any other file declares it, or a changed file gives the old result:
 - `FILES_IN_TEXT = {"values": "path:column"}` for an input that holds a path
   inside a longer text. The second word is the shape of the text; the shapes are
   listed in `bionodulo/core/files_read.py`, and an unknown one is refused when
-  the node is registered.
+  the node is registered. The check before a cloud run names a file in such a
+  text too, except in the shape `words`.
 - `FILES_BESIDE = {"bam": ALIGNMENT_INDEX}` for files the tool looks for next to
   an input. Leave out an index the tool makes itself when it is missing.
 - `OTHER_FILES_READ(inputs)`, a class method, for the files a sheet or a settings
