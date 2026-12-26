@@ -39,6 +39,9 @@ _NO_CREDENTIALS = frozenset({"PWD", "OLDPWD"})
 _STARTED_BY = "_sub_"
 _PREPARED_WORKFLOW = "sub_workflow_prepared.json"
 _SUB_WORKFLOW = "sub_workflow"
+# A Batch Submitter step leaves such workflows too, one for each row of its table.
+_FILLED_WORKFLOW_RE = re.compile(re.escape(_PREPARED_WORKFLOW) + r"|batch_job_[0-9]+\.json")
+_BATCH_SUBMITTER = "batch_submitter"
 # Where the record of a run, or of a Sub-Workflow step, holds values as a person typed them.
 _TYPED_VALUES = frozenset({"workflow_parameters", "input_overrides", "resume_checkpoint", "inputs"})
 
@@ -81,8 +84,9 @@ def resumed_from(options: dict[str, Any]) -> str:
 
 
 def starts_runs(workflow: Any) -> bool:
-    """Whether a step of this workflow, at any depth, may be a Sub-Workflow."""
-    return _SUB_WORKFLOW in json.dumps(workflow, default=str)
+    """Whether a step of this workflow, at any depth, may be a Sub-Workflow, or a Batch Submitter, which fills in others."""
+    text = json.dumps(workflow, default=str)
+    return _SUB_WORKFLOW in text or _BATCH_SUBMITTER in text
 
 
 def inner_run_credentials(runs: Path, run_id: str, registry: Any = None, *, folder: Path | None = None) -> set[str]:
@@ -118,13 +122,15 @@ def _prepared_workflows(runs: Path, run_id: str) -> Iterator[str]:
 
 def _prepared_below(folder: Path) -> Iterator[str]:
     try:
-        folders = [place for place, _, files in os.walk(folder) if _PREPARED_WORKFLOW in files]
+        found = [
+            Path(place, name) for place, _, names in os.walk(folder) for name in names if _FILLED_WORKFLOW_RE.fullmatch(name)
+        ]
     except ValueError:
         # The id holds a character that no name of a folder can have.
         return
-    for place in folders:
+    for path in found:
         try:
-            yield Path(place, _PREPARED_WORKFLOW).read_text(encoding="utf-8")
+            yield path.read_text(encoding="utf-8")
         except (OSError, ValueError):
             continue
 
