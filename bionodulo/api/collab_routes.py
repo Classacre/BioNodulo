@@ -1,7 +1,9 @@
 """REST API endpoints for BioNodulo collaboration features.
 
 Provides routes for:
-- Workflow versions (save, list, restore, diff, delete)
+- Workflow versions of a shared workflow, for the people in its session: save,
+  list, read, name, restore, delete, and a comparison of two (the editor
+  compares by itself; a guest whose app is older asks here)
 - Audit logging (query, export CSV)
 
 All endpoints require JWT authentication.
@@ -19,10 +21,11 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from bionodulo.api.app_state import app_state
 from bionodulo.api.collab_dependencies import require_workflow_role
-from bionodulo.api.schemas import CreateVersionRequest
+from bionodulo.api.schemas import CreateVersionRequest, RenameVersionRequest
 from bionodulo.collab.audit import AuditLogger
 from bionodulo.collab.auth import validate_token
 from bionodulo.collab.doc_store import extract_flat_snapshot, get_or_create_doc_async, load_doc_from_db_async
+from bionodulo.workflow import versions as workflow_versions
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +97,7 @@ async def create_version(
     request: Request,
     token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
 ) -> dict[str, Any]:
-    """Save a manual version snapshot."""
+    """Save the shared workflow as it is now, under a name or as the state a restore is about to replace."""
     store = _get_collab_store(request)
     user_id = token_payload.get("sub", "")
     require_workflow_role(request, workflow_id, user_id, "write")
@@ -105,18 +108,15 @@ async def create_version(
 
     snapshot = extract_flat_snapshot(doc)
 
-    version_name = body.name or f"Version {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}"
-
-    from bionodulo.collab.models import WorkflowVersion
-    version = WorkflowVersion(
-        workflow_id=workflow_id,
-        name=version_name,
-        snapshot=snapshot,
-        user_id=user_id,
-        user_name=token_payload.get("name", ""),
-        auto_save=False,
-    )
-    store.add_version(version)
+    person = {"user_id": user_id, "user_name": token_payload.get("name", "")}
+    if body.before_restore:
+        version = workflow_versions.keep_before_restore(store, workflow_id, snapshot, **person)
+    else:
+        version_name = body.name or f"Version {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}"
+        try:
+            version = workflow_versions.save_named(store, workflow_id, snapshot, version_name, **person)
+        except workflow_versions.TooManyNamedVersions as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     await _get_audit_logger(request).log(
         workflow_id=workflow_id,
@@ -125,7 +125,7 @@ async def create_version(
         action="version_save",
         target_type="workflow",
         target_id=workflow_id,
-        payload={"version_id": version.id, "version_name": version_name},
+        payload={"version_id": version.id, "version_name": version.name},
     )
 
     return version.to_dict()
@@ -135,7 +135,7 @@ async def create_version(
 async def list_versions(
     workflow_id: str,
     request: Request,
-    limit: int = 50,
+    limit: int = workflow_versions.AUTOMATIC_KEPT + workflow_versions.NAMED_KEPT,
     token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
 ) -> dict[str, Any]:
     """List version history."""
@@ -145,6 +145,40 @@ async def list_versions(
 
     versions = store.list_versions(workflow_id, limit=limit)
     return {"versions": [v.to_dict() for v in versions], "count": len(versions)}
+
+
+@collab_api_router.get("/versions/{version_id}")
+async def read_version(
+    version_id: str,
+    request: Request,
+    token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
+) -> dict[str, Any]:
+    """One version with the workflow document it holds."""
+    version = _get_collab_store(request).get_version(version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Version not found")
+    require_workflow_role(request, version.workflow_id, token_payload.get("sub", ""), "read")
+    return {**version.to_dict(), "definition": workflow_versions.document_of(version.snapshot)}
+
+
+@collab_api_router.put("/versions/{version_id}")
+async def rename_version(
+    version_id: str,
+    body: RenameVersionRequest,
+    request: Request,
+    token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
+) -> dict[str, Any]:
+    """Give a version a name, or another one."""
+    store = _get_collab_store(request)
+    version = store.get_version(version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Version not found")
+    require_workflow_role(request, version.workflow_id, token_payload.get("sub", ""), "write")
+    try:
+        renamed: dict[str, Any] = workflow_versions.rename(store, version, body.name).to_dict()
+    except workflow_versions.TooManyNamedVersions as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return renamed
 
 
 @collab_api_router.post("/versions/{version_id}/restore")
@@ -208,13 +242,18 @@ async def diff_versions(
     return _diff_snapshots(snap_a, snap_b)
 
 
+def _by_id(entries: Any) -> dict[str, Any]:
+    """A room keeps nodes and links by id; the version of a workflow kept on this computer has them as a list."""
+    if isinstance(entries, dict):
+        return entries
+    if not isinstance(entries, list):
+        return {}
+    return {str(entry["id"]): entry for entry in entries if isinstance(entry, dict) and "id" in entry}
+
+
 def _diff_map_ids(snap_a: dict[str, Any], snap_b: dict[str, Any], key: str) -> dict[str, list[str]]:
-    before = snap_a.get(key, {})
-    after = snap_b.get(key, {})
-    if not isinstance(before, dict):
-        before = {}
-    if not isinstance(after, dict):
-        after = {}
+    before = _by_id(snap_a.get(key))
+    after = _by_id(snap_b.get(key))
 
     before_ids = set(before.keys())
     after_ids = set(after.keys())
