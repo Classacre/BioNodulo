@@ -88,6 +88,11 @@ neither empty nor at its default (`without_unchanged_additions` in
 `bionodulo/execution/engine/node_policy.py`). The command must leave the
 option out in the same cases.
 
+A repair that changes the result raises `CACHE_VERSION`, and with it every
+stored result of the step, and of all steps behind it, is lost. When only some
+inputs gave a wrong result, let `IS_CHANGED(inputs)` return a text for those
+and `None` for all others instead: `None` adds nothing to the key.
+
 A node whose tool no channel has is marked `DEPRECATED` with a message that
 says so, never removed. The workflow check adds that message as a warning for
 each such step that will run, and the editor lists it under "Withdrawn steps"

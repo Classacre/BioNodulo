@@ -17,9 +17,10 @@ import smtplib
 import sys
 import threading
 import time
+import zlib
 from datetime import datetime, timedelta, timezone as dt_timezone
 from email.message import EmailMessage
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -453,6 +454,14 @@ class DataValidatorNode(WorkflowEnhancementContract):
     RETURN_TYPES = ("ANY", "BOOLEAN", "JSON", "FILE", "FASTQ")
     RETURN_NAMES = ("passthrough", "passed", "validation_report", "report_file", "validated_fastq")
     REQUIRES_EXTERNAL_TOOLS = False
+    FORMAT_BY_ENDING = {
+        ".fasta": "fasta", ".fa": "fasta", ".fna": "fasta", ".faa": "fasta", ".fas": "fasta", ".ffn": "fasta",
+        ".fastq": "fastq", ".fq": "fastq",
+        ".vcf": "vcf", ".bam": "bam", ".csv": "csv", ".tsv": "tsv", ".json": "json",
+        ".yaml": "yaml", ".yml": "yaml",
+    }
+    # Formats in which a list of texts may be the data itself, not a list of files.
+    DATA_FORMATS = frozenset({"json", "yaml"})
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -463,7 +472,7 @@ class DataValidatorNode(WorkflowEnhancementContract):
                     {
                         "description": (
                             "File path or data value to validate. Takes one link: to check several files, join them "
-                            "with a Merge node first (not for json or yaml: use one validator per file)"
+                            "with a Merge node first. Every file of a list is opened, and one bad file fails the check"
                         ),
                     },
                 ),
@@ -520,12 +529,13 @@ class DataValidatorNode(WorkflowEnhancementContract):
             "errors": [],
         }
         passed = True
+        files = self._listed_files(data, expected_format)
         if data == []:
             report["errors"].append("No input data provided")
             passed = False
-        elif self._is_path_list(data, expected_format):
+        elif files is not None:
             passed = self._validate_path_list(
-                [Path(str(item)) for item in data],
+                files,
                 expected_format,
                 report,
                 min_size,
@@ -538,6 +548,8 @@ class DataValidatorNode(WorkflowEnhancementContract):
                 report["errors"].append("Checksum validation is not supported for multiple inputs")
                 passed = False
         else:
+            if self._is_list_of_texts(data):
+                report["warnings"].append("No entry of the list is the name of a file: the list itself was checked, as data")
             path = self._materialize_input(data, context)
             if path is None:
                 report["errors"].append("No input data provided")
@@ -575,21 +587,59 @@ class DataValidatorNode(WorkflowEnhancementContract):
 
         return (data, passed, _json_text(report), report_file, validated_fastq)
 
+    @classmethod
+    def IS_CHANGED(cls, inputs: dict[str, Any]) -> Any:
+        """Something to tell a key by only for a list whose files older results passed without opening them."""
+        data = inputs.get("input")
+        expected_format = str(inputs.get("expected_format", "auto") or "auto").lower()
+        if cls._listed_files(data, expected_format) is None:
+            return None
+        always_opened = expected_format not in cls.DATA_FORMATS and cls._is_list_of_texts(data)
+        return None if always_opened else "every file opened"
+
     @staticmethod
-    def _is_path_list(data: Any, expected_format: str) -> bool:
-        path_formats = {"auto", "fasta", "fastq", "vcf", "bam", "csv", "tsv", "text", "directory"}
+    def _is_list_of_texts(data: Any) -> bool:
+        return isinstance(data, (list, tuple)) and bool(data) and all(isinstance(item, (str, Path)) for item in data)
+
+    @classmethod
+    def _listed_files(cls, data: Any, expected_format: str) -> list[Any] | None:
+        """The entries of a list, also one of lists, that holds files; None for anything else, which is checked as data.
+
+        A list of texts holds files. In the formats of DATA_FORMATS it may be
+        the data itself, and so may a list with other values among the texts:
+        there one of the texts has to be a file, or be named like one.
+        """
+        if not isinstance(data, (list, tuple)):
+            return None
+        entries: list[Any] = []
+        pending = list(reversed(data))
+        while pending:
+            entry = pending.pop()
+            if isinstance(entry, (list, tuple)):
+                pending.extend(reversed(entry))
+            else:
+                entries.append(entry)
+        if cls._is_list_of_texts(entries) and expected_format not in cls.DATA_FORMATS:
+            return entries
+        named = any(cls._is_named_like_a_file(str(entry)) for entry in entries if isinstance(entry, (str, Path)))
+        return entries if named else None
+
+    @classmethod
+    def _is_named_like_a_file(cls, text: str) -> bool:
         return (
-            expected_format in path_formats
-            and isinstance(data, (list, tuple))
-            and bool(data)
-            and all(isinstance(item, (str, Path)) for item in data)
+            PurePosixPath(text).is_absolute()
+            or PureWindowsPath(text).is_absolute()
+            or cls._ending(Path(text)) in cls.FORMAT_BY_ENDING
+            or os.path.isfile(text)
         )
 
     @classmethod
     def _check_min_records(cls, report: dict[str, Any], min_records: int, expected_format: str) -> bool:
         records = cls._record_count(report)
         if records is None:
-            fmt = report.get("checks", {}).get("detected_format", expected_format)
+            checks = report["checks"]
+            found = [entry["checks"].get("detected_format", expected_format) for entry in checks.get("files", ())]
+            fmt = ", ".join(sorted(set(found))) or checks.get("detected_format", expected_format)
             report["errors"].append(f"min_records cannot be checked for {fmt}: it has no record count")
             return False
         if records < min_records:
@@ -597,10 +647,13 @@ class DataValidatorNode(WorkflowEnhancementContract):
             return False
         return True
 
-    @staticmethod
-    def _record_count(report: dict[str, Any]) -> int | None:
-        """The number of records the format counts, or None when it counts none."""
+    @classmethod
+    def _record_count(cls, report: dict[str, Any]) -> int | None:
+        """The number of records the format counts, of all files together for a list, or None when it counts none."""
         checks = report.get("checks", {})
+        if "files" in checks:
+            counted = [count for entry in checks["files"] if (count := cls._record_count(entry)) is not None]
+            return sum(counted) if counted else None
         for key in ("record_count", "row_count", "variant_count", "line_count"):
             if key in checks:
                 return int(checks[key] or 0)
@@ -622,7 +675,7 @@ class DataValidatorNode(WorkflowEnhancementContract):
 
     def _validate_path_list(
         self,
-        paths: list[Path],
+        entries: list[Any],
         expected_format: str,
         report: dict[str, Any],
         min_size: int,
@@ -632,16 +685,20 @@ class DataValidatorNode(WorkflowEnhancementContract):
         file_reports: list[dict[str, Any]] = []
         passed = True
         total_size = 0
-        total_records = 0
 
-        for index, path in enumerate(paths, start=1):
+        for index, entry in enumerate(entries, start=1):
+            path = Path(str(entry))
             file_report: dict[str, Any] = {
                 "input": str(path),
                 "checks": {},
                 "warnings": [],
                 "errors": [],
             }
-            file_passed = self._validate_path(path, expected_format, file_report, min_size, max_size)
+            if isinstance(entry, (str, Path)):
+                file_passed = self._validate_path(path, expected_format, file_report, min_size, max_size)
+            else:
+                file_report["errors"].append("This entry of the list is not a file")
+                file_passed = False
             if file_passed and required_fields:
                 file_passed = self._check_required_fields(path, expected_format, required_fields, file_report)
 
@@ -652,13 +709,12 @@ class DataValidatorNode(WorkflowEnhancementContract):
             report["warnings"].extend(f"Input {index} ({path}): {warning}" for warning in file_report["warnings"])
 
             total_size += int(file_report["checks"].get("file_size_bytes", 0) or 0)
-            total_records += self._record_count(file_report) or 0
             file_reports.append(file_report)
 
-        report["checks"]["file_count"] = len(paths)
+        report["checks"]["file_count"] = len(entries)
         report["checks"]["total_size_bytes"] = total_size
-        report["checks"]["record_count"] = total_records
         report["checks"]["files"] = file_reports
+        report["checks"]["record_count"] = self._record_count(report) or 0
         return passed
 
     def _validate_path(
@@ -701,21 +757,26 @@ class DataValidatorNode(WorkflowEnhancementContract):
             "yaml": self._validate_yaml,
             "text": self._validate_text,
         }.get(fmt, self._validate_text)
-        return validator(path, report)
+        try:
+            return validator(path, report)
+        except (EOFError, OSError, RecursionError, zlib.error) as exc:
+            # A packed file that was cut off or damaged, or data nested too deep to read.
+            report["errors"].append(f"The file cannot be read: {exc}")
+            return False
 
-    @staticmethod
-    def _detect_format(path: Path, expected_format: str) -> str:
+    @classmethod
+    def _detect_format(cls, path: Path, expected_format: str) -> str:
         if expected_format != "auto":
             return expected_format
+        return cls.FORMAT_BY_ENDING.get(cls._ending(path), "text")
+
+    @staticmethod
+    def _ending(path: Path) -> str:
+        """The last ending of the name, the one under it for a packed file."""
         suffixes = [suffix.lower() for suffix in path.suffixes]
         if suffixes and suffixes[-1] in {".gz", ".bgz"}:
             suffixes.pop()
-        return {
-            ".fasta": "fasta", ".fa": "fasta", ".fna": "fasta", ".faa": "fasta", ".fas": "fasta", ".ffn": "fasta",
-            ".fastq": "fastq", ".fq": "fastq",
-            ".vcf": "vcf", ".bam": "bam", ".csv": "csv", ".tsv": "tsv", ".json": "json",
-            ".yaml": "yaml", ".yml": "yaml",
-        }.get(suffixes[-1] if suffixes else "", "text")
+        return suffixes[-1] if suffixes else ""
 
     def _validate_directory(
         self,

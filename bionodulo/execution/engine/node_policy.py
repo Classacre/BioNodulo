@@ -204,7 +204,8 @@ def node_cache_key(
     if overrides_is_changed(node_class):
         # ComfyUI semantics: a class that overrides IS_CHANGED adds its own
         # notion of "changed" to the key (a seed in random mode returns a
-        # new value on every call). A failing hook or a NaN never matches.
+        # new value on every call), or nothing with None. A failing hook or
+        # a NaN never matches.
         run_inputs = {key: value for key, value in read_params.items() if not str(key).startswith("_")}
         try:
             value = node_class.IS_CHANGED(run_inputs)
@@ -213,7 +214,7 @@ def node_cache_key(
             return None
         if isinstance(value, float) and math.isnan(value):
             return None
-        is_changed = str(value)
+        is_changed = None if value is None else str(value)
     read_params = without_run_plumbing(node_class, read_params)
     read_inputs = without_run_plumbing(node_class, read_inputs)
     try:
