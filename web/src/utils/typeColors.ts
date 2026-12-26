@@ -230,8 +230,9 @@ export function darkAccentTints(accent: string): { tint: string; text: string } 
 
 // A frame's body is its colour at 9 % over the canvas (.bio-group-node in
 // styles/canvas.css). Its title is hardest to read there on the darkest light canvas
-// and the lightest dark canvas of the built-in palettes (typeColors.test.ts
-// checks every palette).
+// and the lightest dark canvas of the built-in palettes (canvasSecondPass.test.tsx
+// checks every palette). Fluorescence's canvas is lighter still: its titles are
+// lifted by one more step in styles/fluorescence.css.
 const FRAME_TINT = 9;
 const FRAME_CANVAS = { light: '#eef3f4', dark: '#1c1917' } as const;
 const frameTitles = new Map<string, string>();

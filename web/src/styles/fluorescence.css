@@ -1,0 +1,81 @@
+/* What the Fluorescence palette (state/palettes.ts) needs beyond its tokens, so
+   that every text reads at 4.5:1 on its petrol surfaces. Its danger and accent
+   are light dyes and its surfaces are lighter than those of the other dark
+   palettes, so three things that suit the others do not suit it: white text on
+   a status colour, fixed reds and blues, and text dimmed with opacity. Every
+   selector starts with the palette's attribute: no other palette is touched.
+   test/fluorescenceTheme.test.ts measures the result. */
+
+:root[data-palette="fluorescence"] {
+  --muted: var(--text-muted);
+}
+
+/* Petrol, not white, on a dye. */
+:root[data-palette="fluorescence"] :is(
+  .left-rail .rail-badge[data-tone='danger'],
+  .bn-ui-button-danger,
+  .node-run-badge.is-error,
+  .collab-comment-pin.open,
+  .collab-comment-pin.resolved
+) { color: var(--text-inverse); }
+/* Under the pointer every .bn-ui-button takes a panel colour (ui.css), on which
+   that petrol text is lost: a destructive one keeps its dye, a step lighter. */
+:root[data-palette="fluorescence"] .bn-ui-button-danger:hover { background: color-mix(in srgb, var(--danger) 88%, white); }
+
+/* The palette's own dyes in place of fixed colours. */
+:root[data-palette="fluorescence"] :is(
+  .bio-node-toolbar button.danger:hover,
+  .bio-context-item.danger:hover:not(:disabled),
+  .bio-context-item.danger:focus-visible,
+  .collab-comment-actions button.danger:hover,
+  .diff-status-err,
+  .ai-attachment-remove:hover,
+  .workspace-root-error,
+  .account-signout,
+  .bio-xfer-err
+) { color: var(--danger); }
+:root[data-palette="fluorescence"] .diff-status-ok { color: var(--success); }
+:root[data-palette="fluorescence"] .diff-status-warn { color: var(--warning); }
+:root[data-palette="fluorescence"] .diff-status-run { color: var(--info); }
+
+/* The found letters stand on a tint of the accent, whatever the line's colour. */
+:root[data-palette="fluorescence"] .search-highlight { color: var(--text); }
+
+/* A count on a tint of its own colour; a count on the border colour and the
+   dash of an empty cell on a changed row, both lighter than any panel. */
+:root[data-palette="fluorescence"] .run-filter.is-failed[aria-checked='true'] .run-filter-count { background: var(--surface); }
+:root[data-palette="fluorescence"] :is(.console-log-group-count, .diff-empty) { color: var(--text-2); }
+
+/* The canvas is a little lighter than the one frame titles are fitted to
+   (FRAME_CANVAS in utils/typeColors.ts): one step more towards white. */
+:root[data-palette="fluorescence"] .bio-group-node-label { color: color-mix(in srgb, var(--bio-group-title-dark) 95%, white); }
+
+/* Set back, but still text to read: past results, resolved comments, details. */
+:root[data-palette="fluorescence"] :is(
+  .collab-comment.resolved,
+  .comment-thread.is-resolved,
+  .comment-reply.is-resolved,
+  .node-run-result[data-stale="true"],
+  .inspector-run[data-stale] .inspector-facts,
+  .inspector-run[data-stale] .inspector-run-outputs,
+  .issues-section[data-kind='run'] .issue-row.is-stale,
+  .workflow-stats-doi-row:not(.is-current),
+  .ai-step-state,
+  .ai-model-badge,
+  .ai-session-meta
+) { opacity: 0.85; }
+:root[data-palette="fluorescence"] .wf-tab-close:not(:hover, :focus-visible) { opacity: 0.7; }
+:root[data-palette="fluorescence"] .bio-subgraph-io { opacity: 1; }
+
+/* A muted node loses its colour and its bright text instead of half its
+   opacity, which would take the labels to 2.5:1. */
+:root[data-palette="fluorescence"] .bio-node.muted {
+  --text: var(--muted);
+  color: var(--muted);
+  opacity: 1;
+}
+:root[data-palette="fluorescence"] .bio-node.muted .bio-node-header {
+  /* Over the node's own colour, which is an inline style. */
+  background: var(--surface-2) !important;
+  color: var(--text-2) !important;
+}
