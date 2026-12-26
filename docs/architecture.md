@@ -159,7 +159,13 @@ none does it name the first connection (a branch that was not taken).
 
 A link can also carry nothing although its source ran: that step did not make
 the output, or it failed and the run went on. Then the consumer runs on the
-value it holds itself for the input. Before a step starts, the engine compares
+value it holds itself for the input, and an input that gathers a list goes on
+with the values that did come. The step's log warns about both and names the
+input and the link (`links_without_a_value` in
+`bionodulo/execution/engine/inputs.py`); `run_metadata.json` keeps the same
+sentences under that name for the stored log. The error output of a step that
+did not fail is empty as it should be and gives no warning. Before a step
+starts, the engine compares
 its required inputs with what it got (`inputs_without_a_value` in
 `bionodulo/execution/engine/inputs.py`), and one without a value stops the step
 with a sentence that names the step, the input and the link. An input that
@@ -184,9 +190,16 @@ id sorts first. Only a step that two control nodes side by side both reach by
 themselves still goes to the one listed first. A control node
 waits for every step its body reads, at any depth, in the outer graph and
 inside a body. A try or catch branch inside a loop pass sees that pass's loop
-state and pass number. Control nodes that each sit in the other's body are
-refused as a cycle, by validation and by the plan, and a dry run fails for a
-body that cannot be ordered, naming its control node. Validation and the plan
+state and pass number. A step in a body that reads an output of its own
+control node which exists only when that node has ended (`results`, `count`,
+`error_info` and so on) is refused by validation, the plan and the dry run,
+with a sentence that names the output to use instead: `iteration` in a loop,
+`try` or `catch` in a branch (`_reads_of_own_results` in
+`bionodulo/workflow/control_flow.py`). Another link into the same input makes
+up for it, unless the input gathers a list, which would come out short.
+Control nodes that each sit in the other's body are refused as a cycle, by
+validation and by the plan, and a dry run fails for a body that cannot be
+ordered, naming its control node. Validation and the plan
 read the bodies from one function (`control_bodies` in
 `bionodulo/workflow/control_flow.py`) and order the outer graph and every
 body by the same links, so they refuse the same workflows, whatever the order
@@ -2133,6 +2146,48 @@ workflow, not as an edit, so "On change" does not run it. The run path refuses a
 whose trigger is `auto` for such a tab as well, and the mode's chip and the
 run menu say that the mode is paused and why. Without this a guest of a
 desktop host could make the host's machine run a Command node by typing it.
+
+A checkpoint chosen in Runtime artifacts belongs to the workflow that was open
+then (`resumeCheckpointsAtom` in `web/src/state/runAtoms.ts`). The press of Run
+that queues a run from it takes it away, all copies of a batch count as that one
+press, and a dry run or a refused press keeps it. Run anyway, after a check the
+engine did not answer, takes the checkpoint chosen by then. A queue mode never uses one:
+the steps before a checkpoint are not run again, so a run that nobody pressed
+would show the result of older settings as the new one.
+
+### Moving steps between levels
+
+One rule covers everything that moves or copies steps in the editor: group,
+unpack, cut, paste, duplicate, Alt+drag, snippets and templates
+(`web/src/utils/stepIds.ts`).
+
+- No two steps of a workflow have one id, at whatever level they are. The engine
+  asks this only of the steps of one level, so older files may hold an id
+  several times.
+- A step that is moved keeps its id, also when it is cut and pasted into the same
+  workflow. Where a step of its new level has that id, it gets another one. That
+  id is made from the place it had, so two people who unpack one subgraph at
+  once get the same steps.
+- A copy gets new ids on its level. The steps inside a copied subgraph keep
+  theirs where the workflow has no such step, so a loop inside a template keeps
+  the name its results are listed under.
+- What names a step follows it: links, frames, the ports of the subgraph around
+  it, the list of a Retry step, and a Filter Rows step that picks the rows of one
+  loop from the table of Campaign Results Builder by its folder. A new setting
+  that names steps has to be added there. A Retry step beside a new subgraph
+  lists the subgraph as well as the step that went into it, since the engine
+  tries the steps of a level again.
+- A comment keeps the place its step had when it was written. `findStep` finds
+  the step from it, wherever it is now, so nothing has to be written, and an Undo
+  has nothing to take back.
+
+`groupSteps` and `unpackSteps` (`web/src/utils/subgraph.ts`) edit a whole
+workflow, because the subgraph around the edited level has ports that lead to
+the steps that move. `web/src/test/stepMoves.test.ts` compares what the engine
+would call before and after, on random workflows. One difference is left: inside
+a subgraph the values of its ports come before those of the links there, so an
+input for several values that reads from inside and from outside a new subgraph
+may get them in another order.
 
 ## Catalogs and compatibility
 

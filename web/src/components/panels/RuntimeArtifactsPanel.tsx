@@ -1,7 +1,10 @@
 import { useMemo, useState } from 'react';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useWorkflowRuntimeArtifacts } from '../../hooks/workflow/useWorkflowRuntimeArtifacts';
 import { logError } from '../../state/logging';
+import { openWorkflowIdAtom, openWorkflowNamesAtom } from '../../state/openTab';
+import { resumeCheckpointAtom, type ResumeCheckpoint } from '../../state/runAtoms';
 import type {
   CheckpointManifestResponse,
   CheckpointRecord,
@@ -15,7 +18,8 @@ import '../../i18n/locales/en-surfaces/runtimeArtifacts';
 
 interface RuntimeArtifactsPanelProps {
   onClose: () => void;
-  onResumeCheckpointSelect?: (selection: { label: string; checkpoint: CheckpointRecord }) => void;
+  /** The checkpoint the next run of the open workflow resumes from. */
+  onResumeCheckpointSelect?: (selection: ResumeCheckpoint) => void;
 }
 
 interface CheckpointSummary {
@@ -316,6 +320,12 @@ export default function RuntimeArtifactsPanel({ onClose, onResumeCheckpointSelec
   };
 
   const resolvedCheckpoint = lastResolvedCheckpoint?.checkpoint;
+  const chosen = useAtomValue(resumeCheckpointAtom);
+  const workflowId = useAtomValue(openWorkflowIdAtom);
+  const workflow = useAtomValue(openWorkflowNamesAtom)[workflowId ?? ''] || t('common.untitled');
+  const nextRunNote = chosen && (
+    <div className="runtime-artifact-meta" role="status">{t('runtimeArtifacts.nextRunResumes', { workflow })}</div>
+  );
   const resolvedResumeBadges = checkpointResumeBadges(
     t,
     typeof resolvedCheckpoint?.resume_manifest_supported === 'boolean'
@@ -353,6 +363,13 @@ export default function RuntimeArtifactsPanel({ onClose, onResumeCheckpointSelec
         {loading && <div className="runtime-artifacts-state">{t('common.loading')}</div>}
         {error && <div className="runtime-artifacts-error">{error.message}</div>}
         {actionError && <div className="runtime-artifacts-error">{actionError}</div>}
+        {/* Chosen before the panel was opened. */}
+        {chosen && chosen.checkpoint !== resolvedCheckpoint && (
+          <div className="runtime-artifacts-resolution">
+            <div className="runtime-artifact-title">{chosen.label}</div>
+            {nextRunNote}
+          </div>
+        )}
         {lastResolvedCheckpoint && (
           <div className="runtime-artifacts-resolution">
             <div className="runtime-artifact-meta">{t('runtimeArtifacts.resolvedCheckpoint')}</div>
@@ -367,6 +384,7 @@ export default function RuntimeArtifactsPanel({ onClose, onResumeCheckpointSelec
                 {resolvedResumeBadges.map(label => (
                   <div className="runtime-artifact-meta" key={label}>{label}</div>
                 ))}
+                {chosen?.checkpoint === resolvedCheckpoint && nextRunNote}
               </>
             ) : (
               <div className="runtime-artifact-title">{t('runtimeArtifacts.checkpointNotFound')}</div>
@@ -382,16 +400,18 @@ export default function RuntimeArtifactsPanel({ onClose, onResumeCheckpointSelec
           {checkpoints.length > 0 ? (
             <div className="runtime-artifacts-list">
               {checkpoints.slice(0, 5).map(checkpoint => (
-                <div className="runtime-artifact-row" key={checkpoint.id}>
-                  <Icon name="layers" size={14} />
-                  <div>
-                    <div className="runtime-artifact-title">{checkpoint.name}</div>
-                    {checkpoint.nodeId && <div className="runtime-artifact-meta">{checkpoint.nodeId}</div>}
-                    {checkpointResumeBadges(t, checkpoint.resumeManifestSupported, checkpoint.resumeSupported).map(label => (
-                      <div className="runtime-artifact-meta" key={label}>{label}</div>
-                    ))}
+                <div className="runtime-artifact-row runtime-artifact-row-stacked" key={checkpoint.id}>
+                  <div className="runtime-artifact-main">
+                    <Icon name="layers" size={14} />
+                    <div>
+                      <div className="runtime-artifact-title">{checkpoint.name}</div>
+                      {checkpoint.nodeId && <div className="runtime-artifact-meta">{checkpoint.nodeId}</div>}
+                      {checkpointResumeBadges(t, checkpoint.resumeManifestSupported, checkpoint.resumeSupported).map(label => (
+                        <div className="runtime-artifact-meta" key={label}>{label}</div>
+                      ))}
+                    </div>
                   </div>
-                  <div className="runtime-artifact-actions runtime-artifact-actions-inline">
+                  <div className="runtime-artifact-actions">
                     <button
                       className="btn btn-sm"
                       onClick={() => void handleResolveCheckpoint(checkpoint)}

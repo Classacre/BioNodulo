@@ -193,7 +193,8 @@ async def get_run_logs(
     log. A failed node's line carries the stored reason.
 
     The engine's own lines come from ``run_metadata.json``: ignored values,
-    the step a loop took as its result, bypassed nodes, warnings, and those
+    the step a loop took as its result, inputs a link left empty, bypassed
+    nodes, warnings, and those
     of a subgraph's inner run (``subgraph_notes``), which are shown on the
     subgraph node and carry ``subgraph_path`` and ``inner_node_id``.
 
@@ -232,21 +233,21 @@ async def get_run_logs(
         for note in (raw_ignored if isinstance(raw_ignored, list) else [])
         if isinstance(note, dict) and note.get("node_id") and note.get("message")
     }
-    # Lines a step wrote to its log: which step a loop or a try/catch took as
-    # its result, why a stored result was not used, and what a subgraph's inner
-    # run kept (a bypassed node, a warning), on the subgraph node on the canvas.
+    # Lines a step wrote to its log when it ended: which step a loop or a
+    # try/catch took as its result, why a stored result was not used, which
+    # input a link left empty, and what a subgraph's inner run kept (a bypassed node, a warning), on the
+    # subgraph node on the canvas.
     node_notes: dict[str, list[dict[str, Any]]] = {}
-    raw_step_notes = [
-        note for key in ("result_steps", "made_again") if isinstance(raw := meta.get(key), list) for note in raw
-    ]
-    for note in raw_step_notes:
-        if isinstance(note, dict) and note.get("node_id") and note.get("message"):
-            node_notes.setdefault(str(note["node_id"]), []).append({
-                "node_id": str(note["node_id"]),
-                "level": "info",
-                "message": str(note["message"]),
-                "stream": "event",
-            })
+    for key, level in (("result_steps", "info"), ("made_again", "info"), ("links_without_a_value", "warn")):
+        raw_notes = meta.get(key)
+        for note in raw_notes if isinstance(raw_notes, list) else []:
+            if isinstance(note, dict) and note.get("node_id") and note.get("message"):
+                node_notes.setdefault(str(note["node_id"]), []).append({
+                    "node_id": str(note["node_id"]),
+                    "level": level,
+                    "message": str(note["message"]),
+                    "stream": "event",
+                })
     raw_subgraph_notes = meta.get("subgraph_notes")
     for note in raw_subgraph_notes if isinstance(raw_subgraph_notes, list) else []:
         if not isinstance(note, dict) or not note.get("subgraph_path") or not note.get("message"):

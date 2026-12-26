@@ -12,6 +12,7 @@ import {
 import { workflowDocuments } from '../../../features/workflow/documents';
 import { cachePanelPositions } from '../../../state/subgraphNav';
 import type { WorkflowNode } from '../../../types';
+import { idsInUse } from '../../../utils/stepIds';
 import { IO_INPUTS_TYPE, IO_OUTPUTS_TYPE, viewPrefix } from '../../../utils/subgraphView';
 import { defaultNodeSize, instantiate, serializeSelection, type Instantiated } from '../clipboard';
 import { getHelperLines } from '../helperLineCalc';
@@ -211,10 +212,11 @@ export function useNodeChanges({
   // Alt held as a drag starts: copies of the dragged nodes (and of the links
   // between them) take their place, and the originals go on moving.
   const leaveCopy = useCallback((dragged: readonly RFNode[]) => {
-    const prefix = viewPrefix(refs.path.current);
+    const path = refs.path.current;
+    const prefix = viewPrefix(path);
     const payload = serializeSelection(refs.nodes.current, refs.edges.current, dragged.map(node => node.id), { prefix });
     if (!payload) return;
-    const copy = instantiate(payload, { x: payload.bbox.x, y: payload.bbox.y }, { prefix });
+    const copy = instantiate(payload, { x: payload.bbox.x, y: payload.bbox.y }, { path, taken: idsInUse(refs.root.current.nodes) });
     copyRef.current = copy;
     const shown = new Map(rf.getNodes().map(node => [node.id, node]));
     const byId = new Map(copy.nodes.map(node => [node.id, node]));

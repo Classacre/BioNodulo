@@ -11,7 +11,7 @@ import { hostOnly, notHostGuest, type CommandContext } from '../../commands/cont
 import { useIssuesBadge } from '../issues/issuesStore';
 import { captureNodeSearchTyping } from '../nodeSearch/typeahead';
 import type { UseClerkAuthResult } from '../../hooks/cloud/useClerkAuth';
-import type { CheckpointRecord } from '../../hooks/workflow/useWorkflowRuntimeArtifacts';
+import type { ResumeCheckpoint } from '../../state/runAtoms';
 import type { NodeMetadata, ObjectInfo, TemplateInfo, Workflow } from '../../types';
 
 const WorkspacePanel = lazy(() => import('../../components/panels/WorkspacePanel'));
@@ -58,7 +58,7 @@ export interface PanelHostContext {
   /** Resolves false when the user keeps the open workflow. */
   loadTemplate(template: TemplateInfo): Promise<boolean>;
   importWorkflow(workflow: Workflow): void;
-  selectResumeCheckpoint(selection: { label: string; checkpoint: CheckpointRecord }): void;
+  selectResumeCheckpoint(selection: ResumeCheckpoint): void;
   clerkAuth: UseClerkAuthResult;
 }
 

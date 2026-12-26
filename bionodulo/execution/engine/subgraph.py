@@ -175,6 +175,7 @@ INNER_LOG_NOTES = (
     ("result_steps", "info"),
     ("made_again", "info"),
     ("ignored_run_plumbing", "warn"),
+    ("links_without_a_value", "warn"),
     ("warnings", "warn"),
 )
 

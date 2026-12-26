@@ -280,6 +280,20 @@ describe('TopBar', () => {
     expect(screen.getByTitle('Instant is on. Click to change it.')).toHaveTextContent('Instant');
   });
 
+  it('names a chosen checkpoint on the button, for the workflow it was chosen for only', async () => {
+    const { container } = await renderTopBar({ resumeCheckpoint: 'run-42 / align_reads' });
+    const chip = () => container.querySelector('.run-mode-chip-label')?.textContent ?? null;
+    expect(chip()).toBe('Resume from checkpoint');
+    act(() => store.set(dryRunPreviewAtom, true));
+    expect(chip()).toBe('Resume from checkpoint · Dry run');
+    act(() => store.set(dryRunPreviewAtom, false));
+    act(() => store.set(openWorkflowAtom, { ...OPEN, id: 'another' }));
+    expect(chip()).toBeNull();
+    act(() => store.set(openWorkflowAtom, OPEN));
+    act(() => store.set(resumeCheckpointAtom, null));
+    expect(chip()).toBeNull();
+  });
+
   it('names no queue mode for a guest of someone else\'s host, which runs nothing of theirs by itself', async () => {
     await renderTopBar({ queueMode: 'instant' });
     expect(document.querySelector('.run-mode-chip')).toHaveTextContent('Instant');

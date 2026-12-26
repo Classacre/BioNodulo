@@ -21,6 +21,7 @@ import { nodeLogsTargetAtom } from '../../features/runFeedback/runResults';
 import { useNodeSelectionRequest } from '../../features/canvasInput/createNode';
 import { usePublishCanvasLevel } from '../../features/inspector/inspectorState';
 import { DEFAULT_VIEWPORT, MIN_ZOOM } from '../../utils/cameraPolicy';
+import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
 import { isIOPanelNodeId, viewPrefix } from '../../utils/subgraphView';
 import type { CanvasHistoryCallbacks, GraphNode, WorkflowCanvasRef } from './canvasModel';
 import { buildMenuItems } from './canvasMenus';
@@ -31,7 +32,6 @@ import GroupNode from './GroupNode';
 import SubgraphIONode from './SubgraphIONode';
 import SubgraphBreadcrumb from './SubgraphBreadcrumb';
 import CollabCursors from './CollabCursors';
-import NodeComments from './NodeComments';
 import SelectionToolbar from './SelectionToolbar';
 import ContextMenu from '../ui/ContextMenu';
 import ErrorBoundary, { LazySurface } from '../layout/ErrorBoundary';
@@ -61,6 +61,11 @@ export type { WorkflowCanvasRef };
 const Devtools = lazy(() => import('./Devtools'));
 // Loaded with the first look at a node's log.
 const AnchoredNodeLogsPopover = lazy(() => import('./NodeLogsPopover').then(module => ({ default: module.AnchoredNodeLogsPopover })));
+// Loaded with the first comment. Without it the canvas goes on, and the person is told.
+const NodeComments = lazy(() => import('./NodeComments').catch((error: unknown) => {
+  if (!notifyCodeLoadFailure(error)) throw error;
+  return { default: () => null };
+}));
 
 const NODE_TYPES = { bio: BioNode, group: GroupNode, subgraphIO: SubgraphIONode };
 const EDGE_TYPES = { bio: BioEdge };
@@ -290,19 +295,15 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         {collabSessionActive && (
           <CollabCursors currentUserId={currentUserId} />
         )}
-        {settings.showComments && onAddComment && onResolveComment && onDeleteComment && (
-          <NodeComments
-            comments={nodeComments ?? EMPTY_COMMENTS}
-            currentUserId={currentUserId}
-            currentUserName={currentUserName}
-            currentUserColor={currentUserColor}
-            openNodeId={commentOpenNodeId}
-            onOpenChange={setCommentOpenNodeId}
-            onAddComment={onAddComment}
-            onResolveComment={onResolveComment}
-            onDeleteComment={onDeleteComment}
-            onHideComments={hideComments}
-          />
+        {settings.showComments && onAddComment && onResolveComment && onDeleteComment && Boolean(nodeComments?.length || commentOpenNodeId) && (
+          <Suspense fallback={null}>
+            <NodeComments
+              comments={nodeComments ?? EMPTY_COMMENTS} nodes={nodes} path={view.path}
+              currentUserId={currentUserId} currentUserName={currentUserName} currentUserColor={currentUserColor}
+              openNodeId={commentOpenNodeId} onOpenChange={setCommentOpenNodeId} onEnterSubgraph={actions.enterSubgraph}
+              onAddComment={onAddComment} onResolveComment={onResolveComment} onDeleteComment={onDeleteComment} onHideComments={hideComments}
+            />
+          </Suspense>
         )}
         {settings.showDebugOverlay && <ErrorBoundary name="Devtools" variant="inline"><Suspense fallback={null}><Devtools /></Suspense></ErrorBoundary>}
         <PendingLink />
