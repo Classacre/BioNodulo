@@ -209,7 +209,7 @@ export default addSurfaceStrings({
     },
     ai: {
       allowCodeTools: 'Allow code tools',
-      allowCodeToolsDescription: 'The assistant may then, without asking you: start and repeat runs, download data from any public address, write code for custom nodes, import skill folders and run the external program feynman on this computer. Off: it proposes runs and you start them, and it downloads only from a fixed list of data servers.',
+      allowCodeToolsDescription: 'On: the assistant may, without asking you, start and repeat runs, download data from any public address, write code for custom nodes, import skill folders and run the external program feynman on this computer. Off: it proposes runs and you start them, and it downloads only from a fixed list of data servers.',
       provider: 'Provider',
       providerDescription: 'LLM API provider',
       providerOptions: {

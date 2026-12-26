@@ -1443,7 +1443,7 @@ const es = {
     },
     ai: {
       allowCodeTools: 'Permitir herramientas de código',
-      allowCodeToolsDescription: 'El asistente puede entonces, sin preguntarte: iniciar y repetir ejecuciones, descargar datos de cualquier dirección pública, escribir código de nodos personalizados, importar carpetas de habilidades y ejecutar el programa externo feynman en este equipo. Desactivado: propone las ejecuciones y tú las inicias, y solo descarga de una lista fija de servidores de datos.',
+      allowCodeToolsDescription: 'Activado: el asistente puede, sin preguntarte, iniciar y repetir ejecuciones, descargar datos de cualquier dirección pública, escribir código de nodos personalizados, importar carpetas de habilidades y ejecutar el programa externo feynman en este equipo. Desactivado: propone las ejecuciones y tú las inicias, y solo descarga de una lista fija de servidores de datos.',
       provider: 'Proveedor',
       providerDescription: 'Proveedor de API LLM',
       providerOptions: {
