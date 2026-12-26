@@ -834,15 +834,13 @@ def test_stop_ends_a_download_and_the_steps_that_wait_for_it(engine: WorkflowExe
 
 
 def test_a_stopped_step_does_not_wait_for_a_download_that_goes_on(tmp_path: Path) -> None:
-    with input_adapter._alone_at(tmp_path / "entry"):
-        with reading_for(Reading(stopped=lambda: True)) as stopped, ThreadPoolExecutor(1) as pool:
+    def wait() -> None:
+        with reading_for(Reading(stopped=lambda: True)), input_adapter._alone_at(tmp_path / "entry"):
+            return
 
-            def wait() -> None:
-                with reading_for(stopped), input_adapter._alone_at(tmp_path / "entry"):
-                    pytest.fail("It was handed on while another step had it")
-
-            with pytest.raises(NodeCancelledError):
-                pool.submit(wait).result(10)
+    with ThreadPoolExecutor(1) as pool, input_adapter._alone_at(tmp_path / "entry"):
+        with pytest.raises(NodeCancelledError):
+            pool.submit(wait).result(5)
 
 
 # Programs that take a packed file for text
