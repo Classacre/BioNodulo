@@ -148,7 +148,7 @@ test('the palette lists String first, one title and one description line per row
 
   await page.keyboard.press('Control+K');
   await palette.getByRole('textbox', { name: 'Search commands' }).fill('theme');
-  for (const name of ['Light', 'Dark', 'BioNodulo', 'Clinical', 'Field Station', 'High Contrast']) {
+  for (const name of ['Light', 'Dark', 'Fluorescence', 'BioNodulo', 'Clinical', 'Field Station', 'High Contrast']) {
     await expect(palette.locator('.bn-ui-command-label', { hasText: new RegExp(`^Use ${name} theme$`) })).toHaveCount(1);
   }
   await expect(rows.first().locator('.bn-ui-command-label')).toHaveText(/^Use .+ theme$/);
