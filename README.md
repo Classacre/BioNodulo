@@ -24,45 +24,50 @@
   <a href="https://docs.bionodulo.com/mcp/clients"><img src="https://img.shields.io/badge/Connect_Your_AI-7c3aed?style=for-the-badge" alt="Connect your AI assistant" /></a>
 </p>
 
-BioNodulo is an open-source visual workflow editor for bioinformatics. Connect
-tools on a canvas, explore their relationships, manage inputs and references,
-and follow execution through node status, logs and outputs. Work in the desktop
-app, the hosted cloud editor, or a supported AI client's embedded cloud app.
+BioNodulo is an open-source visual workflow editor for bioinformatics. You connect
+tools on a canvas, choose inputs and settings, and follow each step through its
+status, log and results. It runs as a desktop app, in the browser with cloud
+compute, and inside AI clients that can show an app.
 
 <p align="center">
   <img src=".github/assets/screenshots/cloud-app-mcp.png" alt="BioNodulo full cloud editor with a sample counts workflow, cloud account controls and console" width="900" /><br />
-  <em>The shared cloud editor, shown with sample data in an MCP test host.</em>
+  <em>The cloud editor, shown with sample data in an MCP test host.</em>
 </p>
 
 ## What you can do
 
-| | Capability |
+| | |
 | --- | --- |
-| **Build visually** | Connect typed inputs and outputs, organize workflow tabs, and start from bundled templates. |
-| **Explore tools** | Search the node library and use [Tool Atlas](docs/tool-atlas.md) to inspect related tools, format matches and recorded evidence. |
-| **Run where you work** | Use desktop/local and HPC integrations, or cloud compute with an account and team credit balance. |
-| **Work with your AI** | Let an authorized assistant inspect the catalog, edit workflows, manage cloud files and monitor runs through MCP. |
-| **Track results** | Follow node status and logs, then retrieve verified cloud outputs and reported run usage. |
-| **Share and reproduce** | Collaborate on workflows, export supported formats, and collect tool references with the reference manager/exporter. |
+| **Build visually** | Connect typed inputs and outputs, or start from a [bundled template](docs/templates.md). |
+| **Find tools** | Search the node library, and see in the [Tool Atlas](docs/tool-atlas.md) which tools fit together. |
+| **Run where you work** | On your own computer, or in the cloud with an account and credits. The app installs the tools a workflow needs. |
+| **Work with an AI** | Let the built-in assistant or your own AI client draft and change a workflow and read its results. |
+| **Share and reproduce** | Work on a workflow together, [export it](docs/workflow-portability.md) as far as another format can hold it, and collect the references of its tools. |
 
-The catalog distinguishes executable nodes from **reference-only bio.tools
-entries**. Tool Atlas relationships are discovery aids, not proof of scientific
-compatibility. See [CWL tools and the bio.tools catalogue](docs/cwl-integration.md) and
-the [template catalog](docs/templates.md) for coverage and execution requirements.
+A link in the Tool Atlas helps you find a tool. It does not prove that two tools
+fit scientifically. Entries of the [bio.tools catalogue](docs/cwl-integration.md#the-biotools-reference-toolbox)
+describe a tool and cannot run.
 
-## BioNodulo inside your AI client
+## Get started
 
-Connect your client to the remote MCP endpoint:
+| | |
+| --- | --- |
+| **Desktop app** | [Download it for Windows, macOS or Linux](https://bionodulo.com/download) and start it. |
+| **Cloud** | [Open the editor](https://cloud.bionodulo.com/build/) and sign in. |
+| **AI client** | [Connect ChatGPT, Claude, Codex or Claude Code](https://docs.bionodulo.com/mcp/clients). |
+| **From source** | See [below](#run-from-source). |
+
+Most bioinformatics tools have no Windows version. On Windows the desktop app runs
+them in a private Linux that it sets up through WSL:
+[local execution on Windows](docs/desktop/windows-local-execution.md).
+
+## In your AI client
+
+Connect the client to the remote MCP server and sign in to BioNodulo:
 
 ```text
 https://bionodulo.com/api/mcp
 ```
-
-Sign in to BioNodulo, authorize the account/team permissions you need, then ask
-your assistant: **“Open BioNodulo.”** In ChatGPT and Claude hosts that support
-MCP Apps, this opens the **same full cloud app**: canvas, workflow tabs, toolbox,
-templates, cloud Workspace, settings and run history. Its AI panel sends your
-request to the host assistant; saved workflow changes appear in the editor.
 
 <p align="center">
   <a href="https://docs.bionodulo.com/mcp/clients#chatgpt"><img src="https://img.shields.io/badge/ChatGPT-Connect-0d9488?style=for-the-badge" alt="ChatGPT connection guide" /></a>
@@ -71,37 +76,17 @@ request to the host assistant; saved workflow changes appear in the editor.
   <a href="https://docs.bionodulo.com/mcp/clients#claude-code"><img src="https://img.shields.io/badge/Claude_Code-Connect-7c3aed?style=for-the-badge" alt="Claude Code connection guide" /></a>
 </p>
 
-Codex, Claude Code and other MCP clients can use the same cloud tools without
-embedded UI. Cloud files belong to the authorized account/team; the remote
-connector does not access your computer's filesystem. Read, write and run
-permissions are separate. Paid cloud runs require explicit credit authorization;
-the embedded app checks the current balance and compute estimate before each
-submission, then shows progress, logs and verified outputs.
+In a client that supports MCP Apps, ask it to "open BioNodulo" and the cloud editor
+opens there. The others use the same cloud tools without the embedded editor. Whether it
+opens inside a client depends on the client. This connection does not see the files on
+your computer, and a run that costs credits needs your approval.
 
-Use the [AI client setup guide](https://docs.bionodulo.com/mcp/clients) for
-host-specific installation and permissions. The [portable plugin and repository
-marketplaces](integrations/README.md) package the remote connection. A separate
-[Claude Desktop extension](mcp/README.md#local-desktop-connection) connects to a
-running local BioNodulo desktop app. Embedded UI availability depends on the
-host; native ChatGPT/Claude rendering has not yet been verified for this release.
+A separate [Claude Desktop extension](mcp/README.md#local-desktop-connection) connects
+to a BioNodulo desktop app that runs on the same computer.
 
-## Get started
+## Run from source
 
-| Choose your setup | Start here |
-| --- | --- |
-| **Cloud editor** | [Open BioNodulo](https://cloud.bionodulo.com/build/) and sign in to your account. |
-| **Desktop app** | [Download for Windows, macOS or Linux](https://bionodulo.com/download). See [desktop setup](desktop/README.md). |
-| **AI client** | [Connect ChatGPT, Claude, Codex or Claude Code](https://docs.bionodulo.com/mcp/clients). |
-| **Notebook trial** | [Open in Colab](https://colab.research.google.com/github/Classacre/BioNodulo/blob/main/notebooks/BioNodulo_Colab.ipynb). |
-| **From source** | Follow the commands below and the [development guide](docs/development.md). |
-
-Workflow import/export support varies by format and node. Native Nextflow and
-Snakemake conversion currently covers FastQC/MultiQC workflows; unsupported
-graphs are rejected explicitly.
-
-### Run from source
-
-Use Python 3.11+ and Node.js 24 (see [`.nvmrc`](.nvmrc)). In an activated
+You need Python 3.11 or newer and Node.js 24 (see [`.nvmrc`](.nvmrc)). In an activated
 Python virtual environment:
 
 ```sh
@@ -113,53 +98,31 @@ cd ..
 python main.py
 ```
 
-Open `http://localhost:8000`. Bioinformatics commands need their declared tool
-environments; some workflows also need reference datasets or external services.
-See [development setup](docs/development.md) for live reload, tests and checks,
-and [Windows execution](docs/desktop/windows-local-execution.md) for WSL setup.
+Open `http://localhost:8000`. Without `npm run build` the server has no page to show.
+The tools of a workflow are installed when you run it. On Windows a run from source
+has only the steps that need no bioconda tool. [Development](docs/development.md)
+describes live reload, tests and checks.
 
-## Repository map
+## Read on
 
-| Path | Contents |
-| --- | --- |
-| `bionodulo/` | Python API, node catalog, workflow engine and integrations |
-| `web/` | React/TypeScript editor built with Vite |
-| `desktop/` | Tauri desktop app and packaging |
-| `mcp/` | MCP server and client installation instructions |
-| `templates/` | Bundled workflows, thumbnails and small smoke-test inputs |
-| `notebooks/` | Colab launcher |
-| `tests/` | Backend tests and fixtures; frontend tests live in `web/` |
-| `scripts/` | Catalog generation, validation and maintenance commands |
-| `docs/` | Architecture, development and feature guides |
-| `reports/` | Dated measurements and reproducible evidence |
-| `data/` | Committed research/example datasets |
+- [Public documentation](https://docs.bionodulo.com): how to use BioNodulo.
+- [Documentation index](docs/README.md): guides for this repository, among them
+  [how to write a step](docs/node-authoring.md) and [custom steps](docs/custom-nodes.md).
+- [AGENTS.md](AGENTS.md): commands, rules and releases, for people and coding assistants
+  who change the code.
+- [Desktop app](desktop/README.md), [MCP server](mcp/README.md) and [plugins for AI clients](integrations/README.md).
 
-`main.py` starts the application and `server.py` assembles the FastAPI services.
-Local runs, workspaces, environments and build output are ignored by Git.
-The hosted website, documentation site and cloud infrastructure are maintained
-in the separate `bionodulo-website` repository.
-
-## Developer guides
-
-- [Documentation index](docs/README.md)
-- [Tool Atlas](docs/tool-atlas.md)
-- [Writing a step](docs/node-authoring.md) and [custom steps](docs/custom-nodes.md)
-- [Architecture](docs/architecture.md)
-- [Development and checks](docs/development.md)
-- [Maintenance scripts](scripts/README.md)
-- [Desktop app](desktop/README.md)
-- [MCP connections](mcp/README.md), [native plugins](integrations/README.md) and [cloud app adapter](web/src/mcp/README.md)
+The website, the public documentation and the cloud infrastructure are in the separate
+repository `bionodulo-website`.
 
 ## Community
 
 <p align="center">
   <a href="https://discord.gg/baNKVhZq6k"><img src="https://img.shields.io/badge/Discord-Join_the_Community-5865F2?style=for-the-badge&amp;logo=discord&amp;logoColor=white" alt="Join the BioNodulo Discord community" /></a>
   <a href="https://github.com/Classacre/BioNodulo/issues"><img src="https://img.shields.io/badge/GitHub-Report_an_Issue-181717?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Report an issue on GitHub" /></a>
-  <a href="https://colab.research.google.com/github/Classacre/BioNodulo/blob/main/notebooks/BioNodulo_Colab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open the BioNodulo notebook in Colab" /></a>
 </p>
 
 ## License
 
-[GNU General Public License v3](LICENSE). Third-party tools, datasets,
-containers, models and services retain their own license terms; see
-[Third-Party Notices](THIRD_PARTY_NOTICES.md).
+[GNU General Public License v3](LICENSE). Tools, datasets, models and services of
+others keep their own terms; see [Third-party notices](THIRD_PARTY_NOTICES.md).

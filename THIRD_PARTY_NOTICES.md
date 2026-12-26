@@ -1,77 +1,75 @@
-# Third-Party Notices
+# Third-party notices
 
-BioNodulo is free and open-source software distributed under the GNU General
-Public License v3. Third-party components are not relicensed by BioNodulo and
-remain subject to their own license terms.
+BioNodulo is distributed under the [GNU General Public License v3](LICENSE).
+Components of others keep their own license terms; BioNodulo does not relicense
+them.
 
-This notice is an engineering summary for the current closed-alpha repository.
-Before a public, institutional, hosted, or on-premises release, generate a full
-software bill of materials and review the exact shipped artifacts with counsel.
+This page is a summary of what the repository and the installers contain. It is not
+a complete list: no list of every package and its license has been generated yet.
+Where it names no license, this repository does not record one. See the source that is named.
 
-## Application Dependencies
+## Libraries
 
-The core Python and web application currently depends primarily on permissive
-open-source packages, including MIT, BSD-style, Apache-2.0, ISC, and similar
-licenses.
+The application uses open-source libraries, primarily under permissive licenses such
+as MIT, BSD, Apache-2.0 and ISC. The complete lists are in the files named here.
 
-Examples include:
+| Part | Examples | List |
+| --- | --- | --- |
+| Backend | FastAPI, Pydantic, Uvicorn, SQLAlchemy, httpx, PyYAML, pycrdt, LiteLLM, pypdf, and Biopython under its own license | `pyproject.toml` |
+| Editor | React, React Flow (`@xyflow/react`), dagre, Jotai, i18next, Yjs, Fuse.js, html-to-image, Clerk, the MCP Apps SDK | `web/package.json`, `web/package-lock.json` |
+| Desktop shell | Tauri and its Rust crates | `desktop/src-tauri/Cargo.lock` |
 
-- Backend libraries such as FastAPI, Pydantic, Uvicorn, SQLAlchemy, PyYAML,
-  httpx, Redis clients, LiteLLM, and related packages.
-- Frontend libraries such as React, React DOM, Jotai, i18next, Yjs,
-  y-websocket, y-protocols, and Fuse.js.
-- Development and build tools such as TypeScript, Vite, Vitest, ESLint,
-  Playwright, Ruff, Mypy, and Pytest.
+The browser reset of the editor (`web/src/styles/reset.css`) is the preflight of Tailwind CSS
+3.4.19, under the MIT License. The file holds the full text.
 
-Permissive dependencies generally allow commercial use, but their copyright,
-license, and attribution notices must be preserved where required.
+## Programs in the desktop installer
 
-## External Bioinformatics Tools
+| Program | Source |
+| --- | --- |
+| Python, from [python-build-standalone](https://github.com/astral-sh/python-build-standalone), and [uv](https://github.com/astral-sh/uv) | `desktop/scripts/prepare-python.mjs` names the versions |
+| [cloudflared](https://github.com/cloudflare/cloudflared) | `desktop/scripts/prepare-cloudflared.mjs` names the version |
 
-BioNodulo nodes may detect, invoke, or help install external command-line tools
-and runtime environments through Conda, Bioconda, Pixi, Docker, Apptainer,
-system PATH, or user configuration.
+## Content of others
 
-Those tools are independent third-party software. Their licenses may include
-GPL, LGPL, Artistic, Apache-2.0, BSD, MIT, proprietary vendor terms, academic
-terms, citation requirements, or dataset-specific terms. BioNodulo does not
-grant rights to those tools.
+| Content | Where | Source and terms |
+| --- | --- | --- |
+| Skill pack of the assistant | `bionodulo/ai/bundled_skills/feynman/` | [Feynman](https://github.com/companion-inc/feynman), Copyright (c) 2026 Companion, Inc., MIT License. The text of the license is in the folder. The content is unmodified |
+| Catalogue of tools | `bionodulo/nodes/generated/biotools_catalog.sqlite.gz` | [bio.tools](https://bio.tools), by the bio.tools registry contributors, CC-BY-4.0 |
+| Helper scripts of Galaxy wrappers | `bionodulo/nodes/builtin/wrapped_amplicon_trimming_family/assets/`, `bionodulo/nodes/builtin/wrapped_beacon_ucsc_family/assets/` | [galaxyproject/tools-iuc](https://github.com/galaxyproject/tools-iuc), some with corrections. The terms are not recorded here, apart from `print_x_contamination.py`: nf-core/eager, MIT License |
+| Three Circos scripts of a Galaxy wrapper, each changed in one place | `bionodulo/nodes/scripts/`, the files that begin with `circos_` | The Galaxy wrapper for Circos. The terms are not recorded here |
+| Data sets of the templates | `data/`, `templates/data/` | The table below. The terms are not recorded here |
 
-Examples of external tools that require separate license attention include:
+| Data | Source |
+| --- | --- |
+| `data/glori/` | Gene Expression Omnibus, sample GSM6432590 |
+| `data/openvaccine/` | The OpenVaccine data set on RNA degradation, `RYOS_FULL_23Jul2021.json` |
+| `data/constructs.tsv`, `data/samples.csv` | The repository `barnalab/persist`, for the GEO series GSE173083 |
+| The sequences in `data/` | NCBI records U55762, NM_000207, NM_002187, NM_000378, M15077 and NC_045512 |
+| `data/hsapiens_codon_usage.tsv` | The Codon Usage Database of the Kazusa DNA Research Institute |
 
-- GPL or copyleft-licensed tools commonly used in bioinformatics workflows,
-  such as FastQC, MultiQC, BWA, Bowtie2, STAR, SPAdes, Trimmomatic, R, and
-  related packages.
-- Proprietary or vendor-controlled tools such as Cell Ranger, which should be
-  supplied and licensed by the user or institution rather than redistributed by
-  BioNodulo.
-- R/Bioconductor packages and Conda/Bioconda packages, which may have their own
-  license, citation, redistribution, and source-availability obligations.
+`templates/data/accession_manifest.tsv` and `templates/data/verified_inputs_manifest.tsv` record
+version, date and checksum of these files where they are known.
 
-## Bundled Skill Packs
+## What the app fetches
 
-The AI assistant ships skill packs (SKILL.md prompt/workflow documents) under
-`bionodulo/ai/bundled_skills/`:
+These are not in the installer. They come from their own servers, under their own terms:
 
-- **Feynman** (https://github.com/companion-inc/feynman), Copyright (c) 2026
-  Companion, Inc., licensed under the MIT License. The bundled skill library
-  under `bionodulo/ai/bundled_skills/feynman/` is redistributed unmodified in
-  content; the full license text ships alongside it at
-  `bionodulo/ai/bundled_skills/feynman/LICENSE`.
+- the Python packages of the backend, when the desktop app starts for the first time;
+- Pixi, and the tools of a workflow, when a run needs them;
+- an Ubuntu image, for local execution on Windows;
+- the fonts Inter and JetBrains Mono, from Google Fonts, when the editor opens;
+- programs that a step downloads from their maker, for example LinearDesign, whose license does
+  not permit others to distribute it.
 
-## Distribution Guidance
+## Tools of the workflows
 
-BioNodulo installers, containers, managed environments, and hosted deployments
-must not imply that third-party tools are licensed under the BioNodulo license.
+A step starts a program of others, mostly from conda-forge and bioconda. These programs
+are independent of BioNodulo, and BioNodulo grants no rights to them. Their terms can
+include the GPL and other copyleft licenses, terms of a vendor, limits to academic use,
+citation, and terms of a data set. Among those that need attention:
 
-For commercial release readiness:
-
-- Generate and review an SBOM for Python, npm, Conda/Pixi, OS, Docker, and
-  model/API dependencies.
-- Preserve required third-party notices in distributed artifacts.
-- Avoid bundling proprietary vendor tools unless BioNodulo has explicit
-  redistribution rights.
-- Treat GPL/LGPL tools carefully when distributing binaries, containers, or
-  managed environments.
-- Require users or institutions to bring their own licenses for restricted
-  tools and services.
+- FastQC, MultiQC, BWA, Bowtie2, STAR, SPAdes and R are under versions of the GPL.
+- Cell Ranger and other programs of a vendor are not supplied by BioNodulo. Bring your own
+  copy and license.
+- Packages of R, Bioconductor and conda have terms of their own, some with a duty to cite or to
+  offer the source.
