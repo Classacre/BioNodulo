@@ -98,6 +98,14 @@ in: `loop@0003/align`, `guard@try-1/fetch`, `sub/align`. Beside it stand `loop_p
   repeats once for each pass.
 - Log notes from inside a subgraph carry `host`, the id of the outer subgraph step. Never
   cut `subgraph_path` at a dot: ids may hold dots.
+- The editor files lines, pictures and downloads of an inner step under its place on the canvas:
+  `scoped_id` without the parts that hold `@` (`sub/plot`; `stepKey` in
+  `web/src/features/runs/bindRunEvents.ts`). So a step of the canvas with the same id never
+  shows them.
+- In a cloud run a log line carries that place as its `node_id`. A node event keeps the bare
+  `node_id` with `scoped_id` beside it, because the editor joins the two itself and a place
+  in `node_id` would stand there twice (`infrastructure/worker/README.md` in the website
+  repository).
 - `node_complete` and `node_cache_hit` carry `folder`, the folder the step worked in. When
   the engine itself stops, the cloud worker tells whole files from half-written ones by it
   (worker README in the website repository, "When the engine itself stops").
