@@ -1,33 +1,56 @@
 # Workflow portability
 
-BioNodulo exports a deliberately limited executable subset. An export fails when a node, port, edge, or widget cannot be represented by that subset. The JSON workflow format remains the lossless native save format.
+The JSON workflow file is the format BioNodulo saves in, and it loses nothing. An
+exported picture carries the whole workflow too: drop it on the canvas to open it.
+The other formats are for other programs and hold only a part of what BioNodulo can
+do. When a step, port, link or setting cannot be expressed there, the export is
+refused and names it. JSON keeps every step.
 
-| Format | Exported form | Current executable scope | Import |
+**Export** offers Image, JSON, Snakemake, Nextflow, CWL, Galaxy and References, which
+collects the citations of the steps as RIS, BibTeX or CSV. **Import** takes `.json`,
+`.smk` or a `Snakefile`, `.nf`, `.cwl`, `.cwl-bundle.json` and `.ga` files, and an
+exported picture (`web/src/features/workflow/readWorkflowFile.ts`).
+
+| Format | Exported form | What can be exported | Import |
 | --- | --- | --- | --- |
-| Snakemake | `.smk` / Snakefile | FastQC `reads → report_dir` and MultiQC `reports → report, data_dir`, using one root read file and their scalar options; FastQC adapter, contaminant, and limits files are rejected until staged correctly | Unchanged BioNodulo export restores the original graph. A simple foreign shell-rule file imports only as a structural draft. |
-| Nextflow | `.nf` / DSL2 script | The same FastQC and MultiQC graph and scalar options, with one incoming edge per node; file-valued FastQC options are likewise rejected | Unchanged BioNodulo export restores the original graph. A simple foreign DSL2 file imports only as a structural draft. |
-| CWL | `.cwl-bundle.json` containing `workflow.cwl`, `tools/*.cwl`, and a manifest | `extract_columns`, `filter_rows`, `merge_tables`, `normalize_data`, and `replace_text` through the BioNodulo Python runner | Unchanged bundle restores the original graph. Foreign JSON CWL is a structural draft only; YAML CWL is currently rejected. |
-| Galaxy | `.ga` JSON | Graph interchange only; local Galaxy tool IDs, versions, and installed wrappers have not been validated | Unchanged BioNodulo export restores the original graph. Foreign `.ga` is a structural draft only. |
+| Snakemake | `.smk` / Snakefile | FastQC `reads → report_dir` and MultiQC `reports → report, data_dir`, with one root read file and their simple options. Files with FastQC adapters, contaminants or limits are refused | An unchanged BioNodulo export gives the original workflow. A simple file from elsewhere gives a draft |
+| Nextflow | `.nf` / DSL2 script | The same, with one incoming link for each step | The same |
+| CWL | `.cwl-bundle.json` with `workflow.cwl`, `tools/*.cwl` and a manifest | `extract_columns`, `filter_rows`, `merge_tables`, `normalize_data` and `replace_text`, run by BioNodulo's own Python runner. A step id holds only letters, digits, `_`, `-` and `.`, and begins with a letter or `_` | An unchanged bundle gives the original workflow. JSON CWL from elsewhere gives a draft. YAML CWL is refused |
+| Galaxy | `.ga` JSON | The graph of steps that have a counterpart in the Galaxy Tool Shed (`_GALAXY_TOOLS` in `bionodulo/converter/galaxy_converter.py`). The file names fixed older versions of these tools, such as FastQC 0.74 and MultiQC 1.11, and Galaxy asks for exactly those | An unchanged BioNodulo export gives the original workflow. A file from elsewhere gives a draft |
 
-WDL is not supported. Other BioNodulo nodes, arbitrary shell commands, complex foreign directives, scatter/conditionals, and unsupported multi-source wiring are rejected rather than guessed. External structural drafts contain `generic_command` nodes and return an API warning; review and map every tool and input before running them in BioNodulo.
+WDL is not supported. A draft from a foreign file contains `generic_command` steps
+and comes with a warning. Look at every tool and input and map them before you run
+it.
 
-Snakemake and Nextflow exports require the real tools on the execution host or a configured container/Conda environment. Each root input key uses the sanitized node ID followed by `_input`; inspect the generated file for its exact key. The example below uses a FastQC node whose ID is `qc`. The output directory is created by the generated workflow:
+## Running an export
+
+Snakemake and Nextflow need the real tools on the computer that runs them, or a
+container or Conda environment you set up. Each root input is called after the id of
+its step, followed by `_input`; look into the file for the exact name. With a FastQC
+step whose id is `qc`:
 
 ```sh
 snakemake --snakefile Snakefile --cores 1 --config qc_input=sample.fastq
 nextflow run main.nf --qc_input sample.fastq
 ```
 
-The CWL response is a JSON file map, not one standalone `.cwl` file. Unpack the keys into one directory before running `cwltool --no-container workflow.cwl job.json`. The five built-in tools call `python -m bionodulo.converter.cwl_node_runner`, so the target Python environment must have BioNodulo installed. File input ports must be supplied by the CWL job or an edge; a nonempty inline file parameter is rejected rather than discarded. The JSON bundle can be pasted directly into BioNodulo's CWL import API. Individual external `workflow.cwl` files need their referenced `tools/*.cwl` files next to them; missing tools return a client error.
+The CWL export is one JSON file that holds several files, not a `.cwl` file. Unpack
+its entries into one folder and run `cwltool --no-container workflow.cwl job.json`.
+The five steps call `python -m bionodulo.converter.cwl_node_runner`, so that Python
+needs BioNodulo installed. A file input is given by the CWL job or by a link; a path
+that is typed into the step is refused. Links into simple settings are refused too:
+only files can be linked. A single `workflow.cwl` from elsewhere needs its
+`tools/*.cwl` beside it.
 
-Native QC exports preserve MultiQC's boolean `force` option and isolate its generated report/data filenames in a temporary directory. Nextflow stages input basenames under a separate directory so input names cannot collide with the declared outputs. Both tools still require the root input binding described above. Real Nextflow collision fixtures named `multiqc_report_data`, `data_dir_output`, and `report_dir_output` produced the expected outputs while preserving source checksums.
+## Going there and back
 
-Connected CWL inputs in this subset are file ports. Promoting scalar widgets into connected ports is rejected until their native scalar bindings can be represented correctly.
+Each export carries a mark with the original workflow and a checksum. Imported
+unchanged, it gives back the ids, ports, settings, positions, notes and links as they
+were. After an edit of the file the mark no longer fits, and the import fails instead
+of bringing back an old graph (`bionodulo/converter/roundtrip.py`). The mark is a check
+for this way there and back. It is no signature, and it says nothing about files from
+other programs.
 
-An integrity marker in each BioNodulo export restores its original node IDs, port names, widgets, parameters, positions, notes, annotations, and edges when reimported unchanged. Editing the native source or bundle invalidates that marker and import fails rather than silently restoring stale graph metadata. This marker is an integrity check for round trips, not a security signature or a claim that arbitrary foreign workflow syntax is equivalent.
-
-The standalone WES request builder uses explicit `input_bindings` keyed by the exported document's root inputs: for example, `extract_table` for a CWL node named `extract`, or `qc_input` for a native QC node named `qc`. It refuses missing or unknown bindings, local file paths, overrides of embedded input paths, and Galaxy structural exports. It does not upload input files or contact a WES service. The chosen endpoint must access or stage each supplied URI, map scheduler inputs into engine-accessible files, and advertise the submitted language/version; callers can set `workflow_type_version` accordingly. The generated CWL attachments and parameters passed a local cwltool execution with an isolated synthetic HTTP input and independently checked output rows. This does not verify an external WES service. The [GA4GH WES contract](https://ga4gh.github.io/workflow-execution-service-schemas/docs/) defines these service responsibilities and language-specific parameter conventions.
-
-The 2026-09-30 local portability audit executed a one-read FASTQ through generated workflows with real FastQC 0.12.1 and MultiQC 1.31 under Snakemake 9.26.1 and Nextflow 25.10.7. These workflows were generated from the editor's actual `position`, `params`, and `node_info` payload using packaged node metadata. Both FastQC reports recorded one sequence, and both MultiQC reports contained the exact configured literal title and parsed FastQC data. `cwltool` 3.3 executed each of the five built-in transforms from the same editor payload shape. The checked outputs matched the expected extracted columns, filtered rows, left join, text replacements, and min-max normalization values across both axes. This is a small deterministic fixture, not scale validation or proof for other tools.
-
-See the [Snakemake documentation](https://snakemake.readthedocs.io/), [Nextflow process reference](https://www.nextflow.io/docs/latest/process.html), and [CWL v1.2 specification](https://www.commonwl.org/v1.2/) for the native formats.
+See the [Snakemake documentation](https://snakemake.readthedocs.io/), the [Nextflow
+process reference](https://www.nextflow.io/docs/latest/process.html) and the [CWL v1.2
+specification](https://www.commonwl.org/v1.2/) for the formats.
