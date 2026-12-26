@@ -4,10 +4,13 @@
 // hides by itself, does by the style of this frame (styles/ux/node-body.css).
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import Icon from '../ui/Icon';
 
-export default function SecretField({ label, shown, onShow, children }: {
+export default function SecretField({ label, narrow = false, shown, onShow, children }: {
   /** The parameter's label, for the button's name. */
   label: string;
+  /** On a node: an eye stands for the button's word, so that the field keeps room for its text. */
+  narrow?: boolean;
   shown: boolean;
   onShow: (shown: boolean) => void;
   children: ReactNode;
@@ -18,7 +21,7 @@ export default function SecretField({ label, shown, onShow, children }: {
     <span className={`bio-secret-field${shown ? '' : ' is-hidden'}`}>
       {children}
       <button type="button" className="bio-secret-show nodrag nopan" aria-label={`${action} ${label}`} onClick={() => onShow(!shown)}>
-        {action}
+        {narrow ? <Icon name="eye" size={13} /> : action}
       </button>
     </span>
   );

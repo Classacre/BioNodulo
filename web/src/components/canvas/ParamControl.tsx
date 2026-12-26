@@ -145,7 +145,9 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
         data-pending={variant === 'inspector' && pending ? '' : undefined}
       >
         <span className={look.label}>{label}</span>
-        {secret ? <SecretField label={label} shown={secretShown} onShow={setSecretShown}>{control}</SecretField> : control}
+        {!secret ? control : (
+          <SecretField label={label} narrow={variant === 'node'} shown={secretShown} onShow={setSecretShown}>{control}</SecretField>
+        )}
       </label>
       {errorNote}
     </>

@@ -108,6 +108,12 @@
   font: inherit;
   cursor: pointer;
 }
+.bio-secret-show:has(svg) { display: inline-flex; align-items: center; padding: 0 4px; color: var(--muted); }
+.bio-secret-show svg { display: block; }
+/* Beside a field of a dialog, as tall as that. */
+.text-input + .bio-secret-show { align-self: stretch; height: auto; border-radius: 6px; }
+/* The eye of a text that is shown. */
+.bio-secret-field:not(.is-hidden) > .bio-secret-show:has(svg) { color: var(--accent-dark); border-color: var(--accent); }
 .bio-file-browse:hover,
 .bio-secret-show:hover { border-color: var(--accent); }
 .bio-file-browse:focus-visible,
