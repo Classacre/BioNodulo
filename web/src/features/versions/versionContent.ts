@@ -31,13 +31,18 @@ export function withVersion(workflow: OpenWorkflow, held: Record<string, unknown
   return { workflow: normalizeWorkflow(next), dropped };
 }
 
-/** A node that differs. `settings` names what is set differently, in the words the node's fields have. */
-export interface ChangedNode { id: string; title: string; settings: string[] }
+export interface DifferentNode { id: string; title: string }
+/**
+ * A node in both. `title` is its title in the version, `titleNow` its title
+ * now when that is another one, and `settings` names what is set differently,
+ * in the words the node's fields have.
+ */
+export interface ChangedNode extends DifferentNode { titleNow?: string; settings: string[] }
 
 export interface VersionDifference {
   /** Only in the workflow as it is now, only in the version, and in both but not the same. */
-  added: ChangedNode[];
-  removed: ChangedNode[];
+  added: DifferentNode[];
+  removed: DifferentNode[];
   changed: ChangedNode[];
   /** Links by the nodes they join. */
   addedLinks: string[];
@@ -47,10 +52,6 @@ export interface VersionDifference {
   /** How many nodes are the same but for their place. */
   moved: number;
 }
-
-export const NOTHING_DIFFERS: VersionDifference = {
-  added: [], removed: [], changed: [], addedLinks: [], removedLinks: [], parameters: [], moved: 0,
-};
 
 /** The words for what is no input of a node: its title, its type, whether it runs, what a subgraph holds, how it looks. */
 export interface DifferenceWords { title: string; type: string; muted: string; inside: string; look: string }
@@ -85,8 +86,8 @@ export function whatDiffers(
   objectInfo: ObjectInfo, words: DifferenceWords,
 ): VersionDifference {
   const metaOf = (node: WorkflowNode) => objectInfo[node.type] ?? node.node_info ?? null;
-  const named = (node: WorkflowNode, settings: string[] = []): ChangedNode => (
-    { id: node.id, title: nodeTitleOf(node, metaOf(node)), settings });
+  const titleOf = (node: WorkflowNode) => nodeTitleOf(node, metaOf(node));
+  const named = (node: WorkflowNode): DifferentNode => ({ id: node.id, title: titleOf(node) });
   const before = new Map(version.nodes.map(node => [node.id, node]));
   const after = new Map(now.nodes.map(node => [node.id, node]));
   const changed: ChangedNode[] = [];
@@ -95,22 +96,23 @@ export function whatDiffers(
     const held = before.get(node.id);
     if (!held) continue;
     const settings = settingsChanged(held, node, metaOf(node), words);
-    if (settings) changed.push(named(node, settings));
+    const titleNow = titleOf(node);
+    if (settings) changed.push({ ...named(held), ...(titleNow === titleOf(held) ? {} : { titleNow }), settings });
     else if (stableJson([held.position, held.parentId]) !== stableJson([node.position, node.parentId])) moved += 1;
   }
 
   const linksBefore = new Map(version.edges.map(edge => [linkKey(edge), edge]));
   const linksAfter = new Map(now.edges.map(edge => [linkKey(edge), edge]));
   const ends = (edge: WorkflowEdge, nodes: ReadonlyMap<string, WorkflowNode>) => [edge.from.node, edge.to.node]
-    .map(id => nodes.get(id)).map(node => (node ? nodeTitleOf(node, metaOf(node)) : '?')).join(' → ');
+    .map(id => nodes.get(id)).map(node => (node ? titleOf(node) : '?')).join(' → ');
   const only = (links: Map<string, WorkflowEdge>, others: Map<string, WorkflowEdge>, nodes: ReadonlyMap<string, WorkflowNode>) => (
     [...links].filter(([key]) => !others.has(key)).map(([, edge]) => ends(edge, nodes)));
 
   const values = (workflow: Pick<Workflow, 'parameters'>) => Object.fromEntries(
     (workflow.parameters ?? []).map(parameter => [parameter.name, parameter]));
   return {
-    added: now.nodes.filter(node => !before.has(node.id)).map(node => named(node)),
-    removed: version.nodes.filter(node => !after.has(node.id)).map(node => named(node)),
+    added: now.nodes.filter(node => !before.has(node.id)).map(named),
+    removed: version.nodes.filter(node => !after.has(node.id)).map(named),
     changed,
     addedLinks: only(linksAfter, linksBefore, after),
     removedLinks: only(linksBefore, linksAfter, before),

@@ -79,8 +79,8 @@ describe('what differs', () => {
       node('new', { ui: { title: 'My step' } }),
     ]);
     const difference = differs(then, now);
-    expect(difference.added).toEqual([{ id: 'new', title: 'My step', settings: [] }]);
-    expect(difference.removed).toEqual([{ id: 'gone', title: 'Samtools sort', settings: [] }]);
+    expect(difference.added).toEqual([{ id: 'new', title: 'My step' }]);
+    expect(difference.removed).toEqual([{ id: 'gone', title: 'Samtools sort' }]);
     expect(difference.changed).toEqual([{ id: 'a', title: 'BWA-MEM', settings: ['Threads', 'Reference genome', expect.stringMatching(/key/i)] }]);
     expect(JSON.stringify(difference)).not.toContain('hunter2');
     expect(isSame(difference)).toBe(false);
@@ -98,7 +98,8 @@ describe('what differs', () => {
     const difference = differs(then, now);
     expect(difference.moved).toBe(1);
     expect(difference.changed).toEqual([
-      { id: 'b', title: 'Named', settings: ['MUTED', 'TITLE', 'LOOK'] }, { id: 'd', title: 'Samtools sort', settings: ['TYPE'] },
+      { id: 'b', title: 'BWA-MEM', titleNow: 'Named', settings: ['MUTED', 'TITLE', 'LOOK'] },
+      { id: 'd', title: 'BWA-MEM', titleNow: 'Samtools sort', settings: ['TYPE'] },
     ]);
   });
 
@@ -128,13 +129,13 @@ describe('the comparison', () => {
   beforeEach(async () => { await setLanguage('en'); });
   const now = workflow([node('a', { params: { threads: 4 } }), node('b', { type: 'sort' })], { edges: [link('a', 'b')] });
   const show = (held: Record<string, unknown>, onRestore?: () => void) => render(
-    <VersionDiff name="Before the review" held={held} workflow={now} objectInfo={catalog} onRestore={onRestore} onClose={() => undefined} />);
+    <VersionDiff name="Before the review" time="Dec 26, 2026, 9:00 AM" held={held} workflow={now} objectInfo={catalog} onRestore={onRestore} onClose={() => undefined} />);
 
   it('stands the version beside the workflow as it is now', () => {
     const onRestore = vi.fn();
     show({ nodes: [node('a'), node('old', { type: 'sort' })], edges: [] }, onRestore);
     const dialog = screen.getByRole('dialog', { name: 'Changes since this version' });
-    expect(within(dialog).getByText('Before the review')).toBeInTheDocument();
+    expect(dialog.querySelector('.version-diff-columns')).toHaveTextContent('Before the reviewDec 26, 2026, 9:00 AMThe workflow now');
     const row = (label: string) => within(dialog).getByText(label).closest('.version-diff-row')!;
     expect(row('Added node').lastElementChild).toHaveTextContent('Samtools sort');
     expect(row('Removed node').firstElementChild).toHaveTextContent('Samtools sort');

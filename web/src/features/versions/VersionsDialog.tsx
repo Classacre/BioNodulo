@@ -104,14 +104,14 @@ export default function VersionsDialog({ workflow, objectInfo, onClose }: Versio
     };
   }, [load]);
 
-  /** One thing at a time: runs it, then reads the list again. Whether it was done. */
-  const run = async (scope: string, work: () => Promise<unknown>, failed: string): Promise<boolean> => {
+  /** One thing at a time: runs it, then reads the list again, unless the dialog is about to close. Whether it was done. */
+  const run = async (scope: string, work: () => Promise<unknown>, failed: string, closing = false): Promise<boolean> => {
     if (working) return false;
     setWorking(true);
     setProblem(null);
     try {
       await work();
-      await load();
+      if (!closing) await load();
       return true;
     } catch (error) {
       const gone = error instanceof VersionRefusedError && error.reason === 'gone';
@@ -165,7 +165,7 @@ export default function VersionsDialog({ workflow, objectInfo, onClose }: Versio
     if (!ok) return;
     let changed = true;
     setCompared(null);
-    if (!await run('restore', async () => { changed = await store.restore(version.id); }, t('versions.restoreFailed'))) return;
+    if (!await run('restore', async () => { changed = await store.restore(version.id); }, t('versions.restoreFailed'), true)) return;
     onClose();
     if (changed) toast.success(t('versions.restored', { time: when(version) }), { message: t('versions.restoredMessage') });
     else toast.info(t('versions.sameAlready'));
@@ -195,7 +195,7 @@ export default function VersionsDialog({ workflow, objectInfo, onClose }: Versio
           <div className="collab-sheet-error versions-problem" role="alert">
             <span>{problem}</span>
             {versions === null && (
-              <button type="button" className="btn btn-xs" onClick={() => { setProblem(null); void load(); }}>{t('common.retry')}</button>
+              <button type="button" className="btn btn-sm" onClick={() => { setProblem(null); void load(); }}>{t('common.retry')}</button>
             )}
           </div>
         )}
@@ -214,7 +214,7 @@ export default function VersionsDialog({ workflow, objectInfo, onClose }: Versio
                         <Icon name={version.name === null ? 'clock' : 'star'} size={13} />
                       </span>
                       <div className="version-text">
-                        <div className="version-name" title={nameOf(version)}>{nameOf(version)}</div>
+                        <div className="version-name">{nameOf(version)}</div>
                         <div className="version-meta">
                           <time dateTime={version.savedAt} title={when(version)}>{format.time.format(new Date(version.savedAt))}</time>
                           {version.savedBy && <span>{version.savedBy}</span>}
@@ -223,18 +223,18 @@ export default function VersionsDialog({ workflow, objectInfo, onClose }: Versio
                       </div>
                     </div>
                     <div className="version-actions">
-                      <button type="button" className="btn btn-xs" disabled={working} onClick={() => { void compare(version); }}>
+                      <button type="button" className="btn btn-sm" disabled={working} onClick={() => { void compare(version); }}>
                         {t('versions.compare')}
                       </button>
                       {!readOnly && (
                         <>
-                          <button type="button" className="btn btn-xs" disabled={working} onClick={() => { void restore(version); }}>
+                          <button type="button" className="btn btn-sm" disabled={working} onClick={() => { void restore(version); }}>
                             {t('versions.restore')}
                           </button>
                           <span className="version-actions-end">
                             <button
                               type="button"
-                              className="btn btn-xs"
+                              className="btn btn-sm"
                               disabled={working}
                               title={t(version.name === null ? 'versions.giveName' : 'versions.rename')}
                               aria-label={t(version.name === null ? 'versions.giveName' : 'versions.rename')}
@@ -244,7 +244,7 @@ export default function VersionsDialog({ workflow, objectInfo, onClose }: Versio
                             </button>
                             <button
                               type="button"
-                              className="btn btn-xs is-danger"
+                              className="btn btn-sm is-danger"
                               disabled={working}
                               title={t('common.delete')}
                               aria-label={t('common.delete')}
@@ -266,7 +266,8 @@ export default function VersionsDialog({ workflow, objectInfo, onClose }: Versio
 
       {compared && (
         <VersionDiff
-          name={`${nameOf(compared.version)}, ${when(compared.version)}`}
+          name={nameOf(compared.version)}
+          time={when(compared.version)}
           held={compared.held}
           workflow={workflow}
           objectInfo={objectInfo}

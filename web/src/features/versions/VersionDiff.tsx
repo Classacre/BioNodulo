@@ -7,8 +7,9 @@ import { isSame, whatDiffers, withVersion } from './versionContent';
 import '../../i18n/locales/en-surfaces/versions';
 
 interface VersionDiffProps {
-  /** The version's name and time. */
+  /** The version's name, and when the workflow was like it. */
   name: string;
+  time: string;
   /** The workflow document the version holds. */
   held: Record<string, unknown>;
   /** The open workflow as last drawn. */
@@ -37,7 +38,7 @@ function Side({ change, label, children }: { change?: Change; label?: string; ch
  * it is now on the right. A node that differs says which of its settings do,
  * by name: their values can hold a password.
  */
-export function VersionDiff({ name, held, workflow, objectInfo, onRestore, onClose }: VersionDiffProps) {
+export function VersionDiff({ name, time, held, workflow, objectInfo, onRestore, onClose }: VersionDiffProps) {
   const { t } = useTranslation();
   const difference = useMemo(() => {
     const now = workflow as OpenWorkflow;
@@ -69,7 +70,7 @@ export function VersionDiff({ name, held, workflow, objectInfo, onRestore, onClo
       )}
     >
       <div className="version-diff-columns">
-        <div>{name}</div>
+        <div>{name}<span>{time}</span></div>
         <div>{t('versions.diff.now')}</div>
       </div>
 
@@ -90,7 +91,10 @@ export function VersionDiff({ name, held, workflow, objectInfo, onRestore, onClo
         {changed.map(node => (
           <div key={`changed-${node.id}`} className="version-diff-row">
             <Side change="modified" label={t('versions.diff.changedNode')}><span>{node.title}</span></Side>
-            <Side change="modified" label={t('versions.diff.setDifferently')}><span>{node.settings.join(', ')}</span></Side>
+            <Side change="modified" label={t('versions.diff.setDifferently')}>
+              {node.titleNow && <span>{node.titleNow}</span>}
+              <span>{node.settings.join(', ')}</span>
+            </Side>
           </div>
         ))}
         {parameters.length > 0 && (
