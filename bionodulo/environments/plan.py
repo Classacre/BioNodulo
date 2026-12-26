@@ -29,6 +29,7 @@ from bionodulo.environments.constants import (
 )
 from bionodulo.environments.platform_support import ENVIRONMENT_PLATFORMS
 from bionodulo.environments.tool_versions import ENVIRONMENT_EXTRA_PACKAGES, TOOL_ENVIRONMENTS
+from bionodulo.workflow.graph import node_run_values
 from bionodulo.workflow.ui_nodes import is_ui_only
 from bionodulo.workflow.validation import MAX_SUBGRAPH_DEPTH, SUBGRAPH_NODE_TYPE, subgraph_inner_workflow
 
@@ -224,22 +225,23 @@ def packages_for_script(node: Any, node_class: Any) -> tuple[str, ...]:
     """The packages a person named in the step, for the R script it runs.
 
     The class says in which of its inputs (``R_PACKAGES_INPUT``). Only what is
-    typed there counts: a link or a workflow parameter gets its value when the
-    run is under way, and by then the environment is made. Raises
-    ``ValueError`` for a text that is no list of R packages.
+    typed there counts, wherever in the node the run reads it: a link or a
+    workflow parameter gets its value when the run is under way, and by then
+    the environment is made. Raises ``ValueError`` for a text that is no list
+    of R packages.
     """
     field = getattr(node_class, "R_PACKAGES_INPUT", "")
     if not field:
         return ()
-    for holder in ("widgets", "params"):
-        values = node.get(holder) if isinstance(node, dict) else getattr(node, holder, None)
-        if isinstance(values, dict) and field in values:
-            node_id = node.get("id", "") if isinstance(node, dict) else getattr(node, "id", "")
-            try:
-                return conda_packages_for_r(str(values[field] or ""))
-            except ValueError as exc:
-                raise ValueError(f"Node '{node_id}': {field}: {exc}") from exc
-    return ()
+    if not isinstance(node, dict):
+        node = {name: getattr(node, name, None) for name in ("id", "inputs", "params", "widgets")}
+    typed = node_run_values(node).get(field)
+    if isinstance(typed, dict):
+        return ()  # the type an importer notes for an input that a link feeds
+    try:
+        return conda_packages_for_r(str(typed or ""))
+    except ValueError as exc:
+        raise ValueError(f"Node '{node.get('id', '')}': {field}: {exc}") from exc
 
 
 def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any | None]:
