@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.builtin._choice_names import QUALITY_ENCODINGS, WHICH_QUALITY_ENCODING
 
 from bionodulo.nodes.builtin.wrapped_phylogeny_assembly_family.evidence import pin_contract
 
@@ -159,7 +160,15 @@ class FLASHNode(CommandNode):
                 "allow_outies": ("BOOLEAN", {"default": False, "description": "Try combining read pairs in both orientations"}),
                 "generate_histogram": ("BOOLEAN", {"default": False, "description": "Emit text histogram outputs"}),
                 "save_log": ("BOOLEAN", {"default": False, "description": "Save FLASH console log"}),
-                "phred_offset": ("INT", {"default": 33, "options": [33, 64], "description": "FASTQ quality score offset"}),
+                "phred_offset": (
+                    "INT",
+                    {
+                        "default": 33,
+                        "options": [33, 64],
+                        "option_labels": QUALITY_ENCODINGS,
+                        "description": f"How the FASTQ files write the quality. {WHICH_QUALITY_ENCODING}",
+                    },
+                ),
                 "gzip": ("BOOLEAN", {"default": False, "description": "Write gzip-compressed FASTQ outputs"}),
                 "threads": ("INT", {"default": 1, "min": 1, "max": 64}),
             },
@@ -353,7 +362,12 @@ class PEARNode(CommandNode):
                 ),
                 "phred_base": (
                     "STRING",
-                    {"default": "33", "options": ["33", "64"], "description": "FASTQ PHRED quality score base"},
+                    {
+                        "default": "33",
+                        "options": ["33", "64"],
+                        "option_labels": QUALITY_ENCODINGS,
+                        "description": f"How the FASTQ files write the quality. {WHICH_QUALITY_ENCODING}",
+                    },
                 ),
                 "pvalue": (
                     "FLOAT",
@@ -388,7 +402,18 @@ class PEARNode(CommandNode):
                 "cap": ("INT", {"default": 40, "min": 0, "description": "Upper bound for resulting quality scores"}),
                 "test_method": (
                     "STRING",
-                    {"default": "1", "options": cls.TEST_METHODS, "description": "Statistical test method"},
+                    {
+                        "default": "1",
+                        "options": cls.TEST_METHODS,
+                        "option_labels": {
+                            "1": "With the highest overlap score, at the smallest allowed overlap",
+                            "2": "Acceptance probability, at the observed overlap",
+                        },
+                        "description": (
+                            "How PEAR tests that two reads overlap. 1 is the stricter test; 2 joins more pairs with "
+                            "short overlaps, with slightly more wrong ones"
+                        ),
+                    },
                 ),
                 "empirical_freqs": (
                     "BOOLEAN",
@@ -400,7 +425,18 @@ class PEARNode(CommandNode):
                 ),
                 "score_method": (
                     "STRING",
-                    {"default": "2", "options": cls.SCORE_METHODS, "description": "PEAR scoring method"},
+                    {
+                        "default": "2",
+                        "options": cls.SCORE_METHODS,
+                        "option_labels": {
+                            "1": "Observed expected score, OES",
+                            "2": "Assembly score with the base qualities, AS",
+                            "3": "Matches and mismatches, qualities ignored",
+                        },
+                        "description": (
+                            "How PEAR scores an overlap. Leave 2 unless the qualities of the reads cannot be trusted"
+                        ),
+                    },
                 ),
                 "threads": ("INT", {"default": 8, "min": 1, "max": 128, "display": "slider"}),
                 "outputs": (

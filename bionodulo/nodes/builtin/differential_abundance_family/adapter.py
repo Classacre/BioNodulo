@@ -286,7 +286,18 @@ class ALDEx2Node(CommandNode):
                 ),
                 "aldex_test": (
                     "STRING",
-                    {"default": "t", "options": cls.ALDEX_TEST_OPTIONS, "description": "Statistical tests for aldex; aldex_plot needs t"},
+                    {
+                        "default": "t",
+                        "options": cls.ALDEX_TEST_OPTIONS,
+                        "option_labels": {
+                            "t": "Welch t and Wilcoxon, for two groups",
+                            "kw": "Kruskal-Wallis and glm, for more groups",
+                        },
+                        "description": (
+                            "Statistical tests for aldex; aldex_plot needs t. The number of groups you compare "
+                            "decides"
+                        ),
+                    },
                 ),
                 "effect": ("BOOLEAN", {"default": True, "description": "Calculate abundances and effect sizes"}),
                 "include_sample_summary": (

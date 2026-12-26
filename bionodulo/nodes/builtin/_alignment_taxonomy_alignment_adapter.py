@@ -443,7 +443,11 @@ class _CrossMapBedContract(ToolsIUCCommandContract):
                     {
                         "default": "a",
                         "options": cls.CHROMID_OPTIONS,
-                        "description": "Chromosome ID style: as-is, long chrN, or short N",
+                        "option_labels": {"a": "As in the file", "l": "Long: chr1, chrX", "s": "Short: 1, X"},
+                        "description": (
+                            "How chromosomes are named in the result. They must be named as in the files you compare "
+                            "it with; otherwise nothing overlaps, without an error"
+                        ),
                     },
                 ),
                 "merge_unmapped_entries": (
@@ -876,7 +880,11 @@ class _CrossMapRegionContract(ToolsIUCCommandContract):
                     {
                         "default": "a",
                         "options": cls.CHROMID_OPTIONS,
-                        "description": "Chromosome ID style: as-is, short N, or long chrN",
+                        "option_labels": {"a": "As in the file", "l": "Long: chr1, chrX", "s": "Short: 1, X"},
+                        "description": (
+                            "How chromosomes are named in the result. They must be named as in the files you compare "
+                            "it with; otherwise nothing overlaps, without an error"
+                        ),
                     },
                 ),
             },

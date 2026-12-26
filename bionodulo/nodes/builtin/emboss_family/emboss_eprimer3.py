@@ -48,7 +48,7 @@ class EmbossEprimer3Node(EmbossBase):
             },
             "optional": {
                 "primer": ('STRING', {'options': ['Y', 'N'], 'default': 'Y', 'description': 'Pick PCR primer(s)'}),
-                "task": ('STRING', {'options': ['1', '2', '3', '4'], 'default': '1', 'description': 'Select task. Values: 1 = Pick PCR primers, 2 = Pick forward primer only, 3 = Pick reverse primer only, 4 = No primers needed'}),
+                "task": ('STRING', {'options': ['1', '2', '3', '4'], 'option_labels': {'1': 'Pick PCR primers', '2': 'Pick forward primer only', '3': 'Pick reverse primer only', '4': 'No primers needed'}, 'default': '1', 'description': 'Select task. Values: 1 = Pick PCR primers, 2 = Pick forward primer only, 3 = Pick reverse primer only, 4 = No primers needed. Take 2 or 3 when you have the other primer already'}),
                 "hybridprobe": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Pick hybridization probe'}),
                 "numreturn": ('INT', {'min': 0, 'default': 5, 'description': 'Number of results to return'}),
                 "includedregion": ('STRING', {'description': 'Included region(s)'}),

@@ -104,7 +104,20 @@ class MSFraggerNode(ProteomicsCommandNode):
                 "fragment_mass_units": ("STRING", {"default": "ppm", "options": ["Da", "ppm"]}),
                 "calibrate_mass": (
                     "INT",
-                    {"default": 2, "options": list(cls.CALIBRATION_MODES)},
+                    {
+                        "default": 2,
+                        "options": list(cls.CALIBRATION_MODES),
+                        "option_labels": {
+                            "0": "Off",
+                            "1": "On",
+                            "2": "On, best settings found",
+                            "4": "On, fragment tolerance found",
+                        },
+                        "description": (
+                            "Whether MSFragger corrects the measured masses first. 2 and 4 may search with other "
+                            "tolerances than the ones given here; take 0 or 1 to keep yours"
+                        ),
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},
