@@ -3736,7 +3736,8 @@ class SubWorkflowNode(WorkflowEnhancementContract):
             "status": result.get("status", "unknown"),
             "executor_available": True,
             "execution_supported": True,
-            "sub_run_id": sub_run_id,
+            # The executor gives a run of the same id a new one: this names the run that was made.
+            "sub_run_id": result.get("run_id") or sub_run_id,
             "workflow_path": str(workflow_path),
             "workflow_name": name,
             "prepared_workflow_file": str(prepared_file),

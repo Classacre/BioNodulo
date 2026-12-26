@@ -83,7 +83,8 @@ class RunMaskingTests(unittest.IsolatedAsyncioTestCase):
         without = [{**item, "message": ""} for item in entries]
         self.assertEqual([{**item, "message": ""} for item in page["logs"]], without)
         self.assertEqual({**page, "logs": None}, {**self.answer, "logs": None})
-        self.client.get.assert_awaited_once_with("/api/runs/r1/logs", params={"offset": 10, "limit": 16})
+        self.client.get.assert_awaited_once_with(
+            "/api/runs/r1/logs", params={"offset": 10, "limit": 16, "reader": "program"})
 
     async def read_local_log(self, *messages):
         logs = [{"node_id": "c", "stream": "stdout", "level": "info", "message": text, "timestamp": TIME} for text in messages]
@@ -205,6 +206,36 @@ class RunMaskingTests(unittest.IsolatedAsyncioTestCase):
         ]}):
             self.answer = answer
             self.assertEqual(await server.get_run_status("r1"), answer)
+
+    async def test_the_app_and_the_website_are_told_that_a_program_reads(self):
+        self.answer = {"events": [], "truncated": False}
+        await server.get_run_status("r1")
+        await server.get_run_events("r1")
+        await server.get_run_events("r1", types=["node_error"])
+        for tool in (server.desktop_get_run, server.desktop_get_run_logs):
+            await tool("r1")
+        for tool in (server.desktop_get_queue, server.desktop_get_history):
+            await tool()
+
+        paths = [call.args[0] for call in self.client.get.await_args_list]
+        self.assertEqual(paths, [
+            "/api/runs/r1", "/api/runs/r1/events", "/api/runs/r1/events", "/api/runs/r1", "/api/runs/r1/logs", "/api/queue",
+            "/api/history"])
+        for call in self.client.get.await_args_list:
+            self.assertEqual(call.kwargs["params"]["reader"], "program", call.args[0])
+
+    async def test_the_reasons_in_the_queue_and_the_history_are_masked(self):
+        failed = {"run_id": "r1", "status": "failed", "node_statuses": [
+            {"node_id": "c", "status": "failed", "error": "refused: password=Eq7fakeErr"}]}
+        for tool, name in ((server.desktop_get_queue, "running"), (server.desktop_get_history, "history")):
+            self.answer = {name: [failed]}
+            answer = await tool()
+            self.assert_hidden(answer)
+            self.assertEqual(answer[name][0]["node_statuses"][0]["error"], "refused: password=***")
+
+    async def test_a_run_from_an_app_that_leaves_out_its_workflow_keeps_its_node_count(self):
+        self.answer = {"run_id": "r1", "status": "completed", "node_count": 3}
+        self.assertEqual(await server.desktop_get_run("r1"), self.answer)
 
     async def test_download_links_stay_whole(self):
         link = "https://bucket.example/r1/plot.png?X-Amz-Signature=0123456789abcdef&X-Amz-Expires=900"

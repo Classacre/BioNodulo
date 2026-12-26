@@ -27,7 +27,7 @@ _TABLE = Path(__file__).resolve().parents[1] / "fixtures" / "text_rule_cases.jso
 CASES: list[dict[str, Any]] = json.loads(_TABLE.read_text(encoding="utf-8"))["cases"]
 # The website pins the same value for its copy (__tests__/mcp-text-rule-cases.test.ts there): a change of the table
 # changes both files and both values.
-TABLE_SHA256 = "b71a5dfeebf6796582c34ca91708e09fc155fd4425b9cd07c92e41d68ab14965"
+TABLE_SHA256 = "89d44bf11a753dd546b3c6363e0ae755559ca373404e743fd9e9c0be054f6063"
 WORD = "aaaa1111"
 PAIR = f'{{"name":"API_KEY","value":"{WORD}"}}'
 
@@ -183,8 +183,18 @@ LONG_LINES = {
     "objects cut off in angle brackets in front of a call": lambda size: "{'a':1" + ",<{'a':1,>()" * (size // 12) + LAST,
     "backslashes in a dictionary": lambda size: "{'a':'" + "\\" * size + LAST,
     "numbers under the name of a password": lambda size: '{"password":[' + "1," * (size // 2) + '"x"]',
+    "objects of Node": lambda size: "{ name: 'API_KEY', value: 'aaaa1111' } " * (size // 39),
+    "objects of Node that never close": lambda size: "{ a: " * (size // 5) + LAST_LOOSE,
+    "objects of Java that never close": lambda size: "{a=b,(a=b,[a=" * (size // 13) + LAST_LOOSE,
+    "a value of Java with many commas": lambda size: "{a=" + "b," * (size // 2) + LAST_LOOSE,
+    "a value of Java with many blanks": lambda size: "{a=b" + " " * size + LAST_LOOSE,
+    "a text of Node in many pieces": lambda size: "{ a: " + "'b' + " * (size // 6) + LAST_LOOSE,
+    "tuples that never close": lambda size: "[('a'," * (size // 6) + LAST_LOOSE,
+    "brackets in quotes of three kinds without a name in quotes": lambda size: (
+        "{a:" + """'f(a=,{"<>(a={:`>>([('a',""" * (size // 26) + LAST_LOOSE),
 }
 LAST = "} {'n': 1, 'value': 1}"
+LAST_LOOSE = "} { n: 1, value: 1 } [('auth', 1)]"
 
 
 @pytest.mark.parametrize("reader", ["text", "log"])

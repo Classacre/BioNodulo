@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import functools
 import json
 import math
 import os
@@ -10,6 +11,8 @@ import re
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
+
+from bionodulo.execution.engine.artifacts import PASS_RECORD, recorded_passes
 
 from .adapter import MLDesignNode, node_output_dir, read_table, write_json_file
 
@@ -24,14 +27,19 @@ def _step_of(folder: str) -> str:
     return re.sub(r"-run\d+$", "", folder)
 
 
-def _recorded_steps(folder: Path) -> dict[str, Any]:
-    """The steps in the record of the run in *folder*, or nothing where there is no such record."""
+def _recorded_steps(folder: Path) -> tuple[dict[str, Any], set[str]]:
+    """The steps in the record of the run in *folder*, and the ids of those that did not run in it."""
     try:
         record = json.loads((folder / "run_metadata.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
+        return {}, set()
     steps = record.get("nodes") if isinstance(record, dict) else None
-    return steps if isinstance(steps, dict) else {}
+    if not isinstance(steps, dict):
+        return {}, set()
+    skipped = record.get("skipped_nodes")
+    not_run = {str(step) for step in (skipped if isinstance(skipped, list) else ())}
+    not_run |= {step for step, entry in steps.items() if isinstance(entry, dict) and entry.get("status") == "skipped_cancelled"}
+    return steps, not_run
 
 
 def _last_folders(place: Path, folders: list[str]) -> list[str]:
@@ -39,16 +47,57 @@ def _last_folders(place: Path, folders: list[str]) -> list[str]:
 
     A step that is tried again works beside its older folder when a stored
     result still uses the files there. The run's record names the folder a
-    step last worked in. The steps of a loop pass have no record and are never
-    stored, so there the folder with the highest number is the last one.
+    step last worked in, and the steps the last attempt skipped: a folder of
+    theirs is from an attempt before it. Where nothing is recorded, as in a
+    loop pass under way, the folder with the highest number is the last one.
     """
-    steps = _recorded_steps(place)
+    steps, not_run = _recorded_steps(place)
     last = {step: str(entry.get("folder") or step) for step, entry in steps.items() if isinstance(entry, dict)}
     if not steps:
         for folder in sorted(folders, key=lambda name: int(name[len(_step_of(name)) + 4 :] or 1)):
             last[_step_of(folder)] = folder
-    # A step can have an id of its own that reads like the second folder of another one.
-    return [folder for folder in folders if last.get(folder if folder in steps else _step_of(folder), folder) == folder]
+
+    def counts(folder: str) -> bool:
+        # A step can have an id of its own that reads like the second folder of another one.
+        step = folder if folder in steps or folder in not_run else _step_of(folder)
+        return step not in not_run and last.get(step, folder) == folder
+
+    return [folder for folder in folders if counts(folder)]
+
+
+@functools.lru_cache(maxsize=256)
+def _read_passes(control_dir: Path, _size: int, _changed: int) -> dict[str, dict[str, str] | None] | None:
+    return recorded_passes(control_dir)
+
+
+def _passes(control_dir: Path) -> dict[str, dict[str, str] | None] | None:
+    """The recorded passes of a loop, Parallel For or Try/Catch, read once for as long as the record stays as it is."""
+    try:
+        info = (control_dir / PASS_RECORD).stat()
+    except OSError:
+        return None
+    return _read_passes(control_dir, info.st_size, info.st_mtime_ns)
+
+
+def _folders_that_count(place: Path, folders: list[str], *, holds_steps: bool = False) -> list[str]:
+    """Those of *folders* in *place* that belong to the last attempt of what works there.
+
+    An attempt that failed leaves its folders beside those of the next one.
+    In the folder with the passes of a loop the loop's record says which of
+    them the last attempt made, and in a pass which folder each step worked
+    in. A run without such records shows every pass. *holds_steps* says that
+    steps work in *place* although its name does not tell.
+    """
+    if place.name in PASS_FOLDERS:
+        passes = _passes(place.parent)
+        if passes is not None:
+            return [folder for folder in folders if f"{place.name}/{folder}" in passes]
+    if place.parent.name in PASS_FOLDERS:
+        steps = (_passes(place.parent.parent) or {}).get(f"{place.parent.name}/{place.name}")
+        if steps is not None:
+            return [folder for folder in folders if folder in steps.values()]
+        holds_steps = True
+    return _last_folders(place, folders) if holds_steps else folders
 
 
 def _optional_number(value: Any) -> str:
@@ -211,13 +260,13 @@ class CampaignResultsBuilderNode(MLDesignNode):
 
     @staticmethod
     def _iteration_dirs(run_dir: Path) -> list[Path]:
+        """The folder of every loop pass below *run_dir* that belongs to the last attempt of its loop."""
         found: list[Path] = []
-        for iterations_dir in sorted(run_dir.glob("**/iterations")):
-            if not iterations_dir.is_dir():
-                continue
-            for child in sorted(iterations_dir.iterdir()):
-                if child.is_dir() and child.name.isdigit():
-                    found.append(child)
+        for current, folders, names in os.walk(run_dir):
+            place = Path(current)
+            folders[:] = _folders_that_count(place, folders, holds_steps="run_metadata.json" in names)
+            if place.name == "iterations" and place != run_dir:
+                found.extend(place / folder for folder in folders if folder.isdigit())
         return sorted(found, key=lambda path: (path.parent.parent.relative_to(run_dir).as_posix(), int(path.name)))
 
     @staticmethod
@@ -227,8 +276,8 @@ class CampaignResultsBuilderNode(MLDesignNode):
         for current, folders, names in os.walk(iteration_dir):
             place = Path(current)
             # Steps work in the pass itself, in the run of a subgraph, and in the passes and branches below it.
-            if place == iteration_dir or "run_metadata.json" in names or place.parent.name in PASS_FOLDERS:
-                folders[:] = _last_folders(place, folders)
+            holds_steps = place == iteration_dir or "run_metadata.json" in names
+            folders[:] = _folders_that_count(place, folders, holds_steps=holds_steps)
             found.extend(place / name for name in names if any(fnmatchcase(name, pattern) for pattern in patterns))
         return sorted(path for path in found if path.is_file())
 

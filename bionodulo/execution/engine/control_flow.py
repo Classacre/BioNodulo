@@ -25,6 +25,7 @@ from bionodulo.core.credentials import (
     redact_error_text,
 )
 from bionodulo.execution.engine import node_runner
+from bionodulo.execution.engine.artifacts import PassRecord
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.inputs import NO_VALUE, edge_value
 from bionodulo.execution.engine.made_from import digest, together
@@ -134,7 +135,8 @@ class BodyRunner:
     pass through the body around it) and *ctx* the control node's context.
     *scope* is what the events of the body nodes say about where they run,
     *kind* how a cancelled pass names the construct, and *loop_signals*
-    whether a break or continue node ends a pass early.
+    whether a break or continue node ends a pass early. *passes* is the record
+    of the passes made here: a new runner begins it anew.
     """
 
     def __init__(
@@ -153,6 +155,7 @@ class BodyRunner:
         self.scope = scope
         self.kind = kind
         self.loop_signals = loop_signals
+        self.passes = PassRecord(ctx.node_dir)
         # What the passes before this one were made from: a loop's state, and a
         # value fed back into the loop, come from them. Passes that run side by
         # side have none before them.
@@ -216,6 +219,7 @@ class BodyRunner:
         state, body = self.state, self.body
         scope, prefix = self.scope, f"{self.ctx.scoped_id}@{segment}/"
         emit_around = state.emit
+        self.passes.opened(folder)
 
         def emit(event: str, data: dict[str, Any]) -> None:
             emit_around(event, with_scope(event, data, scope, prefix, tags))
@@ -326,6 +330,8 @@ class BodyRunner:
             return "none"
         finally:
             self._note_what_ran(region, name)
+            steps = {step: str(entry.get("folder") or step) for step, entry in region.node_records.items()}
+            self.passes.ended(region.run_root, steps)
 
     def _carried(self, region: RunState, edge: dict[str, Any]) -> Any:
         """What *edge* carried in this pass, or ``NO_VALUE``: its source did not run, or left that output empty."""
@@ -969,7 +975,12 @@ async def run_try_catch_branch(
         seed_key=seed_key,
     )
     region.previews = previews
-    # By the branch and not by the attempt: only the last one counts.
-    await runner.run(region, branch_name)
+    try:
+        # By the branch and not by the attempt: only the last one counts.
+        await runner.run(region, branch_name)
+    except Exception:
+        # A failed attempt: another one, or the catch branch, may stand in for it.
+        runner.passes.begin()
+        raise
     result = runner.returned(region, return_ports)
     return result, runner.kept_back_by(region, return_ports) if result is NO_RESULT else ""

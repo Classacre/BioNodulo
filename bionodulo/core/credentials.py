@@ -411,7 +411,7 @@ def _masked_value_text(text: str, levels: int | None, *, every_member: bool) -> 
             shown = redact_error_text(shown)
         # The printed objects last: what is hidden there comes on top of what the other rules hide, and takes nothing
         # from them.
-        return _mask_printed_objects(shown, every_member)
+        return _mask_printed(shown, every_member)
     depth = _JSON_MAX_DEPTH if levels is None else levels
     every = read_every_member(text)
     masked = redact_value_tree(redact_tree(parsed if every is None else every, keep_empty=True, levels=depth), levels=depth)
@@ -504,7 +504,7 @@ def _masked_log_text(text: str) -> str:
         masked = _mask_json_inside(text, redact_value_text)
         if masked == text:
             # The text rule and every JSON object have been read, and hold nothing that the rules below would find.
-            return _mask_printed_objects(text, every_member=True)
+            return _mask_printed(text, every_member=True)
         text = masked
     return _masked_value_text(text, None, every_member=True)
 
@@ -743,6 +743,11 @@ class _Bracket:
         return value, _Place(self.start, end, self.hides, inside)
 
 
+def _mask_printed(text: str, every_member: bool) -> str:
+    """*text* with the credentials of the objects printed in it masked, whichever language printed them."""
+    return _mask_loose_objects(_mask_printed_objects(text, every_member), every_member)
+
+
 def _mask_printed_objects(text: str, every_member: bool) -> str:
     """*text* with the credentials of the objects printed in it masked in their places.
 
@@ -777,6 +782,11 @@ def _mask_printed_objects(text: str, every_member: bool) -> str:
         value, place, quote = _read_printed(text, start, every_member, read, limits)
         masked = redact_tree(value, keep_empty=True) if every_member else _mask_pairs(value)
         found += [(at.start, at.end, "" if at.hides == "text" else quote) for at in _hidden_places(value, masked, place)]
+    return mask_places(text, found)
+
+
+def mask_places(text: str, found: list[tuple[int, int, str]]) -> str:
+    """*text* with a mask, in the given quotes, in the place of each part from a start to an end."""
     if not found:
         return text
     hidden: list[tuple[int, int, str]] = []
@@ -926,6 +936,227 @@ def _unescaped(inside: str, one: int) -> str:
         for _ in range(one.bit_length()):
             inside = _PRINTED_ESCAPE_RE.sub(_printed_character, inside)
     return inside
+
+
+# The same objects as other languages print them, whose names stand without quotes: Node ({ name: 'API_KEY', value: 'x' }),
+# Java ({name=API_KEY, value=x}, EnvVar[name=API_KEY, value=x]) and the classes of Python (EnvVar(name='API_KEY',
+# value='x')); and the pairs of a list ([('name', 'API_KEY'), ('value', 'x')], [('API_KEY', 'x')]). A value without quotes
+# goes up to a comma, a bracket or the end of its line.
+_LOOSE_NAME = r"[A-Za-z_$][\w$.\-]*+"
+_LOOSE_SETS = r"(?::|=(?![=>]))"
+_TEXT_PREFIX = r"(?:[bBuUrR]{1,2})?"
+_PAIR_START = rf"""\({_PRINTED_BLANK}{_TEXT_PREFIX}\\*["']"""
+_LOOSE_OBJECT_RE = re.compile(
+    rf"""[({{\[](?={_PRINTED_BLANK}{_LOOSE_NAME}[ \t]*=(?![=>]))|\{{(?={_PRINTED_BLANK}(?:{_LOOSE_NAME}[ \t]*:|\\*["']))"""
+    rf"""|[(\[](?={_PRINTED_BLANK}{_PAIR_START})"""
+)
+_LOOSE_MEMBER_RE = re.compile(rf"(?P<blank>{_PRINTED_BLANK})(?P<name>{_LOOSE_NAME})[ \t]*(?P<sets>{_LOOSE_SETS})")
+_LOOSE_PART_RE = re.compile(
+    rf"""(?P<blank>{_PRINTED_BLANK})(?:(?P<mark>[\[{{(\])}},:])|{_TEXT_PREFIX}(?P<slashes>\\*+)(?P<quote>["'`])"""
+    r"""|(?P<word>[^\s,()\[\]{}"'`\\](?:[^\n,()\[\]{}]*[^\s,()\[\]{}])?)(?P<call>[(\[{])?)"""
+)
+# The names that may have a credential behind them: in an object, and as the first of two texts.
+_LOOSE_NAME_RES = (
+    re.compile(rf"[({{\[,]{_PRINTED_BLANK}(?P<name>{_LOOSE_NAME})[ \t]*{_LOOSE_SETS}"),
+    re.compile(rf"""{_PAIR_START}(?<=(["']))(?P<name>[^"'\\\n]*+)\\*+\1{_PRINTED_BLANK},"""),
+)
+# A line end in what _PRINTED_BLANK reads, real or written as \n.
+_LINE_END_IN_BLANK_RE = re.compile("[\nn]")
+_NO_VALUE_WORDS = frozenset({"true", "false", "null", "none", "undefined"})
+
+
+class _Loose(NamedTuple):
+    """A value of such an object: its text if it is one, the places of the credentials it may hold, and the pair it is."""
+
+    text: str | None
+    places: list[tuple[int, int, str]]
+    pair: tuple[str, _Loose] | None = None
+    # "text", "number", "word" (code, a true, the value of a Java object) or "group" (what stands in a bracket).
+    kind: str = "group"
+
+
+class _LooseBracket:
+    """An object, a list, a pair or the arguments of a call in such a text, as far as it is read."""
+
+    __slots__ = ("opens", "is_call", "members", "name", "sets", "last")
+
+    def __init__(self, opens: str, is_call: bool) -> None:
+        self.opens, self.is_call = opens, is_call
+        self.members: list[tuple[str | None, _Loose]] = []
+        self.name: str | None = None
+        # How it sets the values of its names, with ":" or with "=".
+        self.sets = ""
+        self.last: _Loose | None = None
+
+    def add(self, value: _Loose) -> None:
+        """What stands behind a value without a comma is part of it: 'a long text' 'in two pieces', Map(1) {...}."""
+        if self.last is not None:
+            text, places = self.last.text, self.last.places
+            # Only a short text is a name, and a long one in many pieces is not put together anew for each.
+            if text is not None and len(text) <= _REMEMBERED_NAME_LENGTH:
+                text = None if value.text is None else text + value.text
+            places += value.places
+            value = _Loose(text, places, kind=value.kind)
+        self.last = value
+
+    def may_go_on(self, kind: str, blank: str = "") -> bool:
+        """Whether this can stand here: at the place of a value, or as the next piece of one.
+
+        Without this limit an object that never ends would be read to the end of the log.
+        """
+        if self.last is None:
+            return True
+        if self.sets == "=" and not _LINE_END_IN_BLANK_RE.search(blank):
+            return kind != "text" or self.last.kind == "text"
+        return kind == self.last.kind != "word"
+
+    def end_member(self) -> None:
+        if self.last is not None:
+            if self.name is None and self.sets == "=" and self.opens != "(" and self.members:
+                # A comma inside a value that stands without quotes: {name=API_KEY, value=a,b}.
+                self.members[-1][1].places.extend(self.last.places)
+            else:
+                self.members.append((self.name, self.last))
+        self.name = self.last = None
+
+    def ended(self, every_member: bool, found: list[tuple[int, int, str]]) -> _Loose:
+        """The whole as a value; the places of the credentials in it are added to *found*."""
+        self.end_member()
+        members = [item.pair if name is None and item.pair else (name, item) for name, item in self.members]
+        names_secret = any(
+            name is not None and name.lower() in _PAIR_NAME_KEYS and item.text is not None and is_secret_key(item.text)
+            for name, item in members
+        )
+        for (name, item), (own_name, _item) in zip(members, self.members):
+            if name is None:
+                continue
+            if names_secret and name.lower() == _PAIR_VALUE_KEY:
+                found += item.places
+            elif own_name is None or (self.opens == "{" and item.kind != "number"):
+                # The text rule has read {password: 'x'}. In a log an object is read by the name rule in full, but for
+                # a count: a bracket may stand alone in front of "pass: 12".
+                if is_secret_key(name) if every_member else own_name is None and _is_named_in_text(name):
+                    found += item.places
+        places = [place for _name, item in self.members for place in item.places]
+        if self.opens == "(" and len(self.members) == 2 and not self.is_call:
+            (first_name, first), (second_name, second) = self.members
+            if first_name is second_name is None and first.text is not None:
+                return _Loose(None, places, (first.text, second))
+        return _Loose(None, places if every_member or not self.is_call else [])
+
+
+@lru_cache(maxsize=4096)
+def _is_named_in_text(name: str) -> bool:
+    """Whether the text rule hides what stands behind *name* in a dictionary."""
+    member = f'"{name}": "aaaa1111"'
+    return redact_error_text(member) != member
+
+
+def _mask_loose_objects(text: str, every_member: bool) -> str:
+    """:func:`_mask_printed_objects` for objects whose names stand without quotes, and for lists of pairs.
+
+    Outside a log a value without quotes counts only in an object of Java:
+    ``EnvVar(name=API_KEY, value=key)`` is code.
+    """
+    last_name = max((
+        found.start("name") for names in _LOOSE_NAME_RES for found in names.finditer(text)
+        if (name := found["name"]).lower() == _PAIR_VALUE_KEY or is_secret_key(name)
+    ), default=-1)
+    found: list[tuple[int, int, str]] = []
+    # As in _mask_printed_objects: what a reading came by would read the same again.
+    read: set[int] = set()
+    for opening in _LOOSE_OBJECT_RE.finditer(text) if last_name >= 0 else ():
+        start = opening.start()
+        if start >= last_name:
+            break
+        if start not in read:
+            _read_loose(text, start, every_member, read, found)
+    return mask_places(text, found)
+
+
+def _read_loose(
+    text: str, start: int, every_member: bool, read: set[int], found: list[tuple[int, int, str]],
+) -> None:
+    """Read the object at the bracket at *start* up to its end, or to where it can be read no further.
+
+    The places of the credentials in it are added to *found*, and the brackets
+    it comes by to *read*.
+    """
+    brackets = [_LooseBracket(text[start], False)]
+    read.add(start)
+    position = start + 1
+    quote: str | None = None
+    backslashes = 1
+    while brackets:
+        bracket = brackets[-1]
+        if bracket.name is None and bracket.last is None and (member := _LOOSE_MEMBER_RE.match(text, position)):
+            bracket.name, bracket.sets = member["name"], member["sets"]
+            position = member.end()
+            continue
+        part = _LOOSE_PART_RE.match(text, position)
+        if part is None:
+            break
+        mark, word, call = part.group("mark", "word", "call")
+        position = part.end()
+        opens = call or mark
+        if mark == ",":
+            bracket.end_member()
+        elif mark == ":":
+            # The name of a member in quotes: { 'x-y': 1, name: 'API_KEY' }.
+            if bracket.opens != "{" or bracket.last is None or bracket.last.text is None or bracket.name is not None:
+                break
+            bracket.name, bracket.sets, bracket.last = bracket.last.text, ":", None
+        elif mark and mark == _PRINTED_CLOSERS[bracket.opens]:
+            value = brackets.pop().ended(every_member, found)
+            if brackets:
+                brackets[-1].add(value)
+        elif opens in _PRINTED_CLOSERS:
+            if len(brackets) == _JSON_MAX_DEPTH or not bracket.may_go_on("group", part["blank"]):
+                break
+            read.add(position - 1)
+            brackets.append(_LooseBracket(opens, call is not None))
+        elif mark:
+            break
+        elif word:
+            if word == "+" and bracket.last is not None and bracket.last.kind == "text":
+                # Between two pieces of a text in Node.
+                continue
+            if not bracket.may_go_on("word", part["blank"]):
+                break
+            if bracket.last is None and bracket.name is None and _LINE_END_IN_BLANK_RE.search(part["blank"]):
+                # On a line of its own it is no part of the value in front of it.
+                bracket.sets = ""
+            is_number = _PRINTED_NUMBER_START_RE.match(word) is not None
+            is_text = bracket.sets == "=" and (every_member or bracket.opens == "{")
+            is_value = word.lower() not in _NO_VALUE_WORDS and _is_credential(word)
+            begins = part.start("word")
+            bracket.add(_Loose(
+                word if is_text else None,
+                [(begins, begins + len(word), "")] if is_value and (is_number or is_text) else [],
+                kind="number" if is_number else "word",
+            ))
+        else:
+            slashes = len(part["slashes"])
+            if quote is None:
+                quote = part["slashes"] + part["quote"]
+                line_end = _BACKSLASHES_RE.search(part["blank"])
+                backslashes = 2 * len(line_end.group()) if line_end else slashes + 1
+            if slashes != len(quote) - 1 or backslashes & (backslashes - 1) or backslashes > 32:
+                break
+            if not bracket.may_go_on("text"):
+                break
+            string = _printed_string_re(part["quote"], slashes, backslashes).match(text, position)
+            assert string is not None
+            begins, ends = string.span("inside")
+            shown = _unescaped(string["inside"], backslashes)
+            bracket.add(_Loose(shown, [(begins, ends, "")] if _is_credential(shown) else [], kind="text"))
+            position = string.end()
+            if string["end"] is None:
+                break
+    while brackets:
+        value = brackets.pop().ended(every_member, found)
+        if brackets:
+            brackets[-1].add(value)
 
 
 # A bearer or basic credential masked together with its scheme.

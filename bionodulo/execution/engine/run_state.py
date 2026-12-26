@@ -16,10 +16,12 @@ from bionodulo.execution.engine.artifacts import (
     folder_name,
     output_summary,
     record_run_event,
+    started_by_record,
     tag_subgraph_path,
     write_metadata,
 )
 from bionodulo.execution.engine.attempts import FinishedSteps
+from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.inputs import NO_VALUE, edge_value
 from bionodulo.execution.engine.made_from import FilesRead, HandedOn, key_behind, saves_checkpoint
 from bionodulo.execution.engine.mute_bypass import EmptyOutputs
@@ -273,6 +275,7 @@ def start_run(
     scoped_prefix: str = "",
     finished_steps: FinishedSteps | None = None,
     stored_before: frozenset[Path] = frozenset(),
+    started_by: ExecutionContext | None = None,
     start_notes: Sequence[dict[str, str]] = (),
     input_keys: dict[str, dict[str, str | None]] | None = None,
     files_read_here: FilesRead | None = None,
@@ -285,6 +288,11 @@ def start_run(
     So are *input_keys*, the keys of *input_overrides*, and *files_read_here*,
     which the run of a Sub-Workflow step gets as well. *start_notes* are lines
     for the run's log: from which checkpoint it goes on, or why from none.
+
+    *started_by* is the step that began this run, when one did. Its record
+    says so from the start: the cloud worker saves the files of such a run
+    while it is at work. Its nodes are no steps of the run around it, and
+    its own start and end are not announced as that run's.
     """
     empty_outputs = EmptyOutputs(plan.edges, plan.all_nodes)
     for source, ports in plan.inner_outputs.items():
@@ -294,9 +302,13 @@ def start_run(
             if edge_source(edge) == source and leaves_its_body(edge, plan.owner_of)
         }
         empty_outputs.add(source, "inner", ports, plan.owner_of[source], readers=outside)
-    scope = SCOPE_SUBGRAPH if subgraph_path else SCOPE_OUTER
+    scope = SCOPE_SUBGRAPH if subgraph_path or started_by is not None else SCOPE_OUTER
+    if started_by is not None:
+        scoped_prefix = f"{started_by.scoped_id}/"
 
     def emit_and_note(event: str, data: dict[str, Any]) -> None:
+        if started_by is not None and event in (RUN_START, RUN_COMPLETE):
+            return
         data = with_scope(event, data, scope, scoped_prefix, {})
         empty_outputs.observe(event, data)
         emit(event, data)
@@ -323,6 +335,18 @@ def start_run(
     }
     if subgraph_path:
         run_metadata["subgraph_path"] = subgraph_path
+    if started_by is not None:
+        origin = started_by_record(started_by)
+        run_metadata["started_by"] = origin
+        try:
+            write_metadata(
+                executor.workspace_dir,
+                run_id,
+                {"run_id": run_id, "status": "running", "started_by": origin},
+                meta_dir=run_root,
+            )
+        except OSError:  # The first step says why its folder cannot be made.
+            logger.warning("Could not record which step started run %s", run_id, exc_info=True)
     if input_overrides:
         run_metadata["input_overrides"] = input_overrides
     if plan.resume is not None:

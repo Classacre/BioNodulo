@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from bionodulo.api.deps import RequireExecute, RunQueueDep, State, require_execute_permission
+from bionodulo.api.program_readers import Reader, for_a_program
 from bionodulo.api.routes.runtime_artifacts import resolve_resume_checkpoint
 from bionodulo.api.schemas import QueueReorderRequest, RunCreateRequest
 from bionodulo.core.paths import new_run_id, safe_run_dir
@@ -118,9 +119,17 @@ async def create_run(request: Request, state: State, body: RunCreateRequest) -> 
 
 
 @router.get("/queue")
-async def get_queue_state(queue: RunQueueDep) -> dict[str, Any]:
+async def get_queue_state(state: State, queue: RunQueueDep, reader: Reader = "person") -> dict[str, Any]:
     """Get the current queue state (pending and running jobs)."""
-    return queue.queue_state()
+    answer = queue.queue_state()
+    if reader == "program":
+        return await for_a_program(state, answer, _failed_somewhere(answer["running"]))
+    return answer
+
+
+def _failed_somewhere(runs: list[dict[str, Any]]) -> list[str]:
+    """The runs in a list of which it holds more than names and states: the reason why a step failed."""
+    return [run["run_id"] for run in runs if any("error" in node for node in run["node_statuses"])]
 
 
 @router.post("/queue/clear", dependencies=[RequireExecute])
@@ -165,9 +174,11 @@ async def reorder_pending_run(queue: RunQueueDep, body: QueueReorderRequest) -> 
 
 @router.get("/history")
 async def get_history(
+    state: State,
     queue: RunQueueDep,
     limit: int | None = Query(None, ge=1, le=1000),
     offset: int = Query(0, ge=0),
+    reader: Reader = "person",
 ) -> dict[str, Any]:
     """Finished runs held in memory, newest first.
 
@@ -175,6 +186,8 @@ async def get_history(
     was. With them the answer is one page and says whether more follow.
     """
     history = queue.list_history(limit=limit, offset=offset)
+    if reader == "program":
+        history = (await for_a_program(state, {"history": history}, _failed_somewhere(history)))["history"]
     if limit is None and offset == 0:
         return {"history": history, "count": len(history)}
     return {
@@ -227,8 +240,8 @@ async def list_runs(
 
 
 @router.get("/runs/{run_id}")
-async def get_run_details(state: State, run_id: str) -> dict[str, Any]:
-    """Get details for a specific run."""
+async def get_run_details(state: State, run_id: str, reader: Reader = "person") -> dict[str, Any]:
+    """Get details for a specific run; a program gets the number of its nodes instead of the workflow."""
     run = state.require_run_queue().get_run(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
@@ -241,6 +254,11 @@ async def get_run_details(state: State, run_id: str) -> dict[str, Any]:
             run_dir = None
         if run_dir is not None and run_dir.is_dir():
             run = {**run, "run_dir": str(run_dir.resolve())}
+    if reader == "program":
+        workflow = run.pop("workflow")
+        nodes = workflow.get("nodes") if isinstance(workflow, dict) else None
+        run["node_count"] = len(nodes) if isinstance(nodes, (list, dict)) else 0
+        return await for_a_program(state, run, [run_id])
     return run
 
 

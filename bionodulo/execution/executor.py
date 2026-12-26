@@ -115,7 +115,7 @@ class WorkflowExecutor:
             registry=self.registry,
         )
 
-    def _own_run_id(self, run_id: str) -> str:
+    def _own_run_id(self, run_id: str, *, of_a_step: bool = False) -> str:
         """*run_id*, or a new id made from it (``<run_id>-run2``) when a run of this id has started here before.
 
         A Sub-Workflow step starts one for each item of the loop it stands
@@ -123,11 +123,19 @@ class WorkflowExecutor:
         for the loop to collect, is not the next one's to write over. The id
         is new and not the folder alone, because steps and records find the
         folder of a run by its id.
+
+        A run *of_a_step* never begins in a folder that is there already. On
+        the machine that took the place of a reclaimed one that can be the
+        folder of another item, because the items of a Parallel For come in
+        any order, and the files left in it would mix with the new ones.
         """
-        own_id, number = run_id, self._run_numbers.get(run_id.casefold(), 0) + 1
+        runs = self.workspace_dir / "runs"
+        number = self._run_numbers.get(run_id.casefold(), 0) + 1
+        own_id = folder_name(run_id, number)
+        while (number > 1 and own_id.casefold() in self._run_numbers) or (of_a_step and (runs / own_id).exists()):
+            number += 1
+            own_id = folder_name(run_id, number)
         if number > 1:
-            while (own_id := folder_name(run_id, number)).casefold() in self._run_numbers:
-                number += 1
             self._run_numbers[own_id.casefold()] = 1
         self._run_numbers[run_id.casefold()] = number
         return own_id
@@ -143,9 +151,17 @@ class WorkflowExecutor:
         machine did not get them. A file written there again would pass for
         the old result.
         """
+
+        def read() -> frozenset[Path]:
+            try:
+                return self.cache.folders_in_use(self.workspace_dir / "runs")
+            finally:
+                # The connection of this thread, which nobody else could close:
+                # Windows does not delete a workspace while one is open.
+                self.cache.close()
+
         if self._stored_before is None and run_root.exists():
-            runs = self.workspace_dir / "runs"
-            self._stored_before = await asyncio.to_thread(self.cache.folders_in_use, runs)
+            self._stored_before = await asyncio.to_thread(read)
         return self._stored_before or frozenset()
 
     @input_types_once_per_run
@@ -204,8 +220,11 @@ class WorkflowExecutor:
             _files_read: Internal — where the subgraph node this execution is
                 nested under notes the files its steps read, if anywhere.
             _started_by: Internal — the context of the Sub-Workflow step
-                whose work this run is. That step hands on what this run was
-                made from, and counts the files it read as its own.
+                whose work this run is. It is a run of its own, with an id
+                and a folder beside the other run's; its record says which
+                step began it, and its events are told apart from those of
+                the run around it. That step hands on what this run was made
+                from, and counts the files it read as its own.
 
         Returns:
             Execution result dict with ``status``, ``outputs``, ``previews``,
@@ -247,7 +266,7 @@ class WorkflowExecutor:
         if _run_dir is not None:
             run_root = Path(_run_dir)
         else:
-            run_id = self._own_run_id(run_id)
+            run_id = self._own_run_id(run_id, of_a_step=_started_by is not None)
             run_root = self.workspace_dir / "runs" / run_id
             stored_before = await self._folders_of_stored_results(run_root)
 
@@ -272,6 +291,7 @@ class WorkflowExecutor:
             start_notes=start_notes,
             input_keys=_input_keys,
             files_read_here=_files_read if _started_by is None else _started_by.files_read,
+            started_by=_started_by,
         )
         await drive_node_scheduler(
             execution_order=plan.order,

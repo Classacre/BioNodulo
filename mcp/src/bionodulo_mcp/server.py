@@ -254,6 +254,12 @@ async def list_runs() -> Any:
     return await _cloud_client().get("/api/runs", params={"view": "summary"})
 
 
+# What this server hands on is read by an AI model. The website and the desktop app know the passwords and keys of a run
+# and leave them out of the answer when they are told who reads it, however a step printed them. An older one takes no
+# notice, and the rules of this package hide what they recognise.
+_FOR_A_PROGRAM = {"reader": "program"}
+
+
 @_cloud_registration(mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True}))
 @_guard
 async def get_run_status(run_id: str) -> Any:
@@ -266,7 +272,7 @@ async def get_run_status(run_id: str) -> Any:
     Args:
         run_id: The run id returned by submit_run or list_runs.
     """
-    return mask_run(await _cloud_client().get(f"/api/runs/{run_id}"))
+    return mask_run(await _cloud_client().get(f"/api/runs/{run_id}", params=_FOR_A_PROGRAM))
 
 
 # A page of the website's event log holds at most 500 events (about 1 MiB);
@@ -299,7 +305,8 @@ async def get_run_events(
     client = _cloud_client()
 
     async def page(after: int, size: int) -> dict[str, Any]:
-        found = await client.get(f"/api/runs/{run_id}/events", params={"after_seq": after, "limit": size})
+        found = await client.get(
+            f"/api/runs/{run_id}/events", params={"after_seq": after, "limit": size, **_FOR_A_PROGRAM})
         if not isinstance(found, dict) or not isinstance(found.get("events"), list):
             raise ApiError("BioNodulo returned an invalid event page.")
         return found
@@ -884,7 +891,7 @@ async def desktop_get_run(run_id: str) -> Any:
     Args:
         run_id: The local run id (from desktop_submit_run).
     """
-    run = await (await _desktop_client()).get(f"/api/runs/{run_id}")
+    run = await (await _desktop_client()).get(f"/api/runs/{run_id}", params=_FOR_A_PROGRAM)
     if isinstance(run, dict) and "workflow" in run:
         workflow = run.pop("workflow")
         nodes = workflow.get("nodes") if isinstance(workflow, dict) else None
@@ -906,7 +913,7 @@ async def desktop_get_run_logs(run_id: str, offset: int = 0, limit: int = 200) -
         limit: Maximum number of log entries.
     """
     return mask_run(await (await _desktop_client()).get(
-        f"/api/runs/{run_id}/logs", params={"offset": offset, "limit": limit}
+        f"/api/runs/{run_id}/logs", params={"offset": offset, "limit": limit, **_FOR_A_PROGRAM}
     ))
 
 
@@ -914,14 +921,14 @@ async def desktop_get_run_logs(run_id: str, offset: int = 0, limit: int = 200) -
 @_guard
 async def desktop_get_queue() -> Any:
     """Get the local run queue state ({pending, running})."""
-    return await (await _desktop_client()).get("/api/queue")
+    return mask_run(await (await _desktop_client()).get("/api/queue", params=_FOR_A_PROGRAM))
 
 
 @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": False})
 @_guard
 async def desktop_get_history() -> Any:
     """Get the local run history (finished runs)."""
-    return await (await _desktop_client()).get("/api/history")
+    return mask_run(await (await _desktop_client()).get("/api/history", params=_FOR_A_PROGRAM))
 
 
 @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": False})

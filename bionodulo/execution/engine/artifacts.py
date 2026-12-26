@@ -7,6 +7,7 @@ import logging
 import math
 import os
 import re
+import time
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -144,6 +145,84 @@ def make_step_folder(root: Path, node_id: str, number: int = 1) -> Path:
             ) from exc
         raise ValueError(f"Node '{printable_name(node_id)}' cannot work in {folder}: {exc}") from exc
     return folder
+
+
+def started_by_record(ctx: ExecutionContext) -> dict[str, Any]:
+    """Which step began a run, and when: what the run's own ``run_metadata.json`` keeps under ``started_by``.
+
+    A Sub-Workflow step's run lies in a folder of its own beside the run the
+    step belongs to. Whoever gathers what a run made follows this record from
+    there to the step, and not the look of the folder's name: ``run_id`` is
+    the run the step belongs to and ``folder`` the step's folder in it.
+    """
+    run_root = ctx.workspace_dir / "runs" / ctx.run_id
+    folder = ctx.node_dir.relative_to(run_root).as_posix() if ctx.node_dir.is_relative_to(run_root) else ctx.node_id
+    return {"run_id": ctx.run_id, "folder": folder, "at": time.time()}
+
+
+# In the folder of a loop, Parallel For or Try/Catch node: the passes of its last attempt.
+PASS_RECORD = "pass_record.jsonl"
+
+
+class PassRecord:
+    """The passes a loop, Parallel For or Try/Catch node made in its last attempt, and the folder of each step in them.
+
+    A control node in a group that is tried again works in its old folder,
+    and the second attempt can make fewer passes, or take other steps in
+    them. What the first one left there stays, because a stored result may
+    lead to it, so whoever walks through the passes needs to be told which
+    ones count. The file gets one line when a pass begins and one when it
+    ends, so a loop of thousands of passes never writes its record again.
+    """
+
+    def __init__(self, control_dir: Path) -> None:
+        self._control_dir = control_dir
+        self.begin()
+
+    def begin(self) -> None:
+        """Forget the passes of an earlier attempt."""
+        self._write("w", "")
+
+    def opened(self, folder: Path) -> None:
+        """A pass that works in *folder* begins."""
+        self._add(folder, {})
+
+    def ended(self, folder: Path, steps: dict[str, str]) -> None:
+        """The pass in *folder* is over: *steps* names the folder each step that ran in it worked in."""
+        self._add(folder, {"steps": steps})
+
+    def _add(self, folder: Path, details: dict[str, Any]) -> None:
+        entry = {"pass": folder.relative_to(self._control_dir).as_posix(), **details}
+        self._write("a", json.dumps(entry) + "\n")
+
+    def _write(self, mode: str, text: str) -> None:
+        try:
+            with open(self._control_dir / PASS_RECORD, mode, encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+        except OSError:
+            logger.warning("The record of the passes in %s could not be written", self._control_dir, exc_info=True)
+
+
+def recorded_passes(control_dir: Path) -> dict[str, dict[str, str] | None] | None:
+    """The passes in the :class:`PassRecord` of *control_dir*, by their folder below it, in the order they began.
+
+    Each comes with the folders of its steps by step id, or None while it is
+    under way. None instead of a mapping where there is no record: the folder
+    is not a control node's, or it is from before such records were written.
+    """
+    try:
+        lines = (control_dir / PASS_RECORD).read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return None
+    passes: dict[str, dict[str, str] | None] = {}
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            folder, steps = str(entry["pass"]), entry.get("steps")
+        except (ValueError, KeyError, TypeError, AttributeError):  # Cut off while it was written.
+            continue
+        passes[folder] = {str(step): str(place) for step, place in steps.items()} if isinstance(steps, dict) else None
+    return passes
 
 
 def collect_previews(

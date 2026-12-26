@@ -295,6 +295,7 @@ function expectLinear(textOf: (count: number) => string) {
 }
 
 const LAST_NAME = "} {'n': 1, 'value': 1}";
+const LAST_LOOSE_NAME = "} { n: 1, value: 1 } [('auth', 1)]";
 
 describe('a text built against the rule', () => {
   const LONG: Record<string, (count: number) => string> = {
@@ -367,6 +368,15 @@ describe('a text built against the rule', () => {
     'backslashes in a dictionary': n => `{'a':'${'\\'.repeat(n)}${LAST_NAME}`,
     'objects in escaped quotes that never close': n => `${String.raw`{\"a\":`.repeat(n)}${LAST_NAME}`,
     'numbers under the name of a password': n => `{"password":[${'1,'.repeat(n)}"x"]`,
+    'objects of Node': n => "{ name: 'API_KEY', value: 'aaaa1111' } ".repeat(n),
+    'objects of Node that never close': n => `${'{ a: '.repeat(n)}${LAST_LOOSE_NAME}`,
+    'objects of Java that never close': n => `${'{a=b,(a=b,[a='.repeat(n)}${LAST_LOOSE_NAME}`,
+    'a value of Java with many commas': n => `{a=${'b,'.repeat(n)}${LAST_LOOSE_NAME}`,
+    'a value of Java with many blanks': n => `{a=b${' '.repeat(n)}${LAST_LOOSE_NAME}`,
+    'a text of Node in many pieces': n => `{ a: ${"'b' + ".repeat(n)}${LAST_LOOSE_NAME}`,
+    'tuples that never close': n => `${"[('a',".repeat(n)}${LAST_LOOSE_NAME}`,
+    'brackets in quotes of three kinds without a name in quotes': n => (
+      `{a:${`'f(a=,{"<>(a={:\`>>([('a',`.repeat(n)}${LAST_LOOSE_NAME}`),
   };
 
   it.each(Object.entries(LONG))('takes no longer for %s than its length asks', (_name, textOf) => {
