@@ -2132,15 +2132,12 @@ def _declared_inputs(registry: Any, node_type: str) -> dict[str, Any] | None:
     return declared if isinstance(declared, dict) else None
 
 
-#: Node types that write text the workflow supplies to a path the workflow
-#: names. Every such step counts, whatever its values. Many tools start code
-#: from their working folder by a name in their own code, not in an input: the
-#: AMAS nodes run ./check_interleaved.py, the Circos helpers run
-#: scatter-from-wiggle.py and the like, `python -m` imports from that folder.
-#: Write File can put a script under such a name into a later step's folder
-#: (the path is not confined to the run, so it can also reach the app's own
-#: modules or a startup folder). No reading of the tools' inputs can see this,
-#: so the writing side is what counts.
+#: Node types that write text the workflow supplies to a file the workflow
+#: names. Every such step counts, whatever its values. Write File writes only
+#: inside its own step folder, but a later step can take that file as its
+#: input, and some tools start or load code from their working folder by a name
+#: in their own code (`python -m`, Rscript's `.Rprofile`). No reading of the
+#: tools' inputs can see that, so the writing side is what counts.
 _WRITES_ANY_FILE = frozenset({"write_file"})
 #: Names a node's run takes as run plumbing, not as an input: `output_dir` is
 #: the folder the tool runs in and writes to (CommandNode.run and the CWL
@@ -2224,9 +2221,9 @@ def _run_registry(ctx: ToolContext) -> Any:
 
 #: Node types named on a proposal for what they do, whatever their values:
 #: they send data to a web address (the one the workflow names, or the
-#: service's own), write a downloaded object to a path the workflow names,
-#: leave a standing trigger that runs a workflow later, or keep a store in a
-#: folder the workflow names.
+#: service's own), write a downloaded object to a file the workflow names in
+#: the step's folder, leave a standing trigger that runs a workflow later, or
+#: keep a named store in BioNodulo's cache folder.
 _SENDS_DATA = frozenset({
     "http_request", "notification", "s3_upload",
     "nim_boltz2_predict", "nim_esm2_embed", "nim_evo2_generate", "nim_evo2_score", "nim_test",
@@ -2234,9 +2231,10 @@ _SENDS_DATA = frozenset({
 _WRITES_WHERE_TOLD = frozenset({"s3_download"})
 _LEAVES_A_TRIGGER = frozenset({"workflow_trigger"})
 _KEEPS_A_STORE = frozenset({"memoize", "cache_control"})
-#: Input nodes that download their value when it is a web address, the
-#: address of a private server included; named when they hold one or are set
-#: to read their value as one.
+#: Input nodes that download their value when it is a web address; named when
+#: they hold one or are set to read their value as one. The node refuses an
+#: address of this computer or of a private network unless
+#: BIONODULO_ALLOW_PRIVATE_EGRESS is set.
 _DOWNLOADS_ITS_VALUE = frozenset({
     "input_file", "input_fasta", "input_fastq", "input_gff", "input_vcf", "input_directory",
     "input_sample_sheet", "cwl_file_input",

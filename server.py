@@ -139,8 +139,8 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     # uvicorn has configured its loggers by the time it builds the app, in
-    # every way the app is started (main.py, the desktop shell,
-    # ``uvicorn server:app`` in the hosted editor).
+    # every way the app is started (main.py, the desktop shell, the
+    # ``server:create_app`` factory in the hosted editor's image).
     install_request_log_masking()
     cloud_settings = CloudSettings.from_env()
     editor_mode = cloud_settings.editor_mode
@@ -411,8 +411,8 @@ def create_app() -> FastAPI:
 
 
 def __getattr__(name: str) -> Any:
-    # ``uvicorn server:app`` (the website's editor image) reads this attribute.
-    # Build that one app on first access and keep it, instead of at import.
+    # ``uvicorn server:app`` reads this attribute. Build that one app on first
+    # access and keep it, instead of at import.
     if name == "app":
         try:
             application = create_app()

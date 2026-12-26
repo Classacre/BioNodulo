@@ -18,7 +18,11 @@ The Python package in this directory provides a local MCP server for desktop too
 2. The running desktop app: it writes `backend.json` into its data folder (`%APPDATA%\com.bionodulo.desktop` on Windows, `~/Library/Application Support/com.bionodulo.desktop` on macOS, `$XDG_DATA_HOME/com.bionodulo.desktop` or `~/.local/share/com.bionodulo.desktop` on Linux) while its backend runs. The address in it is used only when it is a loopback address and `/api/health` answers there within 1.5 seconds, so a file left behind by a crashed app is ignored. `BIONODULO_DESKTOP_DISCOVERY_FILE` names another file.
 3. `http://127.0.0.1:8765`, the address of a development backend started with `python main.py --dev --port 8765`.
 
-`desktop_status` reports the address in use and which of the three found it. A local Claude Desktop `.mcpb` extension can be built with:
+`desktop_status` reports the address in use and which of the three found it. What a tool returns of a workflow or a run has secrets masked (see "AI assistant" in [architecture](../docs/architecture.md)).
+
+The app's `backend.json` always names `127.0.0.1`, and these tools accept a loopback address only. With local execution on Windows, when WSL's localhost forwarding is broken, the app still works but these tools cannot reach it.
+
+A local Claude Desktop `.mcpb` extension can be built with:
 
 ```bash
 python mcp/scripts/build_native_plugins.py
@@ -26,7 +30,22 @@ python mcp/scripts/build_native_plugins.py
 
 The [Claude Desktop extension download](https://github.com/Classacre/BioNodulo/releases/download/plugin-v0.1.2/bionodulo-desktop-0.1.1.mcpb) is the release build. Install it in Claude Desktop **Settings → Extensions**. It exposes only the local `desktop_*` tools and finds the running desktop app as above; use the remote connector for cloud data. The portable plugin [release ZIP](https://github.com/Classacre/BioNodulo/releases/download/plugin-v0.1.2/bionodulo-plugin-0.1.2.zip) contains the cloud integration for supported plugin hosts. Sources live in `integrations/bionodulo/`; repository marketplace catalogs are under `.agents/plugins/` and `.claude-plugin/`.
 
-For source development, install this Python package with `uv sync` from the `mcp/` directory and use `uv run bionodulo-mcp` for stdio. The desktop app must be running for `desktop_*` tools to work.
+For source development, install this Python package with `uv sync` from the `mcp/` directory and use `uv run bionodulo-mcp` for stdio. It needs Python 3.13 or newer, although the app itself runs on older versions. The desktop app must be running for `desktop_*` tools to work.
+
+## Commands
+
+- `bionodulo-mcp` or `bionodulo-mcp serve` runs the server over stdio. `serve --transport http` serves on loopback only, port 8787, path `/mcp`, and needs `BIONODULO_MCP_TOKEN`.
+- `bionodulo-mcp install --client claude-code|claude-desktop|codex|all` registers BioNodulo with that client (`all` by default). `--mode remote`, the default, registers the remote server above (for Claude Desktop it prints what to add by hand); `--mode personal` registers this package, with the desktop tools only unless a Clerk secret and account email are given (see below).
+
+## Changing this package
+
+Run its tests as CI does, from the repository root:
+
+```bash
+uv run --locked --directory mcp --with pytest python -m pytest --import-mode=prepend tests/ -q
+```
+
+`src/bionodulo_mcp/_vendored/` holds copies of the app's masking rules. After a change to `bionodulo/core/credentials.py` or `bionodulo/contract/secret_keys.py`, write them again with `python mcp/scripts/vendor_masking.py`; never edit them.
 
 ## Developer and operator configuration
 

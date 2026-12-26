@@ -8,8 +8,8 @@ caused real template failures: list-command shell operators without SHELL,
 known-bad CLI flags, stdout/hash-named tools without PLAN_OUTPUTS, RETURN_TYPES/
 RETURN_NAMES mismatch, and in-process imports missing from the worker env.
 
-Because it also runs at template-save time, USER-authored nodes are held to the
-same contract — the whole point of the standard.
+It holds the builtin nodes to the standard. Nothing in the app runs the linter
+over a person's own nodes, or when a template is saved.
 """
 from __future__ import annotations
 

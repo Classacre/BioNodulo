@@ -2773,7 +2773,8 @@ _OPTION_SHAPED_RE = re.compile(r"--[A-Za-z][A-Za-z0-9_.-]*(?:=.*)?|-[A-Za-z]", r
 # sqlcmd and bcp after -P, separate or attached; the MongoDB tools after -p,
 # separate or attached (mongosh and mongo prompt for a bare -p, so what stands
 # after it is its value only when it does not read as the next option);
-# htpasswd as the last argument when -b gives it on the command line.
+# htpasswd, when -b gives it on the command line, as the argument after the
+# user name (the third one after the options, the second with -n).
 _MYSQL_CLIENTS = frozenset({
     "mysql", "mysqldump", "mysqladmin", "mysqlimport", "mysqlcheck", "mysqlshow", "mysqlslap", "mysqlpump",
     "mysqlbinlog", "mariadb", "mariadb-dump", "mariadb-admin", "mariadb-import", "mariadb-check", "mariadb-show",
