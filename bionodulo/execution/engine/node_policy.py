@@ -192,6 +192,7 @@ def node_cache_key(
     # Imported here because inputs.py imports this module.
     from bionodulo.execution.engine.inputs import files_read_besides, values_read_for_key
 
+    given = params
     params, inputs = (
         without_unchanged_additions(node_class, without_unnamed_packages(node_class, values))
         for values in (params, inputs)
@@ -206,7 +207,9 @@ def node_cache_key(
         # notion of "changed" to the key (a seed in random mode returns a
         # new value on every call), or nothing with None. A failing hook or
         # a NaN never matches.
-        run_inputs = {key: value for key, value in read_params.items() if not str(key).startswith("_")}
+        # It is asked about everything the step is given, also an input that is
+        # left out of the key because it is empty: there that may mean something.
+        run_inputs = {key: value for key, value in {**given, **read_params}.items() if not str(key).startswith("_")}
         try:
             value = node_class.IS_CHANGED(run_inputs)
         except Exception:

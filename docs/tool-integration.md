@@ -91,7 +91,9 @@ option out in the same cases.
 A repair that changes the result raises `CACHE_VERSION`, and with it every
 stored result of the step, and of all steps behind it, is lost. When only some
 inputs gave a wrong result, let `IS_CHANGED(inputs)` return a text for those
-and `None` for all others instead: `None` adds nothing to the key.
+and `None` for all others instead: `None` adds nothing to the key. The same
+hook tells an empty input of `KEYED_WHEN_CHANGED` from its default where the
+two mean different things, as for the mitochondrial code of SnpEff.
 
 A node whose tool no channel has is marked `DEPRECATED` with a message that
 says so, never removed. The workflow check adds that message as a warning for
