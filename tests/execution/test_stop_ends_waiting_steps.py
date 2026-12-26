@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import sys
 import threading
@@ -15,6 +16,7 @@ import httpx
 import pytest
 
 from bionodulo.execution.engine import scheduler
+from bionodulo.execution.errors import NodeCancelledError
 from bionodulo.execution.executor import WorkflowExecutor
 from tests.execution.test_stored_results_keep_their_files import Policy, Step, edge, node, step, subgraph
 from tests.support.builtin_registry import builtin_node_class
@@ -291,8 +293,19 @@ async def test_finished_steps_are_kept_and_the_stopped_one_has_no_result(tmp_pat
     assert Path(again["outputs"]["half"]["out"]).read_text(encoding="utf-8") == "whole"
 
 
+async def _as_it_is(work: Any) -> Any:
+    return await work
+
+
+async def _with_a_limit(work: Any) -> Any:
+    return await asyncio.wait_for(work, HOUR)  # Python 3.11 runs *work* in a task of its own.
+
+
 @pytest.mark.asyncio
-async def test_a_step_is_not_left_while_its_thread_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("waits", [_as_it_is, _with_a_limit])
+async def test_a_step_is_not_left_while_its_thread_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, waits: Callable[[Any], Any]
+) -> None:
     monkeypatch.setattr(scheduler, "WAIT_GRACE_SECONDS", 0.05)
     go_on, done = threading.Event(), []
 
@@ -302,8 +315,8 @@ async def test_a_step_is_not_left_while_its_thread_works(tmp_path: Path, monkeyp
                 go_on.wait(30)
                 done.append("written")
 
-            await asyncio.to_thread(write)
-            await asyncio.sleep(HOUR)
+            await waits(asyncio.to_thread(write))
+            await waits(asyncio.sleep(HOUR))
             return {"outputs": {"out": "never"}}
 
     asyncio.get_running_loop().call_later(1.5, go_on.set)
@@ -311,6 +324,51 @@ async def test_a_step_is_not_left_while_its_thread_works(tmp_path: Path, monkeyp
 
     assert done == ["written"]  # And only then was the wait behind it ended.
     assert (seen.result["status"], seen.status("works")) == ("cancelled", "cancelled")
+
+
+@pytest.mark.asyncio
+async def test_stop_ends_a_step_whose_own_time_limit_runs_out_with_the_grace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scheduler, "WAIT_GRACE_SECONDS", 0.05)
+    tidied: list[str] = []
+
+    class Polls(Step):
+        async def run(self, context: Any, **_: Any) -> dict[str, Any]:
+            while True:
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(0.05):
+                        try:
+                            await asyncio.sleep(HOUR)
+                        finally:
+                            if not tidied:  # The first time it is at this when the grace ends.
+                                await context.cancel_event.wait()
+                                await asyncio.sleep(0.3)
+                            tidied.append("tidied")
+
+    seen = await _stop(_executor(tmp_path, polls=Polls), [node("polls")], [], _all_begun(["polls"]))
+
+    assert len(tidied) > 1  # The limit was no stop: the step went on after it.
+    assert (seen.result["status"], seen.status("polls")) == ("cancelled", "cancelled")
+
+
+@pytest.mark.asyncio
+async def test_a_stop_is_not_lost_when_the_answer_comes_in_the_same_moment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scheduler, "WAIT_GRACE_SECONDS", 0.05)
+    stop, answer = asyncio.Event(), asyncio.Event()
+
+    async def polls() -> None:
+        await asyncio.wait_for(answer.wait(), HOUR)  # Python 3.11 gives the answer and forgets the cancel.
+        await asyncio.sleep(HOUR)
+
+    def answers_now() -> bool:  # Asked right before the step is broken off.
+        answer.set()
+        return False
+
+    asyncio.get_running_loop().call_later(0.05, stop.set)
+    with pytest.raises(NodeCancelledError):
+        async with asyncio.timeout(20):
+            await scheduler.until_stopped(polls(), stop, starts_programs=answers_now, name="polls")
 
 
 @pytest.mark.asyncio

@@ -243,14 +243,26 @@ _OUTLIVES_ITS_STEP = frozenset(
 )
 
 
-def _only_waits(work: Any) -> bool:
-    """Whether nothing goes on without the coroutine *work* when it is broken off where it stands now."""
+def _waits_in(work: Any) -> list[asyncio.Future[Any]] | None:
+    """What to cancel, besides its own task, to end the coroutine *work* where it stands now, outermost first.
+
+    ``None`` when it may not be ended now, because something would go on without it.
+    """
+    inner: list[asyncio.Future[Any]] = []
     while work is not None:
         code = getattr(work, "cr_code", None) or getattr(work, "gi_code", None)
         if code in _OUTLIVES_ITS_STEP:
-            return False
+            return None
+        if code is asyncio.wait_for.__code__:
+            # Python 3.11 runs what it waits for in a task of its own, where the chain of
+            # coroutines ends, and drops a cancel of the outer task that meets the answer.
+            answer = work.cr_frame.f_locals.get("fut")
+            if isinstance(answer, asyncio.Future):
+                inner.append(answer)
+                work = answer.get_coro() if isinstance(answer, asyncio.Task) and not answer.done() else None
+                continue
         work = getattr(work, "cr_await", None) or getattr(work, "gi_yieldfrom", None)
-    return True
+    return inner
 
 
 async def until_stopped(
@@ -280,12 +292,18 @@ async def until_stopped(
         nonlocal broken_off
         await stop.wait()
         await asyncio.sleep(WAIT_GRACE_SECONDS)
-        while starts_programs() or not _only_waits(work):
-            await asyncio.sleep(_LOOK_AGAIN_SECONDS)
-        if task.cancelling() > cancelled_before:
-            return  # Somebody else broke it off, and it is putting things in order.
+        while True:
+            # Being cancelled already, it is putting things in order: for somebody else, who
+            # ends it, or for an asyncio.timeout of its own, after which it may go on.
+            if task.cancelling() > cancelled_before or starts_programs() or (inner := _waits_in(work)) is None:
+                await asyncio.sleep(_LOOK_AGAIN_SECONDS)
+            elif any(waiting.done() for waiting in inner):
+                await asyncio.sleep(0)  # It takes the answer in the next turns of the loop.
+            else:
+                break
         broken_off = True
-        task.cancel()
+        for waiting in (task, *inner):
+            waiting.cancel()
 
     stopped = f"Node '{name}' was stopped with its run"
     watcher = asyncio.create_task(break_off())
