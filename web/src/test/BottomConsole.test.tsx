@@ -274,6 +274,18 @@ describe('BottomConsole log tree', () => {
     await setLanguage('en');
   });
 
+  it('names a step inside another one after the step that holds it, not after the canvas step with its id', async () => {
+    const { setLanguage } = await import('../i18n'); await setLanguage('en');
+    const { default: BottomConsole } = await import('../components/layout/BottomConsole');
+    const store = await consoleStore([runRecord({ run_id: 'run-1', status: 'running' })], [
+      logLine('plot', 'own line'), logLine('sub/plot', 'inner line'), logLine('sub/deeper/fastqc_1794274620191', 'innermost line'),
+    ]);
+    const nodeNames = new Map([['plot', { title: 'Canvas plot', type: 'line_chart' }], ['sub', { title: 'Quality', type: 'sub_workflow' }]]);
+    const { container } = render(<Provider store={store}><BottomConsole nodeNames={nodeNames} onClose={() => undefined} /></Provider>);
+    const titles = [...container.querySelectorAll('.console-log-node-title')].map(title => title.textContent);
+    expect(titles).toEqual(['Canvas plot', 'Quality / plot', 'Quality / deeper / fastqc']);
+  });
+
   it('keeps a node open while it runs, closes it when it completes, and keeps failed and user-opened nodes open', async () => {
     const { default: BottomConsole } = await import('../components/layout/BottomConsole');
     const { runsAtom } = await import('../state/runs');
