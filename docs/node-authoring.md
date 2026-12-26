@@ -42,9 +42,10 @@ entry is `name: (type, options)`. A tuple of types, `("SAM", "BAM")`, is a port
 that takes any of them. The options the editor reads are listed in `InputSpec`
 in `web/src/types.ts`.
 
-**Files.** An input for a file or a folder has a file or folder type. The path of
-a file in a text field is neither sent along with a cloud run nor seen by the key of
-the stored result. Every type counts as a place except the plain ones, `STRING`,
+**Files.** An input for a file or a folder has a file or folder type. A file that is
+named in a text field is neither sent along with a cloud run nor seen by the key of
+the stored result, unless the step [declares it](#files-that-no-input-is-the-path-of).
+Every type counts as a place except the plain ones, `STRING`,
 `INT`, `FLOAT`, `BOOLEAN`, their lists, `TEXT`, `CONTEXT` and `LOOP_STATE`, and
 those that take anything, `ANY`, `*` and `LIST` (`_PLAIN_TYPES` and `_ANY_KIND`
 in `bionodulo/execution/engine/inputs.py`).
@@ -63,9 +64,9 @@ in `bionodulo/execution/engine/inputs.py`).
 - A slider needs a number as `default`, `min` and `max`. Otherwise the editor
   shows a number field (`web/src/components/canvas/ParamControl.tsx`).
 
-**Several values.** With `"multiple": True` the step gets a list. A `STRING`,
-`INT` or `FLOAT` input with `multiple` and without `options` is a box with one
-value on each line (`takesLines` in `web/src/utils/nodeLayout.ts`). `STRING_LIST`
+**Several values.** With `"multiple": True` the step gets a list, or the value alone
+when there is one. A `STRING`, `INT` or `FLOAT` input with `multiple` and without
+`options` is a box with one value on each line (`takesLines` in `web/src/utils/nodeLayout.ts`). `STRING_LIST`
 and `FLOAT_LIST` without `options` give a connection point and no field.
 
 **Choices.**
@@ -252,7 +253,7 @@ A `BaseNode` has `async def run(self, **kwargs)`. `kwargs` holds the inputs and
 - A step writes only below its own folder. Take the folder the engine gives you
   and do not build one from the id of the step: a repeated step can work in
   `<id>-run2`. The folder of another step stands under `folder` in
-  `run_metadata.json`.
+  `run_metadata.json`; without that entry it is the id.
 - No tool may write into the output folder of the step before it, for example an
   index beside its input. That changes the stored result of that step, and it
   runs again in the next run (`why_not_whole` in `bionodulo/execution/cache.py`).
@@ -359,12 +360,16 @@ The step names a version in `PACKAGE_CONSTRAINTS`, `PACKAGE_CONSTRAINT`,
 The version a shipped step names installs nothing by itself. It only picks one:
 
 - The library shares one version of each package, in `PACKAGE_MIN_VERSIONS`
-  (`constants.py`). Helpers always keep it.
+  (`constants.py`). Helpers keep it, unless the environment the step runs in pins
+  another one.
 - Where the first package, the tool, has another version, the step runs in a named
   Pixi environment inside the same workflow bundle. These are listed in
   `TOOL_ENVIRONMENT_VERSIONS` (`bionodulo/environments/tool_versions.py`). So two
   steps of a workflow can use two releases of one tool.
-- A version in neither table changes nothing.
+- A step that names its environment itself, with
+  `ENVIRONMENT = {"type": "pixi", "name": ...}`, has its versions in
+  `CLASS_NAMED_ENVIRONMENT_VERSIONS` (`constants.py`).
+- A version in none of these tables changes nothing.
   `tests/environments/test_node_versions.py` names such a step.
 
 `VERSION` is the version of the step. For hundreds of steps it is the number of
