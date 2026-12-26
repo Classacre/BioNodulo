@@ -5,11 +5,12 @@
 // first time it opens.
 
 import '../../styles/ux/recently-closed.css';
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import Dialog from '../../components/ui/Dialog';
 import { confirmDialog } from '../../state/dialogs';
 import type { BrowserStorageScope } from '../../utils/browserStorageScope';
+import { forgetVersionsOf } from '../versions/forgetVersions';
 import { getClosedTabs, subscribeClosedTabs, type ClosedTab } from './closedTabs';
 import { rememberClosedTabs, removeClosedTabs, takeClosedTabs } from './closedTabWrites';
 import '../../i18n/locales/en-surfaces/workflowTabs';
@@ -27,15 +28,25 @@ export default function RecentlyClosedDialog({ scope, onReopen, onClose }: Recen
   const entries = useSyncExternalStore(subscribeClosedTabs, () => getClosedTabs(scope));
   // The entry removed last, with its workflow, while it can still be put back.
   const [removed, setRemoved] = useState<ClosedTab | null>(null);
+  // Every entry removed here. Their versions go when the dialog closes, since a removal can be undone until then.
+  const gone = useRef(new Map<string, ClosedTab>());
+  useEffect(() => {
+    const entriesGone = gone.current;
+    return () => forgetVersionsOf([...entriesGone.values()], scope);
+  }, [scope]);
   const when = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' });
   const name = (entry: ClosedTab) => entry.name || t('common.untitled');
 
   const remove = (entry: ClosedTab) => {
     const [taken] = takeClosedTabs([entry.key], scope);
+    gone.current.set(entry.key, entry);
     setRemoved(taken ?? null);
   };
   const undoRemove = () => {
-    if (removed) rememberClosedTabs([removed], scope);
+    if (removed) {
+      rememberClosedTabs([removed], scope);
+      gone.current.delete(removed.key);
+    }
     setRemoved(null);
   };
 
@@ -50,6 +61,7 @@ export default function RecentlyClosedDialog({ scope, onReopen, onClose }: Recen
     });
     if (!ok) return;
     removeClosedTabs(all.map(entry => entry.key), scope);
+    for (const entry of all) gone.current.set(entry.key, entry);
     setRemoved(null);
   };
 

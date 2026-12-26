@@ -175,7 +175,7 @@ export default function App() {
       nodeCatalog: () => objectInfo, openRecentWorkflow: templates.openRecent, importWorkflow: templates.importWorkflow,
       loadLatest: id => { void tabs.loadLatest(id); }, saveMineAsCopy: tabs.saveAsCopy, markExported: tabs.markSaved,
       editNodes: (nodes, edges) => { canvas.history.commitPatch(edges ? { nodes, edges } : { nodes }); },
-      replaceOpenWorkflow: next => updateWorkflow(activeIndex, next),
+      replaceOpenWorkflow: next => updateWorkflow(activeIndex, next), cloudRows: () => tabs.cloudRows,
       openCloudWorkflow: id => { void openCloudWorkflow(id); }, newCloudWorkflow: () => { void tabs.newCloudWorkflow(); },
     },
   });

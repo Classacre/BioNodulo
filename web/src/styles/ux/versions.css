@@ -1,0 +1,51 @@
+/* Versions: the earlier states of the open workflow, by day, and the comparison of one with the workflow now. */
+.collab-sheet.versions-sheet > .modal-subheader { display: block; }
+.versions-sheet > .modal-subheader > p { margin: 0 0 8px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.versions-sheet > .modal-subheader > .btn { display: inline-flex; align-items: center; gap: 6px; }
+.versions-problem { display: flex; align-items: center; gap: 8px; }
+.versions-problem > span { flex: 1 1 auto; min-width: 0; line-height: 1.5; }
+.versions-problem > .btn { flex: none; }
+.version-list { flex: 1 1 auto; overflow-y: auto; }
+.version-list ul { margin: 0; padding: 0; list-style: none; }
+.version-day {
+  position: sticky; top: 0; z-index: 1; margin: 0; padding: 6px 14px;
+  border-bottom: 1px solid var(--border); background: var(--surface-2);
+  color: var(--text-2); font-size: 11px; font-weight: 600;
+}
+/* A long list draws only the rows in view. */
+.version-row { padding: 10px 14px; border-bottom: 1px solid var(--border); content-visibility: auto; contain-intrinsic-size: auto 88px; }
+.version-head { display: flex; align-items: flex-start; gap: 8px; }
+.version-kind { flex: none; margin-top: 1px; color: var(--muted); }
+.version-kind.is-named { color: var(--accent); }
+.version-text { flex: 1 1 auto; min-width: 0; }
+.version-name { color: var(--text); font-size: 12px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.version-meta { display: flex; flex-wrap: wrap; column-gap: 10px; margin-top: 2px; color: var(--muted); font-size: 11px; }
+.version-meta > span { min-width: 0; overflow-wrap: anywhere; }
+.version-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; padding-left: 21px; }
+.version-actions-end { display: flex; gap: 4px; margin-left: auto; }
+
+/* A version beside the workflow as it is now. */
+.version-diff { height: 80vh; }
+.version-diff-columns { display: flex; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+.version-diff-columns > div { flex: 1 1 0; min-width: 0; padding: 8px 12px; overflow-wrap: anywhere; font-size: 11px; font-weight: 600; color: var(--text-2); }
+.version-diff-columns > div + div { border-left: 1px solid var(--border); }
+.version-diff-columns span { display: block; margin-top: 2px; color: var(--muted); font-weight: 400; }
+.version-diff-list { flex: 1 1 auto; overflow-y: auto; padding: 8px 0; }
+.version-diff-row { display: flex; margin-bottom: 4px; }
+.version-diff-cell { flex: 1 1 0; min-width: 0; padding: 8px 12px; }
+.version-diff-cell + .version-diff-cell { border-left: 1px solid var(--border); }
+.version-diff-cell[data-change] {
+  --diff-tone: var(--warning);
+  --diff-text: var(--warning-text);
+  border-left: 3px solid var(--diff-tone);
+  background: color-mix(in srgb, var(--diff-tone) 7%, transparent);
+}
+.version-diff-cell[data-change="added"] { --diff-tone: var(--success); --diff-text: var(--success-text); }
+.version-diff-cell[data-change="removed"] { --diff-tone: var(--danger); --diff-text: var(--danger-text); }
+.version-diff-label { font-size: 11px; font-weight: 600; color: color-mix(in srgb, var(--diff-text) 75%, var(--text)); }
+.version-diff-cell > span { display: block; margin-top: 4px; color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
+.version-diff-moved { margin: 0; padding: 8px 14px; color: var(--muted); font-size: 12px; }
+.version-diff-summary { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border-top: 1px solid var(--border); font-size: 11px; }
+.version-diff-summary [data-change="added"] { color: color-mix(in srgb, var(--success) 75%, var(--text)); }
+.version-diff-summary [data-change="removed"] { color: color-mix(in srgb, var(--danger) 75%, var(--text)); }
+.version-diff-summary [data-change="modified"] { color: color-mix(in srgb, var(--warning) 60%, var(--text)); }

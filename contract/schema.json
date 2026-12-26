@@ -4362,6 +4362,332 @@
       "title": "WorkflowSummary",
       "type": "object"
     },
+    "WorkflowVersion": {
+      "additionalProperties": false,
+      "description": "An earlier state of a saved workflow, without its definition (GET /api/workflows/{id}/versions, newest first).",
+      "examples": [
+        {
+          "automatic": false,
+          "edgeCount": 14,
+          "id": "5c2f7a19-8e4d-4b63-a1f0-93d7c6e2b84a",
+          "name": "Before the new filter",
+          "nodeCount": 12,
+          "savedAt": "2026-11-20T09:14:31.512Z",
+          "savedBy": "Ada"
+        }
+      ],
+      "properties": {
+        "automatic": {
+          "description": "Made by itself, also when a person gave it a name later.",
+          "title": "Automatic",
+          "type": "boolean"
+        },
+        "edgeCount": {
+          "title": "Edgecount",
+          "type": "integer"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What a person called it; null for one that was made by itself.",
+          "title": "Name"
+        },
+        "nodeCount": {
+          "title": "Nodecount",
+          "type": "integer"
+        },
+        "savedAt": {
+          "description": "When the workflow was like this.",
+          "title": "Savedat",
+          "type": "string"
+        },
+        "savedBy": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The name of the person whose state it is; null when it is not known.",
+          "title": "Savedby"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "automatic",
+        "savedAt",
+        "savedBy",
+        "nodeCount",
+        "edgeCount"
+      ],
+      "title": "WorkflowVersion",
+      "type": "object"
+    },
+    "WorkflowVersionContent": {
+      "additionalProperties": false,
+      "description": "One version with its definition (GET /api/workflows/{id}/versions/{versionId}).",
+      "examples": [
+        {
+          "automatic": false,
+          "definition": {
+            "app": "bionodulo",
+            "edges": [],
+            "nodes": [
+              {
+                "id": "fastqc",
+                "params": {},
+                "position": [
+                  320,
+                  80
+                ],
+                "type": "fastqc"
+              }
+            ],
+            "version": "2.0"
+          },
+          "edgeCount": 14,
+          "id": "5c2f7a19-8e4d-4b63-a1f0-93d7c6e2b84a",
+          "name": "Before the new filter",
+          "nodeCount": 12,
+          "savedAt": "2026-11-20T09:14:31.512Z",
+          "savedBy": "Ada"
+        }
+      ],
+      "properties": {
+        "automatic": {
+          "description": "Made by itself, also when a person gave it a name later.",
+          "title": "Automatic",
+          "type": "boolean"
+        },
+        "definition": {
+          "$ref": "#/$defs/Workflow"
+        },
+        "edgeCount": {
+          "title": "Edgecount",
+          "type": "integer"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What a person called it; null for one that was made by itself.",
+          "title": "Name"
+        },
+        "nodeCount": {
+          "title": "Nodecount",
+          "type": "integer"
+        },
+        "savedAt": {
+          "description": "When the workflow was like this.",
+          "title": "Savedat",
+          "type": "string"
+        },
+        "savedBy": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The name of the person whose state it is; null when it is not known.",
+          "title": "Savedby"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "automatic",
+        "savedAt",
+        "savedBy",
+        "nodeCount",
+        "edgeCount",
+        "definition"
+      ],
+      "title": "WorkflowVersionContent",
+      "type": "object"
+    },
+    "WorkflowVersionRename": {
+      "additionalProperties": false,
+      "description": "Body of PUT /api/workflows/{id}/versions/{versionId}.",
+      "examples": [
+        {
+          "expectedTeamId": "7f1e2d3c-4b5a-4968-8776-655443322110",
+          "expectedUserId": "5e4d3c2b-1a09-4877-8665-544332211009",
+          "name": "Before the new filter"
+        }
+      ],
+      "properties": {
+        "expectedTeamId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedteamid"
+        },
+        "expectedUserId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expecteduserid"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "WorkflowVersionRename",
+      "type": "object"
+    },
+    "WorkflowVersionRestore": {
+      "additionalProperties": false,
+      "description": "Body of POST /api/workflows/{id}/versions/{versionId}/restore, which answers the workflow as it is then.",
+      "examples": [
+        {
+          "expectedTeamId": "7f1e2d3c-4b5a-4968-8776-655443322110",
+          "expectedUpdatedAt": "2026-11-20T09:14:31.512Z",
+          "expectedUserId": "5e4d3c2b-1a09-4877-8665-544332211009"
+        }
+      ],
+      "properties": {
+        "expectedTeamId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedteamid"
+        },
+        "expectedUpdatedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Refuse (409) when the row is no longer at this revision.",
+          "title": "Expectedupdatedat"
+        },
+        "expectedUserId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expecteduserid"
+        }
+      },
+      "title": "WorkflowVersionRestore",
+      "type": "object"
+    },
+    "WorkflowVersionSave": {
+      "additionalProperties": false,
+      "description": "Body of POST /api/workflows/{id}/versions: keep the saved workflow as it is now under a name.",
+      "examples": [
+        {
+          "expectedTeamId": "7f1e2d3c-4b5a-4968-8776-655443322110",
+          "expectedUpdatedAt": "2026-11-20T09:14:31.512Z",
+          "expectedUserId": "5e4d3c2b-1a09-4877-8665-544332211009",
+          "name": "Before the new filter"
+        }
+      ],
+      "properties": {
+        "expectedTeamId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expectedteamid"
+        },
+        "expectedUpdatedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Refuse (409) when the row is no longer at this revision.",
+          "title": "Expectedupdatedat"
+        },
+        "expectedUserId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expecteduserid"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "WorkflowVersionSave",
+      "type": "object"
+    },
     "WorkflowWrite": {
       "additionalProperties": false,
       "description": "Body of PUT /api/workflows/{id}.",
