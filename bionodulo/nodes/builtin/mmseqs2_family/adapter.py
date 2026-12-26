@@ -67,7 +67,7 @@ _CHOICES: dict[str, dict[str, Any]] = {
             "0": "Set cover, greedy",
             "1": "Connected component, as BLASTclust",
             "2": "Greedy by length, as CD-HIT",
-            "3": "Greedy by length, with less memory",
+            "3": "Low memory, greedy by length",
         },
         "description": (
             "How clusters are made. auto takes set cover, or greedy by length for coverage modes 1 and 2. 1 also "
@@ -90,12 +90,12 @@ _CHOICES: dict[str, dict[str, Any]] = {
     },
     "cov_mode": {
         "option_labels": {
-            "0": "Of query and target",
-            "1": "Of the target",
-            "2": "Of the query",
-            "3": "Target length against query length",
-            "4": "Query length against target length",
-            "5": "Shorter length against longer length",
+            "0": "Query and target",
+            "1": "Target only",
+            "2": "Query only",
+            "3": "Target length, against the query",
+            "4": "Query length, against the target",
+            "5": "Shorter length, against the longer",
         },
         "description": (
             "What the value of cov is a share of. Take 0 to compare whole sequences, and 1 or 2 when the other side "
@@ -156,7 +156,7 @@ _CHOICES: dict[str, dict[str, Any]] = {
         ),
     },
     "pseudo_cnt_mode": {
-        "option_labels": {"0": "From the substitution matrix", "1": "From the sequence context"},
+        "option_labels": {"0": "Substitution matrix", "1": "Sequence context"},
         "description": (
             "Where profiles take the amino acids from that no hit showed. Leave 0, unless you follow a method that "
             "names the other one"
@@ -168,7 +168,7 @@ _CHOICES: dict[str, dict[str, Any]] = {
             "1": "Amino acids",
             "2": "Translated",
             "3": "Nucleotides",
-            "4": "Translated, aligned as nucleotides",
+            "4": "As nucleotides, translated",
         },
         "description": (
             "What is compared. Say it yourself for nucleotides against nucleotides: 3 compares the bases, 2 and 4 "
@@ -177,9 +177,9 @@ _CHOICES: dict[str, dict[str, Any]] = {
     },
     "seq_id_mode": {
         "option_labels": {
-            "0": "Length of the alignment",
-            "1": "Length of the shorter sequence",
-            "2": "Length of the longer sequence",
+            "0": "Alignment length",
+            "1": "Shorter sequence",
+            "2": "Longer sequence",
         },
         "description": (
             "What the identical positions are divided by to give the sequence identity. With 0 a short match inside "

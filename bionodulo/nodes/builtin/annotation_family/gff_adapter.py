@@ -929,8 +929,8 @@ class GffCompareNode(CommandNode):
                         "options": cls.DISCARD_SINGLE_EXON_OPTIONS,
                         "option_labels": {
                             "": "Keep them",
-                            "-M": "Leave out in query and reference",
-                            "-N": "Leave out in the reference only",
+                            "-M": "In both, leave them out",
+                            "-N": "In the reference, leave them out",
                         },
                         "description": (
                             "What becomes of transcripts with a single exon (-N needs a reference). Assemblers write "

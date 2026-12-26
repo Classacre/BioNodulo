@@ -460,8 +460,8 @@ class _KaijuMergeOutputsContract(KaijuContractNode):
                         "default": "lca",
                         "options": ["1", "2", "lca", "lowest"],
                         "option_labels": {
-                            "1": "Taxon of the first file",
-                            "2": "Taxon of the second file",
+                            "1": "First file",
+                            "2": "Second file",
                             "lca": "Lowest common ancestor",
                             "lowest": "The more exact taxon of one lineage",
                         },

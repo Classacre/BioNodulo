@@ -319,7 +319,7 @@ class AmpliCanNode(CommandNode):
                         "options": ["0", "0.5", "1", "2"],
                         "option_labels": {
                             "0": "Both files",
-                            "0.5": "Both files; a primer in one read is enough",
+                            "0.5": "One primer is enough, both files",
                             "1": "Forward file only",
                             "2": "Reverse file only",
                         },

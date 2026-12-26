@@ -1365,10 +1365,10 @@ class _CoverageReportContract(ToolsIUCCommandContract):
                         "options": cls.POSITION_LEVEL_OPTIONS,
                         "option_labels": {
                             "": "None",
-                            "-s": "Plot exons that failed as a whole",
-                            "-S": "Plot all failed exons",
-                            "-A": "Plot all exons",
-                            "-L": "List all failed exons",
+                            "-s": "Failed as a whole, plotted",
+                            "-S": "All failed exons, plotted",
+                            "-A": "Every exon, plotted",
+                            "-L": "List of all failed exons",
                         },
                         "description": (
                             "Which exons are looked at one by one. -s leaves out exons with only a local gap in the "

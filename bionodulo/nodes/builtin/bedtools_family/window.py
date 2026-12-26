@@ -38,9 +38,9 @@ class BEDToolsWindowNode(BEDToolsStdoutNode):
                         "options": list(cls.REPORTS),
                         "option_labels": {
                             "default": "Every pair of A and B",
-                            "u": "Entries of A with a match, once",
-                            "c": "Entries of A with the number of matches",
-                            "v": "Entries of A without a match",
+                            "u": "With a match, once",
+                            "c": "Number of matches",
+                            "v": "Without a match",
                         },
                         "description": (
                             "What is written. v is the opposite of u; with default an entry of A comes once for each "

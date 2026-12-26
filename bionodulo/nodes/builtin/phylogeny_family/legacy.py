@@ -872,14 +872,14 @@ class _ASTRALContract(CommandNode):
                         "options": cls.BRANCH_ANNOTATE_OPTIONS,
                         "option_labels": {
                             "0": "Nothing",
-                            "1": "Quartet support of the branch",
+                            "1": "Quartet support",
                             "2": "All measures",
-                            "3": "Local posterior probability of the branch",
-                            "4": "Local posteriors of the three topologies",
-                            "8": "Quartet support of the three topologies",
-                            "16": "Local posteriors, also as a table",
-                            "32": "Quartet support, also as a table",
-                            "10": "P-value of the test for a polytomy",
+                            "3": "Local posterior probability",
+                            "4": "Three local posteriors, one for each topology",
+                            "8": "Three quartet supports, one for each topology",
+                            "16": "Table of the local posteriors",
+                            "32": "Table of the quartet supports",
+                            "10": "P-value of the polytomy test",
                         },
                         "description": (
                             "Which number ASTRAL writes on the branches (-t). Quartet support is a share of the gene "

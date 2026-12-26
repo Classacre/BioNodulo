@@ -551,8 +551,8 @@ class FeatureCountsNode(CommandNode):
                         "options": cls.MULTIFEAT_OPTIONS,
                         "option_labels": {
                             "": "Neither: such reads are not counted",
-                            "-M": "Also reads with several alignments",
-                            "-O": "Also reads that overlap several features",
+                            "-M": "Multi-mapped reads too",
+                            "-O": "Overlapping features too",
                             "-O -M": "Both",
                         },
                         "description": (

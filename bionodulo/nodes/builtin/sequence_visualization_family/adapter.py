@@ -1762,8 +1762,8 @@ class _CIAlignContract(_MappedOutputContract):
                         "default": "0",
                         "options": cls.SIMMATRIX_KEEPGAPS,
                         "option_labels": {
-                            "0": "Left out when either sequence has one",
-                            "1": "Left out when both sequences have one",
+                            "0": "Gap in either: left out",
+                            "1": "Gap in both: left out",
                             "2": "Every position counts",
                         },
                         "description": (
@@ -3470,9 +3470,9 @@ class _CircosBinlinksContract(_MappedOutputContract):
                         "option_labels": {
                             "": "Default of the tool",
                             "0": "Number of links",
-                            "1": "Number for the largest contribution",
-                            "2": "Number for each target chromosome",
-                            "3": "Number for each target chromosome, as a stacked histogram",
+                            "1": "Largest contribution only",
+                            "2": "Each target chromosome",
+                            "3": "Stacked histogram of the target chromosomes",
                         },
                         "description": (
                             "What the value of a bin is. Take 3 for a stacked histogram and 0 for a single track; 1 "

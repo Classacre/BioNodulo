@@ -128,8 +128,8 @@ class _BrackenEstAbundanceContract(ToolsIUCCommandContract):
                         "default": "S",
                         "options": cls.LEVELS,
                         "option_labels": {
-                            "S2": "Subspecies, second level",
-                            "S1": "Subspecies, first level",
+                            "S2": "Second level below species",
+                            "S1": "First level below species",
                             "S": "Species",
                             "G": "Genus",
                             "F": "Family",

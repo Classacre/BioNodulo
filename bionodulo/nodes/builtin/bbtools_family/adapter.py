@@ -374,8 +374,8 @@ class BBToolsBBDukNode(CommandNode):
                         "options": ["", "r", "l"],
                         "option_labels": {
                             "": "No trimming",
-                            "r": "From the match to the right end",
-                            "l": "From the left end to the match",
+                            "r": "Right: the match and what follows",
+                            "l": "Left: the match and what comes before",
                         },
                         "description": (
                             "What is cut off a read that holds a reference k-mer. Take r for adapters, which follow "

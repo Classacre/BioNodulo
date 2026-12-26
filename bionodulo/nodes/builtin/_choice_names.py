@@ -57,12 +57,12 @@ WHICH_STRAND = (
 )
 
 READING_FRAMES = {
-    "1": "Forward, frame 1",
-    "2": "Forward, frame 2",
-    "3": "Forward, frame 3",
-    "-1": "Reverse, frame 1",
-    "-2": "Reverse, frame 2",
-    "-3": "Reverse, frame 3",
+    "1": "Forward 1",
+    "2": "Forward 2",
+    "3": "Forward 3",
+    "-1": "Reverse 1",
+    "-2": "Reverse 2",
+    "-3": "Reverse 3",
     "6": "All six frames",
 }
 

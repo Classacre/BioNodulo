@@ -605,9 +605,9 @@ class _GalaxyDiamondContract(_DiamondGalaxyMixin, DiamondContractNode):
                             "0": "Off",
                             "1": "Scores corrected by composition",
                             "2": "Same as 3",
-                            "3": "Matrix adjusted where needed or else as 1",
-                            "4": "Matrix adjusted for every alignment",
-                            "5": "Matrix adjusted where needed or else by plain statistics",
+                            "3": "Matrix adjusted where needed, else as 1",
+                            "4": "Always the adjusted matrix",
+                            "5": "Like 3, but else plain statistics",
                         },
                         "description": (
                             "How the scores allow for sequences of unusual composition; blastx takes only 0 and 1. "

@@ -3748,7 +3748,7 @@ class _SeqKitTranslateContract(ToolsIUCCommandContract):
                     {
                         "default": "1",
                         "options": [*cls.FRAMES, "1,2,3", "-1,-2,-3"],
-                        "option_labels": {**READING_FRAMES, "1,2,3": "All three forward frames", "-1,-2,-3": "All three reverse frames"},
+                        "option_labels": {**READING_FRAMES, "1,2,3": "Forward, all three", "-1,-2,-3": "Reverse, all three"},
                         "description": (
                             "Frame to translate, or several separated by commas; 6 stands for all six. Take 1 for "
                             "coding sequences that begin at their start codon, and 6 when you do not know where the "

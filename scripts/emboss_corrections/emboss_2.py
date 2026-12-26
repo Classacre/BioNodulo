@@ -68,8 +68,8 @@ CORRECTIONS: dict[str, dict] = {
             "table": GENETIC_CODE,
             "frame": {
                 "option_labels": {
-                    "1": "Forward, frame 1", "2": "Forward, frame 2", "3": "Forward, frame 3",
-                    "-1": "Reverse, frame 1", "-2": "Reverse, frame 2", "-3": "Reverse, frame 3",
+                    "1": "Forward 1", "2": "Forward 2", "3": "Forward 3",
+                    "-1": "Reverse 1", "-2": "Reverse 2", "-3": "Reverse 3",
                 },
                 "note": "Take 6 when you do not know where the genes lie: a match in another frame is missed",
             },
@@ -80,6 +80,12 @@ CORRECTIONS: dict[str, dict] = {
         "inputs": {
             "find": {
                 "description": "Type of output: protein or DNA, and between which codons",
+                # The ACD's words begin alike, and a field shows the beginning.
+                "option_labels": {
+                    "0": "Protein between STOPs", "1": "Protein, START to STOP", "2": "DNA between STOPs",
+                    "3": "DNA, START to STOP", "4": "DNA around START", "5": "DNA around the initial STOP",
+                    "6": "DNA around the ending STOP",
+                },
                 "note": (
                     "Values: 0 = protein between STOPs, 1 = protein START to STOP, 2 = DNA between STOPs, "
                     "3 = DNA START to STOP, 4 = DNA around START, 5 = around initial STOP, "

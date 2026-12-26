@@ -39,9 +39,9 @@ class BEDToolsClosestBedNode(BEDToolsStdoutNode):
                         "options": list(cls.DISTANCE_MODES),
                         "option_labels": {
                             "": "No signed distance",
-                            "ref": "By the reference",
-                            "a": "By the strand of A",
-                            "b": "By the strand of B",
+                            "ref": "Reference",
+                            "a": "A, by its strand",
+                            "b": "B, by its strand",
                         },
                         "description": (
                             "What upstream and downstream mean in the signed distance to the closest feature. Take a "

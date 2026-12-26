@@ -259,11 +259,11 @@ class BCFtoolsNormNode(CoreFixedVcfOutputNode):
                         "option_labels": {
                             "": "As e (default of BCFtools)",
                             "e": "Stop with an error",
-                            "w": "Warn and keep it",
+                            "w": "Warn only",
                             "x": "Leave the record out",
                             "s": "Set the allele from the reference",
-                            "wx": "Warn and leave the record out",
-                            "ws": "Warn and set the allele from the reference",
+                            "wx": "Warn, leave the record out",
+                            "ws": "Warn, set the allele from the reference",
                         },
                         "description": (
                             "What to do when the REF allele is not the base of the reference. Many such records mean "

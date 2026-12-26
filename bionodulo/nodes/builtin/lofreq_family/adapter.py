@@ -170,9 +170,9 @@ class LoFreqCallNode(CommandNode):
                         "default": "",
                         "options": ["", "-A", "-B", "-A -B"],
                         "option_labels": {
-                            "": "Of bases and of indels",
-                            "-A": "Of bases only",
-                            "-B": "Of indels only",
+                            "": "Both",
+                            "-A": "Bases only",
+                            "-B": "Indels only",
                             "-A -B": "Neither",
                         },
                         "description": (
@@ -289,9 +289,9 @@ class LoFreqAlnQualNode(CommandNode):
                         "default": "",
                         "options": ["", "-A", "-B"],
                         "option_labels": {
-                            "": "Of bases and of indels",
-                            "-A": "Of bases only",
-                            "-B": "Of indels only",
+                            "": "Both",
+                            "-A": "Bases only",
+                            "-B": "Indels only",
                         },
                         "description": (
                             "Which alignment qualities are added to the reads. Leave it empty when LoFreq calls the "

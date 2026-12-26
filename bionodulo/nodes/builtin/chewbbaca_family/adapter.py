@@ -187,8 +187,8 @@ class _ChewBBACAAlleleCallContract(ChewBBACAContractNode):
                         "default": "4",
                         "options": cls.MODES,
                         "option_labels": {
-                            "1": "Exact matches of the DNA only",
-                            "2": "Exact matches of the DNA or the protein",
+                            "1": "DNA only, exact matches",
+                            "2": "DNA or protein, exact matches",
                             "3": "Also similar alleles, by minimizer clusters",
                             "4": "Full search, also for new representative alleles",
                         },

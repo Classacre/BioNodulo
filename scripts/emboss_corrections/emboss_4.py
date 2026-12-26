@@ -135,7 +135,8 @@ CORRECTIONS: dict[str, dict] = {
     "emboss_tranalign": {"inputs": {"table": GENETIC_CODE}},
     "emboss_twofeat": {
         "inputs": {
-            "overlap": {"note": "Take AW for features that lie inside others, such as sites inside genes"},
+            "overlap": {"option_labels": {"NW": "Not within, but overlap required"},
+                        "note": "Take AW for features that lie inside others, such as sites inside genes"},
             "rangetype": {"note": "It says between which ends minrange and maxrange are measured"},
             "sense": {"note": "Not used for proteins. Take S or O when the two must lie on the same or on opposite "
                               "strands"},

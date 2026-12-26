@@ -110,8 +110,8 @@ class MSFraggerNode(ProteomicsCommandNode):
                         "option_labels": {
                             "0": "Off",
                             "1": "On",
-                            "2": "On, and finds the best settings",
-                            "4": "On, and finds the best fragment mass tolerance",
+                            "2": "On, best settings found",
+                            "4": "On, fragment tolerance found",
                         },
                         "description": (
                             "Whether MSFragger corrects the measured masses first. 2 and 4 may search with other "

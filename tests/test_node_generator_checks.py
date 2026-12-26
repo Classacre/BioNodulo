@@ -271,9 +271,9 @@ def test_a_choice_is_named_in_the_words_of_the_acd_or_of_the_correction() -> Non
     parameter = {"_kind": "list", "delimiter": ",", "values": "1:1, 6:All six frames., B:PBM, none:None"}
 
     names = _emboss().option_labels(  # type: ignore[attr-defined]
-        parameter, ["1", "6", "none"], {"1": "Forward, frame 1"})
+        parameter, ["1", "6", "none"], {"1": "Forward 1"})
 
-    assert names == {"1": "Forward, frame 1", "6": "All six frames"}
+    assert names == {"1": "Forward 1", "6": "All six frames"}
 
 
 def test_a_choice_of_several_values_is_a_text_and_names_its_codes() -> None:
