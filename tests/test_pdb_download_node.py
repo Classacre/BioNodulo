@@ -29,10 +29,7 @@ def test_pdb_download_is_registered_for_frontend_discovery(builtin_registry: Nod
     assert info["pdb_retrieve"]["display_name"] == "PDB Retrieve"
     assert info["pdb_retrieve"]["category"] == "api"
     assert info["pdb_retrieve"]["output_name"] == expected_outputs
-    assert info["pdb_retrieve"]["input"]["optional"]["pdb_id"] == (
-        "STRING",
-        {"default": "", "advanced": True, "description": "Backward-compatible singular PDB ID"},
-    )
+    assert info["pdb_retrieve"]["older_inputs"] == {"pdb_id": {"now": "pdb_ids", "default": ""}}
     assert issubclass(builtin_registry.get("pdb_retrieve"), builtin_registry.get("pdb_download"))
 
 
@@ -267,7 +264,7 @@ async def test_pdb_download_accepts_mmcif_format_alias(
 
 
 @pytest.mark.asyncio
-async def test_pdb_retrieve_accepts_singular_pdb_id_alias(
+async def test_pdb_retrieve_takes_an_id_in_small_letters(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -283,7 +280,7 @@ async def test_pdb_retrieve_accepts_singular_pdb_id_alias(
     context = SimpleNamespace(node_dir=tmp_path)
 
     result = await node_class().run(
-        pdb_id="4hhb",
+        pdb_ids="4hhb",
         format="pdb",
         fetch_metadata=False,
         download_density=False,

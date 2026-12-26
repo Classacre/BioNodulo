@@ -785,7 +785,7 @@ def test_prinseq_renders_paired_end_command_and_outputs(tmp_path: Path) -> None:
         {
             "input_mate1": "r1.fastq",
             "input_mate2": "r2.fastq",
-            "paired": True,
+            "input_mode": "paired",
             "min_len": 50,
             "min_qual_mean": 15,
             "ns_max_p": 2,
@@ -809,7 +809,7 @@ def test_prinseq_renders_paired_end_command_and_outputs(tmp_path: Path) -> None:
         "cp /work/prinseq/tmp/rejected_sequences_2.fastq /work/prinseq/rejected_sequences_2.fastq"
     )
 
-    assert node_class.PLAN_OUTPUTS({"paired": True, "compress_output": False}, tmp_path) == [
+    assert node_class.PLAN_OUTPUTS({"input_mode": "paired", "compress_output": False}, tmp_path) == [
         tmp_path / "prinseq" / "good_sequences_1.fastq",
         tmp_path / "prinseq" / "good_sequences_1_singletons.fastq",
         tmp_path / "prinseq" / "rejected_sequences_1.fastq",

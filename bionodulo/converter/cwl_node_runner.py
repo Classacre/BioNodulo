@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from bionodulo.execution.engine.inputs import without_empty_numbers
+from bionodulo.execution.engine.inputs import values_for_step
 from bionodulo.execution.engine.node_runner import normalize_result
 from bionodulo.nodes.registry import NodeRegistry
 
@@ -57,7 +57,7 @@ def _coerce_inputs(node_class: Any, inputs: dict[str, str]) -> dict[str, Any]:
     types = _input_types(node_class)
     return {
         name: _coerce_value(value, types.get(name, "STRING"))
-        for name, value in without_empty_numbers(node_class, inputs).items()
+        for name, value in values_for_step(node_class, inputs).items()
     }
 
 

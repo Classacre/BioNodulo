@@ -171,11 +171,3 @@ async def test_sra_continue_on_error_returns_explicit_partial_results(tmp_path: 
     report = json.loads(Path(result["outputs"]["download_report"]).read_text(encoding="utf-8"))
     assert [run["status"] for run in report["runs"]] == ["prefetch_failed", "completed"]
     assert report["continue_on_error"] is True
-
-
-def test_older_format_input_is_used_while_output_format_is_left_at_fastq() -> None:
-    assert SRADownloadNode.VALIDATE_INPUTS({"accessions": "SRR000001", "output_format": "fastq", "format": "fasta"}) is True
-    assert SRADownloadNode._output_format({"output_format": "fastq", "format": "fasta"}) == "fasta"
-    assert SRADownloadNode._output_format({"output_format": "fasta", "format": "fastq"}) == "fasta"
-    assert SRADownloadNode._output_format({"output_format": "fastq"}) == "fastq"
-    assert SRADownloadNode._output_format({}) == "fastq"

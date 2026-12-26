@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from bionodulo.execution.engine.inputs import with_defaults, without_empty_numbers
+from bionodulo.execution.engine.inputs import values_for_step, with_defaults
 from bionodulo.execution.engine.node_policy import declared_hidden_inputs
 
 # The random part of a folder a node makes with tempfile.mkdtemp while it renders its command.
@@ -250,7 +250,7 @@ def as_the_engine_gives_them(node_class: Any, inputs: dict[str, Any]) -> dict[st
     """
     given = with_defaults({"type": node_class.NODE_ID}, inputs, node_class)
     hidden = declared_hidden_inputs(node_class)
-    return without_empty_numbers(
+    return values_for_step(
         node_class, {name: value for name, value in given.items() if not name.startswith("_") or name in hidden}
     )
 
