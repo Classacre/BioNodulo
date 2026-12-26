@@ -59,10 +59,16 @@ PROVISIONING_KEY = "external_worker_binary"
 #: a program is taken from its maker only, never from the shared store, and the
 #: log gives the SHA-256 of what arrived.
 PROGRAM_SHA256: dict[str, str | None] = {
+    # Neither maker publishes a checksum. Both were read once from the maker on 2026-12-26; for Dorado the ETag of the
+    # server (the MD5 of its 482 parts) agreed with the same bytes.
     # Dorado 0.9.6, 4,038,871,998 bytes.
-    "https://cdn.oxfordnanoportal.com/software/analysis/dorado-0.9.6-linux-x64.tar.gz": None,
+    "https://cdn.oxfordnanoportal.com/software/analysis/dorado-0.9.6-linux-x64.tar.gz": (
+        "d306e5dfd309f132ff07f9cb32c8835e0fcf797a69898f83da7939c1d16ffd55"
+    ),
     # COPASI 4.45 (Build 298), 45,655,143 bytes.
-    "https://github.com/copasi/COPASI/releases/download/Build-298/COPASI-4.45.298-AllSE.tar.gz": None,
+    "https://github.com/copasi/COPASI/releases/download/Build-298/COPASI-4.45.298-AllSE.tar.gz": (
+        "36d068113a9efb6cd2d60397dfb151bbd4ec1d9b838d7a9c8ab6764fb675a04e"
+    ),
 }
 
 #: Beside an unpacked program: the SHA-256 of the archive it came from.

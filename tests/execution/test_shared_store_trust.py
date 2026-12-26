@@ -620,10 +620,7 @@ def test_a_zip_archive_is_compared_too(maker: Maker, unpacked: list[str], monkey
 
 
 # Programs of this app whose maker publishes no checksum and for which nobody has recorded one. May only get shorter.
-WITHOUT_A_CHECKSUM = {
-    "https://cdn.oxfordnanoportal.com/software/analysis/dorado-0.9.6-linux-x64.tar.gz",
-    "https://github.com/copasi/COPASI/releases/download/Build-298/COPASI-4.45.298-AllSE.tar.gz",
-}
+WITHOUT_A_CHECKSUM: set[str] = set()
 
 
 def test_every_program_this_app_downloads_is_on_record() -> None:
