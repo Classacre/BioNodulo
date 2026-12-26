@@ -6,6 +6,8 @@ import type { Edge as RFEdge, Node as RFNode } from '@xyflow/react';
 import { setLanguage } from '../i18n';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import { getHelperLines } from '../components/canvas/helperLineCalc';
+// The canvas loads the node log on first use. Under load that takes longer than the second a case waits for it.
+import '../components/canvas/NodeLogsPopover';
 import { workflowDocuments } from '../features/workflow/documents';
 import { nodeDownloadProgressAtom } from '../state/runAtoms';
 import { canvasRunScopeAtom, setRuns } from '../state/runs';
