@@ -26,7 +26,7 @@ from tests.support.timing import assert_scales_linearly
 _TABLE = Path(__file__).resolve().parents[1] / "fixtures" / "known_value_cases.json"
 CASES: dict[str, Any] = json.loads(_TABLE.read_text(encoding="utf-8"))
 # The website pins the same value for its copy: a change of the table changes both files and both values.
-TABLE_SHA256 = "66d5049b02831ceee65b46c09e29d7a6f28ab9b8c6ebfe6b976b9dc34c1a6f55"
+TABLE_SHA256 = "f49707b36be7dcac24737a761d89bdd01a55dbd2d597c462f16c69097445ed12"
 
 
 def _why(case: dict[str, Any]) -> str:

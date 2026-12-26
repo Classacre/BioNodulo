@@ -398,6 +398,11 @@ def test_a_value_nested_too_deep_to_walk_is_refused_when_it_is_written_back() ->
                                                                   'username="ada", response="aaaa1111'}),
     (f"Cookie: sid={WORD}; lang=en; consent=yes", {WORD}),
     (f"mysql -p{WORD} reads", {WORD}),
+    # What a variable holds is not known, so the text beside it counts alone.
+    (f'mysql -p$PRE"{WORD}" reads', {f'$PRE"{WORD}"', f'$PRE"{WORD}', WORD}),
+    (f"curl -u ada:${{PRE}}'{WORD}'\"$other\" https://h", {f"${{PRE}}'{WORD}'\"$other\"", f"${{PRE}}'{WORD}'\"$other", WORD}),
+    # Without one the whole password is known, and its parts are words like any other.
+    (f'mysql -paa"{WORD}" reads', {f'aa"{WORD}"', f'aa"{WORD}'}),
 ])
 def test_the_pieces_of_the_forms(original: str, pieces: set[str]) -> None:
     assert masked_pieces(original, redact_value_text(original)) == pieces
