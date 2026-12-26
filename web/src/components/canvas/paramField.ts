@@ -43,7 +43,7 @@ export function moveFieldFocus(from: Element, direction: 1 | -1): boolean {
   // The page must not scroll the canvas to show it: the canvas brings a
   // field it cannot show into sight by moving the view (useFieldFocusGuard).
   next.focus({ preventScroll: true });
-  if (next instanceof HTMLInputElement && next.type === 'text') next.select();
+  if (next instanceof HTMLInputElement && /^(text|password)$/.test(next.type)) next.select();
   return true;
 }
 

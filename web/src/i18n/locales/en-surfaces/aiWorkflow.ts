@@ -105,11 +105,11 @@ export default addSurfaceStrings({
       kind: {
         code: 'runs a command, a script or code it carries, or another workflow',
         run_folder: 'sets the folder a step runs in',
-        writes_file: 'writes a file where the workflow says',
+        writes_file: 'writes a file into the folder of the step, under the name the workflow gives',
         sends_data: 'sends data to a web address',
         downloads: 'downloads from a web address',
         trigger: 'sets up a trigger that runs a workflow later',
-        store: 'keeps a cache in a folder the workflow names',
+        store: 'keeps data in the cache folder of the app',
         other: 'worth a look',
       },
       changed: 'This workflow has changed since the assistant proposed the run. The list may no longer match it.',

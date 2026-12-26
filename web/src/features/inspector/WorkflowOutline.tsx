@@ -79,7 +79,7 @@ export function valuePreview(node: WorkflowNode, objectInfo: ObjectInfo): string
   for (const key of new Set([...Object.keys(specs), ...Object.keys(params)])) {
     const value = params[key];
     if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') continue;
-    if (masked[key] !== value) continue;
+    if (masked[key] !== value || specs[key]?.password) continue;
     let text = String(value).replace(/\s+/g, ' ').trim();
     if (!text) continue;
     const type = specs[key]?.type;
