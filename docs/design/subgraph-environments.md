@@ -53,10 +53,12 @@ that one environment.
 - A node also reaches a named environment through the version of its tool. The
   version a node names for the package it lists first decides it
   (`node_environment_name` in `bionodulo/environments/plan.py`): where that
-  version is the one the whole app shares, the node stays in the common
+  version is the one the whole app shares, the node usually stays in the common
   environment; where it is the version of an environment in
   `bionodulo/environments/tool_versions.py`, the node runs in that environment,
-  on whatever level it sits.
+  on whatever level it sits. Tools that cannot be installed beside samtools and
+  bcftools have such an environment although they use the shared version
+  (`TOOLS_APART_FROM_SAMTOOLS`).
 - A package's version and build still come from one table per environment
   (`PACKAGE_MIN_VERSIONS` and `PACKAGE_BUILD_CONSTRAINTS` for the common one,
   `ENVIRONMENT_PACKAGE_VERSIONS` for a named one, in

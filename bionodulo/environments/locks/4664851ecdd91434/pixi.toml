@@ -1,0 +1,19 @@
+[workspace]
+name = "bionodulo-workflow"
+version = "0.1.0"
+channels = ["conda-forge", "bioconda"]
+platforms = ["linux-64", "osx-64"]
+
+[dependencies]
+biopython = "1.87"
+fastp = "0.24.0"
+megahit = "1.2.9"
+quast = "5.3.0"
+setuptools = "80.10.2"
+spades = "4.2.0"
+
+[feature.prokka.dependencies]
+prokka = "==1.15.6"
+
+[environments]
+prokka = { features = ["prokka"], no-default-feature = true }
