@@ -6,7 +6,7 @@ import asyncio
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from bionodulo.core.credentials import (
     merge_api_secrets,
@@ -21,6 +21,9 @@ from bionodulo.execution.errors import EnvironmentMissingError
 from bionodulo.execution.events import LOG, PREVIEW
 from bionodulo.execution.posix_shell import posix_shell_arguments, posix_shell_program
 from bionodulo.execution.subprocess_runner import display_command, run_subprocess
+
+if TYPE_CHECKING:
+    from bionodulo.execution.engine.made_from import FilesRead
 
 
 @dataclass
@@ -47,6 +50,18 @@ class ExecutionContext:
             it does not run in the run's own graph), as its events say it.
         finished_steps: What finished below the outermost subgraph this node
             is or runs in, over all its attempts; handed on to its inner run.
+        force: Whether a person asked for a new result of this node: the run
+            goes without the cache, or this node or one around it is forced.
+            A node that runs others itself hands it on to them.
+        input_keys: For a subgraph, the key of what feeds each input port
+            (see :mod:`~bionodulo.execution.engine.made_from`).
+        inside: What the steps this node runs itself were made from, by pass,
+            branch or inner run. It is part of the key the node hands on.
+        files_read: Where the files are noted that the step of the run's own
+            graph this node is or runs in reads, for a later resume. None when
+            the run saves no checkpoint.
+        made_from: For a step that saves a checkpoint, what the value it saves
+            was made from (:func:`~bionodulo.execution.engine.resume_check.record_of`).
     """
 
     run_id: str
@@ -66,6 +81,11 @@ class ExecutionContext:
     workflow_env: WorkflowEnv | None = field(default=None, repr=False)
     scope_tags: dict[str, Any] = field(default_factory=dict, repr=False)
     finished_steps: FinishedSteps = field(default_factory=FinishedSteps, repr=False)
+    force: bool = False
+    input_keys: dict[str, str | None] = field(default_factory=dict, repr=False)
+    inside: dict[str, Any] = field(default_factory=dict, repr=False)
+    files_read: FilesRead | None = field(default=None, repr=False)
+    made_from: Callable[[], dict[str, Any]] | None = field(default=None, repr=False)
 
     # Mutable state set during execution
     _previews: list[dict[str, Any]] = field(default_factory=list, repr=False)

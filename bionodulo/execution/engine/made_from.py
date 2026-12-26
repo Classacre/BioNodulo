@@ -1,0 +1,298 @@
+"""What the result of a step was made from, as one key that travels with the result to the steps that read it.
+
+A step is replayed from the cache while its key is the same, and that key holds
+the content of its inputs. Of a large file or folder only samples are read, so
+the key also holds the keys of the steps before: whatever changes there changes
+it too. That chain must not end at a step without a result of its own in the
+cache. Every step therefore hands a key on to the steps that read it:
+
+* a step with a stored result, its cache key, and which making of it counts
+  (:meth:`~bionodulo.execution.cache.CacheStore.key_for_readers`);
+* a bypassed step, and one whose class names in ``PASSES_ON`` the outputs that
+  are the value of an input, the key of what feeds that input;
+* a subgraph, for each output port the key of the inner step behind it;
+* a loop or try/catch node, a digest of its own inputs and of every step of
+  every pass that counts;
+* a step that always runs, and a step in a body, what it was made from
+  (:func:`made_from_key`);
+* a step that always runs and reads from no other step, such as an input step,
+  none: what it hands on is known by its content alone.
+
+A key is one text, or a mapping by output port where the ports differ.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from bionodulo.core.files_read import is_there
+from bionodulo.execution.cache import CacheStore, Fingerprints, place_of
+from bionodulo.execution.engine.inputs import files_read_besides, values_read_for_key
+from bionodulo.execution.engine.node_policy import (
+    cache_hash_mode,
+    cache_version,
+    overrides_is_changed,
+    without_run_plumbing,
+    without_unchanged_additions,
+    without_unnamed_packages,
+)
+
+if TYPE_CHECKING:
+    from bionodulo.execution.executor import WorkflowExecutor
+
+HandedOn = str | dict[str, str | None] | None
+
+# What stands in a record of files read for a folder or file that only has to be there.
+ONLY_THERE = "there"
+
+
+def digest(kind: str, *parts: Any) -> str:
+    """One key for *parts*, which hold nothing but what JSON can."""
+    text = json.dumps([kind, *parts], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def key_behind(handed_on: Mapping[str, HandedOn], source: str, port: str | None) -> str | None:
+    """The key step *source* hands on with its output *port*, or None when it hands on none."""
+    key = handed_on.get(source)
+    return key.get(str(port)) if isinstance(key, dict) else key
+
+
+def together(keys: Sequence[str | None]) -> str | None:
+    """One key for everything that is linked into one input; None when nothing there has a key."""
+    if len(keys) == 1:
+        return keys[0]
+    return digest("together", list(keys)) if any(key is not None for key in keys) else None
+
+
+def passes_on(node_class: Any) -> dict[str, str]:
+    """The outputs of *node_class* that are the value of one of its inputs, unchanged, each with that input."""
+    declared = getattr(node_class, "PASSES_ON", None)
+    return dict(declared) if isinstance(declared, dict) else {}
+
+
+def saves_checkpoint(node_class: Any) -> bool:
+    """Whether a run can go on from what a step of *node_class* saves."""
+    return bool(getattr(node_class, "SAVES_CHECKPOINT", False))
+
+
+def texts_in(value: Any) -> Iterator[str]:
+    """Every text *value* holds, at any depth."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from texts_in(item)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for item in value:
+            yield from texts_in(item)
+
+
+def plain(value: Any) -> Any:
+    """*value* as JSON can hold it. The steps of a body may hand each other any object: its type stands for it."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(key): plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [plain(item) for item in value]
+    if isinstance(value, (set, frozenset)):
+        return sorted((plain(item) for item in value), key=repr)
+    return f"<{type(value).__name__}>"
+
+
+def _without_file_names(value: Any) -> Any:
+    """*value* with a word in place of every path of a file or folder that is there."""
+    if isinstance(value, str):
+        return "<file>" if is_there(value) else value
+    if isinstance(value, dict):
+        return {key: _without_file_names(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_without_file_names(item) for item in value]
+    return value
+
+
+class FilesRead:
+    """The files that one step of a run's own graph read, with the steps inside it, and what each of them held.
+
+    A file that a step of a run made and handed on is left out: it is no input
+    of the run, and it is made again when what it was made from has changed.
+    *also* notes the same files: it belongs to the Sub-Workflow step whose run
+    this one is.
+    """
+
+    def __init__(self, workspace_dir: Path, also: FilesRead | None = None) -> None:
+        self._runs = os.path.join(_comparable(workspace_dir / "runs"), "")
+        self._also = also
+        self.found: dict[str, list[str]] = {}
+
+    def made_in_a_run(self, path: str) -> bool:
+        """Whether *path* lies in the folder of a run."""
+        return os.path.join(_comparable(path), "").startswith(self._runs)
+
+    def note(self, seen: Fingerprints, by: str, handed_on: Iterable[str] = ()) -> None:
+        """Note the files of *seen*, which step *by* reads. *handed_on* are the texts that came to it through links."""
+        linked = {text for text in handed_on if "/" in text or os.sep in text}
+        for path, fingerprint in list(seen.items()):
+            if fingerprint is None:
+                continue
+            place = place_of(path)
+            # A path inside a longer text, or that of a file beside another one, is not a text of its own.
+            if self.made_in_a_run(place) and (path in linked or any(text in path or path in text for text in linked)):
+                continue
+            self._add(place, fingerprint, by)
+
+    def note_value(self, value: Any, mode: str, by: str) -> None:
+        """Note the files that *value*, which step *by* saves, names, wherever they are.
+
+        A folder has only to be there: a later step may have added to it.
+        """
+        for text in dict.fromkeys(texts_in(value)):
+            if not is_there(text):
+                continue
+            seen = Fingerprints()
+            place = place_of(text)
+            if os.path.isfile(place):
+                _fingerprints([text], mode, seen)
+            self._add(place, seen.get(text) or ONLY_THERE, by)
+
+    def _add(self, place: str, held: str, by: str) -> None:
+        self.found[place] = [held, by]
+        if self._also is not None:
+            self._also._add(place, held, by)
+
+
+def _comparable(path: str | Path) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
+def _fingerprints(paths: Sequence[str], mode: str, seen: Fingerprints) -> list[str]:
+    """The fingerprint of each of *paths* that is a file or folder, in their order."""
+    return list(CacheStore.fingerprint_inputs({"read": list(paths)}, mode, seen=seen).values())
+
+
+def _key_of_values(
+    executor: WorkflowExecutor, node_type: str, node_class: Any, values: dict[str, Any], seen: Fingerprints
+) -> str:
+    """What :func:`~bionodulo.execution.engine.node_policy.node_cache_key` makes of *values* alone.
+
+    A value that names a file which is not there counts by its text here: the
+    step runs in any case, and only the steps behind it ask for this key.
+    """
+    values = without_run_plumbing(
+        node_class, without_unchanged_additions(node_class, without_unnamed_packages(node_class, values))
+    )
+    read = values_read_for_key(executor.workspace_dir, node_type, node_class, values)
+    read = values if read is None else read
+    return executor.cache.compute_key(
+        node_type=node_type,
+        params=plain(values),
+        inputs={},
+        read_params=plain(read),
+        also_read=_read_besides(node_class, read),
+        upstream_keys={},
+        tool_version=cache_version(node_class),
+        hash_mode=cache_hash_mode(executor.settings),
+        node_class=node_class,
+        seen=seen,
+    )
+
+
+def _read_besides(node_class: Any, values: dict[str, Any]) -> list[str]:
+    try:
+        return files_read_besides(node_class, values)
+    except Exception:  # noqa: BLE001 - asked with a part of a step's values, which a class need not expect
+        return []
+
+
+def own_word_on_change(node_class: Any, values: dict[str, Any]) -> str | None:
+    """What a class with its own ``IS_CHANGED`` says about *values*; None for any other class."""
+    if not overrides_is_changed(node_class):
+        return None
+    try:
+        return str(node_class.IS_CHANGED({name: value for name, value in values.items() if not name.startswith("_")}))
+    except Exception:  # noqa: BLE001 - it says nothing then; the step itself runs all the same
+        return "?"
+
+
+def made_from_key(
+    executor: WorkflowExecutor,
+    *,
+    node_type: str,
+    node_class: Any,
+    params: dict[str, Any],
+    linked: Mapping[str, bool],
+    upstream_keys: Mapping[str, str | None],
+    hidden: Mapping[str, str],
+    by: str,
+    runs_others: bool = False,
+    settled: dict[str, str] | None = None,
+    reads: FilesRead | None = None,
+) -> str:
+    """What a step without a stored result of its own hands on: a key of everything its result was made from.
+
+    *params* are all the values it runs on. *linked* names those that came
+    through a link, each with whether every link into it brings a key. Then
+    *upstream_keys* say what the value is, and the value itself is left out: a
+    text may hold the folder of the run, which is another one every time. Only
+    the files it names that no run made are read for their content. *hidden*
+    says what a loop hands the step beside its links.
+
+    For a control node (*runs_others*) a file in a list counts as a name only,
+    because the steps that read it are part of its key themselves. A single
+    path it opens itself: a loop takes the lines of the file as its items. In a
+    loop the part that is the same in every pass is worked out once and kept
+    in *settled*. The files are noted in *reads*. This reads files, so
+    callers run it in a worker thread.
+    """
+    own = {name: value for name, value in params.items() if name not in linked and name not in hidden}
+    part = settled.get(by) if settled is not None else None
+    if part is None:
+        seen = Fingerprints()
+        part = _key_of_values(executor, node_type, node_class, own, seen)
+        if reads is not None:
+            reads.note(seen, by)
+        if settled is not None:
+            settled[by] = part
+    values = {name: params[name] for name in linked if name in params}
+    unknown = {name: plain(value) for name, value in values.items() if not linked[name]}
+    unknown_key: str | None = None
+    if runs_others:
+        unknown_key = digest("values", _without_file_names(unknown)) if unknown else None
+        unknown = {}
+    files = reads if reads is not None else FilesRead(executor.workspace_dir)
+    seen = Fingerprints()
+    outside: list[str] = []
+    if values:
+        if unknown:
+            unknown_key = _key_of_values(executor, node_type, node_class, unknown, seen)
+        if runs_others:
+            texts = [value for value in values.values() if isinstance(value, str)]
+        else:
+            read = values_read_for_key(executor.workspace_dir, node_type, node_class, params) or params
+            texts = [text for name, value in values.items() if linked[name] for text in texts_in(read.get(name, value))]
+            beside_own = set(_read_besides(node_class, {name: read.get(name) for name in own}))
+            texts += [path for path in _read_besides(node_class, read) if path not in beside_own]
+        outside = _fingerprints(
+            [text for text in dict.fromkeys(texts) if text and len(text) < 4096 and not files.made_in_a_run(place_of(text))],
+            cache_hash_mode(executor.settings),
+            seen,
+        )
+        if reads is not None:
+            reads.note(seen, by, texts_in(list(values.values())))
+    return digest(
+        "step",
+        part,
+        {label: key for label, key in upstream_keys.items() if key is not None},
+        dict(hidden),
+        unknown_key,
+        outside,
+        own_word_on_change(node_class, params),
+    )

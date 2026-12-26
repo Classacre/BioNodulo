@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bionodulo.execution.engine.inputs import resolve_workflow_parameters
+from bionodulo.execution.engine.made_from import HandedOn, digest
 from bionodulo.execution.engine.node_policy import coerce_node_id_set, declared_hidden_inputs, node_class_for
 from bionodulo.workflow import control_flow
 from bionodulo.workflow.control_flow import (
@@ -58,11 +59,18 @@ class PlanError(ValueError):
 
 @dataclass(frozen=True)
 class ResumeState:
-    """The checkpoint a run restarts from. Its node is restored from *outputs*, not run."""
+    """The checkpoint a run restarts from. Its node is restored from *outputs*, not run.
+
+    *record* is what the checkpoint says it was made from (see
+    :mod:`~bionodulo.execution.engine.resume_check`), empty for one that says
+    nothing, and *hands_on* the key its outputs have for the nodes behind it.
+    """
 
     checkpoint: dict[str, Any]
     node_id: str
     outputs: dict[str, Any]
+    record: dict[str, Any]
+    hands_on: HandedOn
 
 
 @dataclass
@@ -226,11 +234,7 @@ def build_execution_plan(
             if not isinstance(checkpoint, dict):
                 raise ValueError("resume_checkpoint must be an object")
             _refuse_foreign_checkpoint(registry, checkpoint, nodes)
-            resume = ResumeState(
-                checkpoint=checkpoint,
-                node_id=str(checkpoint.get("node_id", "") or ""),
-                outputs=resume_checkpoint_outputs(checkpoint),
-            )
+            resume = _resume_state(checkpoint)
             nodes, outer_edges, waits = _restrict_for_resume(resume.node_id, nodes, outer_edges, waits)
         except ValueError as exc:
             raise PlanError(str(exc)) from exc
@@ -481,18 +485,33 @@ def _subgraph_path_in(payload: dict[str, Any]) -> str:
     return str(found or "")
 
 
-def resume_checkpoint_outputs(checkpoint_entry: dict[str, Any]) -> dict[str, Any]:
+def _resume_state(checkpoint_entry: dict[str, Any]) -> ResumeState:
+    node_id = str(checkpoint_entry.get("node_id", "") or "")
     payload = load_checkpoint_payload(checkpoint_entry)
     subgraph_path = _subgraph_path_in(payload)
     if subgraph_path:
-        raise _checkpoint_inside_a_subgraph(str(checkpoint_entry.get("node_id", "") or ""), subgraph_path)
+        raise _checkpoint_inside_a_subgraph(node_id, subgraph_path)
     normalized_entry = dict(checkpoint_entry)
     normalized_entry["checkpoint_path"] = str(Path(str(normalized_entry.get("checkpoint_path", ""))).expanduser())
-    return {
-        "passthrough": payload["data"],
-        "checkpoint_file": normalized_entry["checkpoint_path"],
-        "checkpoint_info": json.dumps(normalized_entry, sort_keys=True, default=str),
-    }
+    record = payload.get("made_from")
+    record = record if isinstance(record, dict) else {}
+    return ResumeState(
+        checkpoint=checkpoint_entry,
+        node_id=node_id,
+        outputs={
+            "passthrough": payload["data"],
+            "checkpoint_file": normalized_entry["checkpoint_path"],
+            "checkpoint_info": json.dumps(normalized_entry, sort_keys=True, default=str),
+        },
+        record=record,
+        # Without a word of its own a checkpoint is known by its file, so that
+        # what is made from one is never taken for what was made from another.
+        hands_on=(
+            record.get("hands_on")
+            if record
+            else digest("checkpoint", normalized_entry["checkpoint_path"], str(payload.get("timestamp", "")))
+        ),
+    )
 
 
 def loop_body_edge_map(

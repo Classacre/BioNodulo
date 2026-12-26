@@ -196,10 +196,33 @@ def _named_place(value: str) -> str:
     return value
 
 
-class _Fingerprints(dict[str, str | None]):
+class Fingerprints(dict[str, str | None]):
     """The fingerprint of each path a step's key asks about, and how many bytes of those files were read whole."""
 
     read_whole = 0
+
+
+def place_of(path: str) -> str:
+    """Where the file or folder is that a key asked about as *path*, whatever folder the app is started in later."""
+    return os.path.abspath(_named_place(path))
+
+
+def fingerprint_now(path: str, before: str, mode: str) -> str | None:
+    """The fingerprint *path* has now, made the way *before* was; None when it is no longer there.
+
+    Which files of a step are still read whole depends on the others beside
+    them (``WHOLE_FILES_LIMIT``), so *before* says how this one was read.
+    """
+    try:
+        if before.startswith("dir:"):
+            return _fingerprint_directory(path, mode) if os.path.isdir(path) else None
+        with open(path, "rb") as handle:
+            content = _Content(handle)
+            if before.startswith("sc:"):
+                return f"sc:{_sampled_digest(content)}"
+            return f"sha256:{_sha256_content(content)}"
+    except OSError:
+        return None
 
 
 def _is_directory_input(value: str) -> bool:
@@ -345,6 +368,10 @@ def _sha256_content(content: _Content) -> str:
     return digest.hexdigest()
 
 
+# In front of a key: which making of its result counts (CacheStore.set_aside).
+_MADE_AGAIN = "made again:"
+
+
 class CacheStore:
     """Persistent cache store for workflow node execution results.
 
@@ -375,6 +402,7 @@ class CacheStore:
         read_params: dict[str, Any] | None = None,
         read_inputs: dict[str, Any] | None = None,
         also_read: Sequence[str] = (),
+        seen: Fingerprints | None = None,
     ) -> str:
         """Return the cache key for one node execution.
 
@@ -391,9 +419,10 @@ class CacheStore:
         *inputs* hold it. Without them each path is read as it is written.
         *also_read* are the paths of files the node reads although no value is
         the path of them; the content of those that exist is part of the key.
+        *seen* is filled with every path that was asked about.
         """
         written, read = directory_input_roles(node_type, node_class)
-        seen = _Fingerprints()
+        seen = Fingerprints() if seen is None else seen
         input_fingerprints = self.fingerprint_inputs(
             inputs if read_inputs is None else read_inputs, hash_mode, seen=seen, written=written, read=read
         )
@@ -486,7 +515,7 @@ class CacheStore:
         values: dict[str, Any] | None,
         mode: str = "fast",
         *,
-        seen: _Fingerprints | None = None,
+        seen: Fingerprints | None = None,
         written: Collection[str] = (),
         read: Collection[str] = (),
     ) -> dict[str, str]:
@@ -524,7 +553,7 @@ class CacheStore:
             return {}
 
         result: dict[str, str] = {}
-        known = _Fingerprints() if seen is None else seen
+        known = Fingerprints() if seen is None else seen
 
         def _fingerprint(path: str) -> str | None:
             try:
@@ -675,6 +704,47 @@ class CacheStore:
             return None
         return marker
 
+    def key_for_readers(self, cache_key: str) -> str:
+        """What the result of *cache_key* is called in the keys of the steps that read it.
+
+        The key itself, until the result was made again although the key had
+        not changed (:meth:`set_aside`). The new result may differ in a place
+        no key looks at, so what was made from the older one must not be found
+        for it: from then on the name also says which making it is.
+        """
+        making = self._metadata.get(_MADE_AGAIN + cache_key, default=None)
+        return self.key_of_making(cache_key, making if isinstance(making, str) else None)
+
+    @staticmethod
+    def key_of_making(cache_key: str, making: str | None) -> str:
+        """:meth:`key_for_readers` of a result that :meth:`new_making` has just named *making*."""
+        return cache_key if making is None else f"{cache_key}+{making}"
+
+    def new_making(self, cache_key: str, run_id: str) -> str | None:
+        """A name for a result of *cache_key* that run *run_id* makes again; None when none was stored before.
+
+        Two steps of a run may have the same key. What the first one stored
+        in this run is no older result to the second, so both get one name.
+        """
+        marker = self._metadata.get(cache_key, default=None)
+        making = self._metadata.get(_MADE_AGAIN + cache_key, default=None)
+        if isinstance(marker, dict) and marker.get("made_in") == run_id:
+            return making
+        if marker is None and making is None:
+            return None
+        return hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:12]
+
+    def set_aside(self, cache_key: str, making: str | None) -> None:
+        """Let the result stored under *cache_key* no longer count, because a person asked for a new one.
+
+        *making* comes from :meth:`new_making`, where None says that there is
+        none. It is kept apart from the result: the files of the new one may
+        be gone some day, and then the step runs once more for the same steps.
+        """
+        if making is not None:
+            self._metadata.set(_MADE_AGAIN + cache_key, making)
+            self._metadata.delete(cache_key)
+
     def folders_in_use(self, root: Path) -> frozenset[Path]:
         """The folders below *root* that the outputs of a stored result lead into, with the outputs themselves.
 
@@ -722,6 +792,7 @@ class CacheStore:
         inactive_outputs: list[str] | None = None,
         skip_downstream: list[str] | None = None,
         previews: list[dict[str, Any]] | None = None,
+        made_in: str | None = None,
     ) -> None:
         """Write metadata marker for a successful node execution.
 
@@ -734,6 +805,7 @@ class CacheStore:
             inactive_outputs: Flow-control output ports that should not execute downstream branches.
             skip_downstream: Downstream node IDs that should be skipped when this cached result is reused.
             previews: Previews the node registered itself (path and label), shown again when the result is reused.
+            made_in: The run that made it although an older one may have been stored (see :meth:`new_making`).
         """
         marker = {
             "cache_key": cache_key,
@@ -748,11 +820,15 @@ class CacheStore:
             marker["skip_downstream"] = skip_downstream
         if previews:
             marker["previews"] = previews
+        if made_in is not None:
+            marker["made_in"] = made_in
         self._metadata.set(cache_key, marker)
 
     def clear(self) -> int:
-        """Remove cache-owned metadata without touching unrelated files."""
-        return int(self._metadata.clear() or 0)
+        """Forget every stored result, without touching any file, and return how many there were."""
+        results = sum(not str(key).startswith(_MADE_AGAIN) for key in self._metadata.iterkeys())
+        self._metadata.clear()
+        return results
 
     def close(self) -> None:
         """Close the disk-backed metadata store."""

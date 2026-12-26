@@ -1,0 +1,941 @@
+"""No older result comes back for a step that was to run again, or whose input is another one now.
+
+Most steps here work on files that look the same to every key: only samples of
+a large file are read, and the samples are made small enough here to miss what
+the steps before have changed. Then the chain of keys alone says that it did.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import os
+from collections.abc import AsyncIterator, Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+
+from bionodulo.execution import cache as cache_module
+from bionodulo.execution.cache import CacheStore
+from bionodulo.execution.engine import env_prefix
+from bionodulo.execution.engine.env_prefix import WorkflowEnv, result_cache_key, result_cache_keys
+from bionodulo.execution.engine.plan import build_execution_plan
+from bionodulo.execution.errors import NodeCancelledError
+from bionodulo.execution.executor import WorkflowExecutor
+from bionodulo.execution.queue import RunQueue
+from tests.execution.test_stored_results_keep_their_files import (
+    Policy,
+    Step,
+    edge,
+    executor_for,
+    fails_until,
+    node,
+    step,
+)
+from tests.support.builtin_registry import builtin_node_class
+
+SIZE = 4000
+HIDDEN_AT = 1500  # Outside the first, middle and last block of a file of this size.
+
+
+@pytest.fixture
+def small_samples(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Files over 64 bytes count as large, and 3 times 16 bytes of them are read."""
+    monkeypatch.setattr(cache_module, "_SAMPLE_BLOCK", 16)
+    monkeypatch.setattr(cache_module, "_SAMPLES_ARE_ALL", 32)
+    monkeypatch.setattr(cache_module, "WHOLE_FILE_LIMIT", 64)
+
+
+def hide(folder: Path, text: str, name: str = "genome.fa") -> str:
+    """A file that holds *text* where no sample is taken."""
+    content = bytearray(b"A" * SIZE)
+    content[HIDDEN_AT : HIDDEN_AT + len(text)] = text.encode()
+    path = folder / name
+    path.write_bytes(content)
+    return str(path)
+
+
+def hidden(path: Any) -> str:
+    return Path(str(path)).read_bytes()[HIDDEN_AT : SIZE // 2 - 100].decode().rstrip("A")
+
+
+CALLED: list[str] = []
+WORLD: dict[str, str] = {}
+
+
+@pytest.fixture(autouse=True)
+def _a_new_world(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("BIONODULO_MAX_WORKERS", "1")
+    CALLED.clear()
+    WORLD.clear()
+    yield
+
+
+class Noted(Step):
+    """A step that says it was called, by its id."""
+
+    def run(self, context: Any, **inputs: Any) -> dict[str, Any]:
+        CALLED.append(context.node_id)
+        return super().run(context, **inputs)
+
+
+def noted(work: Callable[..., Any], **policy: Any) -> type[Noted]:
+    return type(work.__name__, (Noted,), {"work": staticmethod(work), **policy})
+
+
+def mask(folder: Path, value: Any = None, file: Any = None, **_: Any) -> str:
+    """Another content for another *value*, and for another world, which stands for a file only a script opens."""
+    before = hidden(file) + ">" if file else ""
+    return hide(folder, f"{before}{value}{WORLD.get('says', '')}")
+
+
+def index(folder: Path, file: Any = None, **_: Any) -> str:
+    return f"index of {hidden(file)}"
+
+
+CONTROL = ("foreach", "parallel_for", "while_loop", "try_catch", "checkpoint", "sub_workflow", "timer")
+
+
+def engine(tmp_path: Path, **more: Any) -> WorkflowExecutor:
+    classes = {name: builtin_node_class(name) for name in CONTROL}
+    return executor_for(
+        tmp_path,
+        {**classes, "mask": noted(mask), "index": noted(index), "last": noted(lambda folder, value=None, **_: value), **more},
+    )
+
+
+def group(
+    node_id: str,
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    *,
+    takes: dict[str, tuple[str, str]] | None = None,
+    gives: dict[str, tuple[str, str]],
+) -> dict[str, Any]:
+    def ports(shown: dict[str, tuple[str, str]]) -> list[dict[str, str]]:
+        return [{"name": name, "innerNodeId": inner, "innerSlot": slot} for name, (inner, slot) in shown.items()]
+
+    return {
+        "id": node_id,
+        "type": "subgraph",
+        "params": {
+            "workflow": {"nodes": nodes, "edges": edges},
+            "input_ports": ports(takes or {}),
+            "output_ports": ports(gives),
+        },
+        "outputs": {name: {} for name in gives},
+    }
+
+
+def _index_in_a_group(node_id: str = "g") -> dict[str, Any]:
+    return group(node_id, [node("index")], [], takes={"genome": ("index", "file")}, gives={"out": ("index", "out")})
+
+
+def _mask_in_a_group(at: Any, node_id: str = "g") -> dict[str, Any]:
+    return group(node_id, [node("mask", value=at)], [], gives={"out": ("mask", "out")})
+
+
+def _through(*between: dict[str, Any], into: str, out: str) -> Callable[[Any], dict[str, Any]]:
+    """mask -> the step *between*, which hands the file on -> index."""
+
+    def workflow(at: Any) -> dict[str, Any]:
+        step_id = between[0]["id"]
+        return {
+            "nodes": [node("mask", value=at), *copy.deepcopy(list(between)), node("index")],
+            "edges": [edge("mask", step_id, into), edge(step_id, "index", "file", out)],
+        }
+
+    return workflow
+
+
+def _made_in_a_body(control: dict[str, Any], port: str, back: str, out: str) -> Callable[[Any], dict[str, Any]]:
+    """The body of *control* makes the file, and the index is made from what *control* hands on."""
+
+    def workflow(at: Any) -> dict[str, Any]:
+        return {
+            "nodes": [copy.deepcopy(control), node("mask", value=at), node("pick"), node("index")],
+            "edges": [
+                edge("c", "mask", "after", port),
+                edge("mask", "c", back),
+                edge("c", "pick", "value", out),
+                edge("pick", "index", "file"),
+            ],
+        }
+
+    return workflow
+
+
+def _indexed_in_a_body(
+    control: dict[str, Any], into: str, port: str, back: str, out: str, *, listed: bool = True
+) -> Callable[[Any], dict[str, Any]]:
+    """A group in the body of *control* indexes the file that *control* was given, a loop in a list."""
+
+    def workflow(at: Any) -> dict[str, Any]:
+        return {
+            "nodes": [node("mask", value=at), node("list"), copy.deepcopy(control), _index_in_a_group(), node("last")],
+            "edges": [
+                edge("mask", "list", "file"),
+                edge("list" if listed else "mask", "c", into),
+                edge("c", "g", "genome", port),
+                edge("g", "c", back),
+                edge("c", "last", "value", out),
+            ],
+        }
+
+    return workflow
+
+
+def _masked_and_indexed_in_a_body(at: Any) -> dict[str, Any]:
+    """Both steps are in the body of a loop, the second one in a group."""
+    return {
+        "nodes": [_control("foreach", items=["x"]), node("mask", value=at), _index_in_a_group(), node("last")],
+        "edges": [
+            edge("c", "mask", "after", "iteration"),
+            edge("mask", "g", "genome"),
+            edge("g", "c", "body_result"),
+            edge("c", "last", "value", "results"),
+        ],
+    }
+
+
+def _control(node_type: str, **params: Any) -> dict[str, Any]:
+    return {"id": "c", "type": node_type, "params": params, "outputs": {}}
+
+
+def _pick(folder: Path, value: Any = None, **_: Any) -> Any:
+    return value[0] if isinstance(value, list) else value
+
+
+SHAPES: dict[str, Callable[[Any], dict[str, Any]]] = {
+    "a plain chain": lambda at: {
+        "nodes": [node("mask", value=at), node("index")], "edges": [edge("mask", "index", "file")],
+    },
+    "the index in a group": lambda at: {
+        "nodes": [node("mask", value=at), _index_in_a_group()], "edges": [edge("mask", "g", "genome")],
+    },
+    "the mask in a group": lambda at: {
+        "nodes": [_mask_in_a_group(at), node("index")], "edges": [edge("g", "index", "file")],
+    },
+    "each in a group two levels down": lambda at: {
+        "nodes": [
+            group("a", [_mask_in_a_group(at)], [], gives={"out": ("g", "out")}),
+            group("b", [_index_in_a_group()], [], takes={"genome": ("g", "genome")}, gives={"out": ("g", "out")}),
+        ],
+        "edges": [edge("a", "b", "genome")],
+    },
+    "a checkpoint between them": _through(node("c", "checkpoint"), into="input", out="passthrough"),
+    "a timer between them": _through(node("c", "timer"), into="input", out="passthrough"),
+    "a step that always runs between them": _through(node("c", "hand_on"), into="file", out="out"),
+    "a bypassed step between them": _through({**node("c", "copies"), "ui": {"bypassed": True}}, into="file", out="out"),
+    "a checkpoint in a group": lambda at: {
+        "nodes": [
+            group(
+                "g",
+                [node("mask", value=at), node("c", "checkpoint")],
+                [edge("mask", "c", "input")],
+                gives={"out": ("c", "passthrough")},
+            ),
+            node("index"),
+        ],
+        "edges": [edge("g", "index", "file")],
+    },
+    "the mask in a for each": _made_in_a_body(_control("foreach", items=["x"]), "iteration", "body_result", "results"),
+    "the mask in a parallel for": _made_in_a_body(
+        _control("parallel_for", items=["x"]), "iteration", "body_result", "results"
+    ),
+    "the mask in a while loop": _made_in_a_body(
+        _control("while_loop", value="x", max_iterations=2), "iteration", "body_result", "results"
+    ),
+    "the mask in a try": _made_in_a_body(_control("try_catch", try_input="x"), "try", "_try_result", "output"),
+    "the index in a group in a for each": _indexed_in_a_body(
+        _control("foreach"), "items", "iteration", "body_result", "results"
+    ),
+    "the index in a group in a parallel for": _indexed_in_a_body(
+        _control("parallel_for"), "items", "iteration", "body_result", "results"
+    ),
+    "the index in a group in a try": _indexed_in_a_body(
+        _control("try_catch"), "try_input", "try", "_try_result", "output", listed=False
+    ),
+    "both in a for each, the index in a group": _masked_and_indexed_in_a_body,
+}
+
+BETWEEN = {
+    "hand_on": step(lambda folder, file=None, **_: file, stored=False),
+    "copies": type("Copies", (Step,), {"RETURN_TYPES": ("FILE",), "work": staticmethod(lambda folder, file=None, **_: file)}),
+    "pick": step(_pick),
+    # A loop reads the lines of a single file as its items.
+    "list": step(lambda folder, file=None, **_: [file]),
+}
+
+
+def _index_of(result: dict[str, Any]) -> str:
+    """What the index says, in whatever step it was handed out."""
+    assert result["status"] == "completed", result
+    found = json.dumps([outputs for outputs in result["outputs"].values()], default=str)
+    said = {part.split('"')[0].split("\\")[0] for part in found.split("index of ")[1:]}
+    assert len(said) == 1, found
+    return said.pop()
+
+
+# --- A change before a step reaches its key ----------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_what_changed_before_a_step_reaches_its_key(tmp_path: Path, small_samples: None, shape: str) -> None:
+    executor = engine(tmp_path, **BETWEEN)
+    said = [_index_of(await executor.execute(f"r{number}", SHAPES[shape](at))) for number, at in enumerate(("one", "two"))]
+    assert said == ["one", "two"]
+
+    CALLED.clear()
+    again = await executor.execute("again", SHAPES[shape]("two"))
+    assert _index_of(again) == "two"
+    # The keys are the same from run to run as long as nothing changed.
+    assert "index" not in CALLED and "last" not in CALLED
+
+
+@pytest.mark.asyncio
+async def test_a_group_in_a_while_loop_tells_one_round_from_the_next(tmp_path: Path, small_samples: None) -> None:
+    """Each round polishes the genome of the round before, which looks the same to every key."""
+    polish = group("g", [node("mask", value="p")], [], takes={"genome": ("mask", "file")}, gives={"out": ("mask", "out")})
+
+    def workflow(rounds: int) -> dict[str, Any]:
+        return {
+            "nodes": [node("first", "mask", value="raw"), _control("while_loop", condition_mode="file_exists", max_iterations=rounds), polish],
+            "edges": [
+                edge("first", "c", "value"), edge("c", "g", "genome", "iteration"), edge("g", "c", "body_result"),
+            ],
+        }  # fmt: skip
+
+    def last_round(result: dict[str, Any]) -> str:
+        assert result["status"] == "completed", result
+        return hidden(result["outputs"]["c"]["results"][-1])
+
+    executor = engine(tmp_path, **BETWEEN)
+    assert last_round(await executor.execute("two", workflow(2))) == "raw>p>p"
+    CALLED.clear()
+    assert last_round(await executor.execute("three", workflow(3))) == "raw>p>p>p"
+    # The rounds that were made already are not made again when only their number grows.
+    assert CALLED.count("mask") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_group_in_a_loop_keeps_the_items_it_has_when_another_one_is_added(tmp_path: Path, small_samples: None) -> None:
+    def workflow(*items: str) -> dict[str, Any]:
+        return {
+            "nodes": [
+                _control("foreach", items=list(items)),
+                group("g", [node("mask")], [], takes={"name": ("mask", "value")}, gives={"out": ("mask", "out")}),
+            ],
+            "edges": [edge("c", "g", "name", "iteration"), edge("g", "c", "body_result")],
+        }
+
+    executor = engine(tmp_path)
+    await executor.execute("two", workflow("a", "b"))
+    CALLED.clear()
+    result = await executor.execute("three", workflow("new", "a", "b"))
+    assert [hidden(path) for path in result["outputs"]["c"]["results"]] == ["new", "a", "b"]
+    assert CALLED == ["mask"]
+
+
+@pytest.mark.asyncio
+async def test_a_change_in_one_branch_of_a_group_does_not_reach_the_port_of_another(
+    tmp_path: Path, small_samples: None
+) -> None:
+    def workflow(other: str) -> dict[str, Any]:
+        steps = [node("mask", value="same"), node("beside", "mask", value=other)]
+        gives = {"out": ("mask", "out"), "other": ("beside", "out")}
+        return {"nodes": [group("g", steps, [], gives=gives), node("index")], "edges": [edge("g", "index", "file")]}
+
+    executor = engine(tmp_path)
+    await executor.execute("one", workflow("1"))
+    CALLED.clear()
+    await executor.execute("two", workflow("2"))
+    assert CALLED == ["beside"]
+
+
+# --- The keys that stay ------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["stored", "always runs"])
+async def test_only_the_keys_behind_a_border_move(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    """What a key says of the steps before, for each place: the stored results of all other steps stay good."""
+    keyed: dict[str, dict[str, Any]] = {}
+    write_marker = CacheStore.write_marker
+
+    def note(cache: CacheStore, cache_key: str, outputs: dict[str, Any], **details: Any) -> None:
+        keyed[outputs["out"]] = details["upstream_keys"]
+        write_marker(cache, cache_key, outputs, **details)
+
+    monkeypatch.setattr(CacheStore, "write_marker", note)
+    given = {"src": step(lambda folder, **_: "given", stored=source == "stored"), "say": step(lambda folder, value=None, **_: value)}
+    name = {"plain": "p", "inner": "i", "behind": "b", "behind a timer": "t"}
+    steps = [
+        node("src"),
+        node("plain", "tag", tag="p"),
+        group("g", [node("inner", "tag", tag="i")], [], takes={"a": ("inner", "value")}, gives={"out": ("inner", "out")}),
+        node("behind", "tag", tag="b"),
+        node("c", "timer"),
+        node("timed", "tag", tag="t"),
+    ]
+    links = [
+        edge("src", "plain"), edge("src", "g", "a"), edge("g", "behind"), edge("src", "c", "input"),
+        edge("c", "timed", "value", "passthrough"),
+    ]  # fmt: skip
+
+    class Tag(Step):
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, Any]:
+            return {"required": {}, "optional": {"value": ("ANY", {}), "tag": ("STRING", {})}, "hidden": {}}
+
+        def run(self, context: Any, tag: str = "", **_: Any) -> dict[str, Any]:
+            return {"outputs": {"out": tag}}
+
+    result = await engine(tmp_path, tag=Tag, **given).execute("run", {"nodes": steps, "edges": links})
+    assert result["status"] == "completed", result
+
+    before = keyed.get("given") if source == "stored" else None
+    assert before == ({} if source == "stored" else None)
+    held = {place: {link: key is not None for link, key in keyed[tag].items()} for place, tag in name.items()}
+    if source == "always runs":
+        # As it always was: such a step is known by what it hands on.
+        assert held == {
+            "plain": {"src:out->value": False}, "inner": {},
+            "behind": {"g:out->value": True}, "behind a timer": {"c:passthrough->value": False},
+        }  # fmt: skip
+    else:
+        assert held == {
+            "plain": {"src:out->value": True}, "inner": {"->value": True},
+            "behind": {"g:out->value": True}, "behind a timer": {"c:passthrough->value": True},
+        }  # fmt: skip
+        assert keyed["i"]["->value"] == keyed["t"]["c:passthrough->value"] == keyed["p"]["src:out->value"]
+
+
+# --- A step that is run again without the cache ------------------------------------------------------
+
+
+def _save(tmp_path: Path, workflow: dict[str, Any], name: str = "inner") -> dict[str, Any]:
+    """*workflow* as a saved one, and the step that runs it."""
+    (tmp_path / "workflows").mkdir(exist_ok=True)
+    (tmp_path / "workflows" / f"{name}.json").write_text(json.dumps(workflow), encoding="utf-8")
+    return {"id": "sub", "type": "sub_workflow", "params": {"workflow_path": name}, "outputs": {"outputs": {}}}
+
+
+def _in(place: str, tmp_path: Path) -> tuple[dict[str, Any], str]:
+    """A workflow with mask -> index in *place*, and the step of its own graph that holds them."""
+    chain = {"nodes": [node("mask", value="v"), node("index")], "edges": [edge("mask", "index", "file")]}
+    if place == "the workflow itself":
+        return chain, "mask"
+    inner = group("g", chain["nodes"], chain["edges"], gives={"out": ("index", "out")})
+    if place == "a group":
+        return {"nodes": [inner], "edges": []}, "g"
+    if place == "a group in a loop":
+        links = [edge("c", "g", "none", "iteration"), edge("g", "c", "body_result")]
+        return {"nodes": [_control("foreach", items=["x"]), inner], "edges": links}, "c"
+    if place == "a group in a try":
+        links = [edge("c", "g", "none", "try"), edge("g", "c", "_try_result")]
+        return {"nodes": [_control("try_catch", try_input="x"), inner], "edges": links}, "c"
+    if place == "a sub-workflow":
+        return {"nodes": [_save(tmp_path, chain)], "edges": []}, "sub"
+    assert place == "a group in a sub-workflow"
+    return {"nodes": [_save(tmp_path, {"nodes": [inner], "edges": []})], "edges": []}, "sub"
+
+
+PLACES = (
+    "the workflow itself", "a group", "a group in a loop", "a group in a try", "a sub-workflow",
+    "a group in a sub-workflow",
+)  # fmt: skip
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["the cache is off", "the step is forced"])
+@pytest.mark.parametrize("place", PLACES)
+async def test_a_step_that_is_run_again_gives_the_new_result_from_then_on(
+    tmp_path: Path, small_samples: None, place: str, how: str
+) -> None:
+    workflow, holder = _in(place, tmp_path)
+    executor = engine(tmp_path)
+    assert _index_of(await executor.execute("first", workflow)) == "v"
+    assert sorted(CALLED) == ["index", "mask"]
+
+    # A file only a script opens was changed: no key sees it, so the person asks for a new result.
+    WORLD["says"] = " new"
+    CALLED.clear()
+    asked = {"force": True} if how == "the cache is off" else {"force_nodes": {holder}}
+    assert _index_of(await executor.execute("asked", workflow, **asked)) == "v new"
+    assert sorted(CALLED) == ["index", "mask"]
+
+    CALLED.clear()
+    after = await executor.execute("after", workflow)
+    assert _index_of(after) == "v new"
+    assert CALLED == []
+
+
+@pytest.mark.asyncio
+async def test_a_step_that_fails_when_it_is_run_again_does_not_leave_its_older_result(tmp_path: Path) -> None:
+    def broken(folder: Path, **_: Any) -> str:
+        if WORLD:
+            raise RuntimeError("the script's own file is empty")
+        return "old"
+
+    executor = engine(tmp_path, broken=noted(broken))
+    workflow = {"nodes": [node("broken")], "edges": []}
+    await executor.execute("first", workflow)
+    WORLD["says"] = "new"
+    assert (await executor.execute("asked", workflow, force=True))["status"] == "failed"
+    after = await executor.execute("after", workflow)
+    assert after["node_results"]["broken"]["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_is_cancelled_leaves_the_older_results_of_what_did_not_finish(tmp_path: Path) -> None:
+    cancel = asyncio.Event()
+
+    class Stops(Noted):
+        async def run(self, context: Any, **_: Any) -> dict[str, Any]:
+            CALLED.append(context.node_id)
+            if WORLD:
+                cancel.set()
+                await asyncio.sleep(0)
+                raise NodeCancelledError("stopped")
+            return {"outputs": {"out": "old"}}
+
+    executor = engine(tmp_path, stops=Stops)
+    workflow = {"nodes": [node("mask", value="v"), node("stops")], "edges": [edge("mask", "stops", "file")]}
+    await executor.execute("first", workflow)
+    WORLD["says"] = "new"
+    assert (await executor.execute("asked", workflow, force=True, cancel_event=cancel))["status"] == "cancelled"
+    CALLED.clear()
+    after = await executor.execute("after", {"nodes": [node("stops")], "edges": []})
+    assert after["status"] == "failed"  # It has another key alone, and was never made.
+    assert (await executor.execute("chain", workflow))["node_results"]["mask"]["status"] == "cached"
+
+
+@pytest.mark.asyncio
+async def test_a_new_result_that_is_lost_is_made_again_and_not_taken_for_the_older_one(
+    tmp_path: Path, small_samples: None
+) -> None:
+    """The files of the forced run are deleted. What was once made from the older result must stay unknown."""
+    workflow, _holder = _in("the workflow itself", tmp_path)
+    executor = engine(tmp_path)
+    await executor.execute("first", workflow)
+    WORLD["says"] = " new"
+    result = await executor.execute("asked", workflow, force_nodes={"mask"})
+    Path(result["outputs"]["mask"]["out"]).unlink()
+
+    assert _index_of(await executor.execute("after", workflow)) == "v new"
+
+
+@pytest.mark.asyncio
+async def test_a_group_that_is_tried_again_in_a_forced_run_leaves_the_results_of_its_last_attempt(
+    tmp_path: Path, small_samples: None
+) -> None:
+    flaky = fails_until(3)  # Once in the ordinary run, once in the forced one.
+    classes = {
+        "policy": type("Retries", (Policy,), {"targets": ("g",), "retries": 2}),
+        "flaky": step(lambda folder, value=None, **_: (flaky(folder), value)[1], stored=False),
+        "counted": noted(lambda folder, **_: hide(folder, f"made {len(CALLED)}")),
+    }
+    inner = [node("counted"), node("index"), node("flaky")]
+    links = [edge("counted", "index", "file"), edge("index", "flaky")]
+    workflow = {
+        "nodes": [node("policy"), group("g", inner, links, gives={"out": ("flaky", "out")})],
+        "edges": [edge("policy", "g", "none")],
+    }
+    executor = engine(tmp_path, **classes)
+    first = await executor.execute("first", workflow)
+    assert _index_of(first) == "made 1"
+    asked = await executor.execute("asked", workflow, force=True)
+    made = _index_of(asked)
+    assert made != "made 1"
+    CALLED.clear()
+    assert _index_of(await executor.execute("after", workflow)) == made
+    assert CALLED == []
+
+
+@pytest.mark.asyncio
+async def test_two_steps_with_one_key_give_their_readers_one_answer_after_a_forced_run(tmp_path: Path) -> None:
+    twins = [node("mask", value="v"), node("twin", "mask", value="v"), node("index"), node("other", "index")]
+    workflow = {"nodes": twins, "edges": [edge("mask", "index", "file"), edge("twin", "other", "file")]}
+    executor = engine(tmp_path)
+    for number, force in enumerate((True, True, False)):
+        CALLED.clear()
+        await executor.execute(f"r{number}", workflow, force=force)
+        assert len(CALLED) == (4 if force else 0)
+
+
+@pytest.mark.asyncio
+async def test_a_value_no_key_can_hold_does_not_stop_a_step_that_is_run_without_the_cache(tmp_path: Path) -> None:
+    classes = {"make": step(lambda folder, **_: {Path("x")}, stored=False), "take": step(lambda folder, value=None, **_: len(value))}
+    workflow = {"nodes": [node("make"), node("take")], "edges": [edge("make", "take")]}
+    result = await engine(tmp_path, **classes).execute("run", workflow, force=True)
+    assert result["outputs"]["take"]["out"] == 1
+
+
+def test_a_new_result_from_the_system_path_takes_the_place_of_one_of_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the environment is not installed its results are looked for first, so the older one there has to go too."""
+    monkeypatch.setattr(env_prefix, "node_environment_identity", lambda *_: {"packages": {"samtools": "1"}})
+    executor = engine(tmp_path)
+    tool, installed, missing = node("mask"), WorkflowEnv(ready=True), WorkflowEnv(ready=False)
+    made_there, _found_under = result_cache_keys(executor, tool, "key", installed)
+    executor.cache.write_marker(made_there, outputs={"out": "older"})
+    assert result_cache_key(executor, tool, "key", missing)[0] == made_there
+
+    made_now, older = result_cache_keys(executor, tool, "key", missing)
+    assert (made_now, set(older)) == ("key", {made_there, "key"})
+    for key in older:
+        executor.cache.set_aside(key, executor.cache.new_making(key, "run"))
+    executor.cache.write_marker(made_now, outputs={"out": "new"}, made_in="run")
+    key, stored = result_cache_key(executor, tool, "key", missing)
+    assert stored is not None and (key, stored["outputs"]) == ("key", {"out": "new"})
+    # With the tools installed the result from the PATH is none of theirs, as before.
+    assert result_cache_key(executor, tool, "key", installed) == (made_there, None)
+
+
+@pytest.mark.asyncio
+async def test_the_dry_run_foretells_what_a_forced_run_runs(tmp_path: Path) -> None:
+    workflow, holder = _in("a group in a loop", tmp_path)
+    executor = engine(tmp_path)
+    await executor.execute("first", workflow)
+    for asked, hit in (({}, True), ({"force": True}, False), ({"force_nodes": {holder}}, False), ({"force_nodes": {"mask"}}, True)):
+        plan = await executor.dry_run("plan", workflow, **asked)
+        found = {entry["node_id"]: entry["cache"]["hit"] for entry in plan["nodes"]}
+        assert found["g/mask"] is hit, asked
+
+
+# --- A retry, and a checkpoint a person chose --------------------------------------------------------
+
+
+@pytest_asyncio.fixture()
+async def queue(tmp_path: Path) -> AsyncIterator[RunQueue]:
+    run_queue = RunQueue(executor=_with_files(tmp_path))
+    yield run_queue
+    await run_queue.shutdown()
+
+
+def _with_files(tmp_path: Path) -> WorkflowExecutor:
+    def read(folder: Path, file: Any = None, **_: Any) -> str:
+        return Path(file).read_text(encoding="utf-8")
+
+    def named(folder: Path, value: Any = None, **_: Any) -> str:
+        """The path of a file, put together from a name: no setting names the file itself."""
+        return str(tmp_path / "data" / f"{value}.txt")
+
+    def analyse(folder: Path, value: Any = None, **_: Any) -> str:
+        if WORLD.get("broken"):
+            raise RuntimeError("disk full")
+        return f"analysed {value}"
+
+    (tmp_path / "data").mkdir(exist_ok=True)
+    for name in ("a", "b"):
+        (tmp_path / "data" / f"{name}.txt").write_text("wrong", encoding="utf-8")
+    return engine(
+        tmp_path, read=noted(read), named=step(named, stored=False), analyse=noted(analyse), say=noted(lambda folder, value=None, **_: value),
+    )  # fmt: skip
+
+
+def _with_a_checkpoint(before: list[dict[str, Any]], links: list[dict[str, Any]], port: str = "out") -> dict[str, Any]:
+    """*before* -> cp -> say -> analyse; the last of *before* feeds the checkpoint."""
+    return {
+        "nodes": [*before, node("cp", "checkpoint"), node("say"), node("analyse")],
+        "edges": [
+            *links, edge(before[-1]["id"], "cp", "input", port), edge("cp", "say", "value", "passthrough"),
+            edge("say", "analyse"),
+        ],
+    }  # fmt: skip
+
+
+def _read_in(place: str, tmp_path: Path) -> dict[str, Any]:
+    """A checkpoint behind a step that reads data/a.txt, in *place*."""
+    typed = node("read", file=str(tmp_path / "data" / "a.txt"))
+    if place == "a step":
+        return _with_a_checkpoint([typed], [])
+    if place == "a step that always runs":
+        return _with_a_checkpoint([node("input", "input_file", file=typed["params"]["file"]), node("read")], [edge("input", "read", "file", "file")])
+    if place == "a group":
+        return _with_a_checkpoint([group("g", [typed], [], gives={"out": ("read", "out")})], [])
+    named = [node("named"), node("read")]
+    if place == "a loop, by its name":
+        links = [edge("c", "named", "value", "iteration"), edge("named", "read", "file"), edge("read", "c", "body_result")]
+        return _with_a_checkpoint([*named, _control("foreach", items=["a", "b"])], links, "results")
+    if place == "a group in a loop, by its name":
+        inner = group("g", named, [edge("named", "read", "file")], takes={"name": ("named", "value")}, gives={"out": ("read", "out")})
+        links = [edge("c", "g", "name", "iteration"), edge("g", "c", "body_result")]
+        return _with_a_checkpoint([inner, _control("parallel_for", items=["a", "b"])], links, "results")
+    if place == "a try, by its name":
+        links = [edge("c", "named", "value", "try"), edge("named", "read", "file"), edge("read", "c", "_try_result")]
+        return _with_a_checkpoint([*named, _control("try_catch", try_input="a")], links, "output")
+    assert place == "a sub-workflow"
+    return _with_a_checkpoint([_save(tmp_path, {"nodes": [typed], "edges": []})], [], "outputs")
+
+
+READERS = (
+    "a step", "a step that always runs", "a group", "a loop, by its name", "a group in a loop, by its name",
+    "a try, by its name", "a sub-workflow",
+)  # fmt: skip
+
+
+async def _failed_behind_the_checkpoint(queue: RunQueue, workflow: dict[str, Any], run_id: str = "orig") -> None:
+    WORLD["broken"] = "yes"
+    await queue.submit(workflow, run_id=run_id)
+    await asyncio.wait_for(queue.drain(), 60)
+    WORLD.clear()
+    run = queue.get_run(run_id)
+    assert run is not None and run["status"] == "failed"
+    assert run["result"]["node_results"]["cp"]["status"] == "completed", run["result"]["node_results"]
+    CALLED.clear()
+
+
+async def _retried(queue: RunQueue, run_id: str = "orig", new: str = "retry") -> tuple[dict[str, Any], str]:
+    """The result of a retry, and what its log says about where it starts."""
+    lines: list[str] = []
+    queue.emit = lambda event, data: lines.append(data["message"]) if event == "log" and data["node_id"] == "engine" else None
+    await queue.retry(run_id, new_run_id=new)
+    await asyncio.wait_for(queue.drain(), 60)
+    run = queue.get_run(new)
+    assert run is not None and run["status"] == "completed", run
+    result = run["result"]
+    assert [note["message"] for note in result["metadata"].get("start_notes", [])] == lines
+    return result, "\n".join(lines)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("place", READERS)
+async def test_a_retry_goes_on_from_a_checkpoint_only_while_nothing_before_it_has_changed(
+    tmp_path: Path, queue: RunQueue, place: str
+) -> None:
+    queue.executor.registry._classes["input_file"] = builtin_node_class("input_file")
+    workflow = _read_in(place, tmp_path)
+    await _failed_behind_the_checkpoint(queue, workflow)
+
+    same, log = await _retried(queue, new="same")
+    assert same["node_results"]["cp"]["status"] == "resumed"
+    assert "Goes on from the checkpoint of step 'cp'" in log
+    # What stood behind the checkpoint and had finished is taken from the cache.
+    assert CALLED == ["analyse"] and same["node_results"]["say"]["status"] == "cached"
+
+    (tmp_path / "data" / "a.txt").write_text("right", encoding="utf-8")
+    changed, log = await _retried(queue, new="changed")
+    assert changed["node_results"]["cp"]["status"] == "completed"
+    assert "right" in changed["outputs"]["analyse"]["out"] and "a.txt" in log
+    assert "Does not go on from the checkpoint of step 'cp'" in log and "Starts from the beginning" in log
+
+
+@pytest.mark.asyncio
+async def test_a_retry_takes_an_earlier_checkpoint_when_only_the_later_one_is_out_of_date(
+    tmp_path: Path, queue: RunQueue
+) -> None:
+    a, b = (str(tmp_path / "data" / name) for name in ("a.txt", "b.txt"))
+    workflow = _with_a_checkpoint(
+        [node("first", "read", file=a), node("cp0", "checkpoint"), node("read", file=b)],
+        [edge("first", "cp0", "input"), edge("cp0", "read", "after", "passthrough")],
+    )
+    await _failed_behind_the_checkpoint(queue, workflow)
+    Path(b).write_text("right", encoding="utf-8")
+
+    result, log = await _retried(queue)
+
+    assert {name: info["status"] for name, info in result["node_results"].items()} == {
+        "cp0": "resumed", "read": "completed", "cp": "completed", "say": "completed", "analyse": "completed",
+    }  # fmt: skip
+    assert result["outputs"]["analyse"]["out"] == "analysed right"
+    assert "Does not go on from the checkpoint of step 'cp'" in log and "Goes on from the checkpoint of step 'cp0'" in log
+
+
+@pytest.mark.asyncio
+async def test_a_retry_sees_a_change_beside_the_checkpoint_too(tmp_path: Path, queue: RunQueue) -> None:
+    """A step beside the checkpoint had finished, so a resume would leave it out."""
+    a, b = (str(tmp_path / "data" / name) for name in ("a.txt", "b.txt"))
+    workflow = _with_a_checkpoint([node("read", file=a)], [])
+    workflow["nodes"].insert(0, node("beside", "read", file=b))
+    await _failed_behind_the_checkpoint(queue, workflow)
+    Path(b).write_text("right", encoding="utf-8")
+
+    result, log = await _retried(queue)
+
+    assert result["outputs"]["beside"]["out"] == "right" and "'beside'" in log
+
+
+@pytest.mark.asyncio
+async def test_a_retry_of_a_resumed_run_checks_the_steps_before_its_checkpoint_again(
+    tmp_path: Path, queue: RunQueue
+) -> None:
+    workflow = _read_in("a step", tmp_path)
+    await _failed_behind_the_checkpoint(queue, workflow)
+    WORLD["broken"] = "yes"
+    await queue.retry("orig", new_run_id="second")
+    await asyncio.wait_for(queue.drain(), 60)
+    assert queue.get_run("second")["result"]["node_results"]["cp"]["status"] == "resumed"  # type: ignore[index]
+    WORLD.clear()
+    (tmp_path / "data" / "a.txt").write_text("right", encoding="utf-8")
+
+    result, _log = await _retried(queue, "second")
+    assert result["outputs"]["analyse"]["out"] == "analysed right"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["a new version of a step", "an older checkpoint without a record", "a deleted file"])
+async def test_a_retry_starts_over_when_it_cannot_be_sure(tmp_path: Path, queue: RunQueue, change: str) -> None:
+    await _failed_behind_the_checkpoint(queue, _read_in("a step", tmp_path))
+    if change == "a new version of a step":
+        queue.executor.registry.get("read").VERSION = "2"
+    elif change == "a deleted file":
+        # The file is only read again, so the run fails as it does without a checkpoint.
+        (tmp_path / "data" / "a.txt").unlink()
+        await queue.retry("orig", new_run_id="retry")
+        await asyncio.wait_for(queue.drain(), 60)
+        assert queue.get_run("retry")["result"]["node_results"]["read"]["status"] == "failed"  # type: ignore[index]
+        return
+    else:
+        _without_a_record(tmp_path)
+    result, log = await _retried(queue)
+    assert result["node_results"]["cp"]["status"] == "completed"
+    assert ("another version" if change == "a new version of a step" else "older version") in log
+
+
+def _the_checkpoint(tmp_path: Path) -> dict[str, Any]:
+    manifest = json.loads((tmp_path / "checkpoints" / "checkpoint_manifest.json").read_text(encoding="utf-8"))
+    return manifest["latest_by_run_node"]["orig:cp"]
+
+
+def _without_a_record(tmp_path: Path) -> dict[str, Any]:
+    """The checkpoint as an older version saved it."""
+    entry = _the_checkpoint(tmp_path)
+    path = Path(entry["checkpoint_path"])
+    import gzip
+
+    saved = json.loads(gzip.decompress(path.read_bytes()))
+    del saved["made_from"]
+    path.write_bytes(gzip.compress(json.dumps(saved).encode()))
+    return entry
+
+
+async def _go_on_from(queue: RunQueue, workflow: dict[str, Any], entry: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The run and its preview that a person starts from the checkpoint of *entry*."""
+    options = {"resume_checkpoint": entry}
+    preview = await queue.executor.dry_run("preview", workflow, options=options)
+    return await queue.executor.execute("by-hand", workflow, options=options), preview
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("change", "says"),
+    [
+        ("the file", "a.txt, which step 'read' reads, has changed"),
+        ("the file is gone", "a.txt, which step 'read' reads, is no longer there"),
+        ("a setting", "step 'read' has other settings or links"),
+        ("a step between", "step 'between' was not there then"),
+        ("the saved file", None),
+    ],
+)
+async def test_a_chosen_checkpoint_that_no_longer_fits_is_refused_with_the_reason(
+    tmp_path: Path, queue: RunQueue, change: str, says: str | None
+) -> None:
+    workflow = _read_in("a step", tmp_path)
+    if change == "the saved file":
+        workflow["nodes"].insert(1, node("mask", value="v"))
+        workflow["edges"][0] = edge("read", "mask", "after")
+        workflow["edges"].insert(1, edge("mask", "cp", "input"))
+    await _failed_behind_the_checkpoint(queue, workflow)
+    file, changed = tmp_path / "data" / "a.txt", copy.deepcopy(workflow)
+    if change == "the file":
+        file.write_text("right", encoding="utf-8")
+    elif change == "the file is gone":
+        file.unlink()
+    elif change == "a setting":
+        changed["nodes"][0]["params"]["file"] = str(tmp_path / "data" / "b.txt")
+    elif change == "a step between":
+        changed["nodes"].insert(1, node("between", "say"))
+        changed["edges"][0] = edge("read", "between")
+        changed["edges"].insert(1, edge("between", "cp", "input"))
+    else:
+        saved = json.loads(json.dumps(queue.get_run("orig")))["result"]["outputs"]["mask"]["out"]  # type: ignore[index]
+        Path(saved).write_text("edited by hand", encoding="utf-8")
+        says = "genome.fa, which step 'cp' reads, has changed"
+
+    result, preview = await _go_on_from(queue, changed, _the_checkpoint(tmp_path))
+
+    assert result["status"] == preview["status"] == "failed"
+    assert says is not None and says in result["error"] and result["error"] == preview["error"]
+    assert "Run without the checkpoint" in result["error"]
+    assert CALLED == []
+
+
+@pytest.mark.asyncio
+async def test_a_chosen_checkpoint_serves_a_workflow_that_was_changed_behind_it(tmp_path: Path, queue: RunQueue) -> None:
+    workflow = _read_in("a loop, by its name", tmp_path)
+    await _failed_behind_the_checkpoint(queue, workflow)
+    changed = copy.deepcopy(workflow)
+    changed["nodes"][-1]["params"]["after"] = "another setting"
+    changed["nodes"].append(node("more", "say", value="x"))
+    next(item for item in changed["nodes"] if item["id"] == "cp")["params"]["checkpoint_name"] = "renamed"
+
+    result, preview = await _go_on_from(queue, changed, _the_checkpoint(tmp_path))
+
+    assert result["status"] == "completed" and preview["status"] == "dry_run", (result, preview)
+    assert result["node_results"]["cp"]["status"] == "resumed"
+    assert CALLED == ["analyse"]
+
+
+@pytest.mark.asyncio
+async def test_a_chosen_checkpoint_of_an_older_version_is_used_and_the_log_says_what_nobody_knows(
+    tmp_path: Path, queue: RunQueue
+) -> None:
+    workflow = _read_in("a step", tmp_path)
+    await _failed_behind_the_checkpoint(queue, workflow)
+    entry = _without_a_record(tmp_path)
+    (tmp_path / "data" / "a.txt").write_text("right", encoding="utf-8")
+
+    result, _preview = await _go_on_from(queue, workflow, entry)
+
+    assert result["status"] == "completed"
+    (note,) = result["metadata"]["start_notes"]
+    assert note["level"] == "warn" and "did not note what it was made from" in note["message"]
+
+
+@pytest.mark.asyncio
+async def test_what_is_made_from_one_checkpoint_is_not_taken_for_what_is_made_from_another(
+    tmp_path: Path, small_samples: None
+) -> None:
+    """Two checkpoints of an older version, with files that look the same to every key."""
+    workflow = {"nodes": [node("cp", "checkpoint"), node("index")], "edges": [edge("cp", "index", "file", "passthrough")]}
+    executor = engine(tmp_path)
+    for number, content in enumerate(("one", "two")):
+        folder = tmp_path / content
+        folder.mkdir()
+        (folder / "cp.json").write_text(json.dumps({"data": hide(folder, content)}), encoding="utf-8")
+        entry = {"node_id": "cp", "node_type": "checkpoint", "checkpoint_path": str(folder / "cp.json")}
+        result = await executor.execute(f"r{number}", workflow, options={"resume_checkpoint": entry})
+        assert result["outputs"]["index"]["out"] == f"index of {content}"
+
+
+@pytest.mark.asyncio
+async def test_a_random_draw_before_a_checkpoint_does_not_make_it_useless(tmp_path: Path, queue: RunQueue) -> None:
+    draws: list[int] = []
+
+    class Seed(Step):
+        @classmethod
+        def IS_CHANGED(cls, inputs: dict[str, Any]) -> str:
+            return os.urandom(8).hex()
+
+        def run(self, context: Any, **_: Any) -> dict[str, Any]:
+            draws.append(1)
+            return {"outputs": {"out": len(draws)}}
+
+    queue.executor.registry._classes["seed"] = Seed
+    await _failed_behind_the_checkpoint(queue, _with_a_checkpoint([node("seed")], []))
+    result, _log = await _retried(queue)
+    assert (result["outputs"]["analyse"]["out"], len(draws)) == ("analysed 1", 1)
+
+
+def test_a_plan_without_a_checkpoint_has_nothing_to_go_on_from(tmp_path: Path) -> None:
+    plan = build_execution_plan(SHAPES["a plain chain"]("x"), {}, engine(tmp_path).registry)
+    assert plan.resume is None

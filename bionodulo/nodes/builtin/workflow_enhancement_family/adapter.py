@@ -31,7 +31,8 @@ from bionodulo.core.paths import TEMPLATES_DIR, file_name_problem, plain_name_pr
 from bionodulo.execution.engine.inputs import bind_workflow_parameters
 from bionodulo.execution.engine.node_policy import continues_on_fail
 from bionodulo.execution.engine.plan import workflow_nodes
-from bionodulo.execution.errors import NodeCancelledError
+from bionodulo.execution.engine.scheduler import run_within
+from bionodulo.execution.errors import NodeCancelledError, NodeTimeoutError
 from bionodulo.execution.pause_state import PauseStateStore
 from bionodulo.nodes._fsutil import atomic_write_bytes
 from bionodulo.nodes.base import BaseNode
@@ -109,6 +110,9 @@ _CHECKPOINT_MANIFEST_LOCK = threading.Lock()
 # How long a file that is open elsewhere is tried again, and how often.
 _REPLACE_PATIENCE_SECONDS = 5.0
 _REPLACE_RETRY_SECONDS = 0.02
+
+# How long a step waits for its review request to be readable again.
+_UNREADABLE_REQUEST_SECONDS = 10.0
 
 
 def _replace_shared_file(path: Path, data: bytes) -> None:
@@ -204,6 +208,7 @@ class TimerNode(WorkflowEnhancementContract):
     REQUIRES_EXTERNAL_TOOLS = False
     # A time replayed from an earlier run is not the time of this one.
     EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"passthrough": "input"}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -307,6 +312,7 @@ class ResourceMonitorNode(WorkflowEnhancementContract):
     }
     # The machine is different on every run, so a gate passed once says nothing.
     EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"passthrough": "input"}
     # A load measured without a stretch of time is the average since an
     # arbitrary earlier call (psutil: the first such value means nothing).
     CPU_SAMPLE_SECONDS = 0.5
@@ -1004,6 +1010,7 @@ class ProvenanceNode(WorkflowEnhancementContract):
     REQUIRES_EXTERNAL_TOOLS = False
     # A record replayed from an earlier run names that run, its time and its machine.
     EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"passthrough": "input"}
     # PROV terms by name; what PROV has no term for is BioNodulo's own.
     W3C_CONTEXT: dict[str, Any] = {
         "@version": 1.1,
@@ -1579,6 +1586,8 @@ class CheckpointNode(WorkflowEnhancementContract):
     RETURN_NAMES = ("passthrough", "checkpoint_file", "checkpoint_info")
     REQUIRES_EXTERNAL_TOOLS = False
     EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"passthrough": "input"}
+    SAVES_CHECKPOINT = True
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1619,6 +1628,11 @@ class CheckpointNode(WorkflowEnhancementContract):
         }
         if include_metadata and context is not None:
             payload["run_metadata"] = self._context_metadata(context)
+        made_from = getattr(context, "made_from", None)
+        if made_from is not None:
+            # Kept with the metadata left out too: without it nobody can tell
+            # later whether this value is still the right one.
+            payload["made_from"] = made_from()
 
         suffix = ".json.gz" if compress else ".json"
         checkpoint_path = (snapshot_dir / f"{checkpoint_name}{suffix}").resolve()
@@ -1800,6 +1814,7 @@ class MemoizeNode(WorkflowEnhancementContract):
     RETURN_NAMES = ("output", "hash", "memo_info")
     REQUIRES_EXTERNAL_TOOLS = False
     EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"output": "input"}
     SUPPORTED_ALGORITHMS = {"sha256", "md5", "blake2b"}
 
     @classmethod
@@ -1914,6 +1929,7 @@ class CacheControlNode(WorkflowEnhancementContract):
     REQUIRES_EXTERNAL_TOOLS = False
     ROUTES_FLOW = True
     EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"output": "input"}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -2487,6 +2503,7 @@ class RetryNode(WorkflowEnhancementContract):
     RETURN_NAMES = ("passthrough", "retry_log")
     REQUIRES_EXTERNAL_TOOLS = False
     EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"passthrough": "input"}
     RETRY_ON_OPTIONS = {"all", "timeout", "memory", "exit_code"}
 
     @classmethod
@@ -3361,6 +3378,7 @@ class PauseResumeNode(WorkflowEnhancementContract):
     RETURN_NAMES = ("output", "approved", "pause_info")
     REQUIRES_EXTERNAL_TOOLS = False
     EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"output": "input"}
     DEFAULT_ACTIONS = {"wait", "approve", "reject"}
 
     @classmethod
@@ -3509,6 +3527,7 @@ class PauseResumeNode(WorkflowEnhancementContract):
         cancel_event = getattr(context, "cancel_event", None)
         limited = timeout_seconds > 0 and default_action != "wait"
         give_up_at = time.monotonic() + timeout_seconds
+        last_read = time.monotonic()
         while True:
             if cancel_event is not None and cancel_event.is_set():
                 try:
@@ -3525,9 +3544,13 @@ class PauseResumeNode(WorkflowEnhancementContract):
                     }
             try:
                 pause_info = store.load(pause_file)
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                # It may be replaced at this moment. Once it is gone no decision can come any more.
+                if time.monotonic() - last_read > _UNREADABLE_REQUEST_SECONDS:
+                    raise RuntimeError(f"The review request can no longer be read, so nobody can decide on it: {exc}") from exc
                 await asyncio.sleep(0.1)
                 continue
+            last_read = time.monotonic()
             status = str(pause_info.get("status", "") or "").lower()
             if status in {"approved", "rejected", "cancelled"}:
                 pause_info.setdefault("pause_file", str(pause_file))
@@ -3684,19 +3707,29 @@ class SubWorkflowNode(WorkflowEnhancementContract):
                 "target_nodes": target_nodes,
             },
         )
-        try:
-            result = await asyncio.wait_for(
-                executor.execute(
-                    run_id=sub_run_id,
-                    workflow=prepared_workflow,
-                    options=options,
-                    cancel_event=getattr(context, "cancel_event", None),
-                    emit=getattr(context, "emit", None),
-                ),
-                timeout=timeout_seconds,
+        files_read = getattr(context, "files_read", None)
+        if files_read is not None:
+            await asyncio.to_thread(files_read.note_value, str(workflow_path), "strong", context.node_id)
+        name = prepared_workflow.get("name", workflow_path.stem)
+        result = await run_within(
+            timeout_seconds,
+            getattr(context, "cancel_event", None),
+            lambda own_cancel_event: executor.execute(
+                run_id=sub_run_id,
+                workflow=prepared_workflow,
+                force=bool(getattr(context, "force", False)),
+                options=options,
+                cancel_event=own_cancel_event,
+                emit=getattr(context, "emit", None),
+                _started_by=context,
+            ),
+        )
+        if result is None:
+            raise NodeTimeoutError(
+                timeout_seconds,
+                f"Sub-workflow '{name}' timed out: it was not finished after {timeout_seconds} seconds and was "
+                "stopped. Give this step a higher timeout_seconds to let it run longer.",
             )
-        except asyncio.TimeoutError as exc:
-            raise TimeoutError(f"Sub-workflow timed out after {timeout_seconds}s") from exc
 
         outputs = result.get("outputs", {})
         metadata = {
@@ -3705,7 +3738,7 @@ class SubWorkflowNode(WorkflowEnhancementContract):
             "execution_supported": True,
             "sub_run_id": sub_run_id,
             "workflow_path": str(workflow_path),
-            "workflow_name": prepared_workflow.get("name", workflow_path.stem),
+            "workflow_name": name,
             "prepared_workflow_file": str(prepared_file),
             "inputs": inputs,
             "target_nodes": target_nodes,

@@ -15,6 +15,7 @@ import copy
 import logging
 import time
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -149,6 +150,24 @@ def covering_checkpoint(
 ) -> dict[str, Any] | None:
     """The first of *candidates* a repeat of a run can resume from without losing a step, or None.
 
+    Only the file of a checkpoint that covers is read. It may import node
+    modules too: call it off the event loop where that can be done.
+    """
+    for candidate in _covering_checkpoints(registry, workflow, options, recorded, candidates):
+        if _plan_for_resume(registry, workflow, {**options, "resume_checkpoint": candidate}) is not None:
+            return dict(candidate)
+    return None
+
+
+def _covering_checkpoints(
+    registry: Any,
+    workflow: dict[str, Any],
+    options: dict[str, Any],
+    recorded: dict[str, str],
+    candidates: list[dict[str, Any]],
+) -> Iterator[dict[str, Any]]:
+    """Those of *candidates* that leave out finished steps only, in their order, with none of their files read.
+
     A resumed run restores the checkpoint's step and executes what depends on it
     and what those read. The steps it does not execute, the checkpoint's own
     included, must have finished, by the statuses *recorded* for the run that is
@@ -166,14 +185,16 @@ def covering_checkpoint(
     an entry under its id is another step's.
 
     A checkpoint the plan refuses (inside a loop body or a subgraph, outside the
-    targeted part, its file gone) is passed over. Only the file of a checkpoint
-    that covers is read. It may import node modules too: call it off the event
-    loop where that can be done.
+    targeted part, its file gone) is for the caller to pass over. Whether the
+    steps it leaves out would still give the same is not asked here either: the
+    engine does that when the run starts
+    (:func:`~bionodulo.execution.engine.resume_check.plan_run`), because the
+    run may wait in the queue meanwhile.
     """
     base = {key: value for key, value in options.items() if key != "resume_checkpoint"}
     full = _plan_for_resume(registry, workflow, base)
     if full is None:
-        return None
+        return
     marked = {
         node_id: flag
         for flag in ("bypassed", "muted")
@@ -192,11 +213,8 @@ def covering_checkpoint(
             continue
         left_out = set(full.nodes) - executed_when_resumed(restored, full.upstream_of, full.downstream_of)
         written_after = reachable({restored}, full.upstream_of)
-        if not all(node_id in (finished if node_id in recorded else written_after) for node_id in left_out):
-            continue
-        if _plan_for_resume(registry, workflow, {**base, "resume_checkpoint": candidate}) is not None:
-            return dict(candidate)
-    return None
+        if all(node_id in (finished if node_id in recorded else written_after) for node_id in left_out):
+            yield candidate
 
 
 class RunStatus(str, Enum):
@@ -579,7 +597,9 @@ class RunQueue:
             )
             options = dict(req.options)
             if checkpoint is not None:
-                options["resume_checkpoint"] = checkpoint
+                options |= self._go_on_from(
+                    checkpoint, req.workflow, options, recorded_node_statuses(req.result), candidates
+                )
             # Asked without a covering checkpoint too: the reasons a stored
             # workflow is refused are kept with the run either way.
             if self._recovery_refused(req, options) or checkpoint is None:
@@ -818,15 +838,36 @@ class RunQueue:
         self._emit_queue()
         return snapshot
 
-    def _retry_checkpoint(
+    def _go_on_from(
+        self,
+        checkpoint: dict[str, Any],
+        workflow: dict[str, Any],
+        options: dict[str, Any],
+        recorded: dict[str, str],
+        candidates: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """What the options of a run say that goes on from *checkpoint*, which this queue chose and not a person.
+
+        ``resume_earlier`` tells the engine so. It names the others of
+        *candidates* that cover: one of them may still be right when something
+        the steps before *checkpoint* read has changed since.
+        """
+        registry = getattr(self.executor, "registry", None)
+        covering = _covering_checkpoints(registry, workflow, options, recorded, candidates)
+        return {
+            "resume_checkpoint": checkpoint,
+            "resume_earlier": [dict(other) for other in covering if other != checkpoint],
+        }
+
+    def _retry_from(
         self,
         run_id: str,
         workflow: dict[str, Any],
         options: dict[str, Any],
         inherited: Any,
         recorded: dict[str, str] | None,
-    ) -> dict[str, Any] | None:
-        """The checkpoint a retry of *run_id* resumes from, or None to start from the beginning.
+    ) -> dict[str, Any]:
+        """The options that say from which checkpoint a retry of *run_id* goes on; empty to start from the beginning.
 
         *inherited* is the one the run itself resumed from: that resume is
         repeated as long as it can be planned. Otherwise the run's own
@@ -835,21 +876,21 @@ class RunQueue:
         Blocking: call it from a worker thread.
         """
         registry = getattr(self.executor, "registry", None)
+        candidates = CheckpointManifest(self.executor.workspace_dir).for_run(run_id) if recorded is not None else []
+        checkpoint: dict[str, Any] | None = None
         if isinstance(inherited, dict) and inherited:
             if _plan_for_resume(registry, workflow, {**options, "resume_checkpoint": inherited}) is not None:
-                return inherited
-        candidates: list[dict[str, Any]] = []
-        checkpoint: dict[str, Any] | None = None
-        if recorded is not None:
-            candidates = CheckpointManifest(self.executor.workspace_dir).for_run(run_id)
-        if recorded is not None and candidates:
-            checkpoint = covering_checkpoint(registry, workflow, options, recorded, candidates)
-        if checkpoint is None and (inherited or candidates):
+                checkpoint = inherited
+        if checkpoint is None and candidates:
+            checkpoint = covering_checkpoint(registry, workflow, options, recorded or {}, candidates)
+        if checkpoint is not None:
+            return self._go_on_from(checkpoint, workflow, options, recorded or {}, candidates)
+        if inherited or candidates:
             logger.info(
                 "Retry of %s starts from the beginning: no checkpoint of it covers the steps that have to run again",
                 run_id,
             )
-        return checkpoint
+        return {}
 
     async def retry(
         self, run_id: str, new_run_id: str | None = None, client_session_id: str | None = None
@@ -866,7 +907,10 @@ class RunQueue:
         A run that was itself resumed is resumed from the same checkpoint
         again. A failed run is resumed from its newest checkpoint that covers
         every step which has to run again; without one the new run starts from
-        the beginning, and finished steps replay from the cache.
+        the beginning, and finished steps replay from the cache. The engine
+        takes an earlier checkpoint, or none, when a file or a setting before
+        the chosen one is no longer the same at the start of the new run, and
+        the run's log says so.
         """
         async with self._lock:
             original = self._find(run_id)
@@ -885,13 +929,14 @@ class RunQueue:
             recorded = recorded_node_statuses(original.result)
 
         inherited = options.pop("resume_checkpoint", None)
+        options.pop("resume_earlier", None)
         metadata.pop("resume_checkpoint", None)
-        checkpoint = await asyncio.to_thread(
-            self._retry_checkpoint, run_id, workflow, options, inherited, recorded if failed else None
+        go_on_from = await asyncio.to_thread(
+            self._retry_from, run_id, workflow, options, inherited, recorded if failed else None
         )
-        if checkpoint is not None:
-            options["resume_checkpoint"] = checkpoint
-            metadata["resume_checkpoint"] = checkpoint
+        if go_on_from:
+            options |= go_on_from
+            metadata["resume_checkpoint"] = go_on_from["resume_checkpoint"]
         refusal = await asyncio.to_thread(self._refusal, workflow, options)
         if refusal is not None:
             raise RunRefusedError(refusal)

@@ -1,0 +1,330 @@
+"""Whether a checkpoint still holds what the steps before it would give now.
+
+A run that goes on from a checkpoint leaves out the steps before it, so nobody
+notices when one of them would give something else: a file it reads was
+corrected, a setting was changed, the app brought a new version of it, or its
+tool comes from another place. An ordinary run sees all of that in the key of
+the step. A loop has no key that could be looked up, so the checkpoint keeps
+what those keys are made of: the definition of every step at every level, and
+the content of every file from outside the run that was read on the way.
+
+The definitions are worked out from the workflow alone. A value that travels
+along a link needs no word of its own: it follows from the steps before it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime
+import json
+import os
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from bionodulo.core.paths import plain_name_problem
+from bionodulo.execution.cache import fingerprint_now
+from bionodulo.execution.engine.env_prefix import WorkflowEnv, environment_identity, uses_environment
+from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
+from bionodulo.execution.engine.made_from import ONLY_THERE, digest, own_word_on_change, passes_on, plain, saves_checkpoint
+from bionodulo.execution.engine.node_policy import (
+    cache_hash_mode,
+    cache_version,
+    node_class_for,
+    without_run_plumbing,
+    without_unchanged_additions,
+    without_unnamed_packages,
+)
+from bionodulo.execution.engine.plan import (
+    ExecutionPlan,
+    PlanError,
+    ResumeState,
+    build_execution_plan,
+    executed_when_resumed,
+    workflow_nodes,
+)
+from bionodulo.execution.engine.subgraph import inner_run_parameters, is_subgraph_node, subgraph_seed
+from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port, listed_edges, reachable
+from bionodulo.workflow.ui_nodes import is_ui_only, node_flag
+
+if TYPE_CHECKING:
+    from bionodulo.execution.engine.run_state import RunState
+    from bionodulo.execution.executor import WorkflowExecutor
+
+# Where a run says it in run_metadata.json, and a checkpoint in its file.
+MADE_FROM = "made_from"
+
+_OF_AN_OLDER_VERSION = (
+    "An older version saved it and did not note what it was made from, so nobody can tell whether a file or a "
+    "setting before it has changed since."
+)
+
+
+def _definitions(
+    executor: WorkflowExecutor,
+    nodes: Iterable[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    parameters: dict[str, Any],
+    workflow_env: WorkflowEnv | None,
+    prefix: str = "",
+) -> Iterator[tuple[str, list[str]]]:
+    """Each step of a workflow and of the subgraphs in it, by its place, with its definition and where its tool is from.
+
+    The second is empty for a tool of the system PATH, as
+    :func:`~bionodulo.execution.engine.env_prefix.result_cache_keys` tells
+    the two apart.
+    """
+    into: dict[str, list[list[str]]] = {}
+    for edge in edges:
+        into.setdefault(edge_target(edge), []).append(
+            [edge_source(edge), str(edge_source_port(edge)), str(edge_target_port(edge))]
+        )
+    for node in nodes:
+        node_id = str(node["id"])
+        node_class = node_class_for(executor.registry, node)
+        links = sorted(into.get(node_id, []))
+        linked = {port for _source, _output, port in links}
+        given = resolve_inputs(executor.registry, node_id, node, {}, {}, parameters)
+        values = {
+            name: value
+            for name, value in with_defaults(node, given, node_class, parameters).items()
+            if name not in linked and not name.startswith("_")
+        }
+        inner = values.pop("workflow", None) if is_subgraph_node(node) else None
+        for without in (without_unnamed_packages, without_unchanged_additions, without_run_plumbing):
+            values = without(node_class, values)
+        if saves_checkpoint(node_class):
+            # What it is called and how it is written changes nothing in what it saves.
+            values = {name: value for name, value in values.items() if name in passes_on(node_class).values()}
+        word = own_word_on_change(node_class, values)
+        if word != own_word_on_change(node_class, values) or word == "nan":
+            # A random seed, drawn anew at every call. The draw that was saved is as good as any.
+            word = "?"
+        identity = environment_identity(executor.registry, node, workflow_env)
+        yield prefix + node_id, [
+            digest(
+                "definition",
+                getattr(node_class, "NODE_ID", "") or str(node.get("type", "")),
+                cache_version(node_class),
+                plain(values),
+                links,
+                [flag for flag in ("muted", "bypassed") if node_flag(node, flag)],
+                word,
+            ),
+            "" if identity is None else digest("tool", identity),
+        ]
+        if isinstance(inner, dict):
+            yield from _definitions(
+                executor,
+                [
+                    step for step in workflow_nodes(inner)
+                    if isinstance(step, dict) and step.get("id") is not None and not is_ui_only(step.get("type"))
+                ],
+                listed_edges(inner),
+                inner_run_parameters(subgraph_seed(parameters, node_id)),
+                workflow_env,
+                f"{prefix}{node_id}/",
+            )
+
+
+def _steps_of(executor: WorkflowExecutor, plan: ExecutionPlan) -> dict[str, list[str]]:
+    return dict(
+        _definitions(executor, plan.all_nodes.values(), plan.edges, plan.workflow_parameters, plan.workflow_env)
+    )
+
+
+def record_of(state: RunState, node_id: str | None = None) -> dict[str, Any]:
+    """What the steps that have finished in *state* were made from; for a checkpoint of *node_id* also what it hands on."""
+    record: dict[str, Any] = {
+        "hash_mode": cache_hash_mode(state.executor.settings),
+        "tools": "environment" if uses_environment(state.plan.workflow_env) else "path",
+        "steps": _steps_of(state.executor, state.plan),
+        # Copied at once: a step beside this one may add to it from another thread.
+        "read": {step: files.found.copy() for step, files in list((state.files_read or {}).items())},
+    }
+    if node_id is not None:
+        record["hands_on"] = state.node_cache_keys.get(node_id)
+    return record
+
+
+@dataclass
+class _Now:
+    """The present state of the steps a checkpoint leaves out, asked for as far as it is needed."""
+
+    executor: WorkflowExecutor
+    plan: ExecutionPlan
+    steps: dict[str, list[str]] = field(default_factory=dict)
+    # A file many steps read is read once.
+    files: dict[tuple[str, str], str | None] = field(default_factory=dict)
+
+    def difference(self, record: Any, wanted: set[str]) -> str | None:
+        """What is not as *record* says for the steps *wanted* of the run's own graph, as the middle of a sentence."""
+        if not isinstance(record, dict) or not isinstance(record.get("steps"), dict) or not isinstance(record.get("read"), dict):
+            return "an older version saved it and did not note what it was made from"
+        steps, read = record["steps"], record["read"]
+        self.steps = self.steps or _steps_of(self.executor, self.plan)
+        for place, now in self.steps.items():
+            if wanted.isdisjoint(self._run_by(place.split("/", 1)[0])):
+                continue
+            before = steps.get(place)
+            if not isinstance(before, list) or len(before) != 2:
+                return f"step '{place}' was not there then"
+            if before[0] != now[0]:
+                return f"step '{place}' has other settings or links than then, or another version"
+            if self._other_tool(record.get("tools"), before[1], now[1]):
+                return f"the tool of step '{place}' comes from another place than then"
+        for step in self.plan.order:
+            if step not in wanted:
+                continue
+            files = read.get(step)
+            if not isinstance(files, dict):
+                if node_flag(self.plan.nodes[step], "muted") or node_flag(self.plan.nodes[step], "bypassed"):
+                    continue
+                return f"it does not say what step '{step}' read"
+            for path, noted in files.items():
+                changed = self._changed(path, noted, str(record.get("hash_mode") or "fast"))
+                if changed:
+                    return changed
+        return None
+
+    def _run_by(self, node_id: str) -> set[str]:
+        """The steps of the run's own graph that run *node_id*: itself, and the control node a body belongs to."""
+        found = {node_id}
+        while node_id in self.plan.owner_of:
+            node_id = self.plan.owner_of[node_id]
+            found.add(node_id)
+        return found
+
+    def _other_tool(self, then: Any, before: str, now: str) -> bool:
+        """Whether an ordinary run would not take the result of a tool from there.
+
+        While the environment is not installed a result it made stays good, as
+        for :func:`~bionodulo.execution.engine.env_prefix.result_cache_key`.
+        """
+        if not now and not before:
+            return False
+        if then == "environment":
+            return before != now
+        return uses_environment(self.plan.workflow_env)
+
+    def _changed(self, path: str, noted: Any, mode: str) -> str | None:
+        if not isinstance(noted, list) or len(noted) != 2:
+            return f"it does not say what was in {path}"
+        before, step = str(noted[0]), noted[1]
+        if before == ONLY_THERE:
+            return None if os.path.exists(path) else f"{path}, which step '{step}' reads, is no longer there"
+        if (path, before) not in self.files:
+            self.files[(path, before)] = fingerprint_now(path, before, mode)
+        now = self.files[(path, before)]
+        if now is None:
+            return f"{path}, which step '{step}' reads, is no longer there"
+        return None if now == before else f"{path}, which step '{step}' reads, has changed"
+
+
+def _record_of_the_run(executor: WorkflowExecutor, checkpoint: dict[str, Any], record: Any) -> Any:
+    """*record* of a checkpoint with what its run noted until it ended, which knows the steps beside the checkpoint too."""
+    run_id = str(checkpoint.get("run_id") or "")
+    if not isinstance(record, dict) or not run_id or plain_name_problem(run_id) is not None:
+        return record
+    try:
+        path = executor.workspace_dir / "runs" / run_id / "run_metadata.json"
+        ended = json.loads(path.read_text(encoding="utf-8")).get(MADE_FROM)
+    except (OSError, ValueError, AttributeError):
+        return record
+    read = ended.get("read") if isinstance(ended, dict) else None
+    return {**record, "read": {**read, **record.get("read", {})}} if isinstance(read, dict) else record
+
+
+def _named(checkpoint: dict[str, Any], node_id: str) -> str:
+    """The checkpoint as a sentence names it."""
+    try:
+        moment = datetime.datetime.fromtimestamp(float(checkpoint["timestamp"]), datetime.timezone.utc)
+    except (KeyError, TypeError, ValueError, OSError, OverflowError):
+        return f"the checkpoint of step '{node_id}'"
+    return f"the checkpoint of step '{node_id}' from {moment:%Y-%m-%d %H:%M} UTC"
+
+
+def _note(level: str, message: str) -> dict[str, str]:
+    return {"level": level, "message": message}
+
+
+def _plan_with_a_checkpoint_that_fits(
+    executor: WorkflowExecutor,
+    workflow: dict[str, Any],
+    options: dict[str, Any],
+    resolve_env: Callable[[], WorkflowEnv],
+) -> tuple[ExecutionPlan, list[dict[str, str]]]:
+    """:func:`plan_run` for a run that is to go on from a checkpoint. It reads files."""
+    base = {name: value for name, value in options.items() if name != "resume_checkpoint"}
+    earlier = options.get("resume_earlier")
+    whole = build_execution_plan(workflow, base, executor.registry, resolve_env=resolve_env)
+    now = _Now(executor, whole)
+    notes: list[dict[str, str]] = []
+
+    def resumed(checkpoint: Any) -> tuple[ExecutionPlan, ResumeState]:
+        plan = build_execution_plan(
+            workflow, {**base, "resume_checkpoint": checkpoint}, executor.registry, resolve_env=resolve_env
+        )
+        assert plan.resume is not None
+        return plan, plan.resume
+
+    if not isinstance(earlier, list):
+        # A person chose it. What the steps before it would give now decides.
+        plan, resume = resumed(options["resume_checkpoint"])
+        name = _named(resume.checkpoint, resume.node_id)
+        if not resume.record:
+            return plan, [_note("warn", f"Goes on from {name}. {_OF_AN_OLDER_VERSION}")]
+        different = now.difference(resume.record, reachable({resume.node_id}, whole.upstream_of))
+        if different is not None:
+            raise PlanError(
+                f"{name[0].upper()}{name[1:]} no longer fits this workflow: {different}. Run without the checkpoint: "
+                "every step that is still the same is taken from the cache."
+            )
+        return plan, [_note("info", f"Goes on from {name}. The steps before it do not run again.")]
+
+    for checkpoint in (options["resume_checkpoint"], *earlier):
+        try:
+            plan, resume = resumed(checkpoint)
+        except PlanError:
+            continue
+        name = _named(resume.checkpoint, resume.node_id)
+        # The steps beside it are left out as well, and nobody has said that they may be.
+        run_again = executed_when_resumed(resume.node_id, whole.upstream_of, whole.downstream_of)
+        different = now.difference(
+            _record_of_the_run(executor, resume.checkpoint, resume.record),
+            {resume.node_id} | (set(whole.nodes) - run_again),
+        )
+        if different is None:
+            return plan, [*notes, _note("info", f"Goes on from {name}. The steps before it do not run again.")]
+        notes.append(_note("warn", f"Does not go on from {name}: {different}."))
+    if notes:
+        notes.append(_note("info", "Starts from the beginning. Every step that is still the same is taken from the cache."))
+    return whole, notes
+
+
+async def plan_run(
+    executor: WorkflowExecutor,
+    workflow: dict[str, Any],
+    options: dict[str, Any],
+    resolve_env: Callable[[], WorkflowEnv],
+) -> tuple[ExecutionPlan, list[dict[str, str]]]:
+    """The plan of a run, and what its log says about where it starts.
+
+    ``resume_checkpoint`` in *options* names the checkpoint to go on from. One
+    that a person chose is refused with a :class:`PlanError` when the steps
+    before it would give something else now: running them again without being
+    asked could take days, and handing on the old value would be wrong. With
+    ``resume_earlier``, a list of further checkpoints that may be empty, the app
+    made the choice (a Retry, a restart). Then the next one is tried, and when
+    none fits the run starts from the beginning.
+    """
+    if not options.get("resume_checkpoint"):
+        return build_execution_plan(workflow, options, executor.registry, resolve_env=resolve_env), []
+    decided: list[WorkflowEnv] = []
+
+    def env_once() -> WorkflowEnv:
+        if not decided:
+            decided.append(resolve_env())
+        return decided[0]
+
+    return await asyncio.to_thread(_plan_with_a_checkpoint_that_fits, executor, workflow, options, env_once)
