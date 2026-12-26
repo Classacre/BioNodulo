@@ -34,6 +34,7 @@ from bionodulo.environments.store import get_env_dir
 from bionodulo.execution.engine import context as context_module
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, resolve_workflow_env
 from bionodulo.execution.executor import ExecutionContext
+from bionodulo.execution.posix_shell import posix_shell_arguments
 
 
 def _wrap(cmd, env_prefix):
@@ -44,18 +45,23 @@ def _wrap(cmd, env_prefix):
 PREFIX = ["pixi", "run", "--locked", "--manifest-path", "/tmp/envs/abc/pixi.toml", "--"]
 
 
-def test_shell_operators_stay_inside_the_environment() -> None:
-    cmd = "export FC_PATH=$(command -v featureCounts) && featureCounts -a ann.gff -o out"
-    wrapped = _wrap(cmd, PREFIX)
-
+def _assert_whole_command_goes_to_bash(cmd: str) -> None:
     # Everything the node asked for must be a SINGLE argument handed to a shell
-    # that itself runs inside the prefix.
-    assert wrapped == [*PREFIX, "bash", "-c", cmd]
+    # that itself runs inside the prefix. On Windows a line about PATH comes first.
+    *before, script = _wrap(cmd, PREFIX)
+    assert before == [*PREFIX, "bash", "-c"]
+    assert [before[-1], script] == posix_shell_arguments(cmd)
+    assert script == cmd if os.name != "nt" else script.endswith(f"\n{cmd}")
+
+
+def test_shell_operators_stay_inside_the_environment() -> None:
+    _assert_whole_command_goes_to_bash(
+        "export FC_PATH=$(command -v featureCounts) && featureCounts -a ann.gff -o out"
+    )
 
 
 def test_pipes_and_redirects_also_stay_inside() -> None:
-    cmd = "samtools view -h in.bam | grep -v '^@' > out.sam"
-    assert _wrap(cmd, PREFIX) == [*PREFIX, "bash", "-c", cmd]
+    _assert_whole_command_goes_to_bash("samtools view -h in.bam | grep -v '^@' > out.sam")
 
 
 def test_argv_commands_are_unchanged() -> None:
