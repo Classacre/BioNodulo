@@ -232,4 +232,92 @@ describe('a cell of a sample sheet', () => {
     open(['sample,quality', 's1,'], [align({ seed: 1 })]);
     expect(screen.getByText(/^An empty cell clears the parameter in that row/)).toBeInTheDocument();
   });
+
+  describe('and the column it stands in', () => {
+    const selects = () => [...document.querySelectorAll('select')];
+    const targets = () => selects().map(select => select.value);
+    const choose = (index: number, value: string) => fireEvent.change(selects()[index], { target: { value } });
+    const two = () => [align({ threads: 4, quality: 30, seed: 1 })];
+
+    it('sets what its header says when a corrected sheet has the columns in another order', async () => {
+      open(['sample,threads,quality', 's1,16,20'], two());
+      expect(targets()).toEqual(['__name__', 'a::threads', 'a::quality']);
+      write(['sample,quality,threads', 's1,20,16']);
+      expect(targets()).toEqual(['__name__', 'a::quality', 'a::threads']);
+      queue();
+      expect(await sent('threads')).toEqual([16]);
+      expect(await sent('quality')).toEqual([20]);
+    });
+
+    it('sets what its header says when a corrected sheet has one more column in front of it', async () => {
+      open(['sample,quality', 's1,20'], two());
+      write(['sample,threads,quality', 's1,16,20']);
+      expect(targets()).toEqual(['__name__', 'a::threads', 'a::quality']);
+    });
+
+    it('keeps what the person chose for it, by its name, wherever it stands in the next sheet', async () => {
+      open(['sample,depth,quality', 's1,16,20'], two());
+      expect(targets()).toEqual(['__name__', '__skip__', 'a::quality']);
+      choose(1, 'a::threads');
+      choose(2, '__skip__');
+      write(['quality,sample,Depth', '20,s1,16']);
+      expect(targets()).toEqual(['__skip__', '__name__', 'a::threads']);
+      // Another name in the same place is another column.
+      write(['quality,sample,seed', '20,s1,16']);
+      expect(targets()).toEqual(['__skip__', '__name__', 'a::seed']);
+      write(['']);
+      write(['quality,sample,depth', '20,s1,16']);
+      expect(targets()).toEqual(['a::quality', '__name__', '__skip__']);
+    });
+
+    it('keeps a choice for a column without a name, or with the name of another, only while the first row stays', () => {
+      open(['sample,,depth,depth', 's1,1,2,3'], two());
+      choose(1, 'a::threads');
+      choose(3, 'a::seed');
+      write(['sample,,depth,depth', 's1,4,5,6']);
+      expect(targets()).toEqual(['__name__', 'a::threads', '__skip__', 'a::seed']);
+      write(['sample,depth,,depth', 's1,5,4,6']);
+      expect(targets()).toEqual(['__name__', '__skip__', '__skip__', '__skip__']);
+    });
+
+    it('is refused when another one sets the same, and both are named', async () => {
+      open(['sample,quality,Q30', 's1,20,30'], two());
+      choose(2, 'a::quality');
+      const why = 'Columns "quality", "Q30" set the same thing: Align -> quality. Keep one of them and skip the others.';
+      expect(screen.getAllByText(why)).toHaveLength(2);
+      expect(await refused()).toBe(why);
+      choose(1, '__skip__');
+      expect(screen.queryAllByText(why)).toHaveLength(1);
+      queue();
+      expect(await sent('quality')).toEqual([30]);
+    });
+
+    it('is told by its place when the other one has its name, and the run name counts as well', async () => {
+      open(['sample,quality,quality,id', 's1,20,30,x'], two());
+      choose(3, '__name__');
+      // The match by name gives way to the choice; a second choice does not.
+      expect(targets()[0]).toBe('__skip__');
+      choose(0, '__name__');
+      expect(await refused()).toBe([
+        'Columns "sample", "id" set the same thing: the run name. Keep one of them and skip the others.',
+        'Columns "quality (column 2)", "quality (column 3)" set the same thing: Align -> quality. Keep one of them and skip the others.',
+      ].join('\n'));
+    });
+
+    it('may have any name, also one every object has', () => {
+      open(['sample,constructor,__proto__', 's1,1,2'], two());
+      expect(targets()).toEqual(['__name__', '__skip__', '__skip__']);
+    });
+
+    it('can come from the same file again once that was corrected', async () => {
+      open(['sample'], two());
+      const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+      // jsdom does not let a test give an input a value; a browser clears it.
+      let value = 'C:\\fakepath\\sheet.csv';
+      Object.defineProperty(input, 'value', { get: () => value, set: (next: string) => { value = next; }, configurable: true });
+      fireEvent.change(input, { target: { files: [new File(['sample,threads\ns1,16'], 'sheet.csv')] } });
+      await waitFor(() => expect(targets()).toEqual(['__name__', 'a::threads']));
+      expect(value).toBe('');
+    });
+  });
 });

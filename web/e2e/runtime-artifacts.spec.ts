@@ -117,7 +117,7 @@ test('runtime artifacts panel exposes checkpoints, pause requests, and workflow 
   await expect(page.getByText('Nightly QC workflow')).toBeVisible();
   await expect(page.getByText('schedule · active')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Resolve after_qc' }).click();
+  await page.getByRole('button', { name: 'Resume next run from here: after_qc' }).click();
   await expect(page.getByText('Resolved checkpoint')).toBeVisible();
   await expect(page.getByText('/workspace/checkpoints/after_qc.json')).toBeVisible();
   expect(checkpointResolveUrl).toContain('checkpoint_name=after_qc');
