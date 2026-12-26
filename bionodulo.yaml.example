@@ -34,8 +34,9 @@ execution:
   env_isolation: auto
   # Time limit in seconds for one CWL tool.
   timeout_seconds: 3600
-  # How input files are fingerprinted for the result cache: fast (size and
-  # samples of the contents: 1 MB each from the start, the middle and the
+  # How input files are fingerprinted for the result cache: fast (all the
+  # contents of a file up to 64 MiB; of a larger one, and of the files in a
+  # folder, the size and samples of 1 MiB from the start, the middle and the
   # end), strong (sha256 of all the contents) or "off" (quoted).
   content_hashing: fast
   # Runs cut off by a restart: manual (marked interrupted, you retry them) or
