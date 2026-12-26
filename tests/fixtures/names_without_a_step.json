@@ -1,0 +1,101 @@
+{
+  "workflow": {
+    "nodes": [
+      {
+        "id": "trim",
+        "type": "fastp",
+        "params": {}
+      },
+      {
+        "id": "again",
+        "type": "retry",
+        "params": {
+          "input": "reads.fastq",
+          "only_retry_specific_nodes": "trim"
+        }
+      },
+      {
+        "id": "lost",
+        "type": "retry",
+        "params": {
+          "input": "reads.fastq",
+          "only_retry_specific_nodes": "trim, spades_001, kraken2_001"
+        }
+      },
+      {
+        "id": "off",
+        "type": "retry",
+        "params": {
+          "input": "reads.fastq",
+          "only_retry_specific_nodes": "spades_001"
+        },
+        "ui": {
+          "muted": true
+        }
+      },
+      {
+        "id": "results",
+        "type": "campaign_results_builder",
+        "params": {}
+      },
+      {
+        "id": "rows",
+        "type": "filter_rows",
+        "params": {
+          "table": "per_subgraph.tsv",
+          "column": "subgraph",
+          "operator": "startswith",
+          "value": "design/pairs/"
+        }
+      },
+      {
+        "id": "design",
+        "type": "subgraph",
+        "params": {
+          "workflow": {
+            "nodes": [
+              {
+                "id": "pairs",
+                "type": "foreach",
+                "params": {
+                  "items": [
+                    "a"
+                  ]
+                },
+                "position": [
+                  0,
+                  0
+                ]
+              },
+              {
+                "id": "inner",
+                "type": "filter_rows",
+                "params": {
+                  "table": "per_subgraph.tsv",
+                  "column": "subgraph",
+                  "operator": "startswith",
+                  "value": "e1/fe_pairs/"
+                },
+                "position": [
+                  0,
+                  0
+                ]
+              }
+            ],
+            "edges": []
+          },
+          "input_ports": [],
+          "output_ports": []
+        },
+        "ui": {
+          "title": "Design"
+        }
+      }
+    ],
+    "edges": []
+  },
+  "warnings": [
+    "Node 'lost' (retry): 'only_retry_specific_nodes' names no step beside this one with 'spades_001', 'kraken2_001', so nothing is tried again for it. Enter the id of the step again, or open the template again.",
+    "Subgraph 'design': Node 'inner' (filter_rows): 'value' names no group or loop of this workflow with 'e1/fe_pairs/', so no row matches it. Open the template again, or enter the folder again."
+  ]
+}

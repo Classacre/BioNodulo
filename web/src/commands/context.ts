@@ -3,6 +3,7 @@ import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import type { SampleSheetRun } from '../components/modals/BatchSampleSheetModal';
 import type { PanelId } from '../features/panels/panelRegistry';
 import type { ClosedTab } from '../features/workflow/closedTabs';
+import type { CloudRows } from '../features/workflow/cloudSaveQueue';
 import type { RecentWorkflow } from '../state/recentWorkflows';
 import type { WorkflowSnippet } from '../state/workflowSnippets';
 import type { NodeMetadata, ObjectInfo, Workflow, WorkflowEdge, WorkflowNode } from '../types';
@@ -18,7 +19,8 @@ export type CommandDialog =
   | 'openWorkflow'
   | 'batchSheet'
   | 'gettingStarted'
-  | 'recentlyClosed';
+  | 'recentlyClosed'
+  | 'versions';
 
 
 /** Boolean settings a command can flip. */
@@ -98,6 +100,8 @@ export interface CommandServices {
   editNodes(nodes: WorkflowNode[], edges?: WorkflowEdge[]): void;
   /** Puts this workflow into the open tab in place of what it holds (a restored version). */
   replaceOpenWorkflow(workflow: Workflow): void;
+  /** The hosted editor: the rows its tabs are saved to; null in a local editor. */
+  cloudRows(): CloudRows | null;
   /** Opens a cloud workflow of the account in a tab of its own (the hosted editor). */
   openCloudWorkflow(id: string): void;
   /** Creates a cloud workflow of the account in a tab of its own (the hosted editor). */

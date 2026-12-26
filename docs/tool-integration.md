@@ -237,6 +237,18 @@ which runs off the event loop before the program starts. `require_columns` in
 taxonkit takes a comment for a row, and Krona takes a gzip file for text.
 Numbers of samples in a VCF or a count table are looked at in the same way.
 
+A copy of a packed table that breaks off must not pass for a shorter table.
+taxonkit, bedtools, vcflib, samtools, seqkit and seqtk unpack tables by
+themselves and end with exit code 0 where such a file ends too early. A step of
+a program like that is an `UnpacksTablesNode` (`table_columns.py`) and names the
+inputs in `PACKED_TABLES`, or their types in `PACKED_TABLE_TYPES`, and what the
+program unpacks in `PACKINGS`. The step then reads a packed table to its end
+before the program starts, and stops with the name of the file. A table that is
+not packed is not read, and one that ends the way bgzip ends a file is taken
+for whole. Python cannot unpack zstd, so a step that lists it refuses such a
+file. Break a file off in several places before you say that a program notices:
+some do only when the table is large, or when the last row lacks a column.
+
 A program can rewrite cells as well. csvtk keeps the value of every cell and
 writes its quotes anew, so its steps say that in the text of their table input
 and, when a table has such a cell, in the log of the step

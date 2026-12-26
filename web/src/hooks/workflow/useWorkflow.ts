@@ -25,6 +25,7 @@ import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { collabGuestWorkAtom, collabRoom, collabRoomIdAtom, type CollabGuestWork } from '../../state/collabSession';
+import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
 import { forgetNodeStatusAtoms } from '../../state/runs';
 import type { Workflow } from '../../types';
@@ -143,6 +144,9 @@ export function useWorkflow() {
         const held = localWriter.heldKey(wf.id);
         if (workflowDocuments.isConflicted(wf.id) && held !== undefined) workflowDocuments.markSaved(wf.id, held);
       }
+    }, (replaced, savedAt) => {
+      import('../../features/versions/keepReplaced').then(unit => unit.keepReplaced(replaced, savedAt))
+        .catch((error: unknown) => logError('versions.keepReplaced', error));
     });
     return localWriter;
   });
@@ -604,6 +608,7 @@ export function useWorkflow() {
     loadLatest: editorMode ? cloud.loadLatest : loadFromOtherWindow,
     saveAsCopy: editorMode ? cloud.saveAsCopy : keepMineAsCopy,
     setSharedWorkflow: cloud.setShared,
+    cloudRows: editorMode ? { queue, adopt: cloud.adopt } : null,
     validate, resolve, resolveReport: masked ? null : resolveReport, clearResolveReport, submitRun,
     cloudRestored: cloud.restored,
     cloudLoadError: cloud.loadError,

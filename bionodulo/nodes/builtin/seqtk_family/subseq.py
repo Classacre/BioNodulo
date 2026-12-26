@@ -5,13 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.table_columns import UnpacksTablesNode
+
 from .adapter import SeqtkStdoutNode
 
 
-class SeqTKSubseqNode(SeqtkStdoutNode):
+class SeqTKSubseqNode(UnpacksTablesNode, SeqtkStdoutNode):
     """Extract records or intervals named by a BED/name-list file."""
 
     NODE_ID = "seqtk_subseq"
+    PACKED_TABLES = ("regions",)
     DISPLAY_NAME = "SeqTK Subsequence"
     DESCRIPTION = "Extract FASTA/Q records or intervals from a BED or sequence-name list."
     SEARCH_ALIASES = ["BioNodulo builtin", "Seqtk", "subseq", "extract sequences", "BED regions"]

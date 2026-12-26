@@ -21,7 +21,7 @@ export default addSurfaceStrings({
     run: 'Run',
     stoppedTitle: 'Stopped. No run was started.',
     stoppedMessage: '{{name}} was already on its way and still arrives in your cloud files.',
-    whereFound: 'If you restart the app, you find this run in your cloud account on the website.',
+    whereFound: 'If you restart the app, you find this run in the cloud editor: its Runs panel lists the latest ones. You open the cloud editor from your cloud account.',
     openAccount: 'Open cloud account',
     accountChanged: 'You signed out or changed the account in the meantime. No run was started. Press Run on cloud again.',
   },

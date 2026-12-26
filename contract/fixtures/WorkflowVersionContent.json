@@ -1,0 +1,25 @@
+{
+  "automatic": false,
+  "definition": {
+    "app": "bionodulo",
+    "edges": [],
+    "nodes": [
+      {
+        "id": "fastqc",
+        "params": {},
+        "position": [
+          320,
+          80
+        ],
+        "type": "fastqc"
+      }
+    ],
+    "version": "2.0"
+  },
+  "edgeCount": 14,
+  "id": "5c2f7a19-8e4d-4b63-a1f0-93d7c6e2b84a",
+  "name": "Before the new filter",
+  "nodeCount": 12,
+  "savedAt": "2026-11-20T09:14:31.512Z",
+  "savedBy": "Ada"
+}

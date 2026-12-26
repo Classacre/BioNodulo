@@ -2015,7 +2015,7 @@ live in two places, and the editor is built for one of them
 | Room token | The sign-in token, no expiry of its own | 15 minutes; renewed about every 10 by `POST /api/collab/token` (members with their session, guests with the invitation session, which lasts one hour) |
 | Who is in the room | `GET /api/collab/presence` (roles, other rooms) and the room's awareness | The room's awareness only |
 | Share with a named user | `POST /api/collab/share`, `GET /api/collab/shares/{id}` | Not offered |
-| Versions | `/api/collab/workflows/{id}/versions`, restore, diff | Not offered |
+| Versions | Those made in the sessions of the workflow: `/api/collab/workflows/{id}/versions` and `/api/collab/versions/{id}`, with the role in the room. The host also sees those its own editor made | Those of the saved workflow, for the members of its team ([versions of a workflow](#versions-of-a-workflow)) |
 | Audit log | `/api/collab/workflows/{id}/audit`, export | Not offered |
 | Starting point for late joiners | `POST /api/collab/workflows/{id}/snapshot`, once, when the link is created, into an empty room | The room's own stored document |
 
@@ -2261,6 +2261,56 @@ the editor, the node catalogue and the room, nothing else: for them the editor
 hides Run, Files and the assistant and does not open the host's event socket
 (the editor knows them by a quick-tunnel address opened with an invitation).
 
+### Versions of a workflow
+
+A workflow has versions, the states it had before, with or without a session
+and on every plan. The rule is the same wherever they are kept:
+
+- A save keeps the state it replaces when no version of the workflow is younger
+  than ten minutes, and in the cloud also whenever somebody else saves than the
+  time before. The newest 50 stay. The empty state a new workflow begins with
+  is not kept, nor one of which only the name or the description changed.
+- A version a person saves with a name stays until it is deleted, at most 100
+  for a workflow.
+- A restore keeps the state it replaces first, whatever its age. It brings back
+  the steps, the links, the frames and the workflow parameters. The name, the
+  description and the comments stay as they are.
+
+| | Kept by | Handed over |
+|---|---|---|
+| Workflow in the cloud | The website, `workflow_versions` in its database | By the save itself: one statement writes the row and keeps what it held |
+| Workflow on this computer | The app's backend, `bionodulo/workflow/versions.py`, in `collab.db`; `/api/workflow_versions` | By the editor, which keeps these workflows in the browser's storage: `LocalWorkflowWriter` tells what a write replaced (`keepReplaced.ts`) |
+| Workflow joined at a host | That host, in the same table as its own | By the people in the session, through `/api/collab` |
+
+The people of a session see what was made in sessions and nothing the host's
+editor kept, before the session or during it: an earlier state can hold what the
+host took out before sharing. The two kinds are counted apart, 50 of each, so
+that nobody in a session can push out the host's.
+
+A save never waits for a version and never fails because of one. While a
+session is open, `/api/workflow_versions` asks for the host's own sign-in, and
+the tunnel does not let a guest through to it. A version made in a shared
+session holds the maps of the room; `document_of` reads both forms.
+
+In the editor everything is in `web/src/features/versions`, loaded with the
+Versions dialog: `versionStores.ts` is the one interface over the three places,
+`versionContent.ts` says what a version brings into a workflow and what differs
+from it. A restore is one undo step. In the cloud it first saves what is on
+screen, then names the revision like any save, so it is refused when somebody
+outside the session changed the row; what the row holds then goes into the tab
+and its room as "Load latest" does. The people in a live session get it
+through the room, and the room's stamp tells their save queues that the new
+revision is theirs. Seen from a session that knows nothing of it (restored in
+another window, say) it is a change from outside: its next save is refused and
+the person chooses.
+
+A version holds what the saved workflow held, passwords in its fields included,
+so it can hold one that was taken out since; deleting the version removes it. No
+tool of the assistant or of an MCP server reads versions, and the website refuses
+them to a connected third-party program. The comparison names the settings that
+differ and not their values. A workflow of the desktop app that is removed from
+Recently closed takes its versions along.
+
 ### Runs nobody pressed
 
 The queue modes of a local editor ("On change" and "Instant") start runs by
@@ -2319,6 +2369,9 @@ unpack, cut, paste, duplicate, Alt+drag, snippets and templates
   that names steps has to be added there. A Retry step beside a new subgraph
   lists the subgraph as well as the step that went into it, since the engine
   tries the steps of a level again.
+  A name that leads nowhere, as in workflows opened from the gallery by an older
+  version, is a warning of the workflow check (`_warn_of_names_without_a_step` in
+  `bionodulo/workflow/validation.py`), which Issues shows on the step.
 - A comment keeps the place its step had when it was written. `findStep` finds
   the step from it, wherever it is now, so nothing has to be written, and an Undo
   has nothing to take back.
