@@ -591,9 +591,11 @@ environment, as a container gets, is used as given):
 A program named without a path is never taken from the step's folder. Bash,
 which runs a shell command on Linux and macOS, finds such a name on `PATH`
 only, and the engine puts neither `.` nor an empty entry there (a folder it
-adds for a vendor binary is absolute). On Windows the shell is cmd.exe, which
-looks in its working folder first, with every `PATHEXT` ending, so a
-`python.bat` or `sort.exe` there would start in place of the real program.
+adds for a vendor binary is absolute). On Windows the shell command a tool
+step writes runs in Git Bash (below), which does the same. What a person typed
+into Shell Command runs in cmd.exe there while no tool environment is
+installed, and cmd.exe looks in its working folder first, with every `PATHEXT`
+ending, so a `python.bat` or `sort.exe` there would start in place of the real program.
 Every tool process therefore gets `NoDefaultCurrentDirectoryInExePath=1`
 (Windows skips the working folder while it is set, to any value; a setting of
 the person's or the node's, in any spelling, is kept), and the programs a
@@ -603,6 +605,19 @@ child's new one, and `pixi run` searches `PATH`. So a script a step writes
 into its folder is started by its path (`.\run.bat`, `bash run.sh`,
 `python run.py`), on every system. `tests/test_windows_program_lookup.py`
 plants such programs and runs each route.
+
+A tool step writes its shell command for a POSIX shell: with single quotes,
+`$`, `;` and line breaks. cmd.exe reads all of these in another way, so on
+Windows such a command (`PosixShellText`, set in `CommandNode.run`) runs in Git
+Bash, in a tool environment and without one
+(`bionodulo/execution/posix_shell.py`). Without Git for Windows the step stops
+with a sentence that says so, unless cmd.exe reads the command the same way.
+Git's programs do not read a Windows command line as other programs do: two
+backslashes become one, and an argument ends without a word behind some 8,190
+characters. `posix_shell_arguments` writes the command so that bash gets every
+character of it. One change of Git Bash is left as it is: an argument that
+looks like a path of its own (`/tmp/x`) becomes a Windows path for a program
+that is not one of Git's, and scripts that use `mktemp` depend on it.
 
 Not done for every Python tool: `PYTHONSAFEPATH` keeps the working folder off
 the module path of `python -m` and `python -c`, but it also drops a script's

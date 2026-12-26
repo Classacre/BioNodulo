@@ -23,6 +23,7 @@ from typing import Any, ClassVar, Optional, Union
 
 from bionodulo.core.credentials import redact_argument_list, redact_error_text, redact_known_values
 from bionodulo.execution.errors import NodeExitCodeError
+from bionodulo.execution.posix_shell import PosixShellText
 from bionodulo.execution.subprocess_runner import display_command, quote_shown_argument
 from bionodulo.nodes.base import BaseNode
 from bionodulo.workflow.workflow_file import ORDINARY_VALUES_UNDER_SECRET_NAMES
@@ -954,6 +955,8 @@ class CommandNode(BaseNode):
             cmd, shown_cmd = render_command_for_run(self.__class__, kwargs)
             if not cmd:
                 raise RuntimeError(f"No command rendered for {self.__class__.NODE_ID}")
+            if isinstance(cmd, str):
+                cmd = PosixShellText(cmd)
             # The general rules find a password by an option, a name or a URL
             # around it; a value this step passes as a plain argument only the
             # values themselves tell, as in the dry run's preview. Masked

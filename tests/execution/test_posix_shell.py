@@ -1,4 +1,4 @@
-"""Which shell a shell step inside a tool environment runs in, and the PATH it sees.
+"""Which shell the shell command of a tool step runs in, what of the command arrives there, and the PATH it sees.
 
 ``find_posix_shell`` is driven with made-up folders, so its rules are tested
 on every platform. The tests that start Git Bash itself run on Windows only.
@@ -7,24 +7,34 @@ on every platform. The tests that start Git Bash itself run on Windows only.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import subprocess
 import sys
 import threading
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from bionodulo.environments.pixi import get_pixi_path
 from bionodulo.execution import posix_shell
 from bionodulo.execution.engine import context as context_module
 from bionodulo.execution.engine.context import ExecutionContext
+from bionodulo.execution.errors import NodeExitCodeError
+from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.posix_shell import (
+    PosixShellText,
     PosixShellUnavailableError,
     find_posix_shell,
+    posix_shell_arguments,
     posix_shell_program,
     posix_shell_script,
 )
+from bionodulo.nodes.command_node import CommandNode, render_command_for_run
+from tests.support.builtin_registry import shared_builtin_registry
+from tests.support.made_up_inputs import as_the_engine_gives_them, choices, made_up_inputs
 
 # The names Git for Windows has given the folder of its programs, by release and processor.
 GIT_PROGRAM_FOLDERS = ("mingw64", "ucrt64", "clangarm64", "mingw32")
@@ -359,6 +369,8 @@ def test_off_windows_the_shell_is_bash_and_the_command_is_unchanged() -> None:
 
     assert posix_shell_program() == "bash"
     assert posix_shell_script(command) == command
+    assert posix_shell_arguments(command) == ["-c", command]
+    assert posix_shell_arguments(long := "echo " + "'a\\\\b' " * 2_000) == ["-c", long]
 
 
 # --- Git Bash itself, on Windows -------------------------------------------------
@@ -443,3 +455,214 @@ def test_the_line_in_front_changes_neither_the_exit_status_nor_exit(tmp_path: Pa
     assert failed.returncode == 1
     assert (exited.returncode, exited.stdout) == (7, "")
     assert left.stdout.strip() == "0"
+
+
+# --- the command of a step without an environment ----------------------------------
+
+SHOW_ARGUMENTS = "import json, sys; print(json.dumps(sys.argv[1:]))"
+
+
+class ShowsItsArguments(CommandNode):
+    """A step whose shell command starts a program that prints its arguments, with one more command behind it."""
+
+    NODE_ID = "posix_shell_shows_its_arguments"
+    RETURN_TYPES = ("TXT",)
+    RETURN_NAMES = ("shown",)
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
+        return {"required": {"words": ("STRING", {})}, "hidden": {}}
+
+    @classmethod
+    def render_command(cls, inputs: dict[str, Any]) -> str:
+        program = f"'{sys.executable}' '{Path(str(inputs['output'])) / 'show arguments.py'}'"
+        return f"{program} {inputs['words']} | sed 's/^/got /' > '{Path(str(inputs['output'])) / 'shown.txt'}'"
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        return [Path(output_dir) / cls.NODE_ID / "shown.txt"]
+
+
+# What the step writes, and what its program gets: the same on every system.
+WORDS = [
+    pytest.param("'s/\"//g' tail", ['s/"//g', "tail"], id="double-quote"),
+    pytest.param("'$HOME' \"$(printf '%s' in)\"", ["$HOME", "in"], id="dollar"),
+    pytest.param("'a^b' a^b", ["a^b", "a^b"], id="caret"),
+    pytest.param("'%PATH%' %OS% '%d'", ["%PATH%", "%OS%", "%d"], id="percent"),
+    pytest.param("'one\ntwo' \\\nthree", ["one\ntwo", "three"], id="line-break"),
+    pytest.param("'x\\\\y' 'C:\\a b\\c' 'end\\'", ["x\\\\y", "C:\\a b\\c", "end\\"], id="backslash"),
+    pytest.param("'a|b' '>c' 'd&e' 'f;g'", ["a|b", ">c", "d&e", "f;g"], id="operators-as-text"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("words", "arguments"), WORDS)
+async def test_the_program_of_a_step_gets_the_arguments_the_step_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, words: str, arguments: list[str]
+) -> None:
+    if os.name == "nt":
+        _git_bash()
+        # Git's programs change an argument that looks like a path of theirs for a program of Windows ("//" here).
+        # Python is one, the sed and awk a step means are Git's own.
+        monkeypatch.setenv("MSYS2_ARG_CONV_EXCL", "*")
+    step = _step(tmp_path, [])
+    folder = step.node_dir / ShowsItsArguments.NODE_ID
+    folder.mkdir()
+    (folder / "show arguments.py").write_text(SHOW_ARGUMENTS, encoding="utf-8")
+
+    outputs = await ShowsItsArguments().run(words=words, context=step, output_dir=str(step.node_dir))
+
+    shown = Path(outputs[0]).read_text(encoding="utf-8")
+    assert shown.startswith("got ")
+    assert json.loads(shown.removeprefix("got ")) == arguments
+
+
+@pytest.mark.asyncio
+async def test_taxonomy_to_krona_makes_its_table_on_every_system(tmp_path: Path) -> None:
+    """Its command removes double quotes with sed, which cmd.exe took for the start of a quoted text."""
+    if os.name == "nt":
+        _git_bash()
+    workspace = tmp_path / "a workspace"
+    workspace.mkdir()
+    table = workspace / "cons.taxonomy"
+    table.write_text(
+        'OTU\tSize\tTaxonomy\nOtu1\t12\t"Bacteria"(100);Firmicutes(98);\nOtu2\t3\tArchaea(100);\n',
+        encoding="utf-8", newline="\n",
+    )
+    workflow = {
+        "nodes": [{
+            "id": "krona", "type": "mothur_taxonomy_to_krona", "position": [0, 0],
+            "params": {"inputfile": str(table), "stripconfidences": True},
+        }],
+        "edges": [],
+    }
+    executor = WorkflowExecutor(
+        workspace_dir=workspace, cache_dir=tmp_path / "cache", registry=shared_builtin_registry()
+    )
+
+    result = await executor.execute("run", workflow, emit=lambda event, data: None)
+
+    assert result["status"] == "completed", result
+    made = Path(result["outputs"]["krona"]["outputfile"]).read_text(encoding="utf-8")
+    assert made == "12\tBacteria\tFirmicutes\n3\tArchaea\n"
+
+
+def _echoes(text: str) -> str:
+    """A command that prints *text*, so that every character of it takes the way of a command."""
+    return f"cat <<'__END_OF_TEXT__'\n{text}\n__END_OF_TEXT__"
+
+
+def _longest_command(node_type: str, folder: Path) -> str:
+    """The longest shell command the step makes in any of its choices."""
+    node_class = shared_builtin_registry().get(node_type)
+    made = []
+    for _label, inputs in choices(node_class, made_up_inputs(node_class, folder), folder):
+        given = as_the_engine_gives_them(node_class, inputs)
+        given["output"] = given["output_dir"] = str(folder / "out")
+        command, _shown = render_command_for_run(node_class, given)
+        assert isinstance(command, str)
+        made.append(command)
+    return max(made, key=len)
+
+
+TRANSPORTED = {
+    "two backslashes": r"awk '{gsub(/\\/, \"/\")}' \\server\share a\\\b",
+    "backslashes before a quote": r"""printf "a\"b" 'c\\"d' \\\"e" """,
+    "no blank in a part": "x" * 5_000 + '\\\\"' + "y" * 5_000,
+    "backslashes where a part ends": "".join(f"{number:04d}" + "\\" * 7 for number in range(1_200)),
+    "long and not in English": "é漢😀 " * 3_000,
+}
+
+
+@windows_only
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", TRANSPORTED)
+async def test_git_bash_gets_every_character_of_a_command(tmp_path: Path, name: str) -> None:
+    """Git's programs read two backslashes as one and cut an argument off behind 8,190 characters."""
+    _git_bash()
+
+    result = await _step(tmp_path, []).run_command(PosixShellText(_echoes(TRANSPORTED[name])))
+
+    assert result["stdout"] == f"{TRANSPORTED[name]}\n"
+
+
+@windows_only
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "node_type", ["anndata_inspect", "annotatemyids", "cat_prepare", "celltypist", "feature_counts", "ucsc_mafgene"]
+)
+async def test_git_bash_gets_the_commands_of_the_library_as_they_are_written(tmp_path: Path, node_type: str) -> None:
+    _git_bash()
+    command = _longest_command(node_type, tmp_path / "data")
+
+    result = await _step(tmp_path, []).run_command(PosixShellText(_echoes(command)))
+
+    assert result["stdout"] == f"{command}\n"
+
+
+@windows_only
+@pytest.mark.asyncio
+async def test_a_long_command_arrives_whole_through_pixi_too(tmp_path: Path) -> None:
+    _git_bash()
+    pixi = get_pixi_path()
+    if pixi is None:
+        pytest.skip("pixi is not installed")
+    manifest = tmp_path / "env" / "pixi.toml"
+    manifest.parent.mkdir()
+    manifest.write_text('[workspace]\nname = "whole"\nchannels = []\nplatforms = ["win-64"]\n', encoding="utf-8")
+    text = TRANSPORTED["two backslashes"] + TRANSPORTED["backslashes where a part ends"]
+
+    step = _step(tmp_path, [str(pixi), "run", "--manifest-path", str(manifest), "--"])
+    result = await step.run_command(_echoes(text))
+
+    assert result["stdout"] == f"{text}\n"
+
+
+@windows_only
+@pytest.mark.asyncio
+async def test_a_long_command_leaves_nothing_of_its_way_behind(tmp_path: Path) -> None:
+    _git_bash()
+    command = "set -eu\necho \"$# $0\"\nset | grep -c '^__bionodulo_' || true\nfalse\necho after\n" + "# " * 4_000
+
+    with pytest.raises(NodeExitCodeError) as raised:
+        await _step(tmp_path, []).run_command(PosixShellText(command))
+
+    assert raised.value.exit_code == 1
+    assert (tmp_path / "step" / "stdout.log").read_text().split() == ["0", "bash", "0"]
+
+
+@windows_only
+@pytest.mark.asyncio
+async def test_a_command_a_person_typed_still_goes_to_the_shell_of_windows(tmp_path: Path) -> None:
+    """Shell Command without an environment: what was typed for cmd.exe, a path with bare backslashes too, works on."""
+    (tmp_path / "typed.txt").write_text("typed", encoding="utf-8")
+    workflow = {
+        "nodes": [{
+            "id": "shell", "type": "generic_command", "position": [0, 0],
+            "params": {"command": f"echo %OS%&& type {tmp_path / 'typed.txt'}"},
+        }],
+        "edges": [],
+    }
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=shared_builtin_registry())
+
+    result = await executor.execute("run", workflow, emit=lambda event, data: None)
+
+    assert result["status"] == "completed", result
+    assert Path(result["outputs"]["shell"]["output"]).read_text(encoding="utf-8").split() == ["Windows_NT", "typed"]
+
+
+@windows_only
+@pytest.mark.asyncio
+async def test_without_git_bash_only_a_command_that_cmd_exe_reads_the_same_way_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(posix_shell, "find_posix_shell", lambda entries, environ: None)
+    step = _step(tmp_path, [])
+
+    plain = await step.run_command(PosixShellText('echo "a b" && echo c'))
+    for needs_bash in ("echo 'a b' > made.txt", "X=1; echo > made.txt", "echo > made.txt $X", "echo > made.txt\necho b"):
+        with pytest.raises(PosixShellUnavailableError, match="Install Git for Windows"):
+            await step.run_command(PosixShellText(needs_bash))
+
+    assert plain["stdout"].split("\n")[0].strip() == '"a b"'
+    assert not (step.node_dir / "made.txt").exists()
