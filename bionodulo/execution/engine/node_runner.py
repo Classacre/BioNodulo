@@ -45,6 +45,9 @@ from bionodulo.execution.engine.attempts import FinishedSteps, clear_attempt, fo
 from bionodulo.execution.engine.context import ExecutionContext, api_secrets_for_options
 from bionodulo.execution.engine.env_prefix import env_prefix_for_node, result_cache_key, result_cache_keys
 from bionodulo.execution.engine.inputs import (
+    NO_VALUE,
+    edge_value,
+    files_brought_in,
     inputs_without_a_value,
     links_without_a_value,
     list_input_ports,
@@ -109,6 +112,7 @@ from bionodulo.execution.events import (
     NODE_START,
     RUN_CANCELLED,
 )
+from bionodulo.nodes.packed_files import reading_for, reading_of_step, require_whole
 from bionodulo.nodes.planned_outputs import outputs_by_name, outputs_not_made, says_which_output
 from bionodulo.workflow.control_flow import (
     control_result_inputs,
@@ -577,11 +581,14 @@ async def process_node(state: RunState, index: int, node_id: str) -> str:
         outcome = gate_node(state, step, index)
         if outcome is None:
             outcome = await prepare_node(state, step)
-        if outcome is None and step.marker is not None:
-            outcome = await replay_cache_hit(state, step, step.marker)
         if outcome is None:
-            await finish_node(state, step, await run_node(state, step))
-            outcome = NodeOutcome.DONE
+            with reading_for(reading_of_step(step.context(), _cores_for(step))):
+                await check_files_brought_in(state, step)
+                if step.marker is not None:
+                    outcome = await replay_cache_hit(state, step, step.marker)
+                else:
+                    await finish_node(state, step, await run_node(state, step))
+                    outcome = NodeOutcome.DONE
     except Exception as exc:
         # A step that says it was cancelled in a run nobody cancelled has failed.
         cancelled = isinstance(exc, NodeCancelledError) and state.cancel_event.is_set()
@@ -965,6 +972,47 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
         note_older_names(step.ctx, node_class, with_defaults(node, step.inputs, None, plan.workflow_parameters))
     note_links_without_a_value(step.ctx, _empty_links(state, step))
     return None
+
+
+def _cores_for(step: NodeStep) -> int:
+    """How many cores the step may use: its threads, or without such an input its share of the machine."""
+    try:
+        return int(step.params["threads"])
+    except (KeyError, TypeError, ValueError):
+        return int(threads_for_pass(None, {"threads": 1})["threads"])
+
+
+async def check_files_brought_in(state: RunState, step: NodeStep) -> None:
+    """Stop the step when a packed file that a person gave it breaks off (:mod:`bionodulo.nodes.packed_files`).
+
+    It is asked before a stored result is handed on, too: one that was made
+    from such a file before anybody looked must not come back. The key of the
+    step stays what it was, so a result of a whole file is used again. A node
+    that runs others itself opens no file: each of those is asked by itself.
+    """
+    node_class = step.node_class
+    if is_subgraph_node(step.node) or executes_loop_body(node_class) or executes_try_catch_branches(node_class):
+        return
+    linked = {
+        edge_target_port(edge)
+        for edge in state.plan.edge_map.get(step.node_id, ())
+        if edge_value(edge, state.node_outputs) is not NO_VALUE
+    }
+    for port in state.input_overrides.get(step.node_id, {}):
+        # What a person typed on the port of a subgraph comes in without a key. So does the copy that an input
+        # step made, which is known to be whole.
+        if state.input_keys.get(step.node_id, {}).get(port) is None:
+            linked.discard(port)
+        else:
+            linked.add(port)
+
+    def check() -> None:
+        require_whole(files_brought_in(
+            state.executor.workspace_dir, node_class, step.params, linked,
+            node_type=step.node_type,
+        ))
+
+    await asyncio.to_thread(check)
 
 
 def _empty_links(state: RunState, step: NodeStep) -> list[str]:

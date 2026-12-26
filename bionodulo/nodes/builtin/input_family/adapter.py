@@ -11,6 +11,7 @@ demand instead of requiring a separate up-front fetch.
 """
 from __future__ import annotations
 
+import asyncio
 import gzip
 import hashlib
 import json
@@ -25,11 +26,13 @@ import time
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any, ClassVar
 
 from bionodulo.core.netguard import assert_safe_url
 from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.packed_files import is_whole, packed_files_in, require_whole, what_is_known
 from bionodulo import __version__ as _BIONODULO_VERSION
 
 logger = logging.getLogger(__name__)
@@ -149,7 +152,10 @@ def _record_download(entry: Path, source: str, record_path: Path | None = None) 
 
 
 def _downloaded_here(entry: Path, source: str, record_path: Path | None = None) -> bool:
-    """Whether *entry* is what this downloader fetched from *source* and recorded (at *record_path*)."""
+    """Whether *entry* is what this downloader fetched from *source* and recorded (at *record_path*).
+
+    A packed file that breaks off is not: the connection may have ended early.
+    """
     if not (entry.exists() or entry.is_symlink()):
         return False
     try:
@@ -162,10 +168,12 @@ def _downloaded_here(entry: Path, source: str, record_path: Path | None = None) 
         and record.get("name") == entry.name
         and isinstance(record.get("digest"), str)
         and record["digest"] == _content_digest(entry)
+        and (entry.is_dir() or is_whole(entry))
     )
     if not usable:
         logger.warning(
-            "Not using %s from the download cache: this downloader did not write it as it is now; fetching it again",
+            "Not using %s from the download cache: it breaks off, or this downloader did not write it as it is now; "
+            "fetching it again",
             entry,
         )
     return usable
@@ -411,6 +419,14 @@ def _validate_fasta_lines(path: Path, max_report: int = 3) -> None:
         )
 
 
+def _not_complete(name: str, reason: str) -> str:
+    # Without the address, which can hold a key.
+    return (
+        f"The download of {name} is not complete, or damaged: {reason}. Run the workflow again to download it again, or "
+        "check the file on the server"
+    )
+
+
 def _download_to_cache(
     url: str,
     context: Any,
@@ -450,11 +466,12 @@ def _download_to_cache(
     logger.info("Downloading URL cache key %s -> %s", _url_cache_key(url)[:12], dest)
     for attempt in (1, 2):
         req = urllib.request.Request(url, headers={"User-Agent": _HTTP_USER_AGENT})
-        download_path: Path | None = _temporary_path(
+        fetched = _temporary_path(
             cache_dir,
             prefix=".download-",
             suffix=".part",
         )
+        download_path: Path | None = fetched
         decoded_path: Path | None = None
         try:
             with _urlopen(req, timeout=_DOWNLOAD_TIMEOUT_S) as response:
@@ -462,8 +479,11 @@ def _download_to_cache(
                     _copy_with_progress(response, fh, context, url)
             if gunzip:
                 decoded_path = _temporary_path(cache_dir, prefix=".decoded-", suffix=".part")
-                with gzip.open(download_path, "rb") as gz_fh, decoded_path.open("wb") as out_fh:
-                    shutil.copyfileobj(gz_fh, out_fh)
+                try:
+                    with gzip.open(download_path, "rb") as gz_fh, decoded_path.open("wb") as out_fh:
+                        shutil.copyfileobj(gz_fh, out_fh)
+                except (EOFError, zlib.error) as exc:
+                    raise _CorruptDownload(_not_complete(fname, str(exc))) from exc
                 if is_fasta:
                     _validate_fasta_lines(decoded_path)
                 stale = _set_aside(dest) if dest.is_dir() and not dest.is_symlink() else None
@@ -472,13 +492,17 @@ def _download_to_cache(
             else:
                 if is_fasta:
                     _validate_fasta_lines(download_path)
+                if not is_whole(fetched):
+                    raise _CorruptDownload(_not_complete(fname, "the packed file could not be read to its end"))
+                note_whole = what_is_known(fetched)
                 stale = _set_aside(dest) if dest.is_dir() and not dest.is_symlink() else None
                 os.replace(download_path, dest)
+                note_whole(dest)
                 download_path = None
             _remove_entry(stale)
             _record_download(dest, url)
-        except _CorruptDownload:
-            # Structural validation failed: the bytes on disk are corrupt.
+        except _CorruptDownload as exc:
+            # The bytes on disk are not what the file must hold.
             # Drop them and retry once; a second failure propagates.
             if download_path is not None:
                 download_path.unlink(missing_ok=True)
@@ -486,9 +510,7 @@ def _download_to_cache(
                 decoded_path.unlink(missing_ok=True)
             if attempt == 2:
                 raise
-            logger.warning(
-                "FASTA validation failed for %s (attempt 1); retrying download", url
-            )
+            logger.warning("%s (attempt 1); downloading it again", exc)
             continue
         finally:
             if download_path is not None:
@@ -1019,6 +1041,14 @@ class CopyInputNode(CommandNode):
             raise ValueError(f"Expected a directory input, got file: {src}")
 
     @staticmethod
+    def _require_whole_sources(sources: list[Path]) -> None:
+        """Raise ValueError when a packed file breaks off, before the steps behind this one take it for a whole one."""
+        files = {str(source): "" for source in sources if source.is_file()}
+        for folder in (source for source in sources if source.is_dir()):
+            files |= packed_files_in(folder)
+        require_whole(files)
+
+    @staticmethod
     def _remove_path(path: Path) -> None:
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)
@@ -1109,6 +1139,8 @@ class CopyInputNode(CommandNode):
             finally:
                 if staged.exists():
                     cls._remove_path(staged)
+            for packed in map(Path, packed_files_in(src)):
+                what_is_known(packed)(dst / packed.relative_to(src))
         else:
             staged = _temporary_path(
                 out_dir,
@@ -1120,6 +1152,7 @@ class CopyInputNode(CommandNode):
                 cls._promote_staged_path(staged, dst)
             finally:
                 staged.unlink(missing_ok=True)
+            what_is_known(src)(dst)
         return dst.resolve()
 
     @classmethod
@@ -1136,6 +1169,10 @@ class CopyInputNode(CommandNode):
 
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         """Copy input path(s) into the node directory and return copied paths."""
+        # Off the event loop: it downloads, reads packed files to their end and copies.
+        return await asyncio.to_thread(self._bring_in, kwargs)
+
+    def _bring_in(self, kwargs: dict[str, Any]) -> dict[str, Any]:
         validation = self.__class__.VALIDATE_INPUTS(kwargs)
         if validation is not True:
             raise ValueError(str(validation))
@@ -1176,6 +1213,7 @@ class CopyInputNode(CommandNode):
                 f"rename them before staging: {rendered}"
             )
 
+        self.__class__._require_whole_sources(resolved)
         copied = [
             self.__class__._stage_resolved_source(source, out_dir)
             for source in resolved
@@ -1513,6 +1551,7 @@ class _InputVCFContract(CopyInputNode):
             cls._validate_resolved_source(index_source)
             index_suffix = _vcf_index_suffix(index_value)
 
+        cls._require_whole_sources([vcf_source, *([index_source] if index_source else [])])
         if index_source is None:
             staged_vcf = cls._stage_resolved_source(vcf_source, out_dir)
             return {"outputs": cls._format_outputs([staged_vcf])}

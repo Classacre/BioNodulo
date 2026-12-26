@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from bionodulo.nodes import table_columns
+from bionodulo.nodes import packed_files
 from bionodulo.nodes.table_columns import UnpacksTablesNode
 from tests.support.builtin_registry import builtin_node_class, shared_builtin_registry
 from tests.support.step_keys import step_key
@@ -156,7 +156,7 @@ def test_a_table_that_need_not_be_read_is_not_read(tmp_path: Path, monkeypatch: 
     def opened(*_args: object) -> None:
         raise AssertionError("the table was read")
 
-    monkeypatch.setattr(table_columns, "open_table", opened)
+    monkeypatch.setattr(packed_files, "_read_to_end", opened)
     plain = _file(tmp_path, "plain.tsv", TABLE)
     # bgzip ends every file with the same empty block, so its end says that the file is whole.
     bgzip = _file(tmp_path, "blocks.gz", gzip.compress(TABLE) + END_OF_BGZIP)
@@ -172,17 +172,10 @@ def test_a_table_that_is_not_there_is_left_to_the_program(tmp_path: Path) -> Non
 
 
 def test_a_table_that_the_computer_cannot_read_is_not_called_broken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    class Gone:
-        def __enter__(self) -> Gone:
-            return self
+    def gone(_file: object, _size: int) -> bytes:
+        raise OSError(5, "Input/output error")
 
-        def __exit__(self, *_exc: object) -> None:
-            pass
-
-        def read(self, _size: int) -> bytes:
-            raise OSError(5, "Input/output error")
-
-    monkeypatch.setattr(table_columns, "open_table", lambda *_args: Gone())
+    monkeypatch.setattr(packed_files._Told, "read", gone)
     with pytest.raises(ValueError, match="could not be read to its end: .*Input/output error$"):
         _check("taxonkit_lineage", {"input": str(_file(tmp_path, "t.gz", gzip.compress(TABLE)))})
 

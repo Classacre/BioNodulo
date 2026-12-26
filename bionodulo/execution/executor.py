@@ -35,7 +35,9 @@ from bionodulo.execution.engine.plan import PlanError, nodes_for_semantic_check
 from bionodulo.execution.engine.resume_check import plan_run
 from bionodulo.execution.engine.run_state import finish_run, start_run
 from bionodulo.execution.engine.scheduler import drive_node_scheduler, max_parallel_nodes
-from bionodulo.execution.events import RUN_ERROR
+from bionodulo.execution.errors import NodeCancelledError
+from bionodulo.execution.events import LOG, RUN_ERROR
+from bionodulo.nodes.packed_files import Reading
 from bionodulo.workflow.graph import edge_source, edge_target, listed_edges
 from bionodulo.workflow.validation import node_id_errors
 
@@ -265,10 +267,21 @@ class WorkflowExecutor:
             # handed that decision: its tools belong to the same environment.
             return _workflow_env if _workflow_env is not None else resolve_workflow_env(self, workflow)
 
+        def log(level: str, message: str) -> None:
+            if emit is not None:
+                emit(LOG, {"run_id": run_id, "node_id": "engine", "level": level, "message": message})
+
+        cancel_event = cancel_event or asyncio.Event()
+        reading = Reading(cancel_event.is_set, log, notes=self.cache)
         try:
-            plan, start_notes = await plan_run(self, workflow, options, decide_env)
+            plan, start_notes = await plan_run(self, workflow, options, decide_env, reading)
         except PlanError as exc:
             return refuse(str(exc), exc.announce)
+        except NodeCancelledError:
+            # Stopped before the first step. The run starts all the same, and ends there as cancelled.
+            plan, start_notes = await plan_run(self, workflow, {**options, "resume_checkpoint": None}, decide_env)
+        finally:
+            reading.over = True
 
         def discard(event: str, data: dict[str, Any]) -> None:
             pass
@@ -281,7 +294,6 @@ class WorkflowExecutor:
             run_root = self.workspace_dir / "runs" / run_id
             stored_before = await self._folders_of_stored_results(run_root)
 
-        cancel_event = cancel_event or asyncio.Event()
         state = start_run(
             self,
             run_id,

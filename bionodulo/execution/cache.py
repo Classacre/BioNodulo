@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Collection, Sequence
 
 from diskcache import Cache as DiskCache
+from diskcache import Timeout
 
 from bionodulo.core.credentials import redact_tree
 from bionodulo.core.paths import leads_elsewhere
@@ -498,7 +499,7 @@ class _Notes:
         return [size, status.st_mtime_ns, _content_hash(path)]
 
 
-def _lies_in_a_step(path: str, runs: str) -> bool:
+def lies_in_a_step(path: str, runs: str) -> bool:
     """Whether *path* is a file in the folder of a run below *runs*, or a folder in one of its steps, that included."""
     place = os.path.normcase(os.path.abspath(path))
     if not place.startswith(os.path.join(runs, "")):
@@ -523,11 +524,11 @@ def files_of_result(outputs: dict[str, Any], runs: str | Path | None) -> str:
     paths = {
         os.path.normcase(path): path
         for path in _output_paths(outputs)
-        if root is not None and _lies_in_a_step(path, root) and _exists(path)
+        if root is not None and lies_in_a_step(path, root) and _exists(path)
     }
     own = frozenset(paths)
     for path in sorted(paths.values(), key=os.path.isdir):  # Files first: they are named by the step itself.
-        if root is not None and os.path.islink(path) and not _lies_in_a_step(os.path.realpath(path), os.path.realpath(root)):
+        if root is not None and os.path.islink(path) and not lies_in_a_step(os.path.realpath(path), os.path.realpath(root)):
             # A link to an input, which comes down again with another time on another machine.
             noted[path] = _linked(path)
         elif os.path.isdir(path):
@@ -621,6 +622,8 @@ def _counted(paths: list[str], one: str, several: str) -> str:
 
 # In front of a key: which making of its result counts (CacheStore.made_again).
 _MADE_AGAIN = "made again:"
+# In front of the name of a packed file that was read to its end (CacheStore.note_whole_file).
+_WHOLE_FILE = "whole file:"
 
 
 def _making_of(run_id: str) -> str:
@@ -988,6 +991,22 @@ class CacheStore:
         self._metadata.delete(cache_key)
         return self.key_made_in(cache_key, run_id)
 
+    def whole_file(self, name: str) -> Any:
+        """What :meth:`note_whole_file` kept about the file called *name*, or None."""
+        return self._metadata.get(_WHOLE_FILE + name, default=None)
+
+    def note_whole_file(self, name: str, found: list[bool]) -> None:
+        """Keep what reading a packed file to its end has shown (:mod:`bionodulo.nodes.packed_files`).
+
+        *name* is another one after any change to the file. Without the note
+        the file is read again after a restart, so a store that is busy is no
+        reason to fail.
+        """
+        try:
+            self._metadata.set(_WHOLE_FILE + name, found)
+        except Timeout:
+            return
+
     def folders_in_use(self, root: Path) -> frozenset[Path]:
         """The folders below *root* that the outputs of a stored result lead into, with the outputs themselves.
 
@@ -1069,7 +1088,7 @@ class CacheStore:
 
     def clear(self) -> int:
         """Forget every stored result, without touching any file, and return how many there were."""
-        results = sum(not str(key).startswith(_MADE_AGAIN) for key in self._metadata.iterkeys())
+        results = sum(not str(key).startswith((_MADE_AGAIN, _WHOLE_FILE)) for key in self._metadata.iterkeys())
         self._metadata.clear()
         return results
 
