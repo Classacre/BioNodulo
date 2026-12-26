@@ -691,7 +691,7 @@ async fn install_update(app: &AppHandle, update: &tauri_plugin_updater::Update) 
     // updater also ends this process itself as soon as the installer runs,
     // without the exit handler that stops the backend, and without the page
     // ever going away: so the editor first gets the same bounded save as
-    // closing the window (at most FLUSH_EVAL_WAIT plus FLUSH_SEND_WAIT, about
+    // closing the window (at most EVAL_WAIT plus FLUSH_SEND_WAIT, about
     // 1.3 s) while its backend still runs, and then the backend stops.
     save_then_stop(crate::main_window::let_editor_save(app), app.state::<Supervisor>().stop()).await?;
     if let Err(error) = update.install(package) {

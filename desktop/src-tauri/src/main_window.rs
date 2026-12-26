@@ -5,15 +5,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use serde_json::Value;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::window::Color;
-use tauri::{App, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{App, AppHandle, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_window_state::{StateFlags, WindowExt};
+
+use crate::settings;
 
 pub const LABEL: &str = "main";
 const APP_TITLE: &str = "BioNodulo";
-/// The pages' own background (#0b1020), so the window never flashes white.
-const BACKGROUND: Color = Color(11, 16, 32, 255);
+/// The pages' own ground (`--canvas` in frontend/theme.css) on a light and on
+/// a dark system, so the window never flashes another colour before a page is
+/// drawn.
+const LIGHT_GROUND: Color = Color(238, 243, 244, 255);
+const DARK_GROUND: Color = Color(15, 23, 42, 255);
+/// Where the settings keep the appearance the person saved in the editor:
+/// "light", "dark", or "system" when nothing is saved there.
+const THEME_KEY: &str = "editorTheme";
 /// Shown even if the first page never reports that it finished loading.
 const SHOW_AT_THE_LATEST: Duration = Duration::from_secs(3);
 
@@ -21,14 +30,23 @@ const SHOW_AT_THE_LATEST: Duration = Duration::from_secs(3);
 static CLOSE_FLUSHED: AtomicBool = AtomicBool::new(false);
 /// Set once the window has been shown for the first time.
 static REVEALED: AtomicBool = AtomicBool::new(false);
-/// How long the editor gets to run its page-exit handlers.
-const FLUSH_EVAL_WAIT: Duration = Duration::from_secs(1);
+/// How long the page gets to run a script of the shell, such as the one that
+/// raises its page-exit handlers.
+const EVAL_WAIT: Duration = Duration::from_secs(1);
 /// How long its keepalive requests get to leave before the webview goes away.
 const FLUSH_SEND_WAIT: Duration = Duration::from_millis(300);
 /// What the editor does when its page goes away: send pending settings and
 /// assistant sessions with keepalive. Closing the window destroys the webview
 /// without a guaranteed `pagehide`, so the shell raises one itself.
 const FLUSH_PAGE_SCRIPT: &str = "window.dispatchEvent(new Event('pagehide'));";
+/// Which appearance the person saved in the editor, or null while it starts.
+const EDITOR_THEME_SCRIPT: &str = include_str!("editor_theme.js");
+/// How often, and how many times, the editor is asked once its page has
+/// loaded. Its start screen is gone, or has given up, after 30 seconds.
+const THEME_ASK_EVERY: Duration = Duration::from_millis(500);
+const THEME_ASKS: u32 = 80;
+/// Set while the window has the saved appearance instead of the system's.
+static HOLDS_SAVED_THEME: AtomicBool = AtomicBool::new(false);
 
 /// The first run opens the setup wizard; every later start goes to the
 /// loading page, where the supervisor checks the runtime this start uses and
@@ -76,6 +94,93 @@ pub fn page_needs_save(page_url: Option<&str>, backend_origin: Option<&str>) -> 
     close_needs_flush(false, page_url, backend_origin)
 }
 
+/// The appearance the settings ask for; `None` leaves it to the system.
+fn saved_theme(setting: &Value) -> Option<Theme> {
+    match setting.as_str() {
+        Some("light") => Some(Theme::Light),
+        Some("dark") => Some(Theme::Dark),
+        _ => None,
+    }
+}
+
+/// What to keep of the page's answer to [`EDITOR_THEME_SCRIPT`]. Nothing when
+/// it could not say: an earlier answer then stands.
+fn answered_theme(answer: &str) -> Option<Value> {
+    let answer = serde_json::from_str::<Value>(answer).ok()?;
+    matches!(answer.as_str(), Some("light" | "dark" | "system")).then_some(answer)
+}
+
+/// The window's colour before a page is drawn. A system that states no
+/// preference counts as light, as it does in the pages' own style.
+fn ground(theme: Theme) -> Color {
+    match theme {
+        Theme::Dark => DARK_GROUND,
+        _ => LIGHT_GROUND,
+    }
+}
+
+/// Give the window the appearance its next page is shown in: the one saved in
+/// the editor, else the system's. The pages follow it by themselves, because
+/// `prefers-color-scheme` answers with the window's theme.
+fn dress(window: &WebviewWindow) {
+    if let Some(theme) = saved_theme(&settings::get(window.app_handle(), THEME_KEY)) {
+        HOLDS_SAVED_THEME.store(true, Ordering::SeqCst);
+        let _ = window.set_theme(Some(theme));
+    }
+    let _ = window.set_background_color(Some(ground(window.theme().unwrap_or(Theme::Light))));
+}
+
+/// Leave the appearance to the system again once the editor shows its own.
+/// The editor asks the page for the system's preference when its theme is
+/// reset, and the answer must not be the saved one.
+fn follow_system(window: &WebviewWindow) {
+    if !HOLDS_SAVED_THEME.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    let _ = window.set_theme(None);
+    // On Linux "no theme" means light, so the system's has to be named.
+    if cfg!(target_os = "linux") {
+        if let Ok(system) = window.theme() {
+            let _ = window.set_theme(Some(system));
+        }
+    }
+}
+
+/// Once the editor has replaced its start screen, keep the appearance saved
+/// in it for the next start and stop holding the window to the last one.
+fn learn_theme(window: WebviewWindow) {
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..THEME_ASKS {
+            tokio::time::sleep(THEME_ASK_EVERY).await;
+            if !shows_editor(&window) {
+                return;
+            }
+            let answer = evaluate(&window, EDITOR_THEME_SCRIPT).await.ok().flatten();
+            if keep_theme(window.app_handle(), answer.as_deref()) {
+                follow_system(&window);
+                return;
+            }
+        }
+    });
+}
+
+/// Save the page's answer if it is one, and say whether it was. The settings
+/// file is written only when the answer changed.
+fn keep_theme(app: &AppHandle, answer: Option<&str>) -> bool {
+    let Some(theme) = answer.and_then(answered_theme) else {
+        return false;
+    };
+    if settings::get(app, THEME_KEY) != theme {
+        settings::set_internal(app, THEME_KEY, theme);
+    }
+    true
+}
+
+fn shows_editor(window: &WebviewWindow) -> bool {
+    let page = window.url().ok().map(|u| u.to_string());
+    page_needs_save(page.as_deref(), crate::backend_origin_opt().as_deref())
+}
+
 pub fn build(app: &App, page: &str) -> tauri::Result<WebviewWindow> {
     let browser = app.handle().clone();
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(page.into()))
@@ -84,15 +189,26 @@ pub fn build(app: &App, page: &str) -> tauri::Result<WebviewWindow> {
         .min_inner_size(800.0, 600.0)
         // Shown once the first page has painted, on the pages' own colour.
         .visible(false)
-        .background_color(BACKGROUND)
+        .background_color(LIGHT_GROUND)
         // Drags are the page's: it opens a workflow file dropped on the canvas
         // and refuses any other place. Tauri's own handler would take every
         // drag of the window instead, and on Windows also those inside the
         // page: a node, a file of the Files panel, a tab.
         .disable_drag_drop_handler()
         .on_page_load(|window, payload| {
-            if payload.event() == PageLoadEvent::Finished {
-                reveal(&window);
+            let editor =
+                page_needs_save(Some(payload.url().as_str()), crate::backend_origin_opt().as_deref());
+            match payload.event() {
+                // A bundled page can come back after the editor: a restart, a
+                // failure, the local execution setup.
+                PageLoadEvent::Started if !editor => dress(&window),
+                PageLoadEvent::Started => {}
+                PageLoadEvent::Finished => {
+                    reveal(&window);
+                    if editor {
+                        learn_theme(window);
+                    }
+                }
             }
         })
         .on_document_title_changed(|window, title| {
@@ -109,6 +225,9 @@ pub fn build(app: &App, page: &str) -> tauri::Result<WebviewWindow> {
             NewWindowResponse::Deny
         })
         .build()?;
+    // The system's appearance is known once the window exists; it is still
+    // hidden, so nobody sees the colour it was built with.
+    dress(&window);
     // Size and position while the window is still hidden.
     let _ = window.restore_state(geometry_flags());
 
@@ -158,26 +277,33 @@ pub async fn let_editor_save(app: &AppHandle) {
     let Some(window) = app.get_webview_window(LABEL) else {
         return;
     };
-    let page = window.url().ok().map(|u| u.to_string());
-    if page_needs_save(page.as_deref(), crate::backend_origin_opt().as_deref()) {
+    if shows_editor(&window) {
         let_page_save(&window).await;
     }
 }
 
 /// Raise the page-exit handlers and give their requests time to leave. The
-/// wait is bounded: a hung page must not hold up a close or an update.
+/// wait is bounded: a hung page must not hold up a close or an update. The
+/// same call asks for the saved appearance, which may have changed since the
+/// editor started.
 async fn let_page_save(window: &WebviewWindow) {
-    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    let tx = Mutex::new(Some(tx));
-    let evaluated = window.eval_with_callback(FLUSH_PAGE_SCRIPT, move |_| {
-        if let Some(tx) = tx.lock().unwrap().take() {
-            let _ = tx.send(());
-        }
-    });
-    if evaluated.is_ok() {
-        let _ = tokio::time::timeout(FLUSH_EVAL_WAIT, rx).await;
+    if let Ok(answer) = evaluate(window, &format!("{FLUSH_PAGE_SCRIPT}\n{EDITOR_THEME_SCRIPT}")).await {
+        keep_theme(window.app_handle(), answer.as_deref());
         tokio::time::sleep(FLUSH_SEND_WAIT).await;
     }
+}
+
+/// Run a script in the page and return the JSON of its last value, or `None`
+/// when the page did not answer in time.
+async fn evaluate(window: &WebviewWindow, script: &str) -> tauri::Result<Option<String>> {
+    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+    let tx = Mutex::new(Some(tx));
+    window.eval_with_callback(script, move |answer| {
+        if let Some(tx) = tx.lock().unwrap().take() {
+            let _ = tx.send(answer);
+        }
+    })?;
+    Ok(tokio::time::timeout(EVAL_WAIT, rx).await.ok().and_then(Result::ok))
 }
 
 /// What the window-state plugin saves for every window. Hide-until-loaded
@@ -233,6 +359,52 @@ mod tests {
         assert!(!page_needs_save(Some("http://127.0.0.1:9999/"), origin));
         assert!(!page_needs_save(Some("http://127.0.0.1:8188/"), None));
         assert!(!page_needs_save(None, origin));
+    }
+
+    #[test]
+    fn the_saved_theme_wins_and_without_one_the_system_decides() {
+        assert_eq!(saved_theme(&Value::from("light")), Some(Theme::Light));
+        assert_eq!(saved_theme(&Value::from("dark")), Some(Theme::Dark));
+        for unsaved in [Value::Null, Value::from("system"), Value::from("fluorescence"), Value::from(1)] {
+            assert_eq!(saved_theme(&unsaved), None, "{unsaved}");
+        }
+    }
+
+    #[test]
+    fn only_a_real_answer_of_the_editor_replaces_the_saved_theme() {
+        for theme in ["light", "dark", "system"] {
+            assert_eq!(answered_theme(&format!("\"{theme}\"")), Some(Value::from(theme)));
+        }
+        // Still starting, no value at all (macOS), another page's answer.
+        for answer in ["null", "", "undefined", "\"\"", "\"blue\"", "true"] {
+            assert_eq!(answered_theme(answer), None, "{answer}");
+        }
+    }
+
+    #[test]
+    fn the_window_is_painted_in_the_ground_of_its_theme() {
+        assert_eq!(ground(Theme::Light), LIGHT_GROUND);
+        assert_eq!(ground(Theme::Dark), DARK_GROUND);
+    }
+
+    /// A window needs a desktop, so what it does with its theme is read from
+    /// the source: dressed before it is shown and before every bundled page,
+    /// asked for the saved theme once the editor is there and when it closes.
+    #[test]
+    fn the_window_is_dressed_for_its_pages_and_learns_the_theme_of_the_editor() {
+        let source = include_str!("main_window.rs").replace("\r\n", "\n");
+        let body = |name: &str| {
+            let start = source.find(name).unwrap_or_else(|| panic!("{name} is gone"));
+            let end = start + source[start..].find("\n}\n").expect("no end");
+            &source[start..end]
+        };
+        let build = body("pub fn build(");
+        let built = build.find(".build()?;").expect("no window is built");
+        assert!(build[built..].contains("\n    dress(&window);"), "{build}");
+        assert!(build.contains("PageLoadEvent::Started if !editor => dress(&window)"), "{build}");
+        assert!(build.contains("if editor {\n                        learn_theme(window);"), "{build}");
+        assert!(body("fn learn_theme(").contains("follow_system(&window);"));
+        assert!(body("async fn let_page_save(").contains("keep_theme("));
     }
 
     #[test]
