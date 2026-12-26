@@ -6,6 +6,7 @@ import gzip
 
 from bionodulo.core.paths import file_name_refusal, helper_script, python_code_start
 from bionodulo.nodes.builtin._choice_names import (
+    QUALITY_BASE,
     READING_FRAMES,
     WHICH_GENETIC_CODE,
     WHICH_STRAND,
@@ -3392,7 +3393,7 @@ class _SeqKitFx2tabContract(ToolsIUCCommandContract):
                 "name": ("BOOLEAN", {"default": False, "description": "Output names instead of sequences and qualities"}),
                 "no_qual": ("BOOLEAN", {"default": False, "description": "Suppress quality column"}),
                 "only_id": ("BOOLEAN", {"default": False, "description": "Output sequence ID instead of full header"}),
-                "qual_ascii_base": ("INT", {"default": 33, "min": 1, "advanced": True}),
+                "qual_ascii_base": ("INT", {"default": 33, "min": 1, "description": QUALITY_BASE, "advanced": True}),
                 "seq_hash": ("BOOLEAN", {"default": False, "description": "Output md5 hash of sequence"}),
             },
             "hidden": {"output": ("STRING", {})},

@@ -3469,14 +3469,15 @@ class _CircosBinlinksContract(_MappedOutputContract):
                         "options": cls.OUTPUT_STYLE_OPTIONS,
                         "option_labels": {
                             "": "Default of the tool",
-                            "0": "Number of links",
+                            "0": "All links together",
                             "1": "Largest contribution only",
                             "2": "Each target chromosome",
                             "3": "Stacked histogram of the target chromosomes",
                         },
                         "description": (
-                            "What the value of a bin is. Take 3 for a stacked histogram and 0 for a single track; 1 "
-                            "counts only the chromosome with the largest share"
+                            "Which links the value of a bin stands for. The value is the sum of the link sizes, or the "
+                            "number of links when num is on. Take 3 for a stacked histogram and 0 for a single "
+                            "track; 1 takes only the chromosome with the largest share"
                         ),
                     },
                 ),

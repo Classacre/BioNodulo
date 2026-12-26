@@ -48,7 +48,7 @@ class SeqkitScatNode(SeqkitBase):
                 "gz_only": ('BOOLEAN', {'description': 'only look for gzipped files (.gz suffix)', 'default': False}),
                 "in_format": ('STRING', {'description': 'input format: fastq or fasta (fastq)', 'default': '', 'options': ['', 'fastq', 'fasta']}),
                 "out_format": ('STRING', {'description': 'output format: fastq or fasta', 'default': '', 'options': ['', 'fastq', 'fasta']}),
-                "qual_ascii_base": ('INT', {'description': 'ASCII BASE, 33 for Phred+33', 'default': 33}),
+                "qual_ascii_base": ('INT', {'description': 'What the quality letters count from: 33 for Sanger and Illumina 1.8 and later, 64 for Illumina 1.3 to 1.7. FastQC names the encoding of a file; a wrong one shifts every quality value', 'default': 33}),
                 "regexp": ('STRING', {'description': 'regexp for watched files, by default guessed from the input format', 'default': ''}),
                 "time_limit": ('STRING', {'description': 'quit after inactive for this time period. No effect: it is only used while a folder is watched, and this node reads the files that are there and ends.', 'default': ''}),
                 "wait_pid": ('INT', {'description': 'after process with this PID exited. No effect: it is only used while a folder is watched, and this node reads the files that are there and ends.', 'default': -1}),

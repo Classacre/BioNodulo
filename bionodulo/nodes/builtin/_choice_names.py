@@ -48,6 +48,10 @@ QUALITY_ENCODINGS = {
     "64": "Phred+64: Illumina 1.3 to 1.7",
 }
 WHICH_QUALITY_ENCODING = "FastQC names the encoding of a file; a wrong one shifts every quality value"
+QUALITY_BASE = (
+    "What the quality letters count from: 33 for Sanger and Illumina 1.8 and later, 64 for Illumina 1.3 to 1.7. "
+    f"{WHICH_QUALITY_ENCODING}"
+)
 
 # The rules as RSeQC 5.0.3 prints them; forward means that read 1 lies on the strand of its gene.
 WHICH_STRAND = (
@@ -70,7 +74,7 @@ READING_FRAMES = {
 REGION_OVERLAPS = {
     "0": "Records that start inside",
     "1": "Also records that reach inside",
-    "2": "Only records whose change lies inside",
+    "2": "Only records whose change reaches inside",
 }
 WHICH_OVERLAP = (
     "It matters for deletions and other long records at the edge. Take 0 when neighbouring regions are worked on "

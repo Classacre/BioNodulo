@@ -174,7 +174,7 @@ DECIDING = {
 
 # What an input is about, by its name. The strand bias of a variant filter is no strand to choose.
 KNOWN_BY_NAME = re.compile(
-    r"strand(?!_bias)|lib(rary)?_?type|gen(etic)?_?code|trans(l|lation)?_?tab|^t?table$|(^|_)frames?$|phred_(base|offset)"
+    r"strand(?!_bias)|lib(rary)?_?type|g(en(etic)?_?)?code|trans(l|lation)?_?tab|^t?table$|(^|_)frames?$|phred_(base|offset)|qual_ascii_base"
 )
 # A number or up to three letters: "2", "-1", "ISR", "yes".
 CODE = re.compile(r"[-+]?\d+|[A-Za-z]{1,3}")
