@@ -16,6 +16,7 @@ from .adapter import (
     validate_choice,
     write_records,
 )
+from .table_rows import table_mark
 
 
 class FormatConverterNode(PythonDataTransformNode):
@@ -28,6 +29,7 @@ class FormatConverterNode(PythonDataTransformNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("converted_file",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/csv.html"
+    CACHE_VERSION = "2.0.0-cells-as-they-are"
     UPSTREAM_SOURCE = "Lib/csv.py; Lib/json"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
@@ -41,7 +43,13 @@ class FormatConverterNode(PythonDataTransformNode):
         return {
             "required": {
                 "input_file": ("FILE", {"description": "CSV, TSV, or JSON records file"}),
-                "output_format": (list(TABLE_FORMATS), {"default": "tsv"}),
+                "output_format": (
+                    list(TABLE_FORMATS),
+                    {
+                        "default": "tsv",
+                        "description": "Every cell keeps its value; it gets quotes around it where the new format needs them",
+                    },
+                ),
             },
             "optional": {
                 "input_format": (["auto", *TABLE_FORMATS], {"default": "auto"}),
@@ -78,5 +86,6 @@ class FormatConverterNode(PythonDataTransformNode):
         requested_name = str(kwargs.get("output_name", "") or "").strip()
         stem = safe_output_stem(requested_name or input_file.stem, fallback=self.NODE_ID)
         output_path = node_output_dir(self, context) / f"{stem}{self.EXTENSIONS[output_format]}"
-        write_records(output_path, output_format, fieldnames, records)
+        mark = table_mark(input_file) if input_format in {"csv", "tsv"} else ""
+        write_records(output_path, output_format, fieldnames, records, mark=mark)
         return (str(output_path),)

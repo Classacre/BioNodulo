@@ -26,6 +26,7 @@ class ABySSPENode(CommandNode):
         "paired-end assembly",
         "genome assembler",
     ]
+    FILES_IN_TEXT = {"libraries": "json"}
     RETURN_TYPES = ("FASTA", "FASTA", "FASTA", "FASTA", "FASTA", "TSV")
     RETURN_NAMES = ("unitigs", "contigs", "scaffolds", "long_scaffolds", "indels", "stats")
     OUTPUT_NAME_BY_BASENAME = {

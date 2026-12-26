@@ -18,7 +18,7 @@ import Icon from '../../components/ui/Icon';
 import type { InputSpec, NodeMetadata } from '../../types';
 import { gathersLinks } from '../../utils/inputLinks';
 import { takesFreeText } from '../../utils/nodeInputVisibility';
-import { isInlineFileValueSpec, isInteractiveWidgetSpec } from '../../utils/nodeLayout';
+import { choiceText, isInlineFileValueSpec, isInteractiveWidgetSpec } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
 import { isBlankValue } from '../../utils/paramValidation';
 import { isParamChanged, partitionParams, switchedOnBy } from '../../utils/paramVisibility';
@@ -58,9 +58,9 @@ interface Row {
   used: boolean;
 }
 
-function shown(value: unknown): string | undefined {
+function shown(value: unknown, spec: InputSpec): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
-  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return typeof value === 'object' ? JSON.stringify(value) : choiceText(spec, value);
 }
 
 function specOf(meta: NodeMetadata | null, key: string): InputSpec | undefined {
@@ -102,7 +102,7 @@ function usedWhen(spec: InputSpec, meta: NodeMetadata | null, t: TFunction): str
   return Object.entries(spec.displayOptions?.show ?? {})
     .map(([controller, expected]) => t('inspector.params.condition', {
       param: paramLabel(controller, specOf(meta, controller)),
-      values: (Array.isArray(expected) ? expected : [expected]).map(value => String(value)).join(' / '),
+      values: (Array.isArray(expected) ? expected : [expected]).map(value => choiceText(specOf(meta, controller), value)).join(' / '),
     }))
     .join('; ');
 }
@@ -124,7 +124,7 @@ function ParamRow({ row, meta, params, link, kept, onParam, onShowOnNode }: Para
   // A required parameter without a default has nothing to go back to.
   const canReset = changed && !link && row.used && (section !== 'required' || !isBlankValue(spec.default));
   const switchedBy = row.used ? switchedOnBy(key, spec, meta, params) : [];
-  const fallback = shown(spec.default);
+  const fallback = shown(spec.default, spec);
   const range = spec.min !== undefined && spec.max !== undefined ? t('canvas.tooltip.range', { min: spec.min, max: spec.max })
     : spec.min !== undefined ? t('canvas.tooltip.atLeast', { min: spec.min })
       : spec.max !== undefined ? t('canvas.tooltip.atMost', { max: spec.max })

@@ -46,7 +46,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
 
                 command[-2:] = ["2>", f">(tee {quote(path)} >&2)"]
         """,
-        "members": "SHELL = True",
+        "members": 'SHELL = True\nFILES_IN_TEXT = {"tool": "words"}',
         "cache": "2.13.0-results",
     },
     "seqkit_common": {

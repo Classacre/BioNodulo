@@ -96,6 +96,50 @@ names and the exact versions it found; the tests in
 about is offered for `linux-64` only, so a pin added here takes nothing away on
 macOS: outside the shipped templates the app installs nothing natively there.
 
+## Files a node reads
+
+A stored result is used again as long as every file the node read is unchanged.
+The engine knows the files whose path is the value of a file input. A node that
+reads any other file declares it, or a changed file gives the old result:
+
+- `FILES_IN_TEXT = {"values": "path:column"}` for an input that holds a path
+  inside a longer text. The second word is the shape of the text; the shapes are
+  listed in `bionodulo/core/files_read.py`, and an unknown one is refused when
+  the node is registered.
+- `FILES_BESIDE = {"bam": ALIGNMENT_INDEX}` for files the tool looks for next to
+  an input. Leave out an index the tool makes itself when it is missing.
+- `OTHER_FILES_READ(inputs)`, a class method, for the files a sheet or a settings
+  file names; `listed_in` reads them.
+
+A relative path in a file input or in such a text is looked for in the
+workspace, whatever the type of the input is called: a type of your own counts
+as a file as well, unless it is one of the plain ones or `ANY`. Every built-in
+node with a declaration has a case in
+`tests/execution/test_files_named_in_text.py`.
+
+## Steps that hand on a table
+
+A step that takes a table and gives its rows or columns back changes only what
+it was asked to change. The csv module alone does not do that: it forgets
+quotes, and written anew the attributes `gene_id "A";` of a GTF file become
+`"gene_id ""A"";"`. The steps in
+`bionodulo/nodes/builtin/data_transform_family` share `table_rows.py` for it:
+
+- A step that chooses, sorts or splits rows reads them with `read_whole_table`
+  (`read_checked_table` where every row must fit the header) and writes them
+  with `WholeTable.write`, which hands on the text and the line end of each row.
+- A step that puts rows together reads cells with `read_table` and writes them
+  with `write_table`. A cell it only passes on keeps the text it had; never
+  turn it into a number and back. New rows end with a line feed.
+- Only for another table format is a cell written anew, with quotes around it
+  where it holds a quote, a line break or the character between two columns.
+- What would lose something, such as a repeated column name or a quote that is
+  never closed, is an error with a sentence.
+
+`tests/test_table_steps_keep_cells.py` runs every such step on the same
+difficult cells and files. It fails for a new step until the step stands in its
+list with what it should give back, or among the others with the reason.
+
 ## Acceptance and further work
 
 A generated executable integration needs discovery through the ordinary API,

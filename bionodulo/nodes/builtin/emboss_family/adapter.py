@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 from typing import Any, ClassVar
 
+from bionodulo.core.files_read import paths_in
 from bionodulo.nodes.command_node import CommandNode
 
 
@@ -71,9 +72,29 @@ class EmbossBase(CommandNode):
     OUTPUT_FILENAMES: ClassVar[tuple[str, ...]] = ()
     # EMBOSS qualifiers are single-dash; the primary data input is always
     # ``-sequence`` and the primary file output is ``-outseq`` (or stdout).
+    PATH_INPUTS: ClassVar[tuple[str, ...]] = ()
     REQUIRED_PATH_INPUTS: ClassVar[tuple[str, ...]] = ("sequence",)
     UPSTREAM_MANPAGE: ClassVar[str] = ""
     UPSTREAM_SOURCE: ClassVar[str] = ""
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        cls.FILES_IN_TEXT = dict.fromkeys(cls.PATH_INPUTS or cls.REQUIRED_PATH_INPUTS, "address")
+
+    @classmethod
+    def OTHER_FILES_READ(cls, inputs: dict[str, Any]) -> list[str]:
+        """The files a list of addresses names (``@list.txt``, ``list::list.txt``), one address on each line."""
+        files: list[str] = []
+        for name in cls.FILES_IN_TEXT:
+            address = str(inputs.get(name) or "").strip()
+            if address.startswith(("@", "list::")):
+                for listing in paths_in(address, "address"):
+                    try:
+                        lines = Path(listing).read_text(encoding="utf-8", errors="replace").splitlines()
+                    except (OSError, ValueError):
+                        continue
+                    files += [path for line in lines for path in (line.strip(), *paths_in(line, "address"))]
+        return files
 
     @classmethod
     def output_dir(cls, inputs: dict[str, Any]) -> Path:

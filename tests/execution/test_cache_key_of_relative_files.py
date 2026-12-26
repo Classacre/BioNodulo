@@ -257,6 +257,7 @@ async def test_a_step_whose_file_is_not_there_always_runs(executor: WorkflowExec
     assert await ran(executor, workflow) == ("cached", "one")
     table.unlink()
     assert await ran(executor, workflow) == ("completed", "no table")
+    assert key(executor, database="data/none") is None
     # Back with the content it had: that result is good.
     write(table, "one")
     assert await ran(executor, workflow) == ("cached", "one")
@@ -266,6 +267,8 @@ async def test_a_step_whose_file_is_not_there_always_runs(executor: WorkflowExec
     {"table": "/nowhere/t.csv"},
     {"table": "https://example.org/data/t.csv"},
     {"table": "s3://bucket/data/t.csv"},
+    {"table": "https://example.org/a,b/t.csv"},
+    {"table": "/nowhere/a,b/t.csv"},
     {"table": "t.csv"},
     {"table": '{"rate": "1/2"}'},
     {"table": "name\tshare\na\t1/2\n"},
@@ -273,7 +276,6 @@ async def test_a_step_whose_file_is_not_there_always_runs(executor: WorkflowExec
     {"table": ""},
     {"table": None},
     {"reads": []},
-    {"database": "data/none"},
     {"note": "data/t.csv"},
     {"note": "~ batch + condition/time"},
     {"tmp_dir": "scratch/there"},

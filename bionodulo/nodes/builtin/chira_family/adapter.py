@@ -226,6 +226,7 @@ class _CheRRITrainContract(CheRRIContractNode):
         "mixed model",
         "IntaRNA",
     ]
+    FILES_IN_TEXT = {"experiments": "json"}
     RETURN_TYPES = ("TGZ",)
     RETURN_NAMES = ("out_model",)
     REQUIRED_EXECUTABLES = ["cherri", "tar"]

@@ -23,6 +23,8 @@ const catalogue: ObjectInfo = {
     label: { type: 'STRING' },
     config: { type: 'JSON' },
     groups: { type: 'STRING', multiple: true, default: ['a'] },
+    counts: { type: 'INT', multiple: true, default: [1] },
+    species: { type: 'STRING', options: ['1', '5'], option_labels: { 1: 'Streptococcus pyogenes', 5: 'Escherichia coli' } },
   }),
   tag: type('tag', {
     label: { type: 'STRING' },
@@ -138,6 +140,56 @@ describe('a cell of a sample sheet', () => {
     const params = onSubmit.mock.calls[0][0].map(run => run.workflow.nodes[0].params);
     expect(params.map(({ groups }) => groups)).toEqual([['x', 'y'], undefined]);
     expect(params.map(({ label }) => label)).toEqual(['007', undefined]);
+  });
+
+  it('takes several values from one cell, one on each line, as a spreadsheet saves it', async () => {
+    const step = align({ seed: 1, groups: ['a'], counts: [1] });
+    open(['sample,groups,counts,label', 's1,"Control', 'Day 2, late","2', '3",x', 's2,Control,4,y', 's3,"[""a"", ""b""]","[5, 6]",z'], [step]);
+    expect(screen.getByText('3 rows, 4 columns (CSV)')).toBeInTheDocument();
+    // Said once for each column that takes several.
+    expect(screen.getAllByText('Several values: one per line in the cell, and the cell between double quotes')).toHaveLength(2);
+    queue();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const params = onSubmit.mock.calls[0][0].map(run => run.workflow.nodes[0].params);
+    expect(params.map(({ groups }) => groups)).toEqual([['Control', 'Day 2, late'], 'Control', ['a', 'b']]);
+    expect(params.map(({ counts }) => counts)).toEqual([[2, 3], 4, [5, 6]]);
+    expect(params.map(({ label }) => label)).toEqual(['x', 'y', 'z']);
+  });
+
+  it('keeps a pattern that starts with a bracket a text, and names a list that is not complete', async () => {
+    open(['sample\tgroups', 's1\t[ACGT]+', 's2\t[12]', 's3\t["a", "b"]'], [align({ seed: 1, groups: ['a'] })]);
+    queue();
+    expect(await sent('groups')).toEqual(['[ACGT]+', '[12]', ['a', 'b']]);
+    write(['sample\tgroups', 's1\t["a", "b"']);
+    onSubmit.mockClear();
+    expect(await refused()).toBe('Row 1 (s1): column "groups" holds "["a", "b"". Align: Enter valid JSON');
+  });
+
+  it('reads quotes only where they enclose a whole cell', async () => {
+    open(['sample,label', 's1,"5"" primer"', 's2,5" primer', 's3,"open', 's4, "a, b" ', 's5,"a"b'], [align({ seed: 1 })]);
+    queue();
+    expect(await sent('label')).toEqual(['5" primer', '5" primer', '"open', 'a, b', '"a"b']);
+  });
+
+  it('stops at a row with more cells than columns: a comma has moved its values', async () => {
+    open(['sample,label,quality', 's1,a, b,20', 's2,c,30,', 's3,d,40,,'], [align({ seed: 1 })]);
+    expect(await refused()).toBe(
+      'Row 1 (s1): column "quality" holds "b". Align: Enter a number, like 1500 or 0.5\n'
+      + 'Row 1 (s1): column "(column 4)" holds "20". The first row has no such column. Put a cell with a comma in it between double quotes',
+    );
+    write(['sample,label,quality', 's1,"a, b",20', 's2,c,30,', 's3,d,40,,']);
+    queue();
+    expect(await sent('quality')).toEqual([20, 30, 40]);
+  });
+
+  it('takes a choice by the name the step gives it or by its value, and shows and names them that way', async () => {
+    open(['sample,species', 's1,Escherichia coli', 's2,1', 's3,Salmonella'], [align({ seed: 1 })]);
+    expect(screen.getByText('Choices: Streptococcus pyogenes (1), Escherichia coli (5)')).toBeInTheDocument();
+    expect(await refused()).toBe(
+      'Row 3 (s3): column "species" holds "Salmonella". Align: Enter one of: Streptococcus pyogenes (1), Escherichia coli (5)');
+    write(['sample,species', 's1,Escherichia coli', 's2,1']);
+    queue();
+    expect(await sent('species')).toEqual(['5', '1']);
   });
 
   it('offers a field that is unset in the workflow, but takes the step that holds the name first', () => {

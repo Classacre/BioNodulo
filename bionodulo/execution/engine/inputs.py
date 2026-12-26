@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.files_read import beside, each_path, is_looked_up, paths_in, text_shapes
 from bionodulo.core.paths import WalkStopped, app_file_check, app_file_holder_check
 from bionodulo.execution.cache import directory_input_roles, writes_to_directory
 from bionodulo.execution.engine.context import ExecutionContext
@@ -44,29 +45,36 @@ def edge_value(edge: Any, node_outputs: dict[str, dict[str, Any]]) -> Any:
     return NO_VALUE
 
 
-# Types that indicate a file or directory path parameter
-_FILE_TYPES: set[str] = {
-    "FASTQ_LIST", "FASTA", "FASTQ", "BAM", "SAM", "VCF", "GFF", "GTF",
-    "BED", "WIG", "BIGWIG", "FILE", "DIR", "PATH", "INDEX_DIR", "BWA_MEM2_INDEX", "BOWTIE2_INDEX",
-    "REFERENCE", "READS", "ASSEMBLY", "CONTIGS", "ALIGNMENT",
-    "GFA", "ODGI", "REPORT", "PLOT", "IMAGE", "TABLE", "MATRIX", "TREE",
-}
-
-
 def file_parameter_names(node_class: Any) -> set[str]:
-    """The inputs of *node_class* whose declared type is a file or folder path."""
-    input_types = declared_input_types(node_class)
-    if input_types is None:
-        return set()
-    file_params: set[str] = set()
-    for section in ("required", "optional", "hidden"):
-        for name, spec in input_types.get(section, {}).items():
-            if isinstance(spec, (list, tuple)) and spec:
-                type_name = spec[0]
-                if isinstance(type_name, str) and type_name.upper() in _FILE_TYPES:
-                    file_params.add(name)
-    return file_params
+    """The inputs of *node_class* that take a file or a folder, so that a relative path is looked for in the workspace.
 
+    One rule for all types: those that name a place (:func:`_names_a_place`),
+    except the ones that take a value of any kind. A folder the node writes to
+    is left out too: its name is one in the step's own folder.
+    """
+    declared = declared_input_types(node_class) or {}
+    roles = directory_input_roles(str(getattr(node_class, "NODE_ID", "") or ""), node_class)
+    return {
+        name
+        for section in ("required", "optional", "hidden")
+        for name, declaration in (declared.get(section) or {}).items()
+        if _names_a_place(token := _type_token(declaration))
+        and (names := _type_names(token))
+        and names.isdisjoint(_ANY_KIND)
+        and not (_is_folder_type(token) and writes_to_directory(name, *roles))
+    }
+
+
+def _looked_up_texts(node_class: Any) -> dict[str, str]:
+    """Each input whose paths are looked for in the workspace, with the shape its text has (see ``core/files_read.py``)."""
+    declared = {name: shape for name, shape in text_shapes(node_class).items() if is_looked_up(shape)}
+    return dict.fromkeys(sorted(file_parameter_names(node_class)), "list") | declared
+
+
+# Types that hand a node a value of any kind. It may be a path, so the check of
+# protected files asks about it, but it may as well be a text like "a/b" that
+# is compared or passed on: it reaches the node as it was written.
+_ANY_KIND: frozenset[str] = frozenset({"ANY", "*", "LIST"})
 
 # Types whose value a node takes as text or a number, never as a place. Any
 # other type token counts as a place on purpose: a new type, a custom node's
@@ -279,6 +287,11 @@ def _type_token(declaration: Any) -> Any:
     return declaration[0] if isinstance(declaration, (list, tuple)) and declaration else declaration
 
 
+def _type_names(token: Any) -> set[str]:
+    """The upper-case names in a type token, several for a tuple, which is a union of types."""
+    return {member.upper() for member in (token if isinstance(token, tuple) else (token,)) if isinstance(member, str)}
+
+
 def _names_a_place(token: Any) -> bool:
     """Whether a declared type token names a place: not a choice list and not a plain type.
 
@@ -317,12 +330,14 @@ def step_input_places(
     the step's folder); a file-typed input also as the value
     :func:`resolve_single_path` hands on, and the workflow of a class that
     finds it with ``_resolve_workflow_path`` also from ``<workspace>/workflows``.
+    An input that holds a path inside a longer text (``FILES_IN_TEXT``) is
+    read the same way at that path, and as the value it is handed on as.
     The caller asks of each place whether it is one of the app's own files.
 
     The flag says the caller also asks whether the place is a folder that
-    holds one. It is set for every reading of a file-typed input, for the
-    reading the input nodes use (from the workspace) of every input of a
-    class with ``SOURCE_KEYS``, and for the readings as written and from the
+    holds one. It is set for every path the engine looked up and hands on,
+    for the reading the input nodes use (from the workspace) of every input of
+    a class with ``SOURCE_KEYS``, and for the readings as written and from the
     step's folder of an input whose type names a place (any type that is not
     plain text, a number or a choice list; a union with such a member; an
     input the class does not declare), unless it is a folder the node writes
@@ -333,7 +348,7 @@ def step_input_places(
     for section in ("required", "optional", "hidden"):
         for name, declaration in ((declared or {}).get(section) or {}).items():
             tokens.setdefault(str(name), _type_token(declaration))
-    file_params = file_parameter_names(node_class)
+    shapes = _looked_up_texts(node_class)
     reads_sources = bool(getattr(node_class, "SOURCE_KEYS", None))
     finds_workflows = hasattr(node_class, "_resolve_workflow_path")
     written, read = directory_input_roles(node_type, node_class)
@@ -343,24 +358,30 @@ def step_input_places(
         key = str(name)
         undeclared = key not in tokens
         token = tokens.get(key)
-        handed = key in file_params
         place_typed = undeclared or _names_a_place(token)
         folder_like = undeclared or _is_folder_type(token)
         place_folder = place_typed and not (folder_like and writes_to_directory(key, written, read))
         workflow = key == "workflow_path" and finds_workflows
-        for text in _texts(kwargs[name], split=handed or reads_sources or place_typed):
-            bases = [text, _handed_on(workspace_dir, text)] if handed else [text]
-            variants = dict.fromkeys(variant for base in bases for variant in (base, base.strip()) if variant)
-            for variant in variants:
+        value, shape = kwargs[name], shapes.get(key)
+        # Each text, and whether the engine looked it up: the step is handed that one.
+        texts = dict.fromkeys(_texts(value, split=reads_sources or place_typed), False)
+        if shape:
+            texts |= dict.fromkeys(paths_in(value, shape), False)
+            handed = each_path(value, shape, lambda text: _handed_on(workspace_dir, text))
+            texts = dict.fromkeys((*_texts(handed, split=False), *paths_in(handed, shape)), True) | texts
+        for text, looked_up in texts.items():
+            for variant in dict.fromkeys((text, text.strip())):
+                if not variant:
+                    continue
                 spellings = [variant]
                 if variant.startswith("~"):
                     spellings.append(os.fspath(_home_expanded(Path(variant))))
                 for spelled in spellings:
                     given = Path(spelled)
                     readings = [
-                        (workspace_dir / given, handed or reads_sources),
-                        (given, handed or place_folder),
-                        (step_dir / given, handed or place_folder),
+                        (workspace_dir / given, reads_sources),
+                        (given, looked_up or place_folder),
+                        (step_dir / given, place_folder),
                     ]
                     if workflow:
                         readings.append((workspace_dir / "workflows" / given, False))
@@ -429,24 +450,19 @@ def resolve_file_paths(
     node_class: Any,
     inputs: dict[str, Any],
 ) -> dict[str, Any]:
-    """Resolve relative file paths in inputs against the workspace root."""
-    file_params = file_parameter_names(node_class)
-    if not file_params:
-        return inputs
+    """*inputs* with each relative path in a file input written in full, from the workspace first.
 
-    resolved = dict(inputs)
-    for name in file_params:
-        if name not in resolved:
-            continue
-        val = resolved[name]
-        if isinstance(val, str):
-            resolved[name] = resolve_single_path(workspace_dir, val)
-        elif isinstance(val, (list, tuple)):
-            resolved[name] = [
-                resolve_single_path(workspace_dir, v) if isinstance(v, str) else v
-                for v in val
-            ]
-    return resolved
+    An input that holds paths inside a longer text (``FILES_IN_TEXT`` of the
+    class) gets them replaced in that text.
+    """
+    shapes = _looked_up_texts(node_class)
+    if not shapes:
+        return inputs
+    return {
+        name: each_path(value, shapes[name], lambda text: resolve_single_path(workspace_dir, text))
+        if name in shapes else value
+        for name, value in inputs.items()
+    }
 
 
 def _is_looked_for(path_str: str) -> bool:
@@ -464,33 +480,48 @@ def _is_looked_for(path_str: str) -> bool:
 
 
 def resolve_single_path(workspace_dir: Path, path_str: str) -> str:
-    """Convert a relative path to absolute against the workspace root."""
-    if not _is_looked_for(path_str):
-        return path_str
-    # Try workspace_dir first
-    abs_path = (workspace_dir / path_str).resolve()
-    if abs_path.exists():
-        return str(abs_path)
-    # Fallback: resolve relative to cwd (repo root when server starts from repo)
-    cwd_path = Path(path_str).resolve()
-    if cwd_path.exists():
-        return str(cwd_path)
+    """Convert a relative path to absolute against the workspace root.
+
+    One that is there only without the blanks around it (they come with a
+    pasted path) is taken without them.
+    """
+    for text in dict.fromkeys((path_str, path_str.strip())):
+        if not _is_looked_for(text):
+            continue
+        # The workspace first, then the start folder (the repo root when the server starts from the repo).
+        for place in (workspace_dir / text, Path(text)):
+            try:
+                place = place.resolve()
+                if place.exists():
+                    return str(place)
+            except OSError:
+                # Longer than a file name can be: data, not a path.
+                continue
     return path_str
 
 
-def _leads_nowhere(value: Any) -> bool:
+def _is_not_found(text: str) -> bool:
+    return _is_looked_for(text) and not os.path.isabs(text)
+
+
+def _leads_nowhere(value: Any, shape: str, *, declared: bool) -> bool:
     """Whether a file input that :func:`resolve_file_paths` has seen still holds a relative path: no such file is there.
 
-    Data written into the field itself (JSON, several lines) is no path.
+    Where the class has *declared* the shape of the text, each path in it
+    counts. Otherwise the value is one path or a list of them; an address, a
+    full path (either may hold a comma) and data written into the field itself
+    (JSON, several lines) are none that was looked for. The shapes that allow
+    plain data as well (``path``, ``json``) never tell.
     """
-    return any(
-        isinstance(text, str)
-        and _is_looked_for(text)
-        and not Path(text).is_absolute()
-        and "\n" not in text
-        and text.lstrip()[:1] not in ("[", "{")
-        for text in (value if isinstance(value, (list, tuple)) else (value,))
-    )
+    if shape in ("path", "json"):
+        return False
+    texts = [text for text in (value if isinstance(value, (list, tuple)) else (value,)) if isinstance(text, str)]
+    if not declared:
+        texts = [
+            text for text in texts
+            if _is_not_found(text.strip()) and "\n" not in text and text.lstrip()[:1] not in ("[", "{")
+        ]
+    return any(_is_not_found(path.strip()) for text in texts for path in paths_in(text, shape) or [text])
 
 
 def values_read_for_key(
@@ -508,18 +539,17 @@ def values_read_for_key(
     cannot be looked up. Without the file the key could only hold its name,
     and a result found or stored under that would say nothing about the file:
     it may be there a moment later, and it may have been there before. The
-    step runs, and says itself what it misses. A folder the node writes to
-    need not be there.
+    step runs, and says itself what it misses.
     """
     try:
         read = dict(resolve_file_paths(workspace_dir, node_class, values))
     except (OSError, RuntimeError, ValueError):
         # RuntimeError: a link that leads in a circle, before Python 3.13.
         return None
-    roles = directory_input_roles(node_type, node_class)
+    in_texts = text_shapes(node_class)
     if any(
-        _leads_nowhere(read.get(name)) and not writes_to_directory(name, *roles)
-        for name in file_parameter_names(node_class)
+        _leads_nowhere(read.get(name), shape, declared=name in in_texts)
+        for name, shape in _looked_up_texts(node_class).items()
     ):
         return None
     declared = declared_input_types(node_class) or {}
@@ -533,6 +563,36 @@ def values_read_for_key(
             elif isinstance(value, (list, tuple)):
                 read[name] = [_bare_folder_as_path(item) if isinstance(item, str) else item for item in value]
     return read
+
+
+def files_read_besides(node_class: Any, values: dict[str, Any]) -> list[str]:
+    """The files a step reads that no value of *values* is the path of, for its cache key.
+
+    *values* are those of :func:`values_read_for_key`. The files are the ones
+    inside a longer text, a list of paths in a file input included, the ones
+    next to an input and those the class lists itself (``FILES_IN_TEXT``,
+    ``FILES_BESIDE`` and ``OTHER_FILES_READ`` of
+    :class:`~bionodulo.nodes.base.BaseNode`). Some may not be there: only a
+    file that is counts for the key.
+    """
+    shapes = dict.fromkeys(sorted(file_parameter_names(node_class)), "list") | text_shapes(node_class)
+    found = [path for name, shape in shapes.items() for path in paths_in(values.get(name), shape)]
+    # A name with neither a folder nor an ending is a word of the text: a field
+    # may hold thousands of them, and each would be looked for.
+    found = [path for path in found if "/" in path or os.sep in path or "." in path]
+    for name, endings in (getattr(node_class, "FILES_BESIDE", None) or {}).items():
+        found += beside(values.get(name), endings)
+    others = getattr(node_class, "OTHER_FILES_READ", None)
+    if others is not None:
+        found += map(str, others(dict(values)))
+    # A path that is a value is in the key already, also with a blank around it.
+    held = {
+        item.strip()
+        for value in values.values()
+        for item in (value if isinstance(value, (list, tuple)) else (value,))
+        if isinstance(item, str)
+    }
+    return [path for path in dict.fromkeys(found) if path not in held]
 
 
 def _bare_folder_as_path(text: str) -> str:

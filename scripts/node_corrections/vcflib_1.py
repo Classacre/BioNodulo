@@ -212,6 +212,8 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
                        "already there are replaced.",
     },
     "vcflib_vcffilter": {
+        # With a region the file is read through its tabix index.
+        "members": 'FILES_BESIDE = {"input": (".tbi",)}',
         "inputs": {
             "info_filter": {"description": "a filter on the INFO fields of records, such as DP > 10; removes alleles that do "
                                            "not pass. This or genotype_filter is needed"},

@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-import csv
 import json
 import math
 import os
 import re
-from collections.abc import Iterable, Mapping
+from collections import Counter
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
 
 from bionodulo.nodes.base import BaseNode
+
+from .table_rows import Row, WholeTable, cell_texts, read_rows, read_whole_table, row_text, take_mark
 
 
 PYTHON_VERSION = "3.12.13"
@@ -123,30 +126,68 @@ def output_delimiter_and_extension(output_type: Any, *input_paths: str | Path) -
     return (",", ".csv") if all_csv else ("\t", ".tsv")
 
 
-def read_table(path: str | Path, delimiter: str) -> tuple[list[str], list[dict[str, str]]]:
+def check_header(fieldnames: Sequence[str], path: Path) -> None:
+    if not fieldnames or any(not name for name in fieldnames):
+        raise ValueError(f"Table header contains an empty column name: {path}")
+    check_unique(fieldnames, fieldnames)
+
+
+def check_unique(fieldnames: Sequence[str], columns: Iterable[str]) -> None:
+    """Raise when the header has one of *columns* twice, since a name then does not tell which of them is meant."""
+    counts = Counter(fieldnames)
+    duplicates = sorted({name for name in columns if counts[name] > 1})
+    if duplicates:
+        raise ValueError(f"Table header contains duplicate column(s): {', '.join(duplicates)}")
+
+
+def data_rows(rows: Iterable[Row], width: int, *, fill: bool = False) -> Iterator[Row]:
+    """The rows below a header of *width* cells, up to a provenance footer.
+
+    With *fill* a row may lack cells at its end, which are empty then, and may
+    have empty ones too many.
+    """
+    for row in rows:
+        cells = row.cells
+        if not cells:
+            continue
+        if cells[0].lstrip().startswith("<!--"):
+            break  # provenance footer: everything from the marker on is metadata
+        if len(cells) != width and not (fill and not any(cells[width:])):
+            raise ValueError(f"Table row {row.number} has {len(cells)} fields; expected {width}")
+        yield row
+
+
+def read_table(path: str | Path, delimiter: str, *, fill: bool = False) -> tuple[list[str], list[dict[str, str]]]:
+    """The header and the rows of a table, each cell with the text it has in the file (see table_rows.Cell).
+
+    With *fill* the header may have an empty or a repeated name, for a step
+    that checks the columns it uses with check_unique, and see data_rows.
+    """
     input_path = Path(path)
     with input_path.open(newline="", encoding="utf-8") as handle:
-        reader = csv.reader(handle, delimiter=delimiter)
-        try:
-            fieldnames = next(reader)
-        except StopIteration as exc:
-            raise ValueError(f"Table is empty: {input_path}") from exc
-        if not fieldnames or any(not name for name in fieldnames):
-            raise ValueError(f"Table header contains an empty column name: {input_path}")
-        duplicates = sorted({name for name in fieldnames if fieldnames.count(name) > 1})
-        if duplicates:
-            raise ValueError(f"Table header contains duplicate column(s): {', '.join(duplicates)}")
+        take_mark(handle)
+        rows = read_rows(handle, delimiter)
+        header = next(rows, None)
+        if header is None:
+            raise ValueError(f"Table is empty: {input_path}")
+        fieldnames = cell_texts(header, delimiter)
+        if not fill:
+            check_header(fieldnames, input_path)
+        records = []
+        for row in data_rows(rows, len(fieldnames), fill=fill):
+            cells = cell_texts(row, delimiter)
+            cells = [*cells, *[""] * (len(fieldnames) - len(cells))]
+            records.append(dict(zip(fieldnames, cells, strict=False)))
+    return fieldnames, records
 
-        rows: list[dict[str, str]] = []
-        for line_number, values in enumerate(reader, start=2):
-            if not values:
-                continue
-            if values[0].lstrip().startswith("<!--"):
-                break  # provenance footer: everything from the marker on is metadata
-            if len(values) != len(fieldnames):
-                raise ValueError(f"Table row {line_number} has {len(values)} fields; expected {len(fieldnames)}")
-            rows.append(dict(zip(fieldnames, values, strict=True)))
-    return fieldnames, rows
+
+def read_checked_table(path: Path, delimiter: str) -> WholeTable:
+    """A table to hand on rows of, with the checks of read_table."""
+    table = read_whole_table(path, delimiter)
+    if table.header is None:
+        raise ValueError(f"Table is empty: {path}")
+    check_header(table.header.cells, path)
+    return replace(table, rows=list(data_rows(table.rows, len(table.header.cells))))
 
 
 def write_table(
@@ -154,23 +195,22 @@ def write_table(
     fieldnames: list[str],
     rows: Iterable[Mapping[str, Any]],
     delimiter: str,
+    *,
+    mark: str = "",
 ) -> None:
+    """Write a table of new rows. A cell that came from a table with the same *delimiter* keeps the text it had there.
+
+    *mark* is the byte order mark of the table the rows come from (table_mark).
+    """
     if not fieldnames:
         raise ValueError("Output table must contain at least one column")
     if len(fieldnames) != len(set(fieldnames)):
         raise ValueError("Output table column names must be unique")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=fieldnames,
-            delimiter=delimiter,
-            extrasaction="ignore",
-            lineterminator="\n",
-        )
-        writer.writeheader()
+        handle.write(mark + row_text(fieldnames, delimiter))
         for row in rows:
-            writer.writerow({name: format_scalar(row.get(name, "")) for name in fieldnames})
+            handle.write(row_text([format_scalar(row.get(name, "")) for name in fieldnames], delimiter))
 
 
 def append_table_footer(path: Path, notes: Iterable[str]) -> None:
@@ -183,7 +223,7 @@ def append_table_footer(path: Path, notes: Iterable[str]) -> None:
     notes_list = [note for note in notes if note]
     if not notes_list:
         return
-    with path.open("a", encoding="utf-8") as handle:
+    with path.open("a", newline="\n", encoding="utf-8") as handle:
         for note in notes_list:
             handle.write(f"<!-- {note} -->\n")
 
@@ -206,9 +246,24 @@ def parse_rename_map(value: Any) -> dict[str, str]:
     return mapping
 
 
+class NumberAsWritten(float):
+    """A number from JSON that goes into a table as it is written there: 1.10 is not made 1.1."""
+
+    text: str
+
+    def __new__(cls, text: str) -> NumberAsWritten:
+        number = super().__new__(cls, text)
+        number.text = text
+        return number
+
+
 def format_scalar(value: Any) -> str:
     if value is None:
         return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, NumberAsWritten):
+        return value.text
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return str(value)
@@ -255,6 +310,10 @@ def fieldnames_from_records(records: list[dict[str, Any]]) -> list[str]:
     return fieldnames
 
 
+def _load_json(text: str) -> Any:
+    return json.loads(text, parse_float=NumberAsWritten, parse_constant=NumberAsWritten)
+
+
 def read_records(path: str | Path, input_format: str) -> tuple[list[str], list[dict[str, Any]]]:
     if input_format in {"csv", "tsv"}:
         fieldnames, rows = read_table(path, "," if input_format == "csv" else "\t")
@@ -267,7 +326,7 @@ def read_records(path: str | Path, input_format: str) -> tuple[list[str], list[d
             if not text:
                 continue
             try:
-                item = json.loads(text)
+                item = _load_json(text)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"JSONL line {line_number} is not valid JSON: {exc}") from exc
             if not isinstance(item, dict):
@@ -275,7 +334,7 @@ def read_records(path: str | Path, input_format: str) -> tuple[list[str], list[d
             records.append(dict(item))
         return fieldnames_from_records(records), records
 
-    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    payload = _load_json(Path(path).read_text(encoding="utf-8"))
     if isinstance(payload, dict) and isinstance(payload.get("rows"), list):
         payload = payload["rows"]
     elif isinstance(payload, dict):
@@ -291,20 +350,23 @@ def write_records(
     output_format: str,
     fieldnames: list[str],
     records: list[dict[str, Any]],
+    *,
+    mark: str = "",
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if output_format == "json":
-        path.write_text(json.dumps(records, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+        path.write_text(json.dumps(records, indent=2, ensure_ascii=True) + "\n", encoding="utf-8", newline="\n")
         return
     if output_format == "jsonl":
         path.write_text(
             "".join(json.dumps(record, ensure_ascii=True) + "\n" for record in records),
             encoding="utf-8",
+            newline="\n",
         )
         return
     if not fieldnames:
         raise ValueError("Cannot write headerless CSV/TSV from records with no fields")
-    write_table(path, fieldnames, records, "," if output_format == "csv" else "\t")
+    write_table(path, fieldnames, records, "," if output_format == "csv" else "\t", mark=mark)
 
 
 def safe_output_stem(value: Any, *, fallback: str) -> str:

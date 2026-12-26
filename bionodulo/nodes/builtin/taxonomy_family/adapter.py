@@ -169,6 +169,8 @@ class _MagicBlastContract(ToolsIUCCommandContract):
         "spliced alignments",
         "BLAST mapper",
     ]
+    # A BLAST database is named by what its files begin with.
+    FILES_BESIDE = {"database": (".*",)}
     RETURN_TYPES = ("BAM", "FILE")
     RETURN_NAMES = ("output", "output_unaligned")
     REQUIRED_EXECUTABLES = ["magicblast", "samtools", "gunzip"]
@@ -510,6 +512,8 @@ class _BMTaggerContract(ToolsIUCCommandContract):
         "metagenomics contamination",
         "Best Match Tagger",
     ]
+    # A prepared reference is named by what its files begin with.
+    FILES_BESIDE = {"reference": (".*",)}
     RETURN_TYPES = ("FASTQ", "FASTQ")
     RETURN_NAMES = ("out_single", "out_pair")
     REQUIRED_EXECUTABLES = ["bmtagger.sh", "extract_fullseq", "bmtool", "srprism", "makeblastdb", "gunzip"]

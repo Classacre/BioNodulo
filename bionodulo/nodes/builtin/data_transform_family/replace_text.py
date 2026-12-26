@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .adapter import PythonDataTransformNode, node_output_dir, path_value, validate_int
+from .table_rows import line_end
 
 
 OUTPUT_EXTENSION_PATTERN = re.compile(r"^\.[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -22,6 +23,7 @@ class ReplaceTextNode(PythonDataTransformNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("replaced_file",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/re.html#re.sub"
+    CACHE_VERSION = "2.0.0-line-ends-as-they-are"
     UPSTREAM_SOURCE = "Lib/re; pathlib UTF-8 text I/O"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
@@ -109,9 +111,15 @@ class ReplaceTextNode(PythonDataTransformNode):
             replacement_value = replacement
         else:
             replacement_value = literal_replacement
-        with input_path.open("r", encoding="utf-8") as source, output_path.open("w", encoding="utf-8") as target:
+        with (
+            input_path.open(newline="", encoding="utf-8") as source,
+            output_path.open("w", newline="", encoding="utf-8") as target,
+        ):
             for line in source:
-                replaced, count = compiled.subn(replacement_value, line, count=limit)
+                # To the pattern every line ends with \n; the line that is written keeps the end it has in the file.
+                end = line_end(line)
+                read = line.removesuffix(end) + "\n" if end else line
+                replaced, count = compiled.subn(replacement_value, read, count=limit)
                 if count or not bool(kwargs.get("affected_lines_only", False)):
-                    target.write(replaced)
+                    target.write(replaced.removesuffix("\n") + end if end and replaced.endswith("\n") else replaced)
         return (str(output_path),)

@@ -311,6 +311,11 @@ class _CatClassifyBaseContract(_CatBaseContract):
         return str(inputs.get("database_folder", "") or ""), str(inputs.get("taxonomy_folder", "") or "")
 
     @classmethod
+    def OTHER_FILES_READ(cls, inputs: dict[str, Any]) -> list[str]:
+        """The folders beside cat_db.txt: in history mode the database is found through that file."""
+        return list(cls._database_paths(inputs)) if cls._db_src(inputs) == "history" else []
+
+    @classmethod
     def _range_value(cls, inputs: dict[str, Any]) -> Any:
         return inputs.get("range", cls.DEFAULT_RANGE)
 
@@ -1420,7 +1425,11 @@ class _CawlignContract(ToolsIUCCommandContract):
                     {
                         "default": "BLOSUM62",
                         "options": cls.BUILTIN_MATRIX_OPTIONS,
-                        "description": "Built-in scoring matrix name or custom matrix file",
+                        "options_when": {"scoring_matrix_source": ["builtin"]},
+                        "description": (
+                            "One of cawlign's own matrices when scoring_matrix_source is builtin; "
+                            "your matrix file when it is history"
+                        ),
                     },
                 ),
                 "local_alignment": ("STRING", {"default": "trim", "options": cls.LOCAL_ALIGNMENT_OPTIONS}),

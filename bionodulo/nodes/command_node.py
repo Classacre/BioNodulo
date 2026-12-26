@@ -16,7 +16,7 @@ import shutil
 import sys
 import tempfile
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import Any, ClassVar, Optional, Union
@@ -173,26 +173,31 @@ class _Rendering:
 _RENDERING: contextvars.ContextVar[_Rendering | None] = contextvars.ContextVar("command_rendering", default=None)
 
 
-def _shown_shell_command(cmd: list[str]) -> str:
+def _shown_shell_command(cmd: list[str], known: Sequence[str] | None = None) -> str:
     """The command line ``_shell_join`` writes, as it is shown in logs and error messages.
 
     The arguments of each command are masked before they are quoted
     (``redact_argument_list``): once ``--user=alice:two words`` reads
     ``'--user=alice:two words'``, the text rules no longer find its password.
-    A separator that came from a value is an argument, as in the joined line.
+    ``known`` holds the same tokens with the values of the node's secret
+    parameters masked (``redact_known_values``), for the same reason: in double
+    quotes ``it's$x`` reads ``"it's\\$x"``. A separator that came from a value is
+    an argument, as in the joined line.
     """
     shown: list[str] = []
     command: list[str] = []
-    for token in [*cmd, ";"]:
+    readable: list[str] = []
+    for token, masked_token in [*zip(cmd, known or cmd), (";", ";")]:
         if token not in _COMMAND_SEPARATORS or isinstance(token, ValueText):
             command.append(token)
+            readable.append(masked_token)
             continue
         shown += [
             masked if _written_bare(argument) else quote_shown_argument(masked)
-            for argument, masked in zip(command, redact_argument_list(command))
+            for argument, masked in zip(command, redact_argument_list(readable))
         ]
         shown.append(token)
-        command = []
+        command, readable = [], []
     return " ".join(shown[:-1])
 
 
@@ -335,7 +340,8 @@ def _render_once(
             command = [
                 ValueText(part) if (call, position) in quote else part for position, part in enumerate(command)
             ]
-            shown = _shown_shell_command(command)
+            ordinary = ORDINARY_VALUES_UNDER_SECRET_NAMES.get(getattr(node_class, "NODE_ID", ""), ())
+            shown = _shown_shell_command(command, redact_known_values(command, marked, ordinary=ordinary))
             command = _shell_join(command)
     finally:
         _RENDERING.reset(token)
@@ -1004,7 +1010,8 @@ class CommandNode(BaseNode):
             # around it; a value this step passes as a plain argument only the
             # values themselves tell, as in the dry run's preview. Masked
             # first, so what is shown, logged and quoted afterwards holds no
-            # value of a secret parameter. The process gets ``cmd`` as it is.
+            # value of a secret parameter (in the line of a shell node's list
+            # it is masked already). The process gets ``cmd`` as it is.
             ordinary = ORDINARY_VALUES_UNDER_SECRET_NAMES.get(self.__class__.NODE_ID, ())
             known = redact_known_values(shown_cmd or cmd, kwargs, ordinary=ordinary)
             shown_line = known if isinstance(known, str) else display_command(known)

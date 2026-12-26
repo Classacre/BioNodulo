@@ -319,9 +319,15 @@ its environment.
 A node's cache key (`CacheStore.compute_key` in
 `bionodulo/execution/cache.py`) covers its type, parameters, inputs, the keys
 of the nodes it reads from and what its input files and folders hold, never
-where they are or when they were written. A file is keyed by its size and a
-hash of its first, middle and last MiB (`fast`, the default) or of all its
-bytes (`strong`).
+where they are or when they were written. A file is keyed by a hash of all its
+bytes (`strong`). In the default setting (`fast`) that holds up to 64 MiB
+(`WHOLE_FILE_LIMIT`); a larger file is keyed by its size and a hash of its
+first, middle and last MiB, so an edit between them that keeps the size is not
+seen. Read from an NVMe disk without the help of the system's cache, 16 MiB
+take 0.02 s, 64 MiB 0.08 s and 256 MiB 0.33 s; a network disk of 125 MB/s needs
+0.5 s for 64 MiB. Every step that reads the file pays this on every run, a
+cached one too, so the files of one step are read whole up to 1 GiB together
+(`WHOLE_FILES_LIMIT`) and sampled beyond it.
 
 The files are the ones the step opens, not the ones the text of an input
 names from the folder the app was started in (the desktop app starts the
@@ -336,11 +342,35 @@ steps that work in the app's own Python do. When a file input holds a relative
 path that leads nowhere, the step gets no key: it runs, and what it says about
 the missing file is never replaced by an older result.
 
-A value that is not itself a path stands in the key as it is written. The key
-does not see a file that is named inside a longer text (a list with commas in
-one text field, JSON text, `table.tsv:column`, a command line), one that is
-named in a file the step reads, or one that lies beside an input (an index
-next to a BAM file): when only such a file changed, force the step.
+One rule decides which inputs are file inputs (`file_parameter_names`, the same
+types the check of the app's own files asks about): every type that names a
+place, a union with such a member included. An input that takes a value of any
+kind (`ANY`) is none, nor is a folder the step writes to, whose name is one in
+the step's own folder. A name with no folder in front of it stays as it is,
+because it is the default of many inputs that the tool finds by itself
+(`BLOSUM62`). A path that is there only without the blanks around it is read
+without them.
+
+A file input may hold several paths with commas or line breaks between them.
+For any other file it reads a node class says so
+(`bionodulo/core/files_read.py`, read by `files_read_besides`):
+
+- `FILES_IN_TEXT` names the inputs that hold a path inside a longer text, each
+  with the shape of the text: `table.tsv:column`, a list in a text field, JSON,
+  a command line. A relative path in it is looked for in the workspace too, and
+  written in full into the text the step gets; only a command line or a script
+  is handed on as it is written.
+- `FILES_BESIDE` names the inputs next to whose file the step reads others: the
+  index of an alignment or a reference, or the files of a database that is
+  named by what they begin with. A tool that makes a missing index itself has no
+  entry, because its step would run once more after it did.
+- `OTHER_FILES_READ` lists the rest, such as the files a sheet or a settings
+  file names.
+
+The content of each of these files is part of the key. What the key still does
+not see: a file that only a script opens (one an R script reads by a name of its
+own, or that a command finds with a wildcard), and an index the tool made beside
+an input. When only such a file changed, force the step.
 
 A folder is keyed by a sorted manifest: the relative name and size of each
 file, the first 20,000 files listed and the number of files counted, with the
@@ -350,7 +380,7 @@ sub-folder has the same key: a checkpoint in object storage holds files only,
 and a folder restored from it after a spot reclaim comes back without its
 empty sub-folders. A link to a folder is walked like a sub-folder, except one
 that leads back to a folder it lies in. In `fast` mode the first 1,000 files of
-the walk are also sampled like a single file, within 32 MiB of reads; in
+the walk are also sampled (first, middle and last MiB), within 32 MiB of reads; in
 `strong` mode every listed file is hashed whole. Modification times are not
 used, so a folder downloaded again with the same bytes (a cloud run retried
 after its machine was reclaimed) keeps its key and the finished steps are
@@ -658,7 +688,8 @@ settings and config files (`_APP_STATE_FILE_NAMES` and
 `workspace_secret_files` in `bionodulo/core/paths.py`). Before a step runs,
 the engine reads every text its inputs hold, at any depth and in any shape (a
 list, a mapping's keys and values, JSON text, a `file:` address, a path
-object, the pieces of a list written as one text) and whatever the input's
+object, the pieces of a list written as one text, the path in a text such as
+`table.tsv:column` that the node class declares) and whatever the input's
 declared type, and asks of each the places a reader opens for it: from the
 workspace, from the server's working folder, from the step's own folder,
 trimmed and with `~` expanded. The step fails, naming the input, when one of
@@ -890,7 +921,11 @@ a mask may stand a line or two earlier than it was. A key that ends in lines
 whose beginning was cut off is hidden up to its end. A JSON object or list
 inside a line (`2026-01-01 INFO {"name": "API_KEY", "value": "x"}`) is read
 member by member with the name rule, also one that is cut off, and what stands
-around it stays as it is. This holds for what the
+around it stays as it is. The same goes for an object that a program prints in
+another way: as a Python dictionary (`{'name': 'API_KEY', 'value': 'x'}`), in
+escaped quotes (`msg="{\"name\":...}"`), over several lines, or with a raw tab
+in a string. There each value is masked in its place, and a value that goes
+over several lines leaves as many lines with `***`. This holds for what the
 assistant's model reads of a log and for what an MCP host reads of a run
 (`mask_run`, below); the person sees the lines as the tool printed them. Three
 limits: a value whose name stands on the page before is shown; so is a page
@@ -1052,7 +1087,12 @@ which hold for a shell string and for the text inside one argument:
   block, or a name/value pair in YAML text (`- name: DB_PASSWORD` with `value: x`
   below it);
 - a text whose line ends are written as `\n`, as Python prints a text inside an
-  error, is read as one line;
+  error, is read as one line, except for a JSON object in it;
+- a name/value pair is read out of JSON and of what Python prints as a dictionary,
+  not out of what JavaScript (`{ name: 'API_KEY', value: 'x' }`), Java
+  (`{name=API_KEY, value=x}`) or the class of a Python object
+  (`EnvVar(name='API_KEY', value='x')`) prints, nor out of an object that follows a
+  masked word without a blank (`Cookie: a=b{"name": ...}`);
 - a program is not found behind a logger's name or another word that is not
   listed (`INFO:root:mysql -px`, `Failed to run mysql -px`), nor behind a prompt
   whose folder holds a blank;
@@ -1145,7 +1185,12 @@ which can hold a key. The editor turns the sentence into a row of its own
 (`addressIssue` in `web/src/features/issues/engineIssues.ts`);
 `tests/fixtures/address_messages.json` keeps the two in step. A step whose type
 was withdrawn (`DEPRECATED`) becomes a row the same way (`withdrawnIssue`,
-`tests/fixtures/withdrawn_steps.json`), always as a warning.
+`tests/fixtures/withdrawn_steps.json`), always as a warning. So does a number
+field that holds a text on which the step would stop, such as "50" in an older
+workflow (`_warn_of_texts_for_numbers`, `textForNumberIssue`,
+`tests/fixtures/number_texts.json`): many steps read a number from a text, so
+the step's own check is asked, with the names of its files but not their
+folders.
 
 In the hosted editor every row of a sample sheet is saved into the tab's own
 cloud workflow and submitted against that revision. `CloudSaveQueue.hold` keeps
@@ -1560,6 +1605,13 @@ package for `desktop_get_run`, `desktop_get_run_logs`, `get_run_status` and
 `get_run_status`, `get_run_events` and the run of `open_bionodulo`.
 `get_run_outputs` keeps its download links whole, since a masked link does not
 open. The resource `bionodulo://runs` lists runs without their logs and inputs.
+Masking takes time with the length of a line, so no reader gets one without a
+limit: the assistant reads the last 256 kB of a run's files, the website keeps
+1 MiB of the log text of a run, and `desktop_get_run_logs`, whose page counts
+lines and not bytes, cuts a line at 65,536 characters and says how many are
+missing. It masks the page first and cuts then, since the end of a long line
+may say that the next lines hold a credential; the application reads at most
+2 MiB of a file.
 `desktop_submit_run` refuses a run parameter that holds only `***`, except in a
 dry run: the engine does not judge run parameters.
 

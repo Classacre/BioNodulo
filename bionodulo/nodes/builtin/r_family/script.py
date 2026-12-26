@@ -23,6 +23,7 @@ class RScriptNode(CommandNode):
         "itself; name any other it loads under r_packages."
     )
     SEARCH_ALIASES = ["BioNodulo builtin", "R", "Rscript", "custom script"]
+    FILES_IN_TEXT = {"args": "words"}
     RETURN_TYPES = ("DIRECTORY",)
     RETURN_NAMES = ("output_dir",)
     REQUIRED_EXECUTABLES = ["Rscript"]
