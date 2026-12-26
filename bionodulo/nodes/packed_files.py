@@ -466,7 +466,9 @@ def packed_files_in(folder: str | Path, *, leave_out: str = "") -> dict[str, str
     besides = f". It lies in the folder {folder}: a file that does not belong there can be taken out"
     seen = {os.path.realpath(leave_out)} if leave_out else set()
     count = 0
+    reading = _READING.get() or Reading()
     for root, folders, files in os.walk(folder, followlinks=True):
+        reading.stop_if_asked()
         real = os.path.realpath(root)
         if real in seen:
             folders.clear()
@@ -476,7 +478,7 @@ def packed_files_in(folder: str | Path, *, leave_out: str = "") -> dict[str, str
         count += len(folders) + len(files)
         found.update((os.path.join(root, name), besides) for name in sorted(files) if name.lower().endswith(_PACKED_ENDINGS))
         if count > DIRECTORY_COUNT_CEILING:
-            (_READING.get() or Reading()).log(
+            reading.log(
                 "warn",
                 f"{folder} holds more than {DIRECTORY_COUNT_CEILING:,} files. Nobody looked whether every packed file in it "
                 "is complete",

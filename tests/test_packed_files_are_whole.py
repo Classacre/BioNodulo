@@ -496,6 +496,28 @@ def test_a_whole_pair_is_read_once_in_all_runs_and_its_copy_never(
     assert sorted(read) == ["r_1.fq.gz", "r_2.fq.gz"]
 
 
+def test_the_copy_of_an_input_step_is_not_read_inside_a_group_either(
+    engine: WorkflowExecutor, tmp_path: Path, read: list[str]
+) -> None:
+    """There it comes in through a port, as what a person typed on the port does."""
+    group = {
+        "id": "g", "type": "subgraph", "outputs": {}, "params": {
+            "workflow": {"nodes": [node("align", "tool")], "edges": []}, "output_ports": [],
+            "input_ports": [
+                {"name": name, "innerNodeId": "align", "innerSlot": name} for name in ("reads", "folder", "file")
+            ],
+        },
+    }
+    path = _whole(tmp_path / "data")
+    nodes = [node("in", "input_fastq", reads=[str(path)]), node("dir", "input_directory", directory=str(path.parent)), group]
+    links = [edge("in", "g", "reads", "reads"), edge("dir", "g", "folder", "directory")]
+    result = _run(engine, *nodes, edges=links)
+    assert result["status"] == "completed" and Tool.ran == ["align"], result
+    assert read == [path.name]
+    group["params"]["file"] = str(_broken(tmp_path))
+    assert "cut_2.fq.gz could not be read" in str(_run(engine, *nodes, edges=links, run_id="s")["node_results"]["g"])
+
+
 def test_a_file_that_changed_between_two_runs(engine: WorkflowExecutor, tmp_path: Path) -> None:
     path = _whole(tmp_path)
     flow = [node("in", "input_fastq", reads=[str(path)]), node("align", "tool")]
@@ -565,6 +587,13 @@ def test_stop_ends_the_reading_of_a_large_file(engine: WorkflowExecutor, tmp_pat
     assert asyncio.run(main())["status"] == "cancelled"
     assert Tool.ran == []
     assert not [thread.name for thread in threading.enumerate() if thread.name.startswith("packed-file") and thread.name not in before]
+
+
+def test_stop_ends_the_walk_through_a_folder(tmp_path: Path) -> None:
+    _whole(tmp_path / "a" / "b")
+    asked = iter([False, False, True])
+    with reading_for(Reading(stopped=lambda: next(asked))), pytest.raises(NodeCancelledError):
+        packed_files.packed_files_in(tmp_path)
 
 
 def test_stop_also_ends_the_check_a_step_makes_by_itself(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

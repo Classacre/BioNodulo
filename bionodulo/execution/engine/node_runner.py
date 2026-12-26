@@ -1007,10 +1007,18 @@ async def check_files_brought_in(state: RunState, step: NodeStep) -> None:
             linked.add(port)
 
     def check() -> None:
-        require_whole(files_brought_in(
-            state.executor.workspace_dir, node_class, step.params, linked,
-            node_type=step.node_type,
-        ))
+        executor, ctx = state.executor, step.context()
+        try:
+            require_whole(files_brought_in(
+                executor.workspace_dir, node_class, step.params, linked, node_type=step.node_type
+            ))
+        except ValueError:
+            # A place the step may not read at all is the first thing to say.
+            refuse_app_files(
+                executor.workspace_dir, node_class, step.params, executor.settings, ctx.node_dir,
+                node_type=step.node_type, stop=ctx.cancel_event.is_set,
+            )
+            raise
 
     await asyncio.to_thread(check)
 
