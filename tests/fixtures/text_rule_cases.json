@@ -1292,6 +1292,236 @@
     "INFO ",
     " end"
    ]
+  },
+  {
+   "why": "a pair as Node prints it",
+   "text": "sent { name: 'API_KEY', value: 'aaaa1111' } in 3 ms",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "{ name: 'API_KEY', value: '***' }"
+   ],
+   "around": [
+    "sent { name: 'API_KEY', value: '",
+    "' } in 3 ms"
+   ]
+  },
+  {
+   "why": "the same with the value first and a member without a value",
+   "text": "{ value: 'aaaa1111', name: 'API_KEY', from: undefined }",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "name: 'API_KEY', from: undefined }"
+   ]
+  },
+  {
+   "why": "a list of Node over several lines, of which one names a secret",
+   "text": "env: [\n  { name: 'THREADS', value: '4' },\n  {\n    name: 'API_KEY',\n    value: 'a long aaaa1111\\n' +\n      'and bbbb2222'\n  }\n]",
+   "hidden": [
+    "aaaa1111",
+    "bbbb2222"
+   ],
+   "kept": [
+    "{ name: 'THREADS', value: '4' }",
+    "'***' +\n      '***'"
+   ],
+   "around": [
+    "env: [\n",
+    "\n  }\n]"
+   ]
+  },
+  {
+   "why": "a time, a function and a quoted name between the members",
+   "text": "{ 'x-id': 7, name: 'API_KEY', at: 2026-01-01T10:00:00.000Z, run: [Function: run], value: `it's \"aaaa1111` }",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "{ 'x-id': 7, name: 'API_KEY', at: 2026-01-01T10:00:00.000Z, run: [Function: run], value: `***` }"
+   ]
+  },
+  {
+   "why": "an object of Node in a quoted text",
+   "text": "msg=\"{ name: \\\"API_KEY\\\", value: \\\"aaaa1111\\\" }\" end",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "\\\"API_KEY\\\""
+   ],
+   "around": [
+    "msg=\"{ name: \\\"API_KEY\\\", value: ",
+    "}\" end"
+   ]
+  },
+  {
+   "why": "a number beside the name of a secret in Node",
+   "text": "{ name: 'DB_PASSWORD', value: 11112222 }",
+   "hidden": [
+    "11112222"
+   ],
+   "kept": [
+    "name: 'DB_PASSWORD'"
+   ]
+  },
+  {
+   "why": "a pair as Java prints a map",
+   "text": "env {name=API_KEY, value=aaaa1111} sent",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "{name=API_KEY, value=***}"
+   ],
+   "around": [
+    "env {name=API_KEY, value=",
+    "} sent"
+   ]
+  },
+  {
+   "why": "maps of Java in a list, a comma and a blank in the value",
+   "text": "[{name=THREADS, value=4}, {value=aaaa1111,b bbbb2222, name=DB_PASSWORD, at=10:00:00}]",
+   "hidden": [
+    "aaaa1111",
+    "bbbb2222"
+   ],
+   "kept": [
+    "{name=THREADS, value=4}",
+    "name=DB_PASSWORD, at=10:00:00}]"
+   ]
+  },
+  {
+   "why": "a quote in a value of Java",
+   "text": "{name=API_KEY, value=ab'aaaa1111, n=1}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    ", n=1}"
+   ]
+  },
+  {
+   "why": "a class of Java with quoted values",
+   "text": "EnvVar{name='API_KEY', value='aaaa1111'}",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "EnvVar{name='API_KEY', value='***'}"
+   ]
+  },
+  {
+   "why": "a record and a data class, whose values have no quotes",
+   "text": "EnvVar[name=API_KEY, value=aaaa1111] EnvVar(name=API_KEY, value=bbbb2222)",
+   "reader": "log",
+   "hidden": [
+    "aaaa1111",
+    "bbbb2222"
+   ],
+   "kept": [
+    "EnvVar[name=API_KEY, value=***] EnvVar(name=API_KEY, value=***)"
+   ]
+  },
+  {
+   "why": "a pair as a class of Python prints it",
+   "text": "EnvVar(name='API_KEY', value='aaaa1111')",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "EnvVar(name='API_KEY', value='***')"
+   ]
+  },
+  {
+   "why": "classes inside another one",
+   "text": "Container(env=[EnvVar(name='THREADS', value='4'), EnvVar(name='API_KEY', value='aaaa1111', value_from=None)], image='x')",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "EnvVar(name='THREADS', value='4')",
+    "value_from=None)], image='x')"
+   ]
+  },
+  {
+   "why": "a pair as a list of tuples",
+   "text": "[('name', 'API_KEY'), ('value', 'aaaa1111')]",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "[('name', 'API_KEY'), ('value', '***')]"
+   ]
+  },
+  {
+   "why": "the name and the value as one tuple",
+   "text": "args [('threads', '4'), ('API_KEY', 'aaaa1111')] end",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "[('threads', '4'), ('API_KEY', '***')]"
+   ]
+  },
+  {
+   "why": "the headers of a request as tuples of bytes",
+   "text": "[(b'accept', b'text/plain'), (b'authorization', b'aaaa1111')]",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "(b'accept', b'text/plain')"
+   ]
+  },
+  {
+   "why": "a tuple in a log, whose name says less",
+   "text": "[('n', 5), ('auth', 'aaaa1111')]",
+   "reader": "log",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "('n', 5), ('auth', '***')"
+   ]
+  },
+  {
+   "why": "an object of Node in a log is read by its names as JSON is",
+   "text": "{ credentials: { user2: 'aaaa1111' }, step: 'align' }",
+   "reader": "log",
+   "hidden": [
+    "aaaa1111"
+   ],
+   "kept": [
+    "{ credentials: { user2: '***' }, step: 'align' }"
+   ]
+  },
+  {
+   "why": "a pair without a secret in each of these forms",
+   "text": "{ name: 'THREADS', value: '4' } {name=THREADS, value=4} EnvVar(name='THREADS', value='4') [('name', 'THREADS'), ('value', '4')] [('gene', 'aaaa1111')]",
+   "hidden": [],
+   "kept": []
+  },
+  {
+   "why": "a pair whose value is a variable or nothing",
+   "text": "EnvVar(name='API_KEY', value=None) {name=API_KEY, value=$API_KEY} { name: 'API_KEY', value: undefined }",
+   "hidden": [],
+   "kept": []
+  },
+  {
+   "why": "code that builds such a pair",
+   "text": "EnvVar(name='API_KEY', value=os.environ['X']) EnvVar(name=API_KEY, value=key) { name: 'API_KEY', value: process.env.API_KEY }",
+   "reader": "text",
+   "hidden": [],
+   "kept": []
+  },
+  {
+   "why": "a call with a key that names a column",
+   "text": "table.sort(key='gene_id', value='count')",
+   "hidden": [],
+   "kept": []
   }
  ]
 }
