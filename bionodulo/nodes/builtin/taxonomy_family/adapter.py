@@ -127,7 +127,21 @@ class _BrackenEstAbundanceContract(ToolsIUCCommandContract):
                     {
                         "default": "S",
                         "options": cls.LEVELS,
-                        "description": "Taxonomic level to estimate abundance at",
+                        "option_labels": {
+                            "S2": "Subspecies, second level",
+                            "S1": "Subspecies, first level",
+                            "S": "Species",
+                            "G": "Genus",
+                            "F": "Family",
+                            "O": "Order",
+                            "C": "Class",
+                            "P": "Phylum",
+                            "D": "Domain",
+                        },
+                        "description": (
+                            "Taxonomic level the reads are shared out to. S1 and S2 need a database that goes below "
+                            "species"
+                        ),
                     },
                 ),
                 "threshold": (

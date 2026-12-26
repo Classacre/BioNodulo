@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 
+from bionodulo.nodes.builtin._choice_names import WHICH_GENETIC_CODE
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._assembly_typing_contracts import (
     CHEWBBACA_GALAXY1_GIT_COMMIT,
@@ -14,7 +15,10 @@ from bionodulo.nodes.builtin._assembly_typing_contracts import (
 
 # The numbers of the NCBI genetic codes that chewBBACA accepts.
 GENETIC_CODES = (1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16, 21, 22, 23, 24, 25)
-GENETIC_CODES_TEXT = f"NCBI genetic code, one of: {', '.join(map(str, GENETIC_CODES))}"
+GENETIC_CODES_TEXT = (
+    f"NCBI genetic code, one of: {', '.join(map(str, GENETIC_CODES))}. 11 for most bacteria, "
+    f"4 for Mycoplasma and Spiroplasma. {WHICH_GENETIC_CODE}"
+)
 
 
 def _genetic_code_check(value: Any) -> bool | str:
@@ -177,7 +181,23 @@ class _ChewBBACAAlleleCallContract(ChewBBACAContractNode):
                 "size_threshold": ("FLOAT", {"default": "", "min": 0, "max": 1}),
                 "no_inferred": ("BOOLEAN", {"default": False}),
                 "prodigal_mode": ("STRING", {"default": "single", "options": cls.PRODIGAL_MODES}),
-                "mode": ("STRING", {"default": "4", "options": cls.MODES}),
+                "mode": (
+                    "STRING",
+                    {
+                        "default": "4",
+                        "options": cls.MODES,
+                        "option_labels": {
+                            "1": "Exact matches of the DNA only",
+                            "2": "Exact matches of the DNA or the protein",
+                            "3": "Also similar alleles, by minimizer clusters",
+                            "4": "Full search, also for new representative alleles",
+                        },
+                        "description": (
+                            "How far chewBBACA looks for alleles. 1 to 3 are faster and leave alleles unfound "
+                            "without an error; take 4 for a result to compare or publish"
+                        ),
+                    },
+                ),
                 "output_selector": (
                     "STRING_LIST",
                     {"default": [], "options": cls.OUTPUT_OPTIONS, "multiple": True, "display": "checkboxes"},

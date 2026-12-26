@@ -314,7 +314,20 @@ class AmpliCanNode(CommandNode):
                 "scoring_type": ("STRING", {"default": "DNA", "options": ["DNA", "RNA"], "description": "Scoring matrix type"}),
                 "fastq_use": (
                     "STRING",
-                    {"default": "0", "options": ["0", "0.5", "1", "2"], "description": "Forward/reverse FASTQ files to use"},
+                    {
+                        "default": "0",
+                        "options": ["0", "0.5", "1", "2"],
+                        "option_labels": {
+                            "0": "Both files",
+                            "0.5": "Both files; a primer in one read is enough",
+                            "1": "Forward file only",
+                            "2": "Reverse file only",
+                        },
+                        "description": (
+                            "Which FASTQ files count. Leave 0 for pairs of reads; 1 or 2 when one direction is "
+                            "missing or of poor quality"
+                        ),
+                    },
                 ),
                 "primer_dimer": ("INT", {"default": 30, "min": 0, "max": 50, "description": "Primer dimer detection buffer"}),
                 "event_filter": ("BOOLEAN", {"default": True, "description": "Enable off-target read detection"}),

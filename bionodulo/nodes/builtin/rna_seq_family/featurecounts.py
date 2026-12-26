@@ -7,6 +7,7 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._choice_names import WHICH_STRAND
 from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.builtin._wrapped_tool_utils import (
     BIONODULO_BUILTIN_ALIAS,
@@ -108,6 +109,8 @@ class FeatureCountsNode(CommandNode):
     ANNO_SELECT_OPTIONS = ["builtin", "cached", "history"]
     FORMAT_OPTIONS = ["tabdel_short", "tabdel_medium", "tabdel_full"]
     STRAND_OPTIONS = ["0", "1", "2"]
+    # src/readSummary.c, help of -s.
+    STRAND_NAMES = {"0": "Unstranded", "1": "Forward stranded", "2": "Reversely stranded"}
     PAIRED_END_OPTIONS = ["single_end", "PE_individual", "PE_fragments"]
     MULTIFEAT_OPTIONS = ["", "-M", "-O", "-O -M"]
     JUNCTION_OPTIONS = ["", "-J"]
@@ -380,7 +383,8 @@ class FeatureCountsNode(CommandNode):
             return f"format must be one of: {', '.join(cls.FORMAT_OPTIONS)}"
         strand = cls._strand(inputs)
         if strand not in cls.STRAND_OPTIONS:
-            return f"strand_specificity must be one of: {', '.join(cls.STRAND_OPTIONS)}"
+            named = ", ".join(f"{value} = {name}" for value, name in cls.STRAND_NAMES.items())
+            return f"strand_specificity must be one of: {named}"
         for canonical, older, default in cls.ALIASED_INPUTS:
             main = str(inputs.get(canonical) or default)
             alias = str(inputs.get(older) or "")
@@ -497,7 +501,15 @@ class FeatureCountsNode(CommandNode):
                     "STRING",
                     {"default": "tabdel_short", "options": cls.FORMAT_OPTIONS, "description": "Counts table format"},
                 ),
-                "strand_specificity": ("STRING", {"default": "0", "options": cls.STRAND_OPTIONS}),
+                "strand_specificity": (
+                    "STRING",
+                    {
+                        "default": "0",
+                        "options": cls.STRAND_OPTIONS,
+                        "option_labels": cls.STRAND_NAMES,
+                        "description": f"Strand of the library. {WHICH_STRAND}. A wrong choice gives wrong counts without an error",
+                    },
+                ),
                 "include_feature_length_file": ("BOOLEAN", {"default": False}),
                 "gff_feature_type": ("STRING", {"default": "exon", "description": "GFF feature type filter"}),
                 "gff_feature_attribute": (
@@ -532,7 +544,24 @@ class FeatureCountsNode(CommandNode):
                 "splitonly": ("STRING", {"default": "", "options": cls.SPLITONLY_OPTIONS, "advanced": True}),
                 "primary": ("BOOLEAN", {"default": False, "advanced": True}),
                 "ignore_dup": ("BOOLEAN", {"default": False, "advanced": True}),
-                "multifeat": ("STRING", {"default": "", "options": cls.MULTIFEAT_OPTIONS, "advanced": True}),
+                "multifeat": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": cls.MULTIFEAT_OPTIONS,
+                        "option_labels": {
+                            "": "Neither: such reads are not counted",
+                            "-M": "Also reads with several alignments",
+                            "-O": "Also reads that overlap several features",
+                            "-O -M": "Both",
+                        },
+                        "description": (
+                            "Which reads that fit more than one place are counted too. Leave it empty to compare the "
+                            "expression of genes: otherwise one read adds to several of them"
+                        ),
+                        "advanced": True,
+                    },
+                ),
                 "fraction": ("BOOLEAN", {"default": False, "advanced": True}),
                 "count_exon_exon_junction_reads": (
                     "STRING",
@@ -569,8 +598,12 @@ class FeatureCountsNode(CommandNode):
                     {
                         "default": "0",
                         "options": cls.STRAND_OPTIONS,
+                        "option_labels": cls.STRAND_NAMES,
                         "advanced": True,
-                        "description": "Compatibility alias for strand_specificity",
+                        "description": (
+                            f"Older name of strand_specificity, for saved workflows. {WHICH_STRAND}. "
+                            "A wrong choice gives wrong counts without an error"
+                        ),
                     },
                 ),
             },

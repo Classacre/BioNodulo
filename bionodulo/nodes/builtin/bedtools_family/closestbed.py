@@ -32,7 +32,23 @@ class BEDToolsClosestBedNode(BEDToolsStdoutNode):
                 "ties": ("STRING", {"default": "all", "options": list(cls.TIES)}),
                 "strand": ("STRING", {"default": "", "options": ["", "same", "opposite"]}),
                 "distance": ("BOOLEAN", {"default": False}),
-                "distance_mode": ("STRING", {"default": "", "options": list(cls.DISTANCE_MODES)}),
+                "distance_mode": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": list(cls.DISTANCE_MODES),
+                        "option_labels": {
+                            "": "No signed distance",
+                            "ref": "By the reference",
+                            "a": "By the strand of A",
+                            "b": "By the strand of B",
+                        },
+                        "description": (
+                            "What upstream and downstream mean in the signed distance to the closest feature. Take a "
+                            "when A holds genes and you ask what lies before or behind them; ref ignores the strand"
+                        ),
+                    },
+                ),
                 "ignore_upstream": ("BOOLEAN", {"default": False}),
                 "ignore_downstream": ("BOOLEAN", {"default": False}),
                 "first_upstream": ("BOOLEAN", {"default": False}),

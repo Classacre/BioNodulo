@@ -403,7 +403,9 @@ def test_featurecounts_validates_required_conditional_and_range_inputs(tmp_path:
     )
     assert node_class.VALIDATE_INPUTS(
         {"alignment": "reads.bam", "anno_select": "builtin", "strand_specificity": "bad"}
-    ) == "strand_specificity must be one of: 0, 1, 2"
+    ) == (
+        "strand_specificity must be one of: 0 = Unstranded, 1 = Forward stranded, 2 = Reversely stranded"
+    )
     assert node_class.VALIDATE_INPUTS(
         {"alignment": "reads.bam", "anno_select": "builtin", "paired_end_status": "bad"}
     ) == "paired_end_status must be one of: single_end, PE_individual, PE_fragments"

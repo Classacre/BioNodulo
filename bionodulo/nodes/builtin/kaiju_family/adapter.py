@@ -459,7 +459,17 @@ class _KaijuMergeOutputsContract(KaijuContractNode):
                     {
                         "default": "lca",
                         "options": ["1", "2", "lca", "lowest"],
-                        "description": "Resolve conflicting taxon IDs from the first input, second input, LCA, or lowest lineage match",
+                        "option_labels": {
+                            "1": "Taxon of the first file",
+                            "2": "Taxon of the second file",
+                            "lca": "Lowest common ancestor",
+                            "lowest": "The more exact taxon of one lineage",
+                        },
+                        "description": (
+                            "Which taxon a read gets when the two files do not agree. lca is the careful choice; "
+                            "lowest takes the more exact taxon when one lies below the other, and else the common "
+                            "ancestor"
+                        ),
                     },
                 ),
                 "use_score": (

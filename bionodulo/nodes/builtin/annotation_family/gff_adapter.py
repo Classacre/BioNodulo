@@ -491,8 +491,18 @@ class GffReadNode(CommandNode):
                     {
                         "default": [],
                         "options": cls.FILTERING_OPTIONS,
+                        "option_labels": {
+                            "-U": "Leave out transcripts with one exon",
+                            "-C": "Leave out mRNAs without CDS",
+                            "-G": "Move exon attributes to the transcript",
+                            "-O": "Keep records that are no transcripts",
+                            "--no-pseudo": "Leave out records with the word pseudo",
+                        },
                         "multiple": True,
-                        "description": "Transcript and feature filters",
+                        "description": (
+                            "Which records are left out or kept besides. Nothing says afterwards how many were left "
+                            "out, so compare the number of transcripts"
+                        ),
                     },
                 ),
                 "region_filter": (
@@ -530,8 +540,17 @@ class GffReadNode(CommandNode):
                     {
                         "default": [],
                         "options": cls.REF_FILTERING_OPTIONS,
+                        "option_labels": {
+                            "-N": "Leave out mRNAs with an unusual splice site",
+                            "-J": "Leave out mRNAs without start or stop codon or with a stop inside",
+                            "-V": "Leave out mRNAs with a stop inside the CDS",
+                            "-H": "With -V try the other phases first",
+                        },
                         "multiple": True,
-                        "description": "Reference-based CDS and splice-site filters",
+                        "description": (
+                            "Filters that read the reference genome. Take -V to get only transcripts that translate, "
+                            "and -H with it when the phases in the file are not sure"
+                        ),
                     },
                 ),
                 "fa_outputs": (
@@ -905,11 +924,31 @@ class GffCompareNode(CommandNode):
                 "e": ("INT", {"default": 100, "min": 0, "description": "Allowed terminal exon end variation for strict matching"}),
                 "discard_single_exon": (
                     "STRING",
-                    {"default": "", "options": cls.DISCARD_SINGLE_EXON_OPTIONS, "description": "Discard single-exon transfrags and reference transcripts (-M) or reference transcripts only (-N, needs a reference)"},
+                    {
+                        "default": "",
+                        "options": cls.DISCARD_SINGLE_EXON_OPTIONS,
+                        "option_labels": {
+                            "": "Keep them",
+                            "-M": "Leave out in query and reference",
+                            "-N": "Leave out in the reference only",
+                        },
+                        "description": (
+                            "What becomes of transcripts with a single exon (-N needs a reference). Assemblers write "
+                            "many false ones, but leaving them out also removes true genes without introns"
+                        ),
+                    },
                 ),
                 "duplication_selector": (
                     "STRING",
-                    {"default": "", "options": cls.DUPLICATION_OPTIONS, "description": "Discard duplicate query transfrags"},
+                    {
+                        "default": "",
+                        "options": cls.DUPLICATION_OPTIONS,
+                        "option_labels": {"": "Keep them", "-D": "Leave them out"},
+                        "description": (
+                            "What becomes of query transcripts with the same introns within one sample. With several "
+                            "query files gffcompare always leaves them out"
+                        ),
+                    },
                 ),
                 "S": ("BOOLEAN", {"default": False, "description": "Use strict duplicate checking; needs duplicate filtering (-D) or several query files"}),
                 "no_merge": ("BOOLEAN", {"default": False, "description": "Disable close-exon merging"}),

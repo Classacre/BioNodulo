@@ -1756,7 +1756,23 @@ class _CIAlignContract(_MappedOutputContract):
                 "pwm_output_meme": ("BOOLEAN", {"default": False}),
                 "make_similarity_matrix_input": ("BOOLEAN", {"default": False}),
                 "make_similarity_matrix_output": ("BOOLEAN", {"default": False}),
-                "make_simmatrix_keepgaps": ("STRING", {"default": "0", "options": cls.SIMMATRIX_KEEPGAPS}),
+                "make_simmatrix_keepgaps": (
+                    "STRING",
+                    {
+                        "default": "0",
+                        "options": cls.SIMMATRIX_KEEPGAPS,
+                        "option_labels": {
+                            "0": "Left out when either sequence has one",
+                            "1": "Left out when both sequences have one",
+                            "2": "Every position counts",
+                        },
+                        "description": (
+                            "What gaps do to the similarity of two sequences. 0 compares only positions where both "
+                            "have a base; 1 also counts a base against a gap, so sequences of unequal length look "
+                            "less alike"
+                        ),
+                    },
+                ),
                 "make_simmatrix_dp": ("INT", {"default": 4, "min": 0, "max": 10}),
                 "make_simmatrix_minoverlap": ("INT", {"default": 1, "min": 1}),
                 "get_section": ("BOOLEAN", {"default": False}),
@@ -3429,8 +3445,41 @@ class _CircosBinlinksContract(_MappedOutputContract):
             },
             "optional": {
                 "bin_size": ("INT", {"default": 1000000, "min": 1, "description": "Bin size"}),
-                "link_end": ("STRING", {"default": "", "options": cls.LINK_END_OPTIONS}),
-                "output_style": ("STRING", {"default": "", "options": cls.OUTPUT_STYLE_OPTIONS}),
+                "link_end": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": cls.LINK_END_OPTIONS,
+                        "option_labels": {
+                            "": "Default of the tool",
+                            "0": "Start of the links",
+                            "1": "End of the links",
+                            "2": "Both ends",
+                        },
+                        "description": (
+                            "Which end of a link is counted in a bin. The start is the first position of a link in "
+                            "your file, so 0 and 1 show different places"
+                        ),
+                    },
+                ),
+                "output_style": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": cls.OUTPUT_STYLE_OPTIONS,
+                        "option_labels": {
+                            "": "Default of the tool",
+                            "0": "Number of links",
+                            "1": "Number for the largest contribution",
+                            "2": "Number for each target chromosome",
+                            "3": "Number for each target chromosome, as a stacked histogram",
+                        },
+                        "description": (
+                            "What the value of a bin is. Take 3 for a stacked histogram and 0 for a single track; 1 "
+                            "counts only the chromosome with the largest share"
+                        ),
+                    },
+                ),
                 "num": ("BOOLEAN", {"default": False, "description": "Use number of links rather than sum"}),
                 "log": ("BOOLEAN", {"default": False, "description": "Calculate log10 of values"}),
                 "normalize": ("BOOLEAN", {"default": False, "description": "Normalize stacked histograms"}),

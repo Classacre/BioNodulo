@@ -5,6 +5,12 @@ from __future__ import annotations
 import gzip
 
 from bionodulo.core.paths import file_name_refusal, helper_script, python_code_start
+from bionodulo.nodes.builtin._choice_names import (
+    READING_FRAMES,
+    WHICH_GENETIC_CODE,
+    WHICH_STRAND,
+    genetic_codes,
+)
 from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._annotation_sequence_contracts import ToolsIUCCommandContract
@@ -1573,7 +1579,21 @@ class _ArribaContract(ToolsIUCCommandContract):
                     },
                 ),
                 "gtf_features": ("STRING", {"default": "", "advanced": True}),
-                "strandedness": ("STRING", {"default": "", "options": cls.STRANDEDNESS_OPTIONS, "advanced": True}),
+                "strandedness": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": cls.STRANDEDNESS_OPTIONS,
+                        "option_labels": {
+                            "auto": "Found out by Arriba",
+                            "yes": "Forward stranded",
+                            "no": "Unstranded",
+                            "reverse": "Reversely stranded",
+                        },
+                        "description": f"Strand of the library. {WHICH_STRAND}. Leave it at auto when you do not know it",
+                        "advanced": True,
+                    },
+                ),
                 "genome_contigs": ("STRING", {"default": "", "advanced": True}),
                 "viral_contigs": ("STRING", {"default": "", "advanced": True}),
                 "max_evalue": ("FLOAT", {"default": "", "min": 0, "advanced": True}),
@@ -2622,7 +2642,19 @@ class _HTSeqCountContract(ToolsIUCCommandContract):
             },
             "optional": {
                 "mode": ("STRING", {"default": "union", "options": ["union", "intersection-strict", "intersection-nonempty"]}),
-                "stranded": ("STRING", {"default": "yes", "options": ["yes", "no", "reverse"]}),
+                "stranded": (
+                    "STRING",
+                    {
+                        "default": "yes",
+                        "options": ["yes", "no", "reverse"],
+                        "option_labels": {
+                            "yes": "Forward stranded",
+                            "no": "Unstranded",
+                            "reverse": "Reversely stranded",
+                        },
+                        "description": f"Strand of the library. {WHICH_STRAND}. On an unstranded library, yes loses half of the reads",
+                    },
+                ),
                 "minaqual": (
                     "INT",
                     {"default": 10, "min": 0, "description": "Skip reads whose mapping quality is below this"},
@@ -2911,7 +2943,13 @@ class _RoaryContract(ToolsIUCCommandContract):
                 ),
                 "trans_tab": (
                     "INT",
-                    {"default": 11, "options": cls.TRANS_TAB_OPTIONS, "advanced": True},
+                    {
+                        "default": 11,
+                        "options": cls.TRANS_TAB_OPTIONS,
+                        "option_labels": genetic_codes(map(str, cls.TRANS_TAB_OPTIONS)),
+                        "description": f"Genetic code of the genomes: 11 for most bacteria. {WHICH_GENETIC_CODE}",
+                        "advanced": True,
+                    },
                 ),
                 "mcl": ("FLOAT", {"default": 1.5, "min": 0, "advanced": True}),
                 "threads": (
@@ -3637,6 +3675,10 @@ class _SeqKitTranslateContract(ToolsIUCCommandContract):
     CACHE_VERSION = "2.13.0-rna"
     SHELL = True
     FRAMES = ("1", "2", "3", "-1", "-2", "-3", "6")
+    GENETIC_CODES = (
+        "1", "2", "3", "4", "5", "6", "9", "10", "11", "12", "13", "14", "16", "21", "22", "23", "24", "25",
+        "26", "27", "28", "29", "30", "31",
+    )
 
     @classmethod
     def _output_name(cls, inputs: dict[str, Any]) -> str:
@@ -3706,7 +3748,12 @@ class _SeqKitTranslateContract(ToolsIUCCommandContract):
                     {
                         "default": "1",
                         "options": [*cls.FRAMES, "1,2,3", "-1,-2,-3"],
-                        "description": "Frame to translate, or several separated by commas; 6 stands for all six",
+                        "option_labels": {**READING_FRAMES, "1,2,3": "All three forward frames", "-1,-2,-3": "All three reverse frames"},
+                        "description": (
+                            "Frame to translate, or several separated by commas; 6 stands for all six. Take 1 for "
+                            "coding sequences that begin at their start codon, and 6 when you do not know where the "
+                            "genes lie"
+                        ),
                     },
                 ),
                 "append_frame": ("BOOLEAN", {"default": False, "description": "Append frame information to sequence IDs"}),
@@ -3714,33 +3761,9 @@ class _SeqKitTranslateContract(ToolsIUCCommandContract):
                     "STRING",
                     {
                         "default": "1",
-                        "options": [
-                            "1",
-                            "2",
-                            "3",
-                            "4",
-                            "5",
-                            "6",
-                            "9",
-                            "10",
-                            "11",
-                            "12",
-                            "13",
-                            "14",
-                            "16",
-                            "21",
-                            "22",
-                            "23",
-                            "24",
-                            "25",
-                            "26",
-                            "27",
-                            "28",
-                            "29",
-                            "30",
-                            "31",
-                        ],
-                        "description": "NCBI genetic code table",
+                        "options": list(cls.GENETIC_CODES),
+                        "option_labels": genetic_codes(cls.GENETIC_CODES),
+                        "description": f"Genetic code of the sequences: 11 for most bacteria. {WHICH_GENETIC_CODE}",
                     },
                 ),
                 "clean": ("BOOLEAN", {"default": False, "description": "Change STOP codons from * to X"}),
@@ -4143,7 +4166,15 @@ class _AMRFinderPlusContract(ToolsIUCCommandContract):
                 "report_common": ("BOOLEAN", {"default": False, "description": "Report proteins common to the taxonomy group when plus and organism options are enabled"}),
                 "ident_min": ("FLOAT", {"default": -1, "min": -1, "max": 1, "description": "Minimum identity of a match, 0 to 1; -1 uses curated thresholds"}),
                 "coverage_min": ("FLOAT", {"default": 0.5, "min": 0, "max": 1, "description": "Minimum coverage of the reference protein"}),
-                "translation_table": ("STRING", {"default": "11", "options": AMRFINDERPLUS_TRANSLATION_TABLES, "description": "NCBI genetic code for translated BLAST"}),
+                "translation_table": (
+                    "STRING",
+                    {
+                        "default": "11",
+                        "options": AMRFINDERPLUS_TRANSLATION_TABLES,
+                        "option_labels": genetic_codes(AMRFINDERPLUS_TRANSLATION_TABLES, **{"": "Default of AMRFinderPlus (11)"}),
+                        "description": f"Genetic code for nucleotide input: 11 for most bacteria. {WHICH_GENETIC_CODE}",
+                    },
+                ),
                 "plus": ("BOOLEAN", {"default": False, "description": "Include stress response, biocide, virulence, and other plus genes"}),
                 "report_all_equal": ("BOOLEAN", {"default": False, "description": "Report all equally scoring BLAST and HMM matches"}),
                 "print_node": ("BOOLEAN", {"default": False, "description": "Print hierarchy node or family"}),

@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._choice_names import REGION_OVERLAPS
 from .adapter import (
     BCFTOOLS_GIT_COMMIT,
     COMMON_FILTER_INPUTS,
@@ -59,13 +60,40 @@ class BCFtoolsFilterNode(CoreFixedVcfOutputNode):
             {
                 "soft_filter": ("STRING", {"default": "", "description": "FILTER label, or + to append"}),
                 "mode": ("STRING", {"default": "", "options": ["", "+", "x", "+x"]}),
-                "set_gts": ("STRING", {"default": "", "options": ["", ".", "0"]}),
+                "set_gts": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", ".", "0"],
+                        "option_labels": {
+                            "": "Genotypes stay as they are",
+                            ".": "Missing, ./.",
+                            "0": "Reference, 0/0",
+                        },
+                        "description": (
+                            "What becomes of the genotype of a sample that fails the filter. Take . when a failed "
+                            "genotype is not known; 0 states that the sample has the reference, which changes allele "
+                            "frequencies"
+                        ),
+                    },
+                ),
                 "snp_gap": ("STRING", {"default": ""}),
                 "indel_gap": ("INT", {"default": None, "min": 0}),
                 "mask": ("STRING", {"default": ""}),
                 "mask_file": ("FILE", {"default": ""}),
                 "mask_negate": ("BOOLEAN", {"default": False}),
-                "mask_overlap": ("STRING", {"default": "", "options": ["", "0", "1", "2"]}),
+                "mask_overlap": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", "0", "1", "2"],
+                        "option_labels": {"": "As 1 (default of BCFtools)", **REGION_OVERLAPS},
+                        "description": (
+                            "Which records count as inside the mask, and so are filtered. Leave it empty to filter "
+                            "also a deletion that begins before the masked region"
+                        ),
+                    },
+                ),
                 "threads": ("INT", {"default": 4, "min": 0}),
                 "expr": ("STRING", {"default": "", "advanced": True, "description": "Compatibility alias for include"}),
                 "vcf": ("VCF", {"default": "", "advanced": True, "description": "Compatibility alias for input_file"}),
@@ -223,12 +251,46 @@ class BCFtoolsNormNode(CoreFixedVcfOutputNode):
                 ),
                 "reference": ("FASTA", {"default": "", "description": "Reference used for left alignment"}),
                 "reference_index": ("FASTA_INDEX", {"default": "", "description": "Exact <reference>.fai"}),
-                "check_ref": ("STRING", {"default": "", "options": ["", "e", "w", "x", "s", "wx", "ws"]}),
+                "check_ref": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", "e", "w", "x", "s", "wx", "ws"],
+                        "option_labels": {
+                            "": "As e (default of BCFtools)",
+                            "e": "Stop with an error",
+                            "w": "Warn and keep it",
+                            "x": "Leave the record out",
+                            "s": "Set the allele from the reference",
+                            "wx": "Warn and leave the record out",
+                            "ws": "Warn and set the allele from the reference",
+                        },
+                        "description": (
+                            "What to do when the REF allele is not the base of the reference. Many such records mean "
+                            "that the file belongs to another genome build. s does not repair strand errors"
+                        ),
+                    },
+                ),
                 "atomize": ("BOOLEAN", {"default": False}),
                 "atom_overlaps": ("STRING", {"default": "", "options": ["", ".", "*"]}),
                 "rm_dup": ("STRING", {"default": "", "options": list(cls.RM_DUP)}),
                 "multiallelics": ("STRING", {"default": "", "options": list(cls.MULTIALLELICS)}),
-                "multi_overlaps": ("STRING", {"default": "", "options": ["", "0", "."]}),
+                "multi_overlaps": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", "0", "."],
+                        "option_labels": {
+                            "": "As 0 (default of BCFtools)",
+                            "0": "Reference allele",
+                            ".": "Missing allele",
+                        },
+                        "description": (
+                            "What stands for the other allele when a site with several alternative alleles is split. "
+                            "Take . when the next step must not count that allele as the reference"
+                        ),
+                    },
+                ),
                 "sort": ("STRING", {"default": "pos", "options": ["pos", "lex"]}),
                 "strict_filter": ("BOOLEAN", {"default": False}),
                 "threads": ("INT", {"default": 4, "min": 0}),

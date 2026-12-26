@@ -472,9 +472,11 @@ class AllegroNode(CommandNode):
                     {
                         "default": "",
                         "options": ["", "X"],
+                        "option_labels": {"": "Autosomal", "X": "X-linked"},
                         "description": (
                             "X-linked disease model: only for classical linkage with custom_freqs and five "
-                            "penetrances. Otherwise the sex-linked flag in the data file decides"
+                            "penetrances. Otherwise the sex-linked flag in the data file decides. Take X when the "
+                            "disease gene lies on the X chromosome"
                         ),
                     },
                 ),

@@ -285,7 +285,25 @@ class VSearchSearchNode(VSearchNodeBase):
                     },
                 ),
                 "identity": ("FLOAT", {"default": 0.97, "min": 0, "max": 1}),
-                "iddef": ("STRING", {"default": "2", "options": ["0", "1", "2", "3", "4"]}),
+                "iddef": (
+                    "STRING",
+                    {
+                        "default": "2",
+                        "options": ["0", "1", "2", "3", "4"],
+                        "option_labels": {
+                            "0": "CD-HIT: matches / shorter sequence",
+                            "1": "Matches / alignment length",
+                            "2": "As 1, without the gaps at the ends",
+                            "3": "Marine Biological Lab: each gap counts once",
+                            "4": "BLAST: the same as 1 here",
+                        },
+                        "description": (
+                            "How the identity of two sequences is worked out, and so which pass the identity "
+                            "threshold. Leave 2, the default of VSEARCH, unless you compare with another program: "
+                            "gaps at the ends lower the identity with 1 and 4"
+                        ),
+                    },
+                ),
                 "strand": ("STRING", {"default": "plus", "options": ["plus", "both"]}),
                 "qmask": ("STRING", {"default": "dust", "options": ["none", "dust", "soft"]}),
                 "dbmask": ("STRING", {"default": "none", "options": ["none", "dust", "soft"]}),

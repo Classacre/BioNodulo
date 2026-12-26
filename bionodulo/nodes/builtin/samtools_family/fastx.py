@@ -269,7 +269,15 @@ class SamtoolsFastxNode(SamtoolsCommandNode):
                     {
                         "default": "",
                         "options": ["", "-n", "-N"],
-                        "description": "Control /1 and /2 read-name suffixes",
+                        "option_labels": {
+                            "": "/1 and /2 where a file holds both reads",
+                            "-n": "Names stay as they are",
+                            "-N": "Always /1 and /2",
+                        },
+                        "description": (
+                            "Whether /1 and /2 are added to the read names. Look at what the next tool expects: some "
+                            "need the two names of a pair to be the same"
+                        ),
                         "advanced": True,
                     },
                 ),

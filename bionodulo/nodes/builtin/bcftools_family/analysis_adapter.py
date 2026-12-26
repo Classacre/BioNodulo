@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._choice_names import WHICH_GENETIC_CODE
 from .adapter import (
     COMMON_FILTER_INPUTS,
     CoreBCFtoolsCommandNode,
@@ -183,10 +184,38 @@ class BCFtoolsCSQNode(CoreFixedVcfOutputNode):
                 "input_index": COMMON_FILTER_INPUTS["input_index"],
                 "ncsq": ("INT", {"default": None, "min": 1}),
                 "local_csq": ("BOOLEAN", {"default": False}),
-                "phase": ("STRING", {"default": "", "options": ["", "a", "m", "r", "R", "s"]}),
+                "phase": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", "a", "m", "r", "R", "s"],
+                        "option_labels": {
+                            "": "As r (default of BCFtools)",
+                            "a": "Taken as written: 0/1 is 0|1",
+                            "m": "All alleles on one haplotype: 0/1 is 1",
+                            "r": "Phased genotypes required: stop at another",
+                            "R": "Alternative alleles on both haplotypes: 0/1 is 1|1",
+                            "s": "Skipped",
+                        },
+                        "description": (
+                            "What to do with a heterozygous genotype that is not phased (0/1). Phase the file first "
+                            "when variants close together matter; m and s give consequences all the same, but may "
+                            "join variants of two haplotypes or leave some out"
+                        ),
+                    },
+                ),
                 "custom_tag": ("STRING", {"default": ""}),
                 "trim_protein_seq": ("INT", {"default": None, "min": 1}),
-                "genetic_code": ("STRING", {"default": ""}),
+                "genetic_code": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "NCBI number of the genetic code; empty is the standard code, 2 the one of vertebrate "
+                            f"mitochondria. {WHICH_GENETIC_CODE}"
+                        ),
+                    },
+                ),
                 "samples": ("STRING", {"default": ""}),
                 "samples_file": ("FILE", {"default": ""}),
                 "include": COMMON_FILTER_INPUTS["include"],

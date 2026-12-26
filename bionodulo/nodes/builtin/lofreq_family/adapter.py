@@ -164,14 +164,35 @@ class LoFreqCallNode(CommandNode):
                     },
                 ),
                 "def_alt_bq": ("INT", {"default": "", "advanced": True}),
-                "alnquals_to_use": ("STRING", {"default": "", "options": ["", "-A", "-B", "-A -B"], "advanced": True}),
+                "alnquals_to_use": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", "-A", "-B", "-A -B"],
+                        "option_labels": {
+                            "": "Of bases and of indels",
+                            "-A": "Of bases only",
+                            "-B": "Of indels only",
+                            "-A -B": "Neither",
+                        },
+                        "description": (
+                            "Which alignment qualities count when variants are called. Leave it empty: the authors "
+                            "of LoFreq advise against -A, other than to look for a fault"
+                        ),
+                        "advanced": True,
+                    },
+                ),
                 "extended_baq": (
                     "STRING",
                     {
                         "default": "",
                         "options": ["", "-e"],
+                        "option_labels": {"": "Extended", "-e": "Normal, as in samtools"},
                         "advanced": True,
-                        "description": "Empty uses extended BAQ; -e turns it off and uses normal BAQ (--no-ext-baq)",
+                        "description": (
+                            "Kind of base alignment quality. The extended one finds more variants and lets more "
+                            "false ones through than the normal one (--no-ext-baq)"
+                        ),
                     },
                 ),
                 "min_mq": ("INT", {"default": 0, "min": 0}),
@@ -267,7 +288,15 @@ class LoFreqAlnQualNode(CommandNode):
                     {
                         "default": "",
                         "options": ["", "-A", "-B"],
-                        "description": "Alignment quality scores to add: base and indel qualities, base-only, or indel-only",
+                        "option_labels": {
+                            "": "Of bases and of indels",
+                            "-A": "Of bases only",
+                            "-B": "Of indels only",
+                        },
+                        "description": (
+                            "Which alignment qualities are added to the reads. Leave it empty when LoFreq calls the "
+                            "variants afterwards, as it uses both"
+                        ),
                     },
                 ),
                 "extended_baq": (
