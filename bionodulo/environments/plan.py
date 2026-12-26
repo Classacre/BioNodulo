@@ -11,7 +11,7 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -26,6 +26,12 @@ from bionodulo.environments.constants import (
     conda_package_for_program,
     conda_packages_for_r,
     normalize_conda_package,
+)
+from bionodulo.environments.custom_steps import (
+    NamedVersion,
+    agreed_version,
+    is_custom_step,
+    packages_a_step_names,
 )
 from bionodulo.environments.platform_support import ENVIRONMENT_PLATFORMS
 from bionodulo.environments.tool_versions import ENVIRONMENT_EXTRA_PACKAGES, TOOL_ENVIRONMENTS
@@ -81,10 +87,15 @@ class WorkflowEnvironmentPlan:
     :func:`node_environment_name`). Named environments live in the same
     manifest and lock, so one digest still attests the complete runtime
     closure.
+
+    ``named_versions`` holds the versions that differ from the app's tables
+    because a custom step names them; a workflow without such a step has none
+    and keeps the id it always had.
     """
 
     default_packages: tuple[str, ...]
     named_environments: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    named_versions: tuple[NamedVersion, ...] = ()
 
     @property
     def environment_names(self) -> tuple[str, ...]:
@@ -106,6 +117,11 @@ class WorkflowEnvironmentPlan:
                 return packages
         raise KeyError(environment_name)
 
+    @property
+    def version_overrides(self) -> dict[tuple[str, str], str]:
+        """The specification in ``named_versions``, by environment and package."""
+        return {(named.environment, named.package): named.spec for named in self.named_versions}
+
 
 def _norm_pkg(name: str) -> str:
     """Normalise a package name for stable hashing."""
@@ -118,19 +134,29 @@ def _version_spec(pkg: str, environment: str) -> str:
     return own_versions.get(pkg) or PACKAGE_MIN_VERSIONS.get(pkg, "*")
 
 
-def _constraint_identity(pkg: str, environment: str) -> str | dict[str, str]:
-    """Return the complete package constraint used for environment identity."""
-    constraint = {"version": _version_spec(pkg, environment)}
-    if pkg in PACKAGE_BUILD_CONSTRAINTS:
+def _constraint_identity(
+    pkg: str,
+    environment: str,
+    overrides: Mapping[tuple[str, str], str] | None = None,
+) -> str | dict[str, str]:
+    """Return the complete package constraint used for environment identity.
+
+    *overrides* are the versions custom steps name, by environment and
+    package. An exact build of the tables belongs to the version of the
+    tables, so another version comes without it.
+    """
+    override = (overrides or {}).get((environment, pkg))
+    constraint = {"version": override or _version_spec(pkg, environment)}
+    if pkg in PACKAGE_BUILD_CONSTRAINTS and override is None:
         constraint["build"] = PACKAGE_BUILD_CONSTRAINTS[pkg]
     if pkg in PACKAGE_CHANNELS:
         constraint["channel"] = PACKAGE_CHANNELS[pkg]
     return constraint if len(constraint) > 1 else constraint["version"]
 
 
-def _dependency_line(pkg: str, environment: str) -> str:
+def _dependency_line(pkg: str, environment: str, overrides: Mapping[tuple[str, str], str] | None = None) -> str:
     """Render one canonical Pixi dependency, with its exact build or its channel if set."""
-    constraint = _constraint_identity(pkg, environment)
+    constraint = _constraint_identity(pkg, environment, overrides)
     # Without quotes TOML reads r-data.table as the key "table" inside "r-data".
     key = pkg if _TOML_BARE_KEY_RE.fullmatch(pkg) else f'"{pkg}"'
     if isinstance(constraint, str):
@@ -139,7 +165,7 @@ def _dependency_line(pkg: str, environment: str) -> str:
     return f"{key} = {{ {fields} }}"
 
 
-def _package_set_id(packages: tuple[str, ...]) -> str:
+def _package_set_id(packages: tuple[str, ...], overrides: Mapping[tuple[str, str], str]) -> str:
     """Content hash of a default-only package set.
 
     Package names and their effective constraints identify the environment.
@@ -147,7 +173,7 @@ def _package_set_id(packages: tuple[str, ...]) -> str:
     """
     normalized = sorted({_norm_pkg(package) for package in packages})
     canonical = json.dumps(
-        {package: _constraint_identity(package, "default") for package in normalized},
+        {package: _constraint_identity(package, "default", overrides) for package in normalized},
         sort_keys=True,
         separators=(",", ":"),
     )
@@ -163,17 +189,18 @@ def get_environment_plan_id(plan: WorkflowEnvironmentPlan) -> str:
     runtime layouts from colliding merely because their flat package union is
     equal.
     """
+    overrides = plan.version_overrides
     if not plan.named_environments:
-        return _package_set_id(plan.default_packages)
+        return _package_set_id(plan.default_packages, overrides)
     canonical = json.dumps(
         {
             "default": {
-                package: _constraint_identity(package, "default")
+                package: _constraint_identity(package, "default", overrides)
                 for package in plan.default_packages
             },
             "named": {
                 name: {
-                    package: _constraint_identity(package, name)
+                    package: _constraint_identity(package, name, overrides)
                     for package in packages
                 }
                 for name, packages in plan.named_environments
@@ -251,7 +278,9 @@ def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any
     not list comes with a package the node names; only a node that names none
     is taken to need the package its program is called after. A step that runs
     a person's own R script also needs the packages named in it; ``ValueError``
-    says which name is none.
+    says which name is none. A custom step may write a version behind a name
+    in ``REQUIRED_CONDA_PACKAGES``, and needs every package it names a version
+    for.
     """
     node_type = _node_type(node)
     if not node_type:
@@ -272,9 +301,13 @@ def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any
         r_packages = getattr(node_class, "REQUIRED_R_PACKAGES", [])
         conda_packages = getattr(node_class, "REQUIRED_CONDA_PACKAGES", [])
 
-    for conda_package in conda_packages:
-        if conda_package:
-            packages.add(normalize_conda_package(conda_package))
+    if is_custom_step(node_class):
+        listed, versions = packages_a_step_names(node_class)
+        packages.update(listed, versions)
+    else:
+        for conda_package in conda_packages:
+            if conda_package:
+                packages.add(normalize_conda_package(conda_package))
     for r_package in r_packages:
         package = R_PACKAGE_TO_CONDA_PACKAGE.get(r_package)
         if package:
@@ -368,11 +401,18 @@ def node_environment_name(node_class: Any | None, packages: Iterable[str]) -> st
     if node_class is None:
         return None
     wanted = named_versions(node_class)
-    listed = [
-        normalize_conda_package(package)
-        for package in getattr(node_class, "REQUIRED_CONDA_PACKAGES", []) or []
-        if package
-    ]
+    if is_custom_step(node_class):
+        custom_packages, custom_versions = packages_a_step_names(node_class)
+        listed = list(custom_packages)
+        for package, spec in custom_versions.items():
+            # "vsearch=2.8.3" is that release too, whatever comes behind the 3.
+            wanted.setdefault(package, spec.removesuffix(".*"))
+    else:
+        listed = [
+            normalize_conda_package(package)
+            for package in getattr(node_class, "REQUIRED_CONDA_PACKAGES", []) or []
+            if package
+        ]
     candidates = listed[:1] if listed else sorted(packages)
     if candidates and not any(package in wanted for package in packages):
         # A node that names no version for any package it asks for: its own
@@ -416,10 +456,22 @@ def node_environment_identity(node: Any, registry: Any | None = None) -> dict[st
     if not packages:
         return None
     name = node_environment_name(node_class, packages) or "default"
+    overrides: dict[tuple[str, str], str] = {}
+    if is_custom_step(node_class):
+        for package, spec in packages_a_step_names(node_class)[1].items():
+            agreed = agreed_version(package, _version_spec(package, name), [(_step_label(node, node_class), spec)])
+            if agreed is not None:
+                overrides[name, package] = agreed
     return {
         "name": name,
-        "packages": {package: _constraint_identity(package, name) for package in sorted(packages)},
+        "packages": {package: _constraint_identity(package, name, overrides) for package in sorted(packages)},
     }
+
+
+def _step_label(node: Any, node_class: Any) -> str:
+    """A step as a message names it: its id in the workflow and the name of its type."""
+    node_id = node.get("id", "") if isinstance(node, dict) else getattr(node, "id", "")
+    return f"'{node_id}' ({getattr(node_class, 'DISPLAY_NAME', '') or _node_type(node)})"
 
 
 def workflow_to_environment_plan(
@@ -432,9 +484,15 @@ def workflow_to_environment_plan(
     its subgraphs in the environment of the workflow that was started. A
     package has one pin whatever level asks for it, and a named environment
     is the same environment on every level.
+
+    A version a custom step names replaces the one of the app's tables.
+    Raises ``ValueError`` naming the step and the package when another step of
+    the same environment needs a different one.
     """
     default_packages: set[str] = set()
     named_packages: dict[str, set[str]] = {}
+    custom_versions: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    builtin_steps: dict[tuple[str, str], str] = {}
     for node in nodes_at_every_level(workflow):
         packages, node_class = node_packages(node, registry)
         environment_name = node_environment_name(node_class, packages)
@@ -442,6 +500,22 @@ def workflow_to_environment_plan(
             default_packages.update(packages)
         else:
             named_packages.setdefault(environment_name, set()).update(packages)
+        environment = environment_name or "default"
+        if is_custom_step(node_class):
+            for package, spec in packages_a_step_names(node_class)[1].items():
+                custom_versions.setdefault((environment, package), []).append((_step_label(node, node_class), spec))
+        elif node_class is not None:
+            for package in packages:
+                builtin_steps.setdefault((environment, package), _step_label(node, node_class))
+
+    named_versions_of_plan = []
+    for (environment, package), named in sorted(custom_versions.items()):
+        agreed = agreed_version(
+            package, _version_spec(package, environment), named, builtin_steps.get((environment, package))
+        )
+        if agreed is not None:
+            steps = tuple(dict.fromkeys(step for step, _spec in named))
+            named_versions_of_plan.append(NamedVersion(environment, package, agreed, steps))
 
     return WorkflowEnvironmentPlan(
         default_packages=tuple(sorted(default_packages)),
@@ -449,6 +523,7 @@ def workflow_to_environment_plan(
             (name, tuple(sorted(packages)))
             for name, packages in sorted(named_packages.items())
         ),
+        named_versions=tuple(named_versions_of_plan),
     )
 
 
@@ -491,17 +566,20 @@ def _manifest_text_for_plan(plan: WorkflowEnvironmentPlan) -> str:
         "",
         "[dependencies]",
     ]
+    overrides = plan.version_overrides
     if not plan.named_environments:
-        toml_lines.extend(_dependency_line(package, "default") for package in sorted(plan.default_packages))
+        toml_lines.extend(
+            _dependency_line(package, "default", overrides) for package in sorted(plan.default_packages)
+        )
         toml_lines.append("")
         return "\n".join(toml_lines)
 
     for package in plan.default_packages:
-        toml_lines.append(_dependency_line(package, "default"))
+        toml_lines.append(_dependency_line(package, "default", overrides))
     for name, packages in plan.named_environments:
         toml_lines.extend(("", f"[feature.{name}.dependencies]"))
         for package in packages:
-            toml_lines.append(_dependency_line(package, name))
+            toml_lines.append(_dependency_line(package, name, overrides))
     toml_lines.extend(("", "[environments]"))
     for name, _packages in plan.named_environments:
         toml_lines.append(

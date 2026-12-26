@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from bionodulo.environments import pixi
+from bionodulo.environments.custom_steps import named_versions_note
 from bionodulo.environments.lockfiles import (
     is_env_ready,
     is_environment_manifest_current,
@@ -69,7 +70,11 @@ async def solve_lock(
     job_id: str | None = None,
     on_step: StepCallback | None = None,
 ) -> tuple[bool, str]:
-    """Write the canonical manifest of *plan* into *env_dir* and solve its lock with pixi."""
+    """Write the canonical manifest of *plan* into *env_dir* and solve its lock with pixi.
+
+    The message of a failed solve starts with the versions that custom steps
+    name, with their steps: pixi knows the packages only.
+    """
     env_dir = Path(env_dir)
     if not is_environment_manifest_current(env_dir, plan):
         _step(on_step, GENERATING_MANIFEST)
@@ -78,7 +83,9 @@ async def solve_lock(
         # must be solved for exactly this one.
         (env_dir / "pixi.lock").unlink(missing_ok=True)
     _step(on_step, LOCKING_DEPENDENCIES)
-    return await pixi.run_pixi_lock(env_dir, emit=emit, job_id=job_id)
+    ok, message = await pixi.run_pixi_lock(env_dir, emit=emit, job_id=job_id)
+    note = "" if ok else named_versions_note(plan.named_versions)
+    return ok, f"{note}\n{message}" if note else message
 
 
 async def provision(

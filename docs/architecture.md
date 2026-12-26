@@ -399,6 +399,28 @@ process's environment without its credentials, as a tool step does
 scripts, and a cloud worker provisions with its run token and storage keys in
 its environment.
 
+A workflow whose steps name no package needs no environment, whoever wrote the
+steps, and is ready to run without one.
+
+A builtin step's versions are decided by the tables in `constants.py` and
+`tool_versions.py`. A step from the custom-node folder brings its own
+(`bionodulo/environments/custom_steps.py`): a version it names, behind a name
+in `REQUIRED_CONDA_PACKAGES` or in one of the version fields, goes into the
+manifest and the environment id. Where a builtin step of the same environment
+needs another version, or two custom steps name two, the plan raises a sentence
+with both steps and the package. A step gets out of that by naming an
+environment of its own (`ENVIRONMENT = {"type": "pixi", "name": "my-tools"}`).
+Versions a step inherits from a builtin class do not count.
+
+A `requirements.txt` beside the file of a custom step is about the app's own
+Python, in which the step runs. `bionodulo/manager/requirements_file.py` reads
+it as pip does and reports what is missing there with the command that installs
+it. The app installs none of it.
+
+A custom class the registry refuses, or that cannot describe its inputs, is
+left out alone: the other steps of its file are loaded, and the log and
+`import_errors` name the class and the reason.
+
 ### Result cache keys
 
 A node's cache key (`CacheStore.compute_key` in
