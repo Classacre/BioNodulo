@@ -47,7 +47,7 @@ app, the hosted cloud editor, or a supported AI client's embedded cloud app.
 
 The catalog distinguishes executable nodes from **reference-only bio.tools
 entries**. Tool Atlas relationships are discovery aids, not proof of scientific
-compatibility. See [tool integration profiles](docs/tool-integration.md) and
+compatibility. See [CWL tools and the bio.tools catalogue](docs/cwl-integration.md) and
 the [template catalog](docs/templates.md) for coverage and execution requirements.
 
 ## BioNodulo inside your AI client
@@ -142,13 +142,13 @@ in the separate `bionodulo-website` repository.
 ## Developer guides
 
 - [Documentation index](docs/README.md)
-- [Tool Atlas](docs/tool-atlas.md) and [builtin expansion handbook](docs/builtin-expansion-playbook.md)
+- [Tool Atlas](docs/tool-atlas.md)
+- [Writing a step](docs/node-authoring.md) and [custom steps](docs/custom-nodes.md)
 - [Architecture](docs/architecture.md)
 - [Development and checks](docs/development.md)
 - [Maintenance scripts](scripts/README.md)
 - [Desktop app](desktop/README.md)
 - [MCP connections](mcp/README.md), [native plugins](integrations/README.md) and [cloud app adapter](web/src/mcp/README.md)
-- [Custom nodes](docs/help/custom-nodes.md)
 
 ## Community
 

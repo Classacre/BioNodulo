@@ -1,11 +1,9 @@
 # Tool Atlas
 
 Open **Nodes → Browse more → Tool Atlas** in the editor. The atlas indexes every builtin
-in the editor's object-info response automatically. It does not maintain a
-second curated tool roster. The initial catalog has 983 node definitions in
-55 existing categories; several operations can belong to the same upstream
-tool. Reference-only bio.tools entries and workspace custom nodes are outside
-this view.
+that the editor knows, without a list of its own. Several operations can belong
+to the same upstream tool. Reference-only bio.tools entries and your own custom
+steps are outside this view.
 
 ## Finding something useful
 
@@ -54,17 +52,13 @@ discovery.
 
 Existing citations are displayed as recorded, not silently reverified.
 The citation-check counter counts nodes with at least one recorded check,
-not nodes with complete bibliographies. The initial Samtools annotations
-include checked sources and a conditional sort → index relationship. The
-underlying tools, runtime contracts, and scientific admission gates are unchanged.
+not nodes with complete bibliographies.
 
 ## Authoring nodes that appear here
 
-Keep the normal builtin class, family, `NODE_ID`, `CATEGORY`, ports, aliases,
-and citation fields. Run `python scripts/gen_node_index.py` and
-`python scripts/compile_catalog.py`; check the index, metadata and catalog lock before committing.
-Do not edit the generated JSON by hand. Once the editor reloads its catalog,
-the new builtin appears without an atlas code change.
+Write the step as [Writing a step](node-authoring.md) says and run
+`make catalog`. Once the editor reloads its catalog, the new builtin appears
+without an atlas code change.
 
 Optional `KNOWLEDGE` enriches that automatic view. Its runtime validator is
 `bionodulo/nodes/knowledge.py`; the frontend mirrors this contract in
@@ -84,7 +78,8 @@ of using empty strings or fabricated values.
 | `introduced_at` | Optional actual integration date, `YYYY-MM-DD`; not a publication date or a claim to live upstream monitoring |
 
 All arrays allow at most 1,024 entries, with no duplicate terms or relations.
-Text is trimmed and nonempty. Dates must be valid calendar dates. Source URLs
+Text is trimmed and nonempty: at most 2,048 characters, a `label` or `identifier`
+256, a node id or port 128. A relation must not point to its own node. Dates must be valid calendar dates. Source URLs
 use public DNS hostnames and HTTP(S), without embedded credentials; localhost,
 private/internal hosts, and IP literals are rejected. Unknown schema keys or
 relation kinds fail backend validation; the frontend ignores malformed optional
@@ -130,24 +125,12 @@ do not inherit a citation check into a subclass whose citation no longer matches
 Keep exporter data in `CITATION_DOIS`, `CITATION_URLS`, and `CITATION_TEXT` too.
 `citation_evidence` never fabricates missing bibliographic metadata.
 
-## Maintenance and limits
+## Limits
 
-The frontend uses inverted indexes by type, category, citation, tool URI, and
-ontology term. It computes edges only for the selected operation, rather than
-materializing every pair of nodes. React Flow is the existing visualization
-library; the atlas adds no graph database or dependency. Search is paginated
-at 40 results and the graph at six neighbors, independently of catalog size.
+The search shows 40 results on a page and the graph six neighbors. Connections
+are worked out only for the selected operation
+(`web/src/components/modals/ToolAtlas.tsx`).
 
-This first version does not poll publications, infer scientific equivalence,
-recommend entire pipelines, verify tool installation, or collapse registry
-records into unique software products. Upstream additions require the registry
-census and authoring process in the [expansion playbook](builtin-expansion-playbook.md).
-Later feed features should compare dated snapshots and retain removals,
-retractions, duplicate identities, and stale evidence rather than silently
-rewriting history. Do not present publication recency as tool quality.
-
-Tests cover the full current builtin inventory, union/generic ports, evidence
-validation, metadata API normalization, graph navigation, reference links,
-export, workflow insertion, and narrow-screen layout. Browser tests use the
-real generated metadata while stubbing unrelated host APIs; they do not
-execute every bioinformatics tool.
+The atlas does not infer scientific equivalence, recommend entire pipelines,
+verify tool installation, or collapse registry records into unique software
+products. A recent publication is no sign of a better tool.
