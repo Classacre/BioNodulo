@@ -5,13 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.table_columns import UnpacksTablesNode
+
 from .adapter import SeqtkStdoutNode
 
 
-class SeqTKSeqNode(SeqtkStdoutNode):
+class SeqTKSeqNode(UnpacksTablesNode, SeqtkStdoutNode):
     """Apply Seqtk's common FASTA/Q transformations without post-processing."""
 
     NODE_ID = "seqtk_seq"
+    PACKED_TABLES = ("M",)
     DISPLAY_NAME = "SeqTK Seq"
     DESCRIPTION = "Transform, filter, mask, subsample, or reverse-complement FASTA/Q records."
     SEARCH_ALIASES = ["BioNodulo builtin", "Seqtk", "seq", "reverse complement", "quality mask"]

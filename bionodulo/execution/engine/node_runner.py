@@ -1028,13 +1028,16 @@ async def replay_cache_hit(state: RunState, step: NodeStep, marker: dict[str, An
     apply_skip_downstream(
         run_id, node_id, marker, node_class, state.plan.nodes, state.node_results, state.skipped_nodes, state.emit
     )
-    state.emit(
-        NODE_CACHE_HIT,
-        {"run_id": run_id, "node_id": node_id, "cache_key": step.cache_key, "outputs": cached_outputs},
-    )
     # The files can be those of an earlier attempt that worked beside a still
     # older result: whoever looks for them by the record needs to know.
     folder = later_folder(state.run_root, node_id, cached_outputs, state.plan.all_nodes)
+    state.emit(
+        NODE_CACHE_HIT,
+        {
+            "run_id": run_id, "node_id": node_id, "cache_key": step.cache_key, "outputs": cached_outputs,
+            "folder": str(state.run_root / folder if folder else state.folder_of(node_id)),
+        },
+    )
     state.record_node(
         node_id,
         {"status": "cached", "cache_key": step.cache_key, "outputs": cached_outputs},
@@ -1187,7 +1190,9 @@ async def finish_node(state: RunState, step: NodeStep, result: dict[str, Any]) -
         else:
             store()
     state.previews.extend(previews)
-    state.emit(NODE_COMPLETE, {"run_id": run_id, "node_id": node_id, "outputs": outputs})
+    # The cloud worker keeps what is in this folder when the run breaks off later.
+    folder = str(state.folder_of(node_id))
+    state.emit(NODE_COMPLETE, {"run_id": run_id, "node_id": node_id, "outputs": outputs, "folder": folder})
 
 
 def cancel_node(state: RunState, step: NodeStep) -> NodeOutcome:

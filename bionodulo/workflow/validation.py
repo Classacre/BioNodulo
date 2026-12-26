@@ -208,9 +208,15 @@ def validate_workflow(
     9. A number field that holds a text the step refuses, such as "50" from an
        older workflow, is a warning, and so are two different values for one
        input, one of them under a name it had before.
+    10. A Retry step that lists a step which is not on its level, and a Filter
+       Rows step that picks the rows of a group or loop the workflow does not
+       have, are warnings. A check of selected steps leaves this out: it does
+       not see the whole workflow.
     """
     report, graph, sorted_order = _check_level(workflow, registry, frozenset(extra_parameters), depth=0)
     _report_addresses(report, workflow, registry, parameters, uploaded)
+    if graph is not None:
+        _warn_of_names_without_a_step(report, workflow, registry)
     return _with_semantics(report, graph, sorted_order, workflow, registry)
 
 
@@ -858,6 +864,124 @@ def _report_addresses(
             report.node(address.path[0], "missing_required_value", message, None if hosts else address.input)
         else:
             report.warnings.append(message)
+
+
+def _warn_of_names_without_a_step(report: _Report, workflow: dict[str, Any], registry: Any) -> None:
+    """A warning for each setting that names a step or a folder of the workflow which is not there.
+
+    The run passes over such a name without a word: the step is not tried
+    again, and the table comes out empty. Workflows opened from the gallery
+    by an older version have them. The editor reads the sentences
+    (web/src/features/issues/engineIssues.ts); tests/fixtures/names_without_a_step.json
+    holds both sides to them.
+    """
+    steps = list(_running_steps(workflow, registry))
+    # The column "subgraph" holds folders of this run only where Campaign Results Builder reads this run.
+    has_table_of_loops = any(
+        graph.node_type(node_id) == "campaign_results_builder" and is_empty(values.get("run_dir", "from a link"))
+        for _hosts, graph, node_id, values in steps
+    )
+    for hosts, graph, node_id, values in steps:
+        node_type = graph.node_type(node_id)
+        said: list[str] = []
+        if node_type == "retry":
+            missing = _steps_not_beside(graph, values.get("only_retry_specific_nodes"))
+            if missing:
+                names = ", ".join(f"'{printable_name(name)}'" for name in missing)
+                said.append(
+                    f"'only_retry_specific_nodes' names no step beside this one with {names}, so nothing is tried again "
+                    "for it. Enter the id of the step again, or open the template again."
+                )
+        elif node_type == "filter_rows" and has_table_of_loops:
+            for number in ("", "_2"):
+                text = str(values.get(f"value{number}") or "").strip()
+                operator = str(values.get(f"operator{number}") or "").strip()
+                if (
+                    values.get(f"column{number}") == "subgraph" and text and operator in ("equals", "==", "startswith")
+                    and not _is_a_folder_of_the_run(workflow, text, may_end_early=operator == "startswith")
+                ):
+                    said.append(
+                        f"'value{number}' names no group or loop of this workflow with '{printable_name(text)}', so no row "
+                        "matches it. Open the template again, or enter the folder again."
+                    )
+        for sentence in said:
+            report.warnings.append(
+                "".join(f"Subgraph '{host}': " for host in hosts) + f"Node '{node_id}' ({node_type}): {sentence}"
+            )
+
+
+def _running_steps(
+    workflow: dict[str, Any], registry: Any, hosts: tuple[str, ...] = (), fed: frozenset[tuple[str, str]] = frozenset(),
+) -> Iterable[tuple[tuple[str, ...], WorkflowGraph, str, dict[str, Any]]]:
+    """Each step that runs, at any depth, with the subgraphs around it, its level and its own values.
+
+    Left out are the values that a link, a port of the subgraph (*fed*) or a
+    ``{{parameter}}`` replaces in the run.
+    """
+    graph = WorkflowGraph.read(workflow, registry)
+    for node_id, node in graph.nodes.items():
+        if not node or graph.is_ui_only(node_id) or _does_not_run(node) or _held_by_a_part_that_does_not_run(graph, node_id):
+            continue
+        if _node_is_subgraph(node):
+            inner = subgraph_inner_workflow(node)
+            if inner is not None and len(hosts) < MAX_SUBGRAPH_DEPTH:
+                ports = _inputs_fed_through_ports(_node_params(node).get("input_ports"), _subgraph_port_names(node, "input_ports"))
+                yield from _running_steps(inner, registry, (*hosts, node_id), ports)
+            continue
+        replaced = {link.ref.target_port for link in graph.incoming.get(node_id, ())}
+        replaced |= {name for inner_id, name in fed if inner_id == node_id}
+        yield hosts, graph, node_id, {
+            name: value for name, value in graph.values_with_defaults(node_id).items()
+            if name not in replaced and not _iter_workflow_parameter_references(value, name)
+        }
+
+
+def _steps_not_beside(graph: WorkflowGraph, listed: Any) -> list[str]:
+    """The names in the list of a Retry step that no step on its level has.
+
+    A step inside a group counts as there when the list names the group too:
+    the editor leaves its name beside the one of the group for when the group
+    is unpacked.
+    """
+    names = [str(item).strip() for item in (listed if isinstance(listed, list) else str(listed or "").split(","))]
+    names = [name for name in dict.fromkeys(names) if name]
+    there = set(graph.nodes)
+    for name in names:
+        if name in graph.nodes:
+            there |= _ids_within(graph.nodes[name])
+    return [name for name in names if name not in there]
+
+
+def _ids_within(node: Any, depth: int = 0) -> set[str]:
+    """The ids of the steps inside a subgraph node, at any depth."""
+    inner = subgraph_inner_workflow(node) if _node_is_subgraph(node) else None
+    if inner is None or depth > MAX_SUBGRAPH_DEPTH:
+        return set()
+    nodes = WorkflowGraph.read(inner).nodes
+    return set(nodes).union(*(_ids_within(held, depth + 1) for held in nodes.values()))
+
+
+def _is_a_folder_of_the_run(workflow: dict[str, Any], text: str, *, may_end_early: bool) -> bool:
+    """Whether *text*, such as ``group/loop/``, begins with the ids of a group or loop and of the groups around it.
+
+    What stands behind a loop, or another step, is not judged: its passes are
+    numbered in the run. With *may_end_early* the last id may be cut short.
+    """
+    parts = text.casefold().split("/")
+    if not parts[-1]:
+        parts.pop()
+        may_end_early = False
+    level: dict[str, Any] | None = workflow
+    for position, part in enumerate(parts, 1):
+        nodes = {node_id.casefold(): node for node_id, node in WorkflowGraph.read(level or {}).nodes.items()}
+        # A step that may not write to its folder again works in <id>-run2 and so on.
+        node = nodes.get(part) or nodes.get(re.sub(r"-run\d+\Z", "", part))
+        if node is None:
+            return may_end_early and position == len(parts) and any(node_id.startswith(part) for node_id in nodes)
+        level = subgraph_inner_workflow(node) if _node_is_subgraph(node) else None
+        if level is None:
+            return True
+    return True
 
 
 def _input_is_unknown(graph: WorkflowGraph, node_id: str, port: str) -> bool:

@@ -1,8 +1,8 @@
 // What the engine's check of a workflow found, as rows of the issue list: the
 // answer of POST /workflow/validate, and the refusal of POST /runs, name the
 // errors by node. Loaded when the engine first finds an error, an address in a
-// step that most likely cannot open it, a text in a number field, or a step
-// that was withdrawn.
+// step that most likely cannot open it, a text in a number field, a name no
+// step has, or a step that was withdrawn.
 
 import { getDefaultStore } from 'jotai';
 import type { GraphError, NodeError, ValidationErrorCode } from '@bionodulo/contract';
@@ -13,7 +13,7 @@ import { issueId, nodeTitleOf } from './graphChecks';
 import '../../i18n/locales/en-surfaces/issues';
 import { contentOf, engineIssuesAtom, issueSourcesAtom, type EngineIssue, type Issue, type IssueSeverity } from './issuesStore';
 
-/** The errors of an answer, by node and for the workflow as a whole, and its warnings, of which only those about an address, a text for a number or a withdrawn step are shown. */
+/** The errors of an answer, by node and for the workflow as a whole, and its warnings, of which only those about an address, a text for a number, a name no step has or a withdrawn step are shown. */
 export interface EngineErrors {
   node_errors?: Record<string, NodeError[]>;
   graph_errors?: GraphError[];
@@ -121,6 +121,39 @@ function textForNumberIssue(text: string, workflow: Workflow, objectInfo: Object
   };
 }
 
+/** A setting that names a step or a folder which is not there, as the engine words it (_warn_of_names_without_a_step in bionodulo/workflow/validation.py). */
+const NAMES_NO_STEP = /^((?:Subgraph '[^']*': )*)Node '([^']*)' \([^)]*\): '([^']*)' names no (step beside this one|group or loop of this workflow) with ('.*'), so /;
+
+/**
+ * A Retry step that lists a step which is not beside it, or a Filter Rows step
+ * that picks the rows of a group or loop the workflow does not have. The run
+ * goes on without a word, so it is a warning. The row leads to the field, also
+ * inside a subgraph, and holds until any step changes: the name can become
+ * right without an edit of this step. Null for any other text, and when the
+ * node is not there.
+ */
+function nameWithoutAStepIssue(text: string, workflow: Workflow, objectInfo: ObjectInfo): EngineIssue | null {
+  const [, hosts, nodeId, input, sought, names] = NAMES_NO_STEP.exec(text) ?? [];
+  const step = names === undefined ? null : warnedStep(hosts, nodeId, workflow, objectInfo);
+  if (!step) return null;
+  const label = paramLabel(input, step.meta?.input_types?.required?.[input] ?? step.meta?.input_types?.optional?.[input]);
+  const key = sought.startsWith('step') ? 'issues.noSuchStep' : 'issues.noSuchFolder';
+  return {
+    issue: {
+      id: issueId('value', step.path, step.nodeId, input),
+      kind: 'value',
+      severity: 'warning',
+      nodeId: step.nodeId,
+      ...(step.path.length ? { path: step.path } : {}),
+      input,
+      title: step.title,
+      message: { key, values: { input: label, names: names.slice(1, -1).split("', '").join(', ') } },
+    },
+    foundIn: contentOf(workflow),
+    whole: true,
+  };
+}
+
 /** A step whose type was withdrawn, as the engine words it (_check_level in bionodulo/workflow/validation.py). */
 const WITHDRAWN = /^((?:Subgraph '[^']*': )*)Node '([^']*)' \([^)]*\) was withdrawn(?:: ([^]*))?$/;
 
@@ -220,7 +253,8 @@ export function publishEngineErrors(workflow: Workflow, errors: EngineErrors, { 
   const found = [
     ...Object.entries(errors.node_errors ?? {}).flatMap(([nodeId, list]) => list.map(error => engineIssue(error, workflow, objectInfo, nodeId))),
     ...(errors.graph_errors ?? []).map(error => engineIssue(error, workflow, objectInfo)),
-    ...(errors.warnings ?? []).flatMap(text => addressIssue(text, 'warning', workflow, objectInfo) ?? textForNumberIssue(text, workflow, objectInfo) ?? []),
+    ...(errors.warnings ?? []).flatMap(text => addressIssue(text, 'warning', workflow, objectInfo) ?? textForNumberIssue(text, workflow, objectInfo)
+      ?? nameWithoutAStepIssue(text, workflow, objectInfo) ?? []),
     // Steps withdrawn for one reason stand together: the panel gives the reason once.
     ...(errors.warnings ?? []).flatMap(text => withdrawnIssue(text, workflow, objectInfo) ?? [])
       .sort((a, b) => (a.issue.detail ?? '').localeCompare(b.issue.detail ?? '')),

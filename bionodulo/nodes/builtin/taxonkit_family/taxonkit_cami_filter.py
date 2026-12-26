@@ -94,3 +94,4 @@ class TaxonkitCamiFilterNode(TaxonkitBase):
     FILES_IN_TEXT = {"taxids_file": "list"}
     COLUMN_INPUTS = ("field_taxid", "field_rank", "field_taxpath", "field_taxpathsn", "field_percentage")
     NOT_ROWS = (b"#", b"@")
+    PACKED_TABLES = ("input", "taxids_file")
