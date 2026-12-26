@@ -111,6 +111,9 @@ loops, groups and Sub-Workflows too (`until_stopped` in
 - A step that reads from the network with `asyncio.StreamReader` is taken for one
   that runs a program, and is not broken off.
 
+How the engine does this stands in [The engine](architecture/engine.md#stop), and what
+Stop does not do in [Known limits](architecture/limits.md#runs-loops-and-retries).
+
 ## When a step is not there
 
 The app starts without a step it cannot load. The log says why:

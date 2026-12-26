@@ -16,7 +16,8 @@ Start with the [project README](../README.md) for installation and the repositor
 ## Developing BioNodulo
 
 - [Development and checks](development.md)
-- [Architecture](architecture.md)
+- [Architecture](architecture.md): one page on the whole, with a page behind it
+  for each part and one for the [known limits](architecture/limits.md)
 - [Writing a step](node-authoring.md)
 - [CWL tools and the bio.tools catalogue](cwl-integration.md)
 - [Node verification](testing/node-verification.md)

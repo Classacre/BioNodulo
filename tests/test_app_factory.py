@@ -1,8 +1,8 @@
 """How the server module builds its app.
 
 Importing ``server`` builds nothing. ``uvicorn server:create_app --factory``
-(main.py, the desktop, Docker, CI) and ``uvicorn server:app`` (the website's
-editor image) each build exactly one app, so a start recovers persisted runs
+(main.py, the desktop, Docker, CI, the website's editor image) and ``uvicorn
+server:app`` each build exactly one app, so a start recovers persisted runs
 once. The shared editor never loads the collaboration stack. The checks that
 depend on a fresh interpreter run in a subprocess: other tests in this
 process have long since imported everything.

@@ -505,7 +505,7 @@ Seven steps share the genome index they build between cloud runs. Such a step ha
 versions of files that hold paths in `SHARED_CHANGES`. An input you add to one of
 them goes into the id, or is listed as one that does not change the index, in
 `tests/execution/test_reference_cache_identity.py`. The rules are in
-[Architecture](architecture.md), under "Indexes shared between cloud runs".
+[Indexes shared between cloud runs](architecture/result-cache.md#indexes-shared-between-cloud-runs).
 
 ## Steps that hand on a table
 

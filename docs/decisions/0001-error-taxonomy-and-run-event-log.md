@@ -93,3 +93,16 @@ survived, and retry events were unrecoverable.
 - **Auto-resume as the default**: restarting a server should not silently
   re-execute interrupted work (potentially expensive cluster jobs) without an
   explicit opt-in.
+
+## Since then
+
+2026-12-27, checked against the code. The decision stands; these details moved on:
+
+- **There is a fifth class,** `EnvironmentMissingError`: the tools of the workflow
+  are not installed. No retry policy repeats it, because nothing installs them
+  while the run waits.
+- **The hook** is `record_run_event` in `bionodulo/execution/engine/artifacts.py`.
+- **The log also holds** the start and the end of each step and results taken from
+  the cache (`node_start`, `node_finished`, `node_cache_hit`).
+- **Recovery leaves a run alone that the check before a run refuses,** and keeps the
+  reasons under `recovery_refused`.

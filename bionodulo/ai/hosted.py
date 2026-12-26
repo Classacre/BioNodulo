@@ -1,12 +1,12 @@
 """Hosted assistant: run the AI through BioNodulo's cloud, not a user's own key.
 
 The assistant is included free with the product: *we* hold the upstream
-credential, and inference runs on a hosted state-of-the-art model behind a
-shared daily fair-use quota. It follows that the desktop app must never see
-the credential, and must never learn who the upstream provider is or which
-model answered: the key and the provider's hostnames live only in the cloud,
-behind an authenticated proxy that speaks the ordinary OpenAI Chat
-Completions wire format.
+credential, and inference runs on a hosted state-of-the-art model. The proxy
+limits how many requests a person sends in a minute; there is no daily quota
+to use up. It follows that the desktop app must never see the credential, and
+must never learn who the upstream provider is or which model answered: the key
+and the provider's hostnames live only in the cloud, behind an authenticated
+proxy that speaks the ordinary OpenAI Chat Completions wire format.
 
 So the local backend calls the cloud proxy and authenticates as the signed-in
 user, borrowing the bearer token the editor already sends with every local
