@@ -274,6 +274,13 @@ def test_the_credential_behind_any_scheme_is_hidden_where_a_log_quotes_it_alone(
     assert tool_result_for_model("read_run_logs", answer, ctx) == {"log": "the server refused ***"}
 
 
+def test_a_text_in_quotes_that_a_command_joins_to_a_variable_is_hidden_where_a_log_quotes_it_alone() -> None:
+    ctx = _context(_workflow(script=f'mysql -p$PRE"{HEADER_TOKEN}" reads'))
+    answer = {"log": f'the server refused "{HEADER_TOKEN}" for reads'}
+    assert _params(_read(ctx), "fetch")["script"] == "mysql -p*** reads"
+    assert tool_result_for_model("read_run_logs", answer, ctx) == {"log": 'the server refused "***" for reads'}
+
+
 def test_a_short_value_of_a_cookie_is_not_hidden_elsewhere() -> None:
     script = f'curl -H "Cookie: lang=en; sid={HEADER_TOKEN}" https://x'
     ctx = _context(_workflow(script=script, language="en"))
