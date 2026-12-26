@@ -26,7 +26,7 @@ export const MODALS = {
   recentlyClosed: { component: lazy(() => import('../workflow/RecentlyClosedDialog')) },
   share: { component: lazy(() => import('../../collab/ShareDialog')) },
   invite: { component: lazy(() => import('../../collab/InviteDialog')) },
-  versions: { component: lazy(() => import('../../collab/VersionHistory')) },
+  versions: { component: lazy(() => import('../versions/VersionsDialog')) },
   audit: { component: lazy(() => import('../../collab/AuditLog')) },
 } as const;
 

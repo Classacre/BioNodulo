@@ -33,6 +33,8 @@ DELETE /api/collab/share/{share_id} collab_revoke_share
 DELETE /api/collab/versions/{version_id} delete_version HTTPBearer,get_token_from_header_or_query
 DELETE /api/history/{run_id} delete_history_entry _require_execute
 DELETE /api/manager/environments/{env_id} delete_environment
+DELETE /api/workflow_versions delete_workflow_versions _require_execute
+DELETE /api/workflow_versions/{version_id} delete_workflow_version _require_execute
 GET /api/ai/skills ai_skills
 GET /api/auth/me auth_me HTTPBearer,get_current_user
 GET /api/checkpoints/manifest get_checkpoint_manifest
@@ -40,6 +42,7 @@ GET /api/checkpoints/resolve resolve_checkpoint
 GET /api/collab/presence collab_presence
 GET /api/collab/shares/{workflow_id} collab_list_shares
 GET /api/collab/versions/{version_id_a}/diff/{version_id_b} diff_versions HTTPBearer,get_token_from_header_or_query
+GET /api/collab/versions/{version_id} read_version HTTPBearer,get_token_from_header_or_query
 GET /api/collab/workflows/{workflow_id}/audit query_audit HTTPBearer,get_token_from_header_or_query
 GET /api/collab/workflows/{workflow_id}/audit/export export_audit_csv HTTPBearer,get_token_from_header_or_query
 GET /api/collab/workflows/{workflow_id}/snapshot collab_workflow_snapshot
@@ -71,6 +74,8 @@ GET /api/workflow_templates list_workflow_templates
 GET /api/workflow_templates/{filename} get_workflow_template
 GET /api/workflow_templates/{filename}/thumbnail.png get_workflow_template_thumbnail
 GET /api/workflow_triggers list_workflow_triggers
+GET /api/workflow_versions list_workflow_versions _require_execute
+GET /api/workflow_versions/{version_id} read_workflow_version _require_execute
 GET /api/workspace/cloud-transfer/{tid} cloud_transfer_status
 GET /api/workspace/download download_file
 GET /api/workspace/file read_file
@@ -115,6 +120,7 @@ POST /api/workflow/export workflow_export
 POST /api/workflow/import workflow_import
 POST /api/workflow/validate workflow_validate
 POST /api/workflow_triggers/evaluate evaluate_workflow_triggers
+POST /api/workflow_versions keep_workflow_version _require_execute
 POST /api/workspace/cloud-directory-archive cloud_directory_archive
 POST /api/workspace/cloud-directory-archive/discard discard_cloud_directory_archive
 POST /api/workspace/cloud-directory-info cloud_directory_info
@@ -122,6 +128,8 @@ POST /api/workspace/cloud-download cloud_download
 POST /api/workspace/cloud-upload cloud_upload
 POST /api/workspace/cloud-upload-directory cloud_upload_directory
 POST /api/workspace/upload upload_file
+PUT /api/collab/versions/{version_id} rename_version HTTPBearer,get_token_from_header_or_query
+PUT /api/workflow_versions/{version_id} rename_workflow_version _require_execute
 WEBSOCKET /ws websocket_endpoint
 WEBSOCKET /ws/collab/{workflow_id} yjs_websocket
 """
@@ -135,6 +143,7 @@ GET /api/auth/me auth_me
 GET /api/collab/presence collab_presence
 GET /api/collab/shares/{workflow_id} collab_list_shares
 GET /api/collab/versions/{version_id_a}/diff/{version_id_b} diff_versions
+GET /api/collab/versions/{version_id} read_version
 GET /api/collab/workflows/{workflow_id}/audit query_audit
 GET /api/collab/workflows/{workflow_id}/audit/export export_audit_csv
 GET /api/collab/workflows/{workflow_id}/snapshot collab_workflow_snapshot
@@ -148,6 +157,7 @@ POST /api/collab/tunnel collab_start_tunnel
 POST /api/collab/versions/{version_id}/restore restore_version
 POST /api/collab/workflows/{workflow_id}/snapshot collab_publish_workflow_snapshot
 POST /api/collab/workflows/{workflow_id}/versions create_version
+PUT /api/collab/versions/{version_id} rename_version
 WEBSOCKET /ws websocket_endpoint
 WEBSOCKET /ws/collab/{workflow_id} yjs_websocket
 """

@@ -1289,6 +1289,61 @@ export interface WorkflowSaved {
   version?: number | null;
 }
 
+/** An earlier state of a saved workflow, without its definition (GET /api/workflows/{id}/versions, newest first). */
+export interface WorkflowVersion {
+  id: string;
+  /** What a person called it; null for one that was made by itself. */
+  name: string | null;
+  /** Made by itself, also when a person gave it a name later. */
+  automatic: boolean;
+  /** When the workflow was like this. */
+  savedAt: string;
+  /** The name of the person whose state it is; null when it is not known. */
+  savedBy: string | null;
+  nodeCount: number;
+  edgeCount: number;
+}
+
+/** One version with its definition (GET /api/workflows/{id}/versions/{versionId}). */
+export interface WorkflowVersionContent {
+  id: string;
+  /** What a person called it; null for one that was made by itself. */
+  name: string | null;
+  /** Made by itself, also when a person gave it a name later. */
+  automatic: boolean;
+  /** When the workflow was like this. */
+  savedAt: string;
+  /** The name of the person whose state it is; null when it is not known. */
+  savedBy: string | null;
+  nodeCount: number;
+  edgeCount: number;
+  definition: Workflow;
+}
+
+/** Body of POST /api/workflows/{id}/versions: keep the saved workflow as it is now under a name. */
+export interface WorkflowVersionSave {
+  name: string;
+  /** Refuse (409) when the row is no longer at this revision. */
+  expectedUpdatedAt?: string | null;
+  expectedUserId?: string | null;
+  expectedTeamId?: string | null;
+}
+
+/** Body of PUT /api/workflows/{id}/versions/{versionId}. */
+export interface WorkflowVersionRename {
+  name: string;
+  expectedUserId?: string | null;
+  expectedTeamId?: string | null;
+}
+
+/** Body of POST /api/workflows/{id}/versions/{versionId}/restore, which answers the workflow as it is then. */
+export interface WorkflowVersionRestore {
+  /** Refuse (409) when the row is no longer at this revision. */
+  expectedUpdatedAt?: string | null;
+  expectedUserId?: string | null;
+  expectedTeamId?: string | null;
+}
+
 /** A custom machine size. */
 export interface ComputeSize {
   vcpu: number;
@@ -1627,6 +1682,12 @@ export interface CloudApi {
   "GET /api/workflows/{id}": { request: never; response: ApiEnvelope<WorkflowRow> };
   "PUT /api/workflows/{id}": { request: WorkflowWrite; response: ApiEnvelope<WorkflowSaved> };
   "DELETE /api/workflows/{id}": { request: never; response: ApiEnvelope<null> };
+  "GET /api/workflows/{id}/versions": { request: never; response: ApiEnvelope<WorkflowVersion[]> };
+  "POST /api/workflows/{id}/versions": { request: WorkflowVersionSave; response: ApiEnvelope<WorkflowVersion> };
+  "GET /api/workflows/{id}/versions/{versionId}": { request: never; response: ApiEnvelope<WorkflowVersionContent> };
+  "PUT /api/workflows/{id}/versions/{versionId}": { request: WorkflowVersionRename; response: ApiEnvelope<WorkflowVersion> };
+  "DELETE /api/workflows/{id}/versions/{versionId}": { request: never; response: ApiEnvelope<null> };
+  "POST /api/workflows/{id}/versions/{versionId}/restore": { request: WorkflowVersionRestore; response: ApiEnvelope<WorkflowRow> };
   "GET /api/runs?view=summary": { request: never; response: ApiEnvelope<RunSummary[]> };
   "POST /api/runs": { request: RunSubmit; response: ApiEnvelope<RunSubmitted> };
   "GET /api/runs/{id}": { request: never; response: RunSnapshot };

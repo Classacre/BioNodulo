@@ -169,6 +169,82 @@ class WorkflowSaved(ContractModel):
     version: int | None = None
 
 
+_VERSION = {
+    "id": "5c2f7a19-8e4d-4b63-a1f0-93d7c6e2b84a", "name": "Before the new filter", "automatic": False,
+    "savedAt": _WHEN, "savedBy": "Ada", "nodeCount": 12, "edgeCount": 14,
+}
+
+
+class WorkflowVersion(ContractModel):
+    """An earlier state of a saved workflow, without its definition (GET /api/workflows/{id}/versions, newest first)."""
+
+    model_config = example(_VERSION)
+
+    id: str
+    name: str | None = Field(description="What a person called it; null for one that was made by itself.")
+    automatic: bool = Field(description="Made by itself, also when a person gave it a name later.")
+    savedAt: str = Field(description="When the workflow was like this.")
+    savedBy: str | None = Field(description="The name of the person whose state it is; null when it is not known.")
+    nodeCount: int
+    edgeCount: int
+
+
+class WorkflowVersionContent(WorkflowVersion):
+    """One version with its definition (GET /api/workflows/{id}/versions/{versionId})."""
+
+    model_config = example({**_VERSION, "definition": _WORKFLOW_DEFINITION})
+
+    definition: Workflow
+
+
+class WorkflowVersionSave(ContractModel):
+    """Body of POST /api/workflows/{id}/versions: keep the saved workflow as it is now under a name."""
+
+    model_config = example({
+        "name": "Before the new filter",
+        "expectedUpdatedAt": _WHEN,
+        "expectedUserId": "5e4d3c2b-1a09-4877-8665-544332211009",
+        "expectedTeamId": _TEAM,
+    })
+
+    name: str
+    expectedUpdatedAt: str | None = Field(
+        default=None, description="Refuse (409) when the row is no longer at this revision.",
+    )
+    expectedUserId: str | None = None
+    expectedTeamId: str | None = None
+
+
+class WorkflowVersionRename(ContractModel):
+    """Body of PUT /api/workflows/{id}/versions/{versionId}."""
+
+    model_config = example({
+        "name": "Before the new filter",
+        "expectedUserId": "5e4d3c2b-1a09-4877-8665-544332211009",
+        "expectedTeamId": _TEAM,
+    })
+
+    name: str
+    expectedUserId: str | None = None
+    expectedTeamId: str | None = None
+
+
+class WorkflowVersionRestore(ContractModel):
+    """Body of POST /api/workflows/{id}/versions/{versionId}/restore, which answers the workflow as it is then."""
+
+    model_config = example({
+        "expectedUpdatedAt": _WHEN,
+        "expectedUserId": "5e4d3c2b-1a09-4877-8665-544332211009",
+        "expectedTeamId": _TEAM,
+    })
+
+    expectedUpdatedAt: str | None = Field(
+        default=None, description="Refuse (409) when the row is no longer at this revision.",
+    )
+    expectedUserId: str | None = None
+    expectedTeamId: str | None = None
+
+
 class ComputeSize(ContractModel):
     """A custom machine size."""
 
@@ -709,6 +785,12 @@ CLOUD_API: tuple[CloudRoute, ...] = (
     CloudRoute("GET", "/api/workflows/{id}", WorkflowRow),
     CloudRoute("PUT", "/api/workflows/{id}", WorkflowSaved, WorkflowWrite),
     CloudRoute("DELETE", "/api/workflows/{id}", None),
+    CloudRoute("GET", "/api/workflows/{id}/versions", list[WorkflowVersion]),
+    CloudRoute("POST", "/api/workflows/{id}/versions", WorkflowVersion, WorkflowVersionSave),
+    CloudRoute("GET", "/api/workflows/{id}/versions/{versionId}", WorkflowVersionContent),
+    CloudRoute("PUT", "/api/workflows/{id}/versions/{versionId}", WorkflowVersion, WorkflowVersionRename),
+    CloudRoute("DELETE", "/api/workflows/{id}/versions/{versionId}", None),
+    CloudRoute("POST", "/api/workflows/{id}/versions/{versionId}/restore", WorkflowRow, WorkflowVersionRestore),
     CloudRoute("GET", "/api/runs?view=summary", list[RunSummary]),
     CloudRoute("POST", "/api/runs", RunSubmitted, RunSubmit),
     CloudRoute("GET", "/api/runs/{id}", RunSnapshot, envelope=False),
