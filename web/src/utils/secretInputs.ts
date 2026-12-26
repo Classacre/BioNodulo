@@ -4,7 +4,7 @@
 // keeps the values. Not loaded at the start; the fields themselves read
 // `password` of their input (components/canvas/ParamControl.tsx).
 import type { InputSpec, NodeMetadata, ObjectInfo } from '../types';
-import { isSecretKey, REDACTED } from './redaction';
+import { holdsMembers, isSecretKey, REDACTED, redactSecrets } from './redaction';
 
 type Fields = Record<string, unknown>;
 
@@ -26,7 +26,8 @@ export function isSecretInput(key: string, spec: InputSpec | undefined): boolean
 /**
  * `value` (a workflow, or an object that holds steps) with *** for each
  * password and key typed into a step, at every depth of groups. An empty value
- * and a yes or no stay: they are none.
+ * and a yes or no stay: they are none. A list of headers or query parameters
+ * loses only its secret members (`redactSecrets`).
  */
 export function hideSecrets<T>(value: T, objectInfo: ObjectInfo = {}): T {
   const read = (item: unknown): unknown => {
@@ -41,7 +42,8 @@ export function hideSecrets<T>(value: T, objectInfo: ObjectInfo = {}): T {
     return Object.fromEntries(Object.entries(params).map(([key, entry]) => {
       const spec = own(inputs?.required, key) ?? own(inputs?.optional, key) ?? own(inputs?.hidden, key);
       const none = entry === '' || entry === null || entry === undefined || typeof entry === 'boolean';
-      return [key, !none && isSecretInput(key, spec) ? REDACTED : read(entry)];
+      if (!none && isSecretInput(key, spec)) return [key, REDACTED];
+      return [key, holdsMembers(key) ? redactSecrets(entry, key) : read(entry)];
     }));
   };
   return read(value) as T;

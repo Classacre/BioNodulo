@@ -227,6 +227,38 @@ describe('a workflow as text', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    ['headers as JSON text', { headers: `{"Authorization":"Bearer ${KEY}","Accept":"text/csv"}` },
+      { headers: '{"Authorization":"***","Accept":"text/csv"}' }],
+    ['headers as an object', { headers: { 'X-API-Key': KEY, Accept: 'text/csv' } },
+      { headers: { 'X-API-Key': '***', Accept: 'text/csv' } }],
+    ['query parameters', { query_params: `{"api_key":"${KEY}","q":"BRCA1"}` },
+      { query_params: '{"api_key":"***","q":"BRCA1"}' }],
+  ])('hides the only key of a step in its %s, and says so', async (_name, params, shown) => {
+    const writeText = vi.fn();
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const library = normalizeObjectInfo(rawMetadata);
+    const request = workflowOf(step('r', { url: 'https://example.org', ...params }, 'http_request'));
+    expect(hideSecrets(request, library).nodes[0].params).toEqual({ url: 'https://example.org', ...shown });
+
+    render(<ExportModal workflow={request} objectInfo={library} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'JSON' }));
+    expect((await screen.findByRole<HTMLTextAreaElement>('textbox')).value).not.toContain(KEY);
+    expect(screen.getByText(/Passwords and keys read \*\*\* here/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy to Clipboard' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download .json' }));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(workflowJson(request));
+    expect(saveToFile).toHaveBeenLastCalledWith(workflowJson(request), 'W.json', 'application/json');
+    expect(workflowJson(request)).toContain(KEY);
+    vi.unstubAllGlobals();
+  });
+
+  it('leaves headers without a key as they are typed', () => {
+    const request = workflowOf(step('r', { headers: '{ "Accept": "text/csv" }', query_params: 'q=BRCA1' }, 'http_request'));
+    expect(hideSecrets(request, normalizeObjectInfo(rawMetadata))).toEqual(request);
+  });
+
   it('has no such sentence without a key', async () => {
     const plain = workflowOf(step('a', { region: 'eu-west-1' }));
     render(<ExportModal workflow={plain} objectInfo={catalogue} onClose={vi.fn()} />);
