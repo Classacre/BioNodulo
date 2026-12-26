@@ -19,7 +19,8 @@ done"""
 # The Cactus package holds the script without the modules it imports (setup.py installs src only) and without the UCSC
 # program it calls. A full release (bin on PATH, lib on PYTHONPATH) has the modules, so the script itself is asked.
 _CHECK_HUB = r"""if ! said=$(hal2assemblyHub.py --help 2>&1 >/dev/null </dev/null); then
-  problem="hal2assemblyHub.py cannot start (${said##*$'\n'})"
+  said=${said##*$'\n'}
+  problem="hal2assemblyHub.py cannot start (${said:-it does not say why})"
 elif ! command -v faToTwoBit >/dev/null; then
   problem="faToTwoBit is not installed"
 else

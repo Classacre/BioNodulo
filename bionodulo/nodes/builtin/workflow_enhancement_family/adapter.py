@@ -550,7 +550,9 @@ class DataValidatorNode(WorkflowEnhancementContract):
                 passed = False
         else:
             if self._is_list_of_texts(data):
-                report["warnings"].append("No entry of the list is the name of a file: the list itself was checked, as data")
+                as_data = "No entry of the list is the name of a file: the list itself was checked, as data"
+                report["warnings"].append(as_data)
+                _ctx_log(context, "warning", as_data)
             path = self._materialize_input(data, context)
             if path is None:
                 report["errors"].append("No input data provided")

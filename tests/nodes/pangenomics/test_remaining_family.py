@@ -730,6 +730,7 @@ MAKES_A_HUB = '[ "$*" = --help ] && exit 0\nmkdir assemblyhub && echo "$*" > ass
     ("programs", "problem"),
     [
         ({"hal2assemblyHub.py": NO_HAL_MODULES}, "hal2assemblyHub.py cannot start (ModuleNotFoundError: No module named 'hal')"),
+        ({"hal2assemblyHub.py": "exit 1"}, "hal2assemblyHub.py cannot start (it does not say why)"),
         ({"hal2assemblyHub.py": MAKES_A_HUB}, "faToTwoBit is not installed"),
         ({"hal2assemblyHub.py": MAKES_A_HUB, "faToTwoBit": "exit 0"}, None),
     ],

@@ -713,7 +713,8 @@ async def test_a_list_that_is_the_data_itself_is_still_checked_as_data(tmp_path:
 
     assert answer["passed"] is True and answer["checks"]["record_count"] == len(data)
     said = ["No entry of the list is the name of a file: the list itself was checked, as data"]
-    assert answer["warnings"] == (said if all(isinstance(entry, str) for entry in data) else [])
+    said = said if all(isinstance(entry, str) for entry in data) else []
+    assert answer["warnings"] == said == [message for level, message in context.logs if level == "warning"]
 
 
 @pytest.mark.asyncio
