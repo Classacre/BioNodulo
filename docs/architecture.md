@@ -222,9 +222,17 @@ next attempt replays it. A finished step whose result is not stored (in a
 forced run, or in the body of a loop) runs again; its folder is emptied just
 before that, unless a result stored after it may lead to its files.
 
+A step that was at work when its cloud machine was taken away starts in a clean
+folder by the same rules, on the first attempt too: a tool that finds its own
+half-made folder refuses it, or takes the half for its own work. Only the worker
+asks for this (`takes_over` of `WorkflowExecutor`), because only there a step's
+folder can hold something before the step begins. A node class whose tool goes on
+from the files it left says so with `GOES_ON_FROM_OWN_FILES = True` and keeps
+them. No shipped node does.
+
 What a stored result leads to is never written over. The result stays good for
-its key as long as its files exist, and other steps and runs may be reading
-them. So a step that runs again where it ran before (with another key, because
+its key as long as its files are what the step left ("What a stored result must
+hold"), and other steps and runs may be reading them. So a step that runs again where it ran before (with another key, because
 a step before it gave something else this time, or without one) works in a new
 folder beside the old one, `<step>-run2`, `-run3` and so on, whenever a stored
 result can lead to the old files: its own, or one stored after the step had
@@ -399,6 +407,28 @@ process's environment without its credentials, as a tool step does
 scripts, and a cloud worker provisions with its run token and storage keys in
 its environment.
 
+A workflow whose steps name no package needs no environment, whoever wrote the
+steps, and is ready to run without one.
+
+A builtin step's versions are decided by the tables in `constants.py` and
+`tool_versions.py`. A step from the custom-node folder brings its own
+(`bionodulo/environments/custom_steps.py`): a version it names, behind a name
+in `REQUIRED_CONDA_PACKAGES` or in one of the version fields, goes into the
+manifest and the environment id. Where a builtin step of the same environment
+needs another version, or two custom steps name two, the plan raises a sentence
+with both steps and the package. A step gets out of that by naming an
+environment of its own (`ENVIRONMENT = {"type": "pixi", "name": "my-tools"}`).
+Versions a step inherits from a builtin class do not count.
+
+A `requirements.txt` beside the file of a custom step is about the app's own
+Python, in which the step runs. `bionodulo/manager/requirements_file.py` reads
+it as pip does and reports what is missing there with the command that installs
+it. The app installs none of it.
+
+A custom class the registry refuses, or that cannot describe its inputs, is
+left out alone: the other steps of its file are loaded, and the log and
+`import_errors` name the class and the reason.
+
 ### Result cache keys
 
 A node's cache key (`CacheStore.compute_key` in
@@ -502,7 +532,9 @@ A step that needs packages is also keyed by where its tool comes from
 runs in the workflow's environment, and always under isolation `always`, its
 key also holds its own packages, their pins and the named environment
 (`node_environment_identity`), but not the environment id, which covers every
-tool of the workflow: adding another tool keeps the finished steps. A result
+tool of the workflow: adding another tool keeps the finished steps. Custom
+steps in one environment share the versions any of them names, so the pins in
+the key of a custom step are those of the workflow's plan. A result
 made with a tool from the system PATH keeps the key without them, so it is not
 replayed once the workflow's tools are installed. The other way round, a
 result of the environment is still replayed under `auto` while the workflow's
@@ -520,6 +552,54 @@ result from the system PATH does not record which version was there. A step
 that names no package (Generic Command, and tools a person installs, such as
 Cell Ranger) keeps its key when the environment is installed: force it, or
 clear the cache, to run it again.
+
+### What a stored result must hold
+
+A stored result is handed on only while its files are what the step left. The
+key does not say that: a person can delete half of an output folder or save a
+table again, and a cloud machine can go away while it saves. So each result
+also holds a note of its files (`files_of_result` in
+`bionodulo/execution/cache.py`): for every output that is a file, and for every
+file in an output that is a folder, the size, the modification time and, for
+files up to 64 MiB, a hash of the content, for up to 1,000 files and 256 MiB of
+one result. A link in a folder is noted with where it leads and the size there.
+Only what lies in the folder of a step of some run is noted. An output can be any
+path, the data folder of a person or the root of a disk included; such a path
+counts while it exists, and the content of what a step was given is in its key.
+
+`why_not_whole` compares the note with the disk each time the result is looked
+up, in a run and in a dry run. A file that is gone, that differs, or that was
+added to an output folder makes the step run again, and its log names the file.
+The same size and time is taken for the same file. When only the time differs,
+the content decides where it was noted; a file without a noted content counts
+as changed then. On a cloud worker the noted content is read in any case. The
+key of the step does not move, and the steps behind it are found as before.
+
+What the application itself adds later does not count: the workflow in a picture
+and beside a result (`<name>.bionodulo.json`), which a run writes at its end. An
+empty sub-folder does not count either, because no checkpoint can hold one. Nor
+do the files that looking at a folder leaves there: `.DS_Store`, `Thumbs.db`,
+`desktop.ini`, `._*`, and the locks of LibreOffice and Office (`.~lock.*#`,
+`~$*`); any other hidden file counts. The key of a step that reads the folder
+still counts every file in it, these included. A tool that writes an index into
+an *output folder* of the step before it does change that result: the step
+before runs once more in the next run.
+
+The check costs less than the key of a step that reads the same files. Measured
+on Windows 11 with on-access scanning (Linux in brackets): 20,000 files 0.13 s
+(0.2 s), one file of any size 0.2 ms. Making the note right after the step takes
+0.6 s (0.3 s) for 20,000 small files and 0.24 s (0.2 s) for 256 MiB of content.
+Files are listed and read in a worker thread.
+
+A result stored by an older version has no note. It is accepted while its paths
+exist, as before, because making all results of a person again could take days;
+when it is used, its files are noted. A result that is not whole stays in the
+cache until the step has made a new one, because its files may be on a disk that
+is not mounted. One without a note is dropped as soon as a path is gone.
+
+What the note does not see: a file that is no output and does not lie in an
+output folder, such as an index beside an output file, and what a step wrote to a
+place outside its folder.
 
 ### Indexes shared between cloud runs
 
@@ -962,8 +1042,24 @@ prints it; the engine does not rewrite tool output. A password typed into a
 node parameter is part of the workflow document, which a run keeps whole to
 reopen and retry it; the credential store (`credential://`) keeps it out.
 
+What a run writes about itself lies among its results, and of a cloud run
+everybody in the team can read those. `TypedCredentials`
+(`bionodulo/execution/known_credentials.py`) takes the passwords a person typed
+out of `run_metadata.json`, of `sub_workflow_metadata.json`, of the file of a
+Checkpoint step and of the log of a Batch Submitter: the values of
+`workflow_parameters`, `input_overrides` and `inputs` that stand under a secret's
+name, and those that a step uses under one. An input `item` of a Sub-Workflow
+says nothing, but `api_key: {{item}}` in the inner workflow does. Two files keep
+what was typed, because they are read for it: `sub_workflow_prepared.json`, from
+which the application learns what to hide, and the `batch_job_<n>.json` of a Batch
+Submitter, which is there to be run. The cloud worker puts neither among the
+results when a password stands in it.
+
 The copies a run writes into its pictures, beside its other results and into
-its RO-Crate hide what a person typed under a secret's name
+its RO-Crate leave the same values out: the default of a parameter, the inputs of a
+Sub-Workflow, also as JSON text, and a known password of at least eight characters
+wherever it stands in the workflow. Besides that they hide what a person typed
+under a secret's name
 (`workflow_for_result` in `bionodulo/workflow/workflow_file.py`), and nothing
 else, because a run refuses a `***` where a credential belongs: an empty value
 stays empty, and a value stays when its input is known to hold no credential
@@ -2078,6 +2174,48 @@ workflow, not as an edit, so "On change" does not run it. The run path refuses a
 whose trigger is `auto` for such a tab as well, and the mode's chip and the
 run menu say that the mode is paused and why. Without this a guest of a
 desktop host could make the host's machine run a Command node by typing it.
+
+A checkpoint chosen in Runtime artifacts belongs to the workflow that was open
+then (`resumeCheckpointsAtom` in `web/src/state/runAtoms.ts`). The press of Run
+that queues a run from it takes it away, all copies of a batch count as that one
+press, and a dry run or a refused press keeps it. Run anyway, after a check the
+engine did not answer, takes the checkpoint chosen by then. A queue mode never uses one:
+the steps before a checkpoint are not run again, so a run that nobody pressed
+would show the result of older settings as the new one.
+
+### Moving steps between levels
+
+One rule covers everything that moves or copies steps in the editor: group,
+unpack, cut, paste, duplicate, Alt+drag, snippets and templates
+(`web/src/utils/stepIds.ts`).
+
+- No two steps of a workflow have one id, at whatever level they are. The engine
+  asks this only of the steps of one level, so older files may hold an id
+  several times.
+- A step that is moved keeps its id, also when it is cut and pasted into the same
+  workflow. Where a step of its new level has that id, it gets another one. That
+  id is made from the place it had, so two people who unpack one subgraph at
+  once get the same steps.
+- A copy gets new ids on its level. The steps inside a copied subgraph keep
+  theirs where the workflow has no such step, so a loop inside a template keeps
+  the name its results are listed under.
+- What names a step follows it: links, frames, the ports of the subgraph around
+  it, the list of a Retry step, and a Filter Rows step that picks the rows of one
+  loop from the table of Campaign Results Builder by its folder. A new setting
+  that names steps has to be added there. A Retry step beside a new subgraph
+  lists the subgraph as well as the step that went into it, since the engine
+  tries the steps of a level again.
+- A comment keeps the place its step had when it was written. `findStep` finds
+  the step from it, wherever it is now, so nothing has to be written, and an Undo
+  has nothing to take back.
+
+`groupSteps` and `unpackSteps` (`web/src/utils/subgraph.ts`) edit a whole
+workflow, because the subgraph around the edited level has ports that lead to
+the steps that move. `web/src/test/stepMoves.test.ts` compares what the engine
+would call before and after, on random workflows. One difference is left: inside
+a subgraph the values of its ports come before those of the links there, so an
+input for several values that reads from inside and from outside a new subgraph
+may get them in another order.
 
 ## Catalogs and compatibility
 

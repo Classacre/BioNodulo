@@ -2,7 +2,7 @@
 // inner workflow of the subgraph node at the current nav path. The view of that
 // level is namespaced (panel nodes and boundary edges included); every edit is
 // made in view space and folded back into the root document through
-// writeViewBack / writeLevelBack before it is handed up.
+// writeViewBack before it is handed up.
 import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import { useAtomValue, useSetAtom } from 'jotai';
@@ -13,10 +13,9 @@ import {
   type SubgraphNavLevel,
 } from '../../../state/subgraphNav';
 import type { ObjectInfo, WorkflowEdge, WorkflowNode } from '../../../types';
-import { inputGathers } from '../../../utils/inputLinks';
-import { convertSelectionToSubgraph, unpackSubgraph } from '../../../utils/subgraph';
-import { deriveView, getInnerWorkflow, resolveLevel, viewPrefix, writeLevelBack, writeViewBack } from '../../../utils/subgraphView';
-import { nodeMeta } from '../model/toGraphNode';
+import { notifyCodeLoadFailure } from '../../../utils/codeLoadNotice';
+import { deriveView, getInnerWorkflow, viewPrefix, writeViewBack } from '../../../utils/subgraphView';
+import type { RegroupHost } from './regroup';
 
 export interface Graph {
   nodes: WorkflowNode[];
@@ -44,6 +43,7 @@ interface SubgraphViewInput extends Graph {
 }
 
 export interface SubgraphView {
+  workflowId?: string;
   /** Nav levels above the one on screen, for the breadcrumb. */
   stack: SubgraphNavLevel[];
   path: string[];
@@ -105,6 +105,7 @@ export function useSubgraphView({
   const { t } = useTranslation();
   const tRef = useRef(t); tRef.current = t;
   const catalogueRef = useRef(objectInfo); catalogueRef.current = objectInfo;
+  const workflowIdRef = useRef(workflowId); workflowIdRef.current = workflowId;
   const rf = useReactFlow();
   const navState = useAtomValue(subgraphNavAtom);
   const enterSubgraph = useSetAtom(enterSubgraphAtom);
@@ -177,46 +178,27 @@ export function useSubgraphView({
     jumpToDepth({ owner: workflowId, depth });
   }, [workflowId, rf, jumpToDepth]);
 
+  // Both load on first use, and act only while the tab they were asked for in is still on screen.
+  const regroup = useCallback((act: (unit: typeof import('./regroup'), host: RegroupHost) => void) => {
+    const asked = workflowIdRef.current;
+    const path = pathRef.current;
+    void import('./regroup').then(unit => {
+      if (workflowIdRef.current !== asked) return;
+      act(unit, { root: rootRef.current, path, objectInfo: catalogueRef.current, emitRoot, onPushHistory, t: tRef.current });
+    }, notifyCodeLoadFailure);
+  }, [emitRoot, onPushHistory]);
   const convertSelection = useCallback((viewNodeIds: Iterable<string>) => {
-    const path = pathRef.current;
-    const prefix = viewPrefix(path);
-    const level = resolveLevel(rootRef.current.nodes, rootRef.current.edges, path);
-    if (!level) return;
-    const selectedInner = Array.from(viewNodeIds).map(id => (id.startsWith(prefix) ? id.slice(prefix.length) : id));
-    const result = convertSelectionToSubgraph(
-      level.nodes, level.edges, selectedInner, tRef.current('canvas.subgraphFallbackName'),
-    );
-    if (!result) return;
-    emitRoot(writeLevelBack(rootRef.current.nodes, rootRef.current.edges, path, result.nodes, result.edges));
-    onPushHistory();
-    toast.success(tRef.current('canvas.subgraphSelectionConverted'));
-  }, [emitRoot, onPushHistory]);
-
+    const { length } = viewPrefix(pathRef.current);
+    const ids = Array.from(viewNodeIds, id => id.slice(length));
+    regroup((unit, host) => unit.convertSelection(host, ids));
+  }, [regroup]);
   const unpackSubgraphNode = useCallback((viewNodeId: string) => {
-    const path = pathRef.current;
-    const prefix = viewPrefix(path);
-    const level = resolveLevel(rootRef.current.nodes, rootRef.current.edges, path);
-    if (!level) return;
-    const hostId = viewNodeId.slice(prefix.length);
-    const held = level.nodes.find(n => n.id === hostId);
-    const inside = (held && getInnerWorkflow(held)?.nodes) ?? [];
-    const gathers = (nodeId: string, input: string) => {
-      const node = inside.find(n => n.id === nodeId);
-      return inputGathers(node, node && nodeMeta(node, catalogueRef.current), input);
-    };
-    const result = unpackSubgraph(level.nodes, level.edges, hostId, gathers);
-    if (!result) {
-      toast.warning(tRef.current('canvas.subgraphMissingEmbeddedWorkflow'));
-      return;
-    }
-    emitRoot(writeLevelBack(rootRef.current.nodes, rootRef.current.edges, path, result.nodes, result.edges));
-    onPushHistory();
-    toast.success(tRef.current('canvas.subgraphUnpacked'), result.droppedLinks
-      ? { message: tRef.current('canvas.subgraphUnpackedPortWins', { count: result.droppedLinks }) }
-      : undefined);
-  }, [emitRoot, onPushHistory]);
+    const id = viewNodeId.slice(viewPrefix(pathRef.current).length);
+    regroup((unit, host) => unit.unpackSubgraphNode(host, id));
+  }, [regroup]);
 
   return {
+    workflowId,
     stack,
     path: derived.path,
     nodes: derived.view.nodes,

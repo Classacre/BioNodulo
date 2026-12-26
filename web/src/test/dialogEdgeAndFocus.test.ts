@@ -141,7 +141,7 @@ describe('the edge of a dialog on the dimmed page', () => {
 });
 
 const BASE_FOCUS = ":where(button, a[href], input, select, textarea, summary, [tabindex='0']):where(:focus-visible)";
-const FIELD_FOCUS = ":where(input:not([type]), input[type='text'], input[type='search'], input[type='number'], input[type='date'], select, textarea):where(:focus-visible)";
+const FIELD_FOCUS = ":where(input:not([type]), input[type='text'], input[type='password'], input[type='search'], input[type='number'], input[type='date'], select, textarea):where(:focus-visible)";
 
 /** The selector's top-level parts, split at the brackets' outer level. */
 function topLevelGroups(selector: string): string[] {

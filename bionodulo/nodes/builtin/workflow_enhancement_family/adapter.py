@@ -34,6 +34,7 @@ from bionodulo.execution.engine.node_policy import continues_on_fail
 from bionodulo.execution.engine.plan import workflow_nodes
 from bionodulo.execution.engine.subgraph import emit_from_own_run, keep_inner_notes, path_inside
 from bionodulo.execution.errors import NodeCancelledError
+from bionodulo.execution.known_credentials import TypedCredentials
 from bionodulo.execution.pause_state import PauseStateStore
 from bionodulo.nodes._fsutil import atomic_write_bytes
 from bionodulo.nodes.base import BaseNode
@@ -100,6 +101,11 @@ def _node_output_dir(node: BaseNode, context: Any) -> Path:
     base = Path(getattr(context, "node_dir", ".") if context else ".")
     base.mkdir(parents=True, exist_ok=True)
     return base
+
+
+def _runs_folder(context: Any) -> Path | None:
+    workspace_dir = getattr(context, "workspace_dir", None)
+    return Path(workspace_dir) / "runs" if workspace_dir else None
 
 
 def _json_text(value: dict[str, Any]) -> str:
@@ -1751,7 +1757,9 @@ class CheckpointNode(WorkflowEnhancementContract):
         }
         workflow_metadata = getattr(context, "run_metadata", None)
         if isinstance(workflow_metadata, dict) and workflow_metadata:
-            metadata["workflow"] = json.loads(json.dumps(workflow_metadata, sort_keys=True, default=str))
+            typed = getattr(context, "typed", None)
+            shown = redact_tree(workflow_metadata) if typed is None else typed.without_them(workflow_metadata)
+            metadata["workflow"] = json.loads(json.dumps(shown, sort_keys=True, default=str))
         return metadata
 
     def _update_checkpoint_manifest(self, checkpoint_dir: Path, checkpoint_info: dict[str, Any], context: Any) -> Path:
@@ -1904,7 +1912,7 @@ class MemoizeNode(WorkflowEnhancementContract):
         cache_key = f"memoize_{input_hash[:24]}"
         cache_dir = self._cache_dir(kwargs.get("cache_dir", ""), context)
 
-        from bionodulo.execution.cache import CacheStore
+        from bionodulo.execution.cache import CacheStore, files_of_result
 
         cache = CacheStore(cache_dir)
         try:
@@ -1918,14 +1926,15 @@ class MemoizeNode(WorkflowEnhancementContract):
             }
 
             cached_output = data
-            if cache.is_hit(cache_key):
-                marker = cache.read_marker(cache_key) or {}
-                outputs = marker.get("outputs", {}) if isinstance(marker, dict) else {}
+            marker, _why_not = await cache.find(cache_key)
+            if marker is not None:
+                outputs = marker.get("outputs", {})
                 cached_output = outputs.get("data", data)
                 memo_info.update({"status": "hit", "cached_at": marker.get("cached_at"), "cache_marker_found": True})
                 _ctx_log(context, "info", f"Memoize hit: hash={input_hash[:16]}...")
             else:
-                cache.write_marker(cache_key, outputs={"data": data, "hash": input_hash})
+                files = await asyncio.to_thread(files_of_result, {"data": data}, _runs_folder(context))
+                cache.write_marker(cache_key, outputs={"data": data, "hash": input_hash}, files=files)
                 memo_info.update({"status": "miss", "cached_at": None})
                 _ctx_log(context, "info", f"Memoize miss: stored hash={input_hash[:16]}...")
         finally:
@@ -2035,11 +2044,11 @@ class CacheControlNode(WorkflowEnhancementContract):
         in_a_try = self._in_a_try_catch(context)
         now = time.time()
 
-        from bionodulo.execution.cache import CacheStore
+        from bionodulo.execution.cache import CacheStore, files_of_result
 
         cache = CacheStore(cache_dir)
         try:
-            marker = cache.read_marker(cache_key) if cache.is_hit(cache_key) else None
+            marker, _why_not = await cache.find(cache_key)
             outputs = marker.get("outputs", {}) if isinstance(marker, dict) else {}
             stored_at = outputs.get("stored_at")
             age_seconds = round(now - float(stored_at), 3) if stored_at is not None else None
@@ -2105,6 +2114,7 @@ class CacheControlNode(WorkflowEnhancementContract):
                     "force_refresh": force_refresh,
                 },
                 inputs={"input": data},
+                files=await asyncio.to_thread(files_of_result, {"data": data}, _runs_folder(context)),
             )
             if isinstance(this_run, dict) and not in_a_try:
                 this_run.setdefault("cache_control_keys", []).append(stored_here)
@@ -2729,6 +2739,9 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
                 )
             else:
                 job = self._write_planned_workflow(output_dir, workflow, params, index, context)
+            # The log is a result, which everybody in the team can read. The workflow of the job has the values in place.
+            typed = TypedCredentials(workflow, {"parameters": params}, getattr(context, "registry", None), output_dir, "")
+            job["params"] = typed.without_them({"inputs": params})["inputs"]
             jobs.append(job)
 
         summary = self._summary(
@@ -3726,6 +3739,9 @@ class SubWorkflowNode(WorkflowEnhancementContract):
                 "inputs": inputs,
                 "target_nodes": target_nodes,
             }
+            typed = TypedCredentials(prepared_workflow, {"parameters": inputs}, None, node_dir, sub_run_id)
+            metadata = typed.without_them(metadata)
+            outputs["inputs"] = metadata["inputs"]
             metadata_file = self._write_metadata(node_dir, metadata)
             _ctx_emit(context, "sub_workflow_planned", metadata)
             _ctx_log(context, "info", f"Sub-workflow planned: {metadata['workflow_name']}")
@@ -3784,6 +3800,13 @@ class SubWorkflowNode(WorkflowEnhancementContract):
         }
         if result.get("error"):
             metadata["error"] = result["error"]
+        # The file is a result, which everybody in the team can read, and a password may be among the inputs.
+        # The prepared workflow keeps it: the application reads there which values to hide.
+        typed = TypedCredentials(
+            prepared_workflow, options, getattr(executor, "registry", None),
+            Path(getattr(context, "workspace_dir", node_dir)) / "runs", metadata["sub_run_id"],
+        )
+        metadata = await asyncio.to_thread(typed.without_them, metadata)
         metadata_file = self._write_metadata(node_dir, metadata)
         _ctx_emit(context, "sub_workflow_completed", metadata)
         _ctx_log(context, "info", f"Sub-workflow completed: {metadata['status']}")

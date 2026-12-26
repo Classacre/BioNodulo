@@ -146,7 +146,7 @@ export function describeCanvasTarget(element: HTMLElement, lookup: CanvasLookup,
   // The label as the node shows it, whole, which a narrow node may cut short.
   const label = paramLabel(key, spec);
   const description = firstLine(spec?.description || spec?.tooltip);
-  const fallback = shown(spec?.default, spec);
+  const fallback = spec?.password ? undefined : shown(spec?.default, spec);
   const range = spec?.min !== undefined && spec?.max !== undefined ? t('canvas.tooltip.range', { min: spec.min, max: spec.max })
     : spec?.min !== undefined ? t('canvas.tooltip.atLeast', { min: spec.min })
     : spec?.max !== undefined ? t('canvas.tooltip.atMost', { max: spec.max })

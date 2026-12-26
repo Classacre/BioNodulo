@@ -331,17 +331,18 @@ def test_write_custom_node_says_which_file_it_wrote(tmp_path: Path) -> None:
     assert sorted(path.name for path in module.parent.iterdir()) == ["MyAligner2.py"]
 
 
+@pytest.mark.parametrize("failing", ["requirements.txt", "__init__.py"])
 def test_a_node_whose_requirements_cannot_be_written_is_taken_back(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str,
 ) -> None:
     real_write = tools_module._write_new_text_file
 
-    def fail_on_requirements(target: Path, text: str) -> None:
-        if target.name.endswith(".requirements.txt"):
+    def fail_on_one_file(target: Path, text: str) -> None:
+        if target.name == failing:
             raise OSError(28, "No space left on device")
         real_write(target, text)
 
-    monkeypatch.setattr(tools_module, "_write_new_text_file", fail_on_requirements)
+    monkeypatch.setattr(tools_module, "_write_new_text_file", fail_on_one_file)
 
     result = execute_tool("write_custom_node", {"name": "my_tool_node", "code": "X = 1\n",
                                                 "requirements": ["samtools"]}, _ctx(tmp_path))

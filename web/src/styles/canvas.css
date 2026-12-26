@@ -190,7 +190,7 @@
   height: 0; overflow: hidden; visibility: hidden;
 }
 .bio-widget-sizer-label { min-width: 64px; white-space: nowrap; font-size: var(--bio-node-font-size, 12px); }
-.bio-widget input[type="text"],
+.bio-widget input:is([type="text"], [type="password"]),
 .bio-widget textarea,
 .bio-widget select {
   width: 100%; min-width: 0; height: 22px; box-sizing: border-box;

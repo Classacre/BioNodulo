@@ -167,7 +167,7 @@ export default function App() {
       duplicateActiveWorkflow: () => tabActions.duplicateTab(activeIndex), renameActiveWorkflow: name => tabActions.renameTab(activeIndex, name),
       saveCopy: tabActions.saveTab, reopenClosedTab: tabActions.reopenClosedTab,
       saveSnippet: () => import('./hooks/workflow/saveSelectionAsSnippet').then(({ saveSelectionAsSnippet }) => saveSelectionAsSnippet({
-        workflow, storageScope: storage.scope, owner: storage.owner, ownerRef: storage.ownerRef, canvas: canvasRef.current, t,
+        storageScope: storage.scope, owner: storage.owner, ownerRef: storage.ownerRef, canvas: canvasRef.current, t,
       })),
       listSnippets: snippets.list, insertSnippet: snippets.insert, clearLogs,
       undo: canvas.history.undo, redo: canvas.history.redo, canUndo: canvas.history.canUndo, canRedo: canvas.history.canRedo,
@@ -207,7 +207,8 @@ export default function App() {
     workflow,
     loadTemplate: templates.loadTemplate,
     importWorkflow: templates.importWorkflow,
-    selectResumeCheckpoint: selection => getDefaultStore().set(resumeCheckpointAtom, selection),
+    // For the workflow that was open when it was chosen, also when its record arrives in another tab.
+    selectResumeCheckpoint: selection => getDefaultStore().set(resumeCheckpointAtom, selection, workflow.id),
     clerkAuth: clerk,
   };
 
@@ -240,7 +241,7 @@ export default function App() {
             currentUserId={currentUser.id}
             currentUserName={currentUser.name}
             currentUserColor={currentUser.color}
-            nodeComments={comments.comments}
+            nodeComments={workflow.comments}
             onAddComment={comments.onAddComment}
             onResolveComment={comments.onResolveComment}
             onDeleteComment={comments.onDeleteComment}

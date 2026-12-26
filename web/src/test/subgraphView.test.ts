@@ -295,4 +295,19 @@ describe('the names of the ports of a subgraph node', () => {
     ]), 'input_ports', catalogue);
     expect([...labels.values()]).toEqual(['Reads (Trim reads)', 'Reads (FastQC)', 'in__gone__x']);
   });
+
+  it('are the inner names also where the port leads on through a subgraph inside', () => {
+    const inner = host([
+      { name: 'in__ev_cm__cds', type: 'FILE', innerNodeId: 'ev_cm', innerSlot: 'cds' },
+      { name: 'in__ev_cm__reads', type: 'FILE', innerNodeId: 'ev_cm', innerSlot: 'reads' },
+      { name: 'in__qc__reads', type: 'FILE', innerNodeId: 'qc', innerSlot: 'reads' },
+    ]);
+    const outer: WorkflowNode = {
+      id: 'outer', type: 'subgraph', position: [0, 0],
+      params: { workflow: { nodes: [inner], edges: [] }, input_ports: ['cds', 'reads'].map(slot => (
+        { name: `in__sg__${slot}`, type: 'FILE', innerNodeId: 'sg', innerSlot: `in__ev_cm__${slot}` }
+      )), output_ports: [] },
+    };
+    expect([...subgraphPortLabels(outer, 'input_ports', catalogue).values()]).toEqual(['Coding sequences', 'Reads (Trim reads)']);
+  });
 });

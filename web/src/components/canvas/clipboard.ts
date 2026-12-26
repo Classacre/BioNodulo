@@ -5,13 +5,13 @@
 // took away (model/cutBoundary.ts). It goes on the system clipboard as text,
 // so it survives across browser tabs, and is mirrored in this tab for when the
 // browser refuses to hand the system clipboard over.
-import { newNodeId } from '../../features/canvasInput/createNode';
 import { newNodeSize } from '../../features/canvasInput/placement';
 import type { WorkflowEdge, WorkflowNode } from '../../types';
 import { hasPlace, inLinkOrder } from '../../utils/inputLinks';
 import { GROUP_DEFAULT_SIZE } from '../../utils/nodeColor';
 import { placementBounds, type PlacementRect, type PlacementSize } from '../../utils/snippetPlacement';
-import { isBoundaryEdgeId, isIOPanelNode } from '../../utils/subgraphView';
+import { linkId, withOwnIds } from '../../utils/stepIds';
+import { isBoundaryEdgeId, isIOPanelNode, viewPrefix } from '../../utils/subgraphView';
 import type { FlowPoint } from './canvasModel';
 import { parseCutBoundary, type CutBoundary } from './model/cutBoundary';
 
@@ -35,6 +35,8 @@ export interface ClipboardPayload {
   bbox: PlacementRect;
   /** A cut inside a subgraph: the subgraph node's ports it took away; Paste with links on that level puts them back. */
   boundary?: CutBoundary;
+  /** A cut: the id of the workflow the nodes were taken out of. Pasted into it again, they are the same nodes. */
+  cutFrom?: string;
 }
 
 export type SizeOf = (node: WorkflowNode) => PlacementSize;
@@ -126,36 +128,40 @@ export interface Instantiated {
  */
 export type CanLink = (link: WorkflowEdge, target: WorkflowNode, fromType: string | undefined) => boolean;
 
-/** A link's id from its ends; unique because a source is linked to an input once. */
-function linkId(from: WorkflowEdge['from'], to: WorkflowEdge['to']): string {
-  return `${from.node}:${from.output}->${to.node}:${to.input}`;
+export interface InstantiateOptions {
+  withIncoming?: boolean;
+  /** The level the nodes are put on (raw ids of the subgraphs around it). */
+  path?: readonly string[];
+  /** The ids the workflow has, at every level (idsInUse); gets the new ones. */
+  taken?: Set<string>;
+  /** The nodes are moved, not copied: each keeps its id where it is free. */
+  keepIds?: boolean;
+  canLink?: CanLink;
 }
 
 /**
  * New nodes and links from a payload, with the top-left corner of what was
- * copied at `at`. Every node gets a fresh `<type>_<8 hex>` id (with the level's
- * `prefix`); links follow their nodes. With `withIncoming`, the links that came
- * in from outside are made again where `canLink` finds their source fits.
+ * copied at `at`. Every node gets a fresh `<type>_<8 hex>` id (with the prefix
+ * of the level), and what names it follows (utils/stepIds.ts). With
+ * `withIncoming`, the links that came in from outside are made again where
+ * `canLink` finds their source fits.
  */
 export function instantiate(
   payload: ClipboardPayload,
   at: FlowPoint,
-  { withIncoming = false, prefix = '', canLink }: { withIncoming?: boolean; prefix?: string; canLink?: CanLink } = {},
+  { withIncoming = false, path = [], taken = new Set(), keepIds = false, canLink }: InstantiateOptions = {},
 ): Instantiated {
   const dx = at.x - payload.bbox.x;
   const dy = at.y - payload.bbox.y;
-  const idMap = new Map(payload.nodes.map(node => [node.id, `${prefix}${newNodeId(node.type)}`]));
-  const nodes = payload.nodes.map(node => {
-    const { parentId, ...rest } = structuredClone(node);
-    const next: WorkflowNode = {
-      ...rest,
-      id: idMap.get(node.id)!,
-      position: [Math.round(node.position[0] + dx), Math.round(node.position[1] + dy)],
-    };
-    const parent = parentId ? idMap.get(parentId) : undefined;
-    if (parent) next.parentId = parent;
-    return next;
-  });
+  const prefix = viewPrefix([...path]);
+  const own = withOwnIds(structuredClone({ nodes: payload.nodes, edges: [] }), taken, { keep: keepIds, path });
+  const idMap = new Map([...own.ids].map(([was, id]) => [was, `${prefix}${id}`]));
+  const nodes = own.nodes.map(({ parentId, ...node }) => ({
+    ...node,
+    id: `${prefix}${node.id}`,
+    position: [Math.round(node.position[0] + dx), Math.round(node.position[1] + dy)] as [number, number],
+    ...(parentId ? { parentId: `${prefix}${parentId}` } : {}),
+  }));
   const edges: WorkflowEdge[] = [];
   for (const edge of payload.edges) {
     const from = idMap.get(edge.from.node);
@@ -215,13 +221,14 @@ export function parseClipboardText(text: string | null | undefined): ClipboardPa
     // Nodes the paste cannot place are not a copy this editor made.
     if (!payload.nodes.every(isNode) || !isRect(payload.bbox)) return null;
     // A link, a link from outside or a cut's ports that is not one is left out rather than failing the paste.
-    const { boundary: _boundary, ...rest } = payload;
+    const { boundary: _boundary, cutFrom, ...rest } = payload;
     const boundary = parseCutBoundary(payload.boundary);
     return {
       ...rest,
       edges: payload.edges.filter(isLink),
       incoming: Array.isArray(payload.incoming) ? payload.incoming.filter(isIncomingLink) : [],
       ...(boundary ? { boundary } : {}),
+      ...(typeof cutFrom === 'string' ? { cutFrom } : {}),
     } as ClipboardPayload;
   } catch {
     return null;

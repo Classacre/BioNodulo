@@ -1,7 +1,15 @@
 # Local execution on Windows
 
-Windows cannot run BioNodulo workflows natively. Every tool comes from
-bioconda, which publishes **no win-64 packages at all** — `blast` and `samtools`
+This page says why the desktop app runs workflows in Linux on Windows, and what
+a person sees. How the shell does it is in the
+[desktop guide](../../desktop/README.md): "Local execution setup", "Local
+execution after first run", "Start, failure and logs", "Upgrading" and
+"Uninstalling".
+
+## Why WSL
+
+Windows cannot install a workflow's tools natively. Every tool comes from
+bioconda, which publishes **no win-64 packages at all**: `blast` and `samtools`
 exist only for `linux-64`, `linux-aarch64`, `osx-64` and `osx-arm64`. This is an
 upstream packaging fact, not something the installer can work around.
 
@@ -10,99 +18,141 @@ does not help: it converts a clear install failure into a confusing solve
 failure a few minutes later. `explain_unsupported_platform` in
 `bionodulo/environments/pixi.py` pre-empts that message.
 
-**Local execution is the default on Windows.** The installer runs elevated
-(`installMode: perMachine`) and enables WSL2 in `NSIS_HOOK_POSTINSTALL`, while
-it already holds the rights to do so. Everything after that -- importing the
-distribution, installing the engine -- needs no elevation, so **the application
-itself never runs elevated**.
+With local execution off, the engine runs on Windows itself. Steps that need no
+such package still run there.
 
-That distinction is deliberate. Running the GUI as administrator would be a
-poor trade: it hosts a webview that loads remote content and spawns arbitrary
-processes, so any code-execution bug becomes a full machine compromise; UIPI
-blocks drag-and-drop from a normal Explorer window, which breaks the main way
-files get into a file-oriented app; and it puts a UAC prompt on every launch.
-None of it is necessary, because the only privileged step happens once, in the
-installer.
+**Local execution is the default on Windows.** The cloud is offered as a
+**suggestion**, not a gate: one dismissible notification, shown at most once,
+when a workflow is about to run on this computer, with an action to switch. It
+never blocks or delays the run.
 
-The cloud is offered as a **suggestion**, not a gate: a single dismissible
-notification the first time a workflow runs locally, with an action to switch.
-It never blocks or delays the run.
+## What the installer and first run do
 
-## How local execution works
+The installer runs elevated (`installMode: perMachine`). Where `wsl --status`
+fails, it **asks** whether to turn on WSL2, with No as the default. It never
+does so during an update, in a passive (`/P`) or in a silent install. Where WSL
+already works it does nothing.
 
-`desktop/src-tauri/src/wsl.rs` provisions a **private** distribution named
+Only after a Yes does it turn WSL2 on: `wsl --install --no-distribution` first,
+and the two Windows features through `dism.exe` on builds whose `wsl.exe`
+predates that flag. Windows then has to restart. The installer records
+`HKLM\Software\BioNodulo\WslRebootPending`, and until then the app says that a
+restart is needed, not that WSL is missing. If turning it on fails
+(virtualization disabled in the firmware, or restricted by policy), neither the
+installer nor the app can fix it.
+
+At the first run, where WSL works, the wizard sets local execution up without
+asking. Where it cannot (WSL is off, a restart is due, or setup fails), the
+page "Local execution isn't available yet" gives the reason, with "Try again"
+and "Continue". "Continue" builds the Python environment on Windows, and
+workflows then run on the cloud.
+
+Everything after turning WSL on (importing the distribution, installing the
+engine) needs no elevation, so **the application itself never runs elevated**.
+That is deliberate. Running the window as administrator would be a poor trade:
+it hosts a webview that loads remote content and spawns arbitrary processes, so
+any code-execution bug becomes a full machine compromise; UIPI blocks
+drag-and-drop from a normal Explorer window, which breaks the main way files get
+into a file-oriented app; and it puts a UAC prompt on every launch.
+
+## How it runs
+
+`desktop/src-tauri/src/wsl.rs` sets up a **private** distribution named
 `BioNodulo` and runs the backend inside it. The committed `linux-64` locks apply
-unchanged, so a workflow behaves exactly as it does on a Linux desktop or a
-cloud worker.
+unchanged, so a workflow behaves as it does on a Linux desktop or a cloud
+worker. A person's own distributions are never touched: we install a pinned
+userland and must not change something they depend on.
 
-A user's own distributions are never touched. We install a pinned userland and
-must not mutate something they depend on.
+The userland is a pinned Ubuntu WSL image (Ubuntu noble, the dated release
+directory `20240423`), checked against its SHA-256 and deleted after the import.
+A download that breaks off is continued. An import needs 8 GB of free disk
+space. `wsl --import` needs no elevation and does not use the Microsoft Store,
+which matters on managed machines where Store installs are blocked.
 
-### Four platform constraints shape the design
+**`/mnt/c` is about 10 times slower than ext4.** It is served over 9P with no
+caching, so every `stat` is a round trip to the host. The workspace and the
+Python virtualenv therefore live in `/opt/bionodulo` inside the distribution,
+and Windows reaches results through `\\wsl.localhost\BioNodulo\...`.
 
-**Enabling WSL needs administrator, once.** `VirtualMachinePlatform` is a
-machine-wide optional component. The installer does this while elevated, trying
-`wsl --install --no-distribution` first and falling back to enabling the two
-features with `dism.exe` on builds whose `wsl.exe` predates that flag. Exit code
-3010 ("success, reboot required") is the normal outcome.
-
-The features do not take effect until Windows restarts, so the installer
-records `HKLM\Software\BioNodulo\WslRebootPending` and the app reports
-`WslReadiness::RebootRequired` -- distinct from `NotInstalled`, because telling
-someone to run an elevated command the installer already ran reads as a failure.
-
-If enabling fails anyway -- virtualization disabled in firmware, or restricted
-by policy -- neither the installer nor the app can fix it. Both say so and fall
-back to the cloud.
-
-**`wsl --import` needs no elevation** and does not use the Microsoft Store. That
-matters on managed machines where Store installs are blocked by group policy —
-the tarball path still works there.
-
-**`/mnt/c` is roughly 10× slower than ext4.** It is served over 9P with no
-caching, so every `stat` is a host round trip. The workspace and the Python
-virtualenv therefore live at `/opt/bionodulo` inside the distribution, and
-Windows reaches results through `\\wsl.localhost\BioNodulo\...` — files are read
-from Linux at full speed while Explorer and file dialogs still open them.
-
-The backend itself is installed editable from the Windows-side resources
-directory. Python imports cross the 9P boundary at startup, which is a
-deliberate trade: it costs a slower start, and it means an app update takes
-effect without re-provisioning. The run itself never crosses the boundary.
+The backend itself is installed editable from the install directory on Windows.
+Python imports cross the 9P boundary at startup, which is a deliberate trade: a
+slower start, and an app update replaces the code in place. A run never crosses
+the boundary.
 
 **localhost forwarding is not a stable contract.** It breaks after sleep/wake,
 under VPN filter drivers, and historically on ports at or below 3088. So:
 
-- the backend binds `0.0.0.0`, not loopback, because loopback-only would be
-  unreachable from Windows;
-- the port starts at `MIN_FORWARDED_PORT` (8300), enforced at compile time;
-- the health check probes `127.0.0.1` **and** the distribution's own address on
-  every pass, and adopts whichever answers. Giving loopback the full 60-second
-  budget first would look like a dead backend for a minute whenever forwarding
-  is broken.
+- the backend binds `0.0.0.0`, because loopback only would be unreachable from
+  Windows;
+- the port is 8300 or above (`MIN_FORWARDED_PORT`): the app keeps the port of
+  the first successful start, 8300 when it is free, as its home port, because
+  the editor's storage belongs to the address (see "Port" in the desktop guide);
+- the health check asks `127.0.0.1` **and** the distribution's own address on
+  every pass and takes whichever answers. Giving loopback the whole health
+  budget first would look like a dead backend for minutes whenever forwarding is
+  broken.
 
-## Failure handling
+## When it is not ready
 
-Local setup is optional, so a failure is not a failed installation — first-run
-reports "Setup complete, without local execution" and the app remains usable on
-the cloud. After first run, the editor's "Local execution" entry opens the
-local-execution page, where "Set up" runs the same setup again and "Remove…"
-(`reset_local_execution`, after a native confirmation) unregisters the
-distribution for a clean retry.
+Local setup is optional, so a setup that fails is not a failed installation: the
+app stays usable with the cloud. What can be wrong is one of these: WSL is
+missing, WSL does not answer, a restart is required, the distribution is
+missing, the distribution is WSL 1, or the engine inside it is missing
+(`WslReadiness` in `wsl.rs`). "WSL did not answer" is not "not installed": it
+usually passes by itself, so Retry is the main button.
 
-`localExecution` is only recorded as enabled once **both** provisioning and the
-engine install succeed. A half-provisioned distribution the app believes is
-ready would fail every run instead of offering setup.
+A start with local execution on and not ready shows the error page with "Open
+local execution setup". In a running editor the way there is Settings,
+Execution, "Local execution", "Open setup…". A native dialog asks first and the
+backend stops. The page then shows the state and offers "Set up", "Set up
+again", "Turn on" or "Reinstall the engine", "Remove…" and "Back to the app".
+Setting up again keeps a registered distribution with its workspace and results.
+"Remove…" deletes them, after a second native confirmation.
 
-## Testing status
+`localExecution` is only recorded as on once **both** the distribution and the
+engine install succeed. A half-made distribution that the app believes is ready
+would fail every run instead of offering setup.
 
-The pure logic — path translation, argument construction, UTF-16 decoding,
-distro-list parsing, URL candidates, readiness messaging — is covered by unit
-tests in `wsl.rs` that run on any platform.
+The logs are `backend.log` and `shell.log` in
+`%LOCALAPPDATA%\com.bionodulo.desktop\logs` (5 MB each, three files kept). The
+error page offers Retry, the repair that fits where there is one, "Open logs"
+and "Copy diagnostics".
 
-**The runtime path has not been exercised on real Windows hardware.** Provision,
-import, apt, the pip install, loopback forwarding, and the whole NSIS hook are
-all unverified in practice. The Windows CI job compiles the code and builds the
-installer; neither runs it. Treat the first Windows install as the real test,
-and check in this order: does the installer enable WSL, does the reboot-pending
-message appear, does the distribution import, does the engine install.
+## Updating and uninstalling
+
+An app update replaces the code, and the packages in the distribution are then
+installed again at the next start ("Updating components"). That start needs the
+internet.
+
+The uninstaller removes the distribution only when "delete application data" is
+ticked, and never during an update. Otherwise several GB stay on disk for a
+reinstall; `wsl --unregister BioNodulo` removes them. When upgrading from
+0.1.1-alpha.10 or earlier, choose **"Do not uninstall"**: see "Upgrading" in the
+[desktop guide](../../desktop/README.md#upgrading).
+
+## Limits
+
+- The image is for amd64 only, so there is no local execution on Windows on Arm.
+- In this mode the app cannot start a share tunnel, on purpose: the shell gives
+  the backend no `cloudflared`, which is a Windows program. A shared session
+  started then has a local link only, and the editor says so.
+- The shell passes only its own list of variables into WSL. A variable such as
+  `BIONODULO_ACCOUNT_URL`, set on Windows, does not reach the backend.
+
+## What is tested
+
+The pure logic (path translation, argument construction, UTF-16 decoding, the
+list of distributions, URL candidates, readiness) is covered by unit tests in
+`wsl.rs` that run on any platform. In CI the "Desktop shell" job of `ci.yml`
+runs them and the desktop node tests on Linux, and the "Windows" and "macOS"
+jobs run the Rust tests too.
+
+`.github/workflows/windows-wsl-smoke.yml` runs on pushes to `main`, on pull
+requests that touch the app, and weekly. Its job `smoke` runs
+`desktop/src-tauri/tests/wsl_smoke.rs` on a Windows runner: the backend starts
+inside the distribution and answers, localhost forwarding, a second setup, a
+removed virtualenv and the workspace on ext4. That job is `continue-on-error`,
+because GitHub does not support WSL2 on its runners, so a green workflow does
+not show that it passed. No automated job runs the installer or its hook;
+[`desktop/RELEASE_CHECKLIST.md`](../../desktop/RELEASE_CHECKLIST.md) does that
+by hand (checks 25, 28 to 34 and 36).
