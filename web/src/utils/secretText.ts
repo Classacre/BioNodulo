@@ -227,6 +227,8 @@ const LOOSE_NAMES = [
   new RegExp(String.raw`[({[,]${PRINTED_BLANK}(?<name>${LOOSE_NAME})[ \t]*(?::|=(?![=>]))`, 'g'),
   new RegExp(String.raw`${PAIR_START}(["'])(?<name>[^"'\\\n]*)\\*\1${PRINTED_BLANK},`, 'g'),
 ];
+// A line end in what PRINTED_BLANK reads, real or written as \n.
+const LINE_END_IN_BLANK = /[\nn]/;
 const NO_VALUE_WORD = /^(?:true|false|null|none|undefined)$/i;
 
 // The brackets of a JSON text and of the JSON texts inside it count together (parseContainer allows a text as many).
@@ -618,8 +620,16 @@ function ended(bracket: Bracket, end: number): [value: unknown, place: Place] {
   return placed(pairs.map(valuesOf), pairs.map(pair => ({ start: 0, end: 0, hides: '', inside: placesOf(pair) })));
 }
 
-/** A value of an object without quotes: its text if it is one, the places of the credentials it may hold, and the pair it is. */
-interface Loose { text?: string; places: Found[]; pair?: [name: string, value: Loose] }
+/**
+ * A value of an object without quotes: its text if it is one, the places of the credentials it may hold, and the pair it is.
+ * A word is code, a true or the value of a Java object, and a group what stands in a bracket.
+ */
+interface Loose {
+  text?: string;
+  places: Found[];
+  pair?: [name: string, value: Loose];
+  kind: 'text' | 'number' | 'word' | 'group';
+}
 /** An object, a list, a pair or the arguments of a call in such a text: `sets` is how it sets the values of its names. */
 interface LooseBracket {
   opens: string; isCall: boolean; members: [name: string | undefined, value: Loose][];
@@ -681,7 +691,7 @@ function readLoose(text: string, start: number, everyMember: boolean, read: Set<
   };
   while (brackets.length) {
     const bracket = brackets[brackets.length - 1];
-    const { last } = bracket;
+    const { last, sets } = bracket;
     const member = bracket.name === undefined && !last ? matchAt(LOOSE_MEMBER, text, position) : null;
     if (member) {
       [, bracket.name, bracket.sets] = member;
@@ -702,19 +712,24 @@ function readLoose(text: string, start: number, everyMember: boolean, read: Set<
     } else if (mark !== undefined && mark === PRINTED_CLOSERS[bracket.opens]) {
       endLast();
     } else if (opens in PRINTED_CLOSERS) {
-      if (brackets.length === JSON_MAX_DEPTH || !mayGoOn(last, false)) break;
+      if (brackets.length === JSON_MAX_DEPTH || !mayGoOn(last, sets, 'group', blank)) break;
       read.add(position - 1);
       brackets.push({ opens, isCall: call !== undefined, members: [] });
     } else if (mark !== undefined) {
       break;
     } else if (word !== undefined) {
-      // The mark between two pieces of a text in Node, or what follows a bracket inside a value of Java.
-      if (last && (word === '+' ? last.text === undefined : bracket.sets !== '=')) break;
+      // Between two pieces of a text in Node.
+      if (word === '+' && last?.kind === 'text') continue;
+      if (!mayGoOn(last, sets, 'word', blank)) break;
+      // On a line of its own it is no part of the value in front of it.
+      if (!last && bracket.name === undefined && LINE_END_IN_BLANK.test(blank)) bracket.sets = undefined;
       const isText = bracket.sets === '=' && (everyMember || bracket.opens === '{');
-      const isValue = !NO_VALUE_WORD.test(word) && isCredential(word) && (isText || PRINTED_NUMBER_START.test(word));
+      const isNumber = PRINTED_NUMBER_START.test(word);
+      const isValue = !NO_VALUE_WORD.test(word) && isCredential(word) && (isText || isNumber);
       addLoose(bracket, {
-        text: isText ? word : word === '+' ? '' : undefined,
+        text: isText ? word : undefined,
         places: isValue ? [{ start: position - word.length, end: position, quote: '' }] : [],
+        kind: isNumber ? 'number' : 'word',
       });
     } else {
       if (!quote) {
@@ -723,12 +738,12 @@ function readLoose(text: string, start: number, everyMember: boolean, read: Set<
         backslashes = lineEnd ? 2 * lineEnd[0].length : slashes.length + 1;
       }
       if (slashes.length !== quote.length - 1 || backslashes & (backslashes - 1) || backslashes > 32) break;
-      if (!mayGoOn(last, true)) break;
+      if (!mayGoOn(last, sets, 'text')) break;
       const string = matchAt(printedString(opening, slashes.length, backslashes), text, position) as RegExpExecArray;
       const { inside = '', end: closing } = string.groups as Groups;
       const shown = unescaped(inside, backslashes);
       const end = position + inside.length;
-      addLoose(bracket, { text: shown, places: isCredential(shown) ? [{ start: position, end, quote: '' }] : [] });
+      addLoose(bracket, { text: shown, places: isCredential(shown) ? [{ start: position, end, quote: '' }] : [], kind: 'text' });
       position += string[0].length;
       if (closing === undefined) break;
     }
@@ -737,11 +752,13 @@ function readLoose(text: string, start: number, everyMember: boolean, read: Set<
 }
 
 /**
- * Whether a text, or else a bracket, can stand here: at the place of a value, or as the next piece of one. Without this
- * limit an object that never ends would be read to the end of the log.
+ * Whether a value of this kind can stand here: at the place of a value, or as the next piece of one. Without this limit an
+ * object that never ends would be read to the end of the log.
  */
-function mayGoOn(last: Loose | undefined, withText: boolean): boolean {
-  return !last || (last.text !== undefined) === withText;
+function mayGoOn(last: Loose | undefined, sets: string | undefined, kind: Loose['kind'], blank = ''): boolean {
+  if (!last) return true;
+  if (sets === '=' && !LINE_END_IN_BLANK.test(blank)) return kind !== 'text' || last.kind === 'text';
+  return kind === last.kind && kind !== 'word';
 }
 
 /** What stands behind a value without a comma is part of it: 'a long text' 'in two pieces', Map(1) {...}. */
@@ -752,6 +769,7 @@ function addLoose(bracket: LooseBracket, value: Loose): void {
     if (last.text !== undefined && last.text.length <= 100) last.text = value.text === undefined ? undefined : last.text + value.text;
     for (const place of value.places) last.places.push(place);
     last.pair = undefined;
+    last.kind = value.kind;
   } else {
     bracket.last = value;
   }
@@ -774,18 +792,20 @@ function endedLoose(bracket: LooseBracket, everyMember: boolean, found: Found[])
   const { opens, isCall, members } = bracket;
   const named = members.map(([name, value]) => (name === undefined && value.pair) || [name, value] as const);
   const isPair = named.some(([name, value]) => name !== undefined && namesASecret(name, value.text));
-  named.forEach(([name, { places }], index) => {
+  named.forEach(([name, { places, kind }], index) => {
     if (name === undefined) return;
     const ownName = members[index][0] !== undefined;
-    // The text rule has read {password: 'x'}. In a log an object is read by the name rule in full.
+    // The text rule has read {password: 'x'}. In a log an object is read by the name rule in full, but for a count: a
+    // bracket may stand alone in front of "pass: 12".
     const hides = (isPair && name.toLowerCase() === 'value')
-      || (everyMember ? (!ownName || opens === '{') && isSecretKey(name) : !ownName && isNamedInText(name));
+      || (everyMember ? (!ownName || (opens === '{' && kind !== 'number')) && isSecretKey(name) : !ownName && isNamedInText(name));
     if (hides) for (const place of places) found.push(place);
   });
   const places = everyMember || !isCall ? members.flatMap(([, value]) => value.places) : [];
   const [first, second] = members;
   const isTwoTexts = opens === '(' && members.length === 2 && !isCall && first[0] === undefined && second[0] === undefined;
-  return isTwoTexts && first[1].text !== undefined ? { places, pair: [first[1].text, second[1]] } : { places };
+  const pair: Loose['pair'] = isTwoTexts && first[1].text !== undefined ? [first[1].text, second[1]] : undefined;
+  return { places, pair, kind: 'group' };
 }
 
 const printedStrings = new Map<string, RegExp>();

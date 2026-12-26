@@ -27,7 +27,7 @@ _TABLE = Path(__file__).resolve().parents[1] / "fixtures" / "text_rule_cases.jso
 CASES: list[dict[str, Any]] = json.loads(_TABLE.read_text(encoding="utf-8"))["cases"]
 # The website pins the same value for its copy (__tests__/mcp-text-rule-cases.test.ts there): a change of the table
 # changes both files and both values.
-TABLE_SHA256 = "a1caab1cded1de75c9681fa32a742aa1e0076afebb89d63beabfe9768cc106a7"
+TABLE_SHA256 = "89d44bf11a753dd546b3c6363e0ae755559ca373404e743fd9e9c0be054f6063"
 WORD = "aaaa1111"
 PAIR = f'{{"name":"API_KEY","value":"{WORD}"}}'
 

@@ -1522,6 +1522,13 @@
    "text": "table.sort(key='gene_id', value='count')",
    "hidden": [],
    "kept": []
+  },
+  {
+   "why": "a count in an object in a log",
+   "text": "{ pass: 12, fail: 0 } {pass=12}",
+   "reader": "log",
+   "hidden": [],
+   "kept": []
   }
  ]
 }

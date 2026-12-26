@@ -961,6 +961,8 @@ _LOOSE_NAME_RES = (
     re.compile(rf"[({{\[,]{_PRINTED_BLANK}(?P<name>{_LOOSE_NAME})[ \t]*{_LOOSE_SETS}"),
     re.compile(rf"""{_PAIR_START}(?<=(["']))(?P<name>[^"'\\\n]*+)\\*+\1{_PRINTED_BLANK},"""),
 )
+# A line end in what _PRINTED_BLANK reads, real or written as \n.
+_LINE_END_IN_BLANK_RE = re.compile("[\nn]")
 _NO_VALUE_WORDS = frozenset({"true", "false", "null", "none", "undefined"})
 
 
@@ -970,6 +972,8 @@ class _Loose(NamedTuple):
     text: str | None
     places: list[tuple[int, int, str]]
     pair: tuple[str, _Loose] | None = None
+    # "text", "number", "word" (code, a true, the value of a Java object) or "group" (what stands in a bracket).
+    kind: str = "group"
 
 
 class _LooseBracket:
@@ -988,20 +992,24 @@ class _LooseBracket:
     def add(self, value: _Loose) -> None:
         """What stands behind a value without a comma is part of it: 'a long text' 'in two pieces', Map(1) {...}."""
         if self.last is not None:
-            text, places, _pair = self.last
+            text, places = self.last.text, self.last.places
             # Only a short text is a name, and a long one in many pieces is not put together anew for each.
             if text is not None and len(text) <= _REMEMBERED_NAME_LENGTH:
                 text = None if value.text is None else text + value.text
             places += value.places
-            value = _Loose(text, places)
+            value = _Loose(text, places, kind=value.kind)
         self.last = value
 
-    def may_go_on(self, with_text: bool) -> bool:
-        """Whether a text, or else a bracket, can stand here: at the place of a value, or as the next piece of one.
+    def may_go_on(self, kind: str, blank: str = "") -> bool:
+        """Whether this can stand here: at the place of a value, or as the next piece of one.
 
         Without this limit an object that never ends would be read to the end of the log.
         """
-        return self.last is None or (self.last.text is not None) == with_text
+        if self.last is None:
+            return True
+        if self.sets == "=" and not _LINE_END_IN_BLANK_RE.search(blank):
+            return kind != "text" or self.last.kind == "text"
+        return kind == self.last.kind != "word"
 
     def end_member(self) -> None:
         if self.last is not None:
@@ -1025,8 +1033,9 @@ class _LooseBracket:
                 continue
             if names_secret and name.lower() == _PAIR_VALUE_KEY:
                 found += item.places
-            elif own_name is None or self.opens == "{":
-                # The text rule has read {password: 'x'}. In a log an object is read by the name rule in full.
+            elif own_name is None or (self.opens == "{" and item.kind != "number"):
+                # The text rule has read {password: 'x'}. In a log an object is read by the name rule in full, but for
+                # a count: a bracket may stand alone in front of "pass: 12".
                 if is_secret_key(name) if every_member else own_name is None and _is_named_in_text(name):
                     found += item.places
         places = [place for _name, item in self.members for place in item.places]
@@ -1103,23 +1112,29 @@ def _read_loose(
             if brackets:
                 brackets[-1].add(value)
         elif opens in _PRINTED_CLOSERS:
-            if len(brackets) == _JSON_MAX_DEPTH or not bracket.may_go_on(with_text=False):
+            if len(brackets) == _JSON_MAX_DEPTH or not bracket.may_go_on("group", part["blank"]):
                 break
             read.add(position - 1)
             brackets.append(_LooseBracket(opens, call is not None))
         elif mark:
             break
         elif word:
-            # The mark between two pieces of a text in Node, or what follows a bracket inside a value of Java.
-            if bracket.last is not None and (bracket.last.text is None if word == "+" else bracket.sets != "="):
+            if word == "+" and bracket.last is not None and bracket.last.kind == "text":
+                # Between two pieces of a text in Node.
+                continue
+            if not bracket.may_go_on("word", part["blank"]):
                 break
+            if bracket.last is None and bracket.name is None and _LINE_END_IN_BLANK_RE.search(part["blank"]):
+                # On a line of its own it is no part of the value in front of it.
+                bracket.sets = ""
             is_number = _PRINTED_NUMBER_START_RE.match(word) is not None
             is_text = bracket.sets == "=" and (every_member or bracket.opens == "{")
             is_value = word.lower() not in _NO_VALUE_WORDS and _is_credential(word)
             begins = part.start("word")
             bracket.add(_Loose(
-                word if is_text else "" if word == "+" else None,
+                word if is_text else None,
                 [(begins, begins + len(word), "")] if is_value and (is_number or is_text) else [],
+                kind="number" if is_number else "word",
             ))
         else:
             slashes = len(part["slashes"])
@@ -1129,13 +1144,13 @@ def _read_loose(
                 backslashes = 2 * len(line_end.group()) if line_end else slashes + 1
             if slashes != len(quote) - 1 or backslashes & (backslashes - 1) or backslashes > 32:
                 break
-            if not bracket.may_go_on(with_text=True):
+            if not bracket.may_go_on("text"):
                 break
             string = _printed_string_re(part["quote"], slashes, backslashes).match(text, position)
             assert string is not None
             begins, ends = string.span("inside")
             shown = _unescaped(string["inside"], backslashes)
-            bracket.add(_Loose(shown, [(begins, ends, "")] if _is_credential(shown) else []))
+            bracket.add(_Loose(shown, [(begins, ends, "")] if _is_credential(shown) else [], kind="text"))
             position = string.end()
             if string["end"] is None:
                 break
