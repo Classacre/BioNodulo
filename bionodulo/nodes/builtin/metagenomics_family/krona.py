@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.table_columns import require_columns, table_rows
+
 from .adapter import MetagenomicsCommandNode, path_value, validate_int
 
 
@@ -21,6 +23,7 @@ class KronaTaxonomyNode(MetagenomicsCommandNode):
     REQUIRED_EXECUTABLES = ["ktImportTaxonomy"]
     REQUIRED_CONDA_PACKAGES = ["krona"]
     VERSION = "2.8.1"
+    CACHE_VERSION = "2.8.1-columns-there"
     BIOCONDA_VERSION = VERSION
     BIOCONDA_CONSTRAINT = "krona=2.8.1"
     BIOCONDA_PACKAGE_URL = "https://anaconda.org/bioconda/krona/files?version=2.8.1"
@@ -65,8 +68,14 @@ class KronaTaxonomyNode(MetagenomicsCommandNode):
                 ),
             },
             "optional": {
-                "query_column": ("INT", {"default": 2, "min": 1}),
-                "taxid_column": ("INT", {"default": 3, "min": 1}),
+                "query_column": (
+                    "INT",
+                    {"default": 2, "min": 1, "description": "Column of the classification with the read IDs, counted from 1"},
+                ),
+                "taxid_column": (
+                    "INT",
+                    {"default": 3, "min": 1, "description": "Column of the classification with the taxids, counted from 1"},
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -83,6 +92,19 @@ class KronaTaxonomyNode(MetagenomicsCommandNode):
         if inputs.get("query_column", 2) == inputs.get("taxid_column", 3):
             return "query_column and taxid_column must identify different columns"
         return True
+
+    @classmethod
+    def CHECK_FILES(cls, inputs: dict[str, Any]) -> None:
+        """Krona counts a read without a taxid under "No hits", and leaves the name out of one without a read ID."""
+        table = Path(path_value(inputs.get("classification")))
+        if not table.is_file():
+            return
+        with table.open("rb") as lines:
+            _line, there = next(table_rows(lines, (b"#",)), (0, 0))
+        columns = {"taxid_column": inputs.get("taxid_column", 3)}
+        if there != 1:  # A list of taxids has no read IDs to give, and its chart is right without them.
+            columns["query_column"] = inputs.get("query_column", 2)
+        require_columns(table, columns, "Krona", not_rows=(b"#",))
 
     @classmethod
     def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:

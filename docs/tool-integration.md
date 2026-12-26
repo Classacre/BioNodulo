@@ -197,6 +197,11 @@ column, and names the table, the column and how many there are. Look at what the
 program does with such a number before you leave it to the program: datamash,
 csvtk and bcftools refuse it, sort and join take the cell for an empty one, and
 others read the last column instead or write an empty result with exit code 0.
+For those the step looks into the file first, in `CHECK_FILES` of its class,
+which runs off the event loop before the program starts. `require_columns` in
+`bionodulo/nodes/table_columns.py` compares each row with the numbers asked for. Tell it what the program takes for a row and which packed files it reads:
+taxonkit takes a comment for a row, and Krona takes a gzip file for text.
+Numbers of samples in a VCF or a count table are looked at in the same way.
 
 A program can rewrite cells as well. csvtk keeps the value of every cell and
 writes its quotes anew, so its steps say that in the text of their table input

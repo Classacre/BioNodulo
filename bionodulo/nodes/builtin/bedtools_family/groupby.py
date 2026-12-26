@@ -17,6 +17,7 @@ class BEDToolsGroupByNode(BEDToolsStdoutNode):
     OUTPUT_FILENAMES = ("grouped.tsv",)
     DOCUMENTATION_URL = "https://bedtools.readthedocs.io/en/latest/content/tools/groupby.html"
     UPSTREAM_SOURCE = "src/groupBy/groupBy.cpp"
+    CACHE_VERSION = "2.31.1-columns-there"
     REQUIRED_PATH_INPUTS = ("inputA",)
 
     @classmethod
@@ -24,8 +25,11 @@ class BEDToolsGroupByNode(BEDToolsStdoutNode):
         return {
             "required": {
                 "inputA": ("FILE", {"description": "Input grouped or sorted by the group columns"}),
-                "columns": ("STRING", {}),
-                "group": ("STRING", {"default": "1,2,3"}),
+                "columns": ("STRING", {"description": "Columns of inputA to summarize, counted from 1, separated by commas"}),
+                "group": (
+                    "STRING",
+                    {"default": "1,2,3", "description": "Columns of inputA to group by, counted from 1: 1,2,3 or 1-3"},
+                ),
                 "operation": ("STRING", {"default": "sum"}),
             },
             "optional": {},
@@ -49,6 +53,10 @@ class BEDToolsGroupByNode(BEDToolsStdoutNode):
             inputs.get("operation"),
             operations_key="operation",
         )
+
+    @classmethod
+    def CHECK_FILES(cls, inputs: dict[str, Any]) -> None:
+        cls.require_table_columns(inputs, "inputA", "group", "columns")
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
