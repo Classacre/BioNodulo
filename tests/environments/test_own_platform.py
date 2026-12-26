@@ -551,9 +551,10 @@ def test_this_mac_installs_a_workflow_that_is_no_template_and_runs_it(
     counted = dict(zip(header, row, strict=True))
     assert (counted["format"], counted["num_seqs"], counted["sum_len"]) == ("FASTA", "2", "12")
 
-    # manta 1.6.0 was never built for a Mac.
-    refused = app.install(_workflow("seqkit_stats", "manta_call"), seconds=600)
+    # The app pins one build of MACS2, and that build is for Linux. No new
+    # package in the channels can change this answer.
+    refused = app.install(_workflow("seqkit_stats", "macs2_callpeak"), seconds=600)
 
     assert refused["status"] == "failed"
-    assert refused["refused_tools"] == [["manta 1.6.0"]]
-    assert refused["message"] == pixi.explain_refused_tools([["manta 1.6.0"]], host)
+    assert refused["refused_tools"] == [["macs2 2.2.9.1"]]
+    assert refused["message"] == pixi.explain_refused_tools([["macs2 2.2.9.1"]], host)

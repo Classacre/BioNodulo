@@ -65,9 +65,9 @@ MAC_PLATFORMS = ("osx-64", "osx-arm64")
 SUPPORTED_LOCK_PLATFORMS = (DEFAULT_LOCK_PLATFORM, *MAC_PLATFORMS)
 
 # macOS support is asked for, never predicted. A table of package names cannot
-# express it: a pin whose exact version has no macOS build (manta 1.6.0), a
+# express it: a pin whose exact version has no macOS build (bracken 3.1), a
 # linux-only build string (macs2 py311hdad781d_1), and a transitive dead end
-# (abricate 1.4.0 -> ... -> perl-socket) all produce the same unsolvable result
+# (bcftools 1.24 -> htslib >=1.24) all produce the same unsolvable result
 # from package names that each look fine in isolation. For the committed
 # environments scripts/solve_macos_locks.py asks the solver and writes the
 # answer into platform_support.py; for every other one the Mac that wants it
