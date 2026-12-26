@@ -97,7 +97,7 @@ One place for each of these; do not write a second.
 - Disk and name lookups in an async route run in a thread.
 - A route on no list is closed to the hosted editor and to guests of a tunnel; that is the right default
   ([the two lists](docs/architecture/api-and-gates.md#the-two-lists-of-routes)). A new route changes `tests/api/test_route_table.py`.
-- A new step of the clean-up at exit in `server.py` is guarded by itself, like the others.
+- In `server.py` each step of the clean-up at exit has a guard of its own. Give a new one its own too.
 - Read [the known limits](docs/architecture/limits.md) before you promise something. A repair takes its line out, a new limit adds one.
 
 ## 7. Passwords
@@ -129,8 +129,12 @@ Moving or renaming one of these breaks a build in SITE.
   the commit in the variable `BIONODULO_APP_COMMIT`, else APP's branch of that name (SITE `infrastructure/ci/app_revision.py`).
   SITE's `master` never takes a branch: it needs one of the first two.
 - After a change to the contract, export it here and take the copy in SITE. `CONTRACT_VERSION` rises only when a field changes its meaning or goes.
-- The worker imports modules of this package by name, and no test here notices a renamed one. `WORKER_START_MODULES`
-  in `tests/test_declared_dependencies.py` lists them by hand.
+- The worker uses modules and functions of this package by name. A renamed function breaks it while every test here stays green
+  ([what it uses](docs/architecture/cloud-seam.md#the-cloud-worker)). A new module goes into `WORKER_START_MODULES` in
+  `tests/test_declared_dependencies.py`.
+- A new kind of file that the engine writes into the folder of a run counts as a result for the worker. When it is only a record or a log,
+  name it in SITE `infrastructure/worker/README.md`, "What must be stored for a run to count as finished", and in the code beside it.
+- The rule which versions of a workflow are kept stands in `bionodulo/workflow/versions.py` and in SITE `apps/web/lib/workflow-versions.ts`. Change both.
 - `.dockerignore` is an allow-list for the worker image. A file the worker newly needs is admitted there, with a case in `tests/test_worker_build_context.py`.
 
 **The version.** `python -m scripts.set_version <version>` writes it into every file that declares it. The same commit adds
