@@ -213,6 +213,15 @@ inherit them rather than declare the defaults again.
 `npm run lint:css` fails on a `var(--x)` whose property is defined neither in
 a stylesheet nor in `ALL_PALETTE_TOKENS`, nor set from script.
 
+## Before The Editor Runs
+
+What a person sees before a palette is applied follows the light or dark
+setting of the system: the start screen in `web/index.html` and, in the desktop
+app, the pages in `desktop/frontend/` with the colours of `theme.css` there.
+Their ground and text colours are equal, which `pages.test.mjs` checks. Without
+a saved choice the editor then starts in Light or Dark by the same setting
+(`systemDefaultPaletteId()`); no other palette is ever chosen by itself.
+
 ## Z-Index Ladder
 
 Surfaces that float over the editor take their z-index from these tokens:

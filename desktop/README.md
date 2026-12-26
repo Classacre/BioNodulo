@@ -16,7 +16,8 @@ desktop/
     src/
       main.rs          Binary entry; suppresses the extra console window on Windows
       lib.rs           App builder, plugins, setup, the start / restart / failure paths
-      main_window.rs   Main window: first page, hidden until painted, title, close
+      main_window.rs   Main window: first page, light or dark, hidden until painted, title, close
+      editor_theme.js  Asked of the editor's page: the light or dark theme saved in it
       command_list.rs  The one list of commands; build.rs and lib.rs both read it
       commands.rs      #[tauri::command] handlers for the bundled pages and the editor
       supervisor.rs    Spawn, watch and stop the backend; health wait, startup state, logs
@@ -31,7 +32,8 @@ desktop/
       paths.rs         Dev vs. bundled asset/data path resolution
       port.rs          The backend's port: the home port, or a temporary one while it is taken
       discovery.rs     backend.json, where other programs find the running backend
-      settings.rs      Persisted app settings (firstRun, localExecution, the backend ports)
+      settings.rs      Persisted app settings (firstRun, localExecution, editorTheme, the backend
+                       ports)
       deeplink.rs      bionodulo:// links, kept until the editor asks for them
       security.rs      Navigation, deep-link, window and path checks; capability tests
     build.rs           Declares command_list.rs as the access-control manifest
@@ -45,6 +47,7 @@ desktop/
                        with #local-execution, local execution after first run
     loading.html       Backend-starting splash + live log
     error.html         Failed start: cause, suggested fix, Retry, logs, diagnostics
+    theme.css          The colours of the three pages, light and dark
     *.test.mjs         node:test checks of the page scripts (npm run test:frontend);
                        not embedded in the app: frontendDist lists the pages
   scripts/
@@ -473,6 +476,19 @@ way a build does: there is no development server, so a change to
 Linux additionally needs the WebKitGTK development packages — see the
 `Install Linux webview deps` step in `.github/workflows/desktop-release.yml` for
 the exact list.
+
+### Light and dark
+
+The bundled pages, the window behind them and the editor's start screen follow
+`prefers-color-scheme` and share their ground colours (`frontend/theme.css`,
+`main_window.rs`, `web/index.html`; `pages.test.mjs` compares them). A theme
+saved in the editor wins: the shell asks the editor's page for it
+(`editor_theme.js`) once the editor has started and again when the window
+closes, keeps `light`, `dark` or `system` as `editorTheme` in the settings, and
+gives the window that theme from the first page of the next start until the
+editor has replaced its start screen. After that the window follows the system
+again. On Linux the system's setting comes from the desktop portal; without a
+portal the window behind the first page is light.
 
 ## Building installers
 
