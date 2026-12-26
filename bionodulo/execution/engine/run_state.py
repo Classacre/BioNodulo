@@ -238,8 +238,8 @@ def start_run(
 
     *started_by* is the step that began this run, when one did. Its record
     says so from the start: the cloud worker saves the files of such a run
-    while it is at work. Its nodes are no steps of the run around it, and
-    its own start and end are not announced as that run's.
+    while it is at work. What its events say to the run around it is up to
+    the step's own callback (``emit_from_own_run``).
     """
     empty_outputs = EmptyOutputs(plan.edges, plan.all_nodes)
     for source, ports in plan.inner_outputs.items():
@@ -249,13 +249,9 @@ def start_run(
             if edge_source(edge) == source and leaves_its_body(edge, plan.owner_of)
         }
         empty_outputs.add(source, "inner", ports, plan.owner_of[source], readers=outside)
-    scope = SCOPE_SUBGRAPH if subgraph_path or started_by is not None else SCOPE_OUTER
-    if started_by is not None:
-        scoped_prefix = f"{started_by.scoped_id}/"
+    scope = SCOPE_SUBGRAPH if subgraph_path else SCOPE_OUTER
 
     def emit_and_note(event: str, data: dict[str, Any]) -> None:
-        if started_by is not None and event in (RUN_START, RUN_COMPLETE):
-            return
         data = with_scope(event, data, scope, scoped_prefix, {})
         empty_outputs.observe(event, data)
         emit(event, data)
