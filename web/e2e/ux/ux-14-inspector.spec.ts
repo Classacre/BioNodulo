@@ -223,7 +223,7 @@ test.describe('the Parameters tab of a node with 94 parameters', () => {
 
     await search(page).fill('comp_bias');
     await expect(inspector(page).locator('.inspector-param')).toHaveCount(1);
-    await expect(row(page, 'comp_bias_corr_scale')).toContainText('Used only when Dbtype is 1');
+    await expect(row(page, 'comp_bias_corr_scale')).toContainText('Used only when Dbtype is Amino acids (1)');
     await search(page).fill('');
 
     // An edit changes the node; one Undo reverts it.

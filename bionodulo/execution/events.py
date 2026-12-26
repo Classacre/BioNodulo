@@ -62,11 +62,12 @@ NODE_DOWNLOAD_PROGRESS = RunEventType.NODE_DOWNLOAD_PROGRESS.value
 
 # Every event about one node. Each carries ``scope``, where that node runs:
 # in the run's own graph, in the body of a loop, in a branch of a try/catch
-# node or inside a subgraph. An event from anywhere but the run's own graph
-# also carries ``scoped_id``, the node's id behind the steps it runs in
-# ("loop@0003/align", "guard@try-1/fetch", "sub/align"). A node id alone
-# repeats there, once per pass through a body, so whoever counts the steps of
-# a run counts the events whose scope is SCOPE_OUTER.
+# node or inside a subgraph (the workflow of a Sub-Workflow step counts as
+# one). An event from anywhere but the run's own graph also carries
+# ``scoped_id``, the node's id behind the steps it runs in ("loop@0003/align",
+# "guard@try-1/fetch", "sub/align"). A node id alone repeats there, once per
+# pass through a body, so whoever counts the steps of a run counts the events
+# whose scope is SCOPE_OUTER.
 NODE_EVENTS = frozenset({
     NODE_START,
     NODE_COMPLETE,

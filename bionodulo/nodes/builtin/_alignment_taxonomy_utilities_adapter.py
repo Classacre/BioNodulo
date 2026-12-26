@@ -286,7 +286,16 @@ class _ColumnMakerContract(ToolsIUCCommandContract):
                         ),
                     },
                 ),
-                "pos": ("INT", {"default": 1, "min": 1, "description": "1-based insert/replace column position"}),
+                "pos": (
+                    "INT",
+                    {
+                        "default": 1,
+                        "min": 1,
+                        "description": "Number of the column to insert before or to replace, counted from 1. A column "
+                        "that is inserted at a number behind the last column becomes the last one; to replace a "
+                        "column that is not there stops the step",
+                    },
+                ),
                 "new_column_name": (
                     "STRING",
                     {"default": "", "description": "Header name for the computed column when header mode is enabled; blank means New Column in header mode"},
@@ -671,6 +680,12 @@ COLUMN_JOIN_LABEL = "BIONODULO_COLUMN_LABEL"
 _LINE_BREAK_RE = re.compile(r"[\r\n\x00]")
 
 
+def _some_names(names: list[str], most: int = 8) -> str:
+    """The first *names* of a header, for a sentence."""
+    shown = [name if len(name) <= 40 else f"{name[:40]}..." for name in names[:most]]
+    return ", ".join(shown) + (f" and {len(names) - most} more" if len(names) > most else "")
+
+
 class _CollectionColumnJoinContract(ToolsIUCCommandContract):
     """Join multiple tabular collection elements on an identifier column."""
 
@@ -697,7 +712,7 @@ class _CollectionColumnJoinContract(ToolsIUCCommandContract):
     CITATION_URLS = [COLLECTION_COLUMN_JOIN_CITATION_URL]
     CITATION_TEXT = COLLECTION_COLUMN_JOIN_CITATION_TEXT
     VERSION = "0.0.3"
-    CACHE_VERSION = "0.0.3-whole-cells"
+    CACHE_VERSION = "0.0.3-key-in-every-table"
     SHELL = True
 
     OPTIONAL_OUTPUTS = ["output_shell_script"]
@@ -718,7 +733,8 @@ class _CollectionColumnJoinContract(ToolsIUCCommandContract):
     def _with_tables_for_join(cls, inputs: dict[str, Any], folder: Path) -> tuple[dict[str, Any], list[str]]:
         """The inputs that change so that awk, sort and join read every table right, and what to say about it.
 
-        Raises ValueError for a table of which they would divide, move or lose a cell.
+        Raises ValueError for a table of which they would divide, move or lose a cell, and for one without the
+        column to join on: sort and join take a missing key for an empty one, so every row would match every row.
         """
         header_rows = cls._positive_int(inputs, "has_header", 0)
         column = cls._positive_int(inputs, "identifier_column", 1)
@@ -734,11 +750,19 @@ class _CollectionColumnJoinContract(ToolsIUCCommandContract):
             )
             with table.path.open(encoding="utf-8", errors="surrogateescape", newline="\n") as lines:
                 header = [line.removesuffix("\n") for line in islice(lines, header_rows)]
-                if not next(lines, ""):
-                    raise ValueError(
-                        f"{path.name} has no row{' below its header' if header_rows else ''}, so join cannot tell its "
-                        "columns, and those of other tables would move. Take this table out of the list"
-                    )
+                row = next(lines, "")
+            if not row:
+                raise ValueError(
+                    f"{path.name} has no row{' below its header' if header_rows else ''}, so join cannot tell its "
+                    "columns, and those of other tables would move. Take this table out of the list"
+                )
+            cells = (header[0] if header else row.removesuffix("\n")).split("\t")
+            if column > len(cells):
+                names = f" ({_some_names(cells)})" if header else ""
+                raise ValueError(
+                    f"{path.name} has {len(cells)} column{'s' if cells[1:] else ''}{names}, so it has no column {column} "
+                    "to join on. Set identifier_column to a column that every table has"
+                )
             if number == 1 and header:
                 # awk divides the first line at blanks too, takes a % for its own and leaves out the lines below it.
                 name = header[0].split("\t")[column - 1 : column]
@@ -954,13 +978,13 @@ class _CollectionColumnJoinContract(ToolsIUCCommandContract):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if len(cls._tabular_items(inputs)) < 2:
             return "at least two input_tabular files are required"
-        for name, default in (("identifier_column", 1), ("has_header", 0)):
+        for name, least in (("identifier_column", 1), ("has_header", 0)):
             try:
-                value = cls._positive_int(inputs, name, default)
+                value = cls._positive_int(inputs, name, least)
             except (TypeError, ValueError):
                 return f"{name} must be an integer"
-            if value < 0:
-                return f"{name} must be greater than or equal to 0"
+            if value < least:
+                return f"{name} must be greater than or equal to {least}"
         if not str(inputs.get("fill_char", ".")).strip():
             return "fill_char is required"
         # The join script is written through a here-document, which a line break could end early.
@@ -996,8 +1020,9 @@ class _CollectionColumnJoinContract(ToolsIUCCommandContract):
                     "INT",
                     {
                         "default": 1,
-                        "min": 0,
-                        "description": "One-based column used to join the input datasets",
+                        "min": 1,
+                        "description": "Number of the column with the key, counted from 1. It is the same in every "
+                        "table, and the step stops and names the table that does not have it",
                     },
                 ),
                 "has_header": (

@@ -102,6 +102,48 @@ async def test_the_step_stops_and_names_the_line(step: str, name: str, table: st
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("step", STEPS)
+@pytest.mark.parametrize("form", [None, "tabular", "tsv"])
+@pytest.mark.parametrize(
+    "table",
+    [
+        pytest.param("id,n\na,1\n", id="plain"),
+        pytest.param('\n"id","n"\n"a","1"\n', id="blank line and quotes"),
+        pytest.param("\ufeffid,n\r\na,1\r\n", id="mark and Windows line ends"),
+        pytest.param("id," + "x" * 200_000 + "\na,1\n", id="long cell"),
+    ],
+)
+async def test_a_table_with_commas_that_is_said_to_have_tabs_stops_the_step(
+    step: str, form: str | None, table: str, tmp_path: Path
+) -> None:
+    """Each line would be one cell: Reverse would give the table back as it was."""
+    settings = {} if form is None else {"input_ext": form}
+    given = tmp_path / "t.csv"
+    given.write_bytes(table.encode())
+    context = TableStep(tmp_path / "step")
+
+    with pytest.raises(ValueError, match=rf"t\.csv has commas between its columns, but input_ext is {form or 'tabular'}, .* to csv$"):
+        await builtin_node_class(step)().run(context=context, in_file=str(given), **settings)
+    assert context.commands == []
+
+
+@pytest.mark.parametrize(
+    ("name", "table", "read"),
+    [
+        ("t.csv", "id\tn\na,b\t1\n", "id\tn\na,b\t1\n"),
+        ("t.csv", "id\na\n", "id\na\n"),
+        ("t.csv", '"a, b"\n"c"\n', "a, b\nc\n"),
+        ("t.txt", "id,n\na,1\n", "id,n\na,1\n"),
+    ],
+)
+def test_a_table_that_may_be_one_with_tabs_is_read_as_said(name: str, table: str, read: str, tmp_path: Path) -> None:
+    given = tmp_path / name
+    given.write_text(table, encoding="utf-8", newline="")
+    changed, _note = builtin_node_class("datamash_reverse")._with_table_for_datamash({"in_file": str(given)}, tmp_path)
+    assert Path(changed.get("in_file", given)).read_text(encoding="utf-8") == read
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("step", "name", "table_input"),
     [

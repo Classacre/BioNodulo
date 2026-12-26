@@ -756,6 +756,7 @@ async def test_a_bypassed_node_fed_by_a_subgraph_port_names_that_input(tmp_path:
             "node_id": "t",
             "level": "info",
             "message": "Bypassed t: trimmed_r1 carries input r1; left empty: report, trimmed_r2",
+            "scoped_id": "sub/t",
             "subgraph_path": "sub",
         }
     ]

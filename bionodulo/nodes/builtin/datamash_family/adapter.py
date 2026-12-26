@@ -28,7 +28,7 @@ class _DatamashBaseNode(CommandNode):
     CITATION_URLS = [DATAMASH_CITATION_URL]
     CITATION_TEXT = DATAMASH_CITATION_TEXT
     VERSION = "1.9"
-    CACHE_VERSION = "1.9-tab-output-whole-cells"
+    CACHE_VERSION = "1.9-tab-output-commas-said"
     SHELL = True
 
     INPUT_EXT_OPTIONS = ["tabular", "tsv", "csv"]
@@ -48,12 +48,27 @@ class _DatamashBaseNode(CommandNode):
     def _with_table_for_datamash(cls, inputs: dict[str, Any], folder: Path) -> tuple[dict[str, Any], str]:
         """The inputs that change so that datamash reads the table right, and what to say about it.
 
-        Raises ValueError for a table of which it would divide, move or lose a cell.
+        Raises ValueError for a table of which it would divide, move or lose a cell, and for one with commas that is
+        said to have tabs: each of its lines would be one cell.
         """
         given = Path(str(inputs["in_file"]))
         delimiter = "," if cls._input_ext(inputs) == "csv" else "\t"
+        if delimiter == "\t" and cls._has_commas(given):
+            raise ValueError(
+                f"{given.name} has commas between its columns, but input_ext is {cls._input_ext(inputs)}, which stands "
+                "for tabs: every line would be one cell. Set input_ext to csv"
+            )
         table = table_for_program(given, delimiter, folder / "table_without_quotes.tsv", program="datamash", takes=",\t")
         return ({} if table.path == given else {"in_file": str(table.path), "input_ext": "tsv"}), table.note
+
+    @staticmethod
+    def _has_commas(path: Path) -> bool:
+        """Whether *path* is called .csv and its first line has commas between cells and no tab."""
+        if path.suffix.lower() != ".csv":
+            return False
+        with path.open("rb") as lines:
+            first = next((line for line in lines if line.strip()), b"")
+        return b"\t" not in first and b"," in re.sub(rb'"[^"]*"', b"", first)
 
     @classmethod
     def _input_ext(cls, inputs: dict[str, Any]) -> str:
@@ -97,7 +112,12 @@ class _DatamashBaseNode(CommandNode):
             "optional": {
                 "input_ext": (
                     "STRING",
-                    {"default": "tabular", "options": cls.INPUT_EXT_OPTIONS, "description": "Input file format"},
+                    {
+                        "default": "tabular",
+                        "options": cls.INPUT_EXT_OPTIONS,
+                        "description": "What stands between the columns: a tab for tabular and tsv, a comma for csv. "
+                        "The step stops when a file called .csv has commas and this does not say so",
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},

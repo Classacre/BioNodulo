@@ -231,7 +231,10 @@ export default function ConsoleLogTree({
 
   const nameOf = (runId: string, nodeId: string): string => {
     if (nodeId === 'unknown') return logFallbackLabel(t, nodeId);
-    return nodeTitle(nodeId, { naming: nodeNames?.get(nodeId), type: statusByRun.get(runId)?.get(nodeId)?.type, objectInfo });
+    // A step inside a subgraph or a Sub-Workflow ("sub/plot"): the open tabs name only the step that holds it.
+    const [holder, ...inside] = nodeId.split('/');
+    const title = nodeTitle(holder, { naming: nodeNames?.get(holder), type: statusByRun.get(runId)?.get(holder)?.type, objectInfo });
+    return [title, ...inside.map(id => nodeTitle(id, { objectInfo }))].join(' / ');
   };
 
   if (groups.length === 0 && solverCount === 0) {

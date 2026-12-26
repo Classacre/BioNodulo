@@ -8,7 +8,9 @@ import { ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
 import { followSnapshot } from '../features/runs/storedRun';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { getDefaultStore } from 'jotai';
+import { flushLogs, logIndexAtom, setLogs } from '../state/logs';
 import { nodePreviewsAtom } from '../state/nodePreviews';
+import { nodeDownloadProgressAtom } from '../state/runAtoms';
 import { canvasRunScopeAtom, getRuns, setRuns, updateRun } from '../state/runs';
 import type { RunRecord } from '../types';
 import { previewUrl } from '../utils/nodePreview';
@@ -279,6 +281,36 @@ describe('a step inside another one', () => {
     send('node_start', { run_id: 'r1', node_id: path[0] });
     send('node_error', { run_id: 'r1', node_id: 'math', error: 'no', scope: 'subgraph', scoped_id, subgraph_path });
     expect(getRuns()[0].node_statuses).toMatchObject([{ node_id: path[0], failed_inside: { node_id: 'math', path } }]);
+  });
+
+  it.each([
+    ['a Sub-Workflow', 'sub/plot', 'sub', 'sub/plot'],
+    ['one in a loop', 'each@0002/sub/plot', 'sub', 'sub/plot'],
+    ['one inside another', 'sub/deeper/plot', 'sub.deeper', 'sub/deeper/plot'],
+    ['a loop in one', 'sub/each@0002/plot', 'sub', 'sub/plot'],
+  ])('leaves no line, picture or download on the canvas step with its id: %s', (_name, scoped_id, subgraph_path, key) => {
+    setRuns([record({ run_id: 'r1' })]);
+    setLogs([]);
+    getDefaultStore().set(nodeDownloadProgressAtom, {});
+    for (const place of [{ scope: 'outer' }, { scope: 'subgraph', scoped_id, subgraph_path }]) {
+      const step = { run_id: 'r1', node_id: 'plot', ...place };
+      const { scope: _notOnALine, ...line } = step;
+      const whose = 'scoped_id' in place ? 'inner' : 'own';
+      send('node_start', step);
+      send('log', { ...line, level: 'info', message: `${whose} line` });
+      send('node_download_progress', { ...step, downloaded_bytes: 1, total_bytes: 2, url: whose });
+      send('preview', { ...step, path: `/${whose}.png` });
+      send('node_error', { ...step, error: `${whose} reason` });
+      send('cancelled', line);
+    }
+    flushLogs();
+    const { byNode } = getDefaultStore().get(logIndexAtom);
+    expect([...byNode.keys()]).toEqual(['plot', key]);
+    expect(byNode.get('plot')?.map(line => line.message)).toEqual(byNode.get(key)?.map(line => line.message.replace('inner', 'own')));
+    expect(byNode.get(key)?.map(line => line.message)).toEqual(expect.arrayContaining(['inner line', expect.stringContaining('inner reason')]));
+    expect(getRuns()[0].previews).toEqual({ plot: '/own.png', [key]: '/inner.png' });
+    expect(Object.entries(getDefaultStore().get(nodeDownloadProgressAtom)).map(([at, { url }]) => [at, url])).toEqual([['r1/plot', 'own'], [`r1/${key}`, 'inner']]);
+    setLogs([]);
   });
 
   it('paints a step of a loop body with its latest pass', () => {

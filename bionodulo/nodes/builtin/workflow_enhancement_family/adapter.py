@@ -32,6 +32,7 @@ from bionodulo.execution.engine.inputs import bind_workflow_parameters
 from bionodulo.execution.engine.node_policy import continues_on_fail
 from bionodulo.execution.engine.plan import workflow_nodes
 from bionodulo.execution.engine.scheduler import run_within
+from bionodulo.execution.engine.subgraph import emit_from_own_run, keep_inner_notes, path_inside
 from bionodulo.execution.errors import NodeCancelledError, NodeTimeoutError
 from bionodulo.execution.pause_state import PauseStateStore
 from bionodulo.nodes._fsutil import atomic_write_bytes
@@ -3720,7 +3721,7 @@ class SubWorkflowNode(WorkflowEnhancementContract):
                 force=bool(getattr(context, "force", False)),
                 options=options,
                 cancel_event=own_cancel_event,
-                emit=getattr(context, "emit", None),
+                emit=emit_from_own_run(context),
                 _started_by=context,
             ),
         )
@@ -3731,6 +3732,11 @@ class SubWorkflowNode(WorkflowEnhancementContract):
                 "stopped. Give this step a higher timeout_seconds to let it run longer.",
             )
 
+        # The stored log of the run around it shows the lines of the inner steps on this one, as on a subgraph.
+        inner_metadata = result.get("metadata", {})
+        keep_inner_notes(
+            context.run_metadata, inner_metadata, path_inside(context), context.node_id, from_own_run=True
+        )
         outputs = result.get("outputs", {})
         metadata = {
             "status": result.get("status", "unknown"),
@@ -3743,7 +3749,7 @@ class SubWorkflowNode(WorkflowEnhancementContract):
             "prepared_workflow_file": str(prepared_file),
             "inputs": inputs,
             "target_nodes": target_nodes,
-            "executor_metadata": result.get("metadata", {}),
+            "executor_metadata": inner_metadata,
         }
         if result.get("error"):
             metadata["error"] = result["error"]
