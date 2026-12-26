@@ -448,7 +448,8 @@ A step that runs a person's own R script has an input for the packages the scrip
 loads, and names that input in `R_PACKAGES_INPUT`. The plan adds what is typed
 there (`packages_for_script` in `plan.py`). An empty one changes neither the
 environment nor the key of the result. The workflow check refuses a name that can
-be no R package.
+be no R package. The environment is made for the whole workflow, so a run of a few
+steps is refused for such a name in any other step as well.
 
 A program that no channel has is downloaded from its maker. The step says so with
 `ENVIRONMENT = {"provisioning": "external_worker_binary", "source": ...,
@@ -482,7 +483,9 @@ without a version counts as any version.
 - **An input that is added later** would move the key of every step that has it.
   When its default is what the tool did before, make it optional and name it in
   `KEYED_WHEN_CHANGED`. It then counts only when it is neither empty nor at its
-  default. The command leaves the option out in the same cases.
+  default. The command leaves the option out in the same cases. Where an empty input
+  and its default mean different things, `IS_CHANGED` tells them apart, as for the
+  mitochondrial code of SnpEff.
 - `EXECUTOR_CACHE_POLICY = "always_run"` is for a step that has to run each time.
   It hands a key on to the steps behind it that says what it was made from.
 - A step of that kind which hands an input on unchanged names the output and the
@@ -535,11 +538,14 @@ and every tab for the end of a cell. A step that starts such a program gives it
 what `table_for_program` returns: a plain table as it is, another one as a copy
 with the same values. It stops, with the line, where no copy can say the same: a
 tab or a line break in a cell, rows of different length, comments above the table.
+What datamash 1.9 wrote is recorded in `tests/support/datamash_1_9.json`, so the tests
+run without it.
 
 **Programs that write quotes anew.** csvtk keeps the value of every cell and
 writes its quotes anew. Its steps say so in the text of their table input and,
 when a table has such a cell, in the log (`csvtk_family/_rewritten_cells.py`). A
-new csvtk step gets this from its base class.
+new csvtk step gets this from its base class. What csvtk makes of single cells is
+recorded in `tests/nodes/csvtk_family/fixtures/csvtk_cells.json`.
 
 **Columns by number.** A step that takes a column by its number stops when a table
 does not have it, and names the table, the column and how many there are. Look at
@@ -620,7 +626,8 @@ step of a program like that is an `UnpacksTablesNode` (`table_columns.py`).
 - A step whose tool no channel has gets `DEPRECATED = True` and a
   `DEPRECATION_MESSAGE` a person can act on. It is never removed. The workflow
   check adds the message as a warning, and Issues lists the step under "Withdrawn
-  steps". It stops no run.
+  steps". It stops no run. The weekly check names a step whose version its channel no
+  longer offers.
 - When no version of the tool can work, `VALIDATE_INPUTS` returns the same message
   whatever it is given. The step then fails before its tool starts, and the
   warning says that the run will stop there (`_is_refused_as_withdrawn` in
