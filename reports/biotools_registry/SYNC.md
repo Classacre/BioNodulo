@@ -3,7 +3,7 @@
 The editor browses the packaged bio.tools catalog through the paginated
 `/api/registry/nodes` endpoint. Each generated definition can be added to a graph
 as a reference-only node; execution is refused. Explicitly linked executable
-nodes are shown separately. The [toolbox guide](../../docs/GENERATED_REGISTRY_TOOLBOX.md)
+nodes are shown separately. The [toolbox guide](../../docs/cwl-integration.md#the-biotools-reference-toolbox)
 documents generation, admission rules and verification.
 
 ## Refresh and audit a snapshot
@@ -29,7 +29,7 @@ requiring review remain separate. `--check-imports` imports Python classes; it
 does not execute tools or validate biological results.
 
 These commands prepare and audit data. Follow the [toolbox generation and
-verification commands](../../docs/GENERATED_REGISTRY_TOOLBOX.md#reproduce-and-refresh)
+verification commands](../../docs/cwl-integration.md#make-the-toolbox-again)
 to update the packaged catalog. The browser no longer uses a static JSON copy in
 `web/public/biotools-registry/`.
 

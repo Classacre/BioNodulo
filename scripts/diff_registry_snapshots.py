@@ -1,10 +1,9 @@
 #!/usr/bin/env python
 """Compare two verified bio.tools snapshots and report what changed.
 
-Answers the playbook requirement to "compare additions, updates, removals, and
-absent pages on later syncs" without silently rewriting history. Both snapshots
-are ordered by lower-cased accession, so this is a streaming merge join: memory
-stays bounded regardless of registry size.
+Lists what was added, removed and changed. Both snapshots are ordered by
+lower-cased accession, so this is a streaming merge join: memory stays bounded
+regardless of registry size.
 
 Every record's exact JSON is hashed, so "changed" means the registry content for
 that accession differs, not merely that a timestamp moved.

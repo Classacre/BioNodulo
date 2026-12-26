@@ -2409,8 +2409,8 @@ replaceable.
 
 Generated bio.tools reference entries describe registry records and explicitly
 refuse execution. Executable integrations require an admitted descriptor and
-runtime evidence. See [tool integration](tool-integration.md) for the profiles
-and their limits.
+runtime evidence. See [CWL tools and the bio.tools catalogue](cwl-integration.md) for
+the profiles and their limits.
 
 ## Source and generated files
 
