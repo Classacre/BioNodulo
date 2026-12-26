@@ -1440,6 +1440,7 @@ async def test_an_older_result_that_was_dropped_still_makes_way_for_the_new_one(
 
     WORLD.update(says=" new", breaks="nothing")
     assert _index_of(await executor.execute("asked", workflow, force_nodes={"mask"})) == "v new"
+    assert _index_of(await executor.execute("after", workflow)) == "v new"
 
 
 @pytest.mark.asyncio
