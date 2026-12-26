@@ -188,12 +188,13 @@ class WholeTable:
             return [*rows, self.breaks[-1]]
         places = {row.number for row in self.breaks}
         written: list[Row] = []
+        # GFF3 has no header: what was taken for one is the first feature, which a break can close too.
+        above = self.header.number if self.header is not None else None
         for row in sorted([*rows, *self.breaks], key=lambda row: row.number):
-            if row.number in places:
-                before = written[-1].number if written else None
-                if before is None or before in places and before != row.number - 1:
-                    continue  # The rows it closed are not handed on.
+            if row.number in places and (above is None or above in places and above != row.number - 1):
+                continue  # The rows it closed are not handed on.
             written.append(row)
+            above = row.number
         return written
 
     def _line(self, row: Row, delimiter: str) -> str:
@@ -233,6 +234,6 @@ def read_whole_table(path: Path, delimiter: str, *, has_header: bool = True) -> 
     breaks: list[Row] = []
     kept: list[Row] = []
     for row in rows:
-        (breaks if several and len(row.cells) == 1 and row.text.startswith("###") else kept).append(row)
+        (breaks if several and [cell.strip() for cell in row.cells] == ["###"] else kept).append(row)
     header = kept.pop(0) if has_header and kept else None
     return WholeTable(delimiter, top, header, kept, tuple(breaks))
