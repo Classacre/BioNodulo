@@ -88,6 +88,8 @@ class CsvtkSplitxlsxNode(CsvtkBase):
         command.append(str(inputs.get('table', "")))
         return command
 
+    HANDS_ON_CELLS = False
+
     @classmethod
     def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
         return outputs[1:] if inputs.get("list_sheets") else outputs

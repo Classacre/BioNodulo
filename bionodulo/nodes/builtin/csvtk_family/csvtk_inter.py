@@ -39,7 +39,7 @@ class CsvtkInterNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "table": ('FILE', {'description': "Input table files, two or more. Lines that start with '#' are skipped, a header too; see comment_char.", 'multiple': True}),
+                "table": ('FILE', {'description': 'Input table files, two or more. Lines that start with \'#\' are skipped, a header too; see comment_char. csvtk writes the quotes of a table anew: every cell keeps its value, but "NA" becomes NA. It stops at a quote inside a cell, as in a GTF file, unless csvtk fix-quotes runs before it and csvtk del-quotes after it.', 'multiple': True}),
 
             },
             "optional": {
@@ -99,3 +99,5 @@ class CsvtkInterNode(CsvtkBase):
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.extend(paths(inputs.get('table')))
         return command
+
+    HANDS_ON_NAMED_COLUMNS = True

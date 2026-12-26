@@ -79,7 +79,7 @@ def test_tab_input_of_cut_is_rendered_as_before() -> None:
 @pytest.mark.parametrize(("node", "version"), [
     (CsvtkCutNode, "0.31.0-tsv"),
     (CsvtkCatNode, "0.31.0-lines"),
-    (CsvtkConvertNode, "0.31.0-delimiter"),
+    (CsvtkConvertNode, "0.31.0-unique-names"),
     (CsvtkHeadersNode, "0.31.0-delimiter"),
 ])
 def test_a_changed_result_is_not_replayed(node: Any, version: str) -> None:

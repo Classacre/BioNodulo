@@ -25,6 +25,11 @@ PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
 TABLE_FORMATS = ("csv", "tsv", "json", "jsonl")
 DELIMITER_MODES = ("auto", "csv", "tsv")
 OUTPUT_TYPES = ("AUTO", "CSV", "TSV")
+COMMENT_LINES = (
+    "Lines of comment above the table, which begin with #, stay there. A header that begins with # and a blank, over "
+    "rows with another number of columns, is taken for a comment too: take the blank out"
+)
+_WHOLE_NUMBER = re.compile(r"[+-]?[0-9]+")
 
 
 class PythonDataTransformNode(BaseNode):
@@ -210,7 +215,7 @@ def write_table(
     with path.open("w", newline="", encoding="utf-8") as handle:
         handle.write(mark + row_text(fieldnames, delimiter))
         for row in rows:
-            handle.write(row_text([format_scalar(row.get(name, "")) for name in fieldnames], delimiter))
+            handle.write(row_text([_new_cell(row.get(name, "")) for name in fieldnames], delimiter))
 
 
 def append_table_footer(path: Path, notes: Iterable[str]) -> None:
@@ -257,6 +262,37 @@ class NumberAsWritten(float):
         return number
 
 
+class RepeatedNameError(ValueError):
+    """An object or a table has a name twice, and what is made of it has room for one of the two."""
+
+
+def unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """The object of these *pairs*, for json, which would keep the last value of a repeated name without a word."""
+    made = dict(pairs)
+    if len(made) != len(pairs):
+        twice = next(name for name, count in Counter(name for name, _value in pairs).items() if count > 1)
+        raise RepeatedNameError(
+            f"An object in the JSON has the name {twice!r} twice, and only one of the two could be kept: rename one"
+        )
+    return made
+
+
+def _json_text(value: Any) -> str:
+    """*value* as JSON, each number as it was written there."""
+    if isinstance(value, NumberAsWritten):
+        return value.text
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{_json_text(name)}: {_json_text(item)}" for name, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(map(_json_text, value)) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _new_cell(value: Any) -> str:
+    """The text of a cell for *value*, which can come from JSON: true, a list and an object stay JSON."""
+    return _json_text(value) if isinstance(value, (bool, list, dict)) else format_scalar(value)
+
+
 def format_scalar(value: Any) -> str:
     if value is None:
         return ""
@@ -269,13 +305,44 @@ def format_scalar(value: Any) -> str:
     return str(value)
 
 
+def read_number(value: Any) -> float:
+    """The number *value* is the text of, as an int where it is a whole one: a float keeps only about 16 digits."""
+    text = str(value).strip()
+    if text.isascii() and text.isdigit() and len(text) < 300:  # Most numbers, and the quickest way to read them.
+        return int(text)
+    if "_" in text:  # Python reads 1_2 as 12.
+        raise ValueError(f"could not convert string to float: {text!r}")
+    number = float(text)
+    return int(text) if _WHOLE_NUMBER.fullmatch(text) and math.isfinite(number) else number
+
+
 def as_number(value: Any) -> float:
+    """The finite number *value* is the text of; see read_number."""
     if isinstance(value, bool):
         raise ValueError("Boolean values are not numeric table values")
-    number = float(str(value).strip())
+    number = read_number(value)
     if not math.isfinite(number):
         raise ValueError(f"Numeric value must be finite: {value!r}")
     return number
+
+
+def total(numbers: Sequence[float]) -> float:
+    """Their sum, with every digit where all of them are whole."""
+    return sum(numbers) if all(isinstance(number, int) for number in numbers) else sum(map(float, numbers))
+
+
+def mean(numbers: Sequence[float]) -> float:
+    """Their mean, with every digit where all of them are whole and it is whole too."""
+    added = total(numbers)
+    if isinstance(added, int) and added % len(numbers) == 0:
+        return added // len(numbers)
+    return added / len(numbers)
+
+
+def median(numbers: Sequence[float]) -> float:
+    """The number in the middle, or the mean of the two that stand there."""
+    ordered = sorted(numbers)
+    return mean(ordered[(len(ordered) - 1) // 2 : len(ordered) // 2 + 1])
 
 
 def normalize_table_format(value: Any, path: str | Path | None = None) -> str:
@@ -310,8 +377,10 @@ def fieldnames_from_records(records: list[dict[str, Any]]) -> list[str]:
     return fieldnames
 
 
-def _load_json(text: str) -> Any:
-    return json.loads(text, parse_float=NumberAsWritten, parse_constant=NumberAsWritten)
+def load_json(text: str) -> Any:
+    return json.loads(
+        text, parse_float=NumberAsWritten, parse_constant=NumberAsWritten, object_pairs_hook=unique_pairs
+    )
 
 
 def read_records(path: str | Path, input_format: str) -> tuple[list[str], list[dict[str, Any]]]:
@@ -321,20 +390,22 @@ def read_records(path: str | Path, input_format: str) -> tuple[list[str], list[d
 
     if input_format == "jsonl":
         records = []
-        for line_number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), start=1):
+        for line_number, line in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), start=1):
             text = line.strip()
             if not text:
                 continue
             try:
-                item = _load_json(text)
+                item = load_json(text)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"JSONL line {line_number} is not valid JSON: {exc}") from exc
+            except ValueError as exc:
+                raise ValueError(f"JSONL line {line_number}: {exc}") from exc
             if not isinstance(item, dict):
                 raise ValueError(f"JSONL line {line_number} must be a JSON object")
             records.append(dict(item))
         return fieldnames_from_records(records), records
 
-    payload = _load_json(Path(path).read_text(encoding="utf-8"))
+    payload = load_json(Path(path).read_text(encoding="utf-8-sig"))
     if isinstance(payload, dict) and isinstance(payload.get("rows"), list):
         payload = payload["rows"]
     elif isinstance(payload, dict):
@@ -384,7 +455,8 @@ def fasta_header(value: Any) -> str:
 
 
 def fasta_sequence(value: Any) -> str:
-    return re.sub(r"\s+", "", str(value or "")).upper()
+    """The letters of *value* without blanks. Small ones stay small: they mark the repeats of a genome."""
+    return re.sub(r"\s+", "", str(value or ""))
 
 
 def wrap_sequence(sequence: str, line_width: int) -> list[str]:

@@ -17,6 +17,7 @@ class CsvtkHeadersNode(CsvtkStdoutNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("headers",)
     OUTPUT_FILENAMES = ("headers.txt",)
+    HANDS_ON_CELLS = False
     CACHE_VERSION = "0.31.0-delimiter"
     DOCUMENTATION_URL = "https://bioinf.shenwei.me/csvtk/usage/#headers"
 

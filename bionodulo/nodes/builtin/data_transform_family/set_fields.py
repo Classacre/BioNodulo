@@ -11,9 +11,9 @@ from typing import Any
 from .adapter import (
     DELIMITER_MODES,
     OUTPUT_TYPES,
-    NumberAsWritten,
     PythonDataTransformNode,
     delimiter_for,
+    load_json,
     node_output_dir,
     output_delimiter_and_extension,
     path_value,
@@ -35,7 +35,7 @@ class SetFieldsNode(PythonDataTransformNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("updated_table",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/string.html"
-    CACHE_VERSION = "2.0.0-cells-as-they-are"
+    CACHE_VERSION = "2.0.0-json-cells"
     UPSTREAM_SOURCE = "Lib/string.py Formatter.parse; Lib/json; Lib/csv.py"
     PRODUCT_ORIGIN_COMMIT = "23cb7d94dd34b0735340d4a758dd89063fe2618a"
     EXIT_SEMANTICS = (
@@ -104,7 +104,7 @@ class SetFieldsNode(PythonDataTransformNode):
     @staticmethod
     def parse_assignments(value: str) -> OrderedDict[str, Any]:
         try:
-            parsed = json.loads(value, parse_float=NumberAsWritten, parse_constant=NumberAsWritten)
+            parsed = load_json(value)
         except json.JSONDecodeError as exc:
             raise ValueError(f"assignments must be a JSON object: {exc.msg}") from exc
         if not isinstance(parsed, dict):

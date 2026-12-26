@@ -6,7 +6,7 @@ import statistics
 from pathlib import Path
 from typing import Any
 
-from .adapter import PythonDataTransformNode, check_unique, read_table, split_fields, write_table
+from .adapter import PythonDataTransformNode, check_unique, read_number, read_table, split_fields, write_table
 from .table_rows import table_mark
 
 
@@ -37,7 +37,7 @@ class NormalizeDataNode(PythonDataTransformNode):
     RETURN_NAMES = ("normalized_table",)
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "1.0.1"
-    CACHE_VERSION = "1.0.1-cells-as-they-are"
+    CACHE_VERSION = "1.0.1-strict-numbers"
     PRODUCT_SOURCE_COMMIT = "45518cfd3754b40ae44304bd65bc17d5ee6e2816"
     PRODUCT_SOURCE_PATH = "bionodulo/nodes/builtin/data_transform_family/normalize_data.py"
     PRODUCT_SOURCE_SYMBOL = "NormalizeDataNode"
@@ -286,7 +286,7 @@ class NormalizeDataNode(PythonDataTransformNode):
 
     @staticmethod
     def _as_number(value: str) -> float:
-        number = float(str(value).strip())
+        number = float(read_number(value))
         if not math.isfinite(number):
             raise ValueError("Normalization requires finite numeric values")
         return number

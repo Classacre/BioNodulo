@@ -6,7 +6,18 @@ from collections import OrderedDict, defaultdict
 from pathlib import Path
 from typing import Any
 
-from .adapter import PythonDataTransformNode, check_unique, read_table, split_fields, write_table
+from .adapter import (
+    PythonDataTransformNode,
+    check_unique,
+    format_scalar,
+    mean,
+    median,
+    read_number,
+    read_table,
+    split_fields,
+    total,
+    write_table,
+)
 from .table_rows import table_mark
 
 
@@ -22,7 +33,7 @@ class PivotTableNode(PythonDataTransformNode):
     RETURN_NAMES = ("reshaped_table",)
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "1.0.0"
-    CACHE_VERSION = "1.0.0-cells-as-they-are"
+    CACHE_VERSION = "1.0.0-every-digit"
     PRODUCT_SOURCE_COMMIT = "45518cfd3754b40ae44304bd65bc17d5ee6e2816"
     PRODUCT_SOURCE_PATH = "bionodulo/nodes/builtin/data_transform_family/pivot_table.py"
     PRODUCT_SOURCE_SYMBOL = "PivotTableNode"
@@ -241,13 +252,9 @@ class PivotTableNode(PythonDataTransformNode):
             raise ValueError(f"Column(s) not found in table: {', '.join(repr(column) for column in missing)}")
         check_unique(fieldnames, columns)
 
-    @staticmethod
-    def _as_number(value: Any) -> float:
-        return float(str(value).strip())
-
     @classmethod
     def _aggregate(cls, cells: list[str], agg_func: str) -> str:
-        values = [cls._as_number(cell) for cell in cells]
+        values = [read_number(cell) for cell in cells]
         if agg_func == "count":
             return str(len(values))
         if any(math.isnan(value) for value in values):
@@ -257,31 +264,21 @@ class PivotTableNode(PythonDataTransformNode):
         if agg_func == "max":
             return cells[values.index(max(values))]
         if agg_func == "sum":
-            result = sum(values)
+            result = total(values)
         elif agg_func == "mean":
-            result = sum(values) / len(values) if values else 0.0
+            result = mean(values) if values else 0.0
         elif agg_func == "median":
-            if not values:
-                result = 0.0
-            else:
-                sorted_values = sorted(values)
-                midpoint = len(sorted_values) // 2
-                if len(sorted_values) % 2:
-                    result = sorted_values[midpoint]
-                else:
-                    result = (sorted_values[midpoint - 1] + sorted_values[midpoint]) / 2
+            result = median(values) if values else 0.0
         elif agg_func == "std":
             if len(values) < 2:
                 result = 0.0
             else:
-                mean = sum(values) / len(values)
-                variance = sum((value - mean) ** 2 for value in values) / (len(values) - 1)
+                centre = mean(values)
+                variance = sum((value - centre) ** 2 for value in values) / (len(values) - 1)
                 result = variance ** 0.5
         else:
             raise ValueError(f"Unsupported agg_func: {agg_func}")
-        if result.is_integer():
-            return str(int(result))
-        return str(result)
+        return format_scalar(result)
 
 
 class ReshapeTableNode(PivotTableNode):
