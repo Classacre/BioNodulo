@@ -32,6 +32,8 @@ Entries of a node:
                   ``no_effect`` why the input changes nothing: it is kept, the
                   text says so, and the value is not passed to the tool;
                   ``options`` the values the tool takes;
+                  ``option_labels`` what the field calls a value, where the ACD
+                  gives it no words or words that need another;
                   ``min`` / ``max`` limits of a number;
                   ``default`` the value a new node starts with;
                   ``required`` whether a run without it is refused;
@@ -93,7 +95,7 @@ from . import emboss_1, emboss_2, emboss_3, emboss_4
 
 ENTRY_KEYS = {"description", "program", "cache", "inputs", "outputs", "more_outputs",
               "check", "command", "members"}
-INPUT_KEYS = {"description", "note", "no_effect", "options", "min", "max", "default",
+INPUT_KEYS = {"description", "note", "no_effect", "options", "option_labels", "min", "max", "default",
               "required", "type", "data_file", "rename", "reads_a_file"}
 OUTPUT_KEYS = {"file", "required"}
 MORE_OUTPUT_KEYS = {"name", "file", "required", "type", "made_before_run"}

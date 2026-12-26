@@ -5,6 +5,8 @@ The entries are listed in the docstring of ``scripts/emboss_corrections``.
 
 from __future__ import annotations
 
+from .shared import GENETIC_CODE
+
 
 def _given(name: str, say: str) -> tuple[str, ...]:
     """Lines of a check that refuses an empty text for an input the tool cannot do without."""
@@ -28,6 +30,11 @@ CORRECTIONS: dict[str, dict] = {
                 "options": ["0", "1", "2"],
                 "description": "Salt correction formula. Values: 0 = Schildkraut and Lifson, 1 = SantaLucia, 2 = Owczarzy et al",
             },
+        },
+    },
+    "emboss_emowse": {
+        "inputs": {
+            "enzyme": {"note": "Take the one the protein was cut with: with another the masses do not fit"},
         },
     },
     "emboss_extractfeat": {
@@ -56,7 +63,19 @@ CORRECTIONS: dict[str, dict] = {
     },
     "emboss_fuzznuc": {"check": _given("pattern", "type the pattern to search for")},
     "emboss_fuzzpro": {"check": _given("pattern", "type the pattern to search for")},
-    "emboss_fuzztran": {"check": _given("pattern", "type the pattern to search for")},
+    "emboss_fuzztran": {
+        "inputs": {
+            "table": GENETIC_CODE,
+            "frame": {
+                "option_labels": {
+                    "1": "Forward, frame 1", "2": "Forward, frame 2", "3": "Forward, frame 3",
+                    "-1": "Reverse, frame 1", "-2": "Reverse, frame 2", "-3": "Reverse, frame 3",
+                },
+                "note": "Take 6 when you do not know where the genes lie: a match in another frame is missed",
+            },
+        },
+        "check": _given("pattern", "type the pattern to search for"),
+    },
     "emboss_getorf": {
         "inputs": {
             "find": {
@@ -64,9 +83,10 @@ CORRECTIONS: dict[str, dict] = {
                 "note": (
                     "Values: 0 = protein between STOPs, 1 = protein START to STOP, 2 = DNA between STOPs, "
                     "3 = DNA START to STOP, 4 = DNA around START, 5 = around initial STOP, "
-                    "6 = around ending STOP"
+                    "6 = around ending STOP. Take 1 or 3 for genes; 0 and 2 need no start codon"
                 ),
             },
+            "table": GENETIC_CODE,
         },
     },
     "emboss_hmoment": {
@@ -124,7 +144,8 @@ CORRECTIONS: dict[str, dict] = {
             # The ACD also lists the three PBM sets, which jaspscan.c rejects.
             "menu": {
                 "options": ["C", "F", "P", "N", "O", "S"],
-                "description": "Matrix set. Values: C = Core, F = Fam, P = Phylofacts, N = CNE, O = POLII, S = SPLICE",
+                "description": "Matrix set. Values: C = Core, F = Fam, P = Phylofacts, N = CNE, O = POLII, S = SPLICE. "
+                               "Take Core to look for binding sites of known transcription factors",
             },
         },
         "members": (

@@ -267,6 +267,15 @@ def test_a_choice_is_read_with_the_separators_the_acd_names(
     assert _emboss().frontend_type("list", parameter) == ("STRING", {"options": options})  # type: ignore[attr-defined]
 
 
+def test_a_choice_is_named_in_the_words_of_the_acd_or_of_the_correction() -> None:
+    parameter = {"_kind": "list", "delimiter": ",", "values": "1:1, 6:All six frames., B:PBM, none:None"}
+
+    names = _emboss().option_labels(  # type: ignore[attr-defined]
+        parameter, ["1", "6", "none"], {"1": "Forward, frame 1"})
+
+    assert names == {"1": "Forward, frame 1", "6": "All six frames"}
+
+
 def test_a_choice_of_several_values_is_a_text_and_names_its_codes() -> None:
     generator = _emboss()
     parameter = {"_kind": "list", "delimiter": ",", "maximum": "6", "information": "Frame(s) to translate",

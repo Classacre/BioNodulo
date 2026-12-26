@@ -64,7 +64,19 @@ class EmbossTranseqNode(EmbossBase):
                     {
                         "default": "1",
                         "options": list(TRANSEQ_FRAMES),
-                        "description": "Reading frame: 1/2/3 forward, -1/-2/-3 reverse, 6 for all six",
+                        "option_labels": {
+                            "1": "Forward, frame 1",
+                            "2": "Forward, frame 2",
+                            "3": "Forward, frame 3",
+                            "-1": "Reverse, frame 1",
+                            "-2": "Reverse, frame 2",
+                            "-3": "Reverse, frame 3",
+                            "6": "All six frames",
+                        },
+                        "description": (
+                            "Reading frame: 1/2/3 forward, -1/-2/-3 reverse, 6 for all six. Take 1 for a sequence that "
+                            "begins at its start codon, and 6 when you do not know where the gene lies"
+                        ),
                     },
                 ),
                 "table": (
@@ -75,7 +87,8 @@ class EmbossTranseqNode(EmbossBase):
                         "max": 23,
                         "description": (
                             "EMBOSS/NCBI genetic code table number (0 = Standard); "
-                            "0 to 6, 9 to 16 and 21 to 23"
+                            "0 to 6, 9 to 16 and 21 to 23. 11 for most bacteria; "
+                            "NCBI Taxonomy names the code of every organism"
                         ),
                     },
                 ),

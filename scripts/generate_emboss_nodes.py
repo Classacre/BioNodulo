@@ -356,6 +356,12 @@ def value_sentence(param: dict, budget: int, how_many: int | None = None,
     return written(parts) if parts != ["..."] else ""
 
 
+def option_labels(param: dict, options: list[str], asked: dict[str, str]) -> dict[str, str]:
+    """What the field calls the values it offers: the ACD's own words, or the correction's where it has some."""
+    known = {value: label.rstrip(".") for value, label in acd_values(param) if label.lower() != value.lower()} | asked
+    return {value: known[value] for value in options if known.get(value)}
+
+
 def followed_by(text: str, more: str) -> str:
     """*text* as a sentence with *more* after it; a list that breaks off keeps its three dots."""
     return f"{text} {more}" if text.endswith("...") else f"{text.rstrip('.')}. {more}"
@@ -692,6 +698,8 @@ def generate(program_name: str, program: dict, existing: set[str],
         for limit in ("options", "min", "max"):
             if limit in asked:
                 meta[limit] = asked[limit]
+        if labels := option_labels(param, meta.get("options") or [], asked.get("option_labels") or {}):
+            meta["option_labels"] = labels
         default = acd_literal_default(param.get("default"), declared)
         if "default" in asked:
             default = asked["default"]

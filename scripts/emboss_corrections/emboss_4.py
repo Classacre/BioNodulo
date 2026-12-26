@@ -5,6 +5,8 @@ The entries are listed in the docstring of ``scripts/emboss_corrections``.
 
 from __future__ import annotations
 
+from .shared import GENETIC_CODE
+
 # showseq opens REBASE/embossre.enz only when the display string holds R, and that
 # is format 7, format 8, and R or -R in things. In every other display nothing
 # that picks enzymes is read at all.
@@ -25,8 +27,11 @@ _TAXON_TREE = _TAXON_QUERY + (
 )
 
 CORRECTIONS: dict[str, dict] = {
+    "emboss_showorf": {"inputs": {"table": GENETIC_CODE}},
+    "emboss_showpep": {"inputs": {"format": {"option_labels": {"3": "Pretty sequence"}}}},
     "emboss_showseq": {
         "inputs": {
+            "table": GENETIC_CODE,
             "enzymes": _REBASE_ONLY,
             "flatreformat": _REBASE_ONLY,
             "mincuts": _REBASE_ONLY,
@@ -65,6 +70,7 @@ CORRECTIONS: dict[str, dict] = {
                         "note": "The program calls this option -context"},
         },
     },
+    "emboss_sixpack": {"inputs": {"table": GENETIC_CODE}},
     "emboss_splitsource": {
         "inputs": {
             "sequence": {"description": "Annotated entry with source features, GenBank or EMBL; a "
@@ -117,7 +123,7 @@ CORRECTIONS: dict[str, dict] = {
     },
     "emboss_tfscan": {
         "inputs": {
-            "menu": {"note": "Classes F, I, P, V and O read a table that EMBOSS tfextract must "
+            "menu": {"note": "Take the group your sequence comes from. Classes F, I, P, V and O read a table that EMBOSS tfextract must "
                              "have written into the environment; C reads the file below"},
             "custom": {"note": "Read only when the class is C"},
         },
@@ -125,6 +131,16 @@ CORRECTIONS: dict[str, dict] = {
             'if str(inputs.get("menu") or "").strip().upper() == "C" and not inputs.get("custom"):',
             '    return "Class C (Custom) needs a Transfac database data file; give one or choose another class."',
         ],
+    },
+    "emboss_tranalign": {"inputs": {"table": GENETIC_CODE}},
+    "emboss_twofeat": {
+        "inputs": {
+            "overlap": {"note": "Take AW for features that lie inside others, such as sites inside genes"},
+            "rangetype": {"note": "It says between which ends minrange and maxrange are measured"},
+            "sense": {"note": "Not used for proteins. Take S or O when the two must lie on the same or on opposite "
+                              "strands"},
+            "order": {"note": "Take AB or BA when one must come before the other, such as a signal before a gene"},
+        },
     },
     "emboss_vectorstrip": {
         "inputs": {
