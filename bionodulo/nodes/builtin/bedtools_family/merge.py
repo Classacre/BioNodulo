@@ -67,6 +67,7 @@ class BEDToolsMergeNode(BEDToolsStdoutNode):
 
     @classmethod
     def CHECK_FILES(cls, inputs: dict[str, Any]) -> None:
+        super().CHECK_FILES(inputs)
         cls.require_table_columns(inputs, "input", "columns")
 
     @classmethod

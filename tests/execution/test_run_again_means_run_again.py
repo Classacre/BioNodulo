@@ -30,6 +30,7 @@ from bionodulo.execution.errors import NodeCancelledError
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
 from bionodulo.execution.run_store import RunStore
+from bionodulo.nodes.table_columns import UnpacksTablesNode
 from tests.execution.test_stored_results_keep_their_files import (
     Policy,
     Step,
@@ -406,7 +407,13 @@ def _trees(folder: Path, **settings: Any) -> dict[str, Any]:
     return {"tree_files": "\n".join(str(folder / name) for name in trees), **settings}
 
 
+def _table(folder: Path, name: str, content: bytes) -> dict[str, Any]:
+    (folder / name).write_bytes(content)
+    return {"input": str(folder / name)}
+
+
 # The other classes with one of their own: it looks into the files, and has something to add for some of them only.
+# taxonkit_lineage stands for every step that has it from UnpacksTablesNode.
 LOOKS_INTO_FILES: dict[str, list[tuple[Callable[[Path], dict[str, Any]], bool]]] = {
     "snpeff": [
         (lambda folder: _own_config(folder, "Vertebrate_Mitochondrial"), False),
@@ -420,13 +427,20 @@ LOOKS_INTO_FILES: dict[str, list[tuple[Callable[[Path], dict[str, Any]], bool]]]
         (lambda folder: {"input": [str(folder / "a.fa")], "expected_format": "fasta"}, False),
         (lambda folder: {"input": [str(folder / "a.fa"), 3], "expected_format": "auto"}, True),
     ],
+    "taxonkit_lineage": [
+        (lambda folder: _table(folder, "ids.txt", b"9606\n"), False),
+        (lambda folder: _table(folder, "ids.gz", gzip.compress(b"9606\n")), True),
+    ],
 }
 
 
 def test_the_tables_name_every_class_of_the_library_with_a_word_of_its_own() -> None:
     classes = shared_builtin_registry().all().items()
     own = {name for name, node_class in classes if overrides_is_changed(node_class)}
-    assert own == {*SAYS_ITSELF, *LOOKS_INTO_FILES} and set(SAYS_ITSELF) == set(FED_BY_THE_LOOP)
+    shared = UnpacksTablesNode.IS_CHANGED.__func__
+    unpacks = {name for name in own if getattr(builtin_node_class(name).IS_CHANGED, "__func__", None) is shared}
+    assert "taxonkit_lineage" in unpacks
+    assert own - unpacks == {*SAYS_ITSELF, *LOOKS_INTO_FILES} - unpacks and set(SAYS_ITSELF) == set(FED_BY_THE_LOOP)
 
 
 @pytest.mark.parametrize(

@@ -131,6 +131,9 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
             inputs["region"] = cls._regions(inputs.get("region"))
         """,
         "members": r"""
+            # Paths, declared as STRING, so their type does not say that they are tables.
+            PACKED_TABLES = ("intersect_vcf", "union_vcf")
+
             @staticmethod
             def _regions(value: Any) -> list[str]:
                 import re
@@ -278,6 +281,10 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
             "complex": {"switch": True},
             "window_size": {"no_effect": "vcfroc 1.0.15 always compares records up to 50 bp away"},
         },
+        "members": '''
+            # A path, declared as STRING, so its type does not say that it is a table.
+            PACKED_TABLES = ("truth_vcf",)
+        ''',
         "cache": "1.0.15-switch",
     },
     "vcflib_vcfsample2info": {
