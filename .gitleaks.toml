@@ -51,10 +51,19 @@ regexes = [
   # before the environment became part of it, and an example in a masking test.
   '''^7ecee88bda8da642657964ff73bce56a7d0eb7a2894b6f84c7a060c371fc8324$''',
   '''^4db0d9e7ed0a503d972df385d04e255a89848ca70ee16c431dc749749c6c0011$''',
+  # The one a stored R Script step had before it could name R packages.
+  '''^4813bf9ed1004b03b16631a8739a2670032b699fe05b27a1bc27c5020b1864b9$''',
   # Made-up sign-ins of the masking tests: "ada" with a password that says it
   # is fake, and base64 of "user:pas".
   '''^ada:Eq7fakeErr$''',
   '''^dXNlcjpwYXN=$''',
+  # The same with "cccc3333", in the test of what the log rules hide.
+  '''^ada:cccc3333$''',
+  # Made-up keys that no service issued: "sk-live-" with the ten digits in
+  # order, typed into a step by the editor's tests, and the key that the tests
+  # of the ordinary values and of a bad registry address must not show again.
+  '''^sk-live-0123456789$''',
+  '''^Kq8Wj5xAbCdEf$''',
 ]
 
 # The lines below add exceptions to two default rules; they do not replace them.
