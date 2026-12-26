@@ -426,7 +426,7 @@ describe('a failure inside a subgraph', () => {
     const toast = box.shown.get('run:r1')!;
     expect(toast.title).toBe('Normalise failed: Division by zero');
     toast.actions!.find(action => action.label === 'Show node')!.onClick(toast.id);
-    expect(showNode).toHaveBeenCalledWith('sub1');
+    expect(showNode).toHaveBeenCalledWith('sub1', 'r1');
   });
 });
 

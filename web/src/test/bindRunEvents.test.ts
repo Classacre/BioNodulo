@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import i18n from '../i18n';
 import { ApiError } from '../api/client';
 import { runFeedback, PROGRESS_DELAY_MS } from '../features/runFeedback/runFeedback';
@@ -9,7 +9,7 @@ import { followSnapshot } from '../features/runs/storedRun';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { getDefaultStore } from 'jotai';
 import { nodePreviewsAtom } from '../state/nodePreviews';
-import { getRuns, setRuns, updateRun } from '../state/runs';
+import { canvasRunScopeAtom, getRuns, setRuns, updateRun } from '../state/runs';
 import type { RunRecord } from '../types';
 import { previewUrl } from '../utils/nodePreview';
 
@@ -325,7 +325,11 @@ describe('previews of a step that is tried again', () => {
       seen.push(shown ? previewUrl(shown) : 'nothing');
     });
     getDefaultStore().get(nodePreviewsAtom);
-    setRuns([record({ run_id: 'r1' })]);
+    // The canvas shows the previews of the open workflow only.
+    const workflow = { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Workflow', description: '', nodes: [], edges: [], outputs: {} };
+    getDefaultStore().set(canvasRunScopeAtom, { workflow, editorMode: false, cloudSources: new Map() });
+    onTestFinished(() => getDefaultStore().set(canvasRunScopeAtom, { workflow: null, editorMode: false, cloudSources: new Map() }));
+    setRuns([record({ run_id: 'r1', workflow_id: 'wf' })]);
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       if (attempt > 1) retry('plot');
       show('plot', '/runs/r1/plot/p.png');
@@ -343,7 +347,7 @@ describe('previews of a step that is tried again', () => {
     show('beside', '/runs/r1/AB/beside/p.png', 'AB/beside');
     show('AB', '/runs/r1/AB/report.html');
     retry('A');
-    expect(Object.keys(previews())).toEqual(['beside', 'AB']);
+    expect(Object.keys(previews())).toEqual(['AB/beside', 'AB']);
   });
 
   it('keeps the plot of another pass when one pass of a loop tries its step again', () => {
@@ -351,6 +355,14 @@ describe('previews of a step that is tried again', () => {
     retry('plot', 'loop@0002/plot');
     expect(previews()).toEqual({ plot: '/runs/r1/loop/iterations/0001/plot/p.png' });
     retry('plot', 'loop@0001/plot');
+    expect(previews()).toEqual({});
+  });
+
+  it('forgets the last pass of a loop inside a group, which has one entry for all passes', () => {
+    show('plot', '/runs/r1/A/loop/iterations/0001/plot/p.png', 'A/loop@0001/plot');
+    show('plot', '/runs/r1/A/loop/iterations/0002/plot/p.png', 'A/loop@0002/plot');
+    expect(previews()).toEqual({ 'A/plot': '/runs/r1/A/loop/iterations/0002/plot/p.png' });
+    retry('plot', 'A/loop@0002/plot');
     expect(previews()).toEqual({});
   });
 });

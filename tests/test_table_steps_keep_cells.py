@@ -5,11 +5,16 @@ here on the same difficult cells and the same difficult files, as TSV and as
 CSV. What it writes is held against the text that went in: a cell nobody asked
 to change keeps its quotes, its zeros and its blanks. A new step of this kind
 fails the last test until it stands on the list.
+
+The steps that hand the table to datamash or to awk, sort and join run here
+too, with those programs (tests/support/table_programs.py). For the csvtk
+steps see tests/nodes/csvtk_family/test_rewritten_cells.py.
 """
 
 from __future__ import annotations
 
 import ast
+import asyncio
 import csv
 import io
 import json
@@ -22,6 +27,7 @@ from typing import Any
 import pytest
 
 from tests.support.builtin_registry import builtin_node_class, shared_builtin_registry
+from tests.support.table_programs import TableStep
 
 DIVIDERS = {"tsv": "\t", "csv": ","}
 MARK = "\ufeff"
@@ -36,6 +42,8 @@ class Cell:
     csv: str
     new_tsv: str | None = None
     new_csv: str | None = None
+    # As a program is given it that knows no quotes, where that is not the text of the TSV file.
+    bare: str | None = None
 
     def text(self, form: str) -> str:
         return str(getattr(self, form))
@@ -50,11 +58,11 @@ CELLS = {
         'gene_id "A"; gene_name "B";', '"gene_id ""A""; gene_name ""B"";"', new_tsv='"gene_id ""A""; gene_name ""B"";"'
     ),
     "a comma": Cell("a,b", '"a,b"'),
-    "a comma in quotes": Cell('"a,b"', '"a,b"', new_tsv="a,b"),
+    "a comma in quotes": Cell('"a,b"', '"a,b"', new_tsv="a,b", bare="a,b"),
     "a tab in quotes": Cell('"a\tb"', '"a\tb"', new_csv="a\tb"),
     "a line break in quotes": Cell('"a\nb"', '"a\nb"'),
-    "quotes nobody needs": Cell('"plain"', '"plain"', "plain", "plain"),
-    "NA in quotes": Cell('"NA"', '"NA"', "NA", "NA"),
+    "quotes nobody needs": Cell('"plain"', '"plain"', "plain", "plain", "plain"),
+    "NA in quotes": Cell('"NA"', '"NA"', "NA", "NA", "NA"),
     "a quote at the start": Cell('"""A"" b"', '"""A"" b"'),
     "a quote in the middle": Cell('5" pipe', '5" pipe', '"5"" pipe"', '"5"" pipe"'),
     **{
@@ -104,6 +112,13 @@ def _long(table: Table) -> Table:
     return [["id", "cell", "variable", "value"], *rows]
 
 
+def _side_by_side(table: Table) -> Table:
+    """The table and the notes as Column join puts them together: in the order of the key, with a dot in empty cells."""
+    header, r3, r1, r2 = table
+    names = [header[0], *(f"a_{name}" for name in header[1:]), "b_note"]
+    return [names, *([cell or "." for cell in row] for row in ([*r1, ""], [*r2, "n"], [*r3, r3[2]]))]
+
+
 @dataclass(frozen=True)
 class Case:
     """A step, its settings, and the tables it was asked for, in the text of the cells that went in."""
@@ -119,18 +134,23 @@ class Case:
     exact: bool = False
     # The step writes a new table from the values it read.
     anew: bool = False
-    # What the step refuses with a sentence.
+    # A program that knows no quotes gets the table, without those a cell does not need.
+    bare: bool = False
+    # What the step refuses with a sentence, and what it refuses in one format only.
     refuses: frozenset[str] = frozenset()
+    refuses_tsv: frozenset[str] = frozenset()
     # What comes out changed all the same, and why.
     changes: dict[str, str] = field(default_factory=dict)
 
     @property
     def label(self) -> str:
-        shown = ("sort_type", "mode", "keep", "split_mode", "operation", "direction", "output_format")
+        shown = ("sort_type", "mode", "keep", "split_mode", "operation", "op_name", "direction", "output_format")
         return " ".join([self.step, *(str(self.settings[key]) for key in shown if key in self.settings)])
 
 
 STRICT = frozenset({COMMENTS, TWICE, SHORT, LONG})
+DIVIDED = "a tab in quotes"
+NO_PROGRAM_READS = frozenset({"a line break in quotes", COMMENTS, SHORT, LONG})
 STRIPPED = "the step compares names of genes, which have no blanks around them"
 
 CASES = [
@@ -296,6 +316,31 @@ CASES = [
         form="json",
         refuses=frozenset({COMMENTS, TWICE, LONG}),
     ),
+    *(
+        Case(step, settings, asked, form="tsv", bare=True, refuses=NO_PROGRAM_READS, refuses_tsv=frozenset({DIVIDED}))
+        for step, settings, asked in (
+            (
+                "datamash_ops",
+                {"op_name": "count", "grouping": "2", "header_in": True, "need_sort": True, "print_full_line": True},
+                lambda t: [[[*t[1], "2"], [*t[2], "1"]]],
+            ),
+            (
+                "datamash_ops",
+                {"op_name": "unique", "op_column": 3, "grouping": "1", "header_in": True},
+                lambda t: [[[row[0], row[2]] for row in t[1:]]],
+            ),
+            ("datamash_reverse", {}, lambda t: [[row[::-1] for row in t]]),
+            ("datamash_transpose", {}, lambda t: [[list(column) for column in zip(*t, strict=True)]]),
+        )
+    ),
+    Case(
+        "collection_column_join",
+        {"input_tabular": "@notes", "has_header": 1},
+        lambda t: [_side_by_side(t)],
+        form="tsv",
+        bare=True,
+        refuses=NO_PROGRAM_READS | {DIVIDED},
+    ),
 ]
 # The steps that can be asked for the other table format.
 BOTH_WAYS = [case for case in CASES if "output_type" in builtin_node_class(case.step).INPUT_TYPES()["optional"]]
@@ -343,7 +388,12 @@ async def _run(case: Case, form: str, table: Table, problem: str | None, folder:
     first = next(iter(node_class.INPUT_TYPES()["required"]))
     if first == "table_a" or "table" in first or "file" in first or first == "input_genes":
         settings[first] = str(given)
-    context = SimpleNamespace(node_dir=folder / "step", log=lambda *_: None)
+    elif first == "input_tabular":
+        both = {"a": str(given), "b": settings[first]}
+        settings[first] = [{"element_identifier": name, "path": path} for name, path in both.items()]
+    if "input_ext" in node_class.INPUT_TYPES()["optional"]:
+        settings["input_ext"] = form
+    context = TableStep(folder / "step")
     try:
         result = await node_class().run(context=context, **settings)
     except ValueError as exc:
@@ -368,7 +418,7 @@ async def found(case: Case, form: str, cell: Cell, folder: Path, problem: str | 
         return f"refused: {refusal}"
 
     asked = case.asked(table)
-    if problem in (TWICE, SHORT, LONG) and case.whole:  # Rows are handed on as they are, whatever they hold.
+    if problem == TWICE or problem in (SHORT, LONG) and case.whole:  # Rows are handed on as they are, whatever they hold.
         rows = [row.split(DIVIDERS[form]) for row in _file(table, form, problem).splitlines()]
         asked = case.asked([*rows])
     if out in ("json", "jsonl"):
@@ -376,7 +426,10 @@ async def found(case: Case, form: str, cell: Cell, folder: Path, problem: str | 
         header, *rows = [[_value(text) for text in row] for row in asked[0]]
         wanted: Any = [dict(zip(header, row, strict=True)) for row in rows]
         return "" if records == wanted else f"changed: {records} is not {wanted}"
-    if out != form or case.anew:
+    if case.bare:
+        bare = cell.tsv if cell.bare is None else cell.bare
+        asked = [[[bare if text == cell.text(form) else text for text in row] for row in rows] for rows in asked]
+    elif out != form or case.anew:
         asked = [[[cell.anew(out) if text == cell.text(form) else text for text in row] for row in rows] for rows in asked]
     kept = case.whole and out == form
     expected = [_join(rows, out, "\r\n" if problem == WINDOWS and kept else "\n") for rows in asked]
@@ -386,8 +439,9 @@ async def found(case: Case, form: str, cell: Cell, folder: Path, problem: str | 
             expected = [part.removesuffix("\n") for part in expected]
     got = got[: len(expected)] if case.step in ("intersect_genes", "csv_to_json") else got
     if problem == MARKED:
-        # An overlap of two gene lists is another table; every other output begins like the file does.
-        if case.step != "intersect_genes" and not all(part.startswith(MARK) for part in got):
+        # An overlap of two gene lists is another table, and a program would take the mark for a part of the first cell.
+        # Every other output begins like the file does.
+        if not (case.anew or case.bare) and not all(part.startswith(MARK) for part in got):
             return "changed: the byte order mark is lost"
         got = [part.removeprefix(MARK) for part in got]
     if problem == COMMENTS:
@@ -401,16 +455,16 @@ async def found(case: Case, form: str, cell: Cell, folder: Path, problem: str | 
 
 async def everything(case: Case, form: str, folder: Path, output: str | None = None) -> dict[str, str]:
     """What is not as it was asked, by the cell or the file it happened with."""
-    results = {
-        name: await found(case, form, cell, folder / f"c{number}", output=output) for number, (name, cell) in enumerate(CELLS.items())
-    }
+    runs = [found(case, form, cell, folder / f"c{number}", output=output) for number, cell in enumerate(CELLS.values())]
     for number, problem in enumerate(FILES):
-        results[problem] = await found(case, form, CELLS["a GTF attribute"], folder / f"f{number}", problem, output)
-    return {name: result for name, result in results.items() if result}
+        runs.append(found(case, form, CELLS["a GTF attribute"], folder / f"f{number}", problem, output))
+    results = zip([*CELLS, *FILES], await asyncio.gather(*runs), strict=True)
+    return {name: result for name, result in results if result}
 
 
-def _as_named(case: Case) -> dict[str, str]:
-    return {**dict.fromkeys(case.refuses, "refused"), **dict.fromkeys(case.changes, "changed")}
+def _as_named(case: Case, form: str) -> dict[str, str]:
+    refused = case.refuses | (case.refuses_tsv if form == "tsv" else frozenset())
+    return {**dict.fromkeys(refused, "refused"), **dict.fromkeys(case.changes, "changed")}
 
 
 @pytest.mark.asyncio
@@ -419,7 +473,7 @@ def _as_named(case: Case) -> dict[str, str]:
 async def test_only_what_was_asked_for_has_changed(case: Case, form: str, tmp_path: Path) -> None:
     results = await everything(case, form, tmp_path)
 
-    assert {name: result.partition(":")[0] for name, result in results.items()} == _as_named(case), results
+    assert {name: result.partition(":")[0] for name, result in results.items()} == _as_named(case, form), results
 
 
 @pytest.mark.asyncio
@@ -430,7 +484,7 @@ async def test_in_the_other_table_format_every_cell_has_the_same_value(
 ) -> None:
     results = await everything(case, form, tmp_path, output)
 
-    assert {name: result.partition(":")[0] for name, result in results.items()} == _as_named(case), results
+    assert {name: result.partition(":")[0] for name, result in results.items()} == _as_named(case, form), results
 
 
 # --- The list ----------------------------------------------------------------------------------------
@@ -438,14 +492,12 @@ async def test_in_the_other_table_format_every_cell_has_the_same_value(
 OWN_RESULTS = "makes a table of its own results"
 HANDS_ON = "hands the file on as it is"
 NOT_SHIPPED = "runs a script of Galaxy that is not a part of BioNodulo"
-PROGRAM = "runs a program, which cannot be run here (for csvtk see tests/nodes/csvtk_family/test_rewritten_cells.py)"
 # The steps with a table on both sides that are not on the list above, and why.
 OTHERS = {
     **dict.fromkeys(
         ("Add_a_column1", "addName", "add_input_name_as_column", "column_order_header_sort", "column_remove_by_header"),
         NOT_SHIPPED,
     ),
-    **dict.fromkeys(("collection_column_join", "datamash_ops", "datamash_reverse", "datamash_transpose"), PROGRAM),
     **dict.fromkeys(
         (
             "ai_data_extraction",
