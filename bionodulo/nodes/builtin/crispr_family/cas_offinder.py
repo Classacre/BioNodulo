@@ -56,11 +56,19 @@ class CasOffinderNode(UnpacksTablesNode, CrisprCommandNode):
         folder = Path(str(inputs.get("genome_fasta") or ""))
         if not inputs.get("genome_fasta") or not folder.is_dir():
             return refused
+        packed: dict[Path, tuple[str, str]] = {}
+        searched: set[str] = set()
         for path in sorted(folder.iterdir()):
-            unpacked = path.with_suffix("")
-            if unpacked.suffix.lower() not in cls.SEQUENCE_ENDINGS or unpacked.exists() or not path.is_file():
+            # "chr1" of chr1.fa and of chr1.fa.gz. The first bytes tell which of them is packed, not the name.
+            named = path if path.suffix.lower() in cls.SEQUENCE_ENDINGS else path.with_suffix("")
+            if named.suffix.lower() not in cls.SEQUENCE_ENDINGS or not path.is_file():
                 continue
             if (packing := packing_of(path)) is not None:
+                packed[path] = (named.stem, packing)
+            elif named == path:
+                searched.add(named.stem)
+        for path, (sequence, packing) in packed.items():
+            if sequence not in searched:
                 refused[path] = not_read(path, packing, cls.REQUIRED_EXECUTABLES[0])
         return refused
 

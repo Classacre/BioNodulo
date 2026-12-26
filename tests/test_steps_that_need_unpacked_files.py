@@ -162,6 +162,31 @@ def test_a_packed_chromosome_in_a_folder_is_not_left_out_of_the_search(tmp_path:
         _check("cas_offinder", {"genome_fasta": str(tmp_path)})
 
 
+@pytest.mark.parametrize(
+    ("plain", "packed"), [("hg38.2bit", "hg38.fa.gz"), ("chr1.fasta", "chr1.fa.gz"), ("chr1.fa", "chr1.fasta"), ("chr1.FA", "chr1.fa.gz")]
+)
+def test_a_packed_copy_of_a_sequence_that_is_searched_is_not_refused(plain: str, packed: str, tmp_path: Path) -> None:
+    """Unpacking it would put the same sequence in the folder twice."""
+    _file(tmp_path, plain, TEXT)
+    _file(tmp_path, packed, gzip.compress(TEXT))
+    _check("cas_offinder", {"genome_fasta": str(tmp_path)})
+
+
+@pytest.mark.parametrize(
+    ("other", "packed"),
+    [
+        ("chr1.fa", "chr2.fa"),  # Its name does not say that it is packed.
+        ("chr2.fa.fai", "chr2.fa.gz"),  # An index is no copy of the sequence.
+        ("chr2.txt", "chr2.fa.gz"),
+    ],
+)
+def test_a_packed_sequence_without_a_copy_that_is_searched_is_refused(other: str, packed: str, tmp_path: Path) -> None:
+    _file(tmp_path, other, TEXT)
+    _file(tmp_path, packed, gzip.compress(TEXT))
+    with pytest.raises(ValueError, match=f"^{packed} is packed with gzip, which cas-offinder does not read. Unpack it first$"):
+        _check("cas_offinder", {"genome_fasta": str(tmp_path)})
+
+
 @pytest.mark.parametrize("layout", ["paired", "forward and reverse", "list"])
 def test_mash_is_not_given_a_packed_file_joined_to_a_plain_one(layout: str, tmp_path: Path) -> None:
     def check(first: str, second: str) -> None:
