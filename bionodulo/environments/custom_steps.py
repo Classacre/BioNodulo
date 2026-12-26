@@ -63,7 +63,8 @@ def packages_a_step_names(node_class: Any) -> tuple[tuple[str, ...], dict[str, s
     """
     listed: list[str] = []
     named: dict[str, list[str]] = {}
-    for entry in getattr(node_class, "REQUIRED_CONDA_PACKAGES", None) or ():
+    declared = getattr(node_class, "REQUIRED_CONDA_PACKAGES", None) or ()
+    for entry in [declared] if isinstance(declared, str) else declared:
         text = str(entry or "").strip()
         if not text:
             continue
@@ -310,6 +311,6 @@ def _conflict(package: str, step: str, version: str, other: str, spec: str) -> V
     # The editor cuts the message of a failed run at 300 characters.
     return ValueError(
         f"Step {step} names {package} {version}, but step {other} needs {package} {spec.removeprefix('==')} in the "
-        "same environment. Name that version, or give your own step an environment of its own: "
+        "same environment. Name that version, or give your step its own: "
         "ENVIRONMENT = {'type': 'pixi', 'name': 'my-tools'}."
     )

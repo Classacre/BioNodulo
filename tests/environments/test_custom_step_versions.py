@@ -61,6 +61,7 @@ def dependencies(plan: WorkflowEnvironmentPlan, environment: str = "default") ->
 
 @pytest.mark.parametrize("fields", [
     {"REQUIRED_CONDA_PACKAGES": ["my-tool==1.3"]},
+    {"REQUIRED_CONDA_PACKAGES": "my-tool==1.3"},
     {"REQUIRED_CONDA_PACKAGES": ["my-tool 1.3"]},
     {"REQUIRED_CONDA_PACKAGES": ["bioconda::My-Tool == 1.3"]},
     {"REQUIRED_CONDA_PACKAGES": ["my-tool"], "PACKAGE_CONSTRAINTS": ["my-tool==1.3"]},
@@ -74,6 +75,11 @@ def test_an_exact_version_no_table_knows_is_kept(registry: NodeRegistry, fields:
     plan = plan_of(registry, custom("Mine", **fields))
     assert dependencies(plan) == {"my-tool": "==1.3"}
     assert get_environment_plan_id(plan) != get_environment_plan_id(WorkflowEnvironmentPlan(("my-tool",)))
+
+
+def test_a_version_of_a_helper_does_not_take_the_place_of_the_program(registry: NodeRegistry) -> None:
+    plan = plan_of(registry, custom("Mine", REQUIRED_EXECUTABLES=["my-tool"], PACKAGE_CONSTRAINT="python==3.11.9"))
+    assert dependencies(plan) == {"my-tool": "*", "python": "==3.11.9"}
 
 
 @pytest.mark.parametrize(("written", "kept"), [
@@ -112,10 +118,10 @@ def test_a_version_that_differs_from_a_builtin_step_is_refused_with_both_steps(
         with pytest.raises(ValueError, match="names samtools 1.20") as refusal:
             plan_of(registry, *kinds)
         text = str(refusal.value)
-        assert "'mine-1' (Mine)" in text
-        assert "'samtools_sort-1'" in text
+        assert "Step 'Mine' (mine-1) names" in text
+        assert "step 'Samtools Sort' (samtools_sort-1) needs" in text
         assert SHARED_SAMTOOLS in text
-        assert len(text) <= 300
+        assert len(text) <= 250
     nodes = [{"id": "a", "type": "mine"}, {"id": "b", "type": "samtools_sort"}]
     report = resolve_workflow({"nodes": nodes, "edges": []}, registry, tmp_path)
     assert "names samtools 1.20" in report.summary
@@ -125,7 +131,7 @@ def test_a_version_that_differs_from_a_builtin_step_is_refused_with_both_steps(
 def test_two_own_steps_with_two_versions_are_refused(registry: NodeRegistry) -> None:
     one = custom("One", REQUIRED_CONDA_PACKAGES=["my-tool==1.3"])
     two = custom("Two", REQUIRED_CONDA_PACKAGES=["my-tool==1.4"])
-    with pytest.raises(ValueError, match=r"'one-1' \(One\) names my-tool 1.3, but step 'two-1' \(Two\) needs my-tool 1.4"):
+    with pytest.raises(ValueError, match=r"'One' \(one-1\) names my-tool 1.3, but step 'Two' \(two-1\) needs my-tool 1.4"):
         plan_of(registry, one, two)
 
 
@@ -187,7 +193,7 @@ def test_a_failed_solve_names_the_step_that_brought_the_version(
     plan = plan_of(registry, custom("Mine", REQUIRED_CONDA_PACKAGES=["my-tool==99"]))
     result = asyncio.run(provision(plan, tmp_path / "env", allow_solve=True))
     assert not result.ok
-    assert result.message.startswith("Your own steps name these versions: my-tool ==99 (step 'mine-1' (Mine))")
+    assert result.message.startswith("Your own steps name these versions: my-tool ==99 (step 'Mine' (mine-1))")
     assert result.message.endswith("No candidates were found for my-tool ==99")
     builtin = asyncio.run(provision(WorkflowEnvironmentPlan(("my-tool",)), tmp_path / "other", allow_solve=True))
     assert builtin.message == "No candidates were found for my-tool ==99"

@@ -301,9 +301,10 @@ def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any
         r_packages = getattr(node_class, "REQUIRED_R_PACKAGES", [])
         conda_packages = getattr(node_class, "REQUIRED_CONDA_PACKAGES", [])
 
+    custom_versions: dict[str, str] = {}
     if is_custom_step(node_class):
-        listed, versions = packages_a_step_names(node_class)
-        packages.update(listed, versions)
+        listed, custom_versions = packages_a_step_names(node_class)
+        packages.update(listed)
     else:
         for conda_package in conda_packages:
             if conda_package:
@@ -320,6 +321,7 @@ def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any
             package = conda_package_for_program(executable)
         if package:
             packages.add(package)
+    packages.update(custom_versions)
     packages.update(packages_for_script(node, node_class))
     if any(package.startswith("r-") or package.startswith("bioconductor-") for package in packages):
         packages.add("r-base")
@@ -469,9 +471,9 @@ def node_environment_identity(node: Any, registry: Any | None = None) -> dict[st
 
 
 def _step_label(node: Any, node_class: Any) -> str:
-    """A step as a message names it: its id in the workflow and the name of its type."""
+    """A step as a message names it: the name of its type and its id in the workflow."""
     node_id = node.get("id", "") if isinstance(node, dict) else getattr(node, "id", "")
-    return f"'{node_id}' ({getattr(node_class, 'DISPLAY_NAME', '') or _node_type(node)})"
+    return f"'{getattr(node_class, 'DISPLAY_NAME', '') or _node_type(node)}' ({node_id})"
 
 
 def workflow_to_environment_plan(
