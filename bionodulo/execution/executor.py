@@ -28,9 +28,11 @@ from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.dry_run import preview_run
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, resolve_workflow_env
 from bionodulo.execution.engine.inputs import bind_workflow_parameters, resolve_workflow_parameters, with_defaults
+from bionodulo.execution.engine.made_from import FilesRead, FilledIn, digest
 from bionodulo.execution.engine.node_policy import cache_version, input_types_once_per_run, node_class_for
 from bionodulo.execution.engine.node_runner import process_node
-from bionodulo.execution.engine.plan import PlanError, build_execution_plan, nodes_for_semantic_check
+from bionodulo.execution.engine.plan import PlanError, nodes_for_semantic_check
+from bionodulo.execution.engine.resume_check import plan_run
 from bionodulo.execution.engine.run_state import finish_run, start_run
 from bionodulo.execution.engine.scheduler import drive_node_scheduler, max_parallel_nodes
 from bionodulo.execution.events import RUN_ERROR
@@ -186,6 +188,9 @@ class WorkflowExecutor:
         _scoped_prefix: str = "",
         _workflow_env: WorkflowEnv | None = None,
         _finished_steps: FinishedSteps | None = None,
+        _input_keys: dict[str, dict[str, str | None]] | None = None,
+        _files_read: FilesRead | None = None,
+        _filled_in: FilledIn = FilledIn(),
         _started_by: ExecutionContext | None = None,
     ) -> dict[str, Any]:
         """Execute a workflow.
@@ -194,8 +199,10 @@ class WorkflowExecutor:
             run_id: Run identifier. A run started again under the id of an
                 earlier one of this executor gets a new id made from it.
             workflow: Workflow dict with ``nodes`` and ``edges``.
-            force: Ignore cache for all nodes.
-            force_nodes: Set of node IDs to force re-execution.
+            force: Run every node again, at every level, also when its result
+                is stored. The new results take the place of the older ones.
+            force_nodes: Set of node IDs to run again in the same way, each
+                with everything it runs itself.
             options: Execution options (stop_on_error, etc.).
             cancel_event: Asyncio event for cancellation signaling.
             emit: Callback for WebSocket events.
@@ -216,11 +223,19 @@ class WorkflowExecutor:
             _finished_steps: Internal — where the subgraph node this
                 execution is nested under notes the steps that finished
                 (None at the top level).
+            _input_keys: Internal — the keys of *input_overrides* (see
+                :mod:`~bionodulo.execution.engine.made_from`).
+            _files_read: Internal — where the subgraph node this execution is
+                nested under notes the files its steps read, if anywhere.
+            _filled_in: Internal — what a Sub-Workflow step wrote into
+                *workflow*, or into the one around it.
             _started_by: Internal — the context of the Sub-Workflow step
                 whose work this run is. It is a run of its own, with an id
                 and a folder beside the other run's; its record says which
                 step began it. The step's *emit* tells its events apart from
-                those of the run around it (``emit_from_own_run``).
+                those of the run around it (``emit_from_own_run``). That step
+                hands on what this run was made from, and counts the files it
+                read as its own.
 
         Returns:
             Execution result dict with ``status``, ``outputs``, ``previews``,
@@ -251,7 +266,7 @@ class WorkflowExecutor:
             return _workflow_env if _workflow_env is not None else resolve_workflow_env(self, workflow)
 
         try:
-            plan = build_execution_plan(workflow, options, self.registry, resolve_env=decide_env)
+            plan, start_notes = await plan_run(self, workflow, options, decide_env)
         except PlanError as exc:
             return refuse(str(exc), exc.announce)
 
@@ -284,7 +299,11 @@ class WorkflowExecutor:
             scoped_prefix=_scoped_prefix,
             finished_steps=_finished_steps,
             stored_before=stored_before,
+            start_notes=start_notes,
+            input_keys=_input_keys,
+            files_read_here=_files_read if _started_by is None else _started_by.files_read,
             started_by=_started_by,
+            filled_in=_filled_in,
         )
         await drive_node_scheduler(
             execution_order=plan.order,
@@ -294,6 +313,8 @@ class WorkflowExecutor:
             cancel_event=cancel_event,
             max_parallel=max_parallel_nodes(self.settings),
         )
+        if _started_by is not None:
+            _started_by.inside["run"] = digest("run", state.node_cache_keys)
         return await finish_run(state, semantic_result)
 
     @input_types_once_per_run
