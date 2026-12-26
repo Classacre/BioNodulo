@@ -14,7 +14,7 @@ import { toast } from '../../state/notifications';
 import type { ObjectInfo, Workflow, WorkflowNode } from '../../types';
 import { paramLabel } from '../../utils/paramLabels';
 import { getInnerWorkflow } from '../../utils/subgraphView';
-import { cloudFileName, collectLocalInputArtifacts, fileInputs, pathTextsOf, textsOf, topLevel } from '../../utils/workflowFiles';
+import { cloudFileName, collectLocalInputArtifacts, fileInputs, isOnePath, pathTextsOf, textsOf, topLevel } from '../../utils/workflowFiles';
 import { nodeTitleOf } from '../issues/graphChecks';
 import { RUN_GATE_TOAST_ID, upstreamOf } from '../issues/useRunGate';
 import '../../i18n/locales/en-surfaces/batchSampleSheet';
@@ -114,7 +114,7 @@ function unsentPlaces(
     const parameter = at ? '' : Object.keys(parameters).find(name => textsOf(parameters[name]).includes(path)) ?? '';
     const titles = at ? [...nodesOn(at.path, workflow), at.node].map(node => nodeTitleOf(node, metaOf(node, objectInfo)))
       : [i18n.t('parameters.runPromptTitle')];
-    return { text: placeText(path, titles, at?.input ?? parameter, at?.node, objectInfo), whole: true };
+    return { text: placeText(path, titles, at?.input ?? parameter, at?.node, objectInfo), whole: isOnePath(path, at?.shape) };
   });
 }
 

@@ -289,6 +289,29 @@ describe('staging a run of a desktop workflow', () => {
   });
 });
 
+describe('a file field that holds more than a path, in the hosted editor', () => {
+  const hosted = (sequence: string) => stageCloudRunInputs(
+    // A node saved before its metadata said where a file stands in a text.
+    wf([node('rev', 'emboss_revseq', { sequence }, { node_info: { ...catalogue.emboss_revseq, files_in_text: undefined } })]), {},
+    { editorMode: true, objectInfo: catalogue },
+  );
+
+  it('refuses the run and does not tell anyone to upload the file', async () => {
+    listing.verifyCloudUploads.mockResolvedValue(new Set(['uploads/team/1__a.fa']));
+    const refused = await hosted('uploads/team/1__a.fa:seq1[1:20]').catch((err: Error) => err.message);
+    expect(refused).toMatch(/^A file named inside a longer text cannot be sent to the cloud\. .*a\.fa:seq1\[1:20\]' in /);
+    expect(refused).not.toContain('Upload the file');
+  });
+
+  it('starts a run with a sequence of a database, and one with an upload', async () => {
+    listing.verifyCloudUploads.mockResolvedValue(new Set(['uploads/team/1__a.fa']));
+    await expect(hosted('embl:X12399')).resolves.toBeUndefined();
+    await expect(hosted('uploads/team/1__a.fa')).resolves.toEqual({
+      artifacts: { 'uploads/team/1__a.fa': { uploadKey: 'uploads/team/1__a.fa', kind: 'file' } },
+    });
+  });
+});
+
 describe('what staging leaves out is not called unstaged when the run is submitted', () => {
   it.each<[string, unknown[]]>([
     ['a muted step', [input('a', 'data/a.txt', { ui: { muted: true } })]],

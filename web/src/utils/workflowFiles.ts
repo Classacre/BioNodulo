@@ -64,8 +64,9 @@ function isJson(text: string): boolean {
   }
 }
 
-/** Whether a text of this shape is one path and nothing else. */
-function isOnePath(text: string, shape: string): boolean {
+/** Whether a text of this shape is one path and nothing else; without a shape any text is. */
+export function isOnePath(text: string, shape: string | undefined): boolean {
+  if (!shape) return true;
   const more = MORE_THAN_A_PATH[shape];
   return more !== undefined && !more.test(text.trim()) && !(shape === 'json' && isJson(text.trim()));
 }
@@ -324,11 +325,18 @@ export function textsOf(value: unknown): string[] {
 /** The texts at any depth of lists and objects. */
 const textsWithin = (value: unknown): string[] => (value && typeof value === 'object' ? Object.values(value).flatMap(textsWithin) : textsOf(value));
 
-/** The whole texts of an input that may name a file: the worker can replace each by an upload. */
+/**
+ * The whole texts of an input that may name a file. An input for files counts
+ * each text, also one that is more than a path: nothing can be sent for it, so
+ * the run is refused here. Of plain text only what is one path counts, and the
+ * backend's rule names the rest.
+ */
 export function pathTextsOf({ value, shape, plainText }: Pick<FileInput, 'value' | 'shape' | 'plainText'>): string[] {
   if (!shape) return textsOf(value);
-  return (shape === 'json' ? textsWithin(value) : textsOf(value)).filter(text => isOnePath(text, shape)
-    && (!plainText || (holdsFolder(text) && (!FILE_OR_DATA.has(shape) || WRITTEN_LIKE_A_FILE.test(text.trim())))));
+  const texts = shape === 'json' ? textsWithin(value) : textsOf(value);
+  if (!plainText) return texts.filter(text => isOnePath(text, shape) || holdsFolder(text));
+  return texts.filter(text => holdsFolder(text) && isOnePath(text, shape)
+    && (!FILE_OR_DATA.has(shape) || WRITTEN_LIKE_A_FILE.test(text.trim())));
 }
 
 /** The top level of a workflow as {@link fileInputs} reads it, for a run with these parameter values. */
