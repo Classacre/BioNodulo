@@ -67,6 +67,8 @@ class ExecutionContext:
             the run saves no checkpoint.
         made_from: For a step that saves a checkpoint, what the value it saves
             was made from (:func:`~bionodulo.execution.engine.resume_check.record_of`).
+        commands_running: How many commands of this node run now, in whatever
+            task it started them: a stopped run lets them end before the node.
     """
 
     run_id: str
@@ -93,6 +95,7 @@ class ExecutionContext:
     inside: dict[str, Any] = field(default_factory=dict, repr=False)
     files_read: FilesRead | None = field(default=None, repr=False)
     made_from: Callable[[], dict[str, Any]] | None = field(default=None, repr=False)
+    commands_running: int = field(default=0, repr=False)
 
     # Mutable state set during execution
     _previews: list[dict[str, Any]] = field(default_factory=list, repr=False)
@@ -243,20 +246,24 @@ class ExecutionContext:
         else:
             wrapped_cmd = self._wrap_with_env_prefix(cmd, self.env_prefix)
 
-        return await run_subprocess(
-            cmd=wrapped_cmd,
-            cwd=cwd or self.node_dir,
-            env=env,
-            stdout_path=stdout_path,
-            stderr_path=stderr_path,
-            emit=self.emit,
-            node_id=self.node_id,
-            timeout=timeout,
-            cancel_event=self.cancel_event,
-            **({"stdout_binary": True} if stdout_binary else {}),
-            **({"stdout_max_bytes": stdout_max_bytes} if stdout_max_bytes is not None else {}),
-            shown_cmd=shown_cmd,
-        )
+        self.commands_running += 1
+        try:
+            return await run_subprocess(
+                cmd=wrapped_cmd,
+                cwd=cwd or self.node_dir,
+                env=env,
+                stdout_path=stdout_path,
+                stderr_path=stderr_path,
+                emit=self.emit,
+                node_id=self.node_id,
+                timeout=timeout,
+                cancel_event=self.cancel_event,
+                **({"stdout_binary": True} if stdout_binary else {}),
+                **({"stdout_max_bytes": stdout_max_bytes} if stdout_max_bytes is not None else {}),
+                shown_cmd=shown_cmd,
+            )
+        finally:
+            self.commands_running -= 1
 
 
 def api_secrets_for_options(settings: Any, options: dict[str, Any]) -> dict[str, str]:
