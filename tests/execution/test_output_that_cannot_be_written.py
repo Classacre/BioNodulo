@@ -74,7 +74,9 @@ async def _started(tmp_path: Path, program: str, **options: Any) -> tuple[BaseEx
 
 
 def _is_running(tmp_path: Path) -> bool:
-    return psutil.pid_exists(int((tmp_path / "pid").read_text()))
+    """Whether the tool still runs. It may have been stopped before it had written down who it is."""
+    noted = tmp_path / "pid"
+    return noted.exists() and noted.read_text() != "" and psutil.pid_exists(int(noted.read_text()))
 
 
 @pytest.mark.asyncio
@@ -102,10 +104,21 @@ async def test_a_full_disk_ends_the_step_and_the_tool(
 
 @pytest.mark.asyncio
 async def test_a_tool_that_says_little_is_stopped_as_soon_as_its_log_cannot_be_written(
-    tmp_path: Path, full_disk: dict[str, int]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One line fits into every buffer, so nobody notices before the log is brought up to date."""
-    full_disk["err.log"] = 3
+
+    class NeverFlushed(FullDisk):
+        def write(self, data: bytes) -> int:
+            return len(data)
+
+        def flush(self) -> None:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    real = Path.open
+    monkeypatch.setattr(
+        Path, "open", lambda self, *a, **k: NeverFlushed(real(self, *a, **k), 0) if self.name == "err.log" else real(self, *a, **k)
+    )
     program = "import sys, time\nprint('one line', file=sys.stderr, flush=True)\ntime.sleep(600)\n"
     error, seconds = await _started(tmp_path, program)
     assert isinstance(error, CommandOutputError) and seconds < 30

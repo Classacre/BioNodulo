@@ -47,8 +47,10 @@ if TYPE_CHECKING:
 
 HandedOn = str | dict[str, str | None] | None
 
-# What stands in a record of files read for a folder or file that only has to be there.
+# What stands in a record of files read for a folder or file that only has to be
+# there, and for a step nobody can say of what it read.
 ONLY_THERE = "there"
+NOBODY_KNOWS = "?"
 
 
 def digest(kind: str, *parts: Any) -> str:
@@ -162,6 +164,10 @@ class FilesRead:
             if os.path.isfile(place):
                 _fingerprints([text], mode, seen)
             self._add(place, seen.get(text) or ONLY_THERE, by)
+
+    def note_unknown(self, by: str) -> None:
+        """Note that nobody can say what step *by* read."""
+        self._add(by, NOBODY_KNOWS, by)
 
     def _add(self, place: str, held: str, by: str) -> None:
         self.found[place] = [held, by]

@@ -21,9 +21,8 @@ import pytest_asyncio
 
 from bionodulo.execution import cache as cache_module
 from bionodulo.execution.cache import CacheStore
-from bionodulo.execution.engine import env_prefix
+from bionodulo.execution.engine import env_prefix, node_runner
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, result_cache_key, result_cache_keys
-from bionodulo.execution.engine.plan import build_execution_plan
 from bionodulo.execution.errors import NodeCancelledError
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
@@ -869,7 +868,7 @@ async def test_a_retry_starts_over_when_it_cannot_be_sure(tmp_path: Path, queue:
         _without_a_record(tmp_path)
     result, log = await _retried(queue)
     assert result["node_results"]["cp"]["status"] == "completed"
-    assert ("another version" if change == "a new version of a step" else "older version") in log
+    assert ("a new version" if change == "a new version of a step" else "of an older version") in log
 
 
 def _the_checkpoint(tmp_path: Path) -> dict[str, Any]:
@@ -967,7 +966,14 @@ async def test_a_chosen_checkpoint_of_an_older_version_is_used_and_the_log_says_
 
     assert result["status"] == "completed"
     (note,) = result["metadata"]["start_notes"]
-    assert note["level"] == "warn" and "did not note what it was made from" in note["message"]
+    assert note["level"] == "warn" and "does not say what it was made from" in note["message"]
+    # A checkpoint further on, saved by a run that went on from this one, does not claim to know it either.
+    later = copy.deepcopy(workflow)
+    later["nodes"].append(node("cp2", "checkpoint"))
+    later["edges"].append(edge("say", "cp2", "input"))
+    made = await queue.executor.execute("further", later, options={"resume_checkpoint": entry})
+    assert made["status"] == "completed"
+    assert "made_from" not in json.loads(gzip.decompress(Path(made["outputs"]["cp2"]["checkpoint_file"]).read_bytes()))
 
 
 @pytest.mark.asyncio
@@ -1005,6 +1011,20 @@ async def test_a_random_draw_before_a_checkpoint_does_not_make_it_useless(tmp_pa
     assert (result["outputs"]["analyse"]["out"], len(draws)) == ("analysed 1", 1)
 
 
-def test_a_plan_without_a_checkpoint_has_nothing_to_go_on_from(tmp_path: Path) -> None:
-    plan = build_execution_plan(SHAPES["a plain chain"]("x"), {}, engine(tmp_path).registry)
-    assert plan.resume is None
+@pytest.mark.asyncio
+async def test_a_step_does_not_fail_over_what_it_hands_on(
+    tmp_path: Path, queue: RunQueue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where nobody can say what a step was made from, everything behind it runs again."""
+
+    def broken(*_: Any, **__: Any) -> str:
+        raise RuntimeError("a class with a declaration nobody can read")
+
+    monkeypatch.setattr(node_runner, "made_from_key", broken)
+    workflow = _read_in("a loop, by its name", tmp_path)
+    await _failed_behind_the_checkpoint(queue, workflow)
+    result, log = await _retried(queue)
+    assert result["node_results"]["cp"]["status"] == "completed" and "nobody can tell what step" in log
+    CALLED.clear()
+    await queue.executor.execute("again", workflow)
+    assert CALLED == ["read", "read", "say", "analyse"]

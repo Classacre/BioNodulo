@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import json
+import logging
 import os
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
@@ -26,7 +27,15 @@ from bionodulo.core.paths import plain_name_problem
 from bionodulo.execution.cache import fingerprint_now
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, environment_identity, uses_environment
 from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
-from bionodulo.execution.engine.made_from import ONLY_THERE, digest, own_word_on_change, passes_on, plain, saves_checkpoint
+from bionodulo.execution.engine.made_from import (
+    NOBODY_KNOWS,
+    ONLY_THERE,
+    digest,
+    own_word_on_change,
+    passes_on,
+    plain,
+    saves_checkpoint,
+)
 from bionodulo.execution.engine.node_policy import (
     cache_hash_mode,
     cache_version,
@@ -51,13 +60,12 @@ if TYPE_CHECKING:
     from bionodulo.execution.engine.run_state import RunState
     from bionodulo.execution.executor import WorkflowExecutor
 
+logger = logging.getLogger(__name__)
+
 # Where a run says it in run_metadata.json, and a checkpoint in its file.
 MADE_FROM = "made_from"
 
-_OF_AN_OLDER_VERSION = (
-    "An older version saved it and did not note what it was made from, so nobody can tell whether a file or a "
-    "setting before it has changed since."
-)
+_WITHOUT_A_RECORD = "it does not say what it was made from, like every checkpoint of an older version"
 
 
 def _definitions(
@@ -133,11 +141,19 @@ def _steps_of(executor: WorkflowExecutor, plan: ExecutionPlan) -> dict[str, list
 
 
 def record_of(state: RunState, node_id: str | None = None) -> dict[str, Any]:
-    """What the steps that have finished in *state* were made from; for a checkpoint of *node_id* also what it hands on."""
+    """What the steps that have finished in *state* were made from; for a checkpoint of *node_id* also what it hands on.
+
+    Empty when that cannot be said: a run does not fail over its own record.
+    """
+    try:
+        steps = _steps_of(state.executor, state.plan)
+    except Exception:
+        logger.warning("Could not note what the steps of run %s were made from", state.run_id, exc_info=True)
+        return {}
     record: dict[str, Any] = {
         "hash_mode": cache_hash_mode(state.executor.settings),
         "tools": "environment" if uses_environment(state.plan.workflow_env) else "path",
-        "steps": _steps_of(state.executor, state.plan),
+        "steps": steps,
         # Copied at once: a step beside this one may add to it from another thread.
         "read": {step: files.found.copy() for step, files in list((state.files_read or {}).items())},
     }
@@ -159,7 +175,7 @@ class _Now:
     def difference(self, record: Any, wanted: set[str]) -> str | None:
         """What is not as *record* says for the steps *wanted* of the run's own graph, as the middle of a sentence."""
         if not isinstance(record, dict) or not isinstance(record.get("steps"), dict) or not isinstance(record.get("read"), dict):
-            return "an older version saved it and did not note what it was made from"
+            return _WITHOUT_A_RECORD
         steps, read = record["steps"], record["read"]
         self.steps = self.steps or _steps_of(self.executor, self.plan)
         for place, now in self.steps.items():
@@ -169,7 +185,7 @@ class _Now:
             if not isinstance(before, list) or len(before) != 2:
                 return f"step '{place}' was not there then"
             if before[0] != now[0]:
-                return f"step '{place}' has other settings or links than then, or another version"
+                return f"step '{place}' has other settings or links than then, or a new version"
             if self._other_tool(record.get("tools"), before[1], now[1]):
                 return f"the tool of step '{place}' comes from another place than then"
         for step in self.plan.order:
@@ -210,6 +226,8 @@ class _Now:
         if not isinstance(noted, list) or len(noted) != 2:
             return f"it does not say what was in {path}"
         before, step = str(noted[0]), noted[1]
+        if before == NOBODY_KNOWS:
+            return f"nobody can tell what step '{step}' read"
         if before == ONLY_THERE:
             return None if os.path.exists(path) else f"{path}, which step '{step}' reads, is no longer there"
         if (path, before) not in self.files:
@@ -272,7 +290,11 @@ def _plan_with_a_checkpoint_that_fits(
         plan, resume = resumed(options["resume_checkpoint"])
         name = _named(resume.checkpoint, resume.node_id)
         if not resume.record:
-            return plan, [_note("warn", f"Goes on from {name}. {_OF_AN_OLDER_VERSION}")]
+            return plan, [_note(
+                "warn",
+                f"Goes on from {name}. Nobody can tell whether a file or a setting before it has changed since: "
+                f"{_WITHOUT_A_RECORD}.",
+            )]
         different = now.difference(resume.record, reachable({resume.node_id}, whole.upstream_of))
         if different is not None:
             raise PlanError(

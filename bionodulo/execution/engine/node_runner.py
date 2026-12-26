@@ -698,20 +698,28 @@ async def _key_without_a_stored_result(
     key: str | None = None
     if reads is not None or not (passed or is_a_source):
         declared = declared_hidden_inputs(node_class)
-        key = await asyncio.to_thread(
-            made_from_key,
-            state.executor,
-            node_type=step.node_type,
-            node_class=node_class,
-            params=params,
-            linked=linked,
-            upstream_keys=step.upstream_keys,
-            hidden={name: value for name, value in state.hidden_keys.items() if name in declared},
-            by=by,
-            runs_others=executes_loop_body(node_class) or executes_try_catch_branches(node_class),
-            settled=state.settled_keys,
-            reads=reads,
-        )
+        try:
+            key = await asyncio.to_thread(
+                made_from_key,
+                state.executor,
+                node_type=step.node_type,
+                node_class=node_class,
+                params=params,
+                linked=linked,
+                upstream_keys=step.upstream_keys,
+                hidden={name: value for name, value in state.hidden_keys.items() if name in declared},
+                by=by,
+                runs_others=executes_loop_body(node_class) or executes_try_catch_branches(node_class),
+                settled=state.settled_keys,
+                reads=reads,
+            )
+        except Exception:
+            # The step itself needs no key. Those behind it must not take an
+            # older result for this one, so it hands on a key no other run has.
+            logger.warning("Could not say what step %s was made from", node_id, exc_info=True)
+            key = digest("nobody knows", state.run_id, by)
+            if reads is not None:
+                reads.note_unknown(by)
         if reads is not None and saves_checkpoint(node_class):
             saved = [step.inputs.get(name) for name in passed.values()]
             await asyncio.to_thread(reads.note_value, saved, cache_hash_mode(state.executor.settings), by)

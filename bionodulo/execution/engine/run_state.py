@@ -374,12 +374,13 @@ def start_run(
         input_keys=input_keys or {},
         files_read_here=files_read_here,
     )
-    if not subgraph_path and any(
+    before = plan.resume.record if plan.resume is not None else {"read": {}}
+    # A checkpoint of this run says what it was made from. Behind one that did not say so, it cannot either.
+    if before and not subgraph_path and any(
         saves_checkpoint(node_class_for(executor.registry, node)) for node in plan.nodes.values()
     ):
         state.files_read = {}
-        for step, read in (plan.resume.record.get("read") or {}).items() if plan.resume is not None else ():
-            # What was read before the checkpoint counts for the next one too.
+        for step, read in before["read"].items():
             state.files_read[step] = FilesRead(executor.workspace_dir)
             state.files_read[step].found.update(read)
     state.emit(RUN_START, {"run_id": run_id, "total_nodes": len(plan.order)})
