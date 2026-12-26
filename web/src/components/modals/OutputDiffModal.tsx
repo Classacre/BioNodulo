@@ -14,7 +14,7 @@ import { runNodeStateLabel } from '../../features/runs/runDetail';
 import { logError } from '../../state/logging';
 import { normalizeNodeStatus } from '../../state/runs';
 import type { RunRecord } from '../../types';
-import { runDisplayStatus, runStatusLabel } from '../../utils/runDisplay';
+import { runDisplayStatus, runStatusLabel, type RunDisplayStatus } from '../../utils/runDisplay';
 import '../../i18n/locales/en-surfaces/outputDiff';
 
 interface OutputDiffModalProps {
@@ -26,7 +26,7 @@ interface OutputDiffModalProps {
 
 interface RunSummary {
   id: string;
-  status: string;
+  status: RunDisplayStatus;
   statusLabel: string;
   workflowName: string;
   startTime?: string;
@@ -36,10 +36,11 @@ interface RunSummary {
 
 function summarise(record: RunRecord | null, t: TFunction): RunSummary | null {
   if (!record) return null;
+  const status = runDisplayStatus(record);
   return {
     id: record.run_id,
-    status: record.status,
-    statusLabel: runStatusLabel(t, runDisplayStatus(record)),
+    status,
+    statusLabel: runStatusLabel(t, status),
     workflowName: record.workflow_name || t('common.untitled'),
     startTime: record.start_time,
     nodeCount: record.node_statuses?.length ?? 0,
@@ -47,11 +48,12 @@ function summarise(record: RunRecord | null, t: TFunction): RunSummary | null {
   };
 }
 
-function statusChip(status: string): string {
+function statusChip(status: RunDisplayStatus): string {
   switch (status) {
-    case 'completed': return 'diff-status diff-status-ok';
-    case 'error': return 'diff-status diff-status-err';
-    case 'cancelled': return 'diff-status diff-status-warn';
+    case 'finished': return 'diff-status diff-status-ok';
+    case 'failed': return 'diff-status diff-status-err';
+    case 'cancelled':
+    case 'interrupted': return 'diff-status diff-status-warn';
     case 'running': return 'diff-status diff-status-run';
     default: return 'diff-status';
   }

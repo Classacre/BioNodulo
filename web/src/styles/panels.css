@@ -220,7 +220,7 @@
   border: 1px solid color-mix(in srgb, var(--danger, #dc2626) 35%, var(--border));
   border-radius: 8px;
   background: color-mix(in srgb, var(--danger, #dc2626) 8%, var(--surface));
-  color: var(--danger, #dc2626);
+  color: var(--danger-text);
 }
 
 /* Node Palette */
@@ -387,8 +387,8 @@
   border-bottom: 1px solid var(--border);
 }
 /* The status colour mixed with the text colour reads at 4.5:1 on its soft tint. */
-.env-message.ok { background: var(--success-soft); color: color-mix(in srgb, var(--success) 70%, var(--text)); }
-.env-message.err { background: var(--danger-soft); color: color-mix(in srgb, var(--danger) 70%, var(--text)); }
+.env-message.ok { background: var(--success-soft); color: color-mix(in srgb, var(--success-text) 70%, var(--text)); }
+.env-message.err { background: var(--danger-soft); color: color-mix(in srgb, var(--danger-text) 70%, var(--text)); }
 .env-item {
   display: flex;
   align-items: center;
@@ -704,7 +704,7 @@
 .ai-step-toggle {
   background: none;
   border: none;
-  color: var(--accent);
+  color: var(--text-link);
   cursor: pointer;
   font-size: 11px;
   display: flex;
@@ -730,6 +730,8 @@
   text-align: left;
 }
 .ai-step-state { margin-left: auto; opacity: 0.7; }
+/* On a light theme the tints of the steps leave that text too faint. */
+:root:not(.dark) .ai-step-state { opacity: 0.85; }
 .ai-step-name {
   text-transform: capitalize;
 }
