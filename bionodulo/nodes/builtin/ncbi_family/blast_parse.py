@@ -216,7 +216,7 @@ def detect_input_format(path: Path, requested: str) -> str:
 
 def write_tsv(path: Path, hits: list[dict[str, Any]]) -> None:
     with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=BLAST_HIT_FIELDS, delimiter="\t", extrasaction="ignore")
+        writer = csv.DictWriter(handle, fieldnames=BLAST_HIT_FIELDS, delimiter="\t", extrasaction="ignore", lineterminator="\n")
         writer.writeheader()
         for hit in hits:
             row = {field: clean_text(hit.get(field, "")) for field in BLAST_HIT_FIELDS}
@@ -236,6 +236,7 @@ class NCBIBLASTParseNode(BaseNode):
     RETURN_NAMES = ("parsed_hits", "parse_summary")
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "Common URL API 2026-07-19 snapshot"
+    CACHE_VERSION = "2026-07-19-unix-line-ends"
     DOCUMENTATION_URL = NCBI_BLAST_DOCUMENTATION_URL
     SOURCE_URL = NCBI_BLAST_DOCUMENTATION_URL
     SOURCE_SHA256 = NCBI_BLAST_URL_API_SHA256
@@ -278,7 +279,7 @@ class NCBIBLASTParseNode(BaseNode):
         output_dir = node_output_dir(self, context)
         hits_path = output_dir / ("blast_hits.json" if output_format == "JSON" else "blast_hits.tsv")
         if output_format == "JSON":
-            hits_path.write_text(json.dumps(parsed_hits, indent=2), encoding="utf-8")
+            hits_path.write_text(json.dumps(parsed_hits, indent=2), encoding="utf-8", newline="\n")
         else:
             write_tsv(hits_path, parsed_hits)
 
@@ -292,7 +293,7 @@ class NCBIBLASTParseNode(BaseNode):
             "queries": sorted({str(hit["query"]) for hit in all_hits if hit.get("query")}),
         }
         summary_path = output_dir / "blast_parse_summary.json"
-        summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8", newline="\n")
         return {
             "outputs": {
                 "parsed_hits": str(hits_path),

@@ -136,6 +136,8 @@ class CsvtkPlotNode(CsvtkBase):
         command.append(str(inputs.get('table', "")))
         return command
 
+    HANDS_ON_CELLS = False
+
     @classmethod
     def plot_file(cls, inputs: dict[str, Any]) -> str:
         return f"csvtk_plot.{inputs.get('format') or 'png'}"

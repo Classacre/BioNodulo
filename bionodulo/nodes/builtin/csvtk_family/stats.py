@@ -7,6 +7,7 @@ from typing import Any
 from .adapter import (
     COMMENT_CHAR_INPUT,
     CSVTK_OPERATION_STATISTICAL_CALCULATION,
+    QUOTES_DESCRIPTION,
     SUMMARY_OPERATIONS,
     TABLE_DESCRIPTION,
     CsvtkStdoutNode,
@@ -23,6 +24,7 @@ class CsvtkStatsNode(CsvtkStdoutNode):
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("stats",)
     OUTPUT_FILENAMES = ("stats.tsv",)
+    HANDS_ON_CELLS = False
     CACHE_VERSION = "0.31.0-tsv"
     DOCUMENTATION_URL = "https://bioinf.shenwei.me/csvtk/usage/#summary"
     KNOWLEDGE = {
@@ -36,7 +38,7 @@ class CsvtkStatsNode(CsvtkStdoutNode):
             "required": {
                 "table": (
                     ("CSV", "TSV", "FILE"),
-                    {"description": TABLE_DESCRIPTION},
+                    {"description": f"{TABLE_DESCRIPTION}. {QUOTES_DESCRIPTION}"},
                 ),
                 "columns": (
                     "STRING",
