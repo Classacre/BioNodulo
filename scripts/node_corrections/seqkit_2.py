@@ -141,6 +141,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
             command, inputs = cls.with_its_own_index(command, inputs)
         """,
         "members": """
+            PACKED_TABLES = ("bed", "gtf")
             SELECT_FEATURES = (
                 'set -euo pipefail; gzip -cdf "$1" | awk -F "\\\\t" "$2" > "$3"; shift 3; "$@"'
             )

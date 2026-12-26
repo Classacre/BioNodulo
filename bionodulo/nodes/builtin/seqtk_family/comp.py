@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.table_columns import UnpacksTablesNode
+
 from .adapter import SeqtkStdoutNode
 
 
-class SeqTKCompNode(SeqtkStdoutNode):
+class SeqTKCompNode(UnpacksTablesNode, SeqtkStdoutNode):
     """Report native per-record nucleotide-composition columns."""
 
     NODE_ID = "seqtk_comp"
+    PACKED_TABLES = ("in_bed",)
     DISPLAY_NAME = "SeqTK Composition"
     DESCRIPTION = "Report native Seqtk nucleotide composition for FASTA/FASTQ records or BED regions."
     SEARCH_ALIASES = ["BioNodulo builtin", "Seqtk", "comp", "nucleotide composition"]

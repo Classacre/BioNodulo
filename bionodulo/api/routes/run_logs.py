@@ -192,7 +192,8 @@ async def get_run_logs(
     is stamped with the time of the request, so a run always returns the same
     log. A failed node's line carries the stored reason.
 
-    The engine's own lines come from ``run_metadata.json``: ignored values,
+    The engine's own lines come from ``run_metadata.json``: the checkpoint
+    the run went on from or why it went on from none, ignored values,
     the step a loop took as its result, inputs a link left empty, bypassed
     nodes, warnings, and those
     of a subgraph's inner run (``subgraph_notes``), which are shown on the
@@ -421,6 +422,17 @@ async def get_run_logs(
         "timestamp": _iso_utc(run_started),
         "stream": "event",
     }]
+    # From which checkpoint the run went on, or why it did not go on from one.
+    raw_start_notes = meta.get("start_notes")
+    for note in raw_start_notes if isinstance(raw_start_notes, list) else []:
+        if isinstance(note, dict) and note.get("message"):
+            logs.append({
+                "node_id": "engine",
+                "level": "warn" if note.get("level") == "warn" else "info",
+                "message": str(note["message"]),
+                "timestamp": _iso_utc(run_started),
+                "stream": "event",
+            })
     for _started, _index, lines in sections:
         logs.extend(lines)
     closing_time = _iso_utc(run_finished if run_finished is not None else run_started)

@@ -18,6 +18,7 @@ import json
 import math
 import time
 from dataclasses import dataclass, replace
+from itertools import accumulate
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -28,6 +29,7 @@ from bionodulo.execution.engine import node_runner
 from bionodulo.execution.engine.artifacts import PassRecord
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.inputs import NO_VALUE, edge_value
+from bionodulo.execution.engine.made_from import beside_the_value, digest, says_it_all, starts_a_run
 from bionodulo.execution.engine.mute_bypass import emptied_by_mute_or_bypass, unfed_body_result
 from bionodulo.execution.engine.node_policy import (
     attached_node_class,
@@ -44,13 +46,14 @@ from bionodulo.execution.engine.plan import (
     try_catch_branch_edge_map,
 )
 from bionodulo.execution.engine.run_state import with_scope
+from bionodulo.execution.engine.subgraph import is_subgraph_node
 from bionodulo.execution.errors import (
     EnvironmentMissingError,
     NodeCancelledError,
     NodeError,
 )
 from bionodulo.execution.events import NODE_ERROR, SCOPE_LOOP_BODY, SCOPE_TRY_CATCH
-from bionodulo.workflow.control_flow import is_parallel_for
+from bionodulo.workflow.control_flow import is_parallel_for, runner_in
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 from bionodulo.workflow.ui_nodes import (
     node_flag,
@@ -155,6 +158,17 @@ class BodyRunner:
         self.kind = kind
         self.loop_signals = loop_signals
         self.passes = PassRecord(ctx.node_dir)
+        # What the passes before this one were made from: a loop's state, and a
+        # value fed back into the loop, come from them. Passes that run side by
+        # side have none before them.
+        self.passes_before = digest("no pass yet")
+        self.settled_keys = state.settled_keys if state.settled_keys is not None else {}
+        # Asked for a forced body only: whether its steps have to note that they were made again.
+        self.stores_results = ctx.force and any(
+            runner_in({ctx.node_id}, node_id, state.plan.owner_of) is not None
+            and (is_subgraph_node(node) or starts_a_run(node_class_for(state.executor.registry, node)))
+            for node_id, node in state.plan.all_nodes.items()
+        )
 
     def note_result_step(self, port_groups: tuple[tuple[str, ...], ...], where: str = "body") -> None:
         """Say once per run which step's output is the result, when the body leaves that open.
@@ -190,6 +204,9 @@ class BodyRunner:
         seed: dict[str, Any],
         tags: dict[str, Any],
         hidden: dict[str, Any] | None = None,
+        *,
+        seed_key: str | None = None,
+        hidden_keys: dict[str, str] | None = None,
     ) -> RunState:
         """The state of one pass through the body.
 
@@ -203,7 +220,9 @@ class BodyRunner:
         *hidden* is what the pass hands the nodes that declare it (a loop's
         state and pass number). A region opened without it keeps what the
         level around it hands on, so a try or catch branch inside a loop
-        pass still sees that pass's state.
+        pass still sees that pass's state. *seed_key* and *hidden_keys* are
+        the keys of what *seed* and *hidden* hold: a subgraph in the body
+        stores its results and has to tell one pass from the next.
         """
         state, body = self.state, self.body
         scope, prefix = self.scope, f"{self.ctx.scoped_id}@{segment}/"
@@ -218,10 +237,10 @@ class BodyRunner:
             plan=body.plan,
             emit=emit,
             run_root=folder,
-            force=True,
+            force=self.ctx.force,
             stop_on_error=True,
             node_results={},
-            node_cache_keys={},
+            node_cache_keys={**state.node_cache_keys, body.control_id: seed_key},
             node_outputs={**state.node_outputs, body.control_id: seed},
             # Inside its own body a body node's outputs are read like any
             # other's, whatever the level around the body was told of them.
@@ -240,10 +259,15 @@ class BodyRunner:
             hidden_inputs=state.hidden_inputs if hidden is None else hidden,
             node_records={},
             folder_numbers={},
+            hidden_keys=state.hidden_keys if hidden_keys is None else hidden_keys,
+            settled_keys=self.settled_keys,
+            stores_results=self.stores_results,
+            files_read=None,
+            files_read_here=self.ctx.files_read,
         )
 
-    def open_pass(self, number: int, value: Any, loop_state: dict[str, Any]) -> RunState:
-        """The state of pass *number* of a loop, which hands *value* to its body."""
+    def open_pass(self, number: int, value: Any, loop_state: dict[str, Any], key: str | None) -> RunState:
+        """The state of pass *number* of a loop, which hands *value*, whose key is *key*, to its body."""
         segment = f"{number:04d}"
         return self.open_region(
             segment,
@@ -251,7 +275,20 @@ class BodyRunner:
             {"iteration": value},
             {"loop_parent": self.ctx.node_id, "iteration": number},
             {"_loop_state": loop_state, "_iteration": number - 1},
+            seed_key=key,
+            hidden_keys={"_loop_state": self.passes_before, "_iteration": str(number)},
         )
+
+    def key_of_input(self, port: str) -> str | None:
+        """The key of what comes into input *port* of the control node, None when that has none."""
+        return self.state.key_into(self.ctx.node_id, port)
+
+    def _note_what_ran(self, region: RunState, name: str) -> None:
+        """Add what the steps of *region* were made from, as *name*, to the key the control node hands on."""
+        ran = {node_id: region.node_cache_keys.get(node_id) for node_id in region.node_results}
+        self.ctx.inside[name] = digest("ran", ran)
+        if self.loop_signals:  # One pass after the other.
+            self.passes_before = digest("passes", self.passes_before, self.ctx.inside[name])
 
     async def run_step(self, region: RunState, index: int, node_id: str) -> dict[str, Any] | None:
         """Take one body node through the stages every node goes through.
@@ -287,8 +324,11 @@ class BodyRunner:
             raise RuntimeError(str(region.node_results[node_id].get("error") or f"Node '{node_id}' could not start"))
         return None
 
-    async def run(self, region: RunState) -> str:
-        """Run the body once, in *region*; return the loop signal that ended the pass early, else ``"none"``."""
+    async def run(self, region: RunState, name: str) -> str:
+        """Run the body once, in *region*; return the loop signal that ended the pass early, else ``"none"``.
+
+        *name* tells the pass from the others: its number, or the branch.
+        """
         try:
             for index, node_id in enumerate(self.body.plan.order):
                 result = await self.run_step(region, index, node_id)
@@ -298,6 +338,7 @@ class BodyRunner:
                         return signal
             return "none"
         finally:
+            self._note_what_ran(region, name)
             steps = {step: str(entry.get("folder") or step) for step, entry in region.node_records.items()}
             self.passes.ended(region.run_root, steps)
 
@@ -456,12 +497,17 @@ async def run_foreach(runner: BodyRunner, inputs: dict[str, Any]) -> dict[str, A
     all_succeeded = True
     loop_state: dict[str, Any] = {}
     region: RunState | None = None
+    items_key = runner.key_of_input("items")
+    given_out = 0
 
     for iteration_index, batch in enumerate(batches):
         runner.check_cancelled()
-        region = runner.open_pass(iteration_index + 1, batch if iteration_mode == "batch" else batch[0], loop_state)
+        value = batch if iteration_mode == "batch" else batch[0]
+        key = item_key(items_key, given_out, len(batch))
+        given_out += len(batch)
+        region = runner.open_pass(iteration_index + 1, value, loop_state, key)
         try:
-            loop_signal = await runner.run(region)
+            loop_signal = await runner.run(region, str(iteration_index + 1))
             if loop_signal == "break":
                 processed_count += len(batch)
                 break
@@ -522,8 +568,9 @@ async def run_while(runner: BodyRunner, node: dict[str, Any], inputs: dict[str, 
     while isinstance(flow_control, dict) and not bool(flow_control.get("is_complete", True)):
         visible_iteration = int(loop_state.get("iteration", 0) or 0) + 1
         runner.check_cancelled()
-        region = runner.open_pass(visible_iteration, current_value, loop_state)
-        loop_signal = await runner.run(region)
+        key = runner.key_of_input("value") if region is None else runner.passes_before
+        region = runner.open_pass(visible_iteration, current_value, loop_state, key)
+        loop_signal = await runner.run(region, str(visible_iteration))
 
         if loop_signal == "break":
             processed = list(loop_state.get("processed", []))
@@ -606,16 +653,22 @@ async def run_parallel_for(runner: BodyRunner, node: dict[str, Any], inputs: dic
     loop_state: dict[str, Any] = {}
     semaphore = asyncio.Semaphore(max_concurrency)
     regions: list[RunState] = []
+    items_key = runner.key_of_input("items")
+    sizes = [len(chunk) if isinstance(chunk, list) else 1 for chunk in chunks]
+    before = list(accumulate(sizes, initial=0))
 
     async def run_chunk(chunk_index: int, chunk: Any) -> tuple[Any, bool]:
         async with semaphore:
             runner.check_cancelled()
             region = runner.open_pass(
-                chunk_index + 1, chunk[0] if isinstance(chunk, list) and len(chunk) == 1 else chunk, loop_state
+                chunk_index + 1,
+                chunk[0] if isinstance(chunk, list) and len(chunk) == 1 else chunk,
+                loop_state,
+                item_key(items_key, before[chunk_index], sizes[chunk_index]),
             )
             regions.append(region)
             try:
-                await runner.run(region)
+                await runner.run(region, str(chunk_index + 1))
                 return runner.returned(region, PARALLEL_RESULT_PORTS), True
             except NodeCancelledError:
                 raise
@@ -659,6 +712,18 @@ async def run_parallel_for(runner: BodyRunner, node: dict[str, Any], inputs: dic
     if regions and not parallel_results:
         return without_result(gathered, "results", runner.kept_back_by(regions[-1], PARALLEL_RESULT_PORTS))
     return gathered
+
+
+def item_key(items_key: str | None, before: int, count: int) -> str | None:
+    """The key of *count* items of a loop behind the first *before* ones; None when the items have none.
+
+    It holds the place of the items and not the settings of the loop, so a
+    subgraph in the body keeps its results when only those change.
+    """
+    if items_key is None:
+        return None
+    key = digest("items", items_key, before, count)
+    return key if says_it_all(items_key) else beside_the_value(key)
 
 
 def planned_passes(params: dict[str, Any], *, items_linked: bool) -> int:
@@ -911,15 +976,21 @@ async def run_try_catch_branch(
     return_ports = ((f"_{branch_name}_result",),)
     runner = BodyRunner(state, ctx, body, scope=SCOPE_TRY_CATCH, kind="Try/catch")
     runner.note_result_step(return_ports, f"{branch_name} branch")
+    seed_key = runner.key_of_input("try_input")
+    if branch_name == "catch":
+        # It is handed the error as well, and that follows from what the try branch did.
+        seed_key = digest("caught", seed_key, ctx.inside.get("try"))
     region = runner.open_region(
         branch_run_id,
         ctx.node_dir / "try_catch" / branch_run_id,
         {branch_name: branch_value},
         {"try_catch_parent": ctx.node_id, "branch": branch_name},
+        seed_key=seed_key,
     )
     region.previews = previews
     try:
-        await runner.run(region)
+        # By the branch and not by the attempt: only the last one counts.
+        await runner.run(region, branch_name)
     except Exception:
         # A failed attempt: another one, or the catch branch, may stand in for it.
         runner.passes.begin()

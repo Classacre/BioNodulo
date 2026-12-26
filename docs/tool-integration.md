@@ -106,6 +106,14 @@ that, set `GOES_ON_FROM_OWN_FILES = True` on the class: the folder then stays as
 it was. Do not set it for a tool that refuses a folder it finds, or that would
 take a half-written file for a finished one.
 
+A node whose result is never stored (`EXECUTOR_CACHE_POLICY = "always_run"`) hands
+a key on to the steps behind it that says what it was made from. One that hands
+an input on unchanged names the output and the input in `PASSES_ON`, for example
+`{"passthrough": "input"}`: the key of the input then goes through it, and its own
+settings do not make the steps behind it run again. A node that runs another
+workflow as a run of its own, as Sub-Workflow does, says so with
+`STARTS_A_RUN = True`.
+
 A repair that changes the result raises `CACHE_VERSION`, and with it every
 stored result of the step, and of all steps behind it, is lost. When only some
 inputs gave a wrong result, let `IS_CHANGED(inputs)` return a text for those
@@ -228,6 +236,18 @@ which runs off the event loop before the program starts. `require_columns` in
 `bionodulo/nodes/table_columns.py` compares each row with the numbers asked for. Tell it what the program takes for a row and which packed files it reads:
 taxonkit takes a comment for a row, and Krona takes a gzip file for text.
 Numbers of samples in a VCF or a count table are looked at in the same way.
+
+A copy of a packed table that breaks off must not pass for a shorter table.
+taxonkit, bedtools, vcflib, samtools, seqkit and seqtk unpack tables by
+themselves and end with exit code 0 where such a file ends too early. A step of
+a program like that is an `UnpacksTablesNode` (`table_columns.py`) and names the
+inputs in `PACKED_TABLES`, or their types in `PACKED_TABLE_TYPES`, and what the
+program unpacks in `PACKINGS`. The step then reads a packed table to its end
+before the program starts, and stops with the name of the file. A table that is
+not packed is not read, and one that ends the way bgzip ends a file is taken
+for whole. Python cannot unpack zstd, so a step that lists it refuses such a
+file. Break a file off in several places before you say that a program notices:
+some do only when the table is large, or when the last row lacks a column.
 
 A program can rewrite cells as well. csvtk keeps the value of every cell and
 writes its quotes anew, so its steps say that in the text of their table input

@@ -37,6 +37,7 @@ from bionodulo.execution.engine.control_flow import (
     is_parallel_for_node,
     planned_passes,
 )
+from bionodulo.execution.engine.made_from import HandedOn, key_behind
 from bionodulo.execution.engine.mute_bypass import bypass_outputs, skip_decision
 from bionodulo.execution.engine.node_policy import (
     auto_scale_threads,
@@ -51,10 +52,10 @@ from bionodulo.execution.engine.plan import (
     body_nodes_in_workflow_order,
     body_order,
     body_sinks,
-    build_execution_plan,
     loop_body_edge_map,
     try_catch_branch_edge_map,
 )
+from bionodulo.execution.engine.resume_check import plan_run
 from bionodulo.execution.engine.subgraph import dry_run_subgraph, is_subgraph_node
 from bionodulo.workflow.control_flow import executes_loop_body, executes_try_catch_branches
 from bionodulo.execution.events import SCOPE_LOOP_BODY, SCOPE_TRY_CATCH
@@ -242,7 +243,7 @@ async def preview_run(
         return workflow_env if workflow_env is not None else resolve_workflow_env(executor, workflow)
 
     try:
-        plan = build_execution_plan(workflow, options, executor.registry, resolve_env=decide_env)
+        plan, start_notes = await plan_run(executor, workflow, options, decide_env)
     except PlanError as exc:
         return {"status": "failed", "run_id": run_id, "error": str(exc)}
 
@@ -258,12 +259,16 @@ async def preview_run(
         edge_map: dict[str, list[dict[str, Any]]],
         level_dir: Path,
         node_outputs: dict[str, dict[str, Any]],
-        node_cache_keys: dict[str, str | None],
+        node_cache_keys: dict[str, HandedOn],
         skipped_nodes: set[str],
         node_inactive_outputs: dict[str, set[str]],
+        asked_again: bool,
         tags: dict[str, Any] | None = None,
     ) -> None:
-        """Plan the nodes of one level: the outer graph, or (with *tags*) the body of a control node."""
+        """Plan the nodes of one level: the outer graph, or (with *tags*) the body of a control node.
+
+        *asked_again* says that a person wants new results of the whole level.
+        """
         in_body = tags is not None
         tags = tags or {}
         for node_id in order:
@@ -344,7 +349,7 @@ async def preview_run(
             }
             if plan.resume is not None and resumed:
                 node_outputs[node_id] = plan.resume.outputs
-                node_cache_keys[node_id] = None
+                node_cache_keys[node_id] = plan.resume.hands_on
                 plan_nodes.append(
                     _plan_entry(
                         node_id,
@@ -363,15 +368,14 @@ async def preview_run(
             upstream_keys: dict[str, str | None] = {}
             for edge in edge_map.get(node_id, []):
                 source = edge_source(edge)
-                upstream_keys[f"{source}:{edge_source_port(edge)}->{edge_target_port(edge)}"] = node_cache_keys.get(
-                    source
-                )
+                port = edge_source_port(edge)
+                upstream_keys[f"{source}:{port}->{edge_target_port(edge)}"] = key_behind(node_cache_keys, source, port)
 
             # A body node always runs: a result cached for one pass is not
             # replayed for another.
             forced_node = (
                 in_body
-                or force
+                or asked_again
                 or node_id in force_nodes
                 or is_subgraph
                 or runs_a_body
@@ -391,7 +395,7 @@ async def preview_run(
                 )
                 cache_key, stored, _why_not = await result_cache_key(executor, node, key, plan.workflow_env)
             cache_hit = stored is not None
-            node_cache_keys[node_id] = cache_key
+            node_cache_keys[node_id] = None if cache_key is None else executor.cache.key_for_readers(cache_key)
 
             # The run refuses the step only at the moment it starts a command
             # (ExecutionContext.run_command, which asks by node type): a step
@@ -447,7 +451,14 @@ async def preview_run(
                     )
                 with sharing_cores(passes):
                     empty = await plan_bodies(
-                        node_id, node, node_class, node_dir, node_outputs, skipped_nodes, node_inactive_outputs
+                        node_id,
+                        node,
+                        node_class,
+                        node_dir,
+                        node_outputs,
+                        skipped_nodes,
+                        node_inactive_outputs,
+                        asked_again or node_id in force_nodes,
                     )
                 if empty:
                     node_inactive_outputs[node_id] = node_inactive_outputs.get(node_id, set()) | {empty}
@@ -465,8 +476,7 @@ async def preview_run(
                     executor,
                     node=node,
                     run_id=run_id,
-                    force=force,
-                    force_nodes=force_nodes,
+                    force=asked_again or node_id in force_nodes,
                     options=options,
                     workflow_parameters=workflow_parameters,
                     fed_ports=fed_ports,
@@ -490,6 +500,7 @@ async def preview_run(
         node_outputs: dict[str, dict[str, Any]],
         skipped_nodes: set[str],
         node_inactive_outputs: dict[str, set[str]],
+        asked_again: bool,
     ) -> str | None:
         """Plan the first pass through each body of a control node.
 
@@ -542,6 +553,7 @@ async def preview_run(
                 {},
                 body_skipped,
                 body_inactive,
+                asked_again,
                 tags,
             )
             returning: list[tuple[str, str | None]] = []
@@ -587,6 +599,7 @@ async def preview_run(
             set(),
             # What a body node hands on exists only inside its body, in the run too.
             {source: set(ports) for source, ports in plan.inner_outputs.items()},
+            force,
         )
     except PlanError as exc:
         return {"status": "failed", "run_id": run_id, "error": str(exc)}
@@ -606,4 +619,5 @@ async def preview_run(
         },
         "will_execute": False,
         **({"resume_checkpoint": plan.resume.checkpoint} if plan.resume is not None else {}),
+        **({"start_notes": start_notes} if start_notes else {}),
     }

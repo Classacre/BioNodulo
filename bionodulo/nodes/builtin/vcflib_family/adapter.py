@@ -39,8 +39,8 @@ from itertools import takewhile
 from pathlib import Path
 from typing import Any, ClassVar
 
-from bionodulo.nodes.command_node import CommandNode, NodeConfigError
-from bionodulo.nodes.table_columns import open_table
+from bionodulo.nodes.command_node import NodeConfigError
+from bionodulo.nodes.table_columns import UnpacksTablesNode, open_table
 
 VCFLIB_VERSION = "1.0.15"
 VCFLIB_DOCUMENTATION_URL = "https://github.com/vcflib/vcflib"
@@ -78,16 +78,14 @@ VCFLIB_KNOWLEDGE = {
 def _sample_count(vcf: Path) -> int:
     """How many samples the header of *vcf* names, read as vcflib reads it."""
     count = 0
-    lines = open_table(vcf, "vcflib", ("gzip",))
-    if lines is not None:
-        with lines:
-            for line in takewhile(lambda line: line.startswith(b"#"), lines):
-                if not line.startswith(b"##") and line.count(b"\t") >= 8:
-                    count = line.count(b"\t") - 8
+    with open_table(vcf, "vcflib", ("gzip",)) as lines:
+        for line in takewhile(lambda line: line.startswith(b"#"), lines):
+            if not line.startswith(b"##") and line.count(b"\t") >= 8:
+                count = line.count(b"\t") - 8
     return count
 
 
-class VcflibBase(CommandNode):
+class VcflibBase(UnpacksTablesNode):
     """Pinned metadata shared by the vcflib operation nodes."""
 
     CATEGORY = "vcflib"
@@ -104,6 +102,8 @@ class VcflibBase(CommandNode):
     CITATION_TEXT = VCFLIB_CITATION_TEXT
     KNOWLEDGE = dict(VCFLIB_KNOWLEDGE)
     SHELL = False
+    # The tools say on stderr that a block of the file could not be read, and end well with what came before it.
+    PACKED_TABLE_TYPES = ("FILE",)
 
     OUTPUT_FILENAMES: ClassVar[tuple[str, ...]] = ()
     # Set by the scripts that join one file per region: how the names of those files end.
@@ -125,6 +125,7 @@ class VcflibBase(CommandNode):
 
         The tools leave such a number out, or crash, and take every entry that is no number for 0, an empty one too.
         """
+        super().CHECK_FILES(inputs)
         path = Path(str(inputs.get("input")))
         if not cls.SAMPLE_LISTS or not path.is_file():
             return
