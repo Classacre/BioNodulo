@@ -7,12 +7,13 @@ import '../i18n';
 import NodeDownloadBar from '../components/canvas/NodeDownloadBar';
 import NodeLogsPopover from '../components/canvas/NodeLogsPopover';
 import NodePreview from '../components/canvas/NodePreview';
+import { derivePreviews } from '../components/layout/console/ConsolePreviewGrid';
 import NodeRunBadge from '../features/runFeedback/NodeRunBadge';
 import NodeRunResult from '../features/runFeedback/NodeRunResult';
 import { handleRunEvent } from '../features/runs/bindRunEvents';
 import { flushLogs, setLogs } from '../state/logs';
 import { nodeDownloadProgressAtom } from '../state/runAtoms';
-import { addRun, canvasRunScopeAtom, olderRunsAtom, setRuns, updateRun } from '../state/runs';
+import { addRun, canvasRunScopeAtom, getRuns, olderRunsAtom, setRuns, updateRun } from '../state/runs';
 import type { RunRecord, Workflow } from '../types';
 import { duplicateWorkflow } from '../utils/duplicateWorkflow';
 
@@ -180,5 +181,66 @@ describe('a step shows only the results of its own workflow', () => {
 
     act(() => setRuns([finished('of-copy', copy.id)]));
     expect(screen.getByText(/no logs for this node yet/i)).toBeInTheDocument();
+  });
+});
+
+describe('a step shows only its own preview, not that of a step with its id inside a group', () => {
+  // The group holds a step called "sort" too, as a copied step does.
+  const withGroup: Workflow = {
+    ...first, nodes: [...first.nodes, { id: 'group', type: 'subgraph', position: [0, 200], params: {} }],
+  };
+  const preview = (node_id: string, path: string, scoped_id?: string) => act(() => handleRunEvent(
+    { type: 'preview', data: { run_id: 'live', node_id, path, ...(scoped_id && { scoped_id }) } }, { t },
+  ));
+  const draw = (nodeId: string) => render(
+    <ReactFlowProvider><NodeRunResult nodeId={nodeId} /><NodePreview nodeId={nodeId} /></ReactFlowProvider>,
+  );
+
+  beforeEach(() => {
+    open(withGroup);
+    act(() => addRun(finished('live', first.id, {
+      status: 'running', previews: {}, execution_plan: ['sort', 'group'],
+      node_statuses: [{ node_id: 'sort', status: 'completed' }, { node_id: 'group', status: 'completed' }],
+      node_outputs: { sort: { sorted_file: '/runs/live/sort/own.png' } },
+    })));
+  });
+
+  it.each(['before', 'after'])('when the step in the group shows its preview %s the canvas step', order => {
+    draw('sort');
+    const inside = () => preview('sort', '/runs/live/group/sort/inner.png', 'group/sort');
+    if (order === 'before') {
+      inside();
+      expect(previewName()).toBeNull();
+    }
+    preview('sort', '/runs/live/sort/own.png');
+    if (order === 'after') inside();
+    expect(previewName()).toBe('own.png');
+    // The result on the step opens its picture, too.
+    expect(screen.getByRole('button', { name: 'own.png', description: /open/i })).toBeInTheDocument();
+  });
+
+  it('and the group shows what it hands on', () => {
+    draw('group');
+    preview('sort', '/runs/live/group/sort/inner.png', 'group/sort');
+    expect(previewName()).toBeNull();
+    act(() => updateRun('live', { status: 'completed', previews: { group: '/runs/live/group/sort/inner.png' } }));
+    expect(previewName()).toBe('inner.png');
+  });
+
+  it('while a step in a loop, which is on the canvas, shows its latest pass', () => {
+    draw('sort');
+    preview('sort', '/runs/live/loop/iterations/0001/sort/one.png', 'loop@0001/sort');
+    expect(previewName()).toBe('one.png');
+    preview('sort', '/runs/live/loop/iterations/0002/sort/two.png', 'loop@0002/sort');
+    expect(previewName()).toBe('two.png');
+  });
+
+  it('and the lists of all previews of a run keep both, each with an address the engine knows', () => {
+    preview('sort', '/runs/live/sort/own.png');
+    preview('sort', '/runs/live/group/sort/inner.png', 'group/sort');
+    expect(derivePreviews(getRuns(), t).images.map(({ nodeId, src }) => [nodeId, src])).toEqual([
+      ['sort', '/api/previews/live/sort?path=%2Fruns%2Flive%2Fsort%2Fown.png'],
+      ['group/sort', '/api/previews/live/sort?path=%2Fruns%2Flive%2Fgroup%2Fsort%2Finner.png'],
+    ]);
   });
 });

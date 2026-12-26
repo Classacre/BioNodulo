@@ -213,7 +213,10 @@ export function handleRunEvent(message: unknown, { t, quiet = false }: RunEventD
       const nodeId = String(payload.node_id || '');
       const path = String(payload.path || '');
       if (runId && nodeId && path) {
-        updateRun(runId, { previews: { [nodeId]: path }, preview_places: { [nodeId]: String(payload.scoped_id || nodeId) } });
+        // A step inside a subgraph is not on the canvas and may share its id with
+        // one that is. A step of a loop or try/catch body shows its latest pass.
+        const key = [...subgraphPathOf(payload), nodeId].join('/');
+        updateRun(runId, { previews: { [key]: path }, preview_places: { [key]: String(payload.scoped_id || nodeId) } });
       }
       return;
     }

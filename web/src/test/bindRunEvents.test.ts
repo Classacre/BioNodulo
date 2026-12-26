@@ -347,7 +347,7 @@ describe('previews of a step that is tried again', () => {
     show('beside', '/runs/r1/AB/beside/p.png', 'AB/beside');
     show('AB', '/runs/r1/AB/report.html');
     retry('A');
-    expect(Object.keys(previews())).toEqual(['beside', 'AB']);
+    expect(Object.keys(previews())).toEqual(['AB/beside', 'AB']);
   });
 
   it('keeps the plot of another pass when one pass of a loop tries its step again', () => {
@@ -355,6 +355,14 @@ describe('previews of a step that is tried again', () => {
     retry('plot', 'loop@0002/plot');
     expect(previews()).toEqual({ plot: '/runs/r1/loop/iterations/0001/plot/p.png' });
     retry('plot', 'loop@0001/plot');
+    expect(previews()).toEqual({});
+  });
+
+  it('forgets the last pass of a loop inside a group, which has one entry for all passes', () => {
+    show('plot', '/runs/r1/A/loop/iterations/0001/plot/p.png', 'A/loop@0001/plot');
+    show('plot', '/runs/r1/A/loop/iterations/0002/plot/p.png', 'A/loop@0002/plot');
+    expect(previews()).toEqual({ 'A/plot': '/runs/r1/A/loop/iterations/0002/plot/p.png' });
+    retry('plot', 'A/loop@0002/plot');
     expect(previews()).toEqual({});
   });
 });
