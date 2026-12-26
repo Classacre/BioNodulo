@@ -55,10 +55,8 @@ PORT_CONTRACTS = {
     "pivot_table": (
         {"table", "operation"},
         {
-            "index_column", "index_columns", "names_from", "columns_column", "values_from",
-            "values_column", "fill_value", "id_columns", "id_vars", "value_columns",
-            "value_vars", "variable_name", "var_name", "value_name", "agg_func", "delimiter",
-            "output_type",
+            "index_column", "names_from", "values_from", "fill_value", "id_columns", "value_columns",
+            "var_name", "value_name", "agg_func", "delimiter", "output_type",
         },
         ("CSV",),
         ("reshaped_table",),

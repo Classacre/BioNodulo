@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
+
 from .adapter import (
     COMMON_FILTER_INPUTS,
     CoreBCFtoolsCommandNode,
@@ -32,6 +34,14 @@ class BCFtoolsConvertToVcfNode(CoreFixedVcfOutputNode):
     DOCUMENTATION_URL = "https://www.htslib.org/doc/bcftools.html#convert"
     UPSTREAM_SOURCE = "vcfconvert.c"
     MODES = ("tsv", "gvcf", "gen_sample", "hap_sample", "hap_legend_sample")
+    OLDER_MODES = {
+        "tsv2vcf": "tsv",
+        "gvcf2vcf": "gvcf",
+        "gen": "gen_sample",
+        "hap": "hap_sample",
+        "haplegendsample": "hap_legend_sample",
+    }
+    OLDER_INPUTS = {"convert_from": OlderInput("mode", ("STRING", {"default": ""}), words=OLDER_MODES)}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -51,14 +61,6 @@ class BCFtoolsConvertToVcfNode(CoreFixedVcfOutputNode):
                 "convert_3n6": ("BOOLEAN", {"default": False, "description": "Expect 3*N+6 GEN/SAMPLE input"}),
                 "vcf_ids": ("BOOLEAN", {"default": False}),
                 "threads": ("INT", {"default": 4, "min": 0}),
-                "convert_from": (
-                    "STRING",
-                    {
-                        "default": "",
-                        "advanced": True,
-                        "description": "Older name for mode, used when mode is left at tsv",
-                    },
-                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -66,16 +68,7 @@ class BCFtoolsConvertToVcfNode(CoreFixedVcfOutputNode):
     @classmethod
     def _mode(cls, inputs: dict[str, Any]) -> str:
         value = str(inputs.get("mode") or "tsv")
-        # mode arrives filled with its default, which must not hide the older name.
-        if value == "tsv":
-            value = str(inputs.get("convert_from") or value)
-        return {
-            "tsv2vcf": "tsv",
-            "gvcf2vcf": "gvcf",
-            "gen": "gen_sample",
-            "hap": "hap_sample",
-            "haplegendsample": "hap_legend_sample",
-        }.get(value, value)
+        return cls.OLDER_MODES.get(value, value)
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:

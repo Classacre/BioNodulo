@@ -76,7 +76,7 @@
     "finding": "N0142",
     "node": "bcftools_cnv",
     "inputs": {"input_file": "{tmp}/a.vcf.gz", "AF_file": "{tmp}/af.tab", "targets_file": "{tmp}/targets.tsv"},
-    "refuses": "AF_file cannot be combined with targets_file",
+    "refuses": "af_file cannot be combined with targets_file",
     "why": "the same clash under the older name of the input",
     "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfcnv.c"
   },

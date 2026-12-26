@@ -9,6 +9,8 @@ import {
   BUILT_IN_PALETTES,
   getResolvedPaletteMode,
   paletteThemeMode,
+  removeCustomPalette,
+  upsertCustomPalette,
 } from '../state/palettes';
 import type { ThemePalette } from '../state/palettes';
 import { contrastRatio } from '../utils/typeColors';
@@ -103,6 +105,44 @@ describe('palettes.applyPalette', () => {
     // And back to a dark palette re-applies the dark class.
     applyPalette('dark');
     expect(root.classList.contains('dark')).toBe(true);
+  });
+});
+
+describe('a copy of a built-in palette', () => {
+  const original = BUILT_IN_PALETTES.find(palette => palette.id === 'fluorescence')!;
+  const copy: ThemePalette = { ...original, id: 'my-fluorescence', name: 'My Fluorescence', base: 'fluorescence' };
+  const applied = (id: string) => {
+    applyPalette(id);
+    return { palette: document.documentElement.dataset.palette, style: document.documentElement.getAttribute('style') };
+  };
+
+  afterEach(() => {
+    removeCustomPalette(copy.id);
+    applyPalette('light');
+  });
+
+  it('is drawn as its original: the same colours and the same rules of its own', () => {
+    upsertCustomPalette(copy);
+    expect(applied(copy.id)).toEqual(applied('fluorescence'));
+  });
+
+  it('that names no original keeps its own id', () => {
+    upsertCustomPalette({ ...copy, base: undefined });
+    expect(applied(copy.id).palette).toBe('my-fluorescence');
+  });
+});
+
+describe('the danger fill of a palette', () => {
+  const tokensOf = (light: ThemePalette['light']) => completePalette({ id: 'own', name: 'Own', description: '', preview: [], light, dark: {} }).light;
+
+  it('takes the text that reads on it, and moves away from that text under the pointer', () => {
+    expect(tokensOf({ danger: '#b91c1c' })).toMatchObject({ 'danger-contrast': '#ffffff', 'danger-hover': 'color-mix(in srgb, #b91c1c 88%, black)' });
+    expect(tokensOf({ danger: '#ffb4a8' })).toMatchObject({ 'danger-contrast': '#020617', 'danger-hover': 'color-mix(in srgb, #ffb4a8 88%, white)' });
+  });
+
+  it('keeps what a palette author sets', () => {
+    expect(tokensOf({ danger: '#b91c1c', 'danger-contrast': '#000000', 'danger-text': '#7f1d1d' }))
+      .toMatchObject({ 'danger-contrast': '#000000', 'danger-hover': 'color-mix(in srgb, #b91c1c 88%, white)', 'danger-text': '#7f1d1d' });
   });
 });
 

@@ -437,7 +437,7 @@ test.describe('status area', () => {
 });
 
 test.describe('collaboration label', () => {
-  for (const palette of ['light', 'dark', 'bionodulo', 'clinical', 'field', 'contrast'] as const) {
+  for (const palette of ['light', 'dark', 'fluorescence', 'bionodulo', 'clinical', 'field', 'contrast'] as const) {
     test(`reads Offline with enough contrast in the ${palette} palette`, async ({ editorHost, page }) => {
       editorHost.beforeLoad(p => p.addInitScript(id => localStorage.setItem('bionodulo.palette', id), palette));
       await editorHost.open();

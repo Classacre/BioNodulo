@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Optional, Union
 
 from bionodulo.core.files_read import TEXT_SHAPES, text_shapes
+from bionodulo.core.older_inputs import OlderInput, refuse_unusable_names
 from bionodulo.nodes.types import file_extension_for
 
 
@@ -68,6 +69,8 @@ class BaseNode(abc.ABC):
     FILES_IN_TEXT: ClassVar[dict[str, str]] = {}
     # Inputs next to whose file the node reads others, each with their endings.
     FILES_BESIDE: ClassVar[dict[str, tuple[str, ...]]] = {}
+    # Names an input had before, which saved workflows may hold; see bionodulo/core/older_inputs.py.
+    OLDER_INPUTS: ClassVar[dict[str, OlderInput]] = {}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -169,6 +172,7 @@ class BaseNode(abc.ABC):
                 raise ValueError(
                     f"{cls.NODE_ID or cls.__name__}.FILES_IN_TEXT[{name!r}] must be one of: {', '.join(TEXT_SHAPES)}"
                 )
+        refuse_unusable_names(cls)
         if not isinstance(cls.VERSION, str) or not cls.VERSION:
             raise ValueError(f"{cls.NODE_ID or cls.__name__}.VERSION must be a non-empty string")
         if not isinstance(cls.PREVIOUS_VERSIONS, list) or not all(

@@ -6,11 +6,11 @@ import re
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
 from bionodulo.nodes.builtin._choice_names import REGION_OVERLAPS
 from .adapter import (
     BCFTOOLS_GIT_COMMIT,
     COMMON_FILTER_INPUTS,
-    BCFtoolsCommandNode,
     CoreBCFtoolsCommandNode,
     CoreFixedVcfOutputNode,
     add_common_filters,
@@ -18,7 +18,6 @@ from .adapter import (
     add_flag,
     add_value,
     as_list,
-    path_value,
     require_path,
     require_paths,
     uses_regions,
@@ -42,6 +41,10 @@ class BCFtoolsFilterNode(CoreFixedVcfOutputNode):
     OUTPUT_FILENAME = "filtered.vcf.gz"
     DOCUMENTATION_URL = "https://www.htslib.org/doc/1.24/bcftools.html#filter"
     UPSTREAM_SOURCE = "vcffilter.c"
+    OLDER_INPUTS = {
+        "expr": OlderInput("include", ("STRING", {"default": ""})),
+        "vcf": OlderInput("input_file", ("VCF", {"default": ""})),
+    }
     SOURCE_REVISION = BCFTOOLS_GIT_COMMIT
     SOURCE_URL = f"https://github.com/samtools/bcftools/blob/{BCFTOOLS_GIT_COMMIT}/vcffilter.c"
     SOURCE_PATHS = ("vcffilter.c", "doc/bcftools.txt")
@@ -95,8 +98,6 @@ class BCFtoolsFilterNode(CoreFixedVcfOutputNode):
                     },
                 ),
                 "threads": ("INT", {"default": 4, "min": 0}),
-                "expr": ("STRING", {"default": "", "advanced": True, "description": "Compatibility alias for include"}),
-                "vcf": ("VCF", {"default": "", "advanced": True, "description": "Compatibility alias for input_file"}),
             }
         )
         return {
@@ -104,14 +105,6 @@ class BCFtoolsFilterNode(CoreFixedVcfOutputNode):
             "optional": optional,
             "hidden": {"output": ("STRING", {})},
         }
-
-    @classmethod
-    def _input(cls, inputs: dict[str, Any]) -> str:
-        return path_value(inputs, "input_file", "vcf")
-
-    @classmethod
-    def _include(cls, inputs: dict[str, Any]) -> Any:
-        return inputs.get("include") or inputs.get("expr")
 
     @classmethod
     def _validate_snp_gap(cls, value: Any) -> bool | str:
@@ -130,16 +123,13 @@ class BCFtoolsFilterNode(CoreFixedVcfOutputNode):
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        normalized = dict(inputs)
-        normalized.setdefault("input_file", cls._input(inputs))
-        normalized["include"] = cls._include(inputs)
-        validation = BCFtoolsCommandNode.VALIDATE_INPUTS.__func__(cls, normalized)
+        validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        validation = require_path(normalized, "input_file")
+        validation = require_path(inputs, "input_file")
         if validation is not True:
             return validation
-        validation = validate_exclusive(normalized, "include", "exclude")
+        validation = validate_exclusive(inputs, "include", "exclude")
         if validation is not True:
             return validation
         if inputs.get("mask") and inputs.get("mask_file"):
@@ -168,8 +158,7 @@ class BCFtoolsFilterNode(CoreFixedVcfOutputNode):
         if validation is not True:
             return validation
         if uses_regions(inputs):
-            normalized["input_file"] = cls._input(inputs)
-            validation = validate_data_index(normalized)
+            validation = validate_data_index(inputs)
             if validation is not True:
                 return validation
         return True
@@ -180,7 +169,7 @@ class BCFtoolsFilterNode(CoreFixedVcfOutputNode):
         if validation is not True:
             raise ValueError(str(validation))
         command = ["bcftools", "filter"]
-        add_value(command, "--include", cls._include(inputs))
+        add_value(command, "--include", inputs.get("include"))
         add_value(command, "--exclude", inputs.get("exclude"))
         add_value(command, "--soft-filter", inputs.get("soft_filter"))
         add_value(command, "--mode", inputs.get("mode"))
@@ -206,7 +195,7 @@ class BCFtoolsFilterNode(CoreFixedVcfOutputNode):
         if threads:
             command.extend(["--threads", str(threads)])
         add_fixed_vcf_output(command, cls, inputs)
-        command.append(cls._input(inputs))
+        command.append(str(inputs["input_file"]))
         return command
 
 
@@ -223,6 +212,12 @@ class BCFtoolsNormNode(CoreFixedVcfOutputNode):
     UPSTREAM_SOURCE = "vcfnorm.c"
     RM_DUP = ("", "snps", "indels", "both", "all", "exact")
     MULTIALLELICS = ("", "-snps", "-indels", "-both", "-any", "+snps", "+indels", "+both", "+any")
+    OLDER_MULTIALLELICS = {"split": "-both", "join": "+both", "-": "-both", "+": "+both"}
+    OLDER_INPUTS = {
+        "vcf": OlderInput("input_file", ("VCF", {"default": ""})),
+        "multiallelic_mode": OlderInput("multiallelics", ("STRING", {"default": ""}), words=OLDER_MULTIALLELICS),
+        "deduplicate": OlderInput("rm_dup", ("STRING", {"default": ""}), words={"none": ""}),
+    }
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -294,9 +289,6 @@ class BCFtoolsNormNode(CoreFixedVcfOutputNode):
                 "sort": ("STRING", {"default": "pos", "options": ["pos", "lex"]}),
                 "strict_filter": ("BOOLEAN", {"default": False}),
                 "threads": ("INT", {"default": 4, "min": 0}),
-                "vcf": ("VCF", {"default": "", "advanced": True}),
-                "multiallelic_mode": ("STRING", {"default": "", "advanced": True}),
-                "deduplicate": ("STRING", {"default": "", "advanced": True}),
             }
         )
         return {
@@ -306,27 +298,21 @@ class BCFtoolsNormNode(CoreFixedVcfOutputNode):
         }
 
     @classmethod
-    def _input(cls, inputs: dict[str, Any]) -> str:
-        return path_value(inputs, "input_file", "vcf")
-
-    @classmethod
     def _multiallelics(cls, inputs: dict[str, Any]) -> str:
-        value = str(inputs.get("multiallelics") or inputs.get("multiallelic_mode") or "")
-        return {"split": "-both", "join": "+both", "-": "-both", "+": "+both"}.get(value, value)
+        value = str(inputs.get("multiallelics") or "")
+        return cls.OLDER_MULTIALLELICS.get(value, value)
 
     @classmethod
     def _rm_dup(cls, inputs: dict[str, Any]) -> str:
-        value = str(inputs.get("rm_dup") or inputs.get("deduplicate") or "")
+        value = str(inputs.get("rm_dup") or "")
         return "" if value == "none" else value
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        normalized = dict(inputs)
-        normalized.setdefault("input_file", cls._input(inputs))
-        validation = BCFtoolsCommandNode.VALIDATE_INPUTS.__func__(cls, normalized)
+        validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        validation = require_path(normalized, "input_file")
+        validation = require_path(inputs, "input_file")
         if validation is not True:
             return validation
         multiallelics = cls._multiallelics(inputs)
@@ -354,8 +340,7 @@ class BCFtoolsNormNode(CoreFixedVcfOutputNode):
         elif inputs.get("reference_index"):
             return "reference_index requires reference"
         if uses_regions(inputs):
-            normalized["input_file"] = cls._input(inputs)
-            validation = validate_data_index(normalized)
+            validation = validate_data_index(inputs)
             if validation is not True:
                 return validation
         return True
@@ -380,7 +365,7 @@ class BCFtoolsNormNode(CoreFixedVcfOutputNode):
         if threads:
             command.extend(["--threads", str(threads)])
         add_fixed_vcf_output(command, cls, inputs)
-        command.append(cls._input(inputs))
+        command.append(str(inputs["input_file"]))
         return command
 
 

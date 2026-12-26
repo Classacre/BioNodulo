@@ -15,6 +15,7 @@ from typing import Any
 from bionodulo.converter.edge_utils import (
     executable_edges, executable_nodes, node_outputs, refuse_unsupported_steps, step_name, validate_edge_ports,
 )
+from bionodulo.core.older_inputs import under_todays_names
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 from bionodulo.converter.node_adapter import canonicalize_foreign_workflow, node_input_ports, node_option_widgets, with_catalogue_ports
 from bionodulo.nodes.registry import NodeRegistry
@@ -276,7 +277,7 @@ def _node_to_builtin_runner_tool(
 ) -> dict[str, Any]:
     node_type = node.get("type", "unknown")
     node_class = _registered_node_class(node, registry)
-    widgets = node_option_widgets(node, connected_inputs=connected_inputs)
+    widgets = under_todays_names(node_class, node_option_widgets(node, connected_inputs=connected_inputs))
     input_types = node_class.INPUT_TYPES()
     specs = dict(_node_runner_input_specs(input_types))
     unknown_widgets = set(widgets) - set(specs)

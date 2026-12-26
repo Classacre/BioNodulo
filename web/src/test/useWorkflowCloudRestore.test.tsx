@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Workflow } from '../types';
+import type { ObjectInfo, Workflow } from '../types';
 import { cloudConfigAtom } from '../state/appAtoms';
 
 const website = vi.hoisted(() => ({
@@ -24,6 +24,8 @@ vi.mock('../state/openWorkflows', () => openTabs);
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
 import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
+import { learnOlderInputs } from '../features/workflow/olderInputs';
+import { setOlderInputs } from '../features/workflow/openWorkflow';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 
 function workflow(id: string): Workflow {
@@ -95,7 +97,10 @@ describe('cloud workflow restoration', () => {
     expect(website.createCloudWorkflow).not.toHaveBeenCalled();
   });
 
-  it('normalizes legacy ports in memory on load without autosaving the remote document', async () => {
+  it.each(['before', 'after'])('moves a link into an older name of an input without saving the row, with the catalogue there %s the row', async when => {
+    const catalogue: ObjectInfo = {
+      samtools_view: { id: 'samtools_view', display_name: 'Samtools View', category: 'x', older_inputs: { sam: { now: 'alignment' } } },
+    };
     const original: Workflow = { ...workflow('legacy'),
       nodes: [{ id: 'source', type: 'input_file', position: [0, 0], params: {} },
         { id: 'view', type: 'samtools_view', position: [300, 0], params: {} }],
@@ -106,15 +111,24 @@ describe('cloud workflow restoration', () => {
     vi.useFakeTimers();
     try {
       const hook = renderHook(() => useWorkflow(), { wrapper: cloudWrapper() });
+      if (when === 'before') act(() => learnOlderInputs(catalogue, hook.result.current.normalizeAgain));
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(hook.result.current.cloudRestored).toBe(true);
+      if (when === 'after') {
+        expect(hook.result.current.activeWorkflow.edges[0].to.input).toBe('sam');
+        act(() => learnOlderInputs(catalogue, hook.result.current.normalizeAgain));
+      }
       expect(hook.result.current.activeWorkflow.edges[0].to.input).toBe('alignment');
+      expect(hook.result.current.dirtyIds.size).toBe(0);
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
       expect(website.saveCloudWorkflow).not.toHaveBeenCalled();
       expect(website.createCloudWorkflow).not.toHaveBeenCalled();
       expect(original.edges[0].to.input).toBe('sam');
       hook.unmount();
-    } finally { vi.useRealTimers(); }
+    } finally {
+      setOlderInputs(open => open);
+      vi.useRealTimers();
+    }
   });
 
   it('settles restoration after a guest cloud-create failure so local import can continue', async () => {
