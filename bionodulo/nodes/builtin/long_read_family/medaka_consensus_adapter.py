@@ -26,7 +26,11 @@ class MedakaConsensusNode(LongReadCommandNode):
     OUTPUT_FILENAMES = ("consensus.fasta",)
     REQUIRED_PATH_INPUTS = ("reads", "draft", "model")
     REQUIRED_EXECUTABLES = ["medaka_consensus"]
-    REQUIRED_CONDA_PACKAGES = ["medaka"]
+    # Medaka imports pkg_resources when it starts (medaka/common.py). Only
+    # setuptools below 81 has that module, and the Bioconda package does not
+    # ask for setuptools.
+    REQUIRED_CONDA_PACKAGES = ["medaka", "setuptools"]
+    CONDA_PACKAGE_CONSTRAINTS = {"medaka": "2.0.1", "setuptools": "80.10.2"}
     PACKAGE_CONSTRAINT = "medaka = 2.0.1"
     VERSION = "2.0.1"
     GIT_URL = "https://github.com/nanoporetech/medaka.git"

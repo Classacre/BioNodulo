@@ -18,6 +18,12 @@ workflow. Tools the solver refuses there need an environment of their own
 (``TOOLS_APART_FROM_SAMTOOLS`` in ``bionodulo/environments/tool_versions.py``);
 it asks about those too, and says which of them could stand there again.
 
+A tool written in Python can still stop at its first line in an environment
+the solver accepts, because Python dropped modules that older tools import and
+no package asks for them (``scripts/python_tool_imports.py``). The check
+compares every solved environment with what its tools import, and reads the
+source of a tool's release that nobody has read yet.
+
 Usage::
 
     python scripts/check_node_environments.py
@@ -26,11 +32,12 @@ Usage::
 ``--state`` keeps every answer in a file, so that a run that was stopped goes
 on where it was. ``--write-names`` also writes the packages the solver found
 to ``tests/fixtures/conda_packages.json`` and its answers about samtools and
-bcftools to ``tests/fixtures/tools_beside_samtools.json``, which tests compare
+bcftools to ``tests/fixtures/tools_beside_samtools.json``, and adds the tools
+it read to ``tests/fixtures/python_tool_imports.json``. Tests compare the three
 with what the nodes ask for.
 
-Exit codes: 0 every node can get its tools, 1 some cannot, 2 the solver gave
-no answer for some (no network, or too slow).
+Exit codes: 0 every node can get its tools, 1 some cannot or would stop at
+their start, 2 there was no answer for some (no network, or too slow).
 """
 from __future__ import annotations
 
@@ -66,9 +73,11 @@ from bionodulo.environments.plan import (  # noqa: E402
 from bionodulo.environments.tool_versions import TOOLS_APART_FROM_SAMTOOLS  # noqa: E402
 from bionodulo.execution.subprocess_runner import sanitized_parent_env  # noqa: E402
 from bionodulo.nodes.registry import NodeRegistry  # noqa: E402
+from scripts import python_tool_imports  # noqa: E402
 
 NAMES_PATH = REPO_ROOT / "tests" / "fixtures" / "conda_packages.json"
 BESIDE_PATH = REPO_ROOT / "tests" / "fixtures" / "tools_beside_samtools.json"
+IMPORTS_PATH = REPO_ROOT / "tests" / "fixtures" / "python_tool_imports.json"
 COMMON_TOOLS = ("bcftools", "samtools")
 SOLVE_TIMEOUT_S = 600
 
@@ -84,10 +93,14 @@ _NO_NETWORK = re.compile(
 
 @dataclass(frozen=True)
 class Answer:
-    """What the solver said about one manifest; ``solved`` is ``None`` when it said nothing."""
+    """What the solver said about one manifest; ``solved`` is ``None`` when it said nothing.
+
+    ``urls`` are the packages it chose for Python, setuptools and what the manifest names.
+    """
 
     solved: bool | None
     reason: str = ""
+    urls: tuple[str, ...] = ()
 
 
 def _manifest_of(node_ids: Iterable[str], registry: Any) -> str | None:
@@ -264,8 +277,11 @@ def _solve_once(pixi: str, manifest: str) -> Answer:
             return Answer(None, f"no answer in {SOLVE_TIMEOUT_S} seconds")
         except OSError as error:
             return Answer(None, str(error))
-    if done.returncode == 0:
-        return Answer(True)
+        if done.returncode == 0:
+            lock = path.with_name("pixi.lock").read_text(encoding="utf-8")
+            chosen = python_tool_imports.urls_of_lock(lock)
+            wanted = {*packages_of_manifest(manifest), "python", "setuptools"}
+            return Answer(True, urls=tuple(chosen[name] for name in sorted(wanted & chosen.keys())))
     output = done.stderr or done.stdout
     if _NO_NETWORK.search(output):
         return Answer(None, " ".join(_ANSI.sub("", output).split())[-300:])
@@ -277,7 +293,12 @@ def read_state(path: Path | None) -> dict[str, Answer]:
     if path is None or not path.exists():
         return {}
     stored = json.loads(path.read_text(encoding="utf-8"))
-    answers = {manifest: Answer(**answer) for manifest, answer in stored.items()}
+    # A file written before the answers held the packages is asked again.
+    answers = {
+        manifest: Answer(answer["solved"], answer["reason"], tuple(answer["urls"]))
+        for manifest, answer in stored.items()
+        if "urls" in answer
+    }
     return {manifest: answer for manifest, answer in answers.items() if answer.solved is not None}
 
 
@@ -387,7 +408,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--state", type=Path, help="JSON file that keeps the answers between runs")
     parser.add_argument("--jobs", type=int, default=2, help="how many environments to solve at a time")
-    parser.add_argument("--write-names", action="store_true", help="write the two records the tests read")
+    parser.add_argument("--write-names", action="store_true", help="write the three records the tests read")
     args = parser.parse_args(argv)
 
     pixi = get_pixi_path()
@@ -408,10 +429,18 @@ def main(argv: list[str] | None = None) -> int:
     for manifest, tools in apart.items():
         if answers[manifest].solved:
             lines.append(f"could stand beside samtools and bcftools again: {', '.join(tools.nodes)}")
+    record = python_tool_imports.read_record(IMPORTS_PATH)
+    stops = python_tool_imports.compare(
+        record, [(names, answers[manifest].urls) for manifest, names in nodes_by_manifest.items()],
+        python_tool_imports.read_package,
+    )
+    lines.extend(stops.lines)
+    code = 1 if stops.missing else code or (2 if stops.unread else 0)
     print("\n".join(lines))
     if args.write_names:
         write_names(NAMES_PATH, answers, date.today())
         write_tool_sets(BESIDE_PATH, sets, answers, date.today())
+        python_tool_imports.write_record(IMPORTS_PATH, record, date.today())
     return code
 
 
