@@ -44,8 +44,10 @@ WORKER_START_MODULES = (
     "bionodulo.environments.plan",
     "bionodulo.environments.provision",
     "bionodulo.environments.store",
+    "bionodulo.execution.cache",
     "bionodulo.execution.env_lock_cache",
     "bionodulo.execution.headless",
+    "bionodulo.execution.known_credentials",
 )
 
 # Import name -> the distribution that installs it, where the two differ. The
