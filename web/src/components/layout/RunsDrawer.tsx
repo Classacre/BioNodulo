@@ -137,6 +137,14 @@ function bucketHistory(history: RunRecord[]): HistoryBucket[] {
   return order.map(id => ({ id, runs: groups.get(id)! }));
 }
 
+/**
+ * The folders behind `<team>/<run>/` in an output's key: the steps that made
+ * it. Each pass of a loop and each Sub-Workflow makes files of the same names.
+ */
+function placeInRun(key: string): string {
+  return key.split('/').slice(2, -1).join('/');
+}
+
 /** A cloud run's committed outputs, each downloaded through a fresh verified link. */
 function CloudOutputs({ run, t, locale }: { run: RunRecord & { cloud_outputs: RunOutput[] }; t: TFunction; locale?: string }) {
   const cloudConfig = useAtomValue(cloudConfigAtom);
@@ -179,7 +187,10 @@ function CloudOutputs({ run, t, locale }: { run: RunRecord & { cloud_outputs: Ru
       {run.cloud_outputs.length === 0 && <span>{t('runsDrawer.noCommittedOutputs')}</span>}
       {run.cloud_outputs.map(output => (
         <div className="cloud-run-output" key={output.key}>
-          <span title={output.key}>{output.name}</span>
+          <span title={output.key}>
+            {output.name}
+            {placeInRun(output.key) && <small>{placeInRun(output.key)}</small>}
+          </span>
           <span>{new Intl.NumberFormat(locale).format(output.size)} B</span>
           {previewScope && cloudPreviewKind(output) && <button type="button" className="btn btn-sm"
             aria-label={t('runsDrawer.previewOutput', { name: output.name })} onClick={() => openCloudPreview({ runId: run.run_id, output: withoutCloudDownloadUrl(output), scope: previewScope })}>{t('runsDrawer.preview')}</button>}

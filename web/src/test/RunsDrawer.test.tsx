@@ -143,6 +143,21 @@ describe('RunsDrawer', () => {
     expect(cloudMocks.call).toHaveBeenCalledWith('/runs/run-1/outputs');
   });
 
+  it('tells outputs of the same name apart by their place in the run', async () => {
+    const { default: RunsDrawer } = await import('../components/layout/RunsDrawer');
+    const places = ['each/iterations/0001/call/run/align', 'each/iterations/0002/call/run/align'];
+    render(<Provider store={storeWithRuns([runRecord({
+      run_id: 'run-1', status: 'completed', cloud_outputs: [
+        ...places.map(place => `${place}/out.bam`), 'top.txt',
+      ].map(path => ({
+        key: `team/run-1/${path}`, name: path.split('/').at(-1)!, size: 1, sha256: 'abc',
+        contentType: 'application/octet-stream', url: 'https://files.example/x',
+      })),
+    })])}><RunsDrawer open onClose={() => undefined} /></Provider>);
+    for (const place of places) expect(screen.getByText(place).parentElement).toHaveTextContent(`out.bam${place}`);
+    expect(screen.getByText('top.txt').querySelector('small')).toBeNull();
+  });
+
   it('shows download verification failures without opening an output link', async () => {
     const { default: RunsDrawer } = await import('../components/layout/RunsDrawer');
     const openLink = vi.fn();
