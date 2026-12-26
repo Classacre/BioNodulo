@@ -7,7 +7,13 @@ from typing import Any
 
 from bionodulo.nodes.command_node import CommandNode
 
-from .adapter import path_value, validate_int, validate_run_id
+from .adapter import (
+    CELL_RANGER_ANNOTATION_FILES,
+    CELL_RANGER_REFERENCE_FILES,
+    path_value,
+    validate_int,
+    validate_run_id,
+)
 
 
 class CellRangerCountNode(CommandNode):
@@ -17,19 +23,8 @@ class CellRangerCountNode(CommandNode):
     # ``lib/python/cellranger/preflight.py``) discovers these files relative to
     # the supplied reference directory.  Keep the directory as one staged
     # artifact, but validate the native sibling layout once it is materialized.
-    REFERENCE_REQUIRED_FILES = (
-        "reference.json",
-        "fasta/genome.fa",
-        "star/chrLength.txt",
-        "star/chrNameLength.txt",
-        "star/chrName.txt",
-        "star/chrStart.txt",
-        "star/Genome",
-        "star/genomeParameters.txt",
-        "star/SA",
-        "star/SAindex",
-    )
-    REFERENCE_GTF_FILES = ("genes/genes.gtf", "genes/genes.gtf.gz")
+    REFERENCE_REQUIRED_FILES = CELL_RANGER_REFERENCE_FILES
+    REFERENCE_GTF_FILES = CELL_RANGER_ANNOTATION_FILES
 
     NODE_ID = "cellranger_count"
     DISPLAY_NAME = "Cell Ranger Count"

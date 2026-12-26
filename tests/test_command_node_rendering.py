@@ -184,7 +184,7 @@ class _RecordingCache:
             self.progress_after_stage.append(self.progress())
         return self.staged
 
-    def publish(self, ref_id: str, local_path: Path) -> None:
+    def publish(self, ref_id: str, local_path: Path, **_kwargs: Any) -> None:
         self.threads["publish"].append(threading.get_ident())
 
 
