@@ -37,6 +37,7 @@ from bionodulo.environments.plan import (
     get_environment_plan_id,
     manifest_text,
     needs_own_solve,
+    runs_on,
     workflow_to_environment_plan,
 )
 from bionodulo.environments.store import get_env_dir, get_env_name, remember_refusal, set_env_meta
@@ -85,6 +86,13 @@ def platform_to_install() -> str:
     """
     host = pixi.host_conda_subdir()
     return host if host in MAC_PLATFORMS else DEFAULT_LOCK_PLATFORM
+
+
+def refusal_on_this_computer(node_class: Any | None) -> str:
+    """Why a step of *node_class* is not started on this computer, whatever is installed; empty when it may start."""
+    if runs_on(node_class, platform_to_install()):
+        return ""
+    return pixi.explain_linux_only(str(getattr(node_class, "LINUX_ONLY", "")))
 
 
 async def solve_lock(
@@ -313,7 +321,7 @@ class DependencyInstaller:
     ) -> str:
         """Start provisioning the workflow's environment; return the job id to poll."""
         try:
-            plan = workflow_to_environment_plan(workflow, registry)
+            plan = workflow_to_environment_plan(workflow, registry, platform_to_install())
             env_id = get_environment_plan_id(plan)
             env_dir = get_env_dir(env_id, workspace_dir)
         except Exception as exc:

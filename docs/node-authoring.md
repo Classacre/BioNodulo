@@ -457,6 +457,15 @@ takes the step away there, and the installation names the package.
 `python -m scripts.solve_macos_locks --library` shows which steps and templates a
 Mac gets.
 
+A step that can run on Linux only, whatever is installed, says why in `LINUX_ONLY`,
+as the end of a sentence with "because". Python Code says "its code runs in a
+sandbox that a Mac does not have". Windows runs its tools in Linux (WSL2) and the
+cloud is Linux, so this concerns a Mac alone. There the packages of such a step are
+left out of the workflow's environment, the person is told before the run, and the
+engine does not start the step (`tests/test_steps_that_need_linux.py`). A step
+whose tool merely has no macOS package needs no such line: the solver finds that
+out.
+
 A change that moves the environment of a shipped template needs a new committed
 lock in the same change. `make catalog-check` says so.
 

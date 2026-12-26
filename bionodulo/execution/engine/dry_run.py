@@ -14,6 +14,7 @@ from bionodulo.core.credentials import (
     redact_tree,
     redact_value_tree,
 )
+from bionodulo.environments.provision import refusal_on_this_computer
 from bionodulo.execution.capabilities import explicit_dorado_cpu_mode
 from bionodulo.execution.engine.env_prefix import (
     WorkflowEnv,
@@ -221,7 +222,8 @@ async def preview_run(
     Under isolation ``always`` a step whose packages belong in an
     environment that is not installed carries ``environment_missing``: the
     run stops it when it starts a tool, at any level. A step whose result the
-    run would replay from the cache does not carry it.
+    run would replay from the cache does not carry it. A step that this
+    computer, a Mac, cannot run at all carries the reason as ``linux_only``.
     """
     options = options or {}
     force_nodes = force_nodes or set()
@@ -408,6 +410,10 @@ async def preview_run(
             )
             if refusal is not None:
                 requirements["environment_missing"] = f"The run stops this step if it starts a tool. {refusal}"
+
+            linux_only = None if cache_hit else refusal_on_this_computer(node_class)
+            if linux_only:
+                requirements["linux_only"] = linux_only
 
             node_dir = level_dir / node_id
             planned_outputs = outputs_by_name(node_class, planned_output_paths(node_class, resolved_params, node_dir))

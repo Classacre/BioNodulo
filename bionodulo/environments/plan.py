@@ -258,6 +258,23 @@ def _nodes_from_level(workflow: dict[str, Any], depth: int) -> Iterator[Any]:
             yield from _nodes_from_level(inner_workflow, depth + 1)
 
 
+def runs_on(node_class: Any | None, platform: str) -> bool:
+    """Whether a step of *node_class* can run on *platform* at all.
+
+    False on a Mac for a class that says why it needs Linux (``LINUX_ONLY``).
+    Everywhere else the tools run on Linux, also on Windows, where they run in WSL2.
+    """
+    return platform not in MAC_PLATFORMS or not getattr(node_class, "LINUX_ONLY", "")
+
+
+def nodes_that_run_on(workflow: dict[str, Any], registry: Any | None, platform: str) -> Iterator[Any]:
+    """Those of :func:`nodes_at_every_level` whose packages the environment of *workflow* on *platform* holds."""
+    for node in nodes_at_every_level(workflow):
+        node_class = registry.get(_node_type(node)) if registry is not None and hasattr(registry, "get") else None
+        if runs_on(node_class, platform):
+            yield node
+
+
 def packages_for_script(node: Any, node_class: Any) -> tuple[str, ...]:
     """The packages a person named in the step, for the R script it runs.
 
@@ -492,6 +509,7 @@ def _step_label(node: Any, node_class: Any) -> str:
 def workflow_to_environment_plan(
     workflow: dict[str, Any],
     registry: Any | None = None,
+    platform: str = DEFAULT_LOCK_PLATFORM,
 ) -> WorkflowEnvironmentPlan:
     """Partition workflow packages into one default and optional named envs.
 
@@ -499,6 +517,12 @@ def workflow_to_environment_plan(
     its subgraphs in the environment of the workflow that was started. A
     package has one pin whatever level asks for it, and a named environment
     is the same environment on every level.
+
+    *platform* is the one the environment is for. On a Mac the steps that run
+    on Linux only (:func:`runs_on`) are left out: what only they need cannot be
+    installed there and would keep the tools of all others from being
+    installed. The packages differ then, and with them the id. Everywhere
+    else the plan does not depend on the platform.
 
     A version a custom step names replaces the one of the app's tables.
     Raises ``ValueError`` naming the step and the package when another step of
@@ -508,7 +532,7 @@ def workflow_to_environment_plan(
     named_packages: dict[str, set[str]] = {}
     custom_versions: dict[tuple[str, str], list[tuple[str, str]]] = {}
     builtin_steps: dict[tuple[str, str], str] = {}
-    for node in nodes_at_every_level(workflow):
+    for node in nodes_that_run_on(workflow, registry, platform):
         packages, node_class = node_packages(node, registry)
         environment_name = node_environment_name(node_class, packages)
         if environment_name is None:

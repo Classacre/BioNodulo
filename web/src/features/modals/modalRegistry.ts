@@ -8,7 +8,7 @@
 import { lazy } from 'react';
 import { atom, getDefaultStore, useAtomValue } from 'jotai';
 import type { NodeMetadata } from '../../types';
-import type { MissingToolsChoice } from '../issues/MissingToolsDialog';
+import type { LinuxOnlyNote, MissingToolsChoice } from '../issues/MissingToolsDialog';
 import type { ImportDraft } from '../workflow/readWorkflowFile';
 
 export const MODALS = {
@@ -45,7 +45,8 @@ export interface ModalArgs {
   /** The tools a run would need installed, and where the person's answer goes. */
   missingTools: {
     tools: readonly string[]; installable: boolean; environmentPresent?: boolean;
-    unproven?: boolean; refused?: readonly (readonly string[])[]; onChoice: (choice: MissingToolsChoice) => void;
+    unproven?: boolean; refused?: readonly (readonly string[])[];
+    linuxOnly?: readonly LinuxOnlyNote[]; onChoice: (choice: MissingToolsChoice) => void;
   };
 }
 

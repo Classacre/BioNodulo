@@ -14,7 +14,7 @@ from bionodulo.execution.engine.env_prefix import WorkflowEnv
 from bionodulo.execution.engine.inputs import gathered, list_input_ports
 from bionodulo.execution.engine.made_from import FilledIn, digest, key_behind, together
 from bionodulo.execution.engine.plan import workflow_nodes
-from bionodulo.execution.errors import EnvironmentMissingError
+from bionodulo.execution.errors import EnvironmentMissingError, LinuxOnlyError
 from bionodulo.execution.events import RUN_COMPLETE, RUN_ERROR, RUN_START, SCOPE_OUTER, SCOPE_SUBGRAPH
 from bionodulo.execution.subprocess_runner import CommandCancelledError
 
@@ -455,11 +455,14 @@ async def execute_subgraph_node(
         # An inner step refused for a missing environment would be refused
         # again, so running the whole subgraph again cannot help. One that
         # lets the run go on is not why the subgraph failed.
-        if any(
-            result.get("error_code") == EnvironmentMissingError.code and not result.get("continue_on_fail")
+        codes = {
+            result.get("error_code")
             for result in inner_node_results.values()
-            if isinstance(result, dict) and result.get("status") == "failed"
-        ):
+            if isinstance(result, dict) and result.get("status") == "failed" and not result.get("continue_on_fail")
+        }
+        if codes == {LinuxOnlyError.code}:
+            raise LinuxOnlyError(message)
+        if codes & {EnvironmentMissingError.code, LinuxOnlyError.code}:
             raise EnvironmentMissingError(message)
         raise RuntimeError(message)
 

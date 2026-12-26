@@ -456,6 +456,15 @@ def explain_refused_tools(refused: Iterable[Sequence[str]], platform: str) -> st
     return " ".join(sentences)
 
 
+def explain_linux_only(reason: str) -> str:
+    """Why a step cannot run on a Mac, and what to do; *reason* is the ``LINUX_ONLY`` of its class.
+
+    The editor says the same in its own words (``linuxOnlyText`` in
+    web/src/features/issues/issuesStore.ts).
+    """
+    return f"This step runs only on Linux, because {reason}. Run the workflow on the cloud, or take the step out."
+
+
 # ANSI escape sequence pattern (colors, cursor movement, etc.)
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 _PIXI_LOCK_TIMEOUT = 1800

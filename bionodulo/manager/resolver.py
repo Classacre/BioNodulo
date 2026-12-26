@@ -11,21 +11,23 @@ import shutil
 import sys
 import tempfile
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from bionodulo.environments.constants import brings_r_package, conda_package_for_program, normalize_conda_package
 from bionodulo.environments.custom_steps import is_custom_step, packages_a_step_names
 from bionodulo.environments.lockfiles import is_env_ready
-from bionodulo.environments.pixi import explain_refused_tools
+from bionodulo.environments.pixi import explain_linux_only, explain_refused_tools
 from bionodulo.environments.plan import (
+    MAC_PLATFORMS,
     WorkflowEnvironmentPlan,
     get_environment_plan_id,
     needs_own_solve,
     node_environment_name,
     node_packages,
-    nodes_at_every_level,
+    nodes_that_run_on,
+    runs_on,
     workflow_to_environment_plan,
 )
 from bionodulo.environments.provision import platform_to_install
@@ -36,6 +38,7 @@ from bionodulo.workflow.ui_nodes import is_ui_only
 from bionodulo.workflow.validation import (
     MAX_SUBGRAPH_DEPTH,
     SUBGRAPH_NODE_TYPE,
+    running_steps,
     subgraph_inner_workflow,
 )
 
@@ -366,6 +369,18 @@ class MissingRPackage:
 
 
 @dataclass
+class LinuxOnlyStep:
+    """A step that would run and that this computer, a Mac, cannot run whatever is installed."""
+
+    # Inside a subgraph ``<subgraph id>/<step id>``.
+    node_id: str
+    node_type: str
+    # ``LINUX_ONLY`` of its class: the editor says some reasons in the person's language.
+    reason: str
+    message: str
+
+
+@dataclass
 class ResolutionReport:
     """Complete resolution report for a workflow."""
 
@@ -373,6 +388,7 @@ class ResolutionReport:
     missing_executables: list[MissingExecutable] = field(default_factory=list)
     missing_packages: list[MissingPackage] = field(default_factory=list)
     missing_r_packages: list[MissingRPackage] = field(default_factory=list)
+    linux_only_steps: list[LinuxOnlyStep] = field(default_factory=list)
     required_packages: list[str] = field(default_factory=list)
     env_id: str = ""
     env_ready: bool = False
@@ -390,6 +406,10 @@ class ResolutionReport:
 
     @property
     def has_issues(self) -> bool:
+        return bool(self.linux_only_steps) or self._lacks_something
+
+    @property
+    def _lacks_something(self) -> bool:
         return bool(
             self.missing_nodes
             or self.missing_executables
@@ -406,7 +426,12 @@ class ResolutionReport:
         package environment needs verification. A ready Pixi environment does
         not prove those packages are available to the host interpreter.
         """
-        if self.has_issues:
+        return self.rest_ready and not self.linux_only_steps
+
+    @property
+    def rest_ready(self) -> bool:
+        """Whether every step can run but those in ``linux_only_steps``: nothing is left to install for a run without them."""
+        if self._lacks_something:
             return False
         if self.declarative_runtime_required and not self.declarative_runtime_ready:
             return False
@@ -435,6 +460,11 @@ class ResolutionReport:
             parts.append(f"env not ready ({len(self.required_packages)} packages)")
         elif not self.env_ready and self.env_isolation != "off" and self.legacy_runtime_required:
             parts.append("workflow environment is not installed")
+        messages = dict.fromkeys(step.message for step in self.linux_only_steps)
+        parts.extend(
+            f"{', '.join(step.node_id for step in self.linux_only_steps if step.message == message)}: {message}"
+            for message in messages
+        )
         parts.extend(self.errors)
         return ", ".join(parts) if parts else "All dependencies satisfied"
 
@@ -478,6 +508,7 @@ class ResolutionReport:
                 }
                 for p in self.missing_r_packages
             ],
+            "linux_only_steps": [asdict(step) for step in self.linux_only_steps],
             "required_packages": self.required_packages,
             "env_id": self.env_id,
             "env_ready": self.env_ready,
@@ -486,6 +517,7 @@ class ResolutionReport:
             "declarative_runtime_ready": self.declarative_runtime_ready,
             "legacy_runtime_required": self.legacy_runtime_required,
             "execution_ready": self.execution_ready,
+            "rest_ready": self.rest_ready,
             "installable": self.installable,
             "own_platform": self.own_platform,
             "refused_tools": self.refused_tools,
@@ -657,14 +689,14 @@ def _collect_node_type_usages(
         usages.setdefault(node_type, []).append(f"{id_prefix}{node_id}")
 
 
-def _needs_workflow_environment(workflow: dict[str, Any], registry: Any) -> bool:
+def _needs_workflow_environment(workflow: dict[str, Any], registry: Any, platform: str) -> bool:
     """Whether a step of *workflow* runs with packages of the workflow's own environment.
 
     A step without packages, builtin or not, runs in the app process or starts
     a program no environment brings: an empty Pixi install would add nothing
     to it. A declarative CWL step has a runtime of its own.
     """
-    for node in nodes_at_every_level(workflow):
+    for node in nodes_that_run_on(workflow, registry, platform):
         packages, node_class = node_packages(node, registry)
         if node_class is None or (packages and not _is_declarative_cwl_class(node_class)):
             return True
@@ -672,7 +704,7 @@ def _needs_workflow_environment(workflow: dict[str, Any], registry: Any) -> bool
 
 
 def _unlisted_r_packages(
-    workflow: dict[str, Any], registry: Any, plan: WorkflowEnvironmentPlan,
+    workflow: dict[str, Any], registry: Any, plan: WorkflowEnvironmentPlan, platform: str,
 ) -> dict[str, list[str]]:
     """The R packages custom steps name that the environment of the step does not hold, with the types of the steps.
 
@@ -680,7 +712,7 @@ def _unlisted_r_packages(
     checked against that table by the tests of the library.
     """
     unlisted: dict[str, list[str]] = {}
-    for node in nodes_at_every_level(workflow):
+    for node in nodes_that_run_on(workflow, registry, platform):
         packages, node_class = node_packages(node, registry)
         if not is_custom_step(node_class):
             continue
@@ -694,6 +726,19 @@ def _unlisted_r_packages(
 
 def _r_package_source(name: str) -> str:
     return "bioconductor" if name.lower() in _BIOCONDUCTOR_R_PACKAGES else "cran"
+
+
+def _linux_only_steps(workflow: dict[str, Any], registry: Any, platform: str) -> list[LinuxOnlyStep]:
+    """The steps of *workflow* that a run would start and that cannot run on *platform*, a muted one left out."""
+    steps: list[LinuxOnlyStep] = []
+    for hosts, graph, node_id, _values in running_steps(workflow, registry):
+        node_class = graph.node_class(node_id)
+        if not runs_on(node_class, platform):
+            reason = node_class.LINUX_ONLY
+            steps.append(
+                LinuxOnlyStep("/".join((*hosts, node_id)), graph.node_type(node_id), reason, explain_linux_only(reason))
+            )
+    return steps
 
 
 async def resolve_workflow_async(
@@ -718,6 +763,13 @@ async def resolve_workflow_async(
 
     node_type_usages: dict[str, list[str]] = {}
     _collect_node_type_usages(workflow, node_type_usages)
+    platform = platform_to_install()
+    if platform in MAC_PLATFORMS and registry is not None and hasattr(registry, "get"):
+        # What such a step needs is not looked for: the step cannot run here with it either.
+        report.linux_only_steps = _linux_only_steps(workflow, registry, platform)
+        node_type_usages = {
+            node_type: ids for node_type, ids in node_type_usages.items() if runs_on(registry.get(node_type), platform)
+        }
 
     manifest = workflow.get("node_manifest", {})
     if not isinstance(manifest, dict) or not manifest:
@@ -777,8 +829,8 @@ async def resolve_workflow_async(
 
     # Build required packages list and env status
     try:
-        environment_plan = workflow_to_environment_plan(workflow, registry)
-        report.legacy_runtime_required = _needs_workflow_environment(workflow, registry)
+        environment_plan = workflow_to_environment_plan(workflow, registry, platform)
+        report.legacy_runtime_required = _needs_workflow_environment(workflow, registry, platform)
     except ValueError as exc:
         # Nothing can be looked up or installed before the step that says this is put right.
         report.errors.append(str(exc))
@@ -789,13 +841,13 @@ async def resolve_workflow_async(
     report.env_id = get_environment_plan_id(environment_plan)
     env_dir = get_env_dir(report.env_id, workspace_dir)
     report.env_ready = is_env_ready(env_dir, environment_plan.environment_names)
-    unlisted_r_packages = _unlisted_r_packages(workflow, registry, environment_plan)
-    if (report.missing_packages or unlisted_r_packages) and (
+    unlisted_r_packages = _unlisted_r_packages(workflow, registry, environment_plan, platform)
+    if (report.missing_packages or unlisted_r_packages or report.linux_only_steps) and (
         report.env_ready or not environment_plan.environment_names
     ):
         # An install fills the workflow's environment with what its plan holds, and leaves the app's own Python alone.
+        # Nor does it bring a step to a Mac that runs on Linux only.
         report.installable = False
-    platform = platform_to_install()
     if report.required_packages and not report.env_ready and needs_own_solve(report.env_id, platform):
         report.own_platform = platform
         report.refused_tools = remembered_refusal(env_dir, platform)

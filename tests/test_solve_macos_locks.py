@@ -74,11 +74,13 @@ def test_write_replaces_the_bundle_and_the_table_and_then_checks_clean(bundles: 
 def test_the_library_report_names_what_a_mac_lacks(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Three steps and a template; no Mac has manta, and an Intel Mac has no answer for bwa."""
+    """Four steps and three templates; no Mac has manta, an Intel Mac has no answer for bwa, and one step needs Linux."""
     nodes = {
         name: SimpleNamespace(DEPRECATED=name == "old", REQUIRED_CONDA_PACKAGES=[name] if name != "text" else [])
         for name in ("bwa", "manta", "old", "samtools", "text")
     }
+    # With a tool that Macs have: what decides is the step.
+    nodes["code"] = SimpleNamespace(DEPRECATED=False, REQUIRED_CONDA_PACKAGES=["samtools"], LINUX_ONLY="it has to")
     registry = SimpleNamespace(load_builtin_nodes=lambda: None, all=lambda: nodes, get=nodes.get)
     monkeypatch.setattr(solver, "NodeRegistry", SimpleNamespace(create_isolated=lambda: registry))
     monkeypatch.setattr(solver, "_pixi", lambda: "pixi")
@@ -86,6 +88,9 @@ def test_the_library_report_names_what_a_mac_lacks(
     steps = [{"id": name, "type": name} for name in ("samtools", "manta")]
     (tmp_path / "variants.json").write_text(json.dumps({"nodes": steps}), encoding="utf-8")
     (tmp_path / "words.json").write_text(json.dumps({"nodes": [{"id": "text", "type": "text"}]}), encoding="utf-8")
+
+    mixed = [{"id": name, "type": name} for name in ("samtools", "code")]
+    (tmp_path / "mixed.json").write_text(json.dumps({"nodes": mixed}), encoding="utf-8")
 
     def solves(pixi: str, manifest: Path) -> bool:
         text = manifest.read_text(encoding="utf-8")
@@ -100,8 +105,10 @@ def test_the_library_report_names_what_a_mac_lacks(
     assert solver.main(["--library"]) == 0
 
     assert capsys.readouterr().out.splitlines() == [
-        "", "osx-64, templates", "  variants: no (manta 1.6.0)", "  words: yes",
-        "osx-64, steps: 1 of 3 get their tools; the others lack", "  manta 1.6.0: manta", "  no answer: bwa",
-        "", "osx-arm64, templates", "  variants: no (manta 1.6.0)", "  words: yes",
-        "osx-arm64, steps: 2 of 3 get their tools; the others lack", "  manta 1.6.0: manta",
+        "", "osx-64, templates", "  mixed: yes, but code: runs on Linux only", "  variants: no (manta 1.6.0)", "  words: yes",
+        "osx-64, steps: 1 of 4 get their tools; the others lack", "  manta 1.6.0: manta", "  no answer: bwa",
+        "  runs on Linux only: code",
+        "", "osx-arm64, templates", "  mixed: yes, but code: runs on Linux only", "  variants: no (manta 1.6.0)", "  words: yes",
+        "osx-arm64, steps: 2 of 4 get their tools; the others lack", "  manta 1.6.0: manta",
+        "  runs on Linux only: code",
     ]

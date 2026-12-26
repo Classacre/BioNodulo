@@ -313,16 +313,30 @@ export interface MissingRPackage {
   recommended_env?: string;
 }
 
+/** A step that a run would start and that this computer, a Mac, cannot run whatever is installed. */
+export interface LinuxOnlyStep {
+  /** Inside a subgraph `<subgraph id>/<step id>`. */
+  node_id: string;
+  node_type: string;
+  /** Why, as the class of the step says it (LINUX_ONLY). */
+  reason: string;
+  /** The whole sentence, in the words of the engine. */
+  message: string;
+}
+
 export interface ResolveReport {
   missing_nodes: MissingNode[];
   missing_executables: MissingExecutable[];
   missing_packages: MissingPackage[];
   missing_r_packages: MissingRPackage[];
+  linux_only_steps?: LinuxOnlyStep[];
   required_packages: string[];
   env_id: string;
   env_ready: boolean;
   /** Backend execution policy; absent on older servers that require env_ready. */
   execution_ready?: boolean;
+  /** Every step can run but those in linux_only_steps. */
+  rest_ready?: boolean;
   installable: boolean;
   /** The platform of this Mac when only the installation finds out whether every tool exists for it; empty otherwise. */
   own_platform?: string;
