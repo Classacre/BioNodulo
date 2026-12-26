@@ -20,6 +20,7 @@ import { showConsole } from '../../features/layout/layoutActions';
 import { logError } from '../../state/logging';
 import { getNotificationsSnapshot, subscribeNotifications, toast } from '../../state/notifications';
 import type { InstallJobStatus, Workflow } from '../../types';
+import { refusedToolsAdvice } from '../../features/issues/refusedTools';
 import { environmentInstallAtom } from './useDependencyInstall';
 import '../../i18n/locales/en-surfaces/issues';
 import '../../i18n/locales/en-surfaces/resolveReport';
@@ -27,6 +28,7 @@ import '../../i18n/locales/en-surfaces/resolveReport';
 const INSTALL_PROGRESS_MESSAGE_KEYS: Record<string, string> = {
   'Generating pixi.toml manifest...': 'resolveReport.installMessages.generatingManifest',
   'Locking dependencies with pixi (this may take a moment)...': 'resolveReport.installMessages.lockingDependencies',
+  'Finding out which tools are not available for this Mac...': 'resolveReport.installMessages.findingRefusedTools',
   'Installing packages into environment...': 'resolveReport.installMessages.installingPackages',
   'Installation cancelled': 'resolveReport.installMessages.installationCancelled',
 };
@@ -180,7 +182,13 @@ function startInstall(workflow: Workflow, workflowId: string): InstallJob {
       toast.error(translate('issues.install.environmentLost'), {
         id: LOST_TOAST_ID, message: translate('issues.install.environmentLostMessage'), actions: [showLog],
       });
-    } else toast.error(translate('issues.install.environmentFailed'), { actions: [showLog] });
+    } else {
+      const refused = (latest as InstallJobStatus | null)?.refused_tools ?? [];
+      toast.error(translate('issues.install.environmentFailed'), {
+        message: refused.length > 0 ? refusedToolsAdvice(refused) : undefined,
+        actions: [showLog],
+      });
+    }
     return end === 'completed';
   })().finally(() => jobs.delete(workflowId));
   return { done, watch };

@@ -211,7 +211,15 @@ export function toolIssues(report: ResolveReport | null, workflow: Workflow | nu
     const need = nodesOfTypes(workflow, [item.node_type], objectInfo);
     issues.push(toolIssue(`tools:node:${item.node_type}`, need.titles[0] ?? item.node_type, 'issues.tools.nodeType', need, undefined));
   }
-  for (const item of report.missing_executables ?? []) {
+  for (const group of report.refused_tools ?? []) {
+    for (const tool of group) {
+      const name = bareName(tool);
+      named.add(name);
+      issues.push(toolIssue(`tools:refused:${name}`, tool, group[1] ? 'issues.tools.apartOnMac' : 'issues.tools.notForMac', nodesNeedingPackage(workflow, name, objectInfo), undefined));
+    }
+  }
+  // The programs of a refused package have their row already.
+  for (const item of (report.missing_executables ?? []).filter(exe => !named.has(bareName(exe.conda_package || exe.name)))) {
     named.add(bareName(item.conda_package || item.name));
     named.add(item.name);
     issues.push(toolIssue(`tools:program:${item.name}`, item.name, 'issues.tools.program', nodesOfTypes(workflow, item.node_types, objectInfo), fix));
