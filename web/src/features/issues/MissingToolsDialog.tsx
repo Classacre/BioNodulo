@@ -46,6 +46,9 @@ export default function MissingToolsDialog({
     onClose();
   };
 
+  // Two steps with one title and one reason would read as the same line twice.
+  const notes = linuxOnly.filter(({ title, message }, index) => index === linuxOnly.findIndex(other =>
+    other.title === title && t(other.message.key, other.message.values) === t(message.key, message.values)));
   // Nothing is left to install: the question is about these steps alone.
   const onlyLinuxOnly = linuxOnly.length > 0 && tools.length === 0 && !installable;
 
@@ -90,7 +93,7 @@ export default function MissingToolsDialog({
             : t(installable ? 'issues.missingTools.body' : 'issues.missingTools.bodyNotInstallable', { count: tools.length || 2 })}
         </p>}
         {unproven && installable && <p className="missing-tools-note">{t('issues.missingTools.unproven')}</p>}
-        {linuxOnly.map(({ id, title, message }) => (
+        {notes.map(({ id, title, message }) => (
           <p key={id} className="missing-tools-note"><strong>{title}</strong>: {t(message.key, message.values)}</p>
         ))}
         {linuxOnly.length > 0 && <p className="missing-tools-note">{t('issues.missingTools.linuxOnly', { count: linuxOnly.length })}</p>}

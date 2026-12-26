@@ -96,9 +96,11 @@ describe('the missing tools question', () => {
     });
 
     it('asks about these steps alone when nothing is left to install', () => {
-      show({ tools: [], installable: false, linuxOnly: [code('a'), code('b', 'Clean table')] });
-      const dialog = screen.getByRole('alertdialog', { name: 'This workflow has 2 steps that cannot run on this Mac' });
+      show({ tools: [], installable: false, linuxOnly: [code('a'), code('b', 'Clean table'), code('c')] });
+      const dialog = screen.getByRole('alertdialog', { name: 'This workflow has 3 steps that cannot run on this Mac' });
       expect(says(`Clean table: ${linuxOnly.message}`)).toBeInTheDocument();
+      // The two called Python Code share one line.
+      expect(says(`Python Code: ${linuxOnly.message}`)).toBeInTheDocument();
       expect(dialog).not.toHaveTextContent('installed');
       expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(['Cancel', 'Run anyway']);
     });
