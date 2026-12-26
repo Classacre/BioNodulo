@@ -16,8 +16,10 @@ from typing import Any
 
 from bionodulo.environments.constants import conda_package_for_program
 from bionodulo.environments.lockfiles import is_env_ready
-from bionodulo.environments.plan import get_environment_plan_id, workflow_to_environment_plan
-from bionodulo.environments.store import get_env_dir
+from bionodulo.environments.pixi import explain_refused_tools
+from bionodulo.environments.plan import get_environment_plan_id, needs_own_solve, workflow_to_environment_plan
+from bionodulo.environments.provision import platform_to_install
+from bionodulo.environments.store import get_env_dir, remembered_refusal
 from bionodulo.workflow.ui_nodes import is_ui_only
 from bionodulo.workflow.validation import (
     MAX_SUBGRAPH_DEPTH,
@@ -360,6 +362,11 @@ class ResolutionReport:
     declarative_runtime_ready: bool = False
     legacy_runtime_required: bool = True
     installable: bool = True
+    # The platform of this Mac when no lock covers it: whether every tool
+    # exists for it is found out by the installation.
+    own_platform: str = ""
+    # What the solver refused for it lately, in the groups of provision.tools_refused_for.
+    refused_tools: list[list[str]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
     @property
@@ -401,6 +408,8 @@ class ResolutionReport:
             parts.append(f"{len(self.missing_packages)} Python package(s)")
         if self.missing_r_packages:
             parts.append(f"{len(self.missing_r_packages)} R package(s)")
+        if self.refused_tools:
+            parts.append(explain_refused_tools(self.refused_tools, self.own_platform))
         if self.env_isolation == "off" and self.required_packages:
             parts.append("host package requirements are unverified; select an isolated environment")
         elif not self.env_ready and self.required_packages:
@@ -458,6 +467,8 @@ class ResolutionReport:
             "legacy_runtime_required": self.legacy_runtime_required,
             "execution_ready": self.execution_ready,
             "installable": self.installable,
+            "own_platform": self.own_platform,
+            "refused_tools": self.refused_tools,
             "errors": self.errors,
             "has_issues": self.has_issues,
             "summary": self.summary,
@@ -724,6 +735,12 @@ async def resolve_workflow_async(
     report.env_id = get_environment_plan_id(environment_plan)
     env_dir = get_env_dir(report.env_id, workspace_dir)
     report.env_ready = is_env_ready(env_dir, environment_plan.environment_names)
+    platform = platform_to_install()
+    if report.required_packages and not report.env_ready and needs_own_solve(report.env_id, platform):
+        report.own_platform = platform
+        report.refused_tools = remembered_refusal(env_dir, platform)
+        if report.refused_tools:
+            report.installable = False
 
     # Filter executables: available if on PATH or in ready env
     deduped_exes: dict[str, MissingExecutable] = {}
