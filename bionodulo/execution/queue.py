@@ -42,7 +42,12 @@ from bionodulo.execution.events import (
     SCOPE_OUTER,
 )
 from bionodulo.execution.executor import WorkflowExecutor
-from bionodulo.execution.known_credentials import run_credentials
+from bionodulo.execution.known_credentials import (
+    inner_run_credentials,
+    run_and_those_around,
+    run_credentials,
+    starts_runs,
+)
 from bionodulo.execution.run_store import TERMINAL_STATUSES, RunStore
 from bionodulo.workflow.graph import edge_source, edge_target, reachable, topological_sort
 from bionodulo.workflow.ui_nodes import is_ui_only, node_flag
@@ -1036,9 +1041,21 @@ class RunQueue:
         return entry
 
     def credentials_of(self, run_id: str) -> set[str]:
-        """The credentials typed into a run (:func:`run_credentials`), to hide them from a program that reads about it."""
-        r = self._find(run_id)
-        return run_credentials(r.workflow, r.options, getattr(self.executor, "registry", None)) if r else set()
+        """The credentials typed into a run (:func:`run_credentials`), to hide them from a program that reads about it.
+
+        With them those of the runs its Sub-Workflow steps started, whose
+        errors it repeats, and, for such an inner run, which has no record
+        here, those of the runs around it, which gave it its inputs.
+        """
+        registry = getattr(self.executor, "registry", None)
+        found: set[str] = set()
+        for name in run_and_those_around(run_id):
+            r = self._find(name)
+            if r is not None:
+                found |= run_credentials(r.workflow, r.options, registry)
+            if r is None or starts_runs(r.workflow):
+                found |= inner_run_credentials(self.executor.workspace_dir / "runs", name, registry)
+        return found
 
     async def list_summaries(
         self, statuses: list[str] | None = None, limit: int = 50, offset: int = 0

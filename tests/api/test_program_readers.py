@@ -20,13 +20,16 @@ from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
 from bionodulo.execution.run_store import RunStore
 from tests.support.printing_step import (
+    NESTED,
     OPTIONS,
     PARAMETER,
+    PASSWORD,
     REGISTRY,
     SECRETS,
     STORED_KEY,
     VARIABLE,
     VARIABLE_KEY,
+    nested_workflow,
     shows,
     workflow,
 )
@@ -130,6 +133,27 @@ def test_a_run_that_left_memory_is_read_the_same(app: SimpleNamespace) -> None:
     app.http.app.state.run_queue = RunQueue(executor=app.queue.executor, store=app.queue._store)
 
     assert shows("\n".join(_messages(_get(app, "/api/runs/r1/logs", **PROGRAM)))) == []
+
+
+@pytest.mark.parametrize("where", NESTED)
+def test_a_program_reads_no_password_of_a_workflow_that_a_step_runs(app: SimpleNamespace, where: str) -> None:
+    """The queue has no record of such an inner run, and the run around it repeats its errors."""
+    app.http.portal.call(lambda: app.queue.submit(nested_workflow(app.root, where), run_id="r2", options=OPTIONS))
+    app.http.portal.call(app.queue.drain)
+    assert sorted(folder.name for folder in (app.root / "runs").glob("r2*")) == ["r2", *NESTED[where]]
+    assert PASSWORD in json.dumps(_get(app, "/api/runs/r2"), ensure_ascii=False).replace('\\"', '"')
+    # Read back after a restart, the run is known the same.
+    restarted = RunQueue(executor=app.queue.executor, store=app.queue._store)
+
+    for queue in (app.queue, restarted):
+        app.http.app.state.run_queue = queue
+        for path in ("/api/runs/r2/logs", "/api/runs/r2", "/api/history", "/api/queue"):
+            assert shows(json.dumps(_get(app, path, **PROGRAM), ensure_ascii=False)) == [], path
+        printing = NESTED[where] if where == "a loop" else NESTED[where][-1:]
+        for run_id in NESTED[where]:
+            lines = _messages(_get(app, f"/api/runs/{run_id}/logs", **PROGRAM))
+            assert [line for line in lines if shows(line)] == [] and shows("\n".join(lines)) == [], run_id
+            assert ("plain *** end" in lines) is (run_id in printing)
 
 
 def test_no_known_value_is_written_down_on_its_way(app: SimpleNamespace, caplog: pytest.LogCaptureFixture) -> None:

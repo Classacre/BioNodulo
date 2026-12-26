@@ -94,10 +94,14 @@ class ToolContext:
         self._known_from: frozenset[str] = frozenset()
 
     def remember_run(self, run_id: str) -> None:
-        """Hide the credentials of this run from the model for the rest of the turn."""
+        """Hide the credentials of this run from the model for the rest of the turn.
+
+        Call it after what the run says was read, and each time: a run that goes on may start another workflow, with
+        passwords of its own. Reads files, so not on the event loop.
+        """
         credentials_of = getattr(self.run_queue, "credentials_of", None)
-        if callable(credentials_of) and run_id not in self.run_secrets:
-            self.run_secrets[run_id] = credentials_of(run_id)
+        if callable(credentials_of):
+            self.run_secrets[run_id] = self.run_secrets.get(run_id, set()) | credentials_of(run_id)
 
     def known_values(self) -> KnownValues:
         """What is hidden from the model by its value, however a program writes it."""
@@ -560,6 +564,8 @@ async def _explain_last_failure(ctx: ToolContext, **kwargs: Any) -> dict[str, An
     result = (record or {}).get("result") or {}
     failing = _failing_node(result, failed)
     logs = await asyncio.to_thread(_failure_logs, ctx, run_id, failing)
+    # Its error is quoted also when it left no folder to read a log from.
+    await asyncio.to_thread(ctx.remember_run, run_id)
     # run_status and run_error, not status and error: the run's failure is
     # this tool's data, not a failure of the tool itself.
     return {
@@ -1596,10 +1602,10 @@ def _get_run_events(ctx: ToolContext, run_id: str, limit: int | None = 50, **kwa
         count = max(1, min(int(limit) if limit is not None else 50, RUN_EVENT_RETENTION))
     except (TypeError, ValueError):
         count = 50
-    ctx.remember_run(str(run_id))
     stored = queue.get_run_events(run_id, RUN_EVENT_RETENTION)
     if stored is None:
         return {"error": "No durable run store is configured for this queue."}
+    ctx.remember_run(str(run_id))
     events = _chosen_events(stored, count)
     timeline: list[str] = []
     for event in events:
@@ -2442,10 +2448,10 @@ async def _get_run_status(ctx: ToolContext, run_id: str, **kwargs: Any) -> dict[
     queue = ctx.run_queue
     if queue is None:
         return {"error": "No run queue is available in this context."}
-    ctx.remember_run(str(run_id))
     record = queue.get_run(run_id)
     if not record:
         return {"error": f"Run '{run_id}' not found."}
+    await asyncio.to_thread(ctx.remember_run, str(run_id))
     def mapping(value: Any) -> dict[str, Any]:
         return value if isinstance(value, dict) else {}
 
@@ -2492,14 +2498,13 @@ def _read_run_logs(
     # Both ids come from the model, which untrusted paper text can steer.
     try:
         run_dir = safe_run_dir(ctx.runs_dir, str(run_id))
-        node_dir = ensure_within(Path(str(node_id)), run_dir) if node_id else None
+        node_dir = _step_log_dir(run_dir, str(node_id)) if node_id else None
     except ValueError:
         return {"error": "Invalid run or node id."}
     if node_dir == run_dir:
         return {"error": "Invalid run or node id."}
     if not run_dir.is_dir():
         return {"error": f"Run directory not found for '{run_id}'."}
-    ctx.remember_run(name_on_disk(run_dir))
     try:
         line_cap = int(tail) if tail is not None else 100
     except (TypeError, ValueError):
@@ -2525,7 +2530,24 @@ def _read_run_logs(
             found, used = _tail_lines(log_path, line_cap - len(lines), budget)
             budget -= used
             lines[:0] = [f"[{directory.name}/{stream}] {line}" for line in found]
+    ctx.remember_run(name_on_disk(run_dir))
     return {"run_id": run_id, "node_id": node_id, "log_tail": lines}
+
+
+def _step_log_dir(run_dir: Path, node_id: str) -> Path:
+    """The folder a step worked in, as the run's record names it: the one with its own name may hold an older result.
+
+    Raises ValueError for an id that leads out of the run's folder.
+    """
+    own = ensure_within(Path(node_id), run_dir)
+    try:
+        record = json.loads((run_dir / "run_metadata.json").read_text(encoding="utf-8"))
+        folder = record["nodes"][node_id].get("folder")
+        named = isinstance(folder, str) and plain_name_problem(folder) is None
+        return ensure_within(Path(folder), run_dir) if named else own
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        # No record yet, or one a step wrote over.
+        return own
 
 
 #: Bytes read from the end of a run's log files by one read_run_logs call.

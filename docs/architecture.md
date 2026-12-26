@@ -1164,6 +1164,10 @@ around them (`KnownValues` in `bionodulo/core/known_values.py`):
 - what stands under a secret's name in the steps and the parameters of the run,
   with the parameters in the place of `{{ name }}`, and a credential inside
   another value of them (the password of a URL, a token in a command);
+- the same in the workflows that its Sub-Workflow steps run, at any depth. The queue has
+  no record of such an inner run (`<run>_sub_<step>`), so these are read from the
+  `sub_workflow_prepared.json` that the step leaves in its folder before it starts one;
+  and what is known of the runs around it, as its id names them, holds for an inner run;
 - the keys this application keeps: `api_secrets`, those in the user's settings, and
   the variables of its environment whose name is a secret's, or that hold an address
   with a password (`bionodulo/execution/known_credentials.py`).
@@ -1193,7 +1197,8 @@ for this. A person's editor asks without it and shows the log as the step printe
 What can still show: a password that nobody typed into the run and that this application
 does not keep (one a step reads from a file, makes itself or gets over a link from another
 step), where the rules do not recognise it either; a run that was deleted from the history;
-on the website a password that was taken out of the workflow after the run began; and a
+on the website a password that was taken out of the workflow after the run began, and one
+that is typed only into another workflow which a Sub-Workflow step runs; and a
 known value in a form not listed here (hexadecimal, compressed, one letter on each line, a
 word of a log between its two halves).
 
