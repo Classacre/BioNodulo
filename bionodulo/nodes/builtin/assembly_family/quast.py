@@ -39,7 +39,10 @@ class QuastNode(CommandNode):
         "icarus_report",
     )
     REQUIRED_EXECUTABLES = ["quast"]
-    REQUIRED_CONDA_PACKAGES = ["quast"]
+    # QUAST imports distutils when it starts. Python 3.12 dropped that module,
+    # setuptools brings it back, and the Bioconda package does not ask for
+    # setuptools.
+    REQUIRED_CONDA_PACKAGES = ["quast", "setuptools"]
     DOCUMENTATION_URL = "https://github.com/ablab/quast/tree/quast_5.3.0"
     VERSION = "5.3.0"
     GIT_URL = "https://github.com/ablab/quast.git"
@@ -49,7 +52,7 @@ class QuastNode(CommandNode):
     CITATION_TEXT = "QUAST: quality assessment tool for genome assemblies."
     BIOCONDA_VERSION = "5.3.0"
     BIOCONDA_PACKAGE_URL = "https://anaconda.org/bioconda/quast/files?version=5.3.0"
-    CONDA_PACKAGE_CONSTRAINTS = {"quast": BIOCONDA_VERSION}
+    CONDA_PACKAGE_CONSTRAINTS = {"quast": BIOCONDA_VERSION, "setuptools": "80.10.2"}
     PACKAGE_CONSTRAINTS = (f"quast=={BIOCONDA_VERSION}",)
     PACKAGE_CONSTRAINT = PACKAGE_CONSTRAINTS[0]
     UPSTREAM_README = "README.md"

@@ -276,9 +276,11 @@ def test_the_check_also_asks_about_every_environment_with_all_its_nodes(
     assert set(labels) == {f"environment {name} with all its nodes" for name in named}
 
     everything = check.manifests_to_solve(builtin_registry)
-    assert set(everything) == set(check.manifests_of_nodes(builtin_registry)) | set(environments)
+    alone = check.manifests_of_nodes(builtin_registry)
+    beside = check.manifests_beside_common_tools(builtin_registry)
+    assert set(everything) == set(alone) | set(environments) | set(beside)
     for manifest, names in everything.items():
-        assert names == check.manifests_of_nodes(builtin_registry).get(manifest, []) + environments.get(manifest, [])
+        assert names == alone.get(manifest, []) + environments.get(manifest, []) + beside.get(manifest, [])
 
 
 def test_the_check_reads_the_exact_versions_a_manifest_asks_for() -> None:
