@@ -57,7 +57,8 @@ from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
-from bionodulo.core.credentials import is_only_a_mask
+from bionodulo.core.credentials import is_only_a_mask, redact_tree
+from bionodulo.core.older_inputs import held_values, in_two_words, is_empty, older_inputs, told
 from bionodulo.core.paths import plain_name_problem, printable_name
 from bionodulo.workflow.control_flow import body_ordering_links, control_result_inputs, own_result_text
 from bionodulo.workflow.graph import (
@@ -205,7 +206,8 @@ def validate_workflow(
     8. No step that is sure to run holds an address it cannot fetch; one in a
        tool step, which may open it by itself, is a warning.
     9. A number field that holds a text the step refuses, such as "50" from an
-       older workflow, is a warning.
+       older workflow, is a warning, and so are two different values for one
+       input, one of them under a name it had before.
     """
     report, graph, sorted_order = _check_level(workflow, registry, frozenset(extra_parameters), depth=0)
     _report_addresses(report, workflow, registry, parameters, uploaded)
@@ -490,6 +492,7 @@ def _check_level(
             _report_masks(graph, node_id, fed_inputs, report)
             _warn_of_values_without_a_shape(graph, node_id, fed_inputs, report)
             _warn_of_texts_for_numbers(graph, node_id, fed_inputs, report)
+            _warn_of_two_words(graph, node_id, fed_inputs, report)
         required = (graph.input_types(node_id) or {}).get("required", {})
         if not isinstance(required, dict) or not required:
             continue
@@ -500,8 +503,17 @@ def _check_level(
         # the person is stopped here instead of on a paid machine.
         values = graph.values(node_id)
         literal = graph.literal_inputs(node_id)
+        older_names: dict[str, list[str]] = {}
+        for older, entry in older_inputs(graph.node_class(node_id)).items():
+            older_names.setdefault(entry.now, []).append(older)
         for in_name, spec in required.items():
             if in_name in connected:
+                continue
+            # The run takes what stands under an older name of the input.
+            if any(
+                older in connected or not is_empty(literal.get(older, values.get(older)))
+                for older in older_names.get(str(in_name), ())
+            ):
                 continue
             if _is_a_number_without_default(spec):
                 # An empty text is no number: the run refuses the step. What a
@@ -686,6 +698,38 @@ def _warn_of_texts_for_numbers(
                 "and the step refuses it: the run will stop there, unless the workflow goes on after a failed step. "
                 "Enter the number again."
             )
+
+
+class _LinkedValue:
+    """Stands for a value that a link or a port of the subgraph brings."""
+
+    def __repr__(self) -> str:
+        return "what its connection brings"
+
+
+def _warn_of_two_words(
+    graph: WorkflowGraph, node_id: str, fed_inputs: frozenset[tuple[str, str]], report: _Report,
+) -> None:
+    """A warning for each input that the workflow gives two different values, one of them under an older name.
+
+    Only a saved workflow can: a step has one field for one thing, and the
+    editor moves the older value to it when it opens the workflow. The run
+    goes on as it did, and the person reads which of the two it uses.
+    """
+    node_class = graph.node_class(node_id)
+    if node_class is None or not older_inputs(node_class):
+        return
+    fed = {str(link.ref.target_port) for link in graph.incoming.get(node_id, ())}
+    fed |= {name for inner_id, name in fed_inputs if inner_id == node_id}
+    given = graph.run_values(node_id) | {name: _LinkedValue() for name in fed}
+    for held in held_values(node_class, given):
+        if not in_two_words(held):
+            continue
+        shown = redact_tree({held.older: held.value, held.now: held.beside})
+        report.warnings.append(
+            f"Node '{node_id}' ({graph.node_type(node_id)}): {told(held, shown[held.older], shown[held.now])}. "
+            f"Remove '{held.older}' from the workflow, or open it in the editor and save it, to keep one of them."
+        )
 
 
 def _holds_a_text(value: Any) -> bool:

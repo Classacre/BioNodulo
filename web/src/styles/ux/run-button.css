@@ -54,6 +54,7 @@
 }
 .run-split-button.is-running .run-split-main:hover:not(:disabled) {
   background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  color: var(--danger-text);
 }
 .run-split-button.is-running .run-split-toggle {
   box-shadow: none !important;

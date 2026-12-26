@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
+
 from .adapter import (
     DELIMITER_MODES,
     OUTPUT_TYPES,
@@ -44,6 +46,7 @@ class MergeTablesNode(PythonDataTransformNode):
     RETURN_NAMES = ("merged_table",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/csv.html"
     CACHE_VERSION = "2.0.0-cells-as-they-are"
+    OLDER_INPUTS = {"right_suffix": OlderInput("suffix_b", ("STRING", {"default": ""}), always=True)}
     UPSTREAM_SOURCE = "Lib/csv.py; ordered dict insertion semantics"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
@@ -69,10 +72,6 @@ class MergeTablesNode(PythonDataTransformNode):
                 "delimiter": (list(DELIMITER_MODES), {"default": "auto"}),
                 "suffix_a": ("STRING", {"default": "_a", "advanced": True}),
                 "suffix_b": ("STRING", {"default": "_b", "advanced": True}),
-                "right_suffix": (
-                    "STRING",
-                    {"default": "", "advanced": True, "description": "Backward-compatible suffix_b alias"},
-                ),
                 "output_type": (list(OUTPUT_TYPES), {"default": "AUTO"}),
             },
             "hidden": {},
@@ -107,8 +106,7 @@ class MergeTablesNode(PythonDataTransformNode):
         join_type = str(kwargs.get("join_type", "inner"))
         key_a, key_b = ("", "") if join_type == "cross" else self.resolve_join_keys(kwargs, fields_a, fields_b)
         suffix_a = str(kwargs.get("suffix_a", "_a"))
-        compatibility_suffix = str(kwargs.get("right_suffix", "") or "")
-        suffix_b = compatibility_suffix or str(kwargs.get("suffix_b", "_b"))
+        suffix_b = str(kwargs.get("suffix_b", "_b"))
         left_names, right_names = self.output_name_maps(fields_a, fields_b, key_a, key_b, suffix_a, suffix_b)
         output_fields = [*left_names.values(), *right_names.values()]
         if len(output_fields) != len(set(output_fields)):

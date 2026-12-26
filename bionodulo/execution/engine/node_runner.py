@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bionodulo.core.credentials import redact_error_text
+from bionodulo.core.older_inputs import older_inputs
 from bionodulo.execution.engine import control_flow
 from bionodulo.execution.engine.artifacts import (
     collect_previews,
@@ -43,11 +44,12 @@ from bionodulo.execution.engine.inputs import (
     inputs_without_a_value,
     missing_input_reason,
     note_ignored_run_plumbing,
+    note_older_names,
     refuse_app_files,
     resolve_file_paths,
     resolve_inputs,
+    values_for_step,
     with_defaults,
-    without_empty_numbers,
 )
 from bionodulo.execution.engine.mute_bypass import (
     announce_skip,
@@ -148,7 +150,7 @@ async def execute_node(
     if node_class is not None and hasattr(node_class, "run"):
         # The params of a node without inputs stand in the inputs as well, so
         # what prepare_node left out of the params is left out here again.
-        kwargs = without_empty_numbers(node_class, {**inputs, **ctx.params})
+        kwargs = values_for_step(node_class, {**inputs, **ctx.params})
         hidden_inputs = declared_hidden_inputs(node_class)
         kwargs = {
             k: v
@@ -687,7 +689,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
     if state.hidden_inputs:
         declared = declared_hidden_inputs(node_class)
         params.update({name: value for name, value in state.hidden_inputs.items() if name in declared})
-    step.params = threads_for_pass(node_class, without_empty_numbers(node_class, params))
+    step.params = threads_for_pass(node_class, values_for_step(node_class, params))
 
     missing = inputs_without_a_value(node_class, step.params)
     if missing:
@@ -761,6 +763,9 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
         # A step of the run's own graph starts a record; one inside a subgraph adds to that subgraph's.
         finished_steps=state.finished_steps if state.finished_steps is not None else FinishedSteps(state.stored_before),
     )
+    if older_inputs(node_class):
+        # Without its class: the values the workflow holds, and none of the type's defaults.
+        note_older_names(step.ctx, node_class, with_defaults(node, step.inputs, None, plan.workflow_parameters))
     return None
 
 
