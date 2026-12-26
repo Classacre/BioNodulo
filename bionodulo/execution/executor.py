@@ -212,8 +212,8 @@ class WorkflowExecutor:
             _started_by: Internal — the context of the Sub-Workflow step
                 whose work this run is. It is a run of its own, with an id
                 and a folder beside the other run's; its record says which
-                step began it, and its events are told apart from those of
-                the run around it.
+                step began it. The step's *emit* tells its events apart from
+                those of the run around it (``emit_from_own_run``).
 
         Returns:
             Execution result dict with ``status``, ``outputs``, ``previews``,

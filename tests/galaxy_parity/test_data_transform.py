@@ -745,7 +745,7 @@ def test_collection_column_join_exposes_galaxy_metadata_without_citations() -> N
     assert info["input"]["required"]["input_tabular"][0] == "JSON"
     assert info["input"]["required"]["input_tabular"][1]["is_list"] is True
     assert info["input"]["optional"]["identifier_column"][1]["default"] == 1
-    assert info["input"]["optional"]["identifier_column"][1]["min"] == 0
+    assert info["input"]["optional"]["identifier_column"][1]["min"] == 1
     assert info["input"]["optional"]["has_header"][1]["default"] == 0
     assert info["input"]["optional"]["old_col_in_header"][1]["default"] is True
     assert info["input"]["optional"]["fill_char"][1]["default"] == "."
@@ -829,8 +829,8 @@ def test_collection_column_join_renders_script_outputs_and_validation(tmp_path: 
     ]
     assert node_class.VALIDATE_INPUTS({}) == "at least two input_tabular files are required"
     assert node_class.VALIDATE_INPUTS({"input_tabular": ["one.tsv"]}) == "at least two input_tabular files are required"
-    assert node_class.VALIDATE_INPUTS({"input_tabular": ["one.tsv", "two.tsv"], "identifier_column": -1}) == (
-        "identifier_column must be greater than or equal to 0"
+    assert node_class.VALIDATE_INPUTS({"input_tabular": ["one.tsv", "two.tsv"], "identifier_column": 0}) == (
+        "identifier_column must be greater than or equal to 1"
     )
     assert node_class.VALIDATE_INPUTS({"input_tabular": ["one.tsv", "two.tsv"], "has_header": -1}) == (
         "has_header must be greater than or equal to 0"
