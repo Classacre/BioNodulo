@@ -276,6 +276,7 @@ const es = {
   palettes: {
     light: 'Claro',
     dark: 'Oscuro',
+    fluorescence: 'Fluorescencia',
     bionodulo: 'BioNodulo',
     clinical: 'Clínica',
     field: 'Estación de campo',
@@ -291,6 +292,7 @@ const es = {
     descriptions: {
       light: 'Tema claro neutro de BioNodulo.',
       dark: 'Tema oscuro neutro de BioNodulo.',
+      fluorescence: 'Brilla sobre petróleo oscuro, como una preparación teñida.',
       bionodulo: 'Tema predeterminado de banco de trabajo en verde azulado.',
       clinical: 'Tema clínico de alto contraste para estación de trabajo.',
       field: 'Tema verde para investigación de campo.',

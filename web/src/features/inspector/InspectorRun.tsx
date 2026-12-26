@@ -17,7 +17,6 @@ import { NodeRunOutputs } from '../runFeedback/NodeRunResult';
 import { nodeResultAtomFamily, type NodeResult } from '../runFeedback/runResults';
 import { copyText, runNodeStateLabel, runSkipReasonLabel, type RunNodeState } from '../runs/runDetail';
 import { logIndexAtom } from '../../state/logs';
-import { foreignRunIdsAtom } from '../../state/runs';
 import type { LogEntry } from '../../types';
 import { formatClock, formatDuration } from '../../utils/runTime';
 import '../../i18n/locales/en-surfaces/inspector';
@@ -108,12 +107,10 @@ export default function InspectorRun({ nodeId, localEngine }: InspectorRunProps)
     [nodeId],
   );
   const nodeLines = useAtomValue(nodeLinesAtom);
-  // Another open workflow can use this node id; its runs' lines are not this node's.
-  const foreignRuns = useAtomValue(foreignRunIdsAtom);
   const runId = result?.runId;
   const buffered = useMemo(
-    () => (runId && !foreignRuns.has(runId) ? nodeLines.filter(line => line.run_id === runId) : NO_LINES),
-    [nodeLines, runId, foreignRuns],
+    () => (runId ? nodeLines.filter(line => line.run_id === runId) : NO_LINES),
+    [nodeLines, runId],
   );
   const finished = Boolean(result && result.status !== 'running');
   const engineLines = useEngineLines(runId ?? '', nodeId, Boolean(runId) && localEngine && finished && buffered.length === 0);

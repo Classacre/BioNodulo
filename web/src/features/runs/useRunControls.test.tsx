@@ -10,10 +10,14 @@ import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointAtom } from '../../s
 import { canvasRunScopeAtom, getRuns, olderRunsAtom, setRuns } from '../../state/runs';
 import type { RunRecord, Workflow } from '../../types';
 import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
+import { runFeedback } from '../runFeedback/runFeedback';
 import { QueueModeRunner } from './QueueModeRunner';
+import { revealRunAtom } from './runDetail';
 import { useRunControls, type RunControlsInput } from './useRunControls';
 
 const submission = vi.hoisted(() => ({ submitWorkflowRun: vi.fn(async () => ['run-1']) }));
+const located = vi.hoisted(() => ({ locateNode: vi.fn(async () => true) }));
+vi.mock('../issues/locateNode', () => located);
 vi.mock('./runSubmission', async importOriginal => ({ ...(await importOriginal<typeof import('./runSubmission')>()), ...submission }));
 
 const store = getDefaultStore();
@@ -108,6 +112,30 @@ describe('the run controls', () => {
     const workflow = flow('Painted');
     renderHook(() => useRunControls(input({ workflow })));
     expect(store.get(canvasRunScopeAtom)).toMatchObject({ workflow, editorMode: false });
+  });
+
+  it('point a run message at a step only for a run of the open tab, and at the Runs panel for one of a copied tab', () => {
+    const record = (run_id: string, workflow_id?: string): RunRecord => ({
+      run_id, workflow_id, workflow_name: 'Flow', status: 'completed', node_statuses: [{ node_id: 'step', status: 'completed' }],
+      execution_plan: ['step'], node_outputs: {}, previews: {}, artifacts: {},
+    });
+    const setHost = vi.spyOn(runFeedback, 'setHost');
+    renderHook(() => useRunControls(input()));
+    const host = setHost.mock.lastCall![0]!;
+    setHost.mockRestore();
+    act(() => setRuns([record('of-a-program'), record('of-the-copy', 'wf-copy'), record('own', 'wf')]));
+
+    for (const show of [host.showResults, (runId: string) => host.showNode('step', runId)]) {
+      located.locateNode.mockClear();
+      act(() => show('own'));
+      expect(located.locateNode).toHaveBeenCalledExactlyOnceWith({ nodeId: 'step' });
+      for (const runId of ['of-the-copy', 'of-a-program']) {
+        act(() => show(runId));
+        expect(store.get(revealRunAtom)).toMatchObject({ runId });
+      }
+      expect(located.locateNode).toHaveBeenCalledOnce();
+    }
+    act(() => setRuns([]));
   });
 });
 

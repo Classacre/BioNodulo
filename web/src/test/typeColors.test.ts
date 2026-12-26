@@ -49,7 +49,7 @@ describe('type colours', () => {
 
 describe('the ring of a free port', () => {
   it('stands out 3:1 from the node and the canvas around it in every built-in palette, for every type colour', () => {
-    expect(BUILT_IN_PALETTES).toHaveLength(6);
+    expect(BUILT_IN_PALETTES).toHaveLength(7);
     const misses: string[] = [];
     for (const palette of BUILT_IN_PALETTES) {
       const mode = palette.mode ?? 'light';

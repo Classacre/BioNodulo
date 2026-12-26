@@ -220,6 +220,7 @@ export interface RunRecord {
   /** Parameters of each node when the run was submitted, to tell a result from an edited node. */
   node_params_hash?: Record<string, string>;
   execution_plan: string[];
+  /** By step id; a step inside a subgraph by the ids of the subgraphs around it and its own ("sub/plot"). */
   previews: Record<string, string>;
   /** Which step showed each preview an event told of: its id behind the subgraphs, loop passes and branches it runs in. */
   preview_places?: Record<string, string>;
