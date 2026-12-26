@@ -232,12 +232,14 @@ async def get_run_logs(
         for note in (raw_ignored if isinstance(raw_ignored, list) else [])
         if isinstance(note, dict) and note.get("node_id") and note.get("message")
     }
-    # Lines a step wrote to its log when it ended: which step a loop or a
-    # try/catch took as its result, and what a subgraph's inner run kept
-    # (a bypassed node, a warning), on the subgraph node on the canvas.
+    # Lines a step wrote to its log: which step a loop or a try/catch took as
+    # its result, why a stored result was not used, and what a subgraph's inner
+    # run kept (a bypassed node, a warning), on the subgraph node on the canvas.
     node_notes: dict[str, list[dict[str, Any]]] = {}
-    raw_result_steps = meta.get("result_steps")
-    for note in raw_result_steps if isinstance(raw_result_steps, list) else []:
+    raw_step_notes = [
+        note for key in ("result_steps", "made_again") if isinstance(raw := meta.get(key), list) for note in raw
+    ]
+    for note in raw_step_notes:
         if isinstance(note, dict) and note.get("node_id") and note.get("message"):
             node_notes.setdefault(str(note["node_id"]), []).append({
                 "node_id": str(note["node_id"]),

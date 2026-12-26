@@ -82,6 +82,7 @@ def test_run_logs_keep_a_note_of_a_step_without_a_section(monkeypatch, tmp_path)
         {"node_id": "node_a", "step": "x", "message": "node_a takes x"},
         {"node_id": "inner_loop", "step": "y", "message": "inner_loop takes y"},
     ]
+    meta["made_again"] = [{"node_id": "node_a", "message": "Runs again, because out.txt is gone"}]
     meta["subgraph_notes"] = [
         {"subgraph_path": "node_a.deep", "node_id": "t", "level": "warn", "message": "deep warning"},
         {"subgraph_path": "", "node_id": "t", "level": "info", "message": "a note without a path is dropped"},
@@ -95,9 +96,10 @@ def test_run_logs_keep_a_note_of_a_step_without_a_section(monkeypatch, tmp_path)
         ("engine", "info", "Workflow started (1 nodes)"),
         ("node_a", "info", "Node completed"),
         ("node_a", "info", "node_a takes x"),
+        ("node_a", "info", "Runs again, because out.txt is gone"),
         ("node_a", "warn", "deep warning"),
         ("inner_loop", "info", "inner_loop takes y"),
         ("engine", "success", "Workflow completed"),
     ]
-    assert body["logs"][3]["subgraph_path"] == "node_a.deep"
-    assert body["logs"][3]["inner_node_id"] == "t"
+    assert body["logs"][4]["subgraph_path"] == "node_a.deep"
+    assert body["logs"][4]["inner_node_id"] == "t"

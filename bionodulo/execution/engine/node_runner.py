@@ -782,7 +782,10 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
         typed=state.typed,
     )
     if step.marker is None and not_whole is not None:
-        step.ctx.log("info", f"Runs again, because its stored result is not whole: {not_whole}")
+        message = f"Runs again, because its stored result is not whole: {not_whole}"
+        step.ctx.log("info", message)
+        # The stored log of the run says it as well.
+        state.run_metadata.setdefault("made_again", []).append({"node_id": node_id, "message": message})
     if older_inputs(node_class):
         # Without its class: the values the workflow holds, and none of the type's defaults.
         note_older_names(step.ctx, node_class, with_defaults(node, step.inputs, None, plan.workflow_parameters))

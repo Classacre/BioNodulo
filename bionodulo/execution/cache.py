@@ -21,6 +21,7 @@ from typing import Any, BinaryIO, Collection, Sequence
 from diskcache import Cache as DiskCache
 
 from bionodulo.core.credentials import redact_tree
+from bionodulo.core.paths import leads_elsewhere
 from bionodulo.provenance.workflow_embed import SIDECAR_ENDING, embedded_workflow_span
 
 # A directory given as an input is fingerprinted by a manifest of what it
@@ -389,14 +390,14 @@ def _exists(path: str) -> bool:
         return False
 
 
-def _files_below(folder: str, own: Collection[str]) -> dict[str, tuple[str, os.stat_result]]:
-    """Every file and link below *folder* by its name there, with its path and what lstat says of it.
+def _files_below(folder: str, own: Collection[str]) -> dict[str, tuple[str, os.stat_result | None]]:
+    """Every file and link below *folder* by its name there, with its path and, for a file, its size and time.
 
     What a run adds beside its results at its end (``<name>.bionodulo.json``)
     is no part of them, an empty sub-folder is none that a checkpoint could
     keep, and the files in *own* are outputs that are noted themselves.
     """
-    found: dict[str, tuple[str, os.stat_result]] = {}
+    found: dict[str, tuple[str, os.stat_result | None]] = {}
     pending = [("", folder)]
     while pending:
         inside, directory = pending.pop()
@@ -410,7 +411,9 @@ def _files_below(folder: str, own: Collection[str]) -> dict[str, tuple[str, os.s
             if entry.name.endswith(SIDECAR_ENDING) and entry.name.removesuffix(SIDECAR_ENDING) in names:
                 continue
             try:
-                if entry.is_dir(follow_symlinks=False):
+                if leads_elsewhere(entry):
+                    found[inside + entry.name] = entry.path, None
+                elif entry.is_dir(follow_symlinks=False):
                     pending.append((f"{inside}{entry.name}/", entry.path))
                 elif os.path.normcase(entry.path) not in own:
                     found[inside + entry.name] = entry.path, entry.stat(follow_symlinks=False)
@@ -471,7 +474,7 @@ def files_of_result(outputs: dict[str, Any]) -> str:
     for path in sorted(paths.values(), key=os.path.isdir):  # Files first: they are named by the step itself.
         if os.path.isdir(path):
             noted[path] = {
-                name: _linked(place) if stat.S_ISLNK(status.st_mode) else notes.of(place, status, is_output=False)
+                name: _linked(place) if status is None else notes.of(place, status, is_output=False)
                 for name, (place, status) in sorted(_files_below(path, own).items())
             }
         else:
@@ -504,16 +507,20 @@ def why_not_whole(marker: dict[str, Any], *, trust_times: bool = True) -> str | 
     changed: list[str] = []
     added: list[str] = []
 
-    def compare(path: str, before: _Noted, status: os.stat_result) -> None:
-        if stat.S_ISLNK(status.st_mode):
+    def compare(path: str, before: _Noted, status: os.stat_result | None) -> None:
+        if status is None:
             same = _linked(path) == before
         else:
             same = len(before) == 3 and _is_the_same(path, before, status, trust_times)
         if not same:
             changed.append(path)
 
+    try:
+        noted = json.loads(zlib.decompress(base64.b64decode(record)))
+    except (ValueError, TypeError, zlib.error):
+        return "the note of its files cannot be read"
     own = frozenset(paths)
-    for path, before in json.loads(zlib.decompress(base64.b64decode(record))).items():
+    for path, before in noted.items():
         if isinstance(before, dict):
             now = _files_below(path, own)
             gone += [os.path.join(path, *name.split("/")) for name in before if name not in now]

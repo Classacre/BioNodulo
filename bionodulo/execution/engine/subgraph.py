@@ -173,6 +173,7 @@ def emit_from_own_run(ctx: ExecutionContext) -> Callable[[str, dict[str, Any]], 
 INNER_LOG_NOTES = (
     ("bypassed", "info"),
     ("result_steps", "info"),
+    ("made_again", "info"),
     ("ignored_run_plumbing", "warn"),
     ("warnings", "warn"),
 )

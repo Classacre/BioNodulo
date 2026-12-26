@@ -164,6 +164,8 @@ async def test_a_stored_folder_somebody_changed_is_made_again_and_the_log_says_w
     said = [line for line in runs.log if "stored result" in line]
     assert len(said) == 1 and said[0].startswith("split: Runs again, because its stored result is not whole: ")
     assert reason in said[0]
+    record = json.loads(runs.folder("second", "run_metadata.json").read_text(encoding="utf-8"))
+    assert [f"{note['node_id']}: {note['message']}" for note in record["made_again"]] == said
     assert second["node_results"]["split"]["cache_key"] == first["node_results"]["split"]["cache_key"]
 
     third = await runs.run("third", FOLDER)
@@ -211,6 +213,8 @@ async def test_a_step_inside_a_group_is_judged_like_any_other(tmp_path: Path) ->
     second = await runs.run("second", {"nodes": [group], "edges": []})
     assert second["outputs"]["g"]["sum"] == 100
     assert any(line.startswith("split: Runs again") for line in runs.log)
+    notes = json.loads(runs.folder("second", "run_metadata.json").read_text(encoding="utf-8"))["subgraph_notes"]
+    assert [(note["host"], note["node_id"]) for note in notes if "Runs again" in note["message"]] == [("g", "split")]
 
 
 # ---------------------------------------------------------------------------
@@ -312,6 +316,11 @@ def test_after_a_restore_the_content_decides_and_not_the_time(tmp_path: Path) ->
     assert why_not_whole(marker, trust_times=False) == f"{path} is not as the step left it"
 
 
+@pytest.mark.parametrize("files", ["", "no base64!", "bm90IHBhY2tlZA==", 7])
+def test_a_note_that_cannot_be_read_does_not_stop_the_run(files: Any) -> None:
+    assert why_not_whole({"outputs": {}, "files": files}) == "the note of its files cannot be read"
+
+
 def test_the_reason_names_a_few_files_and_counts_the_rest(tmp_path: Path) -> None:
     for number in range(9):
         (tmp_path / f"{number}.txt").write_text("x", encoding="utf-8")
@@ -343,6 +352,20 @@ def test_a_link_in_a_folder_counts_with_where_it_leads(tmp_path: Path) -> None:
     assert why_not_whole(marker) == f"{folder / 'all'} is not as the step left it"
     (folder / "all").unlink()
     assert why_not_whole(marker) == f"{folder / 'all'} is gone"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="junctions exist on Windows")
+def test_a_junction_that_leads_back_is_not_walked(tmp_path: Path) -> None:
+    import _winapi
+
+    folder = tmp_path / "out"
+    folder.mkdir()
+    (folder / "made.txt").write_text("made", encoding="utf-8")
+    _winapi.CreateJunction(str(tmp_path), str(folder / "back"))
+    marker = _marker({"out": str(folder)})
+    assert why_not_whole(marker) is None
+    (folder / "back").rmdir()
+    assert why_not_whole(marker) == f"{folder / 'back'} is gone"
 
 
 # ---------------------------------------------------------------------------
