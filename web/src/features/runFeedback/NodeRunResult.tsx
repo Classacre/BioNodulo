@@ -7,8 +7,7 @@ import { memo, useState } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { htmlPreviewStateAtom, openLightboxAtom } from '../../state/lightboxAtoms';
-import { appPath } from '../../utils/appBase';
-import { previewKindForPath } from '../../utils/nodePreview';
+import { previewKindForPath, previewUrl } from '../../utils/nodePreview';
 import { paramLabel } from '../../utils/paramLabels';
 import type { NodeOutputValue } from '../../types';
 import {
@@ -76,7 +75,7 @@ function OutputRow({ nodeId, name, value, result, nodePaths, copied, onCopy }: {
         onCopy(name, text);
         return;
       }
-      const src = appPath(`/api/previews/${result.runId}/${nodeId}?path=${encodeURIComponent(preview)}`);
+      const src = previewUrl({ runId: result.runId, nodeId, path: preview, retry: result.previewRetry });
       const filename = fileName(preview);
       if (previewKindForPath(preview) === 'image') openLightbox({ images: [{ src, alt: filename, filename }], index: 0 });
       else setHtmlPreview({ src, filename });

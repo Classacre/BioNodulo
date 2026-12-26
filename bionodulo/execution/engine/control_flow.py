@@ -235,6 +235,7 @@ class BodyRunner:
             event_tags=tags,
             hidden_inputs=state.hidden_inputs if hidden is None else hidden,
             node_records={},
+            folder_numbers={},
         )
 
     def open_pass(self, number: int, value: Any, loop_state: dict[str, Any]) -> RunState:
@@ -753,9 +754,10 @@ async def execute_try_catch_node(
     retry_count = 0
 
     while True:
+        previews: list[dict[str, Any]] = []
         try:
             try_result, because = await run_try_catch_branch(
-                state, ctx, "try", try_value, bodies.get("try"), f"try-{retry_count + 1}"
+                state, ctx, "try", try_value, bodies.get("try"), f"try-{retry_count + 1}", previews
             )
             phase = await execute_try_catch_phase(
                 executor,
@@ -802,6 +804,7 @@ async def execute_try_catch_node(
             if flow_phase == "retrying":
                 retry_count = int(outputs.get("retry_count", retry_count + 1) or 0)
                 try_value = outputs.get("try")
+                previews.clear()  # The next attempt shows its own.
                 continue
 
             if flow_phase == "catching":
@@ -826,7 +829,7 @@ async def execute_try_catch_node(
                     ) from exc
                 try:
                     catch_result, because = await run_try_catch_branch(
-                        state, ctx, "catch", outputs.get("catch"), bodies.get("catch"), "catch"
+                        state, ctx, "catch", outputs.get("catch"), bodies.get("catch"), "catch", state.previews
                     )
                 except EnvironmentMissingError as refused:
                     if failure is EnvironmentMissingError:
@@ -850,6 +853,8 @@ async def execute_try_catch_node(
                 return without_result(caught, "output", because) if catch_result is NO_RESULT else caught
 
             raise failure(str(outputs.get("error_info", try_error) or try_error))
+        finally:
+            state.previews.extend(previews)
 
 
 async def execute_try_catch_phase(
@@ -885,10 +890,11 @@ async def run_try_catch_branch(
     branch_value: Any,
     body: Body | None,
     branch_run_id: str,
+    previews: list[dict[str, Any]],
 ) -> tuple[Any, str]:
     """Run *body*, one branch of a try/catch node, once. A failure in it is raised.
 
-    Returns what the branch handed back, and, when that is ``NO_RESULT``,
+    What its nodes have to show is added to *previews*. Returns what the branch handed back, and, when that is ``NO_RESULT``,
     the mute or bypass that is the reason ("" when none is). A branch
     without nodes (no *body*) hands *branch_value* back.
     """
@@ -903,6 +909,7 @@ async def run_try_catch_branch(
         {branch_name: branch_value},
         {"try_catch_parent": ctx.node_id, "branch": branch_name},
     )
+    region.previews = previews
     await runner.run(region)
     result = runner.returned(region, return_ports)
     return result, runner.kept_back_by(region, return_ports) if result is NO_RESULT else ""

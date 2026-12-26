@@ -28,6 +28,8 @@ from bionodulo.core.credentials import redact_error_text
 from bionodulo.execution.engine import control_flow
 from bionodulo.execution.engine.artifacts import (
     collect_previews,
+    folder_name,
+    later_folder,
     make_step_folder,
     record_run_event,
     registered_previews,
@@ -298,6 +300,7 @@ async def run_one_node(
             )
             if isinstance(exc, NodeMemoryError):
                 apply_memory_escalation(executor.run_store, ctx, policy, next_attempt)
+            ctx.forget_previews()
             staged = await _start_clean(ctx, node, attempts, staged)
             delay = retry_delay(policy, attempts)
             if delay > 0 and not ctx.cancel_event.is_set():
@@ -747,9 +750,31 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
         workflow_env=plan.workflow_env,
         scope_tags=state.scope_tags(node_id),
         # A step of the run's own graph starts a record; one inside a subgraph adds to that subgraph's.
-        finished_steps=state.finished_steps if state.finished_steps is not None else FinishedSteps(),
+        finished_steps=state.finished_steps if state.finished_steps is not None else FinishedSteps(state.stored_before),
     )
     return None
+
+
+def _leave_stored_files_alone(state: RunState, step: NodeStep) -> None:
+    """Have a step that is about to run work beside the files a stored result leads to, not among them.
+
+    The step may have finished in its folder before: in an earlier attempt of
+    the subgraph around it, or before the run's machine was reclaimed. When it
+    runs again, its key is another one or it has none, and the older result
+    stays good for its own key. A subgraph, loop or try/catch node keeps its
+    folder, because the steps inside it are each asked for themselves.
+    """
+    ctx, number = step.context(), 1
+    if ctx.finished_steps.is_free(ctx.node_dir):
+        return
+    older = ctx.node_dir
+    taken = {str(node_id).casefold() for node_id in state.plan.all_nodes}
+    while not ctx.finished_steps.is_free(ctx.node_dir):
+        number += 1
+        if folder_name(step.node_id, number).casefold() not in taken:
+            ctx.node_dir = make_step_folder(state.run_root, step.node_id, number)
+    state.folder_numbers[step.node_id] = number
+    ctx.log("info", f"Runs in {ctx.node_dir.name}, because a stored result still uses the files in {older.name}")
 
 
 async def replay_cache_hit(state: RunState, step: NodeStep, marker: dict[str, Any]) -> NodeOutcome:
@@ -767,24 +792,30 @@ async def replay_cache_hit(state: RunState, step: NodeStep, marker: dict[str, An
         NODE_CACHE_HIT,
         {"run_id": run_id, "node_id": node_id, "cache_key": step.cache_key, "outputs": cached_outputs},
     )
+    # The files can be those of an earlier attempt that worked beside a still
+    # older result: whoever looks for them by the record needs to know.
+    folder = later_folder(state.run_root, node_id, cached_outputs, state.plan.all_nodes)
     state.record_node(
         node_id,
         {"status": "cached", "cache_key": step.cache_key, "outputs": cached_outputs},
         cache_key=step.cache_key,
         started_at=step.started_at,
+        **({"folder": folder} if folder else {}),
     )
     # Replay pointer: a cached node materialises no files under this run,
     # so consumers that scan the run tree (campaign results, audits) see an
     # empty folder for a fully replayed branch. A small pointer file records
-    # where the real outputs live without copying them.
-    try:
-        ctx.node_dir.mkdir(parents=True, exist_ok=True)
-        (ctx.node_dir / "replay.json").write_text(
-            json.dumps({"cache_key": step.cache_key, "outputs": cached_outputs}, sort_keys=True),
-            encoding="utf-8",
-        )
-    except OSError:
-        logger.debug("replay pointer not written for %s", node_id, exc_info=True)
+    # where the real outputs live without copying them. A folder with the
+    # files of a stored result is not empty, and nothing is added to it.
+    if ctx.finished_steps.is_free(ctx.node_dir):
+        try:
+            ctx.node_dir.mkdir(parents=True, exist_ok=True)
+            (ctx.node_dir / "replay.json").write_text(
+                json.dumps({"cache_key": step.cache_key, "outputs": cached_outputs}, sort_keys=True),
+                encoding="utf-8",
+            )
+        except OSError:
+            logger.debug("replay pointer not written for %s", node_id, exc_info=True)
     # Durable progress record: a healthy run must leave evidence in the run
     # events, not just workspace files. Live-only events made a 15 hour
     # field run indistinguishable from a hang.
@@ -806,6 +837,8 @@ async def run_node(state: RunState, step: NodeStep) -> dict[str, Any]:
         return await control_flow.execute_loop_node(state, ctx, step.node, step.inputs)
     if executes_try_catch_branches(step.node_class):
         return await control_flow.execute_try_catch_node(state, ctx, step.node, step.inputs)
+    if not is_subgraph_node(step.node):
+        _leave_stored_files_alone(state, step)
     policy = retry_policy_for_node(node_id, upstream_node_ids(node_id, plan.upstream_of), state.run_metadata)
     return await run_one_node(ctx, step.node, step.inputs, policy)
 
