@@ -21,7 +21,6 @@ from bionodulo.execution.cache import directory_input_roles, lies_in_a_step, wri
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.node_policy import declared_input_types, error_output_ports, node_class_for
 from bionodulo.execution.errors import NodeCancelledError
-from bionodulo.nodes.packed_files import packed_files_in
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target_port
 
 logger = logging.getLogger(__name__)
@@ -622,6 +621,9 @@ def files_brought_in(
     written. A folder the step writes to, and a plain text whose name says it
     is such a place, are no files that were brought in.
     """
+    # Imported here: reading a plan takes this module and loads nothing of the nodes.
+    from bionodulo.nodes.packed_files import packed_files_in
+
     runs = os.path.normcase(os.path.abspath(workspace_dir / "runs"))
     given = {name: value for name, value in values.items() if not str(name).startswith("_")}
     try:
