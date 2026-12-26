@@ -72,6 +72,15 @@ A step in a named environment finds only the programs of its own packages, not
 those another step of the workflow brought. A program its command calls belongs
 to the packages the node names.
 
+The solver cannot see what a Python tool imports. Python 3.12 dropped
+`distutils`, and only setuptools has it still; `pkg_resources` comes with
+setuptools below 81. A node whose tool imports one of them when it starts names
+`setuptools` in `REQUIRED_CONDA_PACKAGES`, as QUAST, Medaka, Kleborate, HybPiper
+and EukRep do. The shared version still has both modules; a tool on a Python too
+old for that version pins `"setuptools": "<81"` in its environment.
+`tests/environments/test_python_tools_find_setuptools.py` holds the nodes to what
+each tool imports, and lists the tools whose own package already sees to it.
+
 So, to give a node another release of its tool:
 
 1. Name that version in one of the fields above.
@@ -121,7 +130,10 @@ weekly check.
 whether every node can get its packages, and whether every named environment
 can be installed with all of its nodes in one workflow, and whether the tools of
 the common environment stand beside samtools and bcftools, and records the
-package names, the exact versions and those answers; the tests in
+package names, the exact versions and those answers. It also reads the source
+of a Python tool's release that `tests/fixtures/python_tool_imports.json` does
+not know yet, and names a tool whose environment lacks a module the tool imports
+when it starts. The tests in
 `tests/environments/` hold every node to them without a network, and the weekly
 `audit.yml` runs the same check. An environment the solver has not been asked
 about is offered for `linux-64` only, so a pin added here takes nothing away on

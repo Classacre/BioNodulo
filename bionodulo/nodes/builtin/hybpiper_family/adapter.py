@@ -10,7 +10,9 @@ class _HybPiperContract(ToolsIUCCommandContract):
 
     LEGACY_NODE_ID = "hybpiper"
     DISPLAY_NAME = "HybPiper"
-    REQUIRED_CONDA_PACKAGES = ["hybpiper"]
+    # HybPiper imports pkg_resources when it starts (hybpiper/assemble.py), and
+    # its Bioconda package does not ask for setuptools, which has it.
+    REQUIRED_CONDA_PACKAGES = ["hybpiper", "setuptools"]
     CATEGORY = "phylogeny"
     DESCRIPTION = "Analyse targeted sequence capture data with HybPiper."
     SEARCH_ALIASES = [

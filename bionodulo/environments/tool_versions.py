@@ -144,7 +144,10 @@ TOOL_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
     "control-freec": {"control-freec": "==11.6"},
     "crossmap": {"crossmap": "==0.7.3"},
     "das-tool": {"das_tool": "==1.1.7"},
-    "eukrep": {"eukrep": "==0.6.7"},
+    # setuptools 81 dropped pkg_resources, which EukRep imports. With the app's
+    # 80.10.2 the solver takes an older build of EukRep on Python 3.13, because
+    # the newest build and its scikit-learn stand on Python 3.6.
+    "eukrep": {"eukrep": "==0.6.7", "setuptools": "<81"},
     # bx-python 0.7.1 has no build above Python 2.7.
     "extract-genomic-dna": {"bx-python": "==0.7.1", "python": "2.7.*"},
     "fastani": {"fastani": "==1.3"},
@@ -160,9 +163,13 @@ TOOL_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
     "gtftobed12": {"ucsc-gtftogenepred": "==357", "ucsc-genepredtobed": "==357"},
     "heinz": {"heinz": "==2.0"},
     "htseq": {"htseq": "==2.1.2"},
-    "hybpiper": {"hybpiper": "==2.1.6"},
+    # HybPiper imports Bio.Align.Applications when it starts; Biopython 1.86 dropped it.
+    "hybpiper": {"hybpiper": "==2.1.6", "biopython": "<1.86"},
     "hyphy": {"hyphy": "==2.5.96"},
-    "kleborate": {"kleborate": "==2.3.2", "kaptive": "==2.0.6"},
+    # Kleborate imports pkg_resources, which setuptools 81 dropped. It needs
+    # Biopython below 1.78, which ends at Python 3.8, and the app's setuptools
+    # 80.10.2 needs a newer Python.
+    "kleborate": {"kleborate": "==2.3.2", "kaptive": "==2.0.6", "setuptools": "<81"},
     "krakentools": {"krakentools": "==1.2.1"},
     "krona-2-7": {"krona": "==2.7.1"},
     "magicblast": {"magicblast": "==1.7.0"},
@@ -173,6 +180,8 @@ TOOL_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
     "miniasm": {"miniasm": "==0.3_r179"},
     "modeltest-ng": {"modeltest-ng": "==0.1.7"},
     "nonpareil": {"nonpareil": "==3.5.5"},
+    # Panaroo imports Bio.Align.Applications when it starts; Biopython 1.86 dropped it.
+    "panaroo": {**TOOLS_APART_FROM_SAMTOOLS["panaroo"], "biopython": "<1.86"},
     "pbsv": {"pbsv": "==2.10.0"},
     "pear": {"pear": "==0.9.6"},
     "phyml": {"phyml": "==3.3.20220408"},
@@ -255,6 +264,8 @@ ENVIRONMENT_EXTRA_PACKAGES: dict[str, tuple[str, ...]] = {
     "cherri": ("biofilm",),
     "chopin2": ("numpy",),
     "extract-genomic-dna": ("python",),
+    "hybpiper": ("biopython",),
+    "panaroo": ("biopython",),
     # These tools are Python programs whose package sets no upper bound on the
     # interpreter. Alone in an environment the solver would give them the
     # newest Python; asking for python puts them on the app's 3.12, which is

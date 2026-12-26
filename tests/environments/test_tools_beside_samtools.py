@@ -87,7 +87,8 @@ def test_every_environment_of_the_list_holds_a_node(builtin_registry: NodeRegist
 def test_a_tool_that_stands_apart_keeps_the_version_the_app_shares() -> None:
     """The solver was asked about that version, and the step computes what it computed before."""
     for environment, versions in {**TOOLS_APART_FROM_SAMTOOLS, **TOOLS_APART_FROM_QUAST}.items():
-        assert TOOL_ENVIRONMENT_VERSIONS[environment] == versions
+        # The environment may pin a helper on top, never another release of the tool.
+        assert versions.items() <= TOOL_ENVIRONMENT_VERSIONS[environment].items()
         for package, version in versions.items():
             assert _bare_version(version) == _bare_version(PACKAGE_MIN_VERSIONS[package]), (environment, package)
 
