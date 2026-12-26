@@ -35,6 +35,7 @@ from bionodulo.execution.events import (
     SCOPE_OUTER,
     SCOPE_SUBGRAPH,
 )
+from bionodulo.execution.known_credentials import TypedCredentials
 from bionodulo.workflow.graph import edge_source, edge_target
 
 if TYPE_CHECKING:
@@ -66,7 +67,8 @@ class RunState:
     *finished_steps* is set inside a subgraph, which may be tried again;
     *stored_before* is what a record begun in this state starts from.
     *folder_numbers* names the steps that do not work in the folder with their
-    own id, because a stored result leads to the files there.
+    own id, because a stored result leads to the files there. *typed* hides
+    what a person typed as a credential in the files the run writes about itself.
     """
 
     executor: WorkflowExecutor
@@ -83,6 +85,7 @@ class RunState:
     stop_on_error: bool
     run_metadata: dict[str, Any]
     empty_outputs: EmptyOutputs
+    typed: TypedCredentials
     node_results: dict[str, dict[str, Any]] = field(default_factory=dict)
     node_cache_keys: dict[str, str | None] = field(default_factory=dict)
     node_outputs: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -311,6 +314,9 @@ def start_run(
         stop_on_error=stop_on_error,
         run_metadata=run_metadata,
         empty_outputs=empty_outputs,
+        typed=TypedCredentials(
+            workflow, options, executor.registry, executor.workspace_dir / "runs", run_id, folder=run_root
+        ),
         # What a body node hands on exists only inside its body: outside it
         # the connection carries nothing, like any other empty output.
         node_inactive_outputs={source: set(ports) for source, ports in plan.inner_outputs.items()},
@@ -332,7 +338,7 @@ def embed_workflow(state: RunState, artifacts: list[dict[str, Any]]) -> None:
         from bionodulo.provenance.workflow_embed import embed_workflow_in_outputs
 
         embed_workflow_in_outputs(
-            state.workflow, artifacts, run_dir=state.run_root, registry=state.executor.registry
+            state.typed.workflow, artifacts, run_dir=state.run_root, registry=state.executor.registry
         )
     except Exception:
         logger.exception("Failed to embed workflow provenance for run %s", state.run_id)
@@ -398,6 +404,10 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
     executor, run_id, plan = state.executor, state.run_id, state.plan
     run_metadata = state.run_metadata
 
+    async def write_record() -> None:
+        shown = await asyncio.to_thread(state.typed.without_them, run_metadata)
+        write_metadata(executor.workspace_dir, run_id, shown, meta_dir=state.run_root)
+
     # No node may be left statusless after a terminal run state: planned
     # nodes the scheduler never dispatched (or dispatched but cancelled
     # before their body started) get an explicit terminal status distinct
@@ -432,7 +442,7 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
         run_metadata["artifacts"] = artifacts
         state.note_empty_outputs()
         try:
-            write_metadata(executor.workspace_dir, run_id, run_metadata, meta_dir=state.run_root)
+            await write_record()
         except Exception:
             logger.exception("Failed to write metadata for cancelled run %s", run_id)
         await asyncio.to_thread(_embed_after_a_cancel, state, artifacts)
@@ -447,9 +457,10 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
     artifacts = collect_artifacts(run_id, plan.nodes, state.node_results)
     run_metadata["artifacts"] = artifacts
     state.note_empty_outputs()
-    write_metadata(executor.workspace_dir, run_id, run_metadata, meta_dir=state.run_root)
+    await write_record()
 
-    def write_provenance() -> None:
+    def write_provenance() -> bool:
+        """Whether all of it was written; what was not is noted in the record of the run."""
         # Embedding rewrites image outputs and the crate hashes every
         # output file, so both run off the event loop. The crate is still
         # written before "complete" is emitted: clients fetch it right after.
@@ -464,7 +475,7 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
 
             write_run_crate(
                 state.run_root / "ro-crate",
-                state.workflow,
+                state.typed.workflow,
                 registry=executor.registry,
                 run_summary={
                     "status": final_status,
@@ -476,9 +487,11 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
             )
         except Exception as exc:
             run_metadata["provenance_error"] = str(exc)
-            write_metadata(executor.workspace_dir, run_id, run_metadata, meta_dir=state.run_root)
             logger.exception("Failed to write run crate for %s", run_id)
+            return False
+        return True
 
-    await asyncio.to_thread(write_provenance)
+    if not await asyncio.to_thread(write_provenance):
+        await write_record()
     state.emit(RUN_COMPLETE, {"run_id": run_id, "status": final_status})
     return result(final_status, artifacts)
