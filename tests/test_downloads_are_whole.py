@@ -176,7 +176,7 @@ def test_a_download_that_ends_early_is_made_again_once(broken: bytes, engine: Wo
     assert content(run(engine, get(url), log=log)) == GFF
     assert len(server.asked) == 2
     again = [line for line in log if "second time" in line]
-    assert len(again) == 1 and "geheim" not in again[0]
+    assert len(again) == 1 and "geheim" not in again[0] and "IncompleteRead" not in again[0]
     assert again[0].startswith("Downloads genes.gff a second time, because the first try failed: The download broke off after")
     assert content(run(engine, get(url), run_id="s")) == GFF and len(server.asked) == 2
 
