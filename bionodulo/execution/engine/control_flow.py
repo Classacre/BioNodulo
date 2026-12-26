@@ -29,7 +29,7 @@ from bionodulo.execution.engine import node_runner
 from bionodulo.execution.engine.artifacts import PassRecord
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.inputs import NO_VALUE, edge_value
-from bionodulo.execution.engine.made_from import digest, together
+from bionodulo.execution.engine.made_from import beside_the_value, digest, says_it_all, starts_a_run
 from bionodulo.execution.engine.mute_bypass import emptied_by_mute_or_bypass, unfed_body_result
 from bionodulo.execution.engine.node_policy import (
     attached_node_class,
@@ -46,13 +46,14 @@ from bionodulo.execution.engine.plan import (
     try_catch_branch_edge_map,
 )
 from bionodulo.execution.engine.run_state import with_scope
+from bionodulo.execution.engine.subgraph import is_subgraph_node
 from bionodulo.execution.errors import (
     EnvironmentMissingError,
     NodeCancelledError,
     NodeError,
 )
 from bionodulo.execution.events import NODE_ERROR, SCOPE_LOOP_BODY, SCOPE_TRY_CATCH
-from bionodulo.workflow.control_flow import is_parallel_for
+from bionodulo.workflow.control_flow import is_parallel_for, runner_in
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 from bionodulo.workflow.ui_nodes import (
     node_flag,
@@ -162,6 +163,12 @@ class BodyRunner:
         # side have none before them.
         self.passes_before = digest("no pass yet")
         self.settled_keys = state.settled_keys if state.settled_keys is not None else {}
+        # Asked for a forced body only: whether its steps have to note that they were made again.
+        self.stores_results = ctx.force and any(
+            runner_in({ctx.node_id}, node_id, state.plan.owner_of) is not None
+            and (is_subgraph_node(node) or starts_a_run(node_class_for(state.executor.registry, node)))
+            for node_id, node in state.plan.all_nodes.items()
+        )
 
     def note_result_step(self, port_groups: tuple[tuple[str, ...], ...], where: str = "body") -> None:
         """Say once per run which step's output is the result, when the body leaves that open.
@@ -254,6 +261,7 @@ class BodyRunner:
             folder_numbers={},
             hidden_keys=state.hidden_keys if hidden_keys is None else hidden_keys,
             settled_keys=self.settled_keys,
+            stores_results=self.stores_results,
             files_read=None,
             files_read_here=self.ctx.files_read,
         )
@@ -273,7 +281,7 @@ class BodyRunner:
 
     def key_of_input(self, port: str) -> str | None:
         """The key of what comes into input *port* of the control node, None when that has none."""
-        return together(self.state.keys_into(self.ctx.node_id, port))
+        return self.state.key_into(self.ctx.node_id, port)
 
     def _note_what_ran(self, region: RunState, name: str) -> None:
         """Add what the steps of *region* were made from, as *name*, to the key the control node hands on."""
@@ -712,7 +720,10 @@ def item_key(items_key: str | None, before: int, count: int) -> str | None:
     It holds the place of the items and not the settings of the loop, so a
     subgraph in the body keeps its results when only those change.
     """
-    return None if items_key is None else digest("items", items_key, before, count)
+    if items_key is None:
+        return None
+    key = digest("items", items_key, before, count)
+    return key if says_it_all(items_key) else beside_the_value(key)
 
 
 def planned_passes(params: dict[str, Any], *, items_linked: bool) -> int:

@@ -33,7 +33,7 @@ from bionodulo.execution.engine.inputs import bind_workflow_parameters
 from bionodulo.execution.engine.node_policy import continues_on_fail
 from bionodulo.execution.engine.plan import workflow_nodes
 from bionodulo.execution.engine.scheduler import run_within
-from bionodulo.execution.engine.subgraph import emit_from_own_run, keep_inner_notes, path_inside
+from bionodulo.execution.engine.subgraph import emit_from_own_run, filled_in_by, keep_inner_notes, path_inside
 from bionodulo.execution.errors import NodeCancelledError, NodeTimeoutError
 from bionodulo.execution.known_credentials import TypedCredentials
 from bionodulo.execution.pause_state import PauseStateStore
@@ -3685,6 +3685,7 @@ class SubWorkflowNode(WorkflowEnhancementContract):
     RETURN_NAMES = ("outputs", "run_metadata")
     REQUIRES_EXTERNAL_TOOLS = False
     EXECUTOR_CACHE_POLICY = "always_run"
+    STARTS_A_RUN = True
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -3802,6 +3803,7 @@ class SubWorkflowNode(WorkflowEnhancementContract):
                 cancel_event=own_cancel_event,
                 emit=emit_from_own_run(context),
                 _started_by=context,
+                _filled_in=filled_in_by(context, workflow, prepared_workflow),
             ),
         )
         if result is None:

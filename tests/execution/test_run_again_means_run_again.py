@@ -13,6 +13,7 @@ import gzip
 import json
 import os
 from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -1011,8 +1012,8 @@ async def test_a_new_result_from_the_system_path_takes_the_place_of_one_of_the_e
     made_now, older = result_cache_keys(executor, tool, "key", missing)
     assert (made_now, set(older)) == ("key", {made_there, "key"})
     for key in older:
-        executor.cache.set_aside(key, executor.cache.new_making(key, "run"))
-    executor.cache.write_marker(made_now, outputs={"out": "new"}, made_in="run")
+        executor.cache.made_again(key, "run")
+    executor.cache.write_marker(made_now, outputs={"out": "new"})
     key, stored, _why_not = await result_cache_key(executor, tool, "key", missing)
     assert stored is not None and (key, stored["outputs"]) == ("key", {"out": "new"})
     # With the tools installed the result from the PATH is none of theirs, as before.
@@ -1028,6 +1029,434 @@ async def test_the_dry_run_foretells_what_a_forced_run_runs(tmp_path: Path) -> N
         plan = await executor.dry_run("plan", workflow, **asked)
         found = {entry["node_id"]: entry["cache"]["hit"] for entry in plan["nodes"]}
         assert found["g/mask"] is hit, asked
+
+
+# --- Every kind of step in front of another, and every kind behind it ---------------------------------
+
+
+class Works(Noted):
+    """A step that fails while the world says that it breaks."""
+
+    def run(self, context: Any, **inputs: Any) -> dict[str, Any]:
+        result = super().run(context, **inputs)
+        if WORLD.get("breaks") == context.node_id:
+            raise RuntimeError("broken")
+        return result
+
+
+def _works(work: Callable[..., Any], **policy: Any) -> type[Works]:
+    return type(work.__name__, (Works,), {"work": staticmethod(work), **policy})
+
+
+def carry(folder: Path, file: Any = None, **_: Any) -> str:
+    """The same content in a file of its own."""
+    return hide(folder, hidden(file))
+
+
+KEPT = {"": {}, "_always": {"EXECUTOR_CACHE_POLICY": "always_run"}, "_nokey": {"IS_CHANGED": classmethod(_no_answer)}}
+TABLE_STEPS = {
+    **{name: builtin_node_class(name) for name in (*CONTROL, "retry", "memoize", "resource_monitor")},
+    **{f"mask{kept}": _works(mask, **policy) for kept, policy in KEPT.items()},
+    **{f"carry{kept}": _works(carry, **policy) for kept, policy in KEPT.items()},
+    **BETWEEN,
+    "seed": NOT_STORED["seed"],
+    "index": _works(index),
+    "named": step(lambda folder, file=None, **_: {"f": file}),
+    "out_of": step(lambda folder, value=None, **_: next(iter(json.loads(value).values()))["out"]),
+}
+
+# The control nodes: what is typed into them, the input that takes a value, the outputs for the body and for the result.
+CONTROLS: dict[str, tuple[dict[str, Any], str, str, str, str]] = {
+    "foreach": ({"items": ["x"]}, "items", "iteration", "body_result", "results"),
+    "parallel_for": ({"items": ["x"]}, "items", "iteration", "body_result", "results"),
+    "while_loop": (
+        {"value": "x", "condition": "no such file", "max_iterations": 1}, "value", "iteration", "body_result", "results",
+    ),
+    "try_catch": ({"try_input": "x"}, "try_input", "try", "_try_result", "output"),
+}  # fmt: skip
+HANDS_ON = {
+    "checkpoint": "passthrough", "retry": "passthrough", "timer": "passthrough", "resource_monitor": "passthrough",
+    "memoize": "output",
+}  # fmt: skip
+WITHOUT_A_LINK = "a step that always runs, without a link"
+KINDS = (
+    "a plain step", "a step that always runs", "a step without a key", *CONTROLS,
+    "a group in foreach", "a group in try_catch", "a group", "a step that always runs in a group", "foreach in a group",
+    "sub_workflow", "a bypassed step", *HANDS_ON,
+)  # fmt: skip
+WAYS = (
+    "a setting is changed", "the step is forced", "the cache is off", "the cache is off, up to the step",
+    "the step in the body is forced", "the first step fails", "the step behind it fails", "the last step fails",
+)  # fmt: skip
+
+
+@dataclass
+class Placed:
+    """One kind of step in a workflow: what hands its file on, what to force, and the steps that do the work."""
+
+    nodes: list[dict[str, Any]]
+    edges: list[dict[str, Any]]
+    out: tuple[str, str]
+    asked: str
+    works: str
+    in_the_body: str | None = None
+
+
+def _placed(tmp_path: Path, kind: str, name: str, at: str, behind: tuple[str, str] | None) -> Placed:
+    """*kind* of step as *name*: the first of a workflow, which makes a file of *at*, or the one *behind* another."""
+    worker = "mask" if behind is None else "carry"
+    settings = {"value": at} if behind is None else {}
+    takes = "after" if behind is None else "file"
+
+    def link(target: str, port: str) -> list[dict[str, Any]]:
+        return [] if behind is None else [edge(behind[0], target, port, behind[1])]
+
+    kept = {
+        "a plain step": "", "a step that always runs": "_always", WITHOUT_A_LINK: "_always", "a step without a key": "_nokey",
+    }  # fmt: skip
+    if kind in kept:
+        made = Placed([node(name, worker + kept[kind], **settings)], link(name, "file"), (name, "out"), name, name)
+        if behind is None and kind != WITHOUT_A_LINK:
+            made.nodes.append(node(f"{name}-seed", "seed"))
+            made.edges.append(edge(f"{name}-seed", name, "after"))
+        return made
+
+    if kind in HANDS_ON or kind == "a bypassed step":
+        # The work is done by the step before it.
+        nodes, edges = [], []
+        if behind is None:
+            nodes, behind = [node(f"{name}-made", "mask", value=at)], (f"{name}-made", "out")
+        own = node(name, "copies" if kind == "a bypassed step" else kind, **({"delay_seconds": 0} if kind == "retry" else {}))
+        if kind == "a bypassed step":
+            own["ui"] = {"bypassed": True}
+        into = "file" if kind == "a bypassed step" else "input"
+        return Placed([*nodes, own], [*edges, *link(name, into)], (name, HANDS_ON.get(kind, "out")), behind[0], behind[0])
+
+    work = f"{name}-work"
+    if kind in ("a group", "a step that always runs in a group"):
+        inner = node(work, f"{worker}_always" if "always" in kind else worker, **settings)
+        held = group(name, [inner], [], takes={"x": (work, takes)}, gives={"out": (work, "out")})
+        return Placed([held], link(name, "x"), (name, "out"), name, work)
+    if kind == "foreach in a group":
+        loop = _placed(tmp_path, "foreach", f"{name}-loop", at, None if behind is None else ("outside", "out"))
+        held = group(
+            name,
+            loop.nodes,
+            [link for link in loop.edges if link["source_node"] != "outside"],
+            takes={} if behind is None else {"x": (f"{name}-loop-list", "file")},
+            gives={"out": loop.out},
+        )
+        return Placed([held], link(name, "x"), (name, "out"), name, loop.works)
+    if kind == "sub_workflow":
+        if behind is not None:
+            settings = {"file": "{{f}}"}
+        saved = _save(tmp_path, {"nodes": [node(work, worker, **settings)], "edges": []}, name)
+        nodes = [{**saved, "id": name}, node(f"{name}-file", "out_of")]
+        edges = [edge(name, f"{name}-file", "value", "outputs")]
+        if behind is not None:
+            nodes.append(node(f"{name}-named", "named"))
+            edges += [*link(f"{name}-named", "file"), edge(f"{name}-named", name, "inputs")]
+        return Placed(nodes, edges, (f"{name}-file", "out"), name, work)
+
+    typed, given, port, back, out = CONTROLS[kind.split()[-1]]
+    body = f"{name}-group" if kind.startswith("a group in") else work
+    inner = node(work, worker, **settings)
+    if body != work:
+        inner = group(body, [inner], [], takes={"x": (work, takes)}, gives={"out": (work, "out")})
+    nodes = [inner, node(f"{name}-pick", "pick")]
+    edges = [
+        edge(name, body, "x" if body != work else takes, port),
+        edge(body, name, back),
+        edge(name, f"{name}-pick", "value", out),
+    ]
+    if behind is not None:
+        typed = {key: value for key, value in typed.items() if key != given}
+        if given == "items":
+            nodes.append(node(f"{name}-list", "list"))
+            edges += [*link(f"{name}-list", "file"), edge(f"{name}-list", name, given)]
+        else:
+            edges += link(name, given)
+    nodes.append({**node(name, kind.split()[-1], **typed), "outputs": {}})
+    return Placed(nodes, edges, (f"{name}-pick", "out"), name, work, body)
+
+
+def _said(result: dict[str, Any]) -> str:
+    said = result["outputs"].get("index", {}).get("out")
+    return str(said).removeprefix("index of ") if said else str({**result, "outputs": None, "metadata": None})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        *((first, second) for first in (WITHOUT_A_LINK, *KINDS) for second in ("a plain step", "a group in foreach")),
+        *(
+            (first, second)
+            for first in ("a plain step", "a step that always runs")
+            for second in KINDS
+            if second not in ("a plain step", "a group in foreach")
+        ),
+    ],
+)
+async def test_whatever_stands_in_front_and_behind_the_new_result_counts(
+    tmp_path: Path, small_samples: None, first: str, second: str
+) -> None:
+    """*first* makes a file, *second* reads it, and an index is made of what comes out, all of it hidden from the samples.
+
+    Each way to get a new result is followed by an ordinary run. All of them
+    use one cache, so what the way before has left could come back as well.
+    """
+    executor = executor_for(tmp_path, TABLE_STEPS)
+    plain = {"embed_provenance": False}
+
+    def workflow(at: str) -> tuple[dict[str, Any], Placed, Placed]:
+        front = _placed(tmp_path, first, "a", at, None)
+        back = _placed(tmp_path, second, "b", at, front.out)
+        return {
+            "nodes": [*front.nodes, *back.nodes, node("index")],
+            "edges": [*front.edges, *back.edges, edge(back.out[0], "index", "file", back.out[1])],
+        }, front, back
+
+    at, wrong = "at0", {}
+    steps, front, back = workflow(at)
+    assert _said(await executor.execute("first", steps, options=plain)) == at
+    for number, way in enumerate(WAYS, 1):
+        asked: dict[str, Any] = {"force": True}
+        if way == "a setting is changed":
+            if first in (WITHOUT_A_LINK, "a step that always runs in a group"):
+                continue  # Known by its samples, as docs/architecture.md says.
+            at, asked = f"at{number}", {}
+            steps, front, back = workflow(at)
+        else:
+            WORLD["says"] = f" world{number}"
+        if way == "the step is forced":
+            asked = {"force_nodes": {front.asked}}
+        elif way == "the cache is off, up to the step":
+            asked["options"] = {**plain, "target_nodes": [front.asked]}
+        elif way == "the step in the body is forced":
+            if front.in_the_body is None:
+                continue
+            asked = {"force_nodes": {front.in_the_body}}
+        elif way.endswith("fails"):
+            WORLD["breaks"] = {"the first": front.works, "the step": back.works, "the last": "index"}[way[: way.index(" ", 4)]]
+        result = await executor.execute(f"asked{number}", steps, **{"options": plain, **asked})
+        told = [] if way.endswith("fails") or "options" in asked else [_said(result)]
+        WORLD.pop("breaks", None)
+        told.append(_said(await executor.execute(f"after{number}", steps, options=plain)))
+        if set(told) != {at + WORLD.get("says", "")}:
+            wrong[way] = told
+    assert not wrong
+
+    CALLED.clear()
+    assert _said(await executor.execute("again", steps, options=plain)) == at + WORLD["says"]
+    assert "index" not in CALLED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asked", [{"force_nodes": {"c"}}, {"force": True}], ids=["the loop is forced", "the cache is off"])
+@pytest.mark.parametrize("breaks", ["work", "between"])
+@pytest.mark.parametrize("holder", ["a group", "a sub-workflow", "a group in an inner loop"])
+@pytest.mark.parametrize("control", CONTROLS)
+async def test_a_body_that_failed_before_its_group_leaves_no_older_result_in_it(
+    tmp_path: Path, small_samples: None, control: str, holder: str, breaks: str, asked: dict[str, Any]
+) -> None:
+    """In a body only what a group or a Sub-Workflow holds is stored. The step before it made a new file, or was to."""
+    typed, _given, port, back, out = CONTROLS[control]
+    nodes = [{**node("c", control, **typed), "outputs": {}}, node("work", "mask", value="v "), node("between", "carry")]
+    edges = [edge("c", "work", "after", port), edge("work", "between", "file"), edge("c", "last", "value", out)]
+    if holder == "a sub-workflow":
+        saved = _save(tmp_path, {"nodes": [node("index", file="{{f}}")], "edges": []})
+        nodes += [node("named"), saved, node("out_of")]
+        edges += [edge("between", "named", "file"), edge("named", "sub", "inputs"), edge("sub", "out_of", "value", "outputs")]
+        edges.append(edge("out_of", "c", back))
+    elif holder == "a group":
+        nodes.append(_index_in_a_group())
+        edges += [edge("between", "g", "genome"), edge("g", "c", back)]
+    else:
+        nodes += [node("list"), {**node("inner", "foreach"), "outputs": {}}, _index_in_a_group(), node("pick")]
+        edges += [
+            edge("between", "list", "file"), edge("list", "inner", "items"), edge("inner", "g", "genome", "iteration"),
+            edge("g", "inner", "body_result"), edge("inner", "pick", "value", "results"), edge("pick", "c", back),
+        ]  # fmt: skip
+    workflow = {"nodes": [*nodes, node("last", "pick")], "edges": edges}
+    executor = executor_for(tmp_path, TABLE_STEPS)
+
+    WORLD["says"] = "old"
+    assert (await executor.execute("first", workflow))["outputs"]["last"]["out"] == "index of v old"
+    WORLD.update(says="new", breaks=breaks)
+    await executor.execute("asked", workflow, **asked)
+    del WORLD["breaks"]
+    for run in ("after", "and after"):
+        CALLED.clear()
+        assert (await executor.execute(run, workflow))["outputs"]["last"]["out"] == "index of v new"
+    assert "index" not in CALLED
+
+
+FILLED_IN: dict[str, Callable[[], tuple[list[dict[str, Any]], list[dict[str, Any]]]]] = {
+    "a step": lambda: ([node("index", file="{{f}}")], []),
+    "an input step": lambda: ([node("input", "hand_on", file="{{f}}"), node("index")], [edge("input", "index", "file")]),
+    "a checkpoint": lambda: (
+        [node("saved", "checkpoint", input="{{f}}"), node("index")], [edge("saved", "index", "file", "passthrough")],
+    ),
+    "a step in a group": lambda: ([group("g", [node("index", file="{{f}}")], [], gives={"out": ("index", "out")})], []),
+    "a port of a group": lambda: (
+        [group("g", [node("index")], [], takes={"x": ("index", "file")}, gives={"out": ("index", "out")}) | {
+            "params": _index_in_a_group()["params"] | {"genome": "{{f}}"},
+        }], [],
+    ),
+    "the items of a loop with a group": lambda: (
+        [{**_control("foreach", items=["{{f}}"])}, _index_in_a_group()],
+        [edge("c", "g", "genome", "iteration"), edge("g", "c", "body_result")],
+    ),
+    "a group in a loop": lambda: (
+        [_control("foreach", items=["x"]), group("g", [node("index", file="{{f}}")], [], gives={"out": ("index", "out")})],
+        [edge("c", "g", "none", "iteration"), edge("g", "c", "body_result")],
+    ),
+    "another sub-workflow": lambda: ([{**node("deeper", "sub_workflow", workflow_path="deeper"), "params": {
+        "workflow_path": "deeper", "inputs": {"g": "{{f}}"},
+    }}], []),
+}  # fmt: skip
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("place", [*FILLED_IN, "the default of a parameter"])
+async def test_a_change_before_a_sub_workflow_reaches_the_steps_it_was_written_into(
+    tmp_path: Path, small_samples: None, place: str
+) -> None:
+    """No run is forced: a setting before the Sub-Workflow is another one, and no sample shows what that changed."""
+    nodes, edges = FILLED_IN.get(place, lambda: ([node("index", file="{{genome}}")], []))()
+    beside = node("beside", "mask", value="nothing written in")
+    saved = _save(tmp_path, {"nodes": [*nodes, beside], "edges": edges})
+    if place == "the default of a parameter":
+        given = {"nodes": [*nodes, beside], "edges": [], "parameters": [{"name": "genome", "type": "string", "default": "{{f}}"}]}
+        saved = _save(tmp_path, given)
+    _save(tmp_path, {"nodes": [node("index", file="{{g}}")], "edges": []}, "deeper")
+
+    def workflow(at: str) -> dict[str, Any]:
+        return {
+            "nodes": [node("mask", value=at), node("named"), saved],
+            "edges": [edge("mask", "named", "file"), edge("named", "sub", "inputs")],
+        }
+
+    executor = executor_for(tmp_path, TABLE_STEPS)
+    for at in ("one", "two"):
+        CALLED.clear()
+        result = await executor.execute(f"run {at}", workflow(at))
+        assert result["status"] == "completed", result
+        assert f"index of {at}" in result["outputs"]["sub"]["outputs"].replace("\\", "")
+    assert "beside" not in CALLED  # What came in is nowhere in its text.
+
+    CALLED.clear()
+    assert (await executor.execute("again", workflow("two")))["status"] == "completed"
+    assert "index" not in CALLED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reader", ["always runs", "a group in a loop"])
+async def test_the_value_of_an_input_step_that_was_forced_still_counts(
+    tmp_path: Path, small_samples: None, reader: str
+) -> None:
+    """Its key says that it was run again, and nothing about a value that is another one without a request."""
+    table = tmp_path / "table.txt"
+    table.write_text("one")
+    classes = {
+        **TABLE_STEPS,
+        "table": noted(lambda folder, **_: [table.read_text()], EXECUTOR_CACHE_POLICY="always_run"),
+        "makes_always": noted(lambda folder, value=None, **_: mask(folder, _pick(folder, value)), **KEPT["_always"]),
+    }
+    if reader == "always runs":
+        workflow = {
+            "nodes": [node("table"), node("made", "makes_always"), node("index")],
+            "edges": [edge("table", "made"), edge("made", "index", "file")],
+        }
+    else:
+        workflow = {
+            "nodes": [node("table"), _control("foreach"), node("mask"), _index_in_a_group(), node("last", "pick")],
+            "edges": [
+                edge("table", "c", "items"), edge("c", "mask", "value", "iteration"), edge("mask", "g", "genome"),
+                edge("g", "c", "body_result"), edge("c", "last", "value", "results"),
+            ],
+        }  # fmt: skip
+    executor = executor_for(tmp_path, classes)
+    assert _index_of(await executor.execute("asked", workflow, force_nodes={"table"})) == "one"
+    table.write_text("two")
+    assert _index_of(await executor.execute("after", workflow)) == "two"
+
+
+@pytest.mark.asyncio
+async def test_a_value_without_a_key_still_counts_beside_one_that_has_one(tmp_path: Path, small_samples: None) -> None:
+    """Two ports of a group lead into one input, and only one of them has a key."""
+
+    class Gathers(Noted):
+        EXECUTOR_CACHE_POLICY = "always_run"
+        work = staticmethod(lambda folder, values=(), **_: hide(folder, "+".join(values)))
+
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, Any]:
+            return {"required": {}, "optional": {"values": ("LIST", {})}, "hidden": {}}
+
+    ports = {"a": ("gathers", "values"), "b": ("gathers", "values")}
+    workflow = {
+        "nodes": [
+            node("always"), node("stored"), group("g", [node("gathers")], [], takes=ports, gives={"out": ("gathers", "out")}),
+            node("index"),
+        ],
+        "edges": [edge("always", "g", "a"), edge("stored", "g", "b"), edge("g", "index", "file")],
+    }  # fmt: skip
+    classes = {"always": step(lambda folder, **_: WORLD["says"], stored=False), "stored": step(lambda folder, **_: "same")}
+    executor = engine(tmp_path, gathers=Gathers, **classes)
+    for says in ("one", "two"):
+        WORLD["says"] = says
+        assert _index_of(await executor.execute(says, workflow)) == f"{says}+same"
+
+
+@pytest.mark.asyncio
+async def test_the_text_around_what_was_written_in_still_counts(tmp_path: Path, small_samples: None) -> None:
+    """The items of a loop in a saved workflow are typed around ``{{f}}``, and then that text is edited."""
+    links = [edge("c", "mask", "value", "iteration"), edge("mask", "g", "genome"), edge("g", "c", "body_result")]
+    executor = executor_for(tmp_path, {**TABLE_STEPS, "names": step(lambda folder, **_: {"f": "sample"})})
+    for text in ("one", "two"):
+        loop = _control("foreach", items=["{{f}} " + text])
+        saved = _save(tmp_path, {"nodes": [loop, node("mask"), _index_in_a_group(), node("last", "pick")], "edges": [
+            *links, edge("c", "last", "value", "results"),
+        ]})  # fmt: skip
+        nodes = [node("mask", value="same"), node("name", "names"), saved]
+        result = await executor.execute(text, {"nodes": nodes, "edges": [edge("mask", "name"), edge("name", "sub", "inputs")]})
+        assert f"index of sample {text}" in result["outputs"]["sub"]["outputs"], result
+
+
+@pytest.mark.asyncio
+async def test_an_older_result_that_was_dropped_still_makes_way_for_the_new_one(tmp_path: Path, small_samples: None) -> None:
+    """A result of an older version is forgotten when its file is gone. What was made from it is not."""
+    executor = executor_for(tmp_path, TABLE_STEPS)
+    workflow = {"nodes": [node("mask", value="v"), node("index")], "edges": [edge("mask", "index", "file")]}
+    first = await executor.execute("first", workflow)
+    key = first["node_results"]["mask"]["cache_key"]
+    executor.cache.write_marker(key, outputs=first["outputs"]["mask"])  # As it was stored without a note of its files.
+    Path(first["outputs"]["mask"]["out"]).unlink()
+    WORLD["breaks"] = "mask"
+    assert (await executor.execute("dropped", workflow))["status"] == "failed"
+    assert executor.cache.stored(key) is None
+
+    WORLD.update(says=" new", breaks="nothing")
+    assert _index_of(await executor.execute("asked", workflow, force_nodes={"mask"})) == "v new"
+
+
+@pytest.mark.asyncio
+async def test_a_result_that_is_dropped_keeps_the_note_that_it_was_made_again(tmp_path: Path, small_samples: None) -> None:
+    executor = executor_for(tmp_path, TABLE_STEPS)
+    workflow = {"nodes": [node("mask", value="v"), node("index")], "edges": [edge("mask", "index", "file")]}
+    assert _index_of(await executor.execute("first", workflow)) == "v"
+    WORLD["says"] = " new"
+    asked = await executor.execute("asked", workflow, force_nodes={"mask"})
+    key = asked["node_results"]["mask"]["cache_key"]
+    executor.cache.write_marker(key, outputs=asked["outputs"]["mask"])
+    Path(asked["outputs"]["mask"]["out"]).unlink()
+
+    after = await executor.execute("after", workflow)
+    assert after["node_results"]["mask"]["status"] == "completed"
+    assert _index_of(after) == "v new"
+    assert after["node_results"]["index"]["status"] == "cached"
 
 
 # --- A retry, and a checkpoint a person chose --------------------------------------------------------

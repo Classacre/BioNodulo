@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -11,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.env_prefix import WorkflowEnv
 from bionodulo.execution.engine.inputs import gathered, list_input_ports
-from bionodulo.execution.engine.made_from import digest, key_behind, together
+from bionodulo.execution.engine.made_from import FilledIn, digest, key_behind, together
 from bionodulo.execution.engine.plan import workflow_nodes
 from bionodulo.execution.errors import EnvironmentMissingError
 from bionodulo.execution.events import RUN_COMPLETE, RUN_ERROR, RUN_START, SCOPE_OUTER, SCOPE_SUBGRAPH
@@ -165,6 +166,40 @@ def emit_from_own_run(ctx: ExecutionContext) -> Callable[[str, dict[str, Any]], 
         ctx.emit(event, placed)
 
     return emit
+
+
+def filled_in_by(ctx: ExecutionContext, saved: dict[str, Any], filled: dict[str, Any]) -> FilledIn:
+    """What the Sub-Workflow step of *ctx* wrote into the workflow *saved*, which gave *filled*."""
+    return FilledIn(ctx.input_keys.get("inputs", _typed_key(ctx)), steps_filled_in(saved, filled))
+
+
+def _typed_key(ctx: ExecutionContext) -> str | None:
+    """The key of what is typed into the step of *ctx*, None unless a Sub-Workflow step around it wrote that."""
+    return None if ctx.filled_in is None else ctx.filled_in.key_for(ctx.node_id)
+
+
+def steps_filled_in(saved: dict[str, Any], filled: dict[str, Any]) -> frozenset[str]:
+    """The ids of the steps, at any level, that *filled* gives another text than *saved*.
+
+    A step that still names a parameter counts too: the workflow declares it,
+    and its default may have been filled in.
+    """
+    found: set[str] = set()
+    for before, after in zip(workflow_nodes(saved), workflow_nodes(filled), strict=True):
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            continue
+        if is_subgraph_node(after):
+            before, after = {**before}, {**after}
+            inner = []
+            for step in (before, after):
+                params = dict(step.get("params") or {})
+                inner.append(params.pop("workflow", None))
+                step["params"] = params
+            if all(isinstance(workflow, dict) for workflow in inner):
+                found |= steps_filled_in(*inner)
+        if before != after or "{{" in json.dumps(after, default=str):
+            found.add(str(after.get("id", "")))
+    return frozenset(found)
 
 
 # What an inner run keeps in its own run_metadata.json for the run log, and
@@ -359,7 +394,9 @@ async def execute_subgraph_node(
         else:
             continue
         handed_in.setdefault((port["inner_node_id"], port["inner_slot"]), []).append(value)
-        keys_in.setdefault((port["inner_node_id"], port["inner_slot"]), []).append(ctx.input_keys.get(port["name"]))
+        keys_in.setdefault((port["inner_node_id"], port["inner_slot"]), []).append(
+            ctx.input_keys.get(port["name"], _typed_key(ctx))
+        )
     inner_nodes = {str(item.get("id", "")): item for item in workflow_nodes(inner_workflow) if isinstance(item, dict)}
     input_overrides: dict[str, dict[str, Any]] = {}
     input_keys: dict[str, dict[str, str | None]] = {}
@@ -410,6 +447,7 @@ async def execute_subgraph_node(
         _finished_steps=ctx.finished_steps,
         _input_keys=input_keys,
         _files_read=ctx.files_read,
+        _filled_in=ctx.filled_in or FilledIn(),
     )
 
     keep_inner_notes(ctx.run_metadata, inner_result.get("metadata"), child_path, ctx.node_id)

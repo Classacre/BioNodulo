@@ -23,7 +23,7 @@ from bionodulo.execution.posix_shell import posix_shell_arguments, posix_shell_p
 from bionodulo.execution.subprocess_runner import display_command, run_subprocess
 
 if TYPE_CHECKING:
-    from bionodulo.execution.engine.made_from import FilesRead
+    from bionodulo.execution.engine.made_from import FilesRead, FilledIn
     from bionodulo.execution.known_credentials import TypedCredentials
 
 
@@ -56,8 +56,10 @@ class ExecutionContext:
         force: Whether a person asked for a new result of this node: the run
             goes without the cache, or this node or one around it is forced.
             A node that runs others itself hands it on to them.
-        input_keys: For a subgraph, the key of what feeds each input port
-            (see :mod:`~bionodulo.execution.engine.made_from`).
+        input_keys: For a node that runs a workflow, the key of what is linked
+            into each of its inputs (see :mod:`~bionodulo.execution.engine.made_from`).
+        filled_in: What the Sub-Workflow step around this run wrote into its
+            workflow; a node that runs a workflow hands it on.
         inside: What the steps this node runs itself were made from, by pass,
             branch or inner run. It is part of the key the node hands on.
         files_read: Where the files are noted that the step of the run's own
@@ -87,6 +89,7 @@ class ExecutionContext:
     typed: TypedCredentials | None = field(default=None, repr=False)
     force: bool = False
     input_keys: dict[str, str | None] = field(default_factory=dict, repr=False)
+    filled_in: FilledIn | None = field(default=None, repr=False)
     inside: dict[str, Any] = field(default_factory=dict, repr=False)
     files_read: FilesRead | None = field(default=None, repr=False)
     made_from: Callable[[], dict[str, Any]] | None = field(default=None, repr=False)

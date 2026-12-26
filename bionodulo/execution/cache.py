@@ -619,8 +619,12 @@ def _counted(paths: list[str], one: str, several: str) -> str:
     return f"{named}{more} {one if len(paths) == 1 else several}"
 
 
-# In front of a key: which making of its result counts (CacheStore.set_aside).
+# In front of a key: which making of its result counts (CacheStore.made_again).
 _MADE_AGAIN = "made again:"
+
+
+def _making_of(run_id: str) -> str:
+    return hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:12]
 
 
 class CacheStore:
@@ -955,55 +959,34 @@ class CacheStore:
         """What the result of *cache_key* is called in the keys of the steps that read it.
 
         The key itself, until the result was made again although the key had
-        not changed (:meth:`set_aside`). The new result may differ in a place
+        not changed (:meth:`made_again`). The new result may differ in a place
         no key looks at, so what was made from the older one must not be found
         for it: from then on the name also says which making it is.
         """
         making = self._metadata.get(_MADE_AGAIN + cache_key, default=None)
-        return self.key_of_making(cache_key, making if isinstance(making, str) else None)
+        return f"{cache_key}+{making}" if isinstance(making, str) else cache_key
 
     @staticmethod
-    def key_of_making(cache_key: str, making: str | None) -> str:
-        """:meth:`key_for_readers` of a result that :meth:`new_making` has just named *making*."""
-        return cache_key if making is None else f"{cache_key}+{making}"
+    def key_made_in(cache_key: str, run_id: str) -> str:
+        """:meth:`key_for_readers` of what run *run_id* makes again, also before :meth:`made_again` has noted it.
 
-    def new_making(self, cache_key: str, run_id: str) -> str | None:
-        """A name for a result of *cache_key* that run *run_id* makes again; None when none was stored before.
-
-        Two steps of a run may have the same key. What the first one stored
-        in this run is no older result to the second, so both get one name.
+        Two steps of a run may have the same key: both get one name.
         """
-        marker = self._metadata.get(cache_key, default=None)
-        making = self._metadata.get(_MADE_AGAIN + cache_key, default=None)
-        if isinstance(marker, dict) and marker.get("made_in") == run_id:
-            return making
-        if marker is None and making is None:
-            return None
-        return self._making_of(run_id)
+        return f"{cache_key}+{_making_of(run_id)}"
 
-    @staticmethod
-    def _making_of(run_id: str) -> str:
-        return hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:12]
+    def made_again(self, cache_key: str, run_id: str) -> str:
+        """Note that run *run_id* made what *cache_key* stands for again, and return its new name for readers.
 
-    def made_again(self, key: str, run_id: str) -> str:
-        """Note that run *run_id* made what *key* stands for again, and return :meth:`key_for_readers` of it.
-
-        For a step whose own result is not stored, such as a loop.
+        A result stored under the key no longer counts: a person asked for a
+        new one. The note does not depend on such a result, and it is kept
+        apart from it. A step whose own result is not stored, such as a loop,
+        needs it as well; an older result may have been dropped while what was
+        made from it is still there; and the files of the new one may be gone
+        some day, and then the step runs once more for the same steps.
         """
-        making = self._making_of(run_id)
-        self.set_aside(key, making)
-        return self.key_of_making(key, making)
-
-    def set_aside(self, cache_key: str, making: str | None) -> None:
-        """Let the result stored under *cache_key* no longer count, because a person asked for a new one.
-
-        *making* comes from :meth:`new_making`, where None says that there is
-        none. It is kept apart from the result: the files of the new one may
-        be gone some day, and then the step runs once more for the same steps.
-        """
-        if making is not None:
-            self._metadata.set(_MADE_AGAIN + cache_key, making)
-            self._metadata.delete(cache_key)
+        self._metadata.set(_MADE_AGAIN + cache_key, _making_of(run_id))
+        self._metadata.delete(cache_key)
+        return self.key_made_in(cache_key, run_id)
 
     def folders_in_use(self, root: Path) -> frozenset[Path]:
         """The folders below *root* that the outputs of a stored result lead into, with the outputs themselves.
@@ -1053,7 +1036,6 @@ class CacheStore:
         skip_downstream: list[str] | None = None,
         previews: list[dict[str, Any]] | None = None,
         files: str | None = None,
-        made_in: str | None = None,
     ) -> None:
         """Write metadata marker for a successful node execution.
 
@@ -1067,7 +1049,6 @@ class CacheStore:
             skip_downstream: Downstream node IDs that should be skipped when this cached result is reused.
             previews: Previews the node registered itself (path and label), shown again when the result is reused.
             files: What :func:`files_of_result` says of *outputs*. Without it the result counts while its paths exist.
-            made_in: The run that made it although an older one may have been stored (see :meth:`new_making`).
         """
         marker = {
             "cache_key": cache_key,
@@ -1084,8 +1065,6 @@ class CacheStore:
             marker["skip_downstream"] = skip_downstream
         if previews:
             marker["previews"] = previews
-        if made_in is not None:
-            marker["made_in"] = made_in
         self._metadata.set(cache_key, marker)
 
     def clear(self) -> int:

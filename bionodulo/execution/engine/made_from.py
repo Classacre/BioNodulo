@@ -16,10 +16,15 @@ cache. Every step therefore hands a key on to the steps that read it:
 * a step that always runs, a step in a body, and a step whose own key nobody
   can make, what it was made from (:func:`made_from_key`);
 * a step that always runs and reads from no other step, such as an input step,
-  none: what it hands on is known by its content alone.
+  none: what it hands on is known by its content alone. Only when a person had
+  it run again it hands on a key of its settings (:func:`source_key`), which
+  says which making it is and nothing about the value (:func:`says_it_all`).
 
 A step that a person had run again adds to a key of its own which making this
 is, because the change behind the request may be one that no key sees.
+
+What comes into a Sub-Workflow is written into the text of the steps of its
+workflow (:class:`FilledIn`), and those steps take the key of it into their own.
 
 A key is one text, or a mapping by output port where the ports differ.
 """
@@ -32,6 +37,7 @@ import math
 import os
 import uuid
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -60,6 +66,9 @@ NOBODY_KNOWS = "?"
 # What stands for a text that names a place in the folder of a run, which is another one every time.
 MADE_IN_A_RUN = "<made in a run>"
 
+# In front of a key that does not stand for the value it comes with.
+_BESIDE_THE_VALUE = "beside the value:"
+
 
 def digest(kind: str, *parts: Any) -> str:
     """One key for *parts*, which hold nothing but what JSON can."""
@@ -73,11 +82,28 @@ def key_behind(handed_on: Mapping[str, HandedOn], source: str, port: str | None)
     return key.get(str(port)) if isinstance(key, dict) else key
 
 
+def says_it_all(key: str | None) -> bool:
+    """Whether a value with *key* is another one only when the key is.
+
+    Otherwise the step that reads it has to count the value as well: one
+    without a key, or one that was only partly made from what the key says.
+    """
+    return key is not None and not key.startswith(_BESIDE_THE_VALUE)
+
+
+def beside_the_value(key: str) -> str:
+    """*key* as one that does not say it all."""
+    return key if key.startswith(_BESIDE_THE_VALUE) else _BESIDE_THE_VALUE + key
+
+
 def together(keys: Sequence[str | None]) -> str | None:
     """One key for everything that is linked into one input; None when nothing there has a key."""
     if len(keys) == 1:
         return keys[0]
-    return digest("together", list(keys)) if any(key is not None for key in keys) else None
+    if all(key is None for key in keys):
+        return None
+    key = digest("together", list(keys))
+    return key if all(says_it_all(one) for one in keys) else beside_the_value(key)
 
 
 def passes_on(node_class: Any) -> dict[str, str]:
@@ -89,6 +115,38 @@ def passes_on(node_class: Any) -> dict[str, str]:
 def saves_checkpoint(node_class: Any) -> bool:
     """Whether a run can go on from what a step of *node_class* saves."""
     return bool(getattr(node_class, "SAVES_CHECKPOINT", False))
+
+
+def starts_a_run(node_class: Any) -> bool:
+    """Whether a step of *node_class* runs another workflow as a run of its own, as Sub-Workflow does."""
+    return bool(getattr(node_class, "STARTS_A_RUN", False))
+
+
+@dataclass(frozen=True)
+class FilledIn:
+    """What a Sub-Workflow step wrote into the workflow it runs, in place of the ``{{name}}`` there.
+
+    *key* is that of what came into the step, and *steps* the ids of those
+    whose text holds something of it, at any level of the workflow. A step
+    reads such a value as if it had been typed there, so nothing else tells it
+    that the value was made from something else this time.
+    """
+
+    key: str | None = None
+    steps: frozenset[str] = frozenset()
+
+    def key_for(self, node_id: str) -> str | None:
+        """The key of what was written into step *node_id*, None when nothing was. The text around it is not in it."""
+        return beside_the_value(self.key) if self.key is not None and node_id in self.steps else None
+
+
+def source_key(node_type: str, params: Mapping[str, Any]) -> str:
+    """What stands for an always-run step without a link, such as an input step, once a person had it run again.
+
+    It holds no version of the step: with another one, results made before
+    that request would be found again.
+    """
+    return beside_the_value(digest("source", node_type, plain(params)))
 
 
 def texts_in(value: Any) -> Iterator[str]:
@@ -298,7 +356,7 @@ def made_from_key(
     """What a step without a stored result of its own hands on: a key of everything its result was made from.
 
     *params* are all the values it runs on. *linked* names those that came
-    through a link, each with whether every link into it brings a key. Then
+    through a link, each with whether the keys of the links into it say it all. Then
     *upstream_keys* say what the value is, and the value itself is left out: a
     text may hold the folder of the run, which is another one every time. Only
     the files it names that no run made are read for their content. *hidden*

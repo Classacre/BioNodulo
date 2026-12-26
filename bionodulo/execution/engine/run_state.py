@@ -23,7 +23,7 @@ from bionodulo.execution.engine.artifacts import (
 from bionodulo.execution.engine.attempts import FinishedSteps
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.inputs import NO_VALUE, edge_value
-from bionodulo.execution.engine.made_from import FilesRead, HandedOn, key_behind, saves_checkpoint
+from bionodulo.execution.engine.made_from import FilesRead, FilledIn, HandedOn, key_behind, saves_checkpoint, together
 from bionodulo.execution.engine.mute_bypass import EmptyOutputs
 from bionodulo.execution.engine.node_policy import continues_on_fail, node_class_for
 from bionodulo.execution.engine.plan import ExecutionPlan, leaves_its_body
@@ -80,7 +80,10 @@ class RunState:
     it, *input_keys* those that come in through the ports of the subgraph
     around this state, and *hidden_keys* what a loop's *hidden_inputs* were
     made from (see :mod:`~bionodulo.execution.engine.made_from`).
-    *settled_keys* is shared by the passes of a loop. *files_read* has, for
+    *settled_keys* is shared by the passes of a loop, and *stores_results*
+    says of a pass whether the body holds, at any depth, a step that stores
+    results. *filled_in* is what the Sub-Workflow step around this run wrote
+    into its workflow. *files_read* has, for
     each step of the run's own graph, the files it read; *files_read_here* is
     the entry the nodes of an inner level add to.
     """
@@ -120,6 +123,8 @@ class RunState:
     folder_numbers: dict[str, int] = field(default_factory=dict)
     hidden_keys: dict[str, str] = field(default_factory=dict)
     settled_keys: dict[str, str] | None = None
+    stores_results: bool = True
+    filled_in: FilledIn = FilledIn()
     files_read: dict[str, FilesRead] | None = None
     files_read_here: FilesRead | None = None
 
@@ -150,6 +155,14 @@ class RunState:
             for edge in self.plan.edge_map.get(node_id, ())
             if edge_target_port(edge) == port and edge_value(edge, self.node_outputs) is not NO_VALUE
         ]
+
+    def key_into(self, node_id: str, port: str, *, gathers: bool = True) -> str | None:
+        """One key for everything that comes into *port* of *node_id*, None when nothing there has one.
+
+        A value that is typed there has none, unless a Sub-Workflow step wrote it.
+        """
+        found = self.keys_into(node_id, port, gathers=gathers)
+        return together(found) if found else self.filled_in.key_for(node_id)
 
     def files_read_by(self, node_id: str) -> FilesRead | None:
         """Where the files *node_id* reads are noted, or None when nobody will ask for them."""
@@ -282,6 +295,7 @@ def start_run(
     start_notes: Sequence[dict[str, str]] = (),
     input_keys: dict[str, dict[str, str | None]] | None = None,
     files_read_here: FilesRead | None = None,
+    filled_in: FilledIn = FilledIn(),
 ) -> RunState:
     """Build the state of a planned run and announce its start.
 
@@ -289,7 +303,8 @@ def start_run(
     subgraph: the place of the subgraph's own step, which the events of the
     inner nodes are named behind, and where the steps that finish are noted.
     So are *input_keys*, the keys of *input_overrides*, and *files_read_here*,
-    which the run of a Sub-Workflow step gets as well. *start_notes* are lines
+    which the run of a Sub-Workflow step gets as well, with *filled_in*.
+    *start_notes* are lines
     for the run's log: from which checkpoint it goes on, or why from none.
 
     *started_by* is the step that began this run, when one did. Its record
@@ -379,6 +394,7 @@ def start_run(
         stored_before=stored_before,
         input_keys=input_keys or {},
         files_read_here=files_read_here,
+        filled_in=filled_in,
     )
     before = plan.resume.record if plan.resume is not None else {"read": {}}
     # A checkpoint of this run says what it was made from. Behind one that did not say so, it cannot either.

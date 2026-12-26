@@ -63,8 +63,10 @@ from bionodulo.execution.engine.made_from import (
     made_from_key,
     passes_on,
     saves_checkpoint,
+    says_it_all,
+    source_key,
+    starts_a_run,
     texts_in,
-    together,
 )
 from bionodulo.execution.engine.mute_bypass import (
     announce_skip,
@@ -688,8 +690,7 @@ def gate_node(state: RunState, step: NodeStep, index: int) -> NodeOutcome | None
 
 def _key_into(state: RunState, node_id: str, node: dict[str, Any], port: str) -> str | None:
     """One key for everything that comes into *port* of the node, None when nothing there has one."""
-    gathers = port in list_input_ports(state.executor.registry, node)
-    return together(state.keys_into(node_id, port, gathers=gathers))
+    return state.key_into(node_id, port, gathers=port in list_input_ports(state.executor.registry, node))
 
 
 def _keys_passed_on(
@@ -700,22 +701,31 @@ def _keys_passed_on(
 
 
 def _linked_inputs(state: RunState, node_id: str, node: dict[str, Any]) -> dict[str, bool]:
-    """The inputs whose value comes through a link, each with whether everything that comes in there has a key."""
+    """The inputs whose value comes through a link, each with whether the keys of what comes in there say it all."""
     lists = list_input_ports(state.executor.registry, node)
     ports = [edge_target_port(edge) for edge in state.plan.edge_map.get(node_id, ())]
     ports += state.input_overrides.get(node_id, {})
     keys = {port: state.keys_into(node_id, port, gathers=port in lists) for port in dict.fromkeys(ports)}
-    return {port: None not in found for port, found in keys.items() if found}
+    return {port: all(says_it_all(key) for key in found) for port, found in keys.items() if found}
+
+
+def _is_a_source(state: RunState, step: NodeStep, linked: dict[str, bool]) -> bool:
+    """Whether nothing but its content says what the node hands on: it always runs, and nothing came in through a link."""
+    return (
+        cache_policy(step.node_class) == "always_run"
+        and not linked
+        and not passes_on(step.node_class)
+        and state.filled_in.key_for(step.node_id) is None
+    )
 
 
 async def _key_without_a_stored_result(
-    state: RunState, step: NodeStep, params: dict[str, Any]
+    state: RunState, step: NodeStep, params: dict[str, Any], linked: dict[str, bool]
 ) -> str | dict[str, str | None] | None:
     """What a node hands on whose result is not stored (see :mod:`~bionodulo.execution.engine.made_from`)."""
     node_id, node, node_class = step.node_id, step.node, step.node_class
-    linked = _linked_inputs(state, node_id, node)
     passed = passes_on(node_class)
-    is_a_source = not linked and cache_policy(node_class) == "always_run"
+    is_a_source = _is_a_source(state, step, linked)
     reads, by = state.files_read_by(node_id), _shown_place(state, node_id)
     key: str | None = None
     if reads is not None or not (passed or is_a_source):
@@ -755,14 +765,22 @@ async def _hand_on_without_a_stored_result(state: RunState, step: NodeStep, para
 
     A person may have asked for the node because of a change no key sees. Its
     key is the same then, so the steps behind it need the making of it too, as
-    for a stored result. In a body that covers a node asked for by its own id:
-    when the whole body runs again, the control node around it says so.
+    for a stored result. A source has no key at all, and gets one by that
+    request only. When a whole body runs again, the control node around it says
+    so to the steps outside, and only a subgraph or a Sub-Workflow in the body
+    has stored results that could be taken for the new ones. Without one the
+    steps of the body note nothing: a loop of many passes makes one note then.
     """
-    key = await _key_without_a_stored_result(state, step, params)
+    linked = _linked_inputs(state, step.node_id, step.node)
+    is_a_source = _is_a_source(state, step, linked)
+    key = await _key_without_a_stored_result(state, step, params, linked)
+    if is_a_source:
+        key = source_key(step.node_type, params)
     if isinstance(key, str):
-        if step.node_id in state.force_nodes or (state.force and not state.in_body):
+        if step.node_id in state.force_nodes or (state.force and state.stores_results):
             step.remade_key = key
-        key = state.executor.cache.key_for_readers(key)
+        known = state.executor.cache.key_for_readers(key)
+        key = None if is_a_source and known == key else known
     state.node_cache_keys[step.node_id] = key
 
 
@@ -832,6 +850,9 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
     for port, handed_in in state.input_keys.get(node_id, {}).items():
         if handed_in is not None:
             step.upstream_keys[f"->{port}"] = handed_in
+    written_in = state.filled_in.key_for(node_id)
+    if written_in is not None:
+        step.upstream_keys["{{}}"] = written_in
 
     asked_again = state.force or node_id in state.force_nodes
     # A subgraph, a loop and a try/catch node always run again: what they
@@ -922,9 +943,10 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
         force=asked_again,
         input_keys=(
             {port: _key_into(state, node_id, node, port) for port in _linked_inputs(state, node_id, node)}
-            if is_subgraph_node(node)
+            if is_subgraph_node(node) or starts_a_run(node_class)
             else {}
         ),
+        filled_in=state.filled_in,
         files_read=state.files_read_by(node_id),
         # Only a step of the run's own graph can be resumed from.
         made_from=(
@@ -1075,11 +1097,10 @@ def _in_place_of_older_results(state: RunState, step: NodeStep, store: Callable[
     the one they had for the older result.
     """
     cache, ctx = state.executor.cache, step.context()
-    makings = {key: cache.new_making(key, state.run_id) for key in step.older_keys}
 
     def replace() -> None:
-        for key, making in makings.items():
-            cache.set_aside(key, making)
+        for key in step.older_keys:
+            cache.made_again(key, state.run_id)
         if store is not None:
             store()
 
@@ -1087,14 +1108,13 @@ def _in_place_of_older_results(state: RunState, step: NodeStep, store: Callable[
         replace()
     else:
         ctx.finished_steps.store_later(ctx.node_dir, replace)
-    return None if step.cache_key is None else cache.key_of_making(step.cache_key, makings[step.cache_key])
+    return None if step.cache_key is None else cache.key_made_in(step.cache_key, state.run_id)
 
 
 def _count_as_made_again(state: RunState, step: NodeStep) -> None:
     """Let the steps behind a node without a stored result, run again on request, not find what was made from an older one.
 
-    Whether there was an older one is not known here, so it always counts as
-    another making. A node that a cancelled run stopped does not come here.
+    A node that a cancelled run stopped does not come here.
     """
     if step.remade_key is not None:
         state.node_cache_keys[step.node_id] = state.executor.cache.made_again(step.remade_key, state.run_id)
@@ -1161,7 +1181,6 @@ async def finish_node(state: RunState, step: NodeStep, result: dict[str, Any]) -
             skip_downstream=sorted(skip_downstream) if skip_downstream else None,
             previews=registered_previews(ctx),
             files=files,
-            made_in=state.run_id if step.older_keys else None,
         )
         if step.older_keys:
             state.node_cache_keys[node_id] = _in_place_of_older_results(state, step, store)

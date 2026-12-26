@@ -555,7 +555,7 @@ no other one (`bionodulo/execution/engine/made_from.py`).
 | stands in a body, or always runs (a CWL step, a Sub-Workflow) | what it was made from: its type, version and settings, the files from outside the run it reads, and the keys of its links |
 | is bypassed, or hands an input on unchanged (`PASSES_ON`: Checkpoint, Timer, Resource Monitor, Provenance, Memoize, Cache Control, Retry, Pause) | the key of what came in |
 | is restored from a checkpoint | what the Checkpoint handed on when it saved the value |
-| always runs and has no link in, such as an input step | nothing: it is known by the content of what it hands on |
+| always runs and has no link in, such as an input step | nothing: it is known by the content of what it hands on; once a person had it run again, its settings and which making it is |
 | runs without a key of its own, because a file input leads nowhere or its `IS_CHANGED` fails or gives NaN | what it was made from, as for a step in a body; after NaN another key in every run |
 
 What comes into a subgraph through a port brings its key along. In a loop each
@@ -568,22 +568,40 @@ reads it: the steps inside a subgraph that an input step feeds have the key they
 always had. A file over 64 MiB that a CWL step makes from typed values alone,
 without a link, is still known by its samples only.
 
+What comes into a Sub-Workflow through a link to `inputs` is written into the
+text of its workflow, where each `{{name}}` stands. The steps whose text was
+filled in, at any depth, take the key of that link into their own, and so does a
+subgraph in a body whose loop has such items (`FilledIn`). The other steps of the
+workflow do not: they keep their results.
+
+A key that says only part of a value does not stand for it: that of an input step
+that was run again, that of a text a Sub-Workflow step has filled in, and one for
+several links of which not every one has a key (`says_it_all`). The step that
+reads the value counts its content as well.
+
 A result made from a key alone cannot tell two makings of one step apart. When
 a person asks for a new result (the cache is off, or the step is forced), the
 key is worked out but not looked up. The new result replaces the older one, and
 the steps behind it get another key from then on
-(`CacheStore.set_aside` and `key_for_readers`), so what was made from the older
-result is not found for the new one. A step without a stored result (a loop, a
-Try/Catch, a step that always runs and has a link in, one without a key of its
-own, a step in a body that is forced by its own id) notes the new making under
-the key it hands on (`CacheStore.made_again`), for the same reason. This holds
-at every level: a forced loop, subgraph or Sub-Workflow runs everything in it
-again. When the step fails, its older result is gone all the same; when the run
-is stopped, it stays. Forcing a step that always runs and has no link in, such
-as an input step, changes nothing for the steps behind it: they know it by its
-content alone, so force those, or switch the cache off for the whole run. A Cache
-Control step keeps a store of its own, with its own switch (`force_refresh`),
-and is not touched by this.
+(`CacheStore.made_again` and `key_for_readers`), so what was made from the older
+result is not found for the new one. This does not depend on an older result
+being there, and the note stays when a result is dropped because its files are
+gone. A step without a stored result (a loop, a Try/Catch, a step that always
+runs, one without a key of its own) notes the new making in the same way, under
+the key it hands on. An input step has none, so its type and settings stand for
+it there; until it is run again on request nothing is noted and nothing handed on.
+
+This holds at every level: a forced loop, subgraph or Sub-Workflow runs
+everything in it again. The steps in a forced body note their new making only
+when the body holds, at any depth, a subgraph or a Sub-Workflow, whose steps have
+stored results. In any other body the loop does it for all, so a loop of many
+passes leaves one note.
+
+When a step fails, its older result is gone all the same; when the run is
+stopped, it stays. A step the run never came to, because another one failed
+first, keeps its older result too, in a body as well as outside. A Cache Control
+step keeps a store of its own, with its own switch (`force_refresh`), and is not
+touched by this.
 
 #### Going on from a checkpoint
 
