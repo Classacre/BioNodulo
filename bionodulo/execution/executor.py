@@ -149,9 +149,17 @@ class WorkflowExecutor:
         machine did not get them. A file written there again would pass for
         the old result.
         """
+
+        def read() -> frozenset[Path]:
+            try:
+                return self.cache.folders_in_use(self.workspace_dir / "runs")
+            finally:
+                # The connection of this thread, which nobody else could close:
+                # Windows does not delete a workspace while one is open.
+                self.cache.close()
+
         if self._stored_before is None and run_root.exists():
-            runs = self.workspace_dir / "runs"
-            self._stored_before = await asyncio.to_thread(self.cache.folders_in_use, runs)
+            self._stored_before = await asyncio.to_thread(read)
         return self._stored_before or frozenset()
 
     @input_types_once_per_run
