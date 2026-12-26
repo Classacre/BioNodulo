@@ -996,7 +996,8 @@ async def test_a_value_no_key_can_hold_does_not_stop_a_step_that_is_run_without_
     assert result["outputs"]["take"]["out"] == 1
 
 
-def test_a_new_result_from_the_system_path_takes_the_place_of_one_of_the_environment(
+@pytest.mark.asyncio
+async def test_a_new_result_from_the_system_path_takes_the_place_of_one_of_the_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """While the environment is not installed its results are looked for first, so the older one there has to go too."""
@@ -1005,17 +1006,17 @@ def test_a_new_result_from_the_system_path_takes_the_place_of_one_of_the_environ
     tool, installed, missing = node("mask"), WorkflowEnv(ready=True), WorkflowEnv(ready=False)
     made_there, _found_under = result_cache_keys(executor, tool, "key", installed)
     executor.cache.write_marker(made_there, outputs={"out": "older"})
-    assert result_cache_key(executor, tool, "key", missing)[0] == made_there
+    assert (await result_cache_key(executor, tool, "key", missing))[0] == made_there
 
     made_now, older = result_cache_keys(executor, tool, "key", missing)
     assert (made_now, set(older)) == ("key", {made_there, "key"})
     for key in older:
         executor.cache.set_aside(key, executor.cache.new_making(key, "run"))
     executor.cache.write_marker(made_now, outputs={"out": "new"}, made_in="run")
-    key, stored = result_cache_key(executor, tool, "key", missing)
+    key, stored, _why_not = await result_cache_key(executor, tool, "key", missing)
     assert stored is not None and (key, stored["outputs"]) == ("key", {"out": "new"})
     # With the tools installed the result from the PATH is none of theirs, as before.
-    assert result_cache_key(executor, tool, "key", installed) == (made_there, None)
+    assert await result_cache_key(executor, tool, "key", installed) == (made_there, None, None)
 
 
 @pytest.mark.asyncio

@@ -221,13 +221,18 @@ def result_cache_keys(
     return environment_key if uses_environment(workflow_env) else key, (environment_key, key)
 
 
-def result_cache_key(
+async def result_cache_key(
     executor: WorkflowExecutor,
     node: dict[str, Any],
     key: str | None,
     workflow_env: WorkflowEnv | None,
-) -> tuple[str | None, dict[str, Any] | None]:
-    """The key *node*'s result is stored under in this run, and the usable result already stored there.
+    *,
+    trust_times: bool = True,
+) -> tuple[str | None, dict[str, Any] | None, str | None]:
+    """The key *node*'s result is stored under in this run, the usable result already stored there, and why there is none.
+
+    The reason is given only when one is stored whose files are not whole any
+    more (:func:`~bionodulo.execution.cache.why_not_whole`).
 
     *key* is that of :func:`result_cache_keys`, or None for a step without one.
     A result from the system PATH is not found once the environment is
@@ -242,9 +247,11 @@ def result_cache_key(
     the system PATH and be stored as a result of the environment.
     """
     if key is None:
-        return None, None
+        return None, None, None
+    cache = executor.cache
     made_now, found_under = result_cache_keys(executor, node, key, workflow_env)
-    stored = executor.cache.lookup(found_under[0])
+    stored, why_not = await cache.find(found_under[0], trust_times=trust_times)
     if stored is not None or made_now == found_under[0]:
-        return found_under[0], stored
-    return key, executor.cache.lookup(key)
+        return found_under[0], stored, why_not
+    stored, why_not_either = await cache.find(key, trust_times=trust_times)
+    return key, stored, why_not or why_not_either

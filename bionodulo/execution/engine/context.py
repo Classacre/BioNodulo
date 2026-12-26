@@ -24,6 +24,7 @@ from bionodulo.execution.subprocess_runner import display_command, run_subproces
 
 if TYPE_CHECKING:
     from bionodulo.execution.engine.made_from import FilesRead
+    from bionodulo.execution.known_credentials import TypedCredentials
 
 
 @dataclass
@@ -50,6 +51,8 @@ class ExecutionContext:
             it does not run in the run's own graph), as its events say it.
         finished_steps: What finished below the outermost subgraph this node
             is or runs in, over all its attempts; handed on to its inner run.
+        typed: Hides what a person typed as a credential, for a node that
+            writes the record of the run into a file.
         force: Whether a person asked for a new result of this node: the run
             goes without the cache, or this node or one around it is forced.
             A node that runs others itself hands it on to them.
@@ -81,6 +84,7 @@ class ExecutionContext:
     workflow_env: WorkflowEnv | None = field(default=None, repr=False)
     scope_tags: dict[str, Any] = field(default_factory=dict, repr=False)
     finished_steps: FinishedSteps = field(default_factory=FinishedSteps, repr=False)
+    typed: TypedCredentials | None = field(default=None, repr=False)
     force: bool = False
     input_keys: dict[str, str | None] = field(default_factory=dict, repr=False)
     inside: dict[str, Any] = field(default_factory=dict, repr=False)

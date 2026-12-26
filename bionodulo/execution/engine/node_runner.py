@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from bionodulo.core.credentials import redact_error_text
 from bionodulo.core.older_inputs import older_inputs
-from bionodulo.execution.cache import Fingerprints
+from bionodulo.execution.cache import Fingerprints, files_of_result
 from bionodulo.execution.engine import control_flow
 from bionodulo.execution.engine.artifacts import (
     collect_previews,
@@ -281,9 +281,11 @@ async def run_one_node(
     max_retries = max(0, int(policy.get("max_retries", 0) or 0)) if policy else 0
     max_attempts = max_retries + 1
     attempts = 0
-    if ctx.finished_steps.nobody_holds(ctx.node_dir) and not is_subgraph_node(node):
+    if not is_subgraph_node(node) and (
         # The subgraph around this step is tried again. The step finished in
         # an earlier attempt of it, and nothing can replay that result.
+        ctx.finished_steps.nobody_holds(ctx.node_dir) or _was_cut_off(executor, ctx, node)
+    ):
         await _start_clean(ctx, node, 1, frozenset())
     staged = folder_entries(ctx.node_dir) if max_attempts > 1 else frozenset()
 
@@ -333,6 +335,17 @@ async def run_one_node(
                 await asyncio.sleep(delay)
             if ctx.cancel_event.is_set():
                 raise NodeCancelledError(f"Node '{ctx.node_id}' was cancelled before attempt {next_attempt}") from exc
+
+
+def _was_cut_off(executor: WorkflowExecutor, ctx: ExecutionContext, node: dict[str, Any]) -> bool:
+    """Whether the step's folder holds what it had made when its machine was taken away, and it cannot go on from that.
+
+    A tool refuses a folder it finds in use, or takes the half for its own
+    work. A node class that can go on says so with ``GOES_ON_FROM_OWN_FILES``.
+    """
+    if not executor.takes_over or not folder_entries(ctx.node_dir):
+        return False
+    return not getattr(node_class_for(executor.registry, node), "GOES_ON_FROM_OWN_FILES", False)
 
 
 async def _start_clean(
@@ -823,6 +836,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
     asked_again = state.force or node_id in state.force_nodes
     # A subgraph, a loop and a try/catch node always run again: what they
     # run inside keeps its own caching. So does every node of a body.
+    not_whole: str | None = None
     always_runs = (
         state.in_body
         or is_subgraph_node(node)
@@ -869,9 +883,11 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
         else:
             # A key that does not depend on paths lets a rerun hit entries written
             # by an earlier run, whose outputs point at that run's directory. The
-            # lookup treats an entry whose files were cleaned up as a miss, so the
-            # node then runs again under this run.
-            step.cache_key, step.marker = result_cache_key(executor, node, key, plan.workflow_env)
+            # lookup treats an entry whose files are not what they were as a miss,
+            # so the node then runs again under this run.
+            step.cache_key, step.marker, not_whole = await result_cache_key(
+                executor, node, key, plan.workflow_env, trust_times=not executor.takes_over
+            )
         if step.cache_key is not None:
             state.node_cache_keys[node_id] = executor.cache.key_for_readers(step.cache_key)
         else:
@@ -902,6 +918,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
         scope_tags=state.scope_tags(node_id),
         # A step of the run's own graph starts a record; one inside a subgraph adds to that subgraph's.
         finished_steps=state.finished_steps if state.finished_steps is not None else FinishedSteps(state.stored_before),
+        typed=state.typed,
         force=asked_again,
         input_keys=(
             {port: _key_into(state, node_id, node, port) for port in _linked_inputs(state, node_id, node)}
@@ -916,6 +933,11 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
             else None
         ),
     )
+    if step.marker is None and not_whole is not None:
+        message = f"Runs again, because its stored result is not whole: {not_whole}"
+        step.ctx.log("info", message)
+        # The stored log of the run says it as well.
+        state.run_metadata.setdefault("made_again", []).append({"node_id": node_id, "message": message})
     if older_inputs(node_class):
         # Without its class: the values the workflow holds, and none of the type's defaults.
         note_older_names(step.ctx, node_class, with_defaults(node, step.inputs, None, plan.workflow_parameters))
@@ -973,6 +995,10 @@ async def replay_cache_hit(state: RunState, step: NodeStep, marker: dict[str, An
     """Hand on the outputs an earlier execution stored for the same key instead of running the node."""
     run_id, node_id, node_class = state.run_id, step.node_id, step.node_class
     ctx = step.context()
+    if marker.get("files") is None and step.cache_key is not None:
+        # Stored by an older version. It counts as it is, and from now on a change to its files is seen.
+        files = await asyncio.to_thread(files_of_result, marker.get("outputs", {}), _runs_of(state))
+        state.executor.cache.note_files(step.cache_key, marker, files)
     cached_outputs = await apply_inline_output_validations(ctx=ctx, node=step.node, outputs=marker.get("outputs", {}))
     inactive = inactive_output_ports(marker, cached_outputs, node_class)
     if inactive:
@@ -1074,12 +1100,19 @@ def _count_as_made_again(state: RunState, step: NodeStep) -> None:
         state.node_cache_keys[step.node_id] = state.executor.cache.made_again(step.remade_key, state.run_id)
 
 
+def _runs_of(state: RunState) -> Path:
+    return state.executor.workspace_dir / "runs"
+
+
 async def finish_node(state: RunState, step: NodeStep, result: dict[str, Any]) -> None:
     """Record a node that ran: its outputs, cache entry, previews and events."""
     run_id, node_id, node_class = state.run_id, step.node_id, step.node_class
     ctx = step.context()
     outputs = await apply_inline_output_validations(ctx=ctx, node=step.node, outputs=result.get("outputs", {}))
     result["outputs"] = outputs
+    # Before the files are noted: a preview can lie in a folder the node hands on.
+    previews = collect_previews(ctx, result, node_class)
+    files = None if step.cache_key is None else await asyncio.to_thread(files_of_result, outputs, _runs_of(state))
     inactive = inactive_output_ports(result, outputs, node_class)
     if inactive:
         state.node_inactive_outputs[node_id] = inactive
@@ -1127,13 +1160,14 @@ async def finish_node(state: RunState, step: NodeStep, result: dict[str, Any]) -
             inactive_outputs=sorted(inactive) if inactive else None,
             skip_downstream=sorted(skip_downstream) if skip_downstream else None,
             previews=registered_previews(ctx),
+            files=files,
             made_in=state.run_id if step.older_keys else None,
         )
         if step.older_keys:
             state.node_cache_keys[node_id] = _in_place_of_older_results(state, step, store)
         else:
             store()
-    state.previews.extend(collect_previews(ctx, result, node_class))
+    state.previews.extend(previews)
     state.emit(NODE_COMPLETE, {"run_id": run_id, "node_id": node_id, "outputs": outputs})
 
 
