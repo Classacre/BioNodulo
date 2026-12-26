@@ -154,8 +154,9 @@ def test_the_versions_of_an_older_app_stay_and_are_listed(tmp_path: Path) -> Non
     after.commit()
     after.close()
     store = CollabStore(path)
-    assert versions.next_due(store, WF, NOW) == timedelta(minutes=5)
-    assert versions.keep_replaced(store, WF, steps("b"), now=NOW + timedelta(minutes=5)) is not None
+    # Those of a session hold nothing up here: they are the session's.
+    assert versions.next_due(store, WF, NOW) == timedelta()
+    assert versions.keep_replaced(store, WF, steps("b"), now=NOW) is not None
     store.close()
 
 
@@ -286,13 +287,48 @@ def test_one_list_for_the_workflow_and_its_session(client: TestClient) -> None:
     assert renamed.json()["name"] == "Another word"
 
 
+def _share(client: TestClient, owner: dict[str, str], person: dict[str, str], role: str) -> None:
+    client.post("/api/collab/rooms", headers=owner, json={"workflow_id": WF})
+    user_id = client.get("/api/auth/me", headers=person).json()["user_id"]
+    share = {"workflow_id": WF, "user_id": user_id, "role": role}
+    assert client.post("/api/collab/share", headers=owner, json=share).status_code == 200
+
+
+def test_the_versions_of_the_host_are_nobody_elses(client: TestClient) -> None:
+    owner, editor = _bearer(client, "Owner"), _bearer(client, "Editor")
+    secret = {**steps("a"), "nodes": [{"id": "a", "type": "x", "position": [0, 0], "params": {"password": "taken-out-before-sharing"}}]}
+    private = [_keep(client, secret)["version"]["id"], _keep(client, secret, "named", name="Before sharing")["version"]["id"]]
+    _share(client, owner, editor, "editor")
+    url = f"/api/collab/workflows/{WF}/versions"
+    client.post(f"/api/collab/workflows/{WF}/snapshot", headers=owner, json={"workflow": steps("a")})
+    shared = client.post(url, headers=owner, json={"name": "In the session"}).json()["id"]
+
+    listed = client.get(url, headers=editor)
+    assert [item["id"] for item in listed.json()["versions"]] == [shared]
+    assert len(client.get(url, headers=owner).json()["versions"]) == 3
+    for version in private:
+        path = f"/api/collab/versions/{version}"
+        for method, route, body in [
+            ("GET", path, None), ("PUT", path, {"name": "Theirs"}), ("DELETE", path, None), ("POST", f"{path}/restore", {}),
+            ("GET", f"{path}/diff/{shared}", None), ("GET", f"/api/collab/versions/{shared}/diff/{version}", None),
+        ]:
+            response = client.request(method, route, headers=editor, json=body)
+            assert (response.status_code, "taken-out" in response.text) == (404, False), (method, route)
+        assert client.get(path, headers=owner).status_code == 200
+
+    # Nor do they go when somebody in the session restores again and again.
+    for _ in range(versions.AUTOMATIC_KEPT + 5):
+        assert client.post(url, headers=editor, json={"before_restore": True}).status_code == 201
+    listed_here = [item["id"] for item in _list(client)]
+    assert set(private) <= set(listed_here)
+    assert len(listed_here) == versions.AUTOMATIC_KEPT + 3
+
+
 def test_who_only_views_the_session_reads_a_version_and_changes_none(client: TestClient) -> None:
     owner, viewer, stranger = (_bearer(client, name) for name in ("Owner", "Viewer", "Stranger"))
-    client.post("/api/collab/rooms", headers=owner, json={"workflow_id": WF})
-    viewer_id = client.get("/api/auth/me", headers=viewer).json()["user_id"]
-    share = {"workflow_id": WF, "user_id": viewer_id, "role": "viewer"}
-    assert client.post("/api/collab/share", headers=owner, json=share).status_code == 200
-    version = _keep(client, steps("a"), "named", name="Mine")["version"]["id"]
+    _share(client, owner, viewer, "viewer")
+    client.post(f"/api/collab/workflows/{WF}/snapshot", headers=owner, json={"workflow": steps("a")})
+    version = client.post(f"/api/collab/workflows/{WF}/versions", headers=owner, json={"name": "Mine"}).json()["id"]
 
     path = f"/api/collab/versions/{version}"
     assert client.get(path).status_code == 401

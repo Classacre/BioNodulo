@@ -90,6 +90,26 @@ collab_api_router = APIRouter(prefix="/collab", tags=["collaboration"])
 # ============================================================================
 
 
+def _is_host(request: Request, workflow_id: str, user_id: str) -> bool:
+    return bool(app_state(request).permission_checker.can_share(workflow_id, user_id))
+
+
+def _version_of_session(request: Request, version_id: str, user_id: str, role: str) -> Any:
+    """A version the caller may see, and the role it takes to do so.
+
+    Those the host's own editor made, before the session or during it, are the
+    host's alone: to everybody else they are not there. An earlier state can
+    hold what the host took out before sharing the workflow.
+    """
+    version = _get_collab_store(request).get_version(version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Version not found")
+    require_workflow_role(request, version.workflow_id, user_id, role)
+    if not version.in_session and not _is_host(request, version.workflow_id, user_id):
+        raise HTTPException(status_code=404, detail="Version not found")
+    return version
+
+
 @collab_api_router.post("/workflows/{workflow_id}/versions", status_code=201)
 async def create_version(
     workflow_id: str,
@@ -135,7 +155,7 @@ async def create_version(
 async def list_versions(
     workflow_id: str,
     request: Request,
-    limit: int = workflow_versions.AUTOMATIC_KEPT + workflow_versions.NAMED_KEPT,
+    limit: int = 2 * workflow_versions.AUTOMATIC_KEPT + workflow_versions.NAMED_KEPT,
     token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
 ) -> dict[str, Any]:
     """List version history."""
@@ -143,7 +163,7 @@ async def list_versions(
     user_id = token_payload.get("sub", "")
     require_workflow_role(request, workflow_id, user_id, "read")
 
-    versions = store.list_versions(workflow_id, limit=limit)
+    versions = store.list_versions(workflow_id, limit=limit, only_in_session=not _is_host(request, workflow_id, user_id))
     return {"versions": [v.to_dict() for v in versions], "count": len(versions)}
 
 
@@ -154,10 +174,7 @@ async def read_version(
     token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
 ) -> dict[str, Any]:
     """One version with the workflow document it holds."""
-    version = _get_collab_store(request).get_version(version_id)
-    if version is None:
-        raise HTTPException(status_code=404, detail="Version not found")
-    require_workflow_role(request, version.workflow_id, token_payload.get("sub", ""), "read")
+    version = _version_of_session(request, version_id, token_payload.get("sub", ""), "read")
     return {**version.to_dict(), "definition": workflow_versions.document_of(version.snapshot)}
 
 
@@ -169,13 +186,9 @@ async def rename_version(
     token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
 ) -> dict[str, Any]:
     """Give a version a name, or another one."""
-    store = _get_collab_store(request)
-    version = store.get_version(version_id)
-    if version is None:
-        raise HTTPException(status_code=404, detail="Version not found")
-    require_workflow_role(request, version.workflow_id, token_payload.get("sub", ""), "write")
+    version = _version_of_session(request, version_id, token_payload.get("sub", ""), "write")
     try:
-        renamed: dict[str, Any] = workflow_versions.rename(store, version, body.name).to_dict()
+        renamed: dict[str, Any] = workflow_versions.rename(_get_collab_store(request), version, body.name).to_dict()
     except workflow_versions.TooManyNamedVersions as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return renamed
@@ -188,14 +201,8 @@ async def restore_version(
     token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
 ) -> dict[str, Any]:
     """Restore a version — returns snapshot JSON for the client to load."""
-    store = _get_collab_store(request)
-
-    version = store.get_version(version_id)
-    if version is None:
-        raise HTTPException(status_code=404, detail="Version not found")
-
     user_id = token_payload.get("sub", "")
-    require_workflow_role(request, version.workflow_id, user_id, "write")
+    version = _version_of_session(request, version_id, user_id, "write")
 
     await _get_audit_logger(request).log(
         workflow_id=version.workflow_id,
@@ -223,19 +230,11 @@ async def diff_versions(
     token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
 ) -> dict[str, Any]:
     """Compare two version snapshots."""
-    store = _get_collab_store(request)
-
-    v_a = store.get_version(version_id_a)
-    v_b = store.get_version(version_id_b)
-    if v_a is None:
-        raise HTTPException(status_code=404, detail=f"Version {version_id_a} not found")
-    if v_b is None:
-        raise HTTPException(status_code=404, detail=f"Version {version_id_b} not found")
+    user_id = token_payload.get("sub", "")
+    v_a = _version_of_session(request, version_id_a, user_id, "read")
+    v_b = _version_of_session(request, version_id_b, user_id, "read")
     if v_a.workflow_id != v_b.workflow_id:
         raise HTTPException(status_code=400, detail="Versions belong to different workflows")
-
-    user_id = token_payload.get("sub", "")
-    require_workflow_role(request, v_a.workflow_id, user_id, "read")
 
     snap_a = v_a.snapshot if isinstance(v_a.snapshot, dict) else {}
     snap_b = v_b.snapshot if isinstance(v_b.snapshot, dict) else {}
@@ -290,16 +289,10 @@ async def delete_version(
     token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
 ) -> None:
     """Delete a version."""
-    store = _get_collab_store(request)
-
-    version = store.get_version(version_id)
-    if version is None:
-        raise HTTPException(status_code=404, detail="Version not found")
-
     user_id = token_payload.get("sub", "")
-    require_workflow_role(request, version.workflow_id, user_id, "write")
+    version = _version_of_session(request, version_id, user_id, "write")
 
-    store.delete_version(version_id)
+    _get_collab_store(request).delete_version(version_id)
 
     await _get_audit_logger(request).log(
         workflow_id=version.workflow_id,

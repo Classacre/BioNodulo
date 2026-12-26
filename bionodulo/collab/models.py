@@ -68,6 +68,8 @@ class WorkflowVersion:
     ``snapshot`` is the workflow document, or the flat maps of a room
     (``bionodulo.workflow.versions.document_of`` reads both). ``created_at`` is
     when the workflow was like this, ``kept_at`` when the version was made.
+    ``user_id`` is who made it in a shared session; a version made by the editor
+    of this computer has none, and is its host's alone (``in_session``).
     """
 
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -81,6 +83,10 @@ class WorkflowVersion:
     edge_count: int = 0
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     kept_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+    @property
+    def in_session(self) -> bool:
+        return bool(self.user_id)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -281,13 +287,13 @@ class CollabStore:
             row = session.get(WorkflowVersionRow, version_id)
             return self._row_to_version(row) if row else None
 
-    def list_versions(self, workflow_id: str, limit: int = 150) -> list[WorkflowVersion]:
-        """The versions of a workflow, newest first, without their snapshots."""
+    def list_versions(self, workflow_id: str, limit: int = 200, *, only_in_session: bool = False) -> list[WorkflowVersion]:
+        """The versions of a workflow, newest first, without their snapshots; all, or only those made in sessions."""
         listed = [column for column in WorkflowVersionRow.__table__.columns if column.name != "snapshot"]
         with self._session() as session:
             rows = session.execute(
                 select(*listed)
-                .where(WorkflowVersionRow.workflow_id == workflow_id)
+                .where(WorkflowVersionRow.workflow_id == workflow_id, *([self._made(True)] if only_in_session else []))
                 .order_by(WorkflowVersionRow.created_at.desc(), WorkflowVersionRow.kept_at.desc())
                 .limit(limit)
             ).all()
@@ -320,17 +326,25 @@ class CollabStore:
                 )
             ) or 0
 
+    @staticmethod
+    def _made(in_session: bool) -> Any:
+        return WorkflowVersionRow.user_id != "" if in_session else WorkflowVersionRow.user_id == ""
+
     def last_version_kept_at(self, workflow_id: str) -> str | None:
-        """When the newest version of a workflow was made; None when it has none."""
+        """When this computer's editor made its newest version of a workflow; None when it has made none."""
         with self._session() as session:
             return session.scalar(
                 select(func.max(func.coalesce(WorkflowVersionRow.kept_at, WorkflowVersionRow.created_at)))
-                .where(WorkflowVersionRow.workflow_id == workflow_id)
+                .where(WorkflowVersionRow.workflow_id == workflow_id, self._made(False))
             )
 
-    def drop_unnamed_versions(self, workflow_id: str, keep: int) -> None:
-        """Delete the versions nobody gave a name but the ``keep`` that were made last."""
-        unnamed = (WorkflowVersionRow.workflow_id == workflow_id, WorkflowVersionRow.name.is_(None))
+    def drop_unnamed_versions(self, workflow_id: str, keep: int, *, in_session: bool) -> None:
+        """Delete the versions nobody gave a name but the ``keep`` that were made last.
+
+        Those made in sessions and those of this computer's editor are counted
+        apart, so that no guest can push out the host's.
+        """
+        unnamed = (WorkflowVersionRow.workflow_id == workflow_id, WorkflowVersionRow.name.is_(None), self._made(in_session))
         newest = (
             select(WorkflowVersionRow.id).where(*unnamed)
             .order_by(func.coalesce(WorkflowVersionRow.kept_at, WorkflowVersionRow.created_at).desc())

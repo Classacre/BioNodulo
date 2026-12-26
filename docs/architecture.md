@@ -1805,7 +1805,7 @@ live in two places, and the editor is built for one of them
 | Room token | The sign-in token, no expiry of its own | 15 minutes; renewed about every 10 by `POST /api/collab/token` (members with their session, guests with the invitation session, which lasts one hour) |
 | Who is in the room | `GET /api/collab/presence` (roles, other rooms) and the room's awareness | The room's awareness only |
 | Share with a named user | `POST /api/collab/share`, `GET /api/collab/shares/{id}` | Not offered |
-| Versions | Those of the host's workflow, with or without a session: `/api/collab/workflows/{id}/versions` and `/api/collab/versions/{id}`, with the role in the room | Those of the saved workflow, for the members of its team ([versions of a workflow](#versions-of-a-workflow)) |
+| Versions | Those made in the sessions of the workflow: `/api/collab/workflows/{id}/versions` and `/api/collab/versions/{id}`, with the role in the room. The host also sees those its own editor made | Those of the saved workflow, for the members of its team ([versions of a workflow](#versions-of-a-workflow)) |
 | Audit log | `/api/collab/workflows/{id}/audit`, export | Not offered |
 | Starting point for late joiners | `POST /api/collab/workflows/{id}/snapshot`, once, when the link is created, into an empty room | The room's own stored document |
 
@@ -2071,6 +2071,11 @@ and on every plan. The rule is the same wherever they are kept:
 | Workflow in the cloud | The website, `workflow_versions` in its database | By the save itself: one statement writes the row and keeps what it held |
 | Workflow on this computer | The app's backend, `bionodulo/workflow/versions.py`, in `collab.db`; `/api/workflow_versions` | By the editor, which keeps these workflows in the browser's storage: `LocalWorkflowWriter` tells what a write replaced (`keepReplaced.ts`) |
 | Workflow joined at a host | That host, in the same table as its own | By the people in the session, through `/api/collab` |
+
+The people of a session see what was made in sessions and nothing the host's
+editor kept, before the session or during it: an earlier state can hold what the
+host took out before sharing. The two kinds are counted apart, 50 of each, so
+that nobody in a session can push out the host's.
 
 A save never waits for a version and never fails because of one. While a
 session is open, `/api/workflow_versions` asks for the host's own sign-in, and

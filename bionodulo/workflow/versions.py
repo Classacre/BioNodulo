@@ -13,6 +13,11 @@ The editor keeps the workflows themselves (in the browser's storage) and hands
 over what it is about to replace. The versions stand in the store of the
 collaboration (``bionodulo.collab.models.CollabStore``), beside those that were
 made in shared sessions, so a workflow has one list whichever way they came.
+
+That list is the host's. The people of a session see what was made in sessions
+(a version with a ``user_id``) and no more: an earlier state can hold what the
+host took out before sharing. Nor can they push the host's versions out, since
+the ``AUTOMATIC_KEPT`` of each kind are counted apart.
 """
 
 from __future__ import annotations
@@ -97,9 +102,9 @@ def next_due(store: CollabStore, workflow_id: str, now: datetime) -> timedelta:
 
 def keep_replaced(
     store: CollabStore, workflow_id: str, document: dict[str, Any], *,
-    saved_at: str | None = None, user_id: str = "", user_name: str = "", now: datetime | None = None,
+    saved_at: str | None = None, user_name: str = "", now: datetime | None = None,
 ) -> WorkflowVersion | None:
-    """Keep the state a save replaces, when one is due.
+    """Keep the state a save on this computer replaces, when one is due.
 
     A workflow does not begin with the empty state every new one has.
     """
@@ -110,9 +115,9 @@ def keep_replaced(
         if not _entries(document.get("nodes")) and store.last_version_kept_at(workflow_id) is None:
             return None
         version = _keep(
-            store, workflow_id, document, saved_at=saved_at, user_id=user_id, user_name=user_name, name=None, now=now,
+            store, workflow_id, document, saved_at=saved_at, user_id="", user_name=user_name, name=None, now=now,
         )
-        store.drop_unnamed_versions(workflow_id, keep=AUTOMATIC_KEPT)
+        store.drop_unnamed_versions(workflow_id, AUTOMATIC_KEPT, in_session=version.in_session)
         return version
 
 
@@ -126,7 +131,7 @@ def keep_before_restore(
             store, workflow_id, document, saved_at=saved_at, user_id=user_id, user_name=user_name, name=None,
             now=now or datetime.now(timezone.utc),
         )
-        store.drop_unnamed_versions(workflow_id, keep=AUTOMATIC_KEPT)
+        store.drop_unnamed_versions(workflow_id, AUTOMATIC_KEPT, in_session=version.in_session)
         return version
 
 
