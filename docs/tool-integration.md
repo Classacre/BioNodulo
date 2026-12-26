@@ -117,6 +117,14 @@ that, set `GOES_ON_FROM_OWN_FILES = True` on the class: the folder then stays as
 it was. Do not set it for a tool that refuses a folder it finds, or that would
 take a half-written file for a finished one.
 
+A node whose result is never stored (`EXECUTOR_CACHE_POLICY = "always_run"`) hands
+a key on to the steps behind it that says what it was made from. One that hands
+an input on unchanged names the output and the input in `PASSES_ON`, for example
+`{"passthrough": "input"}`: the key of the input then goes through it, and its own
+settings do not make the steps behind it run again. A node that runs another
+workflow as a run of its own, as Sub-Workflow does, says so with
+`STARTS_A_RUN = True`.
+
 A repair that changes the result raises `CACHE_VERSION`, and with it every
 stored result of the step, and of all steps behind it, is lost. When only some
 inputs gave a wrong result, let `IS_CHANGED(inputs)` return a text for those

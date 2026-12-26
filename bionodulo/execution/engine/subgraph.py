@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -11,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.env_prefix import WorkflowEnv
 from bionodulo.execution.engine.inputs import gathered, list_input_ports
+from bionodulo.execution.engine.made_from import FilledIn, digest, key_behind, together
 from bionodulo.execution.engine.plan import workflow_nodes
 from bionodulo.execution.errors import EnvironmentMissingError
 from bionodulo.execution.events import RUN_COMPLETE, RUN_ERROR, RUN_START, SCOPE_OUTER, SCOPE_SUBGRAPH
@@ -26,7 +28,6 @@ async def dry_run_subgraph(
     node: dict[str, Any],
     run_id: str,
     force: bool,
-    force_nodes: set[str],
     options: dict[str, Any],
     workflow_parameters: dict[str, Any],
     fed_ports: set[str],
@@ -76,7 +77,6 @@ async def dry_run_subgraph(
         run_id=run_id,
         workflow=copy.deepcopy(inner_workflow),
         force=force,
-        force_nodes=force_nodes,
         options=inner_options,
         _nested=True,
         _fed_slots=fed_slots,
@@ -166,6 +166,30 @@ def emit_from_own_run(ctx: ExecutionContext) -> Callable[[str, dict[str, Any]], 
         ctx.emit(event, placed)
 
     return emit
+
+
+def steps_filled_in(saved: dict[str, Any], filled: dict[str, Any]) -> frozenset[str]:
+    """The ids of the steps, at any level, that *filled* gives another text than the workflow *saved*.
+
+    A step that still names a parameter counts too: the workflow declares it,
+    and its default may have been filled in.
+    """
+    found: set[str] = set()
+    for before, after in zip(workflow_nodes(saved), workflow_nodes(filled), strict=True):
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            continue
+        if is_subgraph_node(after):
+            before, after = {**before}, {**after}
+            inner = []
+            for step in (before, after):
+                params = dict(step.get("params") or {})
+                inner.append(params.pop("workflow", None))
+                step["params"] = params
+            if all(isinstance(workflow, dict) for workflow in inner):
+                found |= steps_filled_in(*inner)
+        if before != after or "{{" in json.dumps(after, default=str):
+            found.add(str(after.get("id", "")))
+    return frozenset(found)
 
 
 # What an inner run keeps in its own run_metadata.json for the run log, and
@@ -329,7 +353,9 @@ async def execute_subgraph_node(
     the nested ``subgraph_path``, and the parent's resolved port inputs are
     mapped onto the inner nodes via ``input_overrides``: of several ports
     into one inner input the last with a value counts, and all of them, in
-    the order of the ports, where that input gathers.
+    the order of the ports, where that input gathers. The key of what comes in
+    travels with it, and so does the key of what an output port hands out
+    (:mod:`~bionodulo.execution.engine.made_from`).
     """
     raw_params = node.get("params")
     params = raw_params if isinstance(raw_params, dict) else {}
@@ -345,6 +371,7 @@ async def execute_subgraph_node(
     inner_seed = subgraph_seed(workflow_parameters, ctx.node_id)
 
     handed_in: dict[tuple[str, str], list[Any]] = {}
+    keys_in: dict[tuple[str, str], list[str | None]] = {}
     for port in input_ports:
         if not port["inner_node_id"] or not port["inner_slot"]:
             continue
@@ -357,11 +384,15 @@ async def execute_subgraph_node(
         else:
             continue
         handed_in.setdefault((port["inner_node_id"], port["inner_slot"]), []).append(value)
+        keys_in.setdefault((port["inner_node_id"], port["inner_slot"]), []).append(ctx.key_into(port["name"]))
     inner_nodes = {str(item.get("id", "")): item for item in workflow_nodes(inner_workflow) if isinstance(item, dict)}
     input_overrides: dict[str, dict[str, Any]] = {}
+    input_keys: dict[str, dict[str, str | None]] = {}
     for (inner_id, slot), values in handed_in.items():
         gathers = len(values) > 1 and slot in list_input_ports(executor.registry, inner_nodes.get(inner_id, {}))
         input_overrides.setdefault(inner_id, {})[slot] = gathered(values) if gathers else values[-1]
+        keys = keys_in[(inner_id, slot)]
+        input_keys.setdefault(inner_id, {})[slot] = together(keys) if gathers else keys[-1]
 
     child_path = path_inside(ctx)
 
@@ -387,7 +418,7 @@ async def execute_subgraph_node(
     inner_result = await executor.execute(
         run_id=ctx.run_id,
         workflow=copy.deepcopy(inner_workflow),
-        force=bool(parent_options.get("force", False)),
+        force=ctx.force,
         options={
             "api_secrets": dict(ctx.api_secrets),
             "parameters": inner_run_parameters(inner_seed),
@@ -402,6 +433,9 @@ async def execute_subgraph_node(
         _scoped_prefix=f"{ctx.scoped_id}/",
         _workflow_env=ctx.workflow_env,
         _finished_steps=ctx.finished_steps,
+        _input_keys=input_keys,
+        _files_read=ctx.files_read,
+        _filled_in=ctx.filled_in or FilledIn(),
     )
 
     keep_inner_notes(ctx.run_metadata, inner_result.get("metadata"), child_path, ctx.node_id)
@@ -468,9 +502,17 @@ async def execute_subgraph_node(
         else:
             outputs[port["name"]] = port_outputs.get("default")
     outputs["subgraph_dir"] = str(ctx.node_dir.resolve())
+    # What the steps behind a port are to know of it is what the step behind it
+    # in here was made from. The folder of the subgraph holds the work of all.
+    inner_keys = inner_result.get("keys") or {}
+    output_keys = {
+        port["name"]: key_behind(inner_keys, port["inner_node_id"], port["inner_slot"]) for port in output_ports
+    }
+    output_keys["subgraph_dir"] = digest("all", inner_keys)
 
     return {
         "outputs": outputs,
+        "output_keys": output_keys,
         "inactive_outputs": sorted(empty_outputs),
         "withheld_outputs": sorted(withheld_outputs),
         "subgraph": {

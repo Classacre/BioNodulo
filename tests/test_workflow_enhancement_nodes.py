@@ -2061,12 +2061,18 @@ async def test_sub_workflow_executes_when_context_executor_exists(tmp_path: Path
     context = _context(tmp_path, "sub-exec")
     context.workspace_dir = tmp_path
     context.api_secrets = {"token": "secret"}
-    context.cancel_event = object()
+    context.cancel_event = asyncio.Event()
+    context.force = True
     calls: list[dict[str, Any]] = []
 
     class FakeExecutor:
         async def execute(self, **kwargs: Any) -> dict[str, Any]:
             calls.append(kwargs)
+            # Its own event, which follows the one of the run around it and does not reach that one.
+            own = kwargs["cancel_event"]
+            assert own is not context.cancel_event and not own.is_set()
+            context.cancel_event.set()
+            assert own.is_set()
             return {
                 "status": "completed",
                 "outputs": {"report": "multiqc.html"},
@@ -2094,7 +2100,7 @@ async def test_sub_workflow_executes_when_context_executor_exists(tmp_path: Path
     assert calls[0]["workflow"]["name"] == "Nested Exec"
     assert calls[0]["options"]["target_nodes"] == ["report"]
     assert calls[0]["options"]["api_secrets"] == {"token": "secret"}
-    assert calls[0]["cancel_event"] is context.cancel_event
+    assert calls[0]["force"] is True
     assert context.events[0][0] == "sub_workflow_started"
     assert context.events[1][0] == "sub_workflow_completed"
 

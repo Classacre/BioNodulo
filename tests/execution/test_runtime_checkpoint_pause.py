@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from bionodulo.execution.executor import WorkflowExecutor
+from tests.support.builtin_registry import builtin_node_class
+from tests.support.executor_doubles import StubRegistry
 
 
 @pytest.mark.asyncio
@@ -260,6 +263,26 @@ async def test_workflow_executor_fails_when_pause_request_is_rejected(tmp_path: 
         if not task.done():
             cancel_event.set()
             await asyncio.wait_for(task, timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_a_step_does_not_wait_for_a_decision_nobody_can_make_any_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The folder with the review requests was deleted while the step waited."""
+    pause = builtin_node_class("pause_resume")
+    monkeypatch.setattr(sys.modules[pause.__mro__[1].__module__], "_UNREADABLE_REQUEST_SECONDS", 0.3)
+    executor = WorkflowExecutor(
+        workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=StubRegistry({"pause_resume": pause})
+    )
+    workflow = {"nodes": [{"id": "pause", "type": "pause_resume", "params": {"input": "x"}}], "edges": []}
+    task = asyncio.create_task(executor.execute("gone", workflow))
+    pause_file = tmp_path / "pause_requests" / "gone__pause.json"
+    await _wait_for_pause_request(task, pause_file)
+    pause_file.unlink()
+
+    result = await asyncio.wait_for(task, timeout=20)
+    assert "can no longer be read" in result["node_results"]["pause"]["error"]
 
 
 @pytest.mark.asyncio

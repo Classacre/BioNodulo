@@ -27,6 +27,7 @@ from bionodulo.execution.errors import (
 )
 
 if TYPE_CHECKING:
+    from bionodulo.execution.cache import Fingerprints
     from bionodulo.execution.executor import WorkflowExecutor
 
 logger = logging.getLogger(__name__)
@@ -179,6 +180,7 @@ def node_cache_key(
     params: dict[str, Any],
     inputs: dict[str, Any],
     upstream_keys: dict[str, str | None],
+    seen: Fingerprints | None = None,
 ) -> str | None:
     """Return a node's cache key, or ``None`` when the node must run uncached.
 
@@ -187,7 +189,8 @@ def node_cache_key(
     the ones the run hands the node (see
     :func:`~bionodulo.execution.engine.inputs.values_read_for_key`) and the
     ones it reads besides
-    (:func:`~bionodulo.execution.engine.inputs.files_read_besides`).
+    (:func:`~bionodulo.execution.engine.inputs.files_read_besides`). *seen* is
+    filled with the paths that were asked about.
     """
     # Imported here because inputs.py imports this module.
     from bionodulo.execution.engine.inputs import files_read_besides, values_read_for_key
@@ -239,6 +242,7 @@ def node_cache_key(
         hash_mode=cache_hash_mode(executor.settings),
         is_changed=is_changed,
         node_class=node_class,
+        seen=seen,
     )
 
 

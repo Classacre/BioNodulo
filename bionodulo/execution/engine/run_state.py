@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
@@ -21,9 +22,12 @@ from bionodulo.execution.engine.artifacts import (
 )
 from bionodulo.execution.engine.attempts import FinishedSteps
 from bionodulo.execution.engine.context import ExecutionContext
+from bionodulo.execution.engine.inputs import NO_VALUE, edge_value
+from bionodulo.execution.engine.made_from import FilesRead, FilledIn, HandedOn, key_behind, saves_checkpoint, together
 from bionodulo.execution.engine.mute_bypass import EmptyOutputs
-from bionodulo.execution.engine.node_policy import continues_on_fail
+from bionodulo.execution.engine.node_policy import continues_on_fail, node_class_for
 from bionodulo.execution.engine.plan import ExecutionPlan, leaves_its_body
+from bionodulo.execution.engine.resume_check import MADE_FROM, record_of
 from bionodulo.execution.events import (
     LOG,
     NODE_BYPASS,
@@ -36,7 +40,7 @@ from bionodulo.execution.events import (
     SCOPE_SUBGRAPH,
 )
 from bionodulo.execution.known_credentials import TypedCredentials
-from bionodulo.workflow.graph import edge_source, edge_target
+from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 
 if TYPE_CHECKING:
     from bionodulo.execution.executor import WorkflowExecutor
@@ -69,6 +73,19 @@ class RunState:
     *folder_numbers* names the steps that do not work in the folder with their
     own id, because a stored result leads to the files there. *typed* hides
     what a person typed as a credential in the files the run writes about itself.
+
+    *force* says that a person asked for new results. A body node runs in
+    every pass without it, and the steps of a subgraph in the body do not.
+    *node_cache_keys* holds the key each node hands on to the nodes that read
+    it, *input_keys* those that come in through the ports of the subgraph
+    around this state, and *hidden_keys* what a loop's *hidden_inputs* were
+    made from (see :mod:`~bionodulo.execution.engine.made_from`).
+    *settled_keys* is shared by the passes of a loop, and *stores_results*
+    says of a pass whether the body holds, at any depth, a step that stores
+    results. *filled_in* is what the Sub-Workflow step around this run wrote
+    into its workflow. *files_read* has, for
+    each step of the run's own graph, the files it read; *files_read_here* is
+    the entry the nodes of an inner level add to.
     """
 
     executor: WorkflowExecutor
@@ -87,7 +104,8 @@ class RunState:
     empty_outputs: EmptyOutputs
     typed: TypedCredentials
     node_results: dict[str, dict[str, Any]] = field(default_factory=dict)
-    node_cache_keys: dict[str, str | None] = field(default_factory=dict)
+    node_cache_keys: dict[str, HandedOn] = field(default_factory=dict)
+    input_keys: dict[str, dict[str, str | None]] = field(default_factory=dict)
     node_outputs: dict[str, dict[str, Any]] = field(default_factory=dict)
     node_inactive_outputs: dict[str, set[str]] = field(default_factory=dict)
     node_withheld_outputs: dict[str, list[str]] = field(default_factory=dict)
@@ -103,6 +121,12 @@ class RunState:
     finished_steps: FinishedSteps | None = None
     stored_before: frozenset[Path] = frozenset()
     folder_numbers: dict[str, int] = field(default_factory=dict)
+    hidden_keys: dict[str, str] = field(default_factory=dict)
+    settled_keys: dict[str, str] | None = None
+    stores_results: bool = True
+    filled_in: FilledIn = FilledIn()
+    files_read: dict[str, FilesRead] | None = None
+    files_read_here: FilesRead | None = None
 
     @property
     def in_body(self) -> bool:
@@ -112,6 +136,39 @@ class RunState:
     def folder_of(self, node_id: str) -> Path:
         """The folder *node_id* works in."""
         return self.run_root / folder_name(node_id, self.folder_numbers.get(node_id, 1))
+
+    def key_behind(self, edge: dict[str, Any]) -> str | None:
+        """The key of what *edge* carries."""
+        return key_behind(self.node_cache_keys, edge_source(edge), edge_source_port(edge))
+
+    def keys_into(self, node_id: str, port: str, *, gathers: bool = True) -> list[str | None]:
+        """The key of each value that comes into *port* of *node_id* through a link or a port of the subgraph around it.
+
+        Both come in where the input *gathers*; otherwise the port of the
+        subgraph wins, as it does for the value.
+        """
+        handed_in = [self.input_keys.get(node_id, {}).get(port)] if port in self.input_overrides.get(node_id, {}) else []
+        if handed_in and not gathers:
+            return handed_in
+        return handed_in + [
+            self.key_behind(edge)
+            for edge in self.plan.edge_map.get(node_id, ())
+            if edge_target_port(edge) == port and edge_value(edge, self.node_outputs) is not NO_VALUE
+        ]
+
+    def key_into(self, node_id: str, port: str, *, gathers: bool = True) -> str | None:
+        """One key for everything that comes into *port* of *node_id*, None when nothing there has one.
+
+        A value that is typed there has none, unless a Sub-Workflow step wrote it.
+        """
+        found = self.keys_into(node_id, port, gathers=gathers)
+        return together(found) if found else self.filled_in.key_for(node_id)
+
+    def files_read_by(self, node_id: str) -> FilesRead | None:
+        """Where the files *node_id* reads are noted, or None when nobody will ask for them."""
+        if self.files_read is None:
+            return self.files_read_here
+        return self.files_read.setdefault(node_id, FilesRead(self.executor.workspace_dir, self.files_read_here))
 
     def scope_tags(self, node_id: str) -> dict[str, Any]:
         """Where *node_id* runs, as each of its events says it."""
@@ -134,6 +191,7 @@ class RunState:
         *,
         cache_key: str | None,
         started_at: float | None = None,
+        stored: bool = True,
         **details: Any,
     ) -> None:
         """Store a node's outcome in the run result and in run_metadata.json together.
@@ -146,7 +204,9 @@ class RunState:
         Those of a subgraph that go back to a muted or bypassed node inside
         it are also listed under ``withheld_outputs``, because only they
         are worth a warning. An error text in *result* or *details* is
-        stored as it is given: the caller masks it.
+        stored as it is given: the caller masks it. *stored* is off for a
+        result that goes into the cache only later (see
+        :meth:`~bionodulo.execution.engine.attempts.FinishedSteps.store_later`).
         """
         inactive = self.node_inactive_outputs.get(node_id)
         if inactive:
@@ -155,7 +215,7 @@ class RunState:
             result["withheld_outputs"] = self.node_withheld_outputs[node_id]
         self.node_results[node_id] = result
         if self.finished_steps is not None and result["status"] == "completed":
-            self.finished_steps.add(self.folder_of(node_id), stored=cache_key is not None)
+            self.finished_steps.add(self.folder_of(node_id), stored=stored and cache_key is not None)
         entry: dict[str, Any] = {
             "type": self.plan.nodes.get(node_id, {}).get("type", "unknown"),
             "status": result["status"],
@@ -232,12 +292,20 @@ def start_run(
     finished_steps: FinishedSteps | None = None,
     stored_before: frozenset[Path] = frozenset(),
     started_by: ExecutionContext | None = None,
+    start_notes: Sequence[dict[str, str]] = (),
+    input_keys: dict[str, dict[str, str | None]] | None = None,
+    files_read_here: FilesRead | None = None,
+    filled_in: FilledIn = FilledIn(),
 ) -> RunState:
     """Build the state of a planned run and announce its start.
 
     *scoped_prefix* and *finished_steps* are set for the inner run of a
     subgraph: the place of the subgraph's own step, which the events of the
     inner nodes are named behind, and where the steps that finish are noted.
+    So are *input_keys*, the keys of *input_overrides*, and *files_read_here*,
+    which the run of a Sub-Workflow step gets as well, with *filled_in*.
+    *start_notes* are lines
+    for the run's log: from which checkpoint it goes on, or why from none.
 
     *started_by* is the step that began this run, when one did. Its record
     says so from the start: the cloud worker saves the files of such a run
@@ -275,7 +343,6 @@ def start_run(
         # Flags a nested subgraph execution must inherit (its inner
         # execute() call reads these through ctx.run_metadata).
         "execution_options": {
-            "force": bool(force),
             "stop_on_error": bool(stop_on_error),
             "embed_provenance": bool(options.get("embed_provenance", True)),
         },
@@ -325,8 +392,24 @@ def start_run(
         node_records=run_metadata["nodes"],
         finished_steps=finished_steps,
         stored_before=stored_before,
+        input_keys=input_keys or {},
+        files_read_here=files_read_here,
+        filled_in=filled_in,
     )
+    before = plan.resume.record if plan.resume is not None else {"read": {}}
+    # A checkpoint of this run says what it was made from. Behind one that did not say so, it cannot either.
+    if before and not subgraph_path and any(
+        saves_checkpoint(node_class_for(executor.registry, node)) for node in plan.nodes.values()
+    ):
+        state.files_read = {}
+        for step, read in before["read"].items():
+            state.files_read[step] = FilesRead(executor.workspace_dir)
+            state.files_read[step].found.update(read)
     state.emit(RUN_START, {"run_id": run_id, "total_nodes": len(plan.order)})
+    if start_notes:
+        run_metadata["start_notes"] = list(start_notes)
+        for note in start_notes:
+            state.emit(LOG, {"run_id": run_id, "node_id": "engine", **note})
     return state
 
 
@@ -422,6 +505,8 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
 
     def result(status: str, artifacts: list[dict[str, Any]]) -> dict[str, Any]:
         return {
+            # For the subgraph around this run, which hands them on by port.
+            **({"keys": state.node_cache_keys} if state.finished_steps is not None else {}),
             "status": status,
             "run_id": run_id,
             "outputs": state.node_outputs,
@@ -457,6 +542,9 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
     artifacts = collect_artifacts(run_id, plan.nodes, state.node_results)
     run_metadata["artifacts"] = artifacts
     state.note_empty_outputs()
+    if final_status == "failed" and state.files_read is not None:
+        # A retry may go on from a checkpoint of this run, and it leaves out the steps beside it too.
+        run_metadata[MADE_FROM] = await asyncio.to_thread(record_of, state)
     await write_record()
 
     def write_provenance() -> bool:
