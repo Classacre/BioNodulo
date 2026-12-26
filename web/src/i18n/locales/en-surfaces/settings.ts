@@ -197,7 +197,7 @@ export default addSurfaceStrings({
       envIsolationAlways: 'Always',
       envIsolationOff: 'Off (system tools)',
       timeoutSeconds: 'Command timeout (s)',
-      timeoutSecondsDescription: 'Maximum seconds a single command may run',
+      timeoutSecondsDescription: 'How many seconds a tool imported from a CWL description may run. Other steps do not use this limit.',
       installOnRun: 'Install missing tools when you press Run',
       installOnRunDescription: 'On: Run installs the tools a workflow lacks on this computer, then starts. Off: Run asks first (Install and run, Run anyway, Cancel).',
       openRunsOnRun: 'Open the Runs panel when a run starts',
@@ -209,7 +209,7 @@ export default addSurfaceStrings({
     },
     ai: {
       allowCodeTools: 'Allow code tools',
-      allowCodeToolsDescription: 'Lets the assistant write custom-node code, import skill folders and run external command-line tools on this computer.',
+      allowCodeToolsDescription: 'The assistant may then, without asking you: start and repeat runs, download data from any public address, write code for custom nodes, import skill folders and run the external program feynman on this computer. Off: it proposes runs and you start them, and it downloads only from a fixed list of data servers.',
       provider: 'Provider',
       providerDescription: 'LLM API provider',
       providerOptions: {
