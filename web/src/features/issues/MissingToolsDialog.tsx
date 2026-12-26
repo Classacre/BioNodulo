@@ -7,10 +7,14 @@ import '../../styles/ux/issues.css';
 import { useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/ui/Dialog';
+import type { Issue } from './issuesStore';
 import { refusedToolsText } from './refusedTools';
 import '../../i18n/locales/en-surfaces/issues';
 
 export type MissingToolsChoice = 'install' | 'runAnyway' | 'cancel';
+
+/** A step this Mac cannot run whatever is installed: its title and the sentence of its row in Issues. */
+export type LinuxOnlyNote = Pick<Issue, 'id' | 'title' | 'message'>;
 
 export interface MissingToolsDialogProps {
   /** The names of the tools, as the Issues panel lists them. */
@@ -23,12 +27,13 @@ export interface MissingToolsDialogProps {
   unproven?: boolean;
   /** What an installation already found out: groups of tools this Mac cannot get (refusedTools.ts). */
   refused?: readonly (readonly string[])[];
+  linuxOnly?: readonly LinuxOnlyNote[];
   onChoice: (choice: MissingToolsChoice) => void;
   onClose: () => void;
 }
 
 export default function MissingToolsDialog({
-  tools, installable, environmentPresent = false, unproven = false, refused = [], onChoice, onClose,
+  tools, installable, environmentPresent = false, unproven = false, refused = [], linuxOnly = [], onChoice, onClose,
 }: MissingToolsDialogProps) {
   const { t } = useTranslation();
   const describedBy = useId();
@@ -41,9 +46,15 @@ export default function MissingToolsDialog({
     onClose();
   };
 
+  // Two steps with one title and one reason would read as the same line twice.
+  const notes = linuxOnly.filter(({ title, message }, index) => index === linuxOnly.findIndex(other =>
+    other.title === title && t(other.message.key, other.message.values) === t(message.key, message.values)));
+  // Nothing is left to install: the question is about these steps alone.
+  const onlyLinuxOnly = linuxOnly.length > 0 && tools.length === 0 && !installable;
+
   return (
     <Dialog
-      title={tools.length > 0
+      title={onlyLinuxOnly ? t('issues.missingTools.titleLinuxOnly', { count: linuxOnly.length }) : tools.length > 0
         ? t('issues.missingTools.title', { count: tools.length })
         : t(environmentPresent ? 'issues.missingTools.titleNotReady' : 'issues.missingTools.titleEnvironment')}
       size="sm"
@@ -75,13 +86,17 @@ export default function MissingToolsDialog({
             {tools.map(tool => <li key={tool}><code>{tool}</code></li>)}
           </ul>
         )}
-        <p className="missing-tools-note">
+        {!onlyLinuxOnly && <p className="missing-tools-note">
           {/* With no tool named, the tools of the environment are meant: the plural. */}
           {refused.length > 0
             ? `${refusedToolsText(refused)} ${t('issues.missingTools.bodyRefused')}`
             : t(installable ? 'issues.missingTools.body' : 'issues.missingTools.bodyNotInstallable', { count: tools.length || 2 })}
-        </p>
+        </p>}
         {unproven && installable && <p className="missing-tools-note">{t('issues.missingTools.unproven')}</p>}
+        {notes.map(({ id, title, message }) => (
+          <p key={id} className="missing-tools-note"><strong>{title}</strong>: {t(message.key, message.values)}</p>
+        ))}
+        {linuxOnly.length > 0 && <p className="missing-tools-note">{t('issues.missingTools.linuxOnly', { count: linuxOnly.length })}</p>}
       </div>
     </Dialog>
   );

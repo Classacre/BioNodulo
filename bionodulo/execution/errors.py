@@ -82,6 +82,12 @@ class EnvironmentMissingError(NodeError):
     code = "environment_missing"
 
 
+class LinuxOnlyError(EnvironmentMissingError):
+    """The step was not started because it runs on Linux only and this computer is a Mac."""
+
+    code = "linux_only"
+
+
 class NodeTimeoutError(NodeError, TimeoutError):
     """A node exceeded its execution time budget.
 

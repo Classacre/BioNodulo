@@ -103,7 +103,8 @@ async def drive_node_scheduler(
     Independent branches run concurrently up to ``max_parallel``. When
     ``run_node`` returns ``"stop"`` (a blocking failure or cancellation) no
     further nodes are dispatched; already in-flight nodes are awaited to
-    completion rather than abandoned.
+    completion rather than abandoned. After ``"refused"`` only the nodes
+    behind that one are never dispatched.
 
     An error in ``run_node`` stops the dispatching in the same way and
     reaches the caller after the nodes already running have finished: none of
@@ -154,6 +155,8 @@ async def drive_node_scheduler(
                     continue
                 if outcome == "stop":
                     stop = True
+                    continue
+                if outcome == "refused":
                     continue
                 for succ in successors.get(node_id, ()):  # newly satisfiable nodes
                     indegree[succ] -= 1

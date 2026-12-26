@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import linuxOnly from '../../../tests/fixtures/linux_only_steps.json';
 import MissingToolsDialog from '../features/issues/MissingToolsDialog';
 import { setLanguage } from '../i18n';
 
@@ -79,6 +80,38 @@ describe('the missing tools question', () => {
     expect(screen.queryByText(/Not every tool exists for a Mac/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Install and run' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Run anyway' })).toHaveFocus();
+  });
+
+  describe('with a step that this Mac cannot run', () => {
+    const code = (id: string, title = 'Python Code') => ({ id, title, message: { key: 'issues.tools.linuxOnlySandbox' } });
+    const says = (text: string) => screen.getByText((_, element) => element?.tagName === 'P' && element.textContent === text);
+
+    it('says so beside the tools that can be installed', () => {
+      show({ tools: ['seqkit'], unproven: true, linuxOnly: [code('a')] });
+      expect(screen.getByRole('alertdialog', { name: 'This workflow needs 1 tool that is not installed' })).toBeInTheDocument();
+      expect(screen.getByText(/^Install it now/)).toBeInTheDocument();
+      expect(says(`Python Code: ${linuxOnly.message}`)).toBeInTheDocument();
+      expect(screen.getByText('In a run here that step fails and the steps behind it do not run. It does not hold up the others.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Install and run' })).toHaveFocus();
+    });
+
+    it('asks about these steps alone when nothing is left to install', () => {
+      show({ tools: [], installable: false, linuxOnly: [code('a'), code('b', 'Clean table'), code('c')] });
+      const dialog = screen.getByRole('alertdialog', { name: 'This workflow has 3 steps that cannot run on this Mac' });
+      expect(says(`Clean table: ${linuxOnly.message}`)).toBeInTheDocument();
+      // The two called Python Code share one line.
+      expect(says(`Python Code: ${linuxOnly.message}`)).toBeInTheDocument();
+      expect(dialog).not.toHaveTextContent('installed');
+      expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(['Cancel', 'Run anyway']);
+    });
+
+    it('says it in Spanish', async () => {
+      await setLanguage('es');
+      show({ tools: [], installable: false, linuxOnly: [code('a')] });
+      expect(screen.getByRole('alertdialog', { name: 'Este flujo de trabajo tiene 1 paso que no se puede ejecutar en este Mac' })).toBeInTheDocument();
+      expect(says('Python Code: Este paso solo se ejecuta en Linux, porque su código se ejecuta en un entorno aislado que un Mac no tiene. '
+        + 'Ejecuta el flujo de trabajo en la nube, o quita el paso.')).toBeInTheDocument();
+    });
   });
 
   it('reads in Spanish', async () => {

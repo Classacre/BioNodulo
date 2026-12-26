@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from bionodulo.environments.provision import refusal_on_this_computer
+from bionodulo.execution.errors import LinuxOnlyError
 from bionodulo.execution.subprocess_runner import CommandExecutionError, run_subprocess
 from bionodulo.nodes.base import BaseNode
 
@@ -351,6 +353,7 @@ class PythonCodeNode(BaseNode):
     REQUIRES_EXTERNAL_TOOLS = True
     REQUIRED_EXECUTABLES = ["python", "bwrap"]
     REQUIRED_CONDA_PACKAGES = ["python", "bubblewrap", "numpy", "pandas"]
+    LINUX_ONLY = "its code runs in a sandbox that a Mac does not have"
     VERSION = "1.0.0"
     GIT_URL = "https://github.com/containers/bubblewrap.git"
     GIT_COMMIT = "1b80120ef26a28e065e67f89bfef873f13bdd317"
@@ -390,6 +393,10 @@ class PythonCodeNode(BaseNode):
         }
 
     async def run(self, **kwargs: Any) -> tuple[str, Any, str]:
+        # The engine asks the same. This step runs a person's code, so it does not rely on that.
+        refusal = refusal_on_this_computer(type(self))
+        if refusal:
+            raise LinuxOnlyError(refusal)
         context = kwargs.pop("context", None)
         code = str(kwargs.get("code", ""))
         if len(code.encode("utf-8")) > MAX_CODE_BYTES:

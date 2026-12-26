@@ -1,5 +1,6 @@
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import linuxOnly from '../../../tests/fixtures/linux_only_steps.json';
 import type { RunOptions } from '../api/runs';
 import { graphIssuesAtom, issueSourcesAtom } from '../features/issues/issuesStore';
 import { passesSheetGate } from '../features/issues/sheetGate';
@@ -235,6 +236,61 @@ describe('the run gate', () => {
     await second;
     expect(install.environment).toHaveBeenCalledOnce();
     expect(h.submit).not.toHaveBeenCalled();
+  });
+
+  describe('with a step that this Mac cannot run', () => {
+    const stopped = [{ node_id: 'src', node_type: 'reader', reason: linuxOnly.reason, message: linuxOnly.message }];
+    const before: ResolveReport = { ...MISSING, own_platform: 'osx-arm64', linux_only_steps: stopped, rest_ready: false };
+    const after: ResolveReport = { ...READY, execution_ready: false, installable: false, has_issues: true, linux_only_steps: stopped, rest_ready: true };
+    const named = [{ title: 'Reader', message: { key: 'issues.tools.linuxOnlySandbox' } }];
+
+    it('names it apart from the tools, and runs the rest once they are installed', async () => {
+      const h = host({ resolve: vi.fn<RunSubmissionHost['resolve']>().mockResolvedValueOnce(before).mockResolvedValue(after) });
+      const workflow = flow();
+      const pressed = press({ workflow }, h);
+      expect(await answer('install')).toMatchObject({ tools: ['fastp'], installable: true, linuxOnly: named });
+      await pressed;
+      expect(h.submit).toHaveBeenCalledOnce();
+
+      // The person knows: the next press runs.
+      await press({ workflow }, h);
+      expect(h.submit).toHaveBeenCalledTimes(2);
+      expect(store.get(activeModalAtom)).toBeNull();
+    });
+
+    it('asks about it alone when all tools are installed, and again once another such step is there', async () => {
+      const resolve = vi.fn<RunSubmissionHost['resolve']>().mockResolvedValue(after);
+      const h = host({ resolve });
+      const workflow = flow();
+      const first = press({ workflow }, h);
+      expect(await answer('runAnyway')).toMatchObject({ tools: [], installable: false, linuxOnly: named });
+      await first;
+      expect(h.submit).toHaveBeenCalledOnce();
+
+      // The environment of a Mac is the same with one more of them.
+      resolve.mockResolvedValue({ ...after, linux_only_steps: [...stopped, { ...stopped[0], node_id: 'trim' }] });
+      const second = press({ workflow }, h);
+      expect((await answer('cancel')).linuxOnly).toHaveLength(2);
+      await second;
+      expect(h.submit).toHaveBeenCalledOnce();
+    });
+
+    it('tells the person after an installation that nobody was asked about', async () => {
+      setSetting('bionodulo.dependencies.installOnRun', true);
+      const h = host({ resolve: vi.fn<RunSubmissionHost['resolve']>().mockResolvedValueOnce(before).mockResolvedValue(after) });
+      const pressed = press({ workflow: flow() }, h);
+      expect(await answer('cancel')).toMatchObject({ tools: [], installable: false, linuxOnly: named });
+      await pressed;
+      expect(install.environment).toHaveBeenCalledOnce();
+      expect(h.submit).not.toHaveBeenCalled();
+    });
+
+    it('does not start a run that no one pressed', async () => {
+      const h = host({ resolve: vi.fn(async () => after) });
+      await press({ workflow: flow(), trigger: 'auto' }, h);
+      expect(h.submit).not.toHaveBeenCalled();
+      expect(store.get(activeModalAtom)).toBeNull();
+    });
   });
 
   it('installs without asking when the setting says so, and asks when it is off', async () => {

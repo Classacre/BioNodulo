@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any
 
 from bionodulo.core.credentials import redact_error_text
 from bionodulo.core.older_inputs import older_inputs
+from bionodulo.environments.provision import refusal_on_this_computer
 from bionodulo.execution.cache import Fingerprints, files_of_result
 from bionodulo.execution.engine import control_flow
 from bionodulo.execution.engine.artifacts import (
@@ -99,7 +100,7 @@ from bionodulo.execution.engine.resume_check import record_of
 from bionodulo.execution.engine.run_state import RunState
 from bionodulo.execution.engine.scheduler import until_stopped
 from bionodulo.execution.engine.subgraph import execute_subgraph_node, is_subgraph_node
-from bionodulo.execution.errors import NodeCancelledError, NodeMemoryError
+from bionodulo.execution.errors import LinuxOnlyError, NodeCancelledError, NodeMemoryError
 from bionodulo.execution.events import (
     NODE_CACHE_HIT,
     NODE_COMPLETE,
@@ -173,6 +174,9 @@ async def execute_node(
     if is_subgraph_node(node):
         return await execute_subgraph_node(executor, ctx, node, inputs)
     node_class = node_class_for(executor.registry, node)
+    refusal = refusal_on_this_computer(node_class)
+    if refusal:
+        raise LinuxOnlyError(refusal)
     if node_class is not None and hasattr(node_class, "run"):
         # The params of a node without inputs stand in the inputs as well, so
         # what prepare_node left out of the params is left out here again.
@@ -540,6 +544,7 @@ class NodeOutcome(enum.Enum):
     SKIPPED = "skipped"  # muted, or fed by a connection that carries nothing
     FAILED = "failed"  # failed, and the run goes on
     STOP = "stop"  # cancelled, or failed in a run that stops on the first error
+    REFUSED = "refused"  # not started on this computer: what is behind it does not run, all others do
 
 
 @dataclass
@@ -573,7 +578,7 @@ async def process_node(state: RunState, index: int, node_id: str) -> str:
 
     This is what the scheduler calls per node: ``"stop"`` ends the
     dispatching of further nodes, ``"done"`` lets the nodes behind this one
-    start. An error in any stage, the decision whether the node runs and a
+    start, and ``"refused"`` keeps only those from starting. An error in any stage, the decision whether the node runs and a
     check that fails on a result replayed from the cache included, is a
     failure of this node.
     """
@@ -594,7 +599,7 @@ async def process_node(state: RunState, index: int, node_id: str) -> str:
         # A step that says it was cancelled in a run nobody cancelled has failed.
         cancelled = isinstance(exc, NodeCancelledError) and state.cancel_event.is_set()
         outcome = cancel_node(state, step) if cancelled else fail_node(state, step, exc)
-    return "stop" if outcome is NodeOutcome.STOP else "done"
+    return outcome.value if outcome in (NodeOutcome.STOP, NodeOutcome.REFUSED) else "done"
 
 
 def gate_node(state: RunState, step: NodeStep, index: int) -> NodeOutcome | None:
@@ -1255,4 +1260,7 @@ def fail_node(state: RunState, step: NodeStep, exc: Exception) -> NodeOutcome:
     if goes_on:
         state.node_outputs[node_id] = handed_on
         return NodeOutcome.FAILED
-    return NodeOutcome.STOP if state.stop_on_error else NodeOutcome.FAILED
+    if not state.stop_on_error:
+        return NodeOutcome.FAILED
+    # The person was told before the run that this step cannot run on a Mac, and ran the rest.
+    return NodeOutcome.REFUSED if isinstance(exc, LinuxOnlyError) else NodeOutcome.STOP

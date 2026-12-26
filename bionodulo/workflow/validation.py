@@ -875,7 +875,7 @@ def _warn_of_names_without_a_step(report: _Report, workflow: dict[str, Any], reg
     (web/src/features/issues/engineIssues.ts); tests/fixtures/names_without_a_step.json
     holds both sides to them.
     """
-    steps = list(_running_steps(workflow, registry))
+    steps = list(running_steps(workflow, registry))
     # The column "subgraph" holds folders of this run only where Campaign Results Builder reads this run.
     has_table_of_loops = any(
         graph.node_type(node_id) == "campaign_results_builder" and is_empty(values.get("run_dir", "from a link"))
@@ -910,7 +910,7 @@ def _warn_of_names_without_a_step(report: _Report, workflow: dict[str, Any], reg
             )
 
 
-def _running_steps(
+def running_steps(
     workflow: dict[str, Any], registry: Any, hosts: tuple[str, ...] = (), fed: frozenset[tuple[str, str]] = frozenset(),
 ) -> Iterable[tuple[tuple[str, ...], WorkflowGraph, str, dict[str, Any]]]:
     """Each step that runs, at any depth, with the subgraphs around it, its level and its own values.
@@ -926,7 +926,7 @@ def _running_steps(
             inner = subgraph_inner_workflow(node)
             if inner is not None and len(hosts) < MAX_SUBGRAPH_DEPTH:
                 ports = _inputs_fed_through_ports(_node_params(node).get("input_ports"), _subgraph_port_names(node, "input_ports"))
-                yield from _running_steps(inner, registry, (*hosts, node_id), ports)
+                yield from running_steps(inner, registry, (*hosts, node_id), ports)
             continue
         replaced = {link.ref.target_port for link in graph.incoming.get(node_id, ())}
         replaced |= {name for inner_id, name in fed if inner_id == node_id}

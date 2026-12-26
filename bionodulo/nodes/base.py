@@ -61,6 +61,9 @@ class BaseNode(abc.ABC):
     REPLACED_BY: ClassVar[str] = ""
     MIGRATIONS: ClassVar[list[dict[str, Any]]] = []
     ENVIRONMENT: ClassVar[dict[str, Any]] = {}
+    # Why the node runs on Linux only, as the end of "because ..."; empty for one that runs wherever its tools do.
+    # On a Mac its packages are left out of the workflow's environment and the engine refuses to start it.
+    LINUX_ONLY: ClassVar[str] = ""
     GIT_URL: ClassVar[str] = ""  # Required for custom nodes: source repository
     GIT_COMMIT: ClassVar[str] = ""  # Optional: pinned commit hash
     # The files a node reads that no input is the path of, so that a change of
@@ -173,6 +176,8 @@ class BaseNode(abc.ABC):
                     f"{cls.NODE_ID or cls.__name__}.FILES_IN_TEXT[{name!r}] must be one of: {', '.join(TEXT_SHAPES)}"
                 )
         refuse_unusable_names(cls)
+        if not isinstance(cls.LINUX_ONLY, str):
+            raise ValueError(f"{cls.NODE_ID or cls.__name__}.LINUX_ONLY must be a text that says why")
         if not isinstance(cls.VERSION, str) or not cls.VERSION:
             raise ValueError(f"{cls.NODE_ID or cls.__name__}.VERSION must be a non-empty string")
         if not isinstance(cls.PREVIOUS_VERSIONS, list) or not all(

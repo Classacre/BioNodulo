@@ -1003,6 +1003,8 @@ const en = {
       nodeType: 'This kind of node is not installed',
       checkFailed: 'The check of the tools reported a problem',
       notOnMac: 'Cannot be installed on this Mac. The workflow can run on the cloud.',
+      linuxOnlySandbox: 'This step runs only on Linux, because its code runs in a sandbox that a Mac does not have. Run the workflow on the cloud, or take the step out.',
+      linuxOnlyOther: '{{text}}',
     },
     host: {
       missing: 'Not found on this computer',
