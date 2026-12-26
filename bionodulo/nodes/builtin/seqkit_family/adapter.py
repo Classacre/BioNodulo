@@ -19,9 +19,11 @@ import re
 from pathlib import Path
 from typing import Any, ClassVar
 
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.table_columns import UnpacksTablesNode
 
 SEQKIT_VERSION = "2.13.0"
+# What it unpacks by itself and Python can check. It reads zstd as well, where a broken copy still goes unseen.
+SEQKIT_PACKINGS = ("gzip", "bzip2", "xz")
 SEQKIT_GIT_URL = "https://github.com/galaxyproject/tools-iuc"
 # The tools-iuc wrapper revision this family is pinned to, matching the eight
 # hand-written owners.
@@ -52,7 +54,7 @@ SEQKIT_KNOWLEDGE = {
 }
 
 
-class SeqkitBase(CommandNode):
+class SeqkitBase(UnpacksTablesNode):
     """Pinned metadata shared by the SeqKit operation nodes."""
 
     CATEGORY = "seqkit"
@@ -68,6 +70,7 @@ class SeqkitBase(CommandNode):
     CITATION_TEXT = SEQKIT_CITATION_TEXT
     KNOWLEDGE = dict(SEQKIT_KNOWLEDGE)
     SHELL = False
+    PACKINGS = SEQKIT_PACKINGS
 
     OUTPUT_FILENAMES: ClassVar[tuple[str, ...]] = ()
     # It opens the file first, so that a wrong path is named as it was given and not as the link.

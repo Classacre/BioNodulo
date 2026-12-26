@@ -91,3 +91,5 @@ class SeqkitMutateNode(SeqkitBase):
         command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('sequence', "")))
         return command
+
+    PACKED_TABLES = ("pattern_file",)

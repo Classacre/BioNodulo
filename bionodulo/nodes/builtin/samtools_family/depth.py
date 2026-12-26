@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.table_columns import UnpacksTablesNode
+
 from .adapter import (
     SamtoolsCommandNode,
     GALAXY_ALIAS,
@@ -17,10 +19,11 @@ from .adapter import (
 )
 
 
-class SamtoolsDepthNode(SamtoolsCommandNode):
+class SamtoolsDepthNode(UnpacksTablesNode, SamtoolsCommandNode):
     """Compute per-position read depth across one or more BAM files."""
 
     NODE_ID = "samtools_depth"
+    PACKED_TABLES = ("input_bed",)
     DISPLAY_NAME = "Samtools Depth"
     REQUIRED_CONDA_PACKAGES = ["samtools"]
     CATEGORY = "samtools"
