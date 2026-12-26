@@ -95,8 +95,10 @@ memory.
   release, on Linux where you can: a run on 3.13 alone hides faults, because the
   standard library differs. For example, `pathlib` splits a path in C on 3.13
   and in Python code on 3.11 and 3.12.
-- A test under `tests/nodes` that looks up a host name or connects to another
-  machine fails; give the node a stand-in for the program or the request.
+- A test whose Python code looks up a host name or connects to another machine
+  fails (`tests/support/network_guard.py`); give the code a stand-in for the
+  program or the request. Only a test marked `optin` may use the network. The
+  guard does not see what a program does that a test starts.
 - The registry with every builtin node is built once per test process: take the
   `builtin_registry` fixture, or `builtin_node_class("<node id>")` from
   `tests/support/builtin_registry.py`. A test that registers, unregisters or

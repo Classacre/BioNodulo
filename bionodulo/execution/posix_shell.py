@@ -1,7 +1,10 @@
-"""The POSIX shell a tool step's shell command runs in inside its environment.
+"""The POSIX shell a tool step's shell command runs in.
 
-A shell command of a step in an installed environment runs as
-``pixi run ... -- <shell> -c <command>``. On Linux and macOS that shell is
+A tool step writes its shell command in the language of a POSIX shell
+(:class:`PosixShellText`). In an installed environment it runs as
+``pixi run ... -- <shell> -c <command>``, and on Windows without one as
+``<shell> -c <command>``: cmd.exe, the shell of Windows, reads quotes,
+``$``, ``;`` and a line break in another way. On Linux and macOS the shell is
 the ``bash`` on PATH.
 
 On Windows a bare ``bash`` is the wrong program. A default Git for Windows
@@ -17,7 +20,9 @@ started from outside finds no ``uname``, ``sed`` or ``tr``. It puts them in
 FRONT of the PATH ``pixi run`` activated, though, so a program Git also ships
 (perl, gzip, tar, curl, openssl, sed, awk) would run as Git's copy instead of
 the environment's.
-``posix_shell_script`` puts the environment's folders back in front.
+``posix_shell_script`` puts the environment's folders back in front. Without
+an activated environment that order stays: it is the one of a Git Bash
+window, and Windows has a ``sort`` and a ``find`` of its own that no step means.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ from __future__ import annotations
 import functools
 import itertools
 import os
+import re
 import time
 from collections.abc import Iterable, Mapping
 
@@ -66,15 +72,43 @@ _ENVIRONMENT_FIRST = (
 )
 
 
+# Git's programs read their command line in their own way. Two backslashes are
+# one to them, also where Windows, and so Python and pixi that write that line,
+# means two: in front of anything but a double quote and the end of the argument.
+_READ_AS_HALF = re.compile(r'\\{2,}(?!["\\]|\Z)')
+# And they cut an argument off behind some 8,190 characters, without a word.
+# So a longer command goes in parts, which bash puts together and runs. Each
+# begins with a blank: only an argument with a blank is written in quotes, and
+# outside of quotes backslashes are read in yet another way.
+_PART_LENGTH = 4_000
+_RUN_THE_PARTS = (
+    "__bionodulo_command=;"
+    " for __bionodulo_part; do __bionodulo_command=$__bionodulo_command${__bionodulo_part# }; done; set --;"
+    ' eval "unset __bionodulo_command __bionodulo_part; $__bionodulo_command"'
+)
+
+# What is syntax to a POSIX shell and not to cmd.exe.
+_POSIX_ONLY = re.compile(r"['$`;\r\n]")
+
+
+class PosixShellText(str):
+    """A shell command that a tool step wrote for a POSIX shell.
+
+    On Windows ``run_subprocess`` starts it in Git Bash. A plain text is what
+    somebody typed for the shell of their computer (Shell Command) and goes to
+    cmd.exe there.
+    """
+
+
 class PosixShellUnavailableError(RuntimeError):
-    """No usable POSIX shell for a shell step inside a tool environment on Windows."""
+    """No usable POSIX shell for the shell command of a tool step on Windows."""
 
     def __init__(self) -> None:
         super().__init__(
-            "A shell step inside a tool environment needs Git Bash (Git for Windows) on Windows, "
-            "and none was found. The bash in Windows\\System32 starts WSL, outside the tool "
-            "environment, so it is not used. Install Git for Windows (https://git-scm.com/download/win) "
-            "and run the step again."
+            "A step that runs a shell command needs Git Bash (Git for Windows) on Windows, "
+            "and none was found. The bash in Windows\\System32 starts WSL, which has neither the "
+            "step's tools nor its paths, so it is not used. Install Git for Windows "
+            "(https://git-scm.com/download/win) and run the step again."
         )
 
 
@@ -187,7 +221,7 @@ def posix_shell_program() -> str:
 
 
 def posix_shell_script(cmd: str) -> str:
-    """The ``-c`` argument that runs ``cmd`` with the environment's programs first.
+    """What the shell runs for ``cmd``, with the environment's programs first.
 
     ``cmd`` itself off Windows. On Windows one line that puts the activated
     environment's folders back in front of Git's, then ``cmd`` unchanged.
@@ -195,3 +229,40 @@ def posix_shell_script(cmd: str) -> str:
     if os.name != "nt":
         return cmd
     return f"{_ENVIRONMENT_FIRST}\n{cmd}"
+
+
+def posix_shell_arguments(cmd: str) -> list[str]:
+    """The arguments that make the shell of :func:`posix_shell_program` run ``cmd``.
+
+    ``-c`` and ``cmd`` itself off Windows. On Windows ``-c`` and
+    :func:`posix_shell_script`, written so that Git Bash gets every character
+    of it.
+    """
+    if os.name != "nt":
+        return ["-c", cmd]
+    script = posix_shell_script(cmd)
+    if len(script) <= _PART_LENGTH:
+        return ["-c", _as_read(script)]
+    parts = [script[start:start + _PART_LENGTH] for start in range(0, len(script), _PART_LENGTH)]
+    return ["-c", _RUN_THE_PARTS, "bash", *(_as_read(f" {part}") for part in parts)]
+
+
+def _as_read(argument: str) -> str:
+    """*argument* written so that a program of Git, which reads two backslashes as one, gets it unchanged."""
+    return _READ_AS_HALF.sub(lambda run: run[0] * 2, argument)
+
+
+def posix_shell_command(cmd: PosixShellText) -> str | list[str]:
+    """How *cmd* is started on Windows outside a tool environment: the argument list of Git Bash.
+
+    Without Git Bash a command that cmd.exe reads the same way goes there, as
+    a plain text; any other raises :class:`PosixShellUnavailableError`.
+    Searches the disk like :func:`posix_shell_program`.
+    """
+    try:
+        shell = posix_shell_program()
+    except PosixShellUnavailableError:
+        if _POSIX_ONLY.search(cmd):
+            raise
+        return str(cmd)
+    return [shell, *posix_shell_arguments(cmd)]

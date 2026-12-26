@@ -35,16 +35,19 @@ TEXT_SHAPES: dict[str, re.Pattern[str] | None] = {
     "list": re.compile(r"([^,\r\n]+)"),
     # One path on each line.
     "lines": re.compile(r"([^\r\n]+)"),
-    # "table.tsv:column"; a drive has a colon of its own, so the last one counts.
-    "path:column": re.compile(r"\A(.+):", re.DOTALL),
+    # "table.tsv:column"; a drive and an address have a colon of their own, so the last one counts.
+    "path:column": re.compile(r"\A(?![A-Za-z][\w+.-]*:[\\/][^:]*\Z)(.+):", re.DOTALL),
     # "matrix.mcool::/resolutions/1000".
     "path::group": re.compile(r"\A(.+?)::", re.DOTALL),
     # "column:levels.txt,other:levels2.txt".
     "name:path": re.compile(r"(?:\A|,)[^:,]*:([^,]+)"),
     # On each line, or between semicolons, a name, then a tab or blanks, then the path.
     "name path": re.compile(r"(?:\A|[;\r\n])[^\S\t\r\n]*(?:[^\t;\r\n]*\t|[^\s;]+[^\S\t\r\n]+)([^\t;\r\n]+)"),
-    # EMBOSS addresses with commas between them: "fasta::reads.fa:seq1", "@list.txt" and "list::list.txt".
-    "address": re.compile(r"(?:\A|,)\s*@?(?:[\w-]+::)?([^,]+?)(?::[^:,/\\]*)?(?=,|\Z)"),
+    # EMBOSS addresses with commas between them: "fasta::reads.fa:seq1", "reads.fa:seq1[1:20]", "@list.txt" and
+    # "list::list.txt".
+    "address": re.compile(
+        r"(?:\A|,)\s*@?(?:[\w-]+::)?([^,]+?)(?::[^:,/\\]*)?(?:\[[^\[\],/\\]*:[^\[\],/\\]*\]\s*)?(?=,|\Z)"
+    ),
     # Every text of a JSON value, or of a text that is JSON; any other text is a list.
     "json": re.compile(r"([^,\r\n]+)"),
     # The words of a command line or a script, quoted ones whole, and what follows a "=".

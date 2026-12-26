@@ -25,7 +25,7 @@ import pytest
 from bionodulo.core.credentials import redact_argument_list, redact_error_text, redact_secret_text, redact_value_text
 from bionodulo.execution.errors import looks_like_oom
 from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
-from bionodulo.execution.posix_shell import posix_shell_program
+from bionodulo.execution.posix_shell import posix_shell_arguments, posix_shell_program
 from bionodulo.execution.subprocess_runner import CommandExecutionError, display_command
 from bionodulo.nodes.command_node import _shown_shell_command
 from tests.support.timing import assert_scales_linearly
@@ -143,7 +143,9 @@ def test_a_script_wrapped_for_an_environment_keeps_its_commands(script: str) -> 
     shown = display_command(argv)
     assert shlex.split(shown) == argv
     assert redact_error_text(shown) == shown
-    assert ExecutionContext._wrap_with_env_prefix(script, PIXI_PREFIX) == argv
+    assert ExecutionContext._wrap_with_env_prefix(script, PIXI_PREFIX) == [
+        *PIXI_PREFIX, "bash", *posix_shell_arguments(script)
+    ]
     wrapped = shlex.join(argv)
     assert redact_error_text(wrapped) == wrapped
     assert redact_error_text(f"ssh host {shlex.quote(script)}") == f"ssh host {shlex.quote(script)}"

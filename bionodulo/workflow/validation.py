@@ -1338,6 +1338,39 @@ def run_scope(workflow: dict[str, Any], target_nodes: Iterable[str]) -> dict[str
     return {**workflow, "nodes": nodes, "edges": edges}
 
 
+def _script_packages_outside_selection(workflow: dict[str, Any], scope: dict[str, Any], registry: Any) -> list[Issue]:
+    """An ``invalid_node_values`` error for each step outside *scope* whose list of R packages cannot be read.
+
+    The environment is planned for every step of the workflow, whichever are
+    run, so one wrong name stops a run of the others too.
+    """
+    inside = WorkflowGraph.read(scope).nodes
+    return [issue for issue in _script_package_issues(workflow, registry, 0) if issue.node_id not in inside]
+
+
+def _script_package_issues(workflow: dict[str, Any], registry: Any, depth: int) -> list[Issue]:
+    """Each step of *workflow* whose list of R packages cannot be read, one inside a subgraph on the subgraph's node."""
+    # Imported here: the environment plan imports this module.
+    from bionodulo.environments.plan import packages_for_script
+
+    graph = WorkflowGraph.read(workflow, registry)
+    issues: list[Issue] = []
+    for node_id, node in graph.nodes.items():
+        inner = subgraph_inner_workflow(node) if graph.node_type(node_id) == SUBGRAPH_NODE_TYPE else None
+        if inner is not None and depth < MAX_SUBGRAPH_DEPTH:
+            issues.extend(
+                Issue(node_id, issue.code, f"Subgraph '{node_id}': {issue.message}")
+                for issue in _script_package_issues(inner, registry, depth + 1)
+            )
+            continue
+        node_class = graph.node_class(node_id)
+        try:
+            packages_for_script({**node, "id": node_id}, node_class)
+        except ValueError as exc:
+            issues.append(Issue(node_id, "invalid_node_values", str(exc), node_class.R_PACKAGES_INPUT))
+    return issues
+
+
 def _broken_links_of_selection(workflow: dict[str, Any], scope: dict[str, Any]) -> list[Issue]:
     """An ``invalid_edge`` error for each link of *workflow* that cannot be read and may have fed a node of *scope*.
 
@@ -1384,6 +1417,7 @@ def validate_selection(
     report.issues[:0] = [
         *(issue for issue in _node_id_issues(workflow, 0) if issue.message not in known),
         *_broken_links_of_selection(workflow, scope),
+        *_script_packages_outside_selection(workflow, scope, registry),
     ]
     _report_addresses(report, scope, registry, parameters, uploaded)
     return _with_semantics(report, graph, sorted_order, scope, registry), scope
@@ -1461,7 +1495,10 @@ def validate_for_run(
         return RunRefusal("invalid", report.result([], {}))
     report, _graph, sorted_order = _check_level(scope, registry, extra, depth=0)
     if target_nodes:
-        report.issues[:0] = _broken_links_of_selection(workflow, scope)
+        report.issues[:0] = [
+            *_broken_links_of_selection(workflow, scope),
+            *_script_packages_outside_selection(workflow, scope, registry),
+        ]
     _report_addresses(report, scope, registry, parameters if isinstance(parameters, dict) else {})
     if report.issues:
         return RunRefusal("invalid", report.result(sorted_order, {}))
