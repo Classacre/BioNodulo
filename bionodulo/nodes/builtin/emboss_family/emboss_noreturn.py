@@ -46,7 +46,7 @@ class EmbossNoreturnNode(EmbossBase):
                 'infile': ("FILE", {"description": 'ASCII text file'}),
             },
             "optional": {
-                "system": ('STRING', {'options': ['unix', 'pc', 'mac'], 'default': 'unix', 'description': 'Target operating system for end-of-line format. Values: unix = Unix/Linux systems, pc = Windows/DOS, mac = Apple Macintosh'}),
+                "system": ('STRING', {'options': ['unix', 'pc', 'mac'], 'option_labels': {'unix': 'Unix/Linux systems', 'pc': 'Windows/DOS', 'mac': 'Apple Macintosh'}, 'default': 'unix', 'description': 'Target operating system for end-of-line format. Values: unix = Unix/Linux systems, pc = Windows/DOS, mac = Apple Macintosh'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

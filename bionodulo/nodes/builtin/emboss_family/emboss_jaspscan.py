@@ -47,7 +47,7 @@ class EmbossJaspscanNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "menu": ('STRING', {'options': ['C', 'F', 'P', 'N', 'O', 'S'], 'default': 'C', 'description': 'Matrix set. Values: C = Core, F = Fam, P = Phylofacts, N = CNE, O = POLII, S = SPLICE'}),
+                "menu": ('STRING', {'options': ['C', 'F', 'P', 'N', 'O', 'S'], 'option_labels': {'C': 'Core', 'F': 'Fam', 'P': 'Phylofacts', 'N': 'CNE', 'O': 'POLII', 'S': 'SPLICE'}, 'default': 'C', 'description': 'Matrix set. Values: C = Core, F = Fam, P = Phylofacts, N = CNE, O = POLII, S = SPLICE. Take Core to look for binding sites of known transcription factors'}),
                 "matrices": ('STRING', {'default': 'all', 'description': 'Comma separated matrix list'}),
                 "threshold": ('FLOAT', {'default': 80.0, 'description': 'Threshold percentage'}),
                 "exclude": ('STRING', {'description': 'Comma separated matrix list for exclusion'}),

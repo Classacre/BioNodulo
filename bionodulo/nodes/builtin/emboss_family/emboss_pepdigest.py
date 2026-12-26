@@ -46,11 +46,11 @@ class EmbossPepdigestNode(EmbossBase):
                 'seqall': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "menu": ('STRING', {'options': ['1', '2', '3', '4', '5', '6', '7', '8'], 'default': '1', 'description': 'Protease or reagent to cut with. Values: 1 = Trypsin, 2 = Lys-C, 3 = Arg-C, 4 = Asp-N, 5 = V8-bicarb, 6 = V8-phosph, 7 = Chymotrypsin, 8 = CNBr'}),
+                "menu": ('STRING', {'options': ['1', '2', '3', '4', '5', '6', '7', '8'], 'option_labels': {'1': 'Trypsin', '2': 'Lys-C', '3': 'Arg-C', '4': 'Asp-N', '5': 'V8-bicarb', '6': 'V8-phosph', '7': 'Chymotrypsin', '8': 'CNBr'}, 'default': '1', 'description': 'Protease or reagent to cut with. Values: 1 = Trypsin, 2 = Lys-C, 3 = Arg-C, 4 = Asp-N, 5 = V8-bicarb, 6 = V8-phosph, 7 = Chymotrypsin, 8 = CNBr. Take the one you cut the protein with, or mean to'}),
                 "mono": ('BOOLEAN', {'default': False, 'description': 'Use monoisotopic weights'}),
                 "unfavoured": ('BOOLEAN', {'description': 'Allow unfavoured cuts'}),
                 "ragging": ('BOOLEAN', {'description': 'Allow ragging'}),
-                "termini": ('STRING', {'options': ['1', '2', '3', '4'], 'default': '1', 'description': 'Which terminal residues may be ragged. Values: 1 = none, 2 = N-terminus, 3 = C-terminus, 4 = N- or C-terminus'}),
+                "termini": ('STRING', {'options': ['1', '2', '3', '4'], 'option_labels': {'1': 'Neither', '2': 'N-terminus', '3': 'C-terminus', '4': 'N- or C-terminus'}, 'default': '1', 'description': 'Which ends of a peptide may be ragged, that is cut somewhere else than the enzyme cuts. Leave 1 to get only peptides that the enzyme makes'}),
                 "overlap": ('BOOLEAN', {'description': 'Show overlapping partials'}),
                 "allpartials": ('BOOLEAN', {'description': 'Show all partials'}),
                 'mwdata': ("FILE", {"description": 'Molecular weights data file'}),

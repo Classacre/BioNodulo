@@ -179,10 +179,44 @@ class RasusaNode(CommandNode):
                 ),
                 "subsample_type": ("STRING", {"default": "frac_reads", "options": list(cls.SUBSAMPLE_TYPES)}),
                 "genome_size": ("FLOAT", {"default": "", "min": 0}),
-                "genome_size_unit": ("STRING", {"default": "b", "options": ["b", "k", "m", "g", "t"]}),
+                "genome_size_unit": (
+                    "STRING",
+                    {
+                        "default": "b",
+                        "options": ["b", "k", "m", "g", "t"],
+                        "option_labels": {
+                            "b": "Bases",
+                            "k": "Kilobases",
+                            "m": "Megabases",
+                            "g": "Gigabases",
+                            "t": "Terabases",
+                        },
+                        "description": (
+                            "Unit of the genome size. With a unit that is too large nothing is taken out, and with "
+                            "one that is too small nearly everything"
+                        ),
+                    },
+                ),
                 "coverage": ("FLOAT", {"default": "", "min": 0}),
                 "bases": ("FLOAT", {"default": "", "min": 0}),
-                "num_bases_unit": ("STRING", {"default": "b", "options": ["b", "k", "m", "g", "t"]}),
+                "num_bases_unit": (
+                    "STRING",
+                    {
+                        "default": "b",
+                        "options": ["b", "k", "m", "g", "t"],
+                        "option_labels": {
+                            "b": "Bases",
+                            "k": "Kilobases",
+                            "m": "Megabases",
+                            "g": "Gigabases",
+                            "t": "Terabases",
+                        },
+                        "description": (
+                            "Unit of the number of bases to keep. With a unit that is too large nothing is taken "
+                            "out, and with one that is too small nearly everything"
+                        ),
+                    },
+                ),
                 "num": ("INT", {"default": "", "min": 1}),
                 "frac": ("FLOAT", {"default": 0.1, "min": 0, "max": 100}),
                 "seed": ("INT", {"default": "", "min": 0}),

@@ -281,7 +281,17 @@ class _KrakentoolsBetaDiversityContract(ToolsIUCCommandContract):
                     {
                         "default": "all",
                         "options": ["all", "S", "G", "F", "O"],
-                        "description": "Taxonomic level for Kraken report or Krona inputs; Krona needs S, G, F or O",
+                        "option_labels": {
+                            "all": "All levels",
+                            "S": "Species",
+                            "G": "Genus",
+                            "F": "Family",
+                            "O": "Order",
+                        },
+                        "description": (
+                            "Taxonomic level at which samples are compared, for Kraken reports and Krona files; "
+                            "Krona needs S, G, F or O. Distances at different levels cannot be compared"
+                        ),
                     },
                 ),
             },
@@ -478,7 +488,34 @@ class _TaxonomyKronaChartContract(ToolsIUCCommandContract):
                     {
                         "default": "8",
                         "options": cls.MAX_RANK_OPTIONS,
-                        "description": "Maximum taxonomy rank depth for Galaxy taxonomy input",
+                        "option_labels": {
+                            "8": "Class",
+                            "0": "The whole tree",
+                            "1": "Superkingdom",
+                            "2": "Kingdom",
+                            "3": "Subkingdom",
+                            "4": "Superphylum",
+                            "5": "Phylum",
+                            "6": "Subphylum",
+                            "7": "Superclass",
+                            "9": "Subclass",
+                            "10": "Superorder",
+                            "11": "Order",
+                            "12": "Suborder",
+                            "13": "Superfamily",
+                            "14": "Family",
+                            "15": "Subfamily",
+                            "16": "Tribe",
+                            "17": "Subtribe",
+                            "18": "Genus",
+                            "19": "Subgenus",
+                            "20": "Species",
+                            "21": "Subspecies",
+                        },
+                        "description": (
+                            "Lowest rank the chart shows, for Galaxy taxonomy input. It starts at class: take 20 to "
+                            "see species, or 0 for everything in the file"
+                        ),
                     },
                 ),
                 "root_name": ("STRING", {"default": "Root", "description": "Name for the basal rank"}),

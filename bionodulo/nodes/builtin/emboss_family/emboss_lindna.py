@@ -50,7 +50,7 @@ class EmbossLindnaNode(EmbossBase):
                 "maxgroups": ('INT', {'min': 1, 'default': 20, 'description': 'Maximum number of groups'}),
                 "maxlabels": ('INT', {'min': 1, 'default': 10000, 'description': 'Maximum number of labels'}),
                 "ruler": ('BOOLEAN', {'default': True, 'description': 'Draw a ruler'}),
-                "blocktype": ('STRING', {'options': ['Open', 'Filled', 'Outline'], 'default': 'Filled', 'description': 'Type of blocks. Values: Open = Open blocks, Filled = Filled blocks, Outline = Black border'}),
+                "blocktype": ('STRING', {'options': ['Open', 'Filled', 'Outline'], 'option_labels': {'Open': 'Open blocks', 'Filled': 'Filled blocks', 'Outline': 'Black border'}, 'default': 'Filled', 'description': 'Type of blocks. Values: Open = Open blocks, Filled = Filled blocks, Outline = Black border'}),
                 "intersymbol": ('STRING', {'options': ['Straight', 'Up', 'Down', 'No'], 'default': 'Straight', 'description': 'Type of junctions between blocks'}),
                 "intercolour": ('INT', {'min': 0, 'max': 15, 'default': 1, 'description': 'Colour of junctions between blocks (enter a colour number)'}),
                 "interticks": ('BOOLEAN', {'default': False, 'description': 'Horizontal junctions between ticks'}),

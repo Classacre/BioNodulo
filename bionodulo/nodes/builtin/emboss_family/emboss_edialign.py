@@ -47,10 +47,10 @@ class EmbossEdialignNode(EmbossBase):
                 'sequences': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "nucmode": ('STRING', {'options': ['n', 'nt', 'ma'], 'default': 'n', 'description': 'Nucleic acid sequence alignment mode. Values: n = simple, nt = translation, ma = mixed alignments'}),
+                "nucmode": ('STRING', {'options': ['n', 'nt', 'ma'], 'option_labels': {'n': 'simple', 'nt': 'translation', 'ma': 'mixed alignments'}, 'default': 'n', 'description': 'Nucleic acid sequence alignment mode. Values: n = simple, nt = translation, ma = mixed alignments'}),
                 "revcomp": ('BOOLEAN', {'default': False, 'description': 'Also consider the reverse complement'}),
                 "overlapw": ('STRING', {'options': ['default (when Nseq =< 35)', 'yes', 'no'], 'default': 'default (when Nseq =< 35)', 'description': 'Use overlap weights'}),
-                "linkage": ('STRING', {'options': ['UPGMA', 'max', 'min'], 'default': 'UPGMA', 'description': 'Clustering method to construct sequence tree. Values: UPGMA, max = maximum linkage, min = minimum linkage'}),
+                "linkage": ('STRING', {'options': ['UPGMA', 'max', 'min'], 'option_labels': {'max': 'maximum linkage', 'min': 'minimum linkage'}, 'default': 'UPGMA', 'description': 'Clustering method to construct sequence tree. Values: UPGMA, max = maximum linkage, min = minimum linkage'}),
                 "maxfragl": ('INT', {'min': 0, 'default': 40, 'description': 'Maximum fragment length'}),
                 "fragmat": ('BOOLEAN', {'default': False, 'description': 'Consider only N-fragment pairs that start with two matches'}),
                 "fragsim": ('INT', {'min': 0, 'default': 4, 'description': 'Consider only P-fragment pairs if first amino acid or codon pair has similarity score of at least n'}),
