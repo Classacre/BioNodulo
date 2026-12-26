@@ -277,15 +277,23 @@ async def test_a_copy_with_new_times_is_still_whole(tmp_path: Path) -> None:
     assert set(statuses(await runs.run("second", FOLDER)).values()) == {"cached"}
 
 
-def _marker(outputs: dict[str, Any]) -> dict[str, Any]:
-    return {"outputs": outputs, "files": files_of_result(outputs)}
+def _marker(tmp_path: Path, outputs: dict[str, Any]) -> dict[str, Any]:
+    return {"outputs": outputs, "files": files_of_result(outputs, tmp_path / "runs")}
+
+
+@pytest.fixture
+def made(tmp_path: Path) -> Path:
+    """The folder of a step in a run."""
+    folder = tmp_path / "runs" / "run" / "step"
+    folder.mkdir(parents=True)
+    return folder
 
 
 @pytest.mark.parametrize("limit", ["the size of a file", "the number of files", "the bytes of all files"])
 def test_a_file_whose_content_is_not_noted_counts_with_its_time(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str
+    tmp_path: Path, made: Path, monkeypatch: pytest.MonkeyPatch, limit: str
 ) -> None:
-    folder = tmp_path / "out"
+    folder = made / "out"
     folder.mkdir()
     for name in ("a.bam", "b.bam"):
         (folder / name).write_bytes(b"x" * 1000)
@@ -295,7 +303,7 @@ def test_a_file_whose_content_is_not_noted_counts_with_its_time(
         monkeypatch.setattr(cache_module, "NOTED_CONTENT_FILES", 1)
     else:
         monkeypatch.setattr(cache_module, "NOTED_CONTENT_BYTES", 1500)
-    marker = _marker({"out": str(folder)})
+    marker = _marker(tmp_path, {"out": str(folder)})
     assert why_not_whole(marker) is None and why_not_whole(marker, trust_times=False) is None
 
     before = (folder / "b.bam").stat().st_mtime_ns
@@ -304,11 +312,11 @@ def test_a_file_whose_content_is_not_noted_counts_with_its_time(
     assert why_not_whole(marker) == f"{folder / 'b.bam'} is not as the step left it"
 
 
-def test_after_a_restore_the_content_decides_and_not_the_time(tmp_path: Path) -> None:
+def test_after_a_restore_the_content_decides_and_not_the_time(tmp_path: Path, made: Path) -> None:
     """The worker gives a restored file the time it had, so the time says nothing about its content."""
-    path = tmp_path / "table.tsv"
+    path = made / "table.tsv"
     path.write_text("whole", encoding="utf-8")
-    marker = _marker({"out": str(path)})
+    marker = _marker(tmp_path, {"out": str(path)})
     before = path.stat().st_mtime_ns
     path.write_text("other", encoding="utf-8")
     os.utime(path, ns=(before, before))
@@ -316,34 +324,62 @@ def test_after_a_restore_the_content_decides_and_not_the_time(tmp_path: Path) ->
     assert why_not_whole(marker, trust_times=False) == f"{path} is not as the step left it"
 
 
+def test_a_path_the_step_was_given_is_not_looked_into(
+    tmp_path: Path, made: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An output can be any text: a person's data folder, the root of the disk, or the folder of the whole run."""
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "reads.fq").write_text("reads", encoding="utf-8")
+    (made / "out.txt").write_text("made", encoding="utf-8")
+    walked: list[str] = []
+    files_below = cache_module._files_below
+    monkeypatch.setattr(cache_module, "_files_below", lambda folder, own: walked.append(folder) or files_below(folder, own))
+    outputs = {
+        "root": tmp_path.anchor, "home": str(Path.home()), "data": str(data), "reads": str(data / "reads.fq"),
+        "runs": str(tmp_path / "runs"), "run": str(made.parent), "beside": str(tmp_path / "runs2" / "run" / "step"),
+        "out": str(made), "file": str(made / "out.txt"),
+    }
+    Path(outputs["beside"]).mkdir(parents=True)
+    marker = _marker(tmp_path, outputs)
+    (data / "reads.fq").write_text("other reads", encoding="utf-8")
+    assert why_not_whole(marker) is None
+    assert walked == [str(made)] * 2
+
+    (data / "reads.fq").unlink()
+    assert why_not_whole(marker) == f"{data / 'reads.fq'} is gone"
+    assert files_of_result(outputs, None) == files_of_result({}, None)
+
+
 @pytest.mark.parametrize("files", ["", "no base64!", "bm90IHBhY2tlZA==", 7])
 def test_a_note_that_cannot_be_read_does_not_stop_the_run(files: Any) -> None:
     assert why_not_whole({"outputs": {}, "files": files}) == "the note of its files cannot be read"
 
 
-def test_the_reason_names_a_few_files_and_counts_the_rest(tmp_path: Path) -> None:
+def test_the_reason_names_a_few_files_and_counts_the_rest(tmp_path: Path, made: Path) -> None:
     for number in range(9):
-        (tmp_path / f"{number}.txt").write_text("x", encoding="utf-8")
-    marker = _marker({"out": [str(tmp_path)]})
+        (made / f"{number}.txt").write_text("x", encoding="utf-8")
+    marker = _marker(tmp_path, {"out": [str(made)]})
     for number in range(8):
-        (tmp_path / f"{number}.txt").unlink()
-    named = ", ".join(str(tmp_path / f"{number}.txt") for number in range(3))
+        (made / f"{number}.txt").unlink()
+    named = ", ".join(str(made / f"{number}.txt") for number in range(3))
     assert why_not_whole(marker) == f"{named} and 5 more are gone"
 
 
-def test_a_link_in_a_folder_counts_with_where_it_leads(tmp_path: Path) -> None:
+def test_a_link_in_a_folder_counts_with_where_it_leads(tmp_path: Path, made: Path) -> None:
     """A step links its input into its folder. The input comes down again on another machine, with another time."""
     given = tmp_path / "reads.fq"
     given.write_text("reads", encoding="utf-8")
-    folder = tmp_path / "out"
+    folder = made / "out"
     folder.mkdir()
     (folder / "made.txt").write_text("made", encoding="utf-8")
     try:
         (folder / "in.fq").symlink_to(given)
         (folder / "all").symlink_to(tmp_path, target_is_directory=True)
+        (folder / "own.txt").symlink_to(folder / "made.txt")
     except OSError as exc:
         pytest.skip(f"symlinks unavailable on this platform: {exc}")
-    marker = _marker({"out": str(folder), "link": str(folder / "in.fq")})
+    marker = _marker(tmp_path, {"out": str(folder), "link": str(folder / "in.fq"), "own": str(folder / "own.txt")})
     os.utime(given, (1_000_000_000, 1_000_000_000))
     assert why_not_whole(marker) is None
 
@@ -355,14 +391,14 @@ def test_a_link_in_a_folder_counts_with_where_it_leads(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(os.name != "nt", reason="junctions exist on Windows")
-def test_a_junction_that_leads_back_is_not_walked(tmp_path: Path) -> None:
+def test_a_junction_that_leads_back_is_not_walked(tmp_path: Path, made: Path) -> None:
     import _winapi
 
-    folder = tmp_path / "out"
+    folder = made / "out"
     folder.mkdir()
     (folder / "made.txt").write_text("made", encoding="utf-8")
     _winapi.CreateJunction(str(tmp_path), str(folder / "back"))
-    marker = _marker({"out": str(folder)})
+    marker = _marker(tmp_path, {"out": str(folder)})
     assert why_not_whole(marker) is None
     (folder / "back").rmdir()
     assert why_not_whole(marker) == f"{folder / 'back'} is gone"
@@ -390,12 +426,14 @@ async def test_an_older_result_counts_as_before_and_its_files_are_noted_when_it_
     assert statuses(third)["split"] == "completed" and third["outputs"]["total"]["out"] == 100
 
 
-def test_an_older_result_whose_file_is_gone_is_forgotten_and_a_newer_one_waits_for_its_disk(tmp_path: Path) -> None:
+def test_an_older_result_whose_file_is_gone_is_forgotten_and_a_newer_one_waits_for_its_disk(
+    tmp_path: Path, made: Path
+) -> None:
     """A file written there later is something else to the older one, which cannot tell."""
     store = CacheStore(tmp_path / "cache")
-    path = tmp_path / "out.txt"
+    path = made / "out.txt"
     path.write_text("made", encoding="utf-8")
-    store.write_marker("newer", {"out": str(path)})
+    store.write_marker("newer", {"out": str(path)}, files=files_of_result({"out": str(path)}, tmp_path / "runs"))
     store._metadata.set("older", {"outputs": {"out": str(path)}})
     away = path.rename(tmp_path / "away.txt")
     assert store.read_marker("older") is None and store.read_marker("newer") is None

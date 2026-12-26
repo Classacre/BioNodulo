@@ -526,6 +526,9 @@ also holds a note of its files (`files_of_result` in
 file in an output that is a folder, the size, the modification time and, for
 files up to 64 MiB, a hash of the content, for up to 1,000 files and 256 MiB of
 one result. A link in a folder is noted with where it leads and the size there.
+Only what lies in the folder of a step of some run is noted. An output can be any
+path, the data folder of a person or the root of a disk included; such a path
+counts while it exists, and the content of what a step was given is in its key.
 
 `why_not_whole` compares the note with the disk each time the result is looked
 up, in a run and in a dry run. A file that is gone, that differs, or that was
@@ -554,7 +557,8 @@ cache until the step has made a new one, because its files may be on a disk that
 is not mounted. One without a note is dropped as soon as a path is gone.
 
 What the note does not see: a file that is no output and does not lie in an
-output folder, such as an index beside an output file.
+output folder, such as an index beside an output file, and what a step wrote to a
+place outside its folder.
 
 ### Indexes shared between cloud runs
 

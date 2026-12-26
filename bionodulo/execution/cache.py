@@ -461,18 +461,39 @@ class _Notes:
         return [size, status.st_mtime_ns, _content_hash(path)]
 
 
-def files_of_result(outputs: dict[str, Any]) -> str:
+def _lies_in_a_step(path: str, runs: str) -> bool:
+    """Whether *path* is a file in the folder of a run below *runs*, or a folder in one of its steps, that included."""
+    place = os.path.normcase(os.path.abspath(path))
+    if not place.startswith(os.path.join(runs, "")):
+        return False
+    return len(Path(place).relative_to(runs).parts) >= 2
+
+
+def files_of_result(outputs: dict[str, Any], runs: str | Path | None) -> str:
     """What the files in *outputs*, and those in every folder there, are now: what :func:`why_not_whole` compares with.
+
+    *runs* is the folder all runs work in. Only what lies in a step there is
+    noted, whichever step it is. Any other path is one the step was given, and
+    an output can be any text: a person's whole data folder, or the root of a
+    disk. The content of an input is part of the key.
 
     A folder of 20,000 files takes 150 kB, packed as it is. It reads files,
     so the engine calls it in a worker thread.
     """
     notes = _Notes()
     noted: dict[str, Any] = {}
-    paths = {os.path.normcase(path): path for path in _output_paths(outputs) if _exists(path)}
+    root = os.path.normcase(os.path.abspath(runs)) if runs is not None else None
+    paths = {
+        os.path.normcase(path): path
+        for path in _output_paths(outputs)
+        if root is not None and _lies_in_a_step(path, root) and _exists(path)
+    }
     own = frozenset(paths)
     for path in sorted(paths.values(), key=os.path.isdir):  # Files first: they are named by the step itself.
-        if os.path.isdir(path):
+        if root is not None and os.path.islink(path) and not _lies_in_a_step(os.path.realpath(path), os.path.realpath(root)):
+            # A link to an input, which comes down again with another time on another machine.
+            noted[path] = _linked(path)
+        elif os.path.isdir(path):
             noted[path] = {
                 name: _linked(place) if status is None else notes.of(place, status, is_output=False)
                 for name, (place, status) in sorted(_files_below(path, own).items())
@@ -491,6 +512,7 @@ def why_not_whole(marker: dict[str, Any], *, trust_times: bool = True) -> str | 
 
     A file that is gone, that was written to, or that somebody added to a
     folder the step handed on: the steps behind it would calculate with it.
+    A path outside the folders of the runs counts while it exists.
     With *trust_times* off, a file whose content is known is read although its
     size and time are right, as after a restore from a checkpoint.
 
@@ -508,10 +530,10 @@ def why_not_whole(marker: dict[str, Any], *, trust_times: bool = True) -> str | 
     added: list[str] = []
 
     def compare(path: str, before: _Noted, status: os.stat_result | None) -> None:
-        if status is None:
+        if len(before) == 4:
             same = _linked(path) == before
         else:
-            same = len(before) == 3 and _is_the_same(path, before, status, trust_times)
+            same = status is not None and _is_the_same(path, before, status, trust_times)
         if not same:
             changed.append(path)
 
@@ -529,7 +551,7 @@ def why_not_whole(marker: dict[str, Any], *, trust_times: bool = True) -> str | 
                     compare(place, before[name], status)
                 else:
                     added.append(place)
-        elif os.path.isdir(path):
+        elif len(before) == 3 and os.path.isdir(path):
             changed.append(path)
         else:
             try:
@@ -946,7 +968,7 @@ class CacheStore:
             inactive_outputs: Flow-control output ports that should not execute downstream branches.
             skip_downstream: Downstream node IDs that should be skipped when this cached result is reused.
             previews: Previews the node registered itself (path and label), shown again when the result is reused.
-            files: What :func:`files_of_result` says of *outputs*; asked here when it is not given.
+            files: What :func:`files_of_result` says of *outputs*. Without it the result counts while its paths exist.
         """
         marker = {
             "cache_key": cache_key,
@@ -954,8 +976,9 @@ class CacheStore:
             "params": redact_tree(params or {}),
             "inputs": redact_tree(inputs or {}),
             "upstream_keys": upstream_keys or {},
-            "files": files_of_result(outputs) if files is None else files,
         }
+        if files is not None:
+            marker["files"] = files
         if inactive_outputs is not None:
             marker["inactive_outputs"] = inactive_outputs
         if skip_downstream is not None:

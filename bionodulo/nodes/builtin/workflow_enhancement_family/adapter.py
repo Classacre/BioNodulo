@@ -102,6 +102,11 @@ def _node_output_dir(node: BaseNode, context: Any) -> Path:
     return base
 
 
+def _runs_folder(context: Any) -> Path | None:
+    workspace_dir = getattr(context, "workspace_dir", None)
+    return Path(workspace_dir) / "runs" if workspace_dir else None
+
+
 def _json_text(value: dict[str, Any]) -> str:
     return json.dumps(value, sort_keys=True, default=str)
 
@@ -1865,7 +1870,7 @@ class MemoizeNode(WorkflowEnhancementContract):
                 memo_info.update({"status": "hit", "cached_at": marker.get("cached_at"), "cache_marker_found": True})
                 _ctx_log(context, "info", f"Memoize hit: hash={input_hash[:16]}...")
             else:
-                files = await asyncio.to_thread(files_of_result, {"data": data})
+                files = await asyncio.to_thread(files_of_result, {"data": data}, _runs_folder(context))
                 cache.write_marker(cache_key, outputs={"data": data, "hash": input_hash}, files=files)
                 memo_info.update({"status": "miss", "cached_at": None})
                 _ctx_log(context, "info", f"Memoize miss: stored hash={input_hash[:16]}...")
@@ -2046,7 +2051,7 @@ class CacheControlNode(WorkflowEnhancementContract):
                     "force_refresh": force_refresh,
                 },
                 inputs={"input": data},
-                files=await asyncio.to_thread(files_of_result, {"data": data}),
+                files=await asyncio.to_thread(files_of_result, {"data": data}, _runs_folder(context)),
             )
             if isinstance(this_run, dict) and not in_a_try:
                 this_run.setdefault("cache_control_keys", []).append(stored_here)

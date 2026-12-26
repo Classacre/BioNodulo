@@ -820,7 +820,7 @@ async def replay_cache_hit(state: RunState, step: NodeStep, marker: dict[str, An
     ctx = step.context()
     if marker.get("files") is None and step.cache_key is not None:
         # Stored by an older version. It counts as it is, and from now on a change to its files is seen.
-        files = await asyncio.to_thread(files_of_result, marker.get("outputs", {}))
+        files = await asyncio.to_thread(files_of_result, marker.get("outputs", {}), _runs_of(state))
         state.executor.cache.note_files(step.cache_key, marker, files)
     cached_outputs = await apply_inline_output_validations(ctx=ctx, node=step.node, outputs=marker.get("outputs", {}))
     inactive = inactive_output_ports(marker, cached_outputs, node_class)
@@ -884,6 +884,10 @@ async def run_node(state: RunState, step: NodeStep) -> dict[str, Any]:
     return await run_one_node(ctx, step.node, step.inputs, policy)
 
 
+def _runs_of(state: RunState) -> Path:
+    return state.executor.workspace_dir / "runs"
+
+
 async def finish_node(state: RunState, step: NodeStep, result: dict[str, Any]) -> None:
     """Record a node that ran: its outputs, cache entry, previews and events."""
     run_id, node_id, node_class = state.run_id, step.node_id, step.node_class
@@ -892,7 +896,7 @@ async def finish_node(state: RunState, step: NodeStep, result: dict[str, Any]) -
     result["outputs"] = outputs
     # Before the files are noted: a preview can lie in a folder the node hands on.
     previews = collect_previews(ctx, result, node_class)
-    files = None if step.cache_key is None else await asyncio.to_thread(files_of_result, outputs)
+    files = None if step.cache_key is None else await asyncio.to_thread(files_of_result, outputs, _runs_of(state))
     inactive = inactive_output_ports(result, outputs, node_class)
     if inactive:
         state.node_inactive_outputs[node_id] = inactive
