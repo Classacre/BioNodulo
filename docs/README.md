@@ -17,7 +17,8 @@ Start with the [project README](../README.md) for installation and the repositor
 ## Developing BioNodulo
 
 - [Development and checks](development.md)
-- [Architecture](architecture.md)
+- [Architecture](architecture.md): one page on the whole, with a page behind it
+  for each part and one for the [known limits](architecture/limits.md)
 - [Tool integration design and boundaries](tool-integration.md)
 - [Builtin expansion playbook](builtin-expansion-playbook.md)
 - [Per-tool work and evidence templates](builtin-expansion-task-template.md)
