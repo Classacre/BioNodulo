@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from bionodulo.core.older_inputs import under_todays_names
 from bionodulo.nodes.builtin.variant_family.gatk_adapter import (
     GATKCommandNode,
     validate_gatk_bam_index,
@@ -110,7 +111,6 @@ EXPECTED_PORTS = {
             "sequence_dictionary",
         },
         "optional": {
-            "gvcfs",
             "intervals",
             "dbsnp",
             "dbsnp_index",
@@ -520,33 +520,19 @@ def test_bam_nodes_accept_both_exact_index_forms(
     assert NODES[node_id].VALIDATE_INPUTS(inputs) is not True
 
 
-def test_genotype_gvcfs_legacy_alias_is_single_input_only(tmp_path: Path) -> None:
+def test_genotype_gvcfs_takes_one_gvcf_also_from_a_list(tmp_path: Path) -> None:
     inputs = _valid_inputs("gatk_genotype_gvcfs", tmp_path)
-    gvcf = inputs.pop("gvcf")
-    inputs["gvcfs"] = [gvcf]
+    gvcf = inputs["gvcf"]
     inputs["output"] = str(tmp_path / "out")
 
-    assert GatkGenotypeGVCFsNode.VALIDATE_INPUTS(inputs) is True
-    command = GatkGenotypeGVCFsNode.render_command(inputs)
-    assert command.count("-V") == 1
-    assert command[command.index("-V") + 1] == str(gvcf)
+    for given in ({"gvcf": [gvcf]}, under_todays_names(GatkGenotypeGVCFsNode, {"gvcfs": [gvcf]})):
+        assert GatkGenotypeGVCFsNode.VALIDATE_INPUTS(inputs | given) is True
+        command = GatkGenotypeGVCFsNode.render_command(inputs | given)
+        assert command.count("-V") == 1
+        assert command[command.index("-V") + 1] == str(gvcf)
 
-    inputs["gvcfs"] = [gvcf, tmp_path / "second.g.vcf.gz"]
-    result = GatkGenotypeGVCFsNode.VALIDATE_INPUTS(inputs)
-    assert result is not True
-    assert "does not accept multiple GVCFs" in str(result)
-
-
-def test_genotype_gvcfs_rejects_conflicting_canonical_and_legacy_inputs(
-    tmp_path: Path,
-) -> None:
-    inputs = _valid_inputs("gatk_genotype_gvcfs", tmp_path)
-    inputs["gvcfs"] = [tmp_path / "other.g.vcf.gz"]
-
-    result = GatkGenotypeGVCFsNode.VALIDATE_INPUTS(inputs)
-
-    assert result is not True
-    assert "conflict" in str(result)
+    two = under_todays_names(GatkGenotypeGVCFsNode, {"gvcfs": [gvcf, tmp_path / "second.g.vcf.gz"]})
+    assert "accepts exactly one path" in str(GatkGenotypeGVCFsNode.VALIDATE_INPUTS(inputs | two))
 
 
 def test_base_recalibrator_requires_one_index_per_known_sites_input(tmp_path: Path) -> None:

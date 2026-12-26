@@ -266,7 +266,7 @@
   font-size: 13px; line-height: 1; cursor: pointer;
 }
 .bio-node-toolbar button:hover { background: var(--surface-2); }
-.bio-node-toolbar button.danger:hover { background: color-mix(in srgb, #ef4444 22%, transparent); color: #ef4444; }
+.bio-node-toolbar button.danger:hover { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger-text); }
 /* A command that does not apply to the selection stays put but reads as off. */
 .bio-node-toolbar button:disabled,
 .bio-node-toolbar button:disabled:hover { background: transparent; color: var(--muted); opacity: 0.45; cursor: not-allowed; }
@@ -649,7 +649,7 @@
 .node-run-badge-time { font-variant-numeric: tabular-nums; }
 .node-run-badge.is-completed,
 .node-run-badge.is-error { width: 18px; padding: 0; justify-content: center; }
-.node-run-badge.is-error { background: var(--danger); }
+.node-run-badge.is-error { background: var(--danger); color: var(--danger-contrast); }
 .node-run-badge.is-skipped { background: rgba(0, 0, 0, 0.45); }
 
 /* A node that did not run because an earlier one failed or the run stopped. */

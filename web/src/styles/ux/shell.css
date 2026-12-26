@@ -179,5 +179,5 @@
 /* A rail count drawn in the colour of a problem that stops a run (Issues). */
 .left-rail .rail-badge[data-tone='danger'] {
   background: var(--danger);
-  color: #fff;
+  color: var(--danger-contrast);
 }

@@ -2846,6 +2846,14 @@ const es = {
     message_one: 'No se pudo leer o lleva a un nodo que no existe. Revisa las entradas de los nodos antes de ejecutar.',
     message_other: 'No se pudieron leer o llevan a nodos que no existen. Revisa las entradas de los nodos antes de ejecutar.',
   },
+  olderInputs: {
+    title_one: '{{count}} ajuste de "{{name}}" tenía dos valores',
+    title_other: '{{count}} ajustes de "{{name}}" tenían dos valores',
+    message_one: '{{settings}}. El segundo campo ya no existe: cambia el valor en el paso si querías el otro.',
+    message_other: '{{settings}}. Los segundos campos ya no existen: cambia el valor en su paso si querías el otro.',
+    setting: '{{step}}, {{input}}: cuenta {{value}}, no {{other}}',
+    link: 'lo que trae su enlace',
+  },
   openedWorkflow: {
     placedTitle_one: '{{count}} nodo no tenía posición en el archivo',
     placedTitle_other: '{{count}} nodos no tenían posición en el archivo',

@@ -209,6 +209,28 @@ const PRINTED_CLOSERS: Readonly<Record<string, string>> = { '[': ']', '{': '}', 
 // The first line of a log may be one in the middle of such an object, whose beginning is on the page before.
 const PRINTED_MEMBER = new RegExp(String.raw`^${PRINTED_BLANK}(?:"[^"\\\n]*"|'[^'\\\n]*')[ \t]*:`);
 
+// The same objects as other languages print them, whose names stand without quotes: Node ({ name: 'API_KEY', value: 'x' }),
+// Java ({name=API_KEY, value=x}, EnvVar[name=API_KEY, value=x]) and the classes of Python (EnvVar(name='API_KEY',
+// value='x')); and the pairs of a list ([('name', 'API_KEY'), ('value', 'x')], [('API_KEY', 'x')]). A value without quotes
+// goes up to a comma, a bracket or the end of its line.
+const LOOSE_NAME = String.raw`[A-Za-z_$][\w$.-]*`;
+const TEXT_PREFIX = String.raw`(?:[bBuUrR]{1,2})?`;
+const PAIR_START = String.raw`\(${PRINTED_BLANK}${TEXT_PREFIX}\\*`;
+const LOOSE_OBJECT = new RegExp(String.raw`[({[](?=${PRINTED_BLANK}${LOOSE_NAME}[ \t]*=(?![=>]))`
+  + String.raw`|\{(?=${PRINTED_BLANK}(?:${LOOSE_NAME}[ \t]*:|\\*["']))|[([](?=${PRINTED_BLANK}${PAIR_START}["'])`, 'g');
+const LOOSE_MEMBER = new RegExp(String.raw`${PRINTED_BLANK}(${LOOSE_NAME})[ \t]*(:|=(?![=>]))`, 'y');
+const LOOSE_PART = new RegExp(
+  String.raw`(?<blank>${PRINTED_BLANK})(?:(?<mark>[[{(\])},:])|${TEXT_PREFIX}(?<slashes>\\*)(?<quote>["'${'`'}])`
+  + String.raw`|(?<word>[^\s,()[\]{}"'${'`'}\\](?:[^\n,()[\]{}]*[^\s,()[\]{}])?)(?<call>[([{])?)`, 'y');
+// The names that may have a credential behind them: in an object, and as the first of two texts.
+const LOOSE_NAMES = [
+  new RegExp(String.raw`[({[,]${PRINTED_BLANK}(?<name>${LOOSE_NAME})[ \t]*(?::|=(?![=>]))`, 'g'),
+  new RegExp(String.raw`${PAIR_START}(["'])(?<name>[^"'\\\n]*)\\*\1${PRINTED_BLANK},`, 'g'),
+];
+// A line end in what PRINTED_BLANK reads, real or written as \n.
+const LINE_END_IN_BLANK = /[\nn]/;
+const NO_VALUE_WORD = /^(?:true|false|null|none|undefined)$/i;
+
 // The brackets of a JSON text and of the JSON texts inside it count together (parseContainer allows a text as many).
 const JSON_MAX_DEPTH = 100;
 
@@ -233,7 +255,7 @@ export function redactLogText(text: string): string {
   if (!text.includes('{') || parseContainer(text)) return maskedValueText(text, undefined, true);
   const masked = maskJsonInside(text, json => redactSecretText(json));
   // A text that comes back as it was has been read by the text rule, and every JSON object in it by both.
-  return masked === text ? maskPrintedObjects(text, true) : maskedValueText(masked, undefined, true);
+  return masked === text ? maskPrinted(text, true) : maskedValueText(masked, undefined, true);
 }
 
 /** `redactSecretText`; `everyMember` says that a printed object in the text is read by the name rule in full. */
@@ -245,7 +267,7 @@ function maskedValueText(text: string, levels: number | undefined, everyMember: 
     const shown = maskJsonInside(text, maskPairsOfJson);
     // A text that comes back as it was has been read by the text rule there, which found nothing in it. The printed
     // objects last: what is hidden there comes on top of what the other rules hide, and takes nothing from them.
-    return maskPrintedObjects(shown !== text || !text.includes('{') ? maskText(shown) : shown, everyMember);
+    return maskPrinted(shown !== text || !text.includes('{') ? maskText(shown) : shown, everyMember);
   }
   const every = readEveryMember(text);
   const masked = JSON.stringify(redactInlineSecrets(redactSecrets(every ?? parsed), levels ?? JSON_MAX_DEPTH));
@@ -419,6 +441,14 @@ interface Bracket {
   last?: [value: unknown, place: Place];
 }
 
+/** A text with the credentials of the objects printed in it masked, whichever language printed them. */
+function maskPrinted(text: string, everyMember: boolean): string {
+  return maskLooseObjects(maskPrintedObjects(text, everyMember), everyMember);
+}
+
+/** A part of a text to mask, and the quotes the mask gets. */
+interface Found { start: number; end: number; quote: string }
+
 /**
  * A text with the credentials of the objects printed in it masked in their places. `everyMember` reads them by the name rule
  * in full, as the lines of a log are read. Of any other text only the value beside a secret's name is hidden, and only where
@@ -435,7 +465,7 @@ function maskPrintedObjects(text: string, everyMember: boolean): string {
   for (const [name, at] of names) {
     if (at > lastName && (name.toLowerCase() === 'value' || (everyMember && (isSecretKey(name) || holdsMembers(name))))) lastName = at;
   }
-  const found: { start: number; end: number; quote: string }[] = [];
+  const found: Found[] = [];
   // The objects a reading came by, which would read the same again. The others begin inside a string of it, where the
   // quotes pair up in another way, so that a part of the text is read a few times at most.
   const read = new Set<number>();
@@ -450,10 +480,15 @@ function maskPrintedObjects(text: string, everyMember: boolean): string {
       found.push({ start: from, end, quote: hides === 'text' ? '' : quote });
     }
   }
+  return withMasks(text, found);
+}
+
+/** A text with a mask in the place of each part that was found. */
+function withMasks(text: string, found: Found[]): string {
   if (!found.length) return text;
   let masked = '';
   let copied = 0;
-  const hidden: typeof found = [];
+  const hidden: Found[] = [];
   for (const next of found.sort((one, other) => one.start - other.start || one.end - other.end)) {
     const before = hidden[hidden.length - 1];
     if (before && next.start < before.end) before.end = Math.max(before.end, next.end);
@@ -583,6 +618,194 @@ function ended(bracket: Bracket, end: number): [value: unknown, place: Place] {
   const named = members.find(([name, value]) => namesASecret(name, value));
   const pairs = members.map(member => (named ? [named, member] : [member]));
   return placed(pairs.map(valuesOf), pairs.map(pair => ({ start: 0, end: 0, hides: '', inside: placesOf(pair) })));
+}
+
+/**
+ * A value of an object without quotes: its text if it is one, the places of the credentials it may hold, and the pair it is.
+ * A word is code, a true or the value of a Java object, and a group what stands in a bracket.
+ */
+interface Loose {
+  text?: string;
+  places: Found[];
+  pair?: [name: string, value: Loose];
+  kind: 'text' | 'number' | 'word' | 'group';
+}
+/** An object, a list, a pair or the arguments of a call in such a text: `sets` is how it sets the values of its names. */
+interface LooseBracket {
+  opens: string; isCall: boolean; members: [name: string | undefined, value: Loose][];
+  name?: string;
+  sets?: string;
+  last?: Loose;
+}
+
+const namedInText = new Map<string, boolean>();
+
+/** Whether the text rule hides what stands behind a name in a dictionary. */
+function isNamedInText(name: string): boolean {
+  let hides = namedInText.get(name);
+  if (hides === undefined) {
+    const member = `"${name}": "aaaa1111"`;
+    hides = maskText(member) !== member;
+    if (namedInText.size < 4096) namedInText.set(name, hides);
+  }
+  return hides;
+}
+
+/**
+ * maskPrintedObjects for objects whose names stand without quotes, and for lists of pairs. Outside a log a value without
+ * quotes counts only in an object of Java: `EnvVar(name=API_KEY, value=key)` is code.
+ */
+function maskLooseObjects(text: string, everyMember: boolean): string {
+  let lastName = -1;
+  for (const names of LOOSE_NAMES) {
+    for (const { index, 0: { length }, groups } of text.matchAll(names)) {
+      const name = groups?.name ?? '';
+      if (name.toLowerCase() === 'value' || isSecretKey(name)) lastName = Math.max(lastName, index + length);
+    }
+  }
+  const found: Found[] = [];
+  // As in maskPrintedObjects: what a reading came by would read the same again.
+  const read = new Set<number>();
+  if (lastName >= 0) {
+    for (const { index: start } of text.matchAll(LOOSE_OBJECT)) {
+      if (start >= lastName) break;
+      if (!read.has(start)) readLoose(text, start, everyMember, read, found);
+    }
+  }
+  return withMasks(text, found);
+}
+
+/**
+ * Reads the object at the bracket at `start` up to its end, or to where it can be read no further. The places of the
+ * credentials in it are added to `found`, and the brackets it comes by to `read`.
+ */
+function readLoose(text: string, start: number, everyMember: boolean, read: Set<number>, found: Found[]): void {
+  const brackets: LooseBracket[] = [{ opens: text[start], isCall: false, members: [] }];
+  read.add(start);
+  let position = start + 1;
+  let quote = '';
+  let backslashes = 1;
+  const endLast = () => {
+    const value = endedLoose(brackets.pop() as LooseBracket, everyMember, found);
+    if (brackets.length) addLoose(brackets[brackets.length - 1], value);
+  };
+  while (brackets.length) {
+    const bracket = brackets[brackets.length - 1];
+    const { last, sets } = bracket;
+    const member = bracket.name === undefined && !last ? matchAt(LOOSE_MEMBER, text, position) : null;
+    if (member) {
+      [, bracket.name, bracket.sets] = member;
+      position += member[0].length;
+      continue;
+    }
+    const part = matchAt(LOOSE_PART, text, position);
+    if (!part) break;
+    const { blank = '', mark, word, call, slashes = '', quote: opening = '' } = part.groups as Groups;
+    position += part[0].length;
+    const opens = call ?? mark ?? '';
+    if (mark === ',') {
+      endLooseMember(bracket);
+    } else if (mark === ':') {
+      // The name of a member in quotes: { 'x-y': 1, name: 'API_KEY' }.
+      if (bracket.opens !== '{' || last?.text === undefined || bracket.name !== undefined) break;
+      [bracket.name, bracket.sets, bracket.last] = [last.text, ':', undefined];
+    } else if (mark !== undefined && mark === PRINTED_CLOSERS[bracket.opens]) {
+      endLast();
+    } else if (opens in PRINTED_CLOSERS) {
+      if (brackets.length === JSON_MAX_DEPTH || !mayGoOn(last, sets, 'group', blank)) break;
+      read.add(position - 1);
+      brackets.push({ opens, isCall: call !== undefined, members: [] });
+    } else if (mark !== undefined) {
+      break;
+    } else if (word !== undefined) {
+      // Between two pieces of a text in Node.
+      if (word === '+' && last?.kind === 'text') continue;
+      if (!mayGoOn(last, sets, 'word', blank)) break;
+      // On a line of its own it is no part of the value in front of it.
+      if (!last && bracket.name === undefined && LINE_END_IN_BLANK.test(blank)) bracket.sets = undefined;
+      const isText = bracket.sets === '=' && (everyMember || bracket.opens === '{');
+      const isNumber = PRINTED_NUMBER_START.test(word);
+      const isValue = !NO_VALUE_WORD.test(word) && isCredential(word) && (isText || isNumber);
+      addLoose(bracket, {
+        text: isText ? word : undefined,
+        places: isValue ? [{ start: position - word.length, end: position, quote: '' }] : [],
+        kind: isNumber ? 'number' : 'word',
+      });
+    } else {
+      if (!quote) {
+        quote = slashes + opening;
+        const lineEnd = /\\+/.exec(blank);
+        backslashes = lineEnd ? 2 * lineEnd[0].length : slashes.length + 1;
+      }
+      if (slashes.length !== quote.length - 1 || backslashes & (backslashes - 1) || backslashes > 32) break;
+      if (!mayGoOn(last, sets, 'text')) break;
+      const string = matchAt(printedString(opening, slashes.length, backslashes), text, position) as RegExpExecArray;
+      const { inside = '', end: closing } = string.groups as Groups;
+      const shown = unescaped(inside, backslashes);
+      const end = position + inside.length;
+      addLoose(bracket, { text: shown, places: isCredential(shown) ? [{ start: position, end, quote: '' }] : [], kind: 'text' });
+      position += string[0].length;
+      if (closing === undefined) break;
+    }
+  }
+  while (brackets.length) endLast();
+}
+
+/**
+ * Whether a value of this kind can stand here: at the place of a value, or as the next piece of one. Without this limit an
+ * object that never ends would be read to the end of the log.
+ */
+function mayGoOn(last: Loose | undefined, sets: string | undefined, kind: Loose['kind'], blank = ''): boolean {
+  if (!last) return true;
+  if (sets === '=' && !LINE_END_IN_BLANK.test(blank)) return kind !== 'text' || last.kind === 'text';
+  return kind === last.kind && kind !== 'word';
+}
+
+/** What stands behind a value without a comma is part of it: 'a long text' 'in two pieces', Map(1) {...}. */
+function addLoose(bracket: LooseBracket, value: Loose): void {
+  const { last } = bracket;
+  if (last) {
+    // Only a short text is a name, and a long one in many pieces is not put together anew for each.
+    if (last.text !== undefined && last.text.length <= 100) last.text = value.text === undefined ? undefined : last.text + value.text;
+    for (const place of value.places) last.places.push(place);
+    last.pair = undefined;
+    last.kind = value.kind;
+  } else {
+    bracket.last = value;
+  }
+}
+
+function endLooseMember(bracket: LooseBracket): void {
+  const { opens, name, sets, last, members } = bracket;
+  if (last && name === undefined && sets === '=' && opens !== '(' && members.length) {
+    // A comma inside a value that stands without quotes: {name=API_KEY, value=a,b}.
+    for (const place of last.places) members[members.length - 1][1].places.push(place);
+  } else if (last) {
+    members.push([name, last]);
+  }
+  bracket.name = bracket.last = undefined;
+}
+
+/** What a bracket holds as a value; the places of the credentials in it are added to `found`. */
+function endedLoose(bracket: LooseBracket, everyMember: boolean, found: Found[]): Loose {
+  endLooseMember(bracket);
+  const { opens, isCall, members } = bracket;
+  const named = members.map(([name, value]) => (name === undefined && value.pair) || [name, value] as const);
+  const isPair = named.some(([name, value]) => name !== undefined && namesASecret(name, value.text));
+  named.forEach(([name, { places, kind }], index) => {
+    if (name === undefined) return;
+    const ownName = members[index][0] !== undefined;
+    // The text rule has read {password: 'x'}. In a log an object is read by the name rule in full, but for a count: a
+    // bracket may stand alone in front of "pass: 12".
+    const hides = (isPair && name.toLowerCase() === 'value')
+      || (everyMember ? (!ownName || (opens === '{' && kind !== 'number')) && isSecretKey(name) : !ownName && isNamedInText(name));
+    if (hides) for (const place of places) found.push(place);
+  });
+  const places = everyMember || !isCall ? members.flatMap(([, value]) => value.places) : [];
+  const [first, second] = members;
+  const isTwoTexts = opens === '(' && members.length === 2 && !isCall && first[0] === undefined && second[0] === undefined;
+  const pair: Loose['pair'] = isTwoTexts && first[1].text !== undefined ? [first[1].text, second[1]] : undefined;
+  return { places, pair, kind: 'group' };
 }
 
 const printedStrings = new Map<string, RegExp>();

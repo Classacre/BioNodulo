@@ -41,7 +41,7 @@ class RunEventTests(unittest.IsolatedAsyncioTestCase):
 
             one = await server.get_run_events(RUN, limit=1, types=["node_error", "run_failed"])
             self.assertEqual(one, {"events": [self.stored[300]], "nextAfterSeq": 301, "truncated": True})
-        client.get.assert_any_await(f"/api/runs/{RUN}/events", params={"after_seq": 0, "limit": 500})
+        client.get.assert_any_await(f"/api/runs/{RUN}/events", params={"after_seq": 0, "limit": 500, "reader": "program"})
 
     async def test_a_search_reads_a_bounded_number_of_pages(self):
         client = MagicMock()

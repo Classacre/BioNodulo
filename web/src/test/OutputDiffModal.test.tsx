@@ -150,6 +150,32 @@ describe('OutputDiffModal i18n', () => {
     expect(screen.queryByText('muted')).not.toBeInTheDocument();
   });
 
+  // GET /api/runs/{id} says failed for a run the list calls error, and dry_run,
+  // interrupted or cancelled for the others.
+  it.each([
+    ['completed', 'Finished', 'diff-status-ok'],
+    ['failed', 'Failed', 'diff-status-err'],
+    ['error', 'Failed', 'diff-status-err'],
+    ['cancelled', 'Cancelled', 'diff-status-warn'],
+    ['interrupted', 'Stopped by restart', 'diff-status-warn'],
+    ['running', 'Running', 'diff-status-run'],
+    ['dry_run', 'Dry run', ''],
+  ])('gives the tag of a run that is %s its colour', async (status, label, tone) => {
+    const { default: OutputDiffModal } = await import('../components/modals/OutputDiffModal');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    fetchSpy.mockImplementation(async () => new Response(JSON.stringify({ ...rightRun, status }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }));
+    render(<OutputDiffModal runs={[rightRun]} initialLeftRunId="right-run-456" initialRightRunId="right-run-456" onClose={() => undefined} />);
+    await waitFor(() => expect(document.querySelectorAll('.diff-status')).toHaveLength(2));
+    for (const tag of document.querySelectorAll('.diff-status')) {
+      expect(tag).toHaveTextContent(new RegExp(`^${label}$`, 'i'));
+      expect(tag.className).toBe(`diff-status${tone && ` ${tone}`}`);
+    }
+  });
+
   it('offers the run it was opened with, also when it is not among the newest thirty', async () => {
     const { default: OutputDiffModal } = await import('../components/modals/OutputDiffModal');
     const { setLanguage } = await import('../i18n');

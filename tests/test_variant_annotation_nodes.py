@@ -335,15 +335,14 @@ def test_bcftools_annotate_is_registered_for_frontend_discovery(builtin_registry
     assert "annotations" in inputs["optional"]
     assert "columns" in inputs["optional"]
     assert "remove" in inputs["optional"]
-    assert "vcf" in inputs["optional"]
-    assert "annotation_columns" in inputs["optional"]
+    assert not {"vcf", "annotation_file", "annotation_columns"} & (inputs["required"].keys() | inputs["optional"].keys())
 
 
 def test_bcftools_annotate_renders_custom_annotation_command() -> None:
     node_class = builtin_node_class("bcftools_annotate")
 
     cmd = node_class.render_command({
-        "vcf": "variants.vcf.gz",
+        "input_file": "variants.vcf.gz",
         "annotations": "genes.bed.gz",
         "columns": "CHROM,FROM,TO,GENE",
         "header_lines": "genes.hdr",
@@ -396,7 +395,7 @@ def test_bcftools_annotate_omits_empty_optional_flags() -> None:
     node_class = builtin_node_class("bcftools_annotate")
 
     cmd = node_class.render_command({
-        "vcf": "variants.vcf.gz",
+        "input_file": "variants.vcf.gz",
         "annotations": "annotations.tsv.gz",
         "columns": "",
         "header_lines": "",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
 from bionodulo.nodes.base import BaseNode
 
 from .adapter import (
@@ -91,6 +92,12 @@ class GEOQueryNode(BaseNode):
         "Invalid local inputs fail before submission; ESearch or ESummary HTTP and transport errors are fatal."
     )
 
+    OLDER_INPUTS = {
+        "accession": OlderInput("query", ("STRING", {"default": ""})),
+        "search_query": OlderInput("query", ("STRING", {"default": ""})),
+        "dataset_type": OlderInput("query_type", ("STRING", {"default": ""})),
+    }
+
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
@@ -102,39 +109,20 @@ class GEOQueryNode(BaseNode):
                 "max_results": ("INT", {"default": 10, "min": 1, "max": 10000}),
                 "email": ("STRING", {"default": "", "advanced": True}),
                 "api_key": ("STRING", {"default": "", "advanced": True}),
-                "accession": (
-                    "STRING",
-                    {"default": "", "advanced": True, "description": "Backward-compatible accession input"},
-                ),
-                "search_query": (
-                    "STRING",
-                    {"default": "", "advanced": True, "description": "Backward-compatible search input"},
-                ),
-                "dataset_type": (
-                    "STRING",
-                    {
-                        "default": "",
-                        "options": list(GEO_QUERY_TYPES),
-                        "advanced": True,
-                        "description": "Older name of query_type; used when query_type is left at series",
-                    },
-                ),
             },
             "hidden": {},
         }
 
     @classmethod
     def _query_type(cls, inputs: dict[str, Any]) -> str:
-        chosen = str(inputs.get("query_type", "") or "series").lower()
-        older = str(inputs.get("dataset_type", "") or "").lower()
-        return older if older and chosen == "series" else chosen
+        return str(inputs.get("query_type", "") or "series").lower()
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         query_type = cls._query_type(inputs)
         if query_type not in GEO_QUERY_TYPES:
             return f"Input 'query_type' must be one of: {', '.join(GEO_QUERY_TYPES)}"
-        query = str(inputs.get("query", "") or inputs.get("accession", "") or inputs.get("search_query", "")).strip()
+        query = str(inputs.get("query", "") or "").strip()
         if not query:
             return "Input 'query' must be non-empty"
         max_results = inputs.get("max_results", 10)
@@ -151,7 +139,7 @@ class GEOQueryNode(BaseNode):
             raise ValueError(str(validation))
 
         query_type = self._query_type(kwargs)
-        query = str(kwargs.get("query", "") or kwargs.get("accession", "") or kwargs.get("search_query", "")).strip()
+        query = str(kwargs["query"]).strip()
         term = query if query_type == "search" else f"{query}[ACCN] AND {GEO_ENTRY_TYPES[query_type]}[ETYP]"
         email = resolve_email(kwargs.get("email", ""))
         api_key = resolve_api_key(kwargs.get("api_key", ""), context)

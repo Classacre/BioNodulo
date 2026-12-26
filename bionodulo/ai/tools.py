@@ -34,27 +34,26 @@ from bionodulo.core.credentials import (
     is_pass_name,
     is_secret_key,
     masked_lines,
-    masked_pieces,
-    parse_json_container,
-    read_every_member,
     redact_error_text,
-    redact_log_lines,
     redact_tree,
     redact_value_text,
     redact_value_tree,
     restore_masked,
     same_value,
 )
+from bionodulo.core.known_values import KnownValues, secret_values
 from bionodulo.core.paths import (
     TEMPLATES_DIR,
     ensure_within,
     is_sensitive_workspace_path,
+    name_on_disk,
     new_run_id,
     plain_name_problem,
     resolve_inside,
     safe_run_dir,
 )
 from bionodulo.execution.events import SCOPE_OUTER
+from bionodulo.execution.known_credentials import application_credentials
 from bionodulo.execution.run_store import RUN_EVENT_RETENTION
 from bionodulo.workflow.graph import WorkflowGraph
 from bionodulo.workflow.validation import RunRefusal, RunRefusedError, validate_for_run
@@ -88,6 +87,30 @@ class ToolContext:
         # before that is written back with the masks it had then.
         self.hidden_secrets: set[str] = set()
         self.applied_secrets_are_hidden = False
+        # The credentials of this application and of the runs that were read about this turn.
+        self.run_secrets: dict[str, set[str]] = {}
+        self._application_secrets: set[str] | None = None
+        self._known_values = KnownValues(())
+        self._known_from: frozenset[str] = frozenset()
+
+    def remember_run(self, run_id: str) -> None:
+        """Hide the credentials of this run from the model for the rest of the turn.
+
+        Call it after what the run says was read, and each time: a run that goes on may start another workflow, with
+        passwords of its own. Reads files, so not on the event loop.
+        """
+        credentials_of = getattr(self.run_queue, "credentials_of", None)
+        if callable(credentials_of):
+            self.run_secrets[run_id] = self.run_secrets.get(run_id, set()) | credentials_of(run_id)
+
+    def known_values(self) -> KnownValues:
+        """What is hidden from the model by its value, however a program writes it."""
+        if self._application_secrets is None:
+            self._application_secrets = application_credentials(self.settings, self.settings_manager)
+        known = frozenset(self.hidden_secrets | self._application_secrets).union(*self.run_secrets.values())
+        if known != self._known_from:
+            self._known_values, self._known_from = KnownValues(known), known
+        return self._known_values
 
     def has_unapplied_changes(self) -> bool:
         """Whether this turn's graph tools drafted something the user has not applied."""
@@ -336,22 +359,30 @@ def tool_result_for_model(name: str, result: dict[str, Any], ctx: ToolContext) -
     say whether a value is set without seeing it. A credential inside a URL, a
     request body or a command reads as ``***`` in its place. A secret of the
     open workflow, as applied or as this turn drafted it, is hidden too where
-    it turns up elsewhere in the answer: a log line, an error, a title. The
+    it turns up elsewhere in the answer: a log line, an error, a title. So are
+    the credentials of the runs it reads about and those this application keeps
+    (:meth:`ToolContext.known_values`), in every way a program writes them. The
     lines of a log are read as the one text they are.
     """
-    return result if name in TOOL_RESULTS_READ_AS_IS else _as_the_model_reads(_with_masked_log(result), ctx)
+    if name in TOOL_RESULTS_READ_AS_IS:
+        return result
+    _learn_workflow_secrets(ctx)
+    known = ctx.known_values()
+    answer = _with_masked_log(result, known)
+    return _hide_values(known.read(answer, _mask_secrets(answer, keep_empty=True)), ctx.hidden_secrets)
 
 
 #: What stands in front of a line in a ``log_tail``: the step and the stream. A step's name holds no ``/``.
 _LOG_LINE_SOURCE_RE = re.compile(r"\[[^/\n]+/std(?:out|err)\] ")
 
 
-def _with_masked_log(answer: Any) -> Any:
+def _with_masked_log(answer: Any, known: KnownValues) -> Any:
     """A tool's answer with the lines of each stream of its ``log_tail`` masked together (see redact_log_lines)."""
     if not isinstance(answer, dict):
         return answer
     return {
-        key: _masked_log_tail(value) if key == "log_tail" and _is_a_list_of_texts(value) else _with_masked_log(value)
+        key: _masked_log_tail(value, known) if key == "log_tail" and _is_a_list_of_texts(value)
+        else _with_masked_log(value, known)
         for key, value in answer.items()
     }
 
@@ -360,7 +391,7 @@ def _is_a_list_of_texts(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
-def _masked_log_tail(lines: list[str]) -> list[str]:
+def _masked_log_tail(lines: list[str], known: KnownValues) -> list[str]:
     def source_of(line: str) -> str:
         found = _LOG_LINE_SOURCE_RE.match(line)
         return found.group() if found else ""
@@ -368,23 +399,18 @@ def _masked_log_tail(lines: list[str]) -> list[str]:
     return [
         source + line
         for source, stream in groupby(lines, source_of)
-        for line in redact_log_lines([line[len(source) :] for line in stream])
+        for line in known.read_log_lines([line[len(source) :] for line in stream])
     ]
 
 
-def _as_the_model_reads(value: Any, ctx: ToolContext) -> Any:
-    return _hide_workflow_secrets(_mask_secrets(value, keep_empty=True), ctx)
-
-
-def _hide_workflow_secrets(masked: Any, ctx: ToolContext) -> Any:
-    """``masked`` with the secrets the open workflow holds, or held this turn, hidden wherever it quotes them."""
+def _learn_workflow_secrets(ctx: ToolContext) -> None:
+    """Note the secrets that the open workflow holds, or held this turn, to hide them wherever an answer quotes them."""
     if not ctx.applied_secrets_are_hidden:
         # Nothing changes the applied workflow during a turn, and reading all of it is most of the time an answer takes.
         ctx.hidden_secrets |= _secret_values(ctx.applied_workflow)
         ctx.applied_secrets_are_hidden = True
     if ctx.workflow != ctx.applied_workflow:
         ctx.hidden_secrets |= _secret_values(ctx.workflow)
-    return _hide_values(masked, ctx.hidden_secrets) if ctx.hidden_secrets else masked
 
 
 def _mask_secrets(value: Any, *, keep_empty: bool = False) -> Any:
@@ -395,42 +421,13 @@ def _mask_secrets(value: Any, *, keep_empty: bool = False) -> Any:
 
 def _secret_values(workflow: Any) -> set[str]:
     """The non-empty texts the rules mask in a workflow, and the credentials inside them."""
-    found: set[str] = set()
-    _collect_masked_values(workflow, _mask_secrets(workflow), found)
-    return found
-
-
-def _collect_masked_values(original: Any, masked: Any, found: set[str]) -> None:
-    if original == masked:
-        return
-    if isinstance(original, dict):
-        for key, item in original.items():
-            _collect_masked_values(item, masked.get(key) if isinstance(masked, dict) else masked, found)
-    elif isinstance(original, (list, tuple)):
-        for index, item in enumerate(original):
-            _collect_masked_values(item, masked[index] if isinstance(masked, list) else masked, found)
-    elif isinstance(original, str) and original and isinstance(masked, str):
-        if masked == REDACTED:
-            # Hidden whole by its name, or as one JSON text too many inside another: the credential in it is one too.
-            found.add(original)
-            found |= masked_pieces(original, masked)
-            masked = redact_value_text(original)
-        members, hidden = parse_json_container(original), parse_json_container(masked)
-        try:
-            if members is not None and (every := read_every_member(original)) is not None:
-                # Hidden as a whole, for a credential that the parsed text may not hold.
-                found.add(original)
-                return _collect_masked_values(every, _mask_secrets(every), found)
-            if members is not None and hidden is not None:
-                return _collect_masked_values(members, hidden, found)
-        except RecursionError:
-            # JSON texts inside JSON texts, deeper than this walk can go: this one is read as plain text.
-            masked = redact_error_text(original)
-        found |= masked_pieces(original, masked)
+    return secret_values(workflow)
 
 
 def _hide_values(value: Any, secrets: set[str]) -> Any:
     """``value`` with each text that is one of ``secrets`` masked, and each long one also inside other text."""
+    if not secrets:
+        return value
     hide_inside = _hider_of({secret for secret in secrets if len(secret) >= _SECRET_IN_TEXT_MIN_LENGTH})
 
     def hide(item: Any) -> Any:
@@ -567,6 +564,8 @@ async def _explain_last_failure(ctx: ToolContext, **kwargs: Any) -> dict[str, An
     result = (record or {}).get("result") or {}
     failing = _failing_node(result, failed)
     logs = await asyncio.to_thread(_failure_logs, ctx, run_id, failing)
+    # Its error is quoted also when it left no folder to read a log from.
+    await asyncio.to_thread(ctx.remember_run, run_id)
     # run_status and run_error, not status and error: the run's failure is
     # this tool's data, not a failure of the tool itself.
     return {
@@ -865,7 +864,9 @@ def _written_params(
     if not masked:
         return written, [], unset
     by_the_rules = _mask_secrets({"type": node_type, "params": current}, keep_empty=True)
-    read = _hide_workflow_secrets(by_the_rules, ctx)["params"]
+    _learn_workflow_secrets(ctx)
+    known = ctx.known_values().read({"type": node_type, "params": current}, by_the_rules)
+    read = _hide_values(known, ctx.hidden_secrets)["params"]
     refused: list[str] = []
     for name in masked:
         value, stored = params[name], current[name]
@@ -1604,6 +1605,7 @@ def _get_run_events(ctx: ToolContext, run_id: str, limit: int | None = 50, **kwa
     stored = queue.get_run_events(run_id, RUN_EVENT_RETENTION)
     if stored is None:
         return {"error": "No durable run store is configured for this queue."}
+    ctx.remember_run(str(run_id))
     events = _chosen_events(stored, count)
     timeline: list[str] = []
     for event in events:
@@ -2449,6 +2451,7 @@ async def _get_run_status(ctx: ToolContext, run_id: str, **kwargs: Any) -> dict[
     record = queue.get_run(run_id)
     if not record:
         return {"error": f"Run '{run_id}' not found."}
+    await asyncio.to_thread(ctx.remember_run, str(run_id))
     def mapping(value: Any) -> dict[str, Any]:
         return value if isinstance(value, dict) else {}
 
@@ -2495,7 +2498,7 @@ def _read_run_logs(
     # Both ids come from the model, which untrusted paper text can steer.
     try:
         run_dir = safe_run_dir(ctx.runs_dir, str(run_id))
-        node_dir = ensure_within(Path(str(node_id)), run_dir) if node_id else None
+        node_dir = _step_log_dir(run_dir, str(node_id)) if node_id else None
     except ValueError:
         return {"error": "Invalid run or node id."}
     if node_dir == run_dir:
@@ -2527,7 +2530,24 @@ def _read_run_logs(
             found, used = _tail_lines(log_path, line_cap - len(lines), budget)
             budget -= used
             lines[:0] = [f"[{directory.name}/{stream}] {line}" for line in found]
+    ctx.remember_run(name_on_disk(run_dir))
     return {"run_id": run_id, "node_id": node_id, "log_tail": lines}
+
+
+def _step_log_dir(run_dir: Path, node_id: str) -> Path:
+    """The folder a step worked in, as the run's record names it: the one with its own name may hold an older result.
+
+    Raises ValueError for an id that leads out of the run's folder.
+    """
+    own = ensure_within(Path(node_id), run_dir)
+    try:
+        record = json.loads((run_dir / "run_metadata.json").read_text(encoding="utf-8"))
+        folder = record["nodes"][node_id].get("folder")
+        named = isinstance(folder, str) and plain_name_problem(folder) is None
+        return ensure_within(Path(folder), run_dir) if named else own
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        # No record yet, or one a step wrote over.
+        return own
 
 
 #: Bytes read from the end of a run's log files by one read_run_logs call.
@@ -2741,11 +2761,18 @@ def _read_workspace_file(ctx: ToolContext, path: str, max_bytes: int | None = 16
     data = decoder.decode(raw, final=whole)
     if _PRIVATE_KEY_RE.search(data):
         return {"error": "This workspace file holds a private key; it is not accessible to the assistant."}
+    if (runs := ctx.runs_dir).is_dir():
+        for folder in target.parents:
+            if folder.parent.samefile(runs):
+                ctx.remember_run(name_on_disk(folder))
     suffix = target.suffix.lower()
-    if suffix in _STRUCTURED_SUFFIXES:
-        data = _redact_structured_text(data, suffix)
-    else:
-        data = _redact_plain_text(data, config=suffix in _CONFIG_SUFFIXES)
+
+    def masked(text: str) -> str:
+        if suffix in _STRUCTURED_SUFFIXES:
+            return _redact_structured_text(text, suffix)
+        return _redact_plain_text(text, config=suffix in _CONFIG_SUFFIXES)
+
+    data = ctx.known_values().read_text(data, masked)
     return {"path": path, "content": data[:cap], "truncated": not whole or len(data) > cap}
 
 
