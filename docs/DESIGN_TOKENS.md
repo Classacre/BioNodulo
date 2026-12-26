@@ -109,6 +109,17 @@ tighter control.
 
 ---
 
+## Rules For One Palette
+
+`applyPalette()` also writes the palette's id to
+`document.documentElement.dataset.palette`. Tokens are the way to give a palette
+its look; a rule under `:root[data-palette="..."]` is for what tokens cannot say.
+Only Fluorescence has such rules, in `web/src/styles/fluorescence.css`: its
+`--muted`, and the places where white text on a status colour, a fixed colour or
+opacity would leave a text below 4.5:1 on its petrol surfaces.
+
+---
+
 ## Canvas Pattern Dataset
 
 The active palette also sets `document.documentElement.dataset.canvasPattern`,
