@@ -2116,8 +2116,17 @@ class CacheControlNode(WorkflowEnhancementContract):
         for step_id, kind in kinds.items():
             if steps[step_id].get("status") != "completed" or kind not in _INNER_WORKFLOW_STEPS:
                 continue
-            inner_id = run_id if kind == "subgraph" else f"{run_id}_sub_{step_id}"
-            inner = folder / step_id if kind == "subgraph" else runs / inner_id
+            inner_id, inner = run_id, folder / step_id
+            if kind != "subgraph":
+                # A Sub-Workflow step says itself which run it made: tried again, or in a loop, it is one of several.
+                own_folder = str(steps[step_id].get("folder") or step_id)
+                if plain_name_problem(own_folder) is not None:
+                    return False
+                made = json.loads((folder / own_folder / "sub_workflow_metadata.json").read_text("utf-8"))
+                inner_id = str(made.get("executor_metadata", {}).get("run_id") or "")
+                if plain_name_problem(inner_id) is not None:
+                    return False
+                inner = runs / inner_id
             inner_record = json.loads((inner / "run_metadata.json").read_text("utf-8"))
             if not cls._record_got_through(inner_record, runs, inner_id, inner):
                 return False

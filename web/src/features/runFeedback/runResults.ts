@@ -126,6 +126,8 @@ export interface NodeResult {
   error: string | null;
   outputs: Record<string, NodeOutputValue> | null;
   previewPath: string | null;
+  /** How often the step took its preview back in this run (RunRecord.preview_retries). */
+  previewRetry?: number;
   startedAt: string | null;
   endedAt: string | null;
   cached: boolean;
@@ -168,6 +170,7 @@ function resultFor(
     error: node.status === 'error' && node.error ? failureReason(node.error) : null,
     outputs: run.node_outputs?.[nodeId] ?? null,
     previewPath: run.previews?.[nodeId] ?? null,
+    previewRetry: run.preview_retries?.[nodeId],
     startedAt: node.started_at ?? null,
     endedAt: node.ended_at ?? null,
     cached: node.status === 'cached',
@@ -182,7 +185,7 @@ function sameResult(a: NodeResult | null, b: NodeResult | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   return a.runId === b.runId && a.status === b.status && a.error === b.error && a.outputs === b.outputs
-    && a.previewPath === b.previewPath && a.startedAt === b.startedAt && a.endedAt === b.endedAt
+    && a.previewPath === b.previewPath && a.previewRetry === b.previewRetry && a.startedAt === b.startedAt && a.endedAt === b.endedAt
     && a.skipReason === b.skipReason && a.stale === b.stale && a.failedNodeId === b.failedNodeId
     && a.stopping === b.stopping;
 }

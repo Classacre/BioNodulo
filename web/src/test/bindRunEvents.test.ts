@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import i18n from '../i18n';
 import { ApiError } from '../api/client';
 import { runFeedback, PROGRESS_DELAY_MS } from '../features/runFeedback/runFeedback';
@@ -8,8 +8,10 @@ import { ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
 import { followSnapshot } from '../features/runs/storedRun';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { getDefaultStore } from 'jotai';
-import { getRuns, setRuns } from '../state/runs';
+import { nodePreviewsAtom } from '../state/nodePreviews';
+import { canvasRunScopeAtom, getRuns, setRuns, updateRun } from '../state/runs';
 import type { RunRecord } from '../types';
+import { previewUrl } from '../utils/nodePreview';
 
 const mocks = vi.hoisted(() => ({ apiGet: vi.fn() }));
 vi.mock('../api/client', async importOriginal => ({
@@ -296,5 +298,71 @@ describe('a bypassed node', () => {
     const [merge, trim] = getRuns()[0].node_statuses;
     expect(merge).toMatchObject({ status: 'skipped', skip_reason: 'bypassed', passed: { out: 'left' }, inactive_outputs: ['log'] });
     expect(trim).toMatchObject({ skip_reason: 'bypassed', passed: {}, why_nothing_passed: 'no input of type FASTQ' });
+  });
+});
+
+describe('previews of a step that is tried again', () => {
+  const previews = () => getRuns()[0].previews;
+  const show = (nodeId: string, path: string, scoped_id?: string) => send('preview', { run_id: 'r1', node_id: nodeId, path, ...(scoped_id && { scoped_id }) });
+  const retry = (nodeId: string, scoped_id?: string) => send('node_retry', { run_id: 'r1', node_id: nodeId, attempt: 2, ...(scoped_id && { scoped_id }) });
+
+  beforeEach(() => setRuns([record({ run_id: 'r1' }), record({ run_id: 'r2', previews: { plot: 'other.png' } })]));
+
+  it('forgets the plot of the failed attempt at once and shows the next one', () => {
+    show('plot', '/runs/r1/plot/a.png');
+    show('table', '/runs/r1/table/t.tsv');
+    retry('plot');
+    expect(previews()).toEqual({ table: '/runs/r1/table/t.tsv' });
+    show('plot', '/runs/r1/plot/b.png');
+    expect(previews()).toEqual({ plot: '/runs/r1/plot/b.png', table: '/runs/r1/table/t.tsv' });
+    expect(getRuns()[1].previews).toEqual({ plot: 'other.png' });
+  });
+
+  it('gives the next plot another address, because it has the path of the last one and the browser keeps that picture', () => {
+    const seen: string[] = [];
+    const stop = getDefaultStore().sub(nodePreviewsAtom, () => {
+      const shown = getDefaultStore().get(nodePreviewsAtom).plot;
+      seen.push(shown ? previewUrl(shown) : 'nothing');
+    });
+    getDefaultStore().get(nodePreviewsAtom);
+    // The canvas shows the previews of the open workflow only.
+    const workflow = { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Workflow', description: '', nodes: [], edges: [], outputs: {} };
+    getDefaultStore().set(canvasRunScopeAtom, { workflow, editorMode: false, cloudSources: new Map() });
+    onTestFinished(() => getDefaultStore().set(canvasRunScopeAtom, { workflow: null, editorMode: false, cloudSources: new Map() }));
+    setRuns([record({ run_id: 'r1', workflow_id: 'wf' })]);
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      if (attempt > 1) retry('plot');
+      show('plot', '/runs/r1/plot/p.png');
+    }
+    // The end of the run brings the stored previews: the same file, so nothing is loaded again.
+    updateRun('r1', { status: 'completed', previews: { plot: '/runs/r1/plot/p.png' } });
+    stop();
+    const address = '/api/previews/r1/plot?path=%2Fruns%2Fr1%2Fplot%2Fp.png';
+    expect(seen.slice(-5)).toEqual([address, 'nothing', `${address}&retry=1`, 'nothing', `${address}&retry=2`]);
+  });
+
+  it('forgets what the steps inside a retried group showed, and nothing of a step beside it', () => {
+    show('plot', '/runs/r1/A/plot/p.png', 'A/plot');
+    show('deep', '/runs/r1/A/loop/iterations/0001/deep/p.png', 'A/loop@0001/deep');
+    show('beside', '/runs/r1/AB/beside/p.png', 'AB/beside');
+    show('AB', '/runs/r1/AB/report.html');
+    retry('A');
+    expect(Object.keys(previews())).toEqual(['AB/beside', 'AB']);
+  });
+
+  it('keeps the plot of another pass when one pass of a loop tries its step again', () => {
+    show('plot', '/runs/r1/loop/iterations/0001/plot/p.png', 'loop@0001/plot');
+    retry('plot', 'loop@0002/plot');
+    expect(previews()).toEqual({ plot: '/runs/r1/loop/iterations/0001/plot/p.png' });
+    retry('plot', 'loop@0001/plot');
+    expect(previews()).toEqual({});
+  });
+
+  it('forgets the last pass of a loop inside a group, which has one entry for all passes', () => {
+    show('plot', '/runs/r1/A/loop/iterations/0001/plot/p.png', 'A/loop@0001/plot');
+    show('plot', '/runs/r1/A/loop/iterations/0002/plot/p.png', 'A/loop@0002/plot');
+    expect(previews()).toEqual({ 'A/plot': '/runs/r1/A/loop/iterations/0002/plot/p.png' });
+    retry('plot', 'A/loop@0002/plot');
+    expect(previews()).toEqual({});
   });
 });

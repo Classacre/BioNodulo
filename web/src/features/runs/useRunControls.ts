@@ -12,7 +12,7 @@ import type { WorkflowCanvasRef } from '../../components/canvas/canvasModel';
 import type { RunsDrawerHandlers } from '../../components/layout/RunsDrawer';
 import { toast } from '../../state/notifications';
 import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointAtom } from '../../state/runAtoms';
-import { canvasRunScopeAtom, getRuns, olderRunsAtom, setRuns, updateRun } from '../../state/runs';
+import { canvasRunScopeAtom, getRuns, isRunOf, olderRunsAtom, setRuns, updateRun } from '../../state/runs';
 import type { ObjectInfo, RunRecord, Workflow } from '../../types';
 import type { NodeNaming } from '../../utils/runDisplay';
 import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
@@ -137,16 +137,24 @@ export function useRunControls(input: RunControlsInput): RunControls {
   }, [workflow, editorMode, cloudRuns.canvasSources]);
 
   // Run messages name nodes the way the canvas does and can point it at them.
+  // A run of another tab may have the same node ids: it is shown in the panel.
   useEffect(() => {
+    const runOfOpenTab = (runId: string) => {
+      const run = getRuns().find(candidate => candidate.run_id === runId);
+      return run && isRunOf(run, latest.current.workflow.id) ? run : undefined;
+    };
     runFeedback.setHost({
       nodeTitle: (nodeId, nodeType) => {
         const node = latest.current.workflow.nodes.find(candidate => candidate.id === nodeId);
         const type = node?.type ?? nodeType;
         return node?.ui?.title || (type ? latest.current.objectInfo[type]?.display_name : undefined) || type;
       },
-      showNode: nodeId => { void locateNode({ nodeId }); },
+      showNode: (nodeId, runId) => {
+        if (runOfOpenTab(runId)) void locateNode({ nodeId });
+        else showRunInPanel(runId);
+      },
       showResults: runId => {
-        const run = getRuns().find(candidate => candidate.run_id === runId);
+        const run = runOfOpenTab(runId);
         const onCanvas = new Set(latest.current.workflow.nodes.map(node => node.id));
         const done = new Set(run?.node_statuses
           .filter(node => node.status === 'completed' || node.status === 'cached')

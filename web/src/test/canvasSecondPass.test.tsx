@@ -4,6 +4,8 @@
 // folder, a decimal comma is read, a cut inside a subgraph keeps the level's
 // ports for Paste with links, Arrange keeps clear of frames, and header and
 // frame titles can be read on any colour they carry.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { createRef, forwardRef, useImperativeHandle, useRef, useState, type RefObject } from 'react';
@@ -598,6 +600,13 @@ describe('header and frame title colours', () => {
       ...ALL_TYPE_COLORS, ...NODE_CATEGORIES.map(category => category.color), GROUP_DEFAULT_COLOR,
       '#fde047', '#ffffff', '#000000', '#808080', ...light, 'not a colour',
     ];
+    // Fluorescence draws the title a step nearer to white (styles/fluorescence.css).
+    const lift = /\.bio-group-node-label \{ color: color-mix\(in srgb, var\(--bio-group-title-dark\) (\d+)%, white\)/
+      .exec(readFileSync(resolve(__dirname, '../styles/fluorescence.css'), 'utf8'));
+    const share = Number(lift?.[1]) / 100;
+    const drawn = (paletteId: string, title: string) => (paletteId === 'fluorescence'
+      ? hexColor(`rgb(${parseColor(title)!.map(value => value * share + 255 * (1 - share)).join(' ')})`)!
+      : title);
     const misses: string[] = [];
     for (const palette of BUILT_IN_PALETTES) {
       const mode = palette.mode ?? 'light';
@@ -605,7 +614,7 @@ describe('header and frame title colours', () => {
       for (const color of colors) {
         const tint = parseColor(color) ?? parseColor(frameTitleColor(color, mode))!;
         const body = hexColor(`rgb(${canvas.map((value, i) => value + (tint[i] - value) * 0.09).join(' ')})`)!;
-        const title = frameTitleColor(color, mode);
+        const title = drawn(palette.id, frameTitleColor(color, mode));
         const ratio = contrastRatio(title, body);
         if (ratio < TEXT_CONTRAST) misses.push(`${palette.id} ${color} -> ${title} on ${body}: ${ratio.toFixed(2)}`);
       }

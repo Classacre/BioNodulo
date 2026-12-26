@@ -12,6 +12,7 @@ import { logError } from '../../state/logging';
 import { appendLog } from '../../state/logs';
 import {
   capNodeOutputs,
+  forgetPreviews,
   getRuns,
   isCloudRun,
   setNodeRunStatus,
@@ -19,7 +20,7 @@ import {
   updateRun,
   type NodeRunDetails,
 } from '../../state/runs';
-import { nodeDownloadProgressAtom } from '../../state/runAtoms';
+import { nodeDownloadKey, nodeDownloadProgressAtom } from '../../state/runAtoms';
 import { runFeedback } from '../runFeedback/runFeedback';
 import { failureReason, subgraphPathOf } from '../runFeedback/runResults';
 import type { LogEntry, NodeStatus } from '../../types';
@@ -150,17 +151,17 @@ function nodeRunDetails(type: unknown, payload: Payload, timestamp: string): Omi
 function setDownloadProgress(payload: Payload): void {
   // Rendered as a bar on the node itself. Cleared on completion so a
   // finished node does not keep a stale bar.
-  const nodeId = String(payload.node_id);
+  const key = nodeDownloadKey(String(payload.run_id), String(payload.node_id));
   store.set(nodeDownloadProgressAtom, previous => {
     if (payload.done) {
-      if (!(nodeId in previous)) return previous;
+      if (!(key in previous)) return previous;
       const next = { ...previous };
-      delete next[nodeId];
+      delete next[key];
       return next;
     }
     return {
       ...previous,
-      [nodeId]: {
+      [key]: {
         downloaded: Number(payload.downloaded_bytes) || 0,
         total: Number(payload.total_bytes) || 0,
         url: payload.url ? String(payload.url) : undefined,
@@ -211,7 +212,12 @@ export function handleRunEvent(message: unknown, { t, quiet = false }: RunEventD
       const runId = String(payload.run_id || data.source || '');
       const nodeId = String(payload.node_id || '');
       const path = String(payload.path || '');
-      if (runId && nodeId && path) updateRun(runId, { previews: { [nodeId]: path } });
+      if (runId && nodeId && path) {
+        // A step inside a subgraph is not on the canvas and may share its id with
+        // one that is. A step of a loop or try/catch body shows its latest pass.
+        const key = [...subgraphPathOf(payload), nodeId].join('/');
+        updateRun(runId, { previews: { [key]: path }, preview_places: { [key]: String(payload.scoped_id || nodeId) } });
+      }
       return;
     }
   }
@@ -245,6 +251,9 @@ export function handleRunEvent(message: unknown, { t, quiet = false }: RunEventD
   }
 
   switch (type) {
+    case 'node_retry':
+      forgetPreviews(runId, String(payload.scoped_id || payload.node_id));
+      return;
     case 'start': {
       const count = Number(payload.total_nodes || 0);
       log({
