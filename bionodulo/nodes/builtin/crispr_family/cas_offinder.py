@@ -5,6 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.packed_files import packing_of
+from bionodulo.nodes.table_columns import UnpacksTablesNode, not_read
+
 from .adapter import (
     CAS_OFFINDER_COMMIT,
     CrisprCommandNode,
@@ -15,7 +18,7 @@ from .adapter import (
 )
 
 
-class CasOffinderNode(CrisprCommandNode):
+class CasOffinderNode(UnpacksTablesNode, CrisprCommandNode):
     """Search a FASTA, 2bit file, or sequence directory for guide off-targets."""
 
     NODE_ID = "cas_offinder"
@@ -42,6 +45,24 @@ class CasOffinderNode(CrisprCommandNode):
     )
     INPUT_FILENAME = "cas_offinder_input.txt"
     MAX_MISMATCHES = 65_535
+    # Cas-OFFinder skips a packed genome, writes no result and ends with exit code 0.
+    ONLY_UNPACKED = ("genome_fasta",)
+    SEQUENCE_ENDINGS = (".fa", ".fasta", ".fna", ".fas", ".2bit")
+
+    @classmethod
+    def refused_files(cls, inputs: dict[str, Any]) -> dict[Path, str]:
+        """Of a folder it searches the files it can read, and leaves out a packed chromosome without an error."""
+        refused = super().refused_files(inputs)
+        folder = Path(str(inputs.get("genome_fasta") or ""))
+        if not inputs.get("genome_fasta") or not folder.is_dir():
+            return refused
+        for path in sorted(folder.iterdir()):
+            unpacked = path.with_suffix("")
+            if unpacked.suffix.lower() not in cls.SEQUENCE_ENDINGS or unpacked.exists() or not path.is_file():
+                continue
+            if (packing := packing_of(path)) is not None:
+                refused[path] = not_read(path, packing, cls.REQUIRED_EXECUTABLES[0])
+        return refused
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

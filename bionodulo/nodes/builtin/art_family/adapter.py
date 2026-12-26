@@ -5,12 +5,20 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_phylogeny_assembly_family.evidence import pin_contract
+from bionodulo.nodes.table_columns import UnpacksTablesNode
 
 def _random_seed(inputs: dict[str, Any]) -> int:
     seed = inputs.get("rndSeed", -1)
     return -1 if seed in (None, "") else int(seed)
 
-class ARTIlluminaNode(CommandNode):
+class _ARTNode(UnpacksTablesNode):
+    """What the three simulators have in common."""
+
+    # They make their reads from the bytes of a packed genome, names and bases, and end with exit code 0.
+    ONLY_UNPACKED = ("input_seq_file",)
+
+
+class ARTIlluminaNode(_ARTNode):
     """Simulate Illumina reads with ART using the Galaxy IUC wrapper options."""
 
     LEGACY_NODE_ID = "art_illumina"
@@ -199,7 +207,7 @@ class ARTIlluminaNode(CommandNode):
             "hidden": {"output": ("STRING", {})},
         }
 
-class ART454Node(CommandNode):
+class ART454Node(_ARTNode):
     """Simulate Roche 454 reads with ART using the Galaxy IUC wrapper options."""
 
     LEGACY_NODE_ID = "art_454"
@@ -389,7 +397,7 @@ class ART454Node(CommandNode):
             "hidden": {"output": ("STRING", {})},
         }
 
-class ARTSOLiDNode(CommandNode):
+class ARTSOLiDNode(_ARTNode):
     """Simulate SOLiD reads with ART using the Galaxy IUC wrapper options."""
 
     LEGACY_NODE_ID = "art_solid"

@@ -138,7 +138,8 @@ TOOL_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
     "chopin2": {"chopin2": "==1.0.9.post1", "numpy": "<2"},
     "chopper-0-13": {"chopper": "==0.13.0"},
     "chromap": {"chromap": "==0.3.2"},
-    "cialign": {"cialign": "==1.1.4"},
+    # CIAlign 1.1.4 calls np.in1d, which NumPy 2.4 removed.
+    "cialign": {"cialign": "==1.1.4", "numpy": "<2.4"},
     "circexplorer2": {"circexplorer2": "==2.3.8"},
     "clair3": {"clair3": "==2.0.1"},
     "cnvnator": {"cnvnator": "==0.4.1"},
@@ -163,7 +164,7 @@ TOOL_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
     "gffcompare": {"gffcompare": "==0.12.10"},
     "gffread": {"gffread": "==0.12.7"},
     "gridss": {"gridss": "==2.13.2"},
-    "gtftobed12": {"ucsc-gtftogenepred": "==357", "ucsc-genepredtobed": "==357"},
+    "gtftobed12": {"ucsc-gtftogenepred": "==482", "ucsc-genepredtobed": "==482"},
     "heinz": {"heinz": "==2.0"},
     "htseq": {"htseq": "==2.1.2"},
     # HybPiper imports Bio.Align.Applications when it starts; Biopython 1.86 dropped it.
@@ -266,6 +267,7 @@ ENVIRONMENT_EXTRA_PACKAGES: dict[str, tuple[str, ...]] = {
     "blastxml": ("biopython", "python"),
     "cherri": ("biofilm",),
     "chopin2": ("numpy",),
+    "cialign": ("numpy", "python"),
     "exonerate": ("biopython",),
     "extract-genomic-dna": ("python",),
     "hybpiper": ("biopython",),
@@ -278,7 +280,7 @@ ENVIRONMENT_EXTRA_PACKAGES: dict[str, tuple[str, ...]] = {
     **{
         environment: ("python",)
         for environment in (
-            "abritamr", "busco", "bwameth", "chira", "cialign", "crossmap",
+            "abritamr", "busco", "bwameth", "chira", "crossmap",
             "gamma", "krakentools", "sniffles", "svim",
         )
     },
