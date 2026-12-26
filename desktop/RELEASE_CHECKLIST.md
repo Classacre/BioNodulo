@@ -260,7 +260,10 @@ WSL2.
     beside it, and once WSL answers again Retry opens the editor. One way to
     try: as administrator disable and stop the Windows service of WSL
     (`WSLService`), and set it back afterwards. Write down whether that way
-    worked.
+    worked, and word for word what `wsl --status` and `wsl --list --verbose`
+    print while WSL is broken: of the errors of WSL's service the app knows only
+    codes that start with `Wsl/Service/`, and nobody has compared that with the
+    output of a broken WSL.
 40. A report in a window of its own. Run a workflow that ends in an HTML
     report, a MultiQC report where possible, and press "Open in window" in the
     console: the charts draw and a link in the report opens. Print the report
@@ -268,9 +271,11 @@ WSL2.
     do not.
 41. A shared session through the tunnel. Start a shared session in the
     installed app, open its link on another computer in another network and
-    change a node on each side: both see both changes. Once on Windows or Linux
-    (cloudflared 2026.12.2) and once on macOS (2024.12.2), where such a
-    computer is at hand.
+    change a node on each side: both see both changes. On Windows do it with
+    local execution off (switch `localExecution` to `false` as in check 24):
+    with it on, which is the default, the app starts no tunnel, on purpose, and
+    copies a local link. Once on Windows or Linux (cloudflared 2026.12.2) and
+    once on macOS (2024.12.2), where such a computer is at hand.
 
 The checks from here on are about starting and leaving the packaged app
 ("Leaving the app" and "One environment, kept in step with the app" in
