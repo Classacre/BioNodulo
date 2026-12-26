@@ -532,7 +532,9 @@ A step that needs packages is also keyed by where its tool comes from
 runs in the workflow's environment, and always under isolation `always`, its
 key also holds its own packages, their pins and the named environment
 (`node_environment_identity`), but not the environment id, which covers every
-tool of the workflow: adding another tool keeps the finished steps. A result
+tool of the workflow: adding another tool keeps the finished steps. Custom
+steps in one environment share the versions any of them names, so the pins in
+the key of a custom step are those of the workflow's plan. A result
 made with a tool from the system PATH keeps the key without them, so it is not
 replayed once the workflow's tools are installed. The other way round, a
 result of the environment is still replayed under `auto` while the workflow's

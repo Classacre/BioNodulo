@@ -120,7 +120,11 @@ class WorkflowEnvironmentPlan:
     @property
     def version_overrides(self) -> dict[tuple[str, str], str]:
         """The specification in ``named_versions``, by environment and package."""
-        return {(named.environment, named.package): named.spec for named in self.named_versions}
+        return _specs_by_package(self.named_versions)
+
+
+def _specs_by_package(versions: Iterable[NamedVersion]) -> dict[tuple[str, str], str]:
+    return {(named.environment, named.package): named.spec for named in versions}
 
 
 def _norm_pkg(name: str) -> str:
@@ -445,25 +449,28 @@ def _named_pixi_environment(node_class: Any | None) -> str | None:
     return name
 
 
-def node_environment_identity(node: Any, registry: Any | None = None) -> dict[str, Any] | None:
+def node_environment_identity(
+    node: Any,
+    registry: Any | None = None,
+    plan_versions: Iterable[NamedVersion] = (),
+) -> dict[str, Any] | None:
     """What one step takes from its workflow's environment, or ``None`` for a step that needs no package.
 
     Its own packages with their pins, and the environment of the workflow
     that holds them (a named Pixi environment, or ``default``). Another step
-    of the workflow does not change it, unlike the environment id. Raises
-    ``ValueError`` for an invalid named environment, as the workflow's plan
-    does.
+    of the workflow does not change it, unlike the environment id, with one
+    exception: custom steps that share an environment share the versions any
+    of them names. *plan_versions* are those of the workflow's plan
+    (:attr:`WorkflowEnvironmentPlan.named_versions`); a custom step is
+    identified by them, because they are what it runs with. Without them the
+    versions of the app's tables stand. Raises ``ValueError`` for an invalid
+    named environment, as the workflow's plan does.
     """
     packages, node_class = node_packages(node, registry)
     if not packages:
         return None
     name = node_environment_name(node_class, packages) or "default"
-    overrides: dict[tuple[str, str], str] = {}
-    if is_custom_step(node_class):
-        for package, spec in packages_a_step_names(node_class)[1].items():
-            agreed = agreed_version(package, _version_spec(package, name), [(_step_label(node, node_class), spec)])
-            if agreed is not None:
-                overrides[name, package] = agreed
+    overrides = _specs_by_package(plan_versions) if is_custom_step(node_class) else {}
     return {
         "name": name,
         "packages": {package: _constraint_identity(package, name, overrides) for package in sorted(packages)},

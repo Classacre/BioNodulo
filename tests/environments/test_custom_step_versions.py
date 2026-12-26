@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import itertools
+import json
 import tomllib
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -21,6 +24,8 @@ from bionodulo.environments.plan import (
     workflow_to_environment_plan,
 )
 from bionodulo.environments.provision import provision
+from bionodulo.environments.store import get_env_dir
+from bionodulo.execution.engine.env_prefix import resolve_workflow_env, result_cache_key
 from bionodulo.manager.resolver import resolve_workflow
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.registry import NodeRegistry
@@ -41,6 +46,17 @@ def custom(name: str, base: type = BaseNode, **fields: Any) -> type[BaseNode]:
 @pytest.fixture
 def registry() -> Iterator[NodeRegistry]:
     yield NodeRegistry.create_isolated()
+
+
+class _RecordingCache:
+    """A cache without results that notes under which keys one was looked for."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    async def find(self, key: str, *, trust_times: bool) -> tuple[None, None]:
+        self.asked.append(key)
+        return None, None
 
 
 def plan_of(registry: NodeRegistry, *kinds: str | type[BaseNode]) -> WorkflowEnvironmentPlan:
@@ -151,11 +167,59 @@ def test_a_version_equal_to_the_shared_one_leaves_the_builtin_environment_alone(
 def test_a_named_version_does_not_move_the_identity_of_a_builtin_step(registry: NodeRegistry) -> None:
     node = {"id": "b", "type": "bcftools_view"}
     before = node_environment_identity(node, registry)
-    plan_of(registry, custom("Mine", REQUIRED_CONDA_PACKAGES=["bcftools==1.20"]))
-    assert node_environment_identity(node, registry) == before
-    assert node_environment_identity({"id": "a", "type": "mine"}, registry) == {
+    versions = plan_of(registry, custom("Mine", REQUIRED_CONDA_PACKAGES=["bcftools==1.20"])).named_versions
+    assert node_environment_identity(node, registry, versions) == before
+    assert node_environment_identity({"id": "a", "type": "mine"}, registry, versions) == {
         "name": "default", "packages": {"bcftools": "==1.20"},
     }
+
+
+@pytest.mark.parametrize("isolation", ["auto", "always"])
+@pytest.mark.parametrize("installed", [True, False])
+@pytest.mark.parametrize("entry", ["samtools", "samtools>=1.10"])
+def test_a_result_is_stored_under_the_version_another_own_step_brought(
+    registry: NodeRegistry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str, installed: bool, isolation: str,
+) -> None:
+    """Loose runs with 1.20 beside Exact and with the app's release alone: two results, two keys."""
+    monkeypatch.setattr(pixi, "get_pixi_path", lambda: Path("/opt/pixi"))
+    cache = _RecordingCache()
+    executor: Any = SimpleNamespace(
+        settings=SimpleNamespace(execution=SimpleNamespace(env_isolation=isolation)),
+        registry=registry, workspace_dir=tmp_path, cache=cache,
+    )
+    loose = custom("Loose", REQUIRED_CONDA_PACKAGES=[entry])
+    exact = custom("Exact", REQUIRED_CONDA_PACKAGES=["samtools==1.20"])
+
+    def keys_beside(*kinds: str | type[BaseNode]) -> tuple[dict[str, str], dict[str, Any]]:
+        """The key a result of the environment has for each step, and the packages of the manifest."""
+        plan = plan_of(registry, *kinds)
+        nodes = [{"id": f"{kind}-1", "type": kind, "params": {}}
+                 for kind in (kind if isinstance(kind, str) else kind.NODE_ID for kind in kinds)]
+        if installed:
+            env_dir = get_env_dir(get_environment_plan_id(plan), tmp_path)
+            for name in plan.environment_names:
+                (env_dir / ".pixi" / "envs" / name / "bin").mkdir(parents=True, exist_ok=True)
+            (env_dir / "pixi.toml").write_text(_manifest_text_for_plan(plan), encoding="utf-8")
+        workflow_env = resolve_workflow_env(executor, {"nodes": nodes, "edges": []})
+        assert workflow_env.ready is installed
+        keys = {}
+        for node in nodes:
+            cache.asked.clear()
+            asyncio.run(result_cache_key(executor, node, "plain", workflow_env))
+            keys[node["type"]] = cache.asked[0]
+        return keys, dependencies(plan)
+
+    def key_of(version: str) -> str:
+        identity = {"name": "default", "packages": {"samtools": version}}
+        return hashlib.sha256(json.dumps(["plain", identity], sort_keys=True).encode("utf-8")).hexdigest()
+
+    alone, manifest_alone = keys_beside(loose, "bcftools_view")
+    beside, manifest_beside = keys_beside(loose, exact, "bcftools_view")
+    assert (manifest_alone["samtools"], manifest_beside["samtools"]) == (PACKAGE_MIN_VERSIONS["samtools"], "==1.20")
+    assert alone["loose"] == key_of(manifest_alone["samtools"])
+    assert beside["loose"] == beside["exact"] == key_of(manifest_beside["samtools"])
+    assert alone["loose"] != beside["loose"]
+    assert alone["bcftools_view"] == beside["bcftools_view"]
 
 
 @pytest.mark.parametrize("entry", ["vsearch==2.8.3", "vsearch=2.8.3"])
