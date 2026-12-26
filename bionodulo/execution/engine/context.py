@@ -6,7 +6,7 @@ import asyncio
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from bionodulo.core.credentials import (
     merge_api_secrets,
@@ -21,6 +21,9 @@ from bionodulo.execution.errors import EnvironmentMissingError
 from bionodulo.execution.events import LOG, PREVIEW
 from bionodulo.execution.posix_shell import posix_shell_arguments, posix_shell_program
 from bionodulo.execution.subprocess_runner import display_command, run_subprocess
+
+if TYPE_CHECKING:
+    from bionodulo.execution.known_credentials import TypedCredentials
 
 
 @dataclass
@@ -47,6 +50,8 @@ class ExecutionContext:
             it does not run in the run's own graph), as its events say it.
         finished_steps: What finished below the outermost subgraph this node
             is or runs in, over all its attempts; handed on to its inner run.
+        typed: Hides what a person typed as a credential, for a node that
+            writes the record of the run into a file.
     """
 
     run_id: str
@@ -66,6 +71,7 @@ class ExecutionContext:
     workflow_env: WorkflowEnv | None = field(default=None, repr=False)
     scope_tags: dict[str, Any] = field(default_factory=dict, repr=False)
     finished_steps: FinishedSteps = field(default_factory=FinishedSteps, repr=False)
+    typed: TypedCredentials | None = field(default=None, repr=False)
 
     # Mutable state set during execution
     _previews: list[dict[str, Any]] = field(default_factory=list, repr=False)

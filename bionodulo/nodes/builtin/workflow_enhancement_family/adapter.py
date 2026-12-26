@@ -33,6 +33,7 @@ from bionodulo.execution.engine.node_policy import continues_on_fail
 from bionodulo.execution.engine.plan import workflow_nodes
 from bionodulo.execution.engine.subgraph import emit_from_own_run, keep_inner_notes, path_inside
 from bionodulo.execution.errors import NodeCancelledError
+from bionodulo.execution.known_credentials import TypedCredentials
 from bionodulo.execution.pause_state import PauseStateStore
 from bionodulo.nodes._fsutil import atomic_write_bytes
 from bionodulo.nodes.base import BaseNode
@@ -1688,7 +1689,9 @@ class CheckpointNode(WorkflowEnhancementContract):
         }
         workflow_metadata = getattr(context, "run_metadata", None)
         if isinstance(workflow_metadata, dict) and workflow_metadata:
-            metadata["workflow"] = json.loads(json.dumps(workflow_metadata, sort_keys=True, default=str))
+            typed = getattr(context, "typed", None)
+            shown = redact_tree(workflow_metadata) if typed is None else typed.without_them(workflow_metadata)
+            metadata["workflow"] = json.loads(json.dumps(shown, sort_keys=True, default=str))
         return metadata
 
     def _update_checkpoint_manifest(self, checkpoint_dir: Path, checkpoint_info: dict[str, Any], context: Any) -> Path:
@@ -2668,6 +2671,9 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
                 )
             else:
                 job = self._write_planned_workflow(output_dir, workflow, params, index, context)
+            # The log is a result, which everybody in the team can read. The workflow of the job has the values in place.
+            typed = TypedCredentials(workflow, {"parameters": params}, getattr(context, "registry", None), output_dir, "")
+            job["params"] = typed.without_them({"inputs": params})["inputs"]
             jobs.append(job)
 
         summary = self._summary(
@@ -3665,6 +3671,9 @@ class SubWorkflowNode(WorkflowEnhancementContract):
                 "inputs": inputs,
                 "target_nodes": target_nodes,
             }
+            typed = TypedCredentials(prepared_workflow, {"parameters": inputs}, None, node_dir, sub_run_id)
+            metadata = typed.without_them(metadata)
+            outputs["inputs"] = metadata["inputs"]
             metadata_file = self._write_metadata(node_dir, metadata)
             _ctx_emit(context, "sub_workflow_planned", metadata)
             _ctx_log(context, "info", f"Sub-workflow planned: {metadata['workflow_name']}")
@@ -3723,6 +3732,13 @@ class SubWorkflowNode(WorkflowEnhancementContract):
         }
         if result.get("error"):
             metadata["error"] = result["error"]
+        # The file is a result, which everybody in the team can read, and a password may be among the inputs.
+        # The prepared workflow keeps it: the application reads there which values to hide.
+        typed = TypedCredentials(
+            prepared_workflow, options, getattr(executor, "registry", None),
+            Path(getattr(context, "workspace_dir", node_dir)) / "runs", metadata["sub_run_id"],
+        )
+        metadata = await asyncio.to_thread(typed.without_them, metadata)
         metadata_file = self._write_metadata(node_dir, metadata)
         _ctx_emit(context, "sub_workflow_completed", metadata)
         _ctx_log(context, "info", f"Sub-workflow completed: {metadata['status']}")

@@ -779,6 +779,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
         scope_tags=state.scope_tags(node_id),
         # A step of the run's own graph starts a record; one inside a subgraph adds to that subgraph's.
         finished_steps=state.finished_steps if state.finished_steps is not None else FinishedSteps(state.stored_before),
+        typed=state.typed,
     )
     if step.marker is None and not_whole is not None:
         step.ctx.log("info", f"Runs again, because its stored result is not whole: {not_whole}")
