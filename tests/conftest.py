@@ -3,7 +3,9 @@
 Keep the suite hermetic: no test may reach out for a vendor binary. Dorado's
 tarball is ~4 GB, so a single unguarded node execution turns a 90-second suite
 into a stalled download. `tests/test_external_binary.py` unsets this variable
-for the cases that deliberately exercise provisioning.
+for the cases that deliberately exercise provisioning. And no Python code of a
+test may reach another machine at all (tests/support/network_guard.py), except
+in a test marked ``optin``.
 
 Windows compatibility: tests that need something only POSIX has (symlink
 privilege, O_NOFOLLOW/dir_fd, process groups, a POSIX shell layout) are skipped
@@ -26,6 +28,7 @@ from typing import Any
 
 import pytest
 
+from tests.support.network_guard import NETWORK
 from tests.support.skip_matching import skip_reason
 from tests.support.timing import report_hangs_to
 from tests.windows_skip_inventory import WINDOWS_SKIP_TESTS
@@ -37,6 +40,18 @@ _SHARED_REGISTRY_MODULE = "tests.support.builtin_registry"
 @pytest.fixture(autouse=True)
 def _no_vendor_binary_downloads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BIONODULO_EXTERNAL_BINARY_OFFLINE", "1")
+
+
+@pytest.fixture(autouse=True)
+def _no_network() -> Iterator[None]:
+    """Fail a test that tried to reach another machine, also when the code under test caught the refusal."""
+    yield
+    if NETWORK.tried:
+        pytest.fail(
+            f"the test tried to reach {', '.join(dict.fromkeys(NETWORK.tried))}; give the code a stand-in, "
+            "or mark a test that is meant to use the network optin",
+            pytrace=False,
+        )
 
 
 class PassingExecutor:
@@ -137,6 +152,13 @@ def _shared_registry_is_untouched() -> Iterator[None]:
 def pytest_configure() -> None:
     # Capture is off here, so descriptor 2 is still the terminal.
     report_hangs_to(os.dup(2))
+    NETWORK.install()
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    # Before the fixtures of the test, of whatever scope, are made.
+    NETWORK.start(open_=item.get_closest_marker("optin") is not None)
 
 
 @pytest.hookimpl(tryfirst=True)
