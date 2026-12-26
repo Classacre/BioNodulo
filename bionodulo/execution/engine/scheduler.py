@@ -166,6 +166,24 @@ async def drive_node_scheduler(
         raise error
 
 
+class _OwnCancelEvent(asyncio.Event):
+    """The cancel event of a run inside a step. It is set by itself, and whenever the one of the run around it is."""
+
+    def __init__(self, outer: asyncio.Event | None) -> None:
+        super().__init__()
+        self._outer = outer
+
+    def is_set(self) -> bool:
+        # Asked at once and not when follow() has had its turn: no step may start after a Stop.
+        return super().is_set() or (self._outer is not None and self._outer.is_set())
+
+    async def follow(self) -> None:
+        """Wake whoever waits for this event when the outer one is set."""
+        if self._outer is not None:
+            await self._outer.wait()
+            self.set()
+
+
 async def run_within(
     seconds: float, outer: asyncio.Event | None, start: Callable[[asyncio.Event], Awaitable[_Result]]
 ) -> _Result | None:
@@ -176,16 +194,8 @@ async def run_within(
     never set here, so a run that takes too long is a failure of its step and
     ends nothing else.
     """
-    own = asyncio.Event()
-
-    async def follow() -> None:
-        if outer is not None:
-            await outer.wait()
-            own.set()
-
-    if outer is not None and outer.is_set():
-        own.set()
-    follower = asyncio.ensure_future(follow())
+    own = _OwnCancelEvent(outer)
+    follower = asyncio.ensure_future(own.follow())
     run = asyncio.ensure_future(start(own))
     try:
         finished, _ = await asyncio.wait({run}, timeout=seconds)

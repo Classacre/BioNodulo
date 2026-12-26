@@ -969,7 +969,8 @@ class _FakeExecutor:
 
 async def _sub(tmp_path: Path, executor: Any, **inputs: Any) -> Any:
     context = _context(
-        tmp_path, "sub", scoped_id="sub", executor=executor, cancel_event=asyncio.Event(), api_secrets={}
+        tmp_path, "sub", scoped_id="sub", executor=executor, cancel_event=asyncio.Event(), api_secrets={},
+        files_read=None, inside={},
     )
     return await _run("sub_workflow", context=context, **inputs)
 
@@ -987,8 +988,10 @@ async def test_sub_workflow_fails_when_the_inner_run_fails(tmp_path: Path) -> No
 async def test_a_cancelled_sub_workflow_is_cancelled_and_not_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    stop = asyncio.Event()
+
     async def cancel(self: Any, context: Any, value: Any) -> dict[str, Any]:
-        context.cancel_event.set()
+        stop.set()
         return {"outputs": {"out": value}}
 
     monkeypatch.setattr(_Step, "run", cancel)
@@ -998,7 +1001,7 @@ async def test_a_cancelled_sub_workflow_is_cancelled_and_not_failed(
     )
     outer = {"nodes": [_node("sub", "sub_workflow", workflow_path=str(path))], "edges": []}
 
-    result = await _executor(tmp_path).execute("only", outer)
+    result = await _executor(tmp_path).execute("only", outer, cancel_event=stop)
 
     assert result["status"] == "cancelled"
     assert result["node_results"]["sub"]["status"] == "cancelled"
