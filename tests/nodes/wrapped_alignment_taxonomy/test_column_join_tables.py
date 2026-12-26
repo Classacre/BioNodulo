@@ -103,6 +103,46 @@ async def test_the_step_stops_and_names_the_table_and_the_line(
         await _join(tmp_path, first, table, first, **settings)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("second", "names", "settings", "said"),
+    [
+        ("id\tn\nb\t1\n", (), {"identifier_column": 3}, r"t2\.tsv has 2 columns \(id, n\), so it has no column 3 to join on"),
+        ("id\nb\n", (), {"identifier_column": 2}, r"t2\.tsv has 1 column \(id\), so it has no column 2 to join on"),
+        ("b\t1\n", (), {"identifier_column": 3, "has_header": 0}, r"t2\.tsv has 2 columns, so it has no column 3 to join on"),
+        ("id,n\nb,1\n", ("a.tsv", "b.csv"), {"identifier_column": 3}, r"b\.csv has 2 columns \(id, n\), so it has no column 3"),
+        ('"id"\t"n"\n"b"\t"1"\n', (), {"identifier_column": 3}, r"t2\.tsv has 2 columns \(id, n\), so it has no column 3"),
+        ("id\tn\nb\t1\n", (), {"identifier_column": 4}, r"t1\.tsv has 3 columns \(id, n, m\), so it has no column 4"),
+    ],
+)
+async def test_a_table_without_the_key_column_stops_the_step(
+    second: str, names: tuple[str, ...], settings: dict[str, Any], said: str, tmp_path: Path
+) -> None:
+    """Every key would be empty, and every row would be joined with every row."""
+    with pytest.raises(ValueError, match=said):
+        await _join(tmp_path, "id\tn\tm\nb\t1\t2\n", second, names=names, **settings)
+
+    assert not [path for path in (tmp_path / "step").rglob("tabular_output.tsv") if path.stat().st_size]
+
+
+@pytest.mark.asyncio
+async def test_the_last_column_can_be_the_key_and_a_long_header_is_cut(tmp_path: Path) -> None:
+    lines, _context = await _join(tmp_path, "n\tid\n1\tb\n", "m\tid\n2\tb\n", identifier_column=2)
+    assert lines == ["id\tt1.tsv\tt2.tsv", "b\t1\t2", ""]
+
+    wide = "\t".join(f"n{number}" for number in range(1, 13)) + "\n" + "x\t" * 11 + "x\n"
+    with pytest.raises(ValueError, match=r"has 12 columns \(n1, n2, n3, n4, n5, n6, n7, n8 and 4 more\), so"):
+        await _join(tmp_path, wide, wide, identifier_column=13)
+
+
+def test_columns_are_counted_from_one() -> None:
+    tables = {"input_tabular": ["a.tsv", "b.tsv"]}
+    refused = "identifier_column must be greater than or equal to 1"
+    assert NODE.VALIDATE_INPUTS({**tables, "identifier_column": 0}) == refused
+    assert NODE.VALIDATE_INPUTS({**tables, "identifier_column": 1}) is True
+    assert NODE.INPUT_TYPES()["optional"]["identifier_column"][1]["min"] == 1
+
+
 def test_the_text_of_the_tables_says_what_is_refused() -> None:
     text = NODE.INPUT_TYPES()["required"]["input_tabular"][1]["description"]
 
