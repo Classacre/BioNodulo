@@ -1,6 +1,6 @@
 {
   "written_by": "scripts/check_node_environments.py --write-names",
-  "checked": "2026-12-25",
+  "checked": "2026-12-26",
   "channels": [
     "conda-forge",
     "bioconda"
@@ -1499,8 +1499,7 @@
       "0.1.1"
     ],
     "vcflib": [
-      "1.0.15",
-      "1.0.9"
+      "1.0.15"
     ],
     "vcftools": [
       "0.1.17"
