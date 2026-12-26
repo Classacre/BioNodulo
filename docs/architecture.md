@@ -660,8 +660,8 @@ plants such programs and runs each route.
 
 A tool step writes its shell command for a POSIX shell: with single quotes,
 `$`, `;` and line breaks. cmd.exe reads all of these in another way, so on
-Windows such a command (`PosixShellText`, set in `CommandNode.run`) runs in Git
-Bash, in a tool environment and without one
+Windows such a command (a `PosixShellText`; `CommandNode.run` marks what it
+renders) runs in Git Bash, in a tool environment and without one
 (`bionodulo/execution/posix_shell.py`). Without Git for Windows the step stops
 with a sentence that says so, unless cmd.exe reads the command the same way.
 Git's programs do not read a Windows command line as other programs do: two
