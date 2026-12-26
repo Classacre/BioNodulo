@@ -14,9 +14,10 @@ from typing import Any
 
 import pytest
 
+from bionodulo.core.files_read import is_looked_up, text_shapes
 from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
 from bionodulo.workflow import cloud_files
-from bionodulo.workflow.cloud_files import files_the_cloud_lacks
+from bionodulo.workflow.cloud_files import files_the_cloud_lacks, unfetchable_addresses
 from bionodulo.workflow.validation import MAX_SUBGRAPH_DEPTH, preflight_facts
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -175,3 +176,50 @@ def test_a_failure_of_the_search_leaves_the_key_out(
 
     assert facts == {"execution_node_ids": [], "requires_gpu": False, "gpu_nodes": [], "reserved_node_types": []}
     assert "files a cloud run would lack" in caplog.text
+
+
+# A text of each shape that names /home/me/one.tsv, and where the shape allows it a second file.
+IN_TEXT = {
+    "path": ("/home/me/one.tsv", ["/home/me/one.tsv"]),
+    "list": ("/home/me/one.tsv,\n/home/me/two.tsv", ["/home/me/one.tsv", "/home/me/two.tsv"]),
+    "lines": ("/home/me/one.tsv\n-\n/home/me/two.tsv", ["/home/me/one.tsv", "/home/me/two.tsv"]),
+    "path:column": ("/home/me/one.tsv:score", ["/home/me/one.tsv"]),
+    "path::group": ("/home/me/one.tsv::/resolutions/1000", ["/home/me/one.tsv"]),
+    "name:path": ("name:/home/me/one.tsv,size:/home/me/two.tsv", ["/home/me/one.tsv", "/home/me/two.tsv"]),
+    "name path": ("a\t/home/me/one.tsv\nb /home/me/two.tsv", ["/home/me/one.tsv", "/home/me/two.tsv"]),
+    "address": ("tsv::/home/me/one.tsv:s1[1:20],@/home/me/two.tsv", ["/home/me/one.tsv", "/home/me/two.tsv"]),
+    "json": ('{"a": ["/home/me/one.tsv"], "name": "a/b", "b": "/home/me/two.tsv"}', ["/home/me/one.tsv", "/home/me/two.tsv"]),
+}
+
+
+def test_every_step_that_says_where_a_file_stands_in_a_text_is_asked(builtin_registry: Any) -> None:
+    asked = 0
+    unnamed: list[tuple[str, str, list[str]]] = []
+    for node_type, node_class in builtin_registry.all().items():
+        for name, shape in text_shapes(node_class).items():
+            if not is_looked_up(shape):
+                continue
+            asked += 1
+            text, files = IN_TEXT[shape]
+            step = {"id": "step", "type": node_type, "params": {name: text}}
+            found = files_the_cloud_lacks({"nodes": [step], "edges": []}, builtin_registry)
+            if [entry["path"] for entry in found if entry["input"] == name] != files:
+                unnamed.append((node_type, name, [entry["path"] for entry in found]))
+
+    assert asked > 250
+    assert unnamed == []
+
+
+def test_an_address_inside_a_text_is_a_warning_and_no_missing_file(builtin_registry: Any) -> None:
+    """Most tools open files only, but some read an address themselves; Campaign Config Builder never does."""
+    steps = [
+        {"id": "stats", "type": "paired_stats", "params": {"values_a": "file:///data/a.tsv:score", "values_b": "1,2"}},
+        {"id": "same", "type": "compare_results", "params": {"result_a": "https://a.org/x.tsv", "result_b": "x"}},
+        {"id": "campaign", "type": "campaign_config_builder", "params": {"targets": "egfp https://a.org/x.fa"}},
+    ]
+    workflow = {"nodes": steps, "edges": []}
+
+    assert files_the_cloud_lacks(workflow, builtin_registry) == []
+    assert [(address.path, address.scheme, address.certain) for address in unfetchable_addresses(workflow, builtin_registry)] == [
+        (("stats",), "file", False), (("campaign",), "https", True),
+    ]

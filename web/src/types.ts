@@ -88,6 +88,8 @@ export interface NodeMetadata {
   return_names?: string[];
   output_node?: boolean;
   inline_preview?: boolean;
+  /** The inputs that hold a file inside a longer text, each with the shape of that text (utils/workflowFiles.ts). */
+  files_in_text?: Record<string, string>;
   visual_only?: boolean;
   experimental?: boolean;
   requires_external_tools?: string[];

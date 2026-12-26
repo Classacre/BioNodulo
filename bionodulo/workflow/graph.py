@@ -337,6 +337,22 @@ class ReadProblem(NamedTuple):
 NODE_VALUE_KEYS = ("params", "widgets", "inputs")
 
 
+def node_run_values(node: Mapping[str, Any]) -> dict[str, Any]:
+    """:meth:`WorkflowGraph.run_values` of a node that is at hand itself."""
+    raw_params, raw_widgets = node.get("params"), node.get("widgets")
+    params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
+    widgets: dict[str, Any] = raw_widgets if isinstance(raw_widgets, dict) else {}
+    raw = node.get("inputs")
+    held = (
+        {str(name): entry.get("value") if isinstance(entry, dict) and "value" in entry else entry
+         for name, entry in raw.items()}
+        if isinstance(raw, dict) else {}
+    )
+    if not held:
+        return {**widgets, **params}
+    return {**params, **widgets, **held}
+
+
 @dataclass(eq=False)
 class WorkflowGraph:
     """One workflow level read once: nodes by id, links with indexes, classes and control bodies.
@@ -552,19 +568,7 @@ class WorkflowGraph:
         this is the one that is used. The checks follow it, so that they judge
         what a run really does.
         """
-        node = self.nodes.get(node_id, {})
-        raw_params, raw_widgets = node.get("params"), node.get("widgets")
-        params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
-        widgets: dict[str, Any] = raw_widgets if isinstance(raw_widgets, dict) else {}
-        raw = node.get("inputs")
-        held = (
-            {str(name): entry.get("value") if isinstance(entry, dict) and "value" in entry else entry
-             for name, entry in raw.items()}
-            if isinstance(raw, dict) else {}
-        )
-        if not held:
-            return {**widgets, **params}
-        return {**params, **widgets, **held}
+        return node_run_values(self.nodes.get(node_id, {}))
 
     def values_with_defaults(self, node_id: str) -> dict[str, Any]:
         """What the node runs on where no link feeds it: :meth:`run_values`, then the defaults its class declares.

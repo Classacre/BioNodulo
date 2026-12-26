@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from bionodulo.execution.posix_shell import PosixShellText
 from bionodulo.nodes.builtin.codon_design_family.lineardesign_optimize import (
     DEFAULT_COMMIT,
     LinearDesignOptimizeNode,
@@ -129,6 +130,8 @@ async def test_run_executes_binary_with_protein_stdin_and_parses_stdout(
     assert context.commands[0]["cmd"] == (
         f"{shlex.join([str(binary), '--lambda', '0.5'])} < {shlex.quote(str(protein))}"
     )
+    # Written for a POSIX shell: on Windows it goes to Git Bash.
+    assert isinstance(context.commands[0]["cmd"], PosixShellText)
     assert context.commands[0]["cwd"] == checkout.resolve()
     fasta = Path(result[0]).read_text(encoding="utf-8").splitlines()
     assert fasta == [">seq1", "ATGAACGATACGGAGGCGATC"]

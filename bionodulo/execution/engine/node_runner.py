@@ -41,6 +41,8 @@ from bionodulo.execution.engine.attempts import FinishedSteps, clear_attempt, fo
 from bionodulo.execution.engine.context import ExecutionContext, api_secrets_for_options
 from bionodulo.execution.engine.env_prefix import env_prefix_for_node, result_cache_key
 from bionodulo.execution.engine.inputs import (
+    inputs_without_a_value,
+    missing_input_reason,
     note_ignored_run_plumbing,
     note_older_names,
     refuse_app_files,
@@ -688,6 +690,13 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
         declared = declared_hidden_inputs(node_class)
         params.update({name: value for name, value in state.hidden_inputs.items() if name in declared})
     step.params = threads_for_pass(node_class, values_for_step(node_class, params))
+
+    missing = inputs_without_a_value(node_class, step.params)
+    if missing:
+        reason = missing_input_reason(
+            executor.registry, {**node, "id": node_id}, missing, plan.edge_map.get(node_id, []), plan.all_nodes
+        )
+        return _fail_before_run(state, step, reason, ValueError(reason))
 
     for edge in plan.edge_map.get(node_id, []):
         source = edge_source(edge)

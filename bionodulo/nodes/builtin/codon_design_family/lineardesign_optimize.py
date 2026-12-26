@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.core.paths import installed_place_problem
+from bionodulo.execution.posix_shell import PosixShellText
 from bionodulo.execution.subprocess_runner import run_subprocess
 from bionodulo.nodes.command_node import NodeConfigError
 
@@ -238,7 +239,7 @@ class LinearDesignOptimizeNode(CodonDesignNode):
         command = build_command(binary, lambda_param)
         # LinearDesign reads the protein on its standard input, which the
         # engine's runner does not feed, so the shell redirects it.
-        shell_command = f"{shlex.join(command)} < {shlex.quote(str(protein_fasta.resolve()))}"
+        shell_command = PosixShellText(f"{shlex.join(command)} < {shlex.quote(str(protein_fasta.resolve()))}")
         stdout_path = node_dir / "lineardesign_stdout.txt"
         stderr_path = node_dir / "lineardesign_stderr.txt"
         if context is not None and hasattr(context, "run_command"):

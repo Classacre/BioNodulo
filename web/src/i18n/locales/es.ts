@@ -1673,7 +1673,7 @@ const es = {
     nothingStarted: 'No se ha iniciado ni cobrado nada.',
     hosted: '{{files}}. Sube el archivo en Archivos y elígelo en el paso, indica una dirección web en un paso de entrada o vacía el campo si el paso no lo necesita.',
     desktop: '{{files}}. Comprueba que el archivo sigue ahí, indica una dirección web en un paso de entrada o pulsa Ejecutar para ejecutarlo en este ordenador.',
-    inText: 'Un archivo nombrado dentro de un texto más largo no se puede enviar a la nube. {{files}}. Ejecuta este flujo de trabajo en tu propio ordenador.',
+    inText: 'Un archivo nombrado dentro de un texto más largo no se puede enviar a la nube. {{files}}. Si el paso puede recibir el archivo solo, no pongas nada más en el campo; si no, ejecuta este flujo de trabajo en tu propio ordenador.',
     onlyInCloudTitle: 'Esta ejecución necesita un archivo que está en la nube',
     onlyInCloud: '{{files}}. Guárdalo primero en este ordenador (Archivos, Nube, clic derecho, Descargar) y elige el archivo guardado en el paso, o pulsa Ejecutar en la nube.',
   },
