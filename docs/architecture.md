@@ -494,18 +494,57 @@ An archive carries a list of what was packed and the id it was packed under. It
 is unpacked in a folder of its own, compared with that list and only then given
 its name, so a cut-off archive, one that belongs to another id or one with a
 link that leads out of the folder is a miss: the step builds the index and
-stores it again. The vendor programs of `external_binary.py` go through the
-same two functions.
+stores it again.
+
+**An index is checked before it is stored and when it comes out.** Each of the
+seven steps does it in `VERIFY_OUTPUTS`, which `CommandNode.run` calls on both
+ways; a check after `run()` returns comes too late, because the index has been
+stored by then and every later run is given it instead of building. A stored
+index that fails the check is dropped, also from this machine's folder, built
+again and replaced.
+
+| Step | A finished index has | Where that is written down |
+|---|---|---|
+| `star_index` | `Genome` and `SA` in the sizes that `genomeParameters.txt` names, `SAindex`, `chrName.txt`, `chrLength.txt`, `chrStart.txt`, `chrNameLength.txt`, `exonGeTrInfo.tab`, `exonInfo.tab`, `geneInfo.tab`, `transcriptInfo.tab`, `sjdbInfo.txt`; `sjdbList.out.tab`, which may be empty | STAR 2.7.11b, `source/`: what `Genome_genomeLoad.cpp`, `Genome.cpp`, `Transcriptome.cpp` and `sjdbInsertJunctions.cpp` read |
+| `hisat2_build` | `.1` to `.8`, all `.ht2` or all `.ht2l` | HISAT2 manual, "The hisat2-build indexer" |
+| `bowtie2_build` | `.1` to `.4`, `.rev.1`, `.rev.2`, all `.bt2` or all `.bt2l` | Bowtie2 manual, "The bowtie2-build indexer" |
+| `bwa_index` | the FASTA, `.amb`, `.ann`, `.bwt`, `.pac`, `.sa` | BWA 0.7.19, `bwtindex.c` and `bntseq.c` |
+| `salmon_index` | `info.json` with a readable format, `index.ssi`, `index.ssi.mphf`, `index.ctab`, `index.refinfo`, `refseq.bin`, `refseq_offsets.json`, `duplicate_clusters.tsv`, and `index.ectab` when `info.json` says so | Salmon 2.3.4, `crates/salmon-index/src/lib.rs` |
+| `kallisto_index` | one file whose parts all end inside it. Kallisto does not notice a full disk and exits with 0 | Kallisto 0.52.0, `src/KmerIndex.cpp` |
+| `cellranger_mkref` | `reference.json`, `fasta/genome.fa`, `genes/genes.gtf` or `.gz`, and `star/` as for STAR | Cell Ranger 9.0.1, `check_refdata` in `lib/python/cellranger/preflight.py` |
+
+**Nobody gets the folder names of the person who built it.** STAR writes its
+command and the paths of its files into `genomeParameters.txt` and moves its
+log into the index; Cell Ranger's `star/` has the first of the two. The archive
+gets neutral names in their place and no log (`SHARED_CHANGES`,
+`star_genome_without_paths`); the index in the run's own folder stays as STAR
+made it. The other five write no path. As a net under this, an index with a
+text file (up to 16 MiB) that still names a folder of the run or of an input
+file is not stored, and the log says which file.
+
+**A program of a tool maker is compared with a checksum.**
+`external_binary.py` downloads programs that no conda channel has. The archive
+is unpacked only when it has the SHA-256 in `PROGRAM_SHA256`, or for a node
+outside this app the `sha256` in its `ENVIRONMENT`; the step stops with a
+message otherwise. The store holds the maker's archive as it came, so the same
+number answers for the store and for the maker, whoever wrote the entry. A new
+version of a program needs its number, and a test names the program without
+one.
+
+What the store itself does not know is who made an entry. All workers write to
+it with the same key, and a worker stores what lies in the step's folder, so
+these checks find an unfinished or a foreign file, not an index that somebody
+changed on purpose.
 
 An id reads `<tool>-v2-<64 hex digits>`. Raise the number (`_ID_RULE`) when the
 rule changes. Entries of the first rule, which went by name and size, read
 `<tool>-<16 hex digits>.tar.zst` with one of the seven tool names in front
 (`star`, `hisat2`, `bowtie2`, `bwa`, `salmon`, `kallisto`, `cellranger`). They
-are never read again and can be deleted; `extbin-...` entries are vendor
-programs and stay in use.
+are never read again and can be deleted; `extbin-...` entries are the archives
+of tool makers and stay in use.
 
-A step that is to share its result overrides `reference_cache_id` and names the
-two version attributes. `tests/execution/test_reference_cache_identity.py` holds
+A step that is to share its result overrides `reference_cache_id`, names the
+two version attributes and checks its result in `VERIFY_OUTPUTS`. `tests/execution/test_reference_cache_identity.py` holds
 one row for each such step and fails for an input that is neither in the id nor
 listed as one that does not change the index.
 
