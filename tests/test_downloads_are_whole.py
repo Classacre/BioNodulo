@@ -460,46 +460,77 @@ def bucket(monkeypatch: pytest.MonkeyPatch, server: Server) -> Server:
     return server
 
 
-def _ranges(cut_first: int) -> Callable[[str], bytes]:
-    """An S3 server that breaks off its first *cut_first* answers to GET."""
+# No piece of it occurs twice, so a part in the wrong place shows. GFF would hide it.
+OBJECT = b"".join(b"%07d\n" % number for number in range(12_500))
+QUARTER = answer(OBJECT[: len(OBJECT) // 4], f"Content-Length: {len(OBJECT)}")
+
+
+def _ranges(cut_first: int, told_by: tuple[str, ...] = ("HEAD", "GET")) -> Callable[[str], bytes]:
+    """An S3 server that breaks off its first *cut_first* answers to GET. Answers to *told_by* name their length."""
     left = [cut_first]
 
     def reply(head: str) -> bytes:
         if head.startswith("HEAD"):
-            return answer(b"", f"Content-Length: {len(GFF)}")
+            return answer(b"", *([f"Content-Length: {len(OBJECT)}"] if "HEAD" in told_by else []))
         asked = next((line.partition("bytes=")[2] for line in head.split("\r\n") if line.lower().startswith("range:")), "")
         start, _, end = asked.partition("-")
-        body = GFF[int(start or 0) : int(end) + 1 if end else None]
-        length = f"Content-Length: {len(body)}"
+        body = OBJECT[int(start or 0) : int(end) + 1 if end else None]
+        length = [f"Content-Length: {len(body)}"] if "GET" in told_by else []
         left[0] -= 1
         status = "206 Partial Content" if asked else "200 OK"
-        return answer(body[: len(body) // 2] if left[0] >= 0 else body, length, status=status)
+        return answer(body[: len(body) // 2] if left[0] >= 0 else body, *length, status=status)
 
     return reply
 
 
-@pytest.mark.parametrize("at_once", [False, True], ids=["one stream", "in parts"])
-def test_s3_download_goes_on_where_the_connection_ended(
-    at_once: bool, bucket: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def fetch_object(bucket: Server, tmp_path: Path) -> bytes:
+    s3_download.S3DownloadNode._fetch_https_anonymous(f"{bucket.base}/reads.bin", tmp_path / "reads.bin")
+    return (tmp_path / "reads.bin").read_bytes()
+
+
+told_by = pytest.mark.parametrize("told_by", [("HEAD", "GET"), ("HEAD",), ("GET",)], ids=["both", "HEAD", "GET"])
+
+
+@told_by
+def test_s3_download_goes_on_where_the_connection_ended(told_by: tuple[str, ...], bucket: Server, tmp_path: Path) -> None:
+    bucket.answers = [_ranges(2, told_by)]
+    assert fetch_object(bucket, tmp_path) == OBJECT
+
+
+def test_s3_download_in_parts_goes_on_where_the_connection_ended(
+    bucket: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if at_once:
-        monkeypatch.setattr(s3_download, "PARALLEL_THRESHOLD_BYTES", 1)
+    monkeypatch.setattr(s3_download, "PARALLEL_THRESHOLD_BYTES", 1)
     bucket.answers = [_ranges(2)]
-    s3_download.S3DownloadNode._fetch_https_anonymous(f"{bucket.base}/genes.gff", tmp_path / "genes.gff")
-    assert (tmp_path / "genes.gff").read_bytes() == GFF
+    assert fetch_object(bucket, tmp_path) == OBJECT
 
 
-def test_s3_download_that_stays_short_is_an_error(bucket: Server, tmp_path: Path) -> None:
-    bucket.answers = [_ranges(99)]
-    with pytest.raises(BrokenDownload, match=f"of {len(GFF):,} bytes"):
-        s3_download.S3DownloadNode._fetch_https_anonymous(f"{bucket.base}/genes.gff", tmp_path / "genes.gff")
+@told_by
+def test_s3_download_that_stays_short_is_an_error(told_by: tuple[str, ...], bucket: Server, tmp_path: Path) -> None:
+    """One of the two answers names the length, and that is enough."""
+    bucket.answers = [_ranges(99, told_by)]
+    with pytest.raises(BrokenDownload, match=r"broke off after [\d,]+ of [\d,]+ bytes"):
+        fetch_object(bucket, tmp_path)
 
 
 def test_s3_download_begins_again_when_the_server_does_not_go_on(bucket: Server, tmp_path: Path) -> None:
-    """A server that sends the whole object instead of the rest must not have it put behind the first part."""
-    bucket.answers = [answer(b"", f"Content-Length: {len(GFF)}"), cut(), whole(), whole()]
-    s3_download.S3DownloadNode._fetch_https_anonymous(f"{bucket.base}/genes.gff", tmp_path / "genes.gff")
-    assert (tmp_path / "genes.gff").read_bytes() == GFF
+    """The whole object instead of the rest is not put behind the first part, even where the total would fit."""
+    bucket.answers = [answer(b"", f"Content-Length: {len(OBJECT)}"), QUARTER, QUARTER, _ranges(0)]
+    assert fetch_object(bucket, tmp_path) == OBJECT
+
+
+def test_s3_download_takes_no_start_of_the_object_for_a_later_part(bucket: Server, tmp_path: Path) -> None:
+    middle, part = len(OBJECT) // 2, tmp_path / "part"
+    bucket.answers = [QUARTER, _ranges(1), QUARTER, _ranges(0)]
+    with pytest.raises(ValueError, match="from its start"):
+        s3_download.S3DownloadNode._fetch_range_resumable(f"{bucket.base}/reads.bin", middle, len(OBJECT) - 1, part)
+    s3_download.S3DownloadNode._fetch_range_resumable(f"{bucket.base}/reads.bin", middle, len(OBJECT) - 1, part)
+    assert part.read_bytes() == OBJECT[middle:]
+
+
+def test_s3_download_drops_an_object_that_was_replaced_by_a_longer_one(bucket: Server, tmp_path: Path) -> None:
+    bucket.answers = [answer(b"", f"Content-Length: {len(OBJECT)}"), whole(OBJECT + b"more"), _ranges(0)]
+    assert fetch_object(bucket, tmp_path) == OBJECT
 
 
 # Programs, and the sources of tool descriptions

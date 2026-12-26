@@ -11,7 +11,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from bionodulo.core.downloads import broke_off
+from bionodulo.core.downloads import broke_off, pieces
 from bionodulo.core.paths import step_path, step_path_refusal
 from bionodulo.execution.errors import NodeError
 
@@ -273,9 +273,14 @@ class S3DownloadNode(S3BaseNode):
     ) -> None:
         """Fetch a range with per-stream retry and byte-level resume.
 
-        A connection can end early without an error, so the size decides
-        whether the range is there. Without an *end* it is that of the *whole*
-        object, None when the server did not name it.
+        A connection can end early without an error, so each answer is
+        compared with the length it announces, and what is there with the size
+        of the range. Without an *end* that is the size of the *whole* object,
+        None when the server did not name it.
+
+        An answer other than 206 is the object from its start, whatever was
+        asked for. It must not be put behind an earlier part: the total could
+        fit all the same.
 
         Large cross-continent transfers stall momentarily; a single
         socket timeout on a multi-GB stream must not kill the whole
@@ -302,20 +307,19 @@ class S3DownloadNode(S3BaseNode):
                     else ({"Range": f"bytes={resume_start}-"} if offset > 0 else {})
                 )
                 request = urllib.request.Request(url, headers=headers)
-                with urllib.request.urlopen(request, timeout=300) as resp, open(
-                    destination, "ab" if offset > 0 else "wb"
-                ) as out:
-                    while True:
-                        block = resp.read(1024 * 1024)
-                        if not block:
-                            break
-                        out.write(block)
+                with urllib.request.urlopen(request, timeout=300) as resp:
+                    goes_on = resp.status == 206
+                    if start and not goes_on:
+                        raise ValueError("The server sent the file from its start instead of the part that was asked for")
+                    with open(destination, "ab" if offset and goes_on else "wb") as out:
+                        for block in pieces(resp, url):
+                            out.write(block)
                 held = os.path.getsize(destination)
                 if wanted is None or held == wanted:
                     return
                 if held < wanted:
                     raise broke_off(url, held, wanted)
-                os.unlink(destination)  # The object was replaced meanwhile, or the server began again at its start.
+                os.unlink(destination)  # The object was replaced meanwhile, or the server does not know ranges.
                 raise ValueError(f"{held:,} bytes came instead of {wanted:,}")
             except Exception:
                 if attempt == cls.RANGE_MAX_RETRIES - 1:

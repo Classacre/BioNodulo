@@ -454,6 +454,8 @@ async def test_s3_download_anonymous_https_fallback_without_aws_cli(
     monkeypatch.setattr(mod.shutil, "which", lambda name: None)
 
     class FakeResponse:
+        status = 200
+
         def __init__(self, chunks: list[bytes]) -> None:
             self._chunks = list(chunks)
             self.headers = {"Content-Length": str(sum(len(c) for c in chunks))}
@@ -515,9 +517,10 @@ async def test_s3_download_anonymous_large_object_uses_parallel_ranges(
     blob = bytes(range(256)) * 8192  # 2 MiB fake object
 
     class FakeResponse:
-        def __init__(self, data: bytes) -> None:
+        def __init__(self, data: bytes, status: int) -> None:
             self._data = data
-            self.headers = {"Content-Length": str(len(blob))}
+            self.status = status
+            self.headers = {"Content-Length": str(len(data))}
 
         def read(self, size: int = -1) -> bytes:
             data, self._data = self._data, b""
@@ -535,9 +538,9 @@ async def test_s3_download_anonymous_large_object_uses_parallel_ranges(
         rng = getattr(req.headers, "get", lambda *_: None)("Range")
         ranges_requested.append(rng)
         if rng is None:
-            return FakeResponse(blob)
+            return FakeResponse(blob, 200)
         start_s, end_s = rng.replace("bytes=", "").split("-")
-        return FakeResponse(blob[int(start_s) : int(end_s) + 1])
+        return FakeResponse(blob[int(start_s) : int(end_s) + 1], 206)
 
     monkeypatch.setattr(mod.urllib.request, "urlopen", fake_urlopen)
 

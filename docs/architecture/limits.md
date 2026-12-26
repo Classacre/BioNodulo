@@ -55,8 +55,10 @@ plain. When you remove a limit, take its line out; when you find one, write it h
 - A file that a person copied and that is not packed, or is packed with zstd, is taken as it is. Compare its size with the original.
 - A download is compared with the length that the server announces ([how](result-cache.md#downloads-that-break-off)). Without one, which is
   rare, only a packed file shows that it broke off.
-- Of what a version before this check downloaded, a plain `.tar` archive that broke off between two of its files is not noticed, nor a result
-  of S3 Download without the AWS CLI. Delete `.bionodulo/url_cache` in the workspace, or force the step, when in doubt.
+- Of what a version before this check downloaded, these are not noticed: a plain `.tar` archive that broke off between two of its files, a
+  `.gz` file that was unpacked on arrival and broke off exactly between two of its parts, example data that is unpacked (the same) or gets
+  renamed columns (the two tables of `deseq2`, wherever they broke off), and a result of S3 Download without the AWS CLI. Delete
+  `.bionodulo/url_cache` in the workspace, or force the step, when in doubt.
 - In a folder with more than 200,000 files not every packed file is looked at. The log of the step says so.
 
 ## Stored results
