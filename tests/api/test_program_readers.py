@@ -25,11 +25,13 @@ from tests.support.printing_step import (
     PARAMETER,
     PASSWORD,
     REGISTRY,
+    RESUMED,
     SECRETS,
     STORED_KEY,
     VARIABLE,
     VARIABLE_KEY,
     nested_workflow,
+    run_from_a_checkpoint,
     shows,
     workflow,
 )
@@ -154,6 +156,23 @@ def test_a_program_reads_no_password_of_a_workflow_that_a_step_runs(app: SimpleN
             lines = _messages(_get(app, f"/api/runs/{run_id}/logs", **PROGRAM))
             assert [line for line in lines if shows(line)] == [] and shows("\n".join(lines)) == [], run_id
             assert ("plain *** end" in lines) is (run_id in printing)
+
+
+@pytest.mark.parametrize("how", RESUMED)
+def test_a_program_reads_no_password_of_the_run_whose_checkpoint_a_run_started_from(app: SimpleNamespace, how: str) -> None:
+    """The restored step hands on what the earlier run printed."""
+    run_id = app.http.portal.call(run_from_a_checkpoint, app.queue, app.root, how)
+    person = _get(app, f"/api/runs/{run_id}")
+    statuses = [status["status"] for status in person["node_statuses"]]
+    assert (statuses[0], statuses[-1]) == ("resumed", "failed")
+    assert shows(json.dumps(person["result"], ensure_ascii=False)) == [PASSWORD, PARAMETER]
+    restarted = RunQueue(executor=app.queue.executor, store=app.queue._store)
+
+    for queue in (app.queue, restarted):
+        app.http.app.state.run_queue = queue
+        for path in (f"/api/runs/{run_id}/logs", f"/api/runs/{run_id}", "/api/history", "/api/queue"):
+            assert shows(json.dumps(_get(app, path, **PROGRAM), ensure_ascii=False)) == [], path
+    assert "reached *** and *** by host" in json.dumps(_get(app, f"/api/runs/{run_id}/logs", **PROGRAM))
 
 
 def test_no_known_value_is_written_down_on_its_way(app: SimpleNamespace, caplog: pytest.LogCaptureFixture) -> None:

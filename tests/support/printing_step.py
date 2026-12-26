@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, quote_plus
 
+from bionodulo.execution.checkpoints import CheckpointManifest
+from bionodulo.execution.queue import RunQueue
 from tests.support.builtin_registry import builtin_node_class
 from tests.support.executor_doubles import StubRegistry
 
@@ -88,9 +90,35 @@ class RefusedStep(PrintingStep):
         return f"refused {token} and {password} by host"
 
 
+class HandingOnStep(PrintingStep):
+    """Finishes, and hands its password and its token on to the next step."""
+
+    NODE_ID = "handing_on_step"
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("text",)
+
+    async def run(self, password: str = "", token: str = "", **_: Any) -> Any:
+        return (f"reached {token} and {password} by host",)
+
+
+class QuotingStep:
+    """Fails, and quotes what it was given."""
+
+    NODE_ID = "quoting_step"
+    RETURN_NAMES = ("done",)
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {"text": ("STRING", {"default": ""})}, "optional": {}, "hidden": {}}
+
+    async def run(self, text: str = "", **_: Any) -> Any:
+        raise RuntimeError(f"no use for {text}")
+
+
 REGISTRY = StubRegistry({
     "printing_step": PrintingStep, "refused_step": RefusedStep,
-    "sub_workflow": builtin_node_class("sub_workflow"), "foreach": builtin_node_class("foreach"),
+    "handing_on_step": HandingOnStep, "quoting_step": QuotingStep,
+    **{name: builtin_node_class(name) for name in ("sub_workflow", "foreach", "checkpoint")},
 })
 
 
@@ -139,3 +167,42 @@ def nested_workflow(folder: Path, where: str) -> dict[str, Any]:
     elif where == "a subgraph":
         outer["nodes"] = [{"id": "group", "type": "subgraph", "params": {"workflow": {"nodes": outer["nodes"], "edges": []}}}]
     return outer
+
+
+RESUMED = ("a changed password", "a retry", "a start after a start")
+"""How a run can come to start from the checkpoint of an earlier run that knew other passwords."""
+
+
+async def run_from_a_checkpoint(queue: RunQueue, folder: Path, how: str) -> str:
+    """The id of a run that fails on what an earlier run printed: its own steps were never given PASSWORD or PARAMETER."""
+    steps = [
+        {"id": "say", "type": "handing_on_step", "params": {"password": PASSWORD, "token": "{{ db_password }}"}},
+        {"id": "keep", "type": "checkpoint", "params": {}}, {"id": "keep_on", "type": "checkpoint", "params": {}},
+        {"id": "use", "type": "quoting_step", "params": {}},
+    ]
+    outer = {**workflow(), "nodes": steps, "edges": [
+        {"source_node": "say", "source_output": "text", "target_node": "keep", "target_input": "input"},
+        {"source_node": "keep", "source_output": "passthrough", "target_node": "keep_on", "target_input": "input"},
+        {"source_node": "keep_on", "source_output": "passthrough", "target_node": "use", "target_input": "text"},
+    ]}
+    if how == "a retry":
+        # The password is typed into a workflow that the first step runs. The new run does not run that step again.
+        (folder / "inner.json").write_text(json.dumps({**workflow(), "nodes": steps[:1]}), encoding="utf-8")
+        steps[0] = {"id": "say", "type": "sub_workflow", "params": {
+            "workflow_path": str(folder / "inner.json"), "inputs": json.dumps({"db_password": PARAMETER})}}
+        outer["edges"][0]["source_output"] = "outputs"
+    await queue.submit(outer, run_id="r3", options=OPTIONS)
+    await queue.drain()
+    if how == "a retry":
+        run_id = await queue.retry("r3")
+        await queue.drain()
+        return run_id
+    say = {**steps[0], "params": {"password": "ffff-5555-ffff", "token": "{{ db_password }}"}}
+    changed = {**outer, "nodes": [say, *steps[1:]]}
+    starts = [("r3", "keep", "r4"), ("r4", "keep_on", "r5")]
+    for earlier, checkpoint, run_id in starts if how == "a start after a start" else starts[:1]:
+        await queue.submit(changed, run_id=run_id, options={
+            "parameters": {"db_password": "gggg-6666-gggg"},
+            "resume_checkpoint": CheckpointManifest(folder).resolve(run_id=earlier, node_id=checkpoint)})
+        await queue.drain()
+    return run_id

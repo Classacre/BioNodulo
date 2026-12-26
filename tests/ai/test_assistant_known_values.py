@@ -28,12 +28,14 @@ from tests.support.printing_step import (
     PARAMETER,
     PASSWORD,
     REGISTRY,
+    RESUMED,
     SECRETS,
     STORED_KEY,
     VARIABLE,
     VARIABLE_KEY,
     PrintingStep,
     nested_workflow,
+    run_from_a_checkpoint,
     shows,
     workflow,
 )
@@ -119,6 +121,40 @@ async def test_the_model_reads_no_password_of_a_workflow_that_a_step_runs(ctx: T
 
         assert shows(read) == [], (tool, arguments)
         assert "plain *** end" in read or tool != "read_run_logs" or arguments.get("tail") or arguments["run_id"] != inner[-1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", RESUMED)
+async def test_the_model_reads_no_password_of_the_run_whose_checkpoint_a_run_started_from(
+    ctx: ToolContext, tmp_path: Path, how: str
+) -> None:
+    """The restored step hands on what the earlier run printed."""
+    run_id = await run_from_a_checkpoint(ctx.run_queue, tmp_path, how)
+    printed = False
+    for tool, arguments in (
+        ("get_run_status", {"run_id": run_id}), ("get_run_events", {"run_id": run_id}), ("explain_last_failure", {}),
+        ("read_run_logs", {"run_id": run_id}), ("read_workspace_file", {"path": f"runs/{run_id}/run_metadata.json"}),
+    ):
+        turn = ToolContext(workflow={}, settings=ctx.settings, run_queue=ctx.run_queue)
+        result = await aexecute_tool(tool, arguments, turn)
+        assert result["status"] == "ok", result
+        printed |= shows(json.dumps(result["result"], ensure_ascii=False)) == [PASSWORD, PARAMETER]
+
+        assert shows(json.dumps(tool_result_for_model(tool, result["result"], turn), ensure_ascii=False)) == [], tool
+    assert printed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("named", [None, 5, ["r1"], "", "gone", "..", "r1\0", "r9"], ids=range(8))
+async def test_a_checkpoint_that_names_no_run_of_the_history_keeps_nothing_else_from_being_known(
+    ctx: ToolContext, monkeypatch: pytest.MonkeyPatch, named: Any
+) -> None:
+    """The request for a run can bring any description of a checkpoint, also one that names the run itself."""
+    run = SimpleNamespace(workflow=workflow(), options={**OPTIONS, "resume_checkpoint": {"run_id": named}})
+    find = ctx.run_queue._find
+    monkeypatch.setattr(ctx.run_queue, "_find", lambda run_id: run if run_id == "r9" else find(run_id))
+
+    assert ctx.run_queue.credentials_of("r9") == {PASSWORD, PARAMETER}
 
 
 def test_a_run_is_asked_again_when_the_turn_reads_it_again() -> None:

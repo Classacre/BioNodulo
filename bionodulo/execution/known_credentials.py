@@ -3,10 +3,11 @@
 :class:`bionodulo.core.known_values.KnownValues` hides them by their value in
 what the assistant's model or an MCP program reads. A Sub-Workflow step starts
 a run of another workflow, which the queue does not list: its credentials are
-read from the workflow the step wrote into its folder before it began. Not
-known are a password that reaches a step over a link from another step or in a
-file, one a program makes itself, and what was typed into a run that is no
-longer in the history.
+read from the workflow the step wrote into its folder before it began. A run
+that started from a checkpoint names the run that wrote it, whose credentials
+count too. Not known are a password that reaches a step over a link from
+another step or in a file, one a program makes itself, and what was typed into
+a run that is no longer in the history.
 """
 
 from __future__ import annotations
@@ -62,6 +63,13 @@ def run_and_those_around(run_id: str) -> list[str]:
     return [run_id[: part.start()] for part in re.finditer(f"(?={_STARTED_BY})", run_id)] + [run_id]
 
 
+def resumed_from(options: dict[str, Any]) -> str:
+    """The id of the run whose checkpoint a run with these options started from, or "" when they name none."""
+    checkpoint = options.get("resume_checkpoint")
+    run_id = checkpoint.get("run_id") if isinstance(checkpoint, dict) else None
+    return run_id if isinstance(run_id, str) else ""
+
+
 def starts_runs(workflow: Any) -> bool:
     """Whether a step of this workflow, at any depth, may be a Sub-Workflow."""
     return _SUB_WORKFLOW in json.dumps(workflow, default=str)
@@ -92,12 +100,16 @@ def _prepared_workflows(runs: Path, run_id: str) -> Iterator[str]:
     # An inner run is named by its steps, with blanks and accents too and at any length. No id leads out of the folder.
     if run_id in {"", ".."} or Path(run_id).name != run_id:
         return
-    for place, _, files in os.walk(runs / run_id):
-        if _PREPARED_WORKFLOW in files:
-            try:
-                yield Path(place, _PREPARED_WORKFLOW).read_text(encoding="utf-8")
-            except (OSError, ValueError):
-                continue
+    try:
+        folders = [place for place, _, files in os.walk(runs / run_id) if _PREPARED_WORKFLOW in files]
+    except ValueError:
+        # The id holds a character that no name of a folder can have.
+        return
+    for place in folders:
+        try:
+            yield Path(place, _PREPARED_WORKFLOW).read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            continue
 
 
 def application_credentials(settings: Any, settings_manager: Any = None) -> set[str]:
