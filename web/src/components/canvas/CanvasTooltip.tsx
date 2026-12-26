@@ -18,6 +18,7 @@ import { missingToolsOf } from '../../features/issues/issuesStore';
 import { getSetting } from '../../settings/store';
 import type { InputSpec, NodeMetadata } from '../../types';
 import { gathersLinks } from '../../utils/inputLinks';
+import { choiceText } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
 import { textColorOn, typeColor } from '../../utils/typeColors';
 import { TooltipBubble } from '../ui/Tooltip';
@@ -47,9 +48,9 @@ function firstLine(text: string | undefined): string | undefined {
   return line.length > DESCRIPTION_CHARS ? `${line.slice(0, DESCRIPTION_CHARS - 1).trimEnd()}…` : line;
 }
 
-function shown(value: unknown): string | undefined {
+function shown(value: unknown, spec: InputSpec | undefined): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
-  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return typeof value === 'object' ? JSON.stringify(value) : choiceText(spec, value);
 }
 
 /** A data type as people say it: the plain ones in words, a format by its name ("FASTQ list"). */
@@ -145,7 +146,7 @@ export function describeCanvasTarget(element: HTMLElement, lookup: CanvasLookup,
   // The label as the node shows it, whole, which a narrow node may cut short.
   const label = paramLabel(key, spec);
   const description = firstLine(spec?.description || spec?.tooltip);
-  const fallback = shown(spec?.default);
+  const fallback = shown(spec?.default, spec);
   const range = spec?.min !== undefined && spec?.max !== undefined ? t('canvas.tooltip.range', { min: spec.min, max: spec.max })
     : spec?.min !== undefined ? t('canvas.tooltip.atLeast', { min: spec.min })
     : spec?.max !== undefined ? t('canvas.tooltip.atMost', { max: spec.max })

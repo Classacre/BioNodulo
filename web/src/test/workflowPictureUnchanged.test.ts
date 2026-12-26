@@ -11,14 +11,30 @@ import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
 import { BUILT_IN_PALETTES, completePalette } from '../state/palettes';
 import { TEMPLATE_CARD_SHOWN_SCALE, getOrRenderTemplateThumbnail } from '../state/templateThumbnails';
 import type { Workflow, WorkflowEdge, WorkflowNode } from '../types';
+import { NODE_TEXT_LINE_H, takesLines } from '../utils/nodeLayout';
 import { resolveNodeOutputs } from '../utils/nodeOutputs';
 import { workflowPicture } from '../utils/workflowPicture';
 import { estimateNodeHeight, renderRecentThumbnail, renderWorkflowThumbnail, type ThumbnailTheme } from '../utils/workflowThumbnail';
 import * as before from './helpers/workflowThumbnailBeforeCp111';
 
 const catalogue = normalizeObjectInfo(rawMetadata);
-const templates = Object.entries(import.meta.glob<Workflow>('../../../templates/*.json', { eager: true, import: 'default' }))
+
+/**
+ * The workflow with each list in a field for several values as one text. Such
+ * a list has stood one value on each line since, so its node is taller now
+ * (the last test here); everything else is compared as it is shipped.
+ */
+function listsAsText(workflow: Workflow): Workflow {
+  const asText = ({ type, params }: WorkflowNode) => Object.fromEntries(Object.entries(params ?? {}).map(([key, value]) => {
+    const spec = catalogue[type]?.input_types?.required?.[key] ?? catalogue[type]?.input_types?.optional?.[key];
+    return [key, spec && takesLines(spec) && Array.isArray(value) ? value.join(', ') : value];
+  }));
+  return { ...workflow, nodes: workflow.nodes.map(node => ({ ...node, params: asText(node) })) };
+}
+
+const shipped = Object.entries(import.meta.glob<Workflow>('../../../templates/*.json', { eager: true, import: 'default' }))
   .map(([path, workflow]) => [path.split('/').at(-1)!.replace(/\.json$/, ''), workflow] as const);
+const templates = shipped.map(([id, workflow]) => [id, listsAsText(workflow)] as const);
 
 /** `count` nodes of the catalogue in a grid, 300 x 360 px apart, linked in a chain. */
 function grid(count: number): Workflow {
@@ -59,6 +75,16 @@ describe('what the rows of a picture leave as it was', () => {
       const node: WorkflowNode = { id: 'n', type, position: [0, 0], params: {} };
       expect(estimateNodeHeight(node, meta, []), type).toBe(before.estimateNodeHeight(node, meta, []));
     }
+  });
+
+  it('is taller only where a shipped template holds a list of several values: by a line for each further one', () => {
+    const taller = shipped.flatMap(([name, workflow]) => workflow.nodes.flatMap(node => {
+      const linked = workflow.edges.filter(edge => edge.to.node === node.id).map(edge => edge.to.input);
+      const meta = catalogue[node.type] ?? node.node_info ?? null;
+      const more = estimateNodeHeight(node, meta, linked) - before.estimateNodeHeight(node, meta, linked);
+      return more ? [[name, node.type, more]] : [];
+    }));
+    expect(taller).toEqual([['metabolomics_lcms_pipeline', 'xcms_retention_correction', NODE_TEXT_LINE_H]]);
   });
 
   it.each(workflows)('draws the same recent card of %s, with and without the catalogue', (_, workflow) => {

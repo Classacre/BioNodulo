@@ -351,14 +351,23 @@ export default function TemplatesPanel({
     });
   };
 
-  // Enter loads the first card in the current order, like clicking it.
+  // Enter loads the first card in the current order, like clicking it. Pressed
+  // on a search while the list is still loading, it counts once the list is
+  // there, unless the text has changed or the focus has left by then.
+  const enterWaits = useRef(false);
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+    if (loading) enterWaits.current = filter.trim() !== '';
     const first = shownInOrder[0];
     if (loading || !first) return;
     event.preventDefault();
     loadTemplate(first.template);
   };
+  useEffect(() => {
+    if (loading || !enterWaits.current) return;
+    enterWaits.current = false;
+    if (shownInOrder.length > 0) loadTemplate(shownInOrder[0].template);
+  });
 
   return (
     <Dialog
@@ -381,7 +390,8 @@ export default function TemplatesPanel({
               className="palette-search node-search-input"
               placeholder={t('templates.searchPlaceholder')}
               value={filter}
-              onChange={e => setFilter(e.target.value)}
+              onChange={e => { enterWaits.current = false; setFilter(e.target.value); }}
+              onBlur={() => { enterWaits.current = false; }}
               onKeyDown={handleSearchKeyDown}
               aria-label={t('templates.searchAria')}
             />

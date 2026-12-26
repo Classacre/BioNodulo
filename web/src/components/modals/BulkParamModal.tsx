@@ -10,23 +10,29 @@
 // We deliberately omit the per-spec widget rendering and use a plain text
 // input: the node body already handles type-aware UI when editing one node at
 // a time, and the bulk path is for quick "set --threads 8 across these 6
-// aligners" jobs where a text input is good enough. What the text means is the
-// declared input's business on each node (features/modals/bulkParams.ts). A
+// aligners" jobs where a text input is good enough: a box with a line for each
+// value where the nodes take several, and with the names suggested where a step
+// names its choices, which nobody can know by their stored values. What the
+// text means is the declared input's business on each node
+// (features/modals/bulkParams.ts). A
 // field typed in and emptied again unsets the parameter, as emptying it on the
 // node does, and says so; a text that is no value for one of the nodes gets
 // its reason under the field, and nothing is applied until it is right. A
 // parameter that a link feeds on some of the nodes is not changed there, and
 // says so; one that a link feeds on all of them is not offered.
 
-import { useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState, type ChangeEvent, type FocusEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Dialog } from '../ui/Dialog';
 import {
-  sharedParams, typedErrorText, typedTogether, type BulkParam, type TypedValue,
+  sharedParams, typedErrorText, typedTogether, type BulkField, type BulkParam, type TypedValue,
 } from '../../features/modals/bulkParams';
 import type { BulkParamChange } from '../../features/modals/useBulkParamApply';
 import type { ObjectInfo, WorkflowNode } from '../../types';
+import { gathersLinks } from '../../utils/inputLinks';
+import { choiceText } from '../../utils/nodeLayout';
+import { severalText } from '../../utils/paramValidation';
 import '../../i18n/locales/en-surfaces/paramBulk';
 
 interface BulkParamModalProps {
@@ -40,15 +46,16 @@ interface BulkParamModalProps {
 
 const NONE_LINKED: ReadonlySet<string> = new Set();
 
-function describeValue(value: unknown): string {
-  if (value === undefined || value === null || value === '') return '';
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
+function describeValue({ current, spec }: BulkField): string {
+  if (current === undefined || current === null || current === '') return '';
+  if (gathersLinks(spec)) return severalText(current);
+  if (typeof current === 'object') return JSON.stringify(current);
+  return choiceText(spec, current);
 }
 
 /** What the field shows before anything is typed: the value the nodes have in common, or that they differ. */
 function placeholderOf({ fields }: BulkParam, t: TFunction): string {
-  const shown = fields.map(field => describeValue(field.current));
+  const shown = fields.map(describeValue);
   if (shown.some(text => text !== shown[0])) return t('paramBulk.variesPlaceholder');
   const unset = fields.every(field => field.optional && (field.current === undefined || field.current === null));
   return unset ? t('canvas.field.useToolDefault') : shown[0];
@@ -104,7 +111,8 @@ export default function BulkParamModal({ nodes, objectInfo, linked = NONE_LINKED
     const wrong = edited.find(param => reasons.get(param.key));
     if (wrong) {
       settle(edited.map(param => param.key));
-      Array.from(listRef.current?.querySelectorAll('input') ?? []).find(input => input.name === wrong.key)?.focus();
+      Array.from(listRef.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea') ?? [])
+        .find(input => input.name === wrong.key)?.focus();
       return;
     }
     onApply(edited.map(({ key }) => ({
@@ -147,6 +155,27 @@ export default function BulkParamModal({ nodes, objectInfo, linked = NONE_LINKED
             const touched = isTouched(key);
             const reason = settled.has(key) ? reasons.get(key) ?? null : null;
             const reasonId = `${id}-${index}`;
+            const several = param.fields.some(({ spec }) => gathersLinks(spec));
+            const named = param.fields.every(({ spec }) => spec?.option_labels) ? param.fields[0].spec : undefined;
+            const described = [reason && reasonId, several && `${reasonId}-hint`].filter(Boolean).join(' ');
+            const props = {
+              id: `${reasonId}-field`,
+              name: key,
+              autoComplete: 'off',
+              spellCheck: false,
+              className: 'text-input',
+              value: drafts[key] ?? '',
+              placeholder: touched ? t('paramBulk.clearedPlaceholder') : placeholderOf(param, t),
+              'aria-invalid': reason ? true : undefined,
+              'aria-describedby': described || undefined,
+              onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+                const text = e.target.value;
+                setDrafts(prev => ({ ...prev, [key]: text }));
+              },
+              // On the way to a button the row must not grow under the pointer; Apply shows the reasons itself.
+              onBlur: (e: FocusEvent) => { if (touched && !(e.relatedTarget instanceof HTMLButtonElement)) settle([key]); },
+              style: { width: '100%', minWidth: 0, boxSizing: 'border-box', ...(reason ? { borderColor: 'var(--danger)' } : {}) } as const,
+            };
             return (
               <div
                 key={key}
@@ -155,22 +184,13 @@ export default function BulkParamModal({ nodes, objectInfo, linked = NONE_LINKED
                 <label htmlFor={`${reasonId}-field`} style={{ minWidth: 0 }}>
                   <code style={{ fontSize: 12, color: 'var(--text)', overflowWrap: 'anywhere' }}>{key}</code>
                 </label>
-                <input
-                  id={`${reasonId}-field`}
-                  name={key}
-                  type="text"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="text-input"
-                  value={drafts[key] ?? ''}
-                  placeholder={touched ? t('paramBulk.clearedPlaceholder') : placeholderOf(param, t)}
-                  aria-invalid={reason ? true : undefined}
-                  aria-describedby={reason ? reasonId : undefined}
-                  onChange={e => { const text = e.target.value; setDrafts(prev => ({ ...prev, [key]: text })); }}
-                  // On the way to a button the row must not grow under the pointer; Apply shows the reasons itself.
-                  onBlur={e => { if (touched && !(e.relatedTarget instanceof HTMLButtonElement)) settle([key]); }}
-                  style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', ...(reason ? { borderColor: 'var(--danger)' } : {}) }}
-                />
+                {several ? <textarea {...props} rows={(props.value || props.placeholder).split('\n').length} wrap="off" />
+                  : <input {...props} type="text" list={named && `${reasonId}-names`} />}
+                {named && (
+                  <datalist id={`${reasonId}-names`}>
+                    {named.options?.map(option => <option key={option} value={choiceText(named, option)} />)}
+                  </datalist>
+                )}
                 {touched ? (
                   <button
                     type="button"
@@ -180,6 +200,11 @@ export default function BulkParamModal({ nodes, objectInfo, linked = NONE_LINKED
                   >×</button>
                 ) : <span />}
                 {reason && <span id={reasonId} role="alert" className="bio-field-error" style={{ gridColumn: '2 / 3' }}>{reason}</span>}
+                {several && (
+                  <span id={`${reasonId}-hint`} style={{ gridColumn: '2 / 3', fontSize: 11, color: 'var(--muted)' }}>
+                    {t('canvas.field.severalValues')}
+                  </span>
+                )}
                 {param.linked.length > 0 && (
                   <span style={{ gridColumn: '2 / 3', fontSize: 11, color: 'var(--muted)', overflowWrap: 'anywhere' }}>
                     {t('paramBulk.linkedOn', { nodes: param.linked.join(', ') })}

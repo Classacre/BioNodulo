@@ -1425,7 +1425,11 @@ class _CawlignContract(ToolsIUCCommandContract):
                     {
                         "default": "BLOSUM62",
                         "options": cls.BUILTIN_MATRIX_OPTIONS,
-                        "description": "Built-in scoring matrix name or custom matrix file",
+                        "options_when": {"scoring_matrix_source": ["builtin"]},
+                        "description": (
+                            "One of cawlign's own matrices when scoring_matrix_source is builtin; "
+                            "your matrix file when it is history"
+                        ),
                     },
                 ),
                 "local_alignment": ("STRING", {"default": "trim", "options": cls.LOCAL_ALIGNMENT_OPTIONS}),

@@ -207,6 +207,24 @@ def test_cawlign_renders_history_reference_custom_matrix_flags_and_validates() -
     )
 
 
+def test_cawlign_takes_its_own_matrices_or_a_matrix_file() -> None:
+    node_class = _node_class("cawlign")
+
+    # The editor offers the names as the only choices while scoring_matrix_source is builtin, and a file field otherwise.
+    spec = node_class.INPUT_TYPES()["optional"]["scoring_matrix"][1]
+    assert spec["options_when"] == {"scoring_matrix_source": ["builtin"]}
+    assert spec["options"] == ["BLOSUM62", "HIV_BETWEEN_F", "NUC4.4"]
+
+    own = {"fasta": "query.fa", "scoring_matrix_source": "history", "scoring_matrix": "/data/own.mat", "output": "/work/cawlign"}
+    assert node_class.VALIDATE_INPUTS(own) is True
+    assert " -s /data/own.mat " in node_class.render_command(own)
+    assert node_class.VALIDATE_INPUTS({**own, "scoring_matrix_source": "builtin"}) == (
+        "scoring_matrix must be one of for codon: BLOSUM62, HIV_BETWEEN_F"
+    )
+    protein = {**own, "datatype": "protein", "reference_source": "history", "reference_history": "/data/ref.fa"}
+    assert node_class.VALIDATE_INPUTS(protein) is True
+
+
 def test_cialign_renders_alignment_cleaning_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("cialign")
     info = shared_builtin_registry().object_info()["cialign"]

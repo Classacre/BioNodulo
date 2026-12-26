@@ -21,6 +21,8 @@ export interface InputSpec {
   type: string;
   default?: unknown;
   options?: Array<string | number>;
+  /** What the step calls its choices, by the stored value as text (choiceText in utils/nodeLayout.ts). */
+  option_labels?: Record<string, string>;
   tooltip?: string;
   description?: string;
   min?: number;

@@ -11,6 +11,8 @@ import { fieldOf, isLinked, linkedInputs, paramKeys, typedErrorText, typedTogeth
 import { cloudConfigAtom, computeSpecAtom } from '../../state/appAtoms';
 import type { ObjectInfo, Workflow, WorkflowNode, WorkflowParameter } from '../../types';
 import { specCreditsPerHour, specLabel } from '../../utils/computeSpec';
+import { gathersLinks } from '../../utils/inputLinks';
+import { choiceText } from '../../utils/nodeLayout';
 import { isBlankValue } from '../../utils/paramValidation';
 import { coerceWorkflowParameterInput } from '../../utils/workflowParameters';
 import { logError } from '../../state/logging';
@@ -64,38 +66,30 @@ function detectDelimiter(line: string): ',' | '\t' {
   return tabs > commas ? '\t' : ',';
 }
 
-function splitLineRespectingQuotes(line: string, delimiter: string): string[] {
-  const out: string[] = [];
-  let buf = '';
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        buf += '"';
-        i += 1;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (ch === delimiter && !inQuotes) {
-      out.push(buf);
-      buf = '';
-    } else {
-      buf += ch;
-    }
+/**
+ * The cells of a sheet, row by row. Double quotes around a whole cell enclose
+ * it: it can hold the delimiter, line breaks and, doubled, a quote. Any other
+ * quote is part of the text.
+ */
+function cellsOf(text: string, delimiter: ParsedSheet['delimiter']): string[][] {
+  const cell = new RegExp(` *"([^"]*(?:""[^"]*)*)" *(?=[${delimiter}\\n]|$)|[^${delimiter}\\n]*`, 'y');
+  const rows: string[][] = [[]];
+  for (let at = 0; at <= text.length; at += 1) {
+    cell.lastIndex = at;
+    const [whole, quoted] = cell.exec(text) ?? [''];
+    rows[rows.length - 1].push((quoted?.replace(/""/g, '"') ?? whole).trim());
+    at += whole.length;
+    if (text[at] === '\n') rows.push([]);
   }
-  out.push(buf);
-  return out.map(cell => cell.trim());
+  return rows;
 }
 
 function parseSheet(text: string): ParsedSheet | null {
-  const lines = text.replace(/\r\n?/g, '\n').split('\n').filter(line => line.trim().length > 0);
-  if (lines.length === 0) return null;
-  const delimiter = detectDelimiter(lines[0]);
-  const headers = splitLineRespectingQuotes(lines[0], delimiter);
-  if (headers.length === 0) return null;
-  const rows = lines.slice(1).map(line => splitLineRespectingQuotes(line, delimiter));
-  return { delimiter, headers, rows };
+  const sheet = text.replace(/\r\n?/g, '\n');
+  const delimiter = detectDelimiter(sheet.split('\n').find(line => line.trim()) ?? '');
+  // An empty line is no row; one of commas only is.
+  const [headers, ...rows] = cellsOf(sheet, delimiter).filter(row => row.some(Boolean) || (delimiter === ',' && row.length > 1));
+  return headers ? { delimiter, headers, rows } : null;
 }
 
 function nodeLabel(node: WorkflowNode): string {
@@ -126,7 +120,8 @@ function needsText({ spec, optional }: BulkField): boolean {
  * column sets, by that input's declaration and together with the other cells
  * of the row (features/modals/bulkParams.ts), never by what the workflow holds
  * there. An empty cell unsets the parameter, as emptying its field does; of a
- * workflow parameter it is no override.
+ * workflow parameter it is no override. A cell beyond the last column is
+ * refused: a comma that is not in quotes has moved the values of the row.
  */
 function runsOf(
   { headers, rows }: ParsedSheet, columnMap: Record<number, string>, workflow: Workflow, objectInfo: ObjectInfo, namePrefix: string, t: TFunction,
@@ -160,6 +155,10 @@ function runsOf(
         refuse(column, err instanceof Error ? err.message : String(err));
       }
     }
+    row.slice(headers.length).forEach((text, place) => {
+      const index = headers.length + place;
+      if (text) refuse({ index, header: t('batchSampleSheet.columnFallback', { index: index + 1 }) }, t('batchSampleSheet.extraCell'));
+    });
     const nodes = workflow.nodes.map(node => {
       const given = (fieldColumns.get(node.id) ?? []).map(column => ({ ...column, text: row[column.index] ?? '' }));
       if (given.length === 0) return node;
@@ -276,6 +275,18 @@ export default function BatchSampleSheetModal({ workflow, objectInfo = NO_CATALO
     }
     return options;
   }, [t, settable, workflow.parameters]);
+
+  /** What a person cannot know about the cells of a column: how to give several values, and what the step calls its choices. */
+  const columnHints = (mapping: string | undefined): string[] => {
+    const [nodeId, key] = (mapping ?? '').split('::');
+    const node = key ? workflow.nodes.find(({ id }) => id === nodeId) : undefined;
+    const spec = node && fieldOf(node, key, objectInfo).spec;
+    return [
+      ...(gathersLinks(spec) ? [t('batchSampleSheet.severalValues')] : []),
+      ...(spec?.option_labels && spec.options
+        ? [t('batchSampleSheet.choices', { options: spec.options.map(option => choiceText(spec, option)).join(', ') })] : []),
+    ];
+  };
 
   const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -416,6 +427,9 @@ export default function BatchSampleSheetModal({ workflow, objectInfo = NO_CATALO
                       <option key={option.value} value={option.value}>{option.label}</option>
                     ))}
                   </select>
+                  {columnHints(columnMap[index]).map(hint => (
+                    <span key={hint} style={{ fontSize: 11, color: 'var(--muted)', overflowWrap: 'anywhere' }}>{hint}</span>
+                  ))}
                 </div>
               ))}
             </div>
