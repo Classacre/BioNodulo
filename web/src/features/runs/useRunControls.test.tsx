@@ -2,11 +2,14 @@ import { act, render, renderHook } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import type { TFunction } from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RunOptions } from '../../api/runs';
 import type { CheckpointRecord } from '../../hooks/workflow/useWorkflowRuntimeArtifacts';
 import { queueModeAtom } from '../../hooks/workflow/useQueueMode';
+import type { WorkflowValidation } from '../../hooks/workflow/useWorkflowValidation';
 import { cloudConfigAtom, type CloudConfig } from '../../state/appAtoms';
+import { dismissAllNotifications, getNotificationsSnapshot } from '../../state/notifications';
 import { openWorkflowAtom } from '../../state/openTab';
-import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointAtom, resumeCheckpointsAtom } from '../../state/runAtoms';
+import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointAtom, resumeCheckpointsAtom, runSubmittingAtom } from '../../state/runAtoms';
 import { canvasRunScopeAtom, getRuns, olderRunsAtom, setRuns } from '../../state/runs';
 import type { RunRecord, Workflow } from '../../types';
 import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
@@ -15,7 +18,8 @@ import { QueueModeRunner } from './QueueModeRunner';
 import { revealRunAtom } from './runDetail';
 import { useRunControls, type RunControlsInput } from './useRunControls';
 
-const submission = vi.hoisted(() => ({ submitWorkflowRun: vi.fn(async () => ['run-1']) }));
+type SubmitWorkflowRun = typeof import('./runSubmission').submitWorkflowRun;
+const submission = vi.hoisted(() => ({ submitWorkflowRun: vi.fn<SubmitWorkflowRun>(async () => ['run-1']) }));
 const located = vi.hoisted(() => ({ locateNode: vi.fn(async () => true) }));
 vi.mock('../issues/locateNode', () => located);
 vi.mock('./runSubmission', async importOriginal => ({ ...(await importOriginal<typeof import('./runSubmission')>()), ...submission }));
@@ -76,18 +80,50 @@ describe('the run controls', () => {
 
   describe('and a checkpoint chosen to resume from', () => {
     const checkpoint = { node_id: 'step', run_id: 'run-0' } as CheckpointRecord;
-    const sent = () => (submission.submitWorkflowRun.mock.calls as unknown as Array<[{ workflow: Workflow; resumeCheckpoint?: unknown }]>)
-      .map(([request]) => [request.workflow.id, request.resumeCheckpoint ?? null]);
+    const later = { label: 'run-1 / step', checkpoint: { ...checkpoint, run_id: 'run-1' } };
+    const valid: WorkflowValidation = { valid: true, errors: [] };
+    const validate = vi.fn(async () => valid);
+    const queue = vi.fn(async (_workflow: Workflow, options: RunOptions) => (
+      { run_id: `run-${queue.mock.calls.length}`, status: options.dry_run ? 'dry_run' : 'pending' } as unknown as RunRecord));
+    /** What reached the engine: the workflow, the value of its step and the checkpoint. */
+    const sent = () => queue.mock.calls.map(([workflow, options]) => [workflow.id, workflow.nodes[0].params.value, options.resume_checkpoint ?? null]);
     const show = (workflow: Workflow) => {
       store.set(openWorkflowAtom, workflow);
-      return input({ workflow });
+      return input({ workflow, submission: { validate, resolve: vi.fn(async () => ({ execution_ready: true } as never)), submit: queue } });
     };
     function choose(workflow: Workflow) {
       const view = renderHook((props: RunControlsInput) => useRunControls(props), { initialProps: show(workflow) });
       store.set(resumeCheckpointAtom, { label: 'run-0 / step', checkpoint });
       return { ...view, open: (next: Workflow) => view.rerender(show(next)), press: () => act(async () => { await view.result.current.run(); }) };
     }
+    /** Presses Run while the engine does not answer the check, and returns the button of the message that says so. */
+    async function pressUnchecked(press: () => Promise<void>) {
+      validate.mockResolvedValueOnce({ valid: false, errors: [], unavailable: true });
+      const before = queue.mock.calls.length;
+      await press();
+      expect(queue).toHaveBeenCalledTimes(before);
+      const runAnyway = getNotificationsSnapshot()[0].actions![0].onClick;
+      return () => act(async () => {
+        runAnyway();
+        await vi.waitFor(() => expect(queue).toHaveBeenCalledTimes(before + 1));
+        await vi.waitFor(() => expect(store.get(runSubmittingAtom)).toBe(false));
+      });
+    }
     const other = { ...flow('Copy'), id: 'wf-copy' };
+
+    // The checkpoint is taken away where a run is queued, so these go through the real submission.
+    beforeEach(async () => {
+      const real = await vi.importActual<typeof import('./runSubmission')>('./runSubmission');
+      submission.submitWorkflowRun.mockImplementation(real.submitWorkflowRun);
+      validate.mockClear();
+      queue.mockClear();
+    });
+    afterEach(() => {
+      submission.submitWorkflowRun.mockImplementation(async () => ['run-1']);
+      runFeedback.reset();
+      dismissAllNotifications();
+      act(() => setRuns([]));
+    });
 
     it('use it for one run: after an edit the next one starts from the beginning', async () => {
       const { open, press } = choose(flow('First', '20'));
@@ -95,7 +131,15 @@ describe('the run controls', () => {
       expect(store.get(resumeCheckpointAtom)).toBeNull();
       open(flow('First', '30'));
       await press();
-      expect(sent()).toEqual([['wf', checkpoint], ['wf', null]]);
+      expect(sent()).toEqual([['wf', '20', checkpoint], ['wf', '30', null]]);
+    });
+
+    it('use it for every copy of a batch: they are one press', async () => {
+      const { press } = choose(flow('First'));
+      store.set(batchCountAtom, 2);
+      await press();
+      await press();
+      expect(sent().map(([, , from]) => from)).toEqual([checkpoint, checkpoint, null, null]);
     });
 
     it('leave it with its workflow: a run of another tab neither uses it nor takes it away', async () => {
@@ -106,36 +150,74 @@ describe('the run controls', () => {
       open(flow('First'));
       expect(store.get(resumeCheckpointAtom)?.label).toBe('run-0 / step');
       await press();
-      expect(sent()).toEqual([['wf-copy', null], ['wf', checkpoint]]);
+      expect(sent()).toEqual([['wf-copy', 'a', null], ['wf', 'a', checkpoint]]);
     });
 
     it('never use it for a run a queue mode starts, nor for Run selected', async () => {
       const { result, press } = choose(flow('First'));
       await act(async () => { await result.current.runAuto(); });
       await act(async () => { await result.current.runSelected(['step']); });
-      expect(sent()).toEqual([['wf', null], ['wf', null]]);
+      expect(sent()).toEqual([['wf', 'a', null], ['wf', 'a', null]]);
       await press();
-      expect(sent()[2]).toEqual(['wf', checkpoint]);
+      expect(sent()[2]).toEqual(['wf', 'a', checkpoint]);
     });
 
-    it('keep it when nothing was started, by a refusal or a dry run', async () => {
+    it('keep it when nothing was started, by a refusal, a failed request or a dry run', async () => {
       const { press } = choose(flow('First'));
-      submission.submitWorkflowRun.mockResolvedValueOnce([]);
+      validate.mockResolvedValueOnce({ valid: false, errors: ['a cycle'] });
+      await press();
+      expect(queue).not.toHaveBeenCalled();
+      queue.mockRejectedValueOnce(new Error('offline'));
+      await press();
+      store.set(dryRunPreviewAtom, true);
       await press();
       expect(store.get(resumeCheckpointAtom)?.checkpoint).toBe(checkpoint);
+      store.set(dryRunPreviewAtom, false);
       await press();
-      expect(sent()).toEqual([['wf', checkpoint], ['wf', checkpoint]]);
+      expect(sent().map(([, , from]) => from)).toEqual([checkpoint, checkpoint, checkpoint]);
       expect(store.get(resumeCheckpointAtom)).toBeNull();
     });
 
     it('keep another one that was chosen while the run was being sent', async () => {
       const { press } = choose(flow('First'));
-      const later = { label: 'run-1 / step', checkpoint: { ...checkpoint, run_id: 'run-1' } };
-      submission.submitWorkflowRun.mockImplementationOnce(async () => {
+      queue.mockImplementationOnce(async () => {
         store.set(resumeCheckpointAtom, later);
-        return ['run-2'];
+        return { run_id: 'run-2', status: 'pending' } as RunRecord;
       });
       await press();
+      expect(store.get(resumeCheckpointAtom)).toBe(later);
+    });
+
+    it('use it once when the engine could not check the workflow and the person runs it anyway', async () => {
+      const { open, press } = choose(flow('First', '20'));
+      const runAnyway = await pressUnchecked(press);
+      expect(store.get(resumeCheckpointAtom)?.checkpoint).toBe(checkpoint);
+      await runAnyway();
+      expect(store.get(resumeCheckpointAtom)).toBeNull();
+      open(flow('First', '30'));
+      await press();
+      expect(sent()).toEqual([['wf', '20', checkpoint], ['wf', '30', null]]);
+    });
+
+    it.each([
+      ['none when it was cleared', null, null],
+      ['the one chosen instead', later, later.checkpoint],
+    ])('let Run anyway take the choice as it is by then: %s', async (_name, choice, from) => {
+      const { press } = choose(flow('First'));
+      const runAnyway = await pressUnchecked(press);
+      store.set(resumeCheckpointAtom, choice);
+      await runAnyway();
+      expect(sent()).toEqual([['wf', 'a', from]]);
+      expect(store.get(resumeCheckpointAtom)).toBeNull();
+    });
+
+    it('let Run anyway leave alone a checkpoint chosen after a press without one', async () => {
+      const { press } = choose(flow('First'));
+      store.set(resumeCheckpointAtom, null);
+      const runAnyway = await pressUnchecked(press);
+      store.set(resumeCheckpointAtom, later);
+      await runAnyway();
+      expect(sent()).toEqual([['wf', 'a', null]]);
       expect(store.get(resumeCheckpointAtom)).toBe(later);
     });
   });

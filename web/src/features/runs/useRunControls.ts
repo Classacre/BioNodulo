@@ -11,7 +11,7 @@ import type { SampleSheetRun } from '../../components/modals/BatchSampleSheetMod
 import type { WorkflowCanvasRef } from '../../components/canvas/canvasModel';
 import type { RunsDrawerHandlers } from '../../components/layout/RunsDrawer';
 import { toast } from '../../state/notifications';
-import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointAtom, resumeCheckpointsAtom } from '../../state/runAtoms';
+import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointsAtom } from '../../state/runAtoms';
 import { canvasRunScopeAtom, getRuns, isRunOf, olderRunsAtom, setRuns, updateRun } from '../../state/runs';
 import type { ObjectInfo, RunRecord, Workflow } from '../../types';
 import type { NodeNaming } from '../../utils/runDisplay';
@@ -103,14 +103,7 @@ export function useRunControls(input: RunControlsInput): RunControls {
       workflow: latest.current.workflow, mode: mode(), batch: store.get(batchCountAtom), dryRun: store.get(dryRunPreviewAtom), ...more,
     }, host());
     return {
-      run: async () => {
-        const id = latest.current.workflow.id ?? '';
-        const chosen = store.get(resumeCheckpointsAtom)[id];
-        const started = await whole({ resumeCheckpoint: chosen?.checkpoint });
-        // Another one may have been chosen while the runs were being sent.
-        if (chosen && started.length > 0 && store.get(resumeCheckpointsAtom)[id] === chosen) store.set(resumeCheckpointAtom, null, id);
-        return started;
-      },
+      run: () => whole({ resumeCheckpoint: store.get(resumeCheckpointsAtom)[latest.current.workflow.id ?? '']?.checkpoint }),
       runAuto: () => whole({ trigger: 'auto' }),
       runSelected: (nodeIds: string[]) => submitWorkflowRun({ workflow: latest.current.workflow, mode: mode(), targetNodes: nodeIds }, host()),
       runSampleSheet: (samples: SampleSheetRun[]) => submitWorkflowRun({ workflow: latest.current.workflow, mode: mode(), samples }, host()),

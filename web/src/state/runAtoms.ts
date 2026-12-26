@@ -28,7 +28,7 @@ export interface ResumeCheckpoint {
 /**
  * The checkpoint the next run of a workflow resumes from, by the id of the
  * workflow it was chosen for. The press of Run that starts that run takes it
- * away (useRunControls): what a run resumes from holds the settings of the run
+ * away (runSubmission): what a run resumes from holds the settings of the run
  * that wrote it, so it must not go on standing in for later edits.
  */
 export const resumeCheckpointsAtom = atom<Readonly<Record<string, ResumeCheckpoint>>>({});

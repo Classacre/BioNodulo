@@ -2069,7 +2069,8 @@ desktop host could make the host's machine run a Command node by typing it.
 A checkpoint chosen in Runtime artifacts belongs to the workflow that was open
 then (`resumeCheckpointsAtom` in `web/src/state/runAtoms.ts`). The press of Run
 that queues a run from it takes it away, all copies of a batch count as that one
-press, and a dry run or a refused press keeps it. A queue mode never uses it:
+press, and a dry run or a refused press keeps it. Run anyway, after a check the
+engine did not answer, takes the checkpoint chosen by then. A queue mode never uses one:
 the steps before a checkpoint are not run again, so a run that nobody pressed
 would show the result of older settings as the new one.
 
