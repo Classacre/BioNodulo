@@ -91,7 +91,15 @@ class ExecutionContext:
             "node_id": self.node_id,
         }
         self._previews.append(preview)
-        self.emit(PREVIEW, preview)
+        self.announce_preview(preview)
+
+    def announce_preview(self, preview: dict[str, Any]) -> None:
+        """Tell the clients of *preview*, and which node of which subgraph, pass or branch it belongs to."""
+        self.emit(PREVIEW, {**preview, **self.scope_tags})
+
+    def forget_previews(self) -> None:
+        """Take back what a failed attempt registered: its files are deleted before the next one starts."""
+        self._previews.clear()
 
     @staticmethod
     def _wrap_with_env_prefix(

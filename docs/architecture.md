@@ -209,6 +209,33 @@ next attempt replays it. A finished step whose result is not stored (in a
 forced run, or in the body of a loop) runs again; its folder is emptied just
 before that, unless a result stored after it may lead to its files.
 
+What a stored result leads to is never written over. The result stays good for
+its key as long as its files exist, and other steps and runs may be reading
+them. So a step that runs again where it ran before (with another key, because
+a step before it gave something else this time, or without one) works in a new
+folder beside the old one, `<step>-run2`, `-run3` and so on, whenever a stored
+result can lead to the old files: its own, or one stored after the step had
+finished, which may name them, link to them or list them. The log says so, and
+`folder` in the step's entry of `run_metadata.json` names the new folder, also
+when a later attempt replays the result that was made there. A subgraph, loop
+or try/catch node keeps its own folder, because the steps in it are judged one
+by one.
+
+A run whose folder is already there (a cloud run started again on another
+machine) reads from the cache, once, which folders of all runs the stored
+results lead into (`CacheStore.folders_in_use`). There only a step whose files
+such a result names or links to moves, also when the files themselves did not
+come along: written again under the old name, they would pass for the old
+result. The passes of a loop are written again in place, so the disk does not
+hold them twice. A Sub-Workflow step starts a run for every item
+of the loop it stands in, each under the same id. From the second on each gets
+an id of its own (`<run>_sub_<step>-run2`), and with it a folder and a record,
+so a step that looks for the folder of its run finds its own.
+
+A retry also takes back the previews the failed attempt registered. The editor
+drops them when it hears `node_retry`, for the step and for every step inside
+it; a finished inner step that is replayed announces its previews again.
+
 A loop or try/catch node is skipped only when no node of its body would run
 (or, bypassed, pass anything on). A muted, bypassed or skipped step never
 keeps the steps beside or before it from running. When the body is skipped

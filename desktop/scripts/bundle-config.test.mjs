@@ -31,14 +31,15 @@ function langStrings(file) {
   return strings;
 }
 
-test("the app embeds the shell pages and their scripts, and no test or harness file", () => {
+test("the app embeds the shell pages, their scripts and stylesheet, and no test or harness file", () => {
   const frontend = path.join(desktop, "frontend");
   const pages = readdirSync(frontend).filter((name) => name.endsWith(".html"));
-  const scripts = pages.flatMap((page) =>
-    [...readFileSync(path.join(frontend, page), "utf8").matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]),
+  const linked = pages.flatMap((page) =>
+    [...readFileSync(path.join(frontend, page), "utf8").matchAll(/<(?:script src|link rel="stylesheet" href)="([^"]+)"/g)]
+      .map((m) => m[1]),
   );
   const embedded = config.build.frontendDist.map((file) => path.relative(frontend, path.resolve(tauriDir, file)));
-  assert.deepEqual([...embedded].sort(), [...pages, ...scripts].sort());
+  assert.deepEqual([...embedded].sort(), [...new Set([...pages, ...linked])].sort());
   for (const name of embedded) assert.ok(existsSync(path.join(frontend, name)), name);
 });
 

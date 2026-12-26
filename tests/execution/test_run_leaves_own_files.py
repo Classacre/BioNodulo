@@ -479,6 +479,28 @@ async def test_a_cancelled_run_writes_its_workflow_into_the_pictures_nobody_read
 
 
 @pytest.mark.asyncio
+async def test_a_cancelled_run_knows_its_picture_in_the_folder_beside_an_older_result(scene: Scene) -> None:
+    """The run had begun on another machine, and its last step drew another picture there."""
+    workflow = _cancelled_after_a_reader()
+    workflow["nodes"][3]["params"]["shade"] = 9
+    workflow["nodes"][2]["params"]["cancel_in"] = "another run"
+    before = await scene.run("r1", workflow)
+    assert before["status"] == "completed", before
+    older = scene.run_dir("r1") / "leaf" / "plot.png"
+    kept = older.read_bytes()
+
+    workflow["nodes"][3]["params"]["shade"] = 2
+    workflow["nodes"][2]["params"].update(cancel_in="r1", wait_for="leaf-run2/plot.png")
+    cancelled = await scene.run("r1", workflow)
+
+    assert cancelled["status"] == "cancelled"
+    newer = scene.run_dir("r1") / "leaf-run2" / "plot.png"
+    assert cancelled["node_results"]["leaf"]["outputs"]["out"] == str(newer)
+    assert extract_workflow(newer) is not None
+    assert older.read_bytes() == kept
+
+
+@pytest.mark.asyncio
 async def test_a_cancelled_run_told_to_write_no_workflow_writes_none(scene: Scene) -> None:
     cancelled = await scene.run("r1", _cancelled_after_a_reader(), NO_WORKFLOW)
 

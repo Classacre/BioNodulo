@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from bionodulo.execution.cache import CacheStore
+from bionodulo.execution.engine.artifacts import folder_name
 from bionodulo.execution.engine.attempts import FinishedSteps
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.dry_run import preview_run
@@ -65,6 +66,10 @@ class WorkflowExecutor:
         self.settings = settings
         self.hpc_backend = hpc_backend
         self.run_store = run_store
+        # The ids of the runs this executor has started, with the last number each was given.
+        self._run_numbers: dict[str, int] = {}
+        # Where the results lead that were stored before a run began again here (_folders_of_stored_results).
+        self._stored_before: frozenset[Path] | None = None
 
     # ------------------------------------------------------------------
     # Public API
@@ -108,6 +113,39 @@ class WorkflowExecutor:
             registry=self.registry,
         )
 
+    def _own_run_id(self, run_id: str) -> str:
+        """*run_id*, or a new id made from it (``<run_id>-run2``) when a run of this id has started here before.
+
+        A Sub-Workflow step starts one for each item of the loop it stands
+        in, also side by side: what one of them made, for a stored result or
+        for the loop to collect, is not the next one's to write over. The id
+        is new and not the folder alone, because steps and records find the
+        folder of a run by its id.
+        """
+        own_id, number = run_id, self._run_numbers.get(run_id.casefold(), 0) + 1
+        if number > 1:
+            while (own_id := folder_name(run_id, number)).casefold() in self._run_numbers:
+                number += 1
+            self._run_numbers[own_id.casefold()] = 1
+        self._run_numbers[run_id.casefold()] = number
+        return own_id
+
+    async def _folders_of_stored_results(self, run_root: Path) -> frozenset[Path]:
+        """The folders in ``runs`` that the results stored so far lead into, once a run here begins again.
+
+        A run begins again among its own files on the machine that took the
+        place of a reclaimed one. Every other run is new and shares no folder
+        with an older result, so the cache is not read for it. All of ``runs``
+        counts and not this run alone: the runs of its Sub-Workflow steps begin
+        again too, and the cache may still name their files when the new
+        machine did not get them. A file written there again would pass for
+        the old result.
+        """
+        if self._stored_before is None and run_root.exists():
+            runs = self.workspace_dir / "runs"
+            self._stored_before = await asyncio.to_thread(self.cache.folders_in_use, runs)
+        return self._stored_before or frozenset()
+
     @input_types_once_per_run
     async def execute(
         self,
@@ -129,7 +167,8 @@ class WorkflowExecutor:
         """Execute a workflow.
 
         Args:
-            run_id: Unique run identifier.
+            run_id: Run identifier. A run started again under the id of an
+                earlier one of this executor gets a new id made from it.
             workflow: Workflow dict with ``nodes`` and ``edges``.
             force: Ignore cache for all nodes.
             force_nodes: Set of node IDs to force re-execution.
@@ -159,7 +198,6 @@ class WorkflowExecutor:
             ``metadata``, and ``node_results``.
         """
         options = options or {}
-        run_root = Path(_run_dir) if _run_dir is not None else self.workspace_dir / "runs" / run_id
 
         def refuse(error: str, announced: str | None = None, **details: Any) -> dict[str, Any]:
             if emit is not None:
@@ -191,6 +229,14 @@ class WorkflowExecutor:
         def discard(event: str, data: dict[str, Any]) -> None:
             pass
 
+        stored_before: frozenset[Path] = frozenset()
+        if _run_dir is not None:
+            run_root = Path(_run_dir)
+        else:
+            run_id = self._own_run_id(run_id)
+            run_root = self.workspace_dir / "runs" / run_id
+            stored_before = await self._folders_of_stored_results(run_root)
+
         cancel_event = cancel_event or asyncio.Event()
         state = start_run(
             self,
@@ -208,6 +254,7 @@ class WorkflowExecutor:
             subgraph_path=_subgraph_path,
             scoped_prefix=_scoped_prefix,
             finished_steps=_finished_steps,
+            stored_before=stored_before,
         )
         await drive_node_scheduler(
             execution_order=plan.order,
