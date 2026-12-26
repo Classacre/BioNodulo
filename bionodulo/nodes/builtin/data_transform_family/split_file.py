@@ -312,16 +312,17 @@ class SplitFileNode(PythonDataTransformNode):
         while comments or above and not first[0].cells:  # A blank line below a comment goes with it.
             comments -= bool(first[0].cells)
             above.append(first.pop(0).text)
+
+        def divided_anew(row: Row) -> Row:
+            return row._replace(text=row_text(row.cells, output_separator))
+
+        if anew:
+            first, rows = list(map(divided_anew, first)), map(divided_anew, rows)
         if above:
             above[0] = mark + above[0]
-
-        def written() -> Iterator[Row]:
-            before = "" if above else mark
-            for row in chain(first, rows):
-                yield row._replace(text=before + (row_text(row.cells, output_separator) if anew else row.text))
-                before = ""
-
-        return above, written()
+        elif first:
+            first[0] = first[0]._replace(text=mark + first[0].text)
+        return above, chain(first, rows)
 
     @classmethod
     def _header_and_rows(

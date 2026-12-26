@@ -308,6 +308,8 @@ def format_scalar(value: Any) -> str:
 def read_number(value: Any) -> float:
     """The number *value* is the text of, as an int where it is a whole one: a float keeps only about 16 digits."""
     text = str(value).strip()
+    if text.isascii() and text.isdigit() and len(text) < 300:  # Most numbers, and the quickest way to read them.
+        return int(text)
     if "_" in text:  # Python reads 1_2 as 12.
         raise ValueError(f"could not convert string to float: {text!r}")
     number = float(text)
