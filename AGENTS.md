@@ -142,7 +142,8 @@ Moving or renaming one of these breaks a build in SITE.
 That text also appears where relative links do not work, so it uses full addresses.
 
 **Cloud release.** `ci.yml` calls `cloud-sync.yml` after the gate; it does nothing unless the variable `CLOUD_SYNC_ENABLED`
-is `true`. `scripts/cloud_sync.py` then takes these steps:
+is `true`. Without a prepared commit (below) it also does nothing when SITE's `master` already declares this version.
+Otherwise `scripts/cloud_sync.py` takes these steps:
 
 1. SITE already holds the copy of this commit's contract, or the release stops before anything is built.
 2. SITE's `deploy-backend.sh` builds both images from this commit, rolls them out and records the release in `app-release.json`.
@@ -152,7 +153,11 @@ is `true`. `scripts/cloud_sync.py` then takes these steps:
 
 **Desktop release.** When the version on `main` has no complete release, `ci.yml` calls `desktop-release.yml`. It builds a draft for
 Windows, Linux and both kinds of Mac, checks the signatures and publishes. A published version is never replaced
-([what runs in CI](desktop/README.md#what-runs-in-ci)). So a new version on `main` releases both, and any other push only the cloud.
+([what runs in CI](desktop/README.md#what-runs-in-ci)).
+
+**A push without a new version.** A new version on `main` releases both. Once a version is out, a push that keeps it releases no
+desktop app, and the cloud only when `CLOUD_SYNC_WEBSITE_REF` names a prepared commit of SITE or `cloud-sync.yml` is started by hand
+with both commit ids. Otherwise the cloud job ends green without building or pushing anything: the repair is not live.
 
 **Plugins.** The archives of `integrations/` have versions of their own. A released archive is never replaced: a change there needs a new version.
 
