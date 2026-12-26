@@ -938,7 +938,13 @@ function isPassword(value: string): boolean {
 }
 
 /** The lines "name: value" below each other in one column, and those of them that may hold a password. */
-interface Run { column: number; namesAUser: boolean; passwords: [index: number, masked: string][] }
+interface Run {
+  column: number;
+  namesAUser: boolean;
+  /** Whether nothing stands behind its last name ("roles:"), so that a list below it may stand in the same column. */
+  opensAList: boolean;
+  passwords: [index: number, masked: string][];
+}
 
 const isBlank = (line: string) => /^[ \t\r]*$/.test(line);
 const indentation = (line: string) => /^[ \t]*/.exec(line)?.[0].length ?? 0;
@@ -1034,13 +1040,19 @@ function maskNamedLines(text: string): string {
     if (line[start] === '#') return;
     const pair = PAIR_LINE.exec(line)?.groups;
     // A deeper line, a list or a text below one of the names of a run, does not end it.
-    if (!pair || line[start] === '-') endRuns(start - 1);
+    endRuns(start);
+    // Nor does an item of a list that YAML lets stand in the column of the name above it.
+    const last = runs[runs.length - 1];
+    const isItem = line[start] === '-' && isBlank(line.slice(start + 1, start + 2)) && last?.column === start && last.opensAList;
+    if ((!pair || line[start] === '-') && !isItem) endRuns(start - 1);
     if (!pair) return;
     const column = pair.column.length;
     endRuns(column);
-    if (!runs.length || runs[runs.length - 1].column < column) runs.push({ column, namesAUser: false, passwords: [] });
+    if (!runs.length || runs[runs.length - 1].column < column) runs.push({ column, namesAUser: false, opensAList: false, passwords: [] });
     const run = runs[runs.length - 1];
-    if (USER_NAME_LINE.test(pair.name) && !isBlank(pair.value) && !pair.value.startsWith('#')) run.namesAUser = true;
+    const isEmpty = isBlank(pair.value) || pair.value.startsWith('#');
+    run.opensAList = isEmpty && /:[ \t]*$/.test(line.slice(0, line.length - pair.value.length));
+    if (USER_NAME_LINE.test(pair.name) && !isEmpty) run.namesAUser = true;
     else if (PASS_NAME.test(pair.name) && hasAValue) {
       const lone = loneValue(line, line.length - pair.value.length);
       if (lone && isPassword(lone.value)) run.passwords.push([index, lone.masked]);
@@ -1420,6 +1432,9 @@ const BEFORE_A_COMMAND: ReadonlySet<string> = new Set(
 const BEFORE_A_LOGGED_COMMAND = new RegExp('^(?:debug|info|notice|warn|warning|error|critical|fatal|trace|running|executing'
   + String.raw`|launching|starting|calling|invoking|ps|[0-9][0-9:.,/tz+-]*|\[[^\n]*|[^\n]*[\])]|[^$\n][^\n]*[$#%>])$`, 'i');
 const PROMPT_FOLDER = /^[A-Za-z]:\\[^\n]*$/;
+// The prompt of zsh, the shell of macOS, has blanks in it: "ada@mac ~ %". In front of its "%" stand the name of the
+// person, that of the computer and the folder, or only the first or the first two of them.
+const PROMPT_PERSON = /^[A-Za-z_][A-Za-z0-9_.-]*(@[A-Za-z0-9_.-]+)?$/;
 // A program by its Windows path, whose backslashes are no escapes.
 const WINDOWS_PATH = /^(?:[A-Za-z]:|\.{1,2})(?:\\{1,2}[^\n\\"']+)+$/;
 const LAUNCHER = new RegExp('^(?:env|sudo|doas|time|nice|nohup|setsid|timeout|stdbuf|xargs|ssh|sshpass|wsl|docker|podman|nerdctl'
@@ -1502,6 +1517,8 @@ function readProgramCommand(text: string, script: string, words: Word[], offset:
   // Whether a log word or a Windows path stands in front, which leaves open what a colon ends:
   // "INFO mysql started: docker login -p x".
   let inALog = false;
+  // Where a prompt of several words ends.
+  let promptEnds = 0;
   const values = words.map(({ start, end }) => wordValue(script.slice(start, end)));
   const startAnew = (goesOnInALog: boolean) => {
     [flags, login, program, findsFiles, htpasswd, expected] = [new Set<PasswordFlag>(), false, '', false, -1, ''];
@@ -1521,7 +1538,8 @@ function readProgramCommand(text: string, script: string, words: Word[], offset:
       startAnew(false);
       return;
     }
-    if (!program && (BEFORE_A_COMMAND.has(value) || standsBeforeALoggedCommand(script, word, value))) {
+    if (!program && position >= promptEnds) promptEnds = promptEnd(script, words, position);
+    if (!program && (position < promptEnds || BEFORE_A_COMMAND.has(value) || standsBeforeALoggedCommand(script, word, value))) {
       startAnew(inALog || !BEFORE_A_COMMAND.has(value));
       return;
     }
@@ -1563,6 +1581,19 @@ function readProgramCommand(text: string, script: string, words: Word[], offset:
 /** Whether a program of this name takes a password on a flag of its own; the password of curl is maskCurlPasswords' to find. */
 function takesAPassword(name: string): boolean {
   return name === 'htpasswd' || PASSWORD_FLAGS.slice(1).some(({ programs }) => programs.test(name));
+}
+
+/** Behind which word the prompt ends that begins with the word at `position`; `position` where none does. */
+function promptEnd(script: string, words: Word[], position: number): number {
+  const [first, ...others] = words.slice(position, position + 3).map(({ start, end }) => script.slice(start, end).replace(/\0/g, ''));
+  const person = PROMPT_PERSON.exec(first);
+  if (!person || !others.includes('%')) return position;
+  if (person[1] === undefined) {
+    // A word alone is a name unless it is the command: "docker % login -p x".
+    const name = programName(first);
+    return others[0] === '%' && !LAUNCHER.test(name) && !takesAPassword(name) ? position + 2 : position;
+  }
+  return others[0] === '%' || words[position + 1].quotedStart < 0 ? position + 2 + others.indexOf('%') : position;
 }
 
 function standsBeforeALoggedCommand(script: string, word: Word, value: string): boolean {
