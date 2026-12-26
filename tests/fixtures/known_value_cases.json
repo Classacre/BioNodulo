@@ -442,6 +442,8 @@
   }
  ],
  "ordinary": [
+  "reads.fastq.gz",
+  "table of keys.xlsx",
   "true",
   "admin",
   "hunter2",

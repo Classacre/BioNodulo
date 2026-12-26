@@ -54,11 +54,11 @@ _ORDINARY_WORDS = frozenset(
     production readonly read-only required undefined unlimited username workspace
     """.split()
 )
-# A file that holds a key is named in ordinary messages: a name with one of these endings, or a path that begins as
-# paths do. A credential may hold a slash and may begin with one, so a slash alone does not make a path.
+# A file is named in ordinary messages: a name with one of these endings, or a path that begins as paths do. A credential may hold a slash and may begin with one, so a slash alone does not make a path.
 _FILE_NAME_RE = re.compile(
-    r"(?:[A-Za-z]:)?[\w .~/\\-]*\.(?:asc|cer|cfg|conf|crt|csv|env|gpg|ini|jks|json|kdbx|key|keystore|lic|license|p12|pem|pfx"
-    r"|ppk|pub|toml|tsv|txt|ya?ml)",
+    r"(?:[A-Za-z]:)?[\w .~/\\-]*\.(?:asc|bam|bed|cer|cfg|conf|crt|csv|db|env|fa|fasta|fastq|fq|gff3?|gpg|gtf|gz|h5|h5ad|html"
+    r"|ini|jks|json|kdbx|key|keystore|lic|license|log|p12|parquet|pdf|pem|pfx|png|ppk|pub|py|rds|sh|sqlite|tgz|toml|tsv|txt"
+    r"|vcf|xlsx|xml|ya?ml|zip)",
     re.ASCII | re.IGNORECASE,
 )
 _PATH_RE = re.compile(
