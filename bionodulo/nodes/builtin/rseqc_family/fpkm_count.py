@@ -37,7 +37,11 @@ class RSeQCFPKMCountNode(RSeQCCommandNode):
                     "STRING",
                     {
                         "default": "",
-                        "description": "RSeQC strand rule (two or four comma-separated mappings)",
+                        "description": (
+                            "Strand rule of a stranded library, as RSeQC Infer Experiment prints it: 1++,1--,2+-,2-+ "
+                            "or 1+-,1-+,2++,2-- for pairs, ++,-- or +-,-+ for single reads. Leave it empty for an "
+                            "unstranded library"
+                        ),
                     },
                 ),
                 "skip_multi_hits": ("BOOLEAN", {"default": False}),

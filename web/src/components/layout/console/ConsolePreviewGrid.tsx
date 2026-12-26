@@ -2,7 +2,7 @@ import { useSetAtom } from 'jotai';
 import type { TFunction } from 'i18next';
 import Icon from '../../ui/Icon';
 import { htmlPreviewStateAtom, openLightboxAtom } from '../../../state/lightboxAtoms';
-import { appPath } from '../../../utils/appBase';
+import { previewUrl } from '../../../utils/nodePreview';
 import type { RunRecord } from '../../../types';
 import { openInWindow } from './openInWindow';
 import '../../../i18n/locales/en-surfaces/console';
@@ -34,7 +34,7 @@ export function derivePreviews(history: RunRecord[], t: TFunction): ConsolePrevi
   const html: HtmlPreview[] = [];
   for (const run of history) {
     for (const [nodeId, path] of Object.entries(run.previews || {})) {
-      const src = appPath(`/api/previews/${run.run_id}/${nodeId}?path=${encodeURIComponent(path)}`);
+      const src = previewUrl({ runId: run.run_id, nodeId, path, retry: run.preview_retries?.[nodeId] });
       if (hasExtension(path, IMAGE_EXTS)) {
         images.push({
           src,

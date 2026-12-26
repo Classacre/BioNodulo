@@ -10,7 +10,8 @@
       "../frontend/first-run.html",
       "../frontend/first-run.js",
       "../frontend/loading.html",
-      "../frontend/loading.js"
+      "../frontend/loading.js",
+      "../frontend/theme.css"
     ]
   },
   "app": {

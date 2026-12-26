@@ -57,7 +57,21 @@ class MaxBinNode(MetagenomicsCommandNode):
                 ),
                 "threads": ("INT", {"default": 1, "min": 1, "max": 256}),
                 "prob_threshold": ("FLOAT", {"default": 0.8, "min": 0.0, "max": 1.0}),
-                "markerset": ("STRING", {"default": "107", "options": ["107", "40"]}),
+                "markerset": (
+                    "STRING",
+                    {
+                        "default": "107",
+                        "options": ["107", "40"],
+                        "option_labels": {
+                            "107": "107 genes of bacteria",
+                            "40": "40 genes of bacteria and archaea",
+                        },
+                        "description": (
+                            "Marker genes that tell how many genomes there are. Take 40 when archaea are common in "
+                            "the sample; it tends to split genomes into more bins"
+                        ),
+                    },
+                ),
                 "plotmarker": ("BOOLEAN", {"default": False}),
                 "verbose": ("BOOLEAN", {"default": False}),
             },

@@ -3,42 +3,33 @@
   <head>
     <meta charset="utf-8" />
     <title>BioNodulo — Error</title>
+    <link rel="stylesheet" href="theme.css" />
     <style>
-      :root { color-scheme: dark; }
-      body {
-        margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-        font-family: -apple-system, "Segoe UI", Roboto, system-ui, sans-serif;
-        background: radial-gradient(1200px 800px at 50% -10%, #2a1620 0%, #0b1020 60%);
-        color: #e7ecf5;
-      }
+      body { display: flex; align-items: center; justify-content: center; }
       .card {
-        width: min(660px, 92vw); background: #1a1320; border: 1px solid #4a2436;
-        border-radius: 16px; padding: 32px 36px; margin: 24px 0;
+        width: min(732px, 92vw); background: var(--surface);
+        border: 1px solid var(--border); border-top: 3px solid var(--danger);
+        border-radius: 16px; padding: 32px 36px; margin: 24px 0; box-shadow: 0 20px 60px var(--shadow);
       }
-      h1 { margin: 0 0 8px; font-size: 22px; color: #f87171; }
-      #detail { white-space: pre-line; line-height: 1.5; color: #e7d5dc; }
+      h1 { margin: 0 0 8px; font-size: 22px; color: var(--danger); }
+      #detail { white-space: pre-line; line-height: 1.5; color: var(--text); }
       .notice {
         margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; font-size: 13px;
-        background: #2a2416; border: 1px solid #5c4a1c; color: #f5deb3;
+        background: var(--warning-soft); border: 1px solid var(--warning-border); color: var(--warning);
       }
       details { margin-top: 14px; }
-      summary { cursor: pointer; color: #c9a5b4; font-size: 13px; }
+      summary { cursor: pointer; color: var(--text-2); font-size: 13px; }
       pre, textarea {
-        box-sizing: border-box; width: 100%;
-        background: #0a0f1d; border: 1px solid #2a1d2d; border-radius: 10px; padding: 12px;
-        color: #f3b6b6; font-size: 12px; white-space: pre-wrap; max-height: 220px; overflow: auto;
+        width: 100%;
+        background: var(--surface-2); border: 1px solid var(--border-2); border-radius: 10px; padding: 12px;
+        color: var(--text); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto;
         font-family: ui-monospace, Menlo, "SF Mono", monospace;
       }
-      textarea { height: 180px; color: #c9d4ea; resize: vertical; }
-      #status { min-height: 18px; margin-top: 14px; font-size: 13px; color: #fca5a5; }
-      #status.ok { color: #86efac; }
+      #message { color: var(--danger); }
+      textarea { height: 180px; resize: vertical; }
+      #status { min-height: 18px; margin-top: 14px; font-size: 13px; color: var(--danger); }
+      #status.ok { color: var(--success); }
       .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 14px; }
-      button {
-        background: #3b82f6; color: white; border: 0; border-radius: 10px; padding: 10px 16px;
-        font-size: 14px; font-weight: 600; cursor: pointer;
-      }
-      button.secondary { background: #25324f; }
-      button:disabled { opacity: .5; cursor: default; }
     </style>
   </head>
   <body>

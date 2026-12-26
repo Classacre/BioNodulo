@@ -5,6 +5,8 @@ The entries are listed in the docstring of ``scripts/emboss_corrections``.
 
 from __future__ import annotations
 
+from .shared import GENETIC_CODE, RAGGED_ENDS
+
 # The restriction enzyme file is the same for every program that needs it, and
 # the text people read for it is the same too.
 ENZYME_FILE = "Restriction enzyme file embossre.enz, made by EMBOSS rebaseextract"
@@ -24,15 +26,10 @@ CORRECTIONS: dict[str, dict] = {
     },
     "emboss_pepdigest": {
         "inputs": {
-            # The ACD counts 1 to 4 as a number of selections; the fourth value is
-            # "N- or C-terminus", so the four are one choice, not a list.
-            "termini": {
-                "options": ["1", "2", "3", "4"],
-                "description": "Which terminal residues may be ragged. Values: 1 = none, 2 = N-terminus, 3 = C-terminus, 4 = N- or C-terminus",
-            },
+            "termini": RAGGED_ENDS,
             # The ACD's own "Select number" says nothing about what is selected.
             "menu": {
-                "description": "Protease or reagent to cut with. Values: 1 = Trypsin, 2 = Lys-C, 3 = Arg-C, 4 = Asp-N, 5 = V8-bicarb, 6 = V8-phosph, 7 = Chymotrypsin, 8 = CNBr",
+                "description": "Protease or reagent to cut with. Values: 1 = Trypsin, 2 = Lys-C, 3 = Arg-C, 4 = Asp-N, 5 = V8-bicarb, 6 = V8-phosph, 7 = Chymotrypsin, 8 = CNBr. Take the one you cut the protein with, or mean to",
             },
         },
     },
@@ -89,9 +86,22 @@ CORRECTIONS: dict[str, dict] = {
         "cache": "pages",
         "outputs": {"graph": {"file": "pages/graph.1.png"}},
         "more_outputs": [{"name": "pages", "file": "pages", "type": "DIRECTORY"}],
+        "inputs": {
+            # The ACD's own words fill several lines; the text of the input holds them.
+            "alternative": {
+                "option_labels": {
+                    "0": "Normal collision check",
+                    "1": "A match equal to the best score collides",
+                    "2": "An equal or better score that does not match collides",
+                    "3": "A best score outside the consensus collides",
+                },
+            },
+        },
     },
+    "emboss_prettyseq": {"inputs": {"table": GENETIC_CODE}},
     "emboss_prophecy": {
         "inputs": {
+            "type": {"note": "EMBOSS profit reads a frequency matrix, prophet a Gribskov or Henikoff profile"},
             "open": {"note": "Used for the Gribskov and Henikoff profile types only"},
             "extension": {"note": "Used for the Gribskov and Henikoff profile types only"},
             # prophecy.c passes the matrix to the Henikoff routine only; the
@@ -135,6 +145,7 @@ CORRECTIONS: dict[str, dict] = {
     },
     "emboss_remap": {
         "inputs": {
+            "table": GENETIC_CODE,
             "datafile": {
                 "type": "FILE",
                 "data_file": REBASE_PLACE,
@@ -180,5 +191,10 @@ CORRECTIONS: dict[str, dict] = {
         # outseq is declared ossingle, so every sequence goes to its own file in
         # the working folder and the -outseq name is never written.
         "members": ["RUN_IN_NODE_OUTPUT_DIR = True"],
+    },
+    "emboss_showalign": {
+        "inputs": {
+            "show": {"note": "Except with A, a dot stands for a letter that is not shown; it is no gap"},
+        },
     },
 }

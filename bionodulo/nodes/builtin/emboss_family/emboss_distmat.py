@@ -46,8 +46,8 @@ class EmbossDistmatNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "nucmethod": ('STRING', {'options': ['0', '1', '2', '3', '4', '5'], 'default': '0', 'description': 'Method to use. Values: 0 = Uncorrected, 1 = Jukes-Cantor, 2 = Kimura, 3 = Tamura, 4 = Tajima-Nei, 5 = Jin-Nei Gamma. For nucleotide alignments'}),
-                "protmethod": ('STRING', {'options': ['0', '1', '2'], 'default': '0', 'description': 'Method to use. Values: 0 = Uncorrected, 1 = Jukes-Cantor, 2 = Kimura Protein. For protein alignments'}),
+                "nucmethod": ('STRING', {'options': ['0', '1', '2', '3', '4', '5'], 'option_labels': {'0': 'Uncorrected', '1': 'Jukes-Cantor', '2': 'Kimura', '3': 'Tamura', '4': 'Tajima-Nei', '5': 'Jin-Nei Gamma'}, 'default': '0', 'description': 'Method to use. Values: 0 = Uncorrected, 1 = Jukes-Cantor, 2 = Kimura, 3 = Tamura, 4 = Tajima-Nei, 5 = Jin-Nei Gamma. For nucleotide alignments. Uncorrected distances are too short between sequences that differ much; distances of two methods cannot be compared'}),
+                "protmethod": ('STRING', {'options': ['0', '1', '2'], 'option_labels': {'0': 'Uncorrected', '1': 'Jukes-Cantor', '2': 'Kimura Protein'}, 'default': '0', 'description': 'Method to use. Values: 0 = Uncorrected, 1 = Jukes-Cantor, 2 = Kimura Protein. For protein alignments. Uncorrected distances are too short between sequences that differ much; distances of two methods cannot be compared'}),
                 "ambiguous": ('BOOLEAN', {'default': False, 'description': 'Use the ambiguous codes in the calculation.'}),
                 "gapweight": ('FLOAT', {'default': 0.0, 'description': 'Weight given to gaps'}),
                 "position": ('INT', {'default': 123, 'description': 'Codon positions of a nucleotide alignment to compare: 1, 2, 3, 12 (first two) or 123 (all). Leave 123 for proteins'}),

@@ -498,7 +498,11 @@ class RapidNJNode(CommandNode):
                     {
                         "default": "p",
                         "options": cls.ALIGNMENT_TYPE_OPTIONS,
-                        "description": "Protein (p) or DNA (d) alignment; auto lets RapidNJ detect it. p is passed unless changed",
+                        "option_labels": {"p": "Protein", "d": "DNA", "auto": "Found out by RapidNJ"},
+                        "description": (
+                            "What the alignment holds. The step starts at protein, so change it for DNA, or take "
+                            "auto"
+                        ),
                     },
                 ),
                 "no_negative_length": (
@@ -719,7 +723,19 @@ class PhyMLNode(CommandNode):
                 ),
                 "equi_freq": (
                     "STRING",
-                    {"default": "m", "options": cls.EQUI_FREQ_OPTIONS, "description": "Equilibrium frequencies"},
+                    {
+                        "default": "m",
+                        "options": cls.EQUI_FREQ_OPTIONS,
+                        "option_labels": {
+                            "m": "From the model, or estimated for nucleotides",
+                            "e": "Counted in the alignment",
+                        },
+                        "description": (
+                            "Where the frequencies of the bases or amino acids come from. Take e when the "
+                            "composition of your sequences is unlike that of the model; for proteins this is the +F "
+                            "of a model name"
+                        ),
+                    },
                 ),
                 "nbSubstCat": (
                     "INT",
@@ -735,14 +751,39 @@ class PhyMLNode(CommandNode):
                 ),
                 "optimisationTopology": (
                     "STRING",
-                    {"default": "tlr", "options": cls.OPTIMISATION_OPTIONS, "description": "Optimized parameters"},
+                    {
+                        "default": "tlr",
+                        "options": cls.OPTIMISATION_OPTIONS,
+                        "option_labels": {
+                            "tlr": "Tree, branch lengths and rates",
+                            "tl": "Tree and branch lengths",
+                            "l": "Branch lengths only",
+                            "r": "Rates only",
+                            "n": "Nothing",
+                        },
+                        "description": (
+                            "What PhyML may change. Take tlr to find a tree; l, r and n keep the starting tree as it "
+                            "is, so its shape is not a result"
+                        ),
+                    },
                 ),
                 "branchSupport": (
                     "STRING",
                     {
                         "default": "-4",
                         "options": cls.BRANCH_SUPPORT_OPTIONS,
-                        "description": "Bootstrap or approximate branch support test",
+                        "option_labels": {
+                            "0": "None",
+                            "1": "Bootstrap",
+                            "-1": "aLRT statistic",
+                            "-2": "aLRT, Chi2-based support",
+                            "-4": "SH-like support",
+                            "-5": "Approximate Bayes support",
+                        },
+                        "description": (
+                            "Which number stands on the branches. They cannot be compared with each other, so name "
+                            "it beside the tree. -1 is a statistic and no probability; bootstrap takes the longest"
+                        ),
                     },
                 ),
                 "replicate": (

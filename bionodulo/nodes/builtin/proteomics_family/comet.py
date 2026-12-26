@@ -74,7 +74,11 @@ class CometNode(ProteomicsCommandNode):
                     {
                         "default": 1,
                         "options": [0, 1],
-                        "description": "No decoys or concatenated target-decoy output; separate decoy files are not exposed",
+                        "option_labels": {"0": "No decoys", "1": "Targets and decoys together"},
+                        "description": (
+                            "Whether Comet adds decoy sequences, from which the false discovery rate is worked out. "
+                            "Take 0 only when your FASTA file holds decoys already, or when you need none"
+                        ),
                     },
                 ),
             },

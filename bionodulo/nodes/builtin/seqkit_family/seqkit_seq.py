@@ -62,7 +62,7 @@ class SeqkitSeqNode(SeqkitBase):
                 "name": ('BOOLEAN', {'description': 'only print names/sequence headers', 'default': False}),
                 "only_id": ('BOOLEAN', {'description': 'print IDs instead of full headers', 'default': False}),
                 "qual": ('BOOLEAN', {'description': 'only print qualities', 'default': False}),
-                "qual_ascii_base": ('INT', {'description': 'ASCII BASE, 33 for Phred+33', 'default': 33}),
+                "qual_ascii_base": ('INT', {'description': 'What the quality letters count from: 33 for Sanger and Illumina 1.8 and later, 64 for Illumina 1.3 to 1.7. FastQC names the encoding of a file; a wrong one shifts every quality value', 'default': 33}),
                 "remove_gaps": ('BOOLEAN', {'description': 'remove gaps letters seft by -G/--gap-letters, e.g., spaces, tabs, and dashes (gaps "-" in aligned sequences)', 'default': False}),
                 "reverse": ('BOOLEAN', {'description': 'reverse sequence', 'default': False}),
                 "rna2dna": ('BOOLEAN', {'description': 'RNA to DNA', 'default': False}),

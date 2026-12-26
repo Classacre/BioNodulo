@@ -50,7 +50,7 @@ class EmbossEmowseNode(EmbossBase):
             "optional": {
                 "weight": ('INT', {'default': 0, 'description': 'Whole sequence molwt'}),
                 "mono": ('BOOLEAN', {'default': False, 'description': 'Use monoisotopic weights'}),
-                "enzyme": ('STRING', {'options': ['1', '2', '3', '4', '5', '6', '7', '8'], 'default': '1', 'description': 'Enzyme or reagent. Values: 1 = Trypsin, 2 = Lys-C, 3 = Arg-C, 4 = Asp-N, 5 = V8-bicarb, 6 = V8-phosph, 7 = Chymotrypsin, 8 = CNBr'}),
+                "enzyme": ('STRING', {'options': ['1', '2', '3', '4', '5', '6', '7', '8'], 'option_labels': {'1': 'Trypsin', '2': 'Lys-C', '3': 'Arg-C', '4': 'Asp-N', '5': 'V8-bicarb', '6': 'V8-phosph', '7': 'Chymotrypsin', '8': 'CNBr'}, 'default': '1', 'description': 'Enzyme or reagent. Values: 1 = Trypsin, 2 = Lys-C, 3 = Arg-C, 4 = Asp-N, 5 = V8-bicarb, 6 = V8-phosph, 7 = Chymotrypsin, 8 = CNBr. Take the one the protein was cut with: with another the masses do not fit'}),
                 "pcrange": ('INT', {'min': 0, 'max': 75, 'default': 25, 'description': 'Allowed whole sequence weight variability'}),
                 "tolerance": ('FLOAT', {'min': 0.1, 'max': 1.0, 'default': 0.1, 'description': 'Tolerance'}),
                 "partials": ('FLOAT', {'min': 0.1, 'max': 1.0, 'default': 0.4, 'description': 'Partials factor'}),
