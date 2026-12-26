@@ -145,7 +145,8 @@ NODE_EVIDENCE = {
         package_constraints=("biopython==1.87",),
         caveats=(
             "consensus_method majority builds a majority-rule clade consensus in this node (cutoff 0.5), "
-            "counting each tree's clades by the names of the leaves below them; "
+            "counting each tree's clades by the names of the leaves below them, and by the splits of its branches "
+            "as soon as one tree has no root (three branches at its base), as Consense of PHYLIP and ape do; "
             "Bio.Phylo.Consensus.majority_consensus is not used, because it reads every tree's clades "
             "against the first tree's leaf order and so adds up trees whose files list their leaves "
             "differently. Bio.Phylo reads and writes the trees. first returns the first tree. "

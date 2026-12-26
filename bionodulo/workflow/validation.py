@@ -457,7 +457,7 @@ def _check_level(
     # Not inside a subgraph that does not run: the engine never plans that level.
     if fed_inputs is not None:
         for read in control.own_results:
-            report.node(read.reader, "cycle", own_result_text(read))
+            report.node(read.reader, "cycle", own_result_text(read, control))
 
     # The list of steps starts with the nodes no control node reaches by
     # itself. A provider a loop pulled into its body is one of them: it is

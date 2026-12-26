@@ -378,28 +378,3 @@ async def test_the_outer_results_on_the_result_input_of_an_inner_loop_change_not
 
     assert calls == CALLS == [("w", "c", "-"), ("w", "c", "-")]
     assert _outputs(result, "O")["results"] == _outputs(expected, "O")["results"]
-
-
-@pytest.mark.asyncio
-async def test_a_catch_step_may_still_read_the_error_info_of_its_own_try_catch_node(
-    tmp_path: Path, registry: Registry
-) -> None:
-    """The rule is about loops; the handler gets nothing on that input and does its work."""
-    workflow = _workflow(
-        [
-            _node("guard", "try_catch", try_input="t", retry_delay=0, max_retries=0),
-            _node("bad", "flaky"),
-            _node("c", "step"),
-        ],
-        _edge("guard", "try", "bad"),
-        _edge("bad", "out", "guard", "_try_result"),
-        _edge("guard", "catch", "c"),
-        _edge("guard", "error_info", "c", "ref"),
-        _edge("c", "out", "guard", "_catch_result"),
-    )
-
-    await _runs(tmp_path, registry, workflow)
-
-    ((_name, value, ref),) = _calls("c")
-    assert "temporary failure" in str(value)
-    assert ref == "-"

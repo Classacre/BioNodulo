@@ -1172,7 +1172,7 @@
     },
     "snpeff_001": {
       "width": 220,
-      "height": 256
+      "height": 184
     },
     "prioritize_vcf_001": {
       "width": 220,
@@ -1344,7 +1344,7 @@
     },
     "snpeff_001": {
       "width": 220,
-      "height": 256
+      "height": 184
     },
     "prioritize_vcf_001": {
       "width": 220,

@@ -21,9 +21,9 @@ import pytest_asyncio
 
 from bionodulo.execution import cache as cache_module
 from bionodulo.execution.cache import CacheStore
-from bionodulo.execution.engine import env_prefix, node_runner
+from bionodulo.execution.engine import env_prefix, node_runner, resume_check
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, result_cache_key, result_cache_keys
-from bionodulo.execution.engine.made_from import FilesRead
+from bionodulo.execution.engine.made_from import FilesRead, made_from_key
 from bionodulo.execution.engine.node_policy import overrides_is_changed
 from bionodulo.execution.errors import NodeCancelledError
 from bionodulo.execution.executor import WorkflowExecutor
@@ -364,7 +364,7 @@ async def test_a_random_draw_in_a_loop_reaches_the_steps_behind_it(tmp_path: Pat
     assert await _called_in_a_second_run(executor, workflow) == ["mask", "pick", "index"]
 
 
-# Every step class of the library with an IS_CHANGED of its own: what is typed, what comes through a link, and
+# Every step class of the library whose own IS_CHANGED looks at its settings: what is typed, what comes through a link, and
 # whether the step then draws anew in every run. Each case goes on with the input that the loop feeds.
 SAYS_ITSELF: dict[str, tuple[str, list[tuple[dict[str, Any], dict[str, Any], bool]]]] = {
     "select_from_list": ("item", [
@@ -391,9 +391,70 @@ SAYS_ITSELF: dict[str, tuple[str, list[tuple[dict[str, Any], dict[str, Any], boo
 FED_BY_THE_LOOP = {"select_from_list": "items", "seed": "increment", "random_seed": "increment"}
 
 
-def test_the_table_names_every_class_of_the_library_with_a_word_of_its_own() -> None:
+def _own_config(folder: Path, table: str) -> dict[str, Any]:
+    (folder / "own").mkdir()
+    (folder / "own" / "snpEff.config").write_text(f"own.MT.codonTable : {table}\n", encoding="utf-8")
+    return {"vcf": "in.vcf", "genome": "own", "data_dir": str(folder)}
+
+
+def _trees(folder: Path, **settings: Any) -> dict[str, Any]:
+    # One tree, begun at three places: the older consensus took them for three.
+    trees = {"a.nwk": "((A,B),C,(D,(E,F)));", "b.nwk": "(A,B,(C,(D,(E,F))));", "c.nwk": "(E,F,(D,(C,(A,B))));"}
+    for name, tree in trees.items():
+        (folder / name).write_text(tree, encoding="utf-8")
+    return {"tree_files": "\n".join(str(folder / name) for name in trees), **settings}
+
+
+# The other classes with one of their own: it looks into the files, and has something to add for some of them only.
+LOOKS_INTO_FILES: dict[str, list[tuple[Callable[[Path], dict[str, Any]], bool]]] = {
+    "snpeff": [
+        (lambda folder: _own_config(folder, "Vertebrate_Mitochondrial"), False),
+        (lambda folder: _own_config(folder, "Standard"), True),
+    ],
+    "phylogenetic_tree_builder": [
+        (lambda folder: _trees(folder, consensus_method="first"), False),
+        (_trees, True),
+    ],
+    "data_validator": [
+        (lambda folder: {"input": [str(folder / "a.fa")], "expected_format": "fasta"}, False),
+        (lambda folder: {"input": [str(folder / "a.fa"), 3], "expected_format": "auto"}, True),
+    ],
+}
+
+
+def test_the_tables_name_every_class_of_the_library_with_a_word_of_its_own() -> None:
     classes = shared_builtin_registry().all().items()
-    assert {name for name, node_class in classes if overrides_is_changed(node_class)} == set(SAYS_ITSELF) == set(FED_BY_THE_LOOP)
+    own = {name for name, node_class in classes if overrides_is_changed(node_class)}
+    assert own == {*SAYS_ITSELF, *LOOKS_INTO_FILES} and set(SAYS_ITSELF) == set(FED_BY_THE_LOOP)
+
+
+@pytest.mark.parametrize(
+    ("node_type", "given", "adds"), [(node_type, *case) for node_type, cases in LOOKS_INTO_FILES.items() for case in cases]
+)
+def test_what_a_class_finds_in_the_files_of_a_run_reaches_the_key(
+    tmp_path: Path, node_type: str, given: Callable[[Path], dict[str, Any]], adds: bool
+) -> None:
+    executor = engine(tmp_path)
+    served = builtin_node_class(node_type)
+    silent = type(served.__name__, (served,), {"IS_CHANGED": classmethod(lambda cls, inputs: None)})
+
+    def key(run: str, node_class: Any) -> str:
+        folder = tmp_path / "runs" / run / node_class.__name__ / str(node_class is served)
+        folder.mkdir(parents=True)
+        params = given(folder)
+        return made_from_key(
+            executor,
+            node_type=node_type,
+            node_class=node_class,
+            params=params,
+            linked=dict.fromkeys(params, True),
+            upstream_keys={f"before:out->{name}": "the same" for name in params},
+            hidden={},
+            by="step",
+        )
+
+    assert key("one", served) == key("two", served)
+    assert (key("three", served) != key("three", silent)) is adds
 
 
 @pytest.mark.asyncio
@@ -1221,6 +1282,17 @@ async def test_a_chosen_checkpoint_of_an_older_version_is_used_and_the_log_says_
     made = await queue.executor.execute("further", later, options={"resume_checkpoint": entry})
     assert made["status"] == "completed"
     assert "made_from" not in json.loads(gzip.decompress(Path(made["outputs"]["cp2"]["checkpoint_file"]).read_bytes()))
+
+
+def test_an_input_that_was_emptied_counts_before_a_checkpoint_where_that_means_something(tmp_path: Path) -> None:
+    """An empty mitochondrial code of SnpEff is another one than its default, though neither stands in a key."""
+    executor = engine(tmp_path, snpeff=builtin_node_class("snpeff"))
+
+    def definition(**code: str) -> list[str]:
+        steps = [node("snpeff", vcf="in.vcf", genome="GRCh38.105", **code)]
+        return dict(resume_check._definitions(executor, steps, [], {}, None))["snpeff"]
+
+    assert definition() == definition(mitochondrial_code="Vertebrate_Mitochondrial") != definition(mitochondrial_code="")
 
 
 @pytest.mark.asyncio

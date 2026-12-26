@@ -98,13 +98,16 @@ def _definitions(
             if not name.startswith("_")
         }
         inner = values.pop("workflow", None) if is_subgraph_node(node) else None
+        # A class is asked about everything the step is given: an empty input may mean something to it.
+        asked = values
         for without in (without_unnamed_packages, without_unchanged_additions, without_run_plumbing):
             values = without(node_class, values)
         if saves_checkpoint(node_class):
             # What it is called and how it is written changes nothing in what it saves.
-            values = {name: value for name, value in values.items() if name in passes_on(node_class).values()}
-        word = own_word_on_change(node_class, values)
-        if word != own_word_on_change(node_class, values):
+            asked = values = {name: value for name, value in values.items() if name in passes_on(node_class).values()}
+        node_type = str(node.get("type", "unknown"))
+        word = own_word_on_change(executor, node_type, node_class, asked)
+        if word != own_word_on_change(executor, node_type, node_class, asked):
             # A random seed, drawn anew at every call. The draw that was saved is as good as any.
             word = "?"
         identity = environment_identity(executor.registry, node, workflow_env)

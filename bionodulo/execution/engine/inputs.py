@@ -8,7 +8,7 @@ import os
 import re
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Container, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +18,7 @@ from bionodulo.core.older_inputs import held_values, in_two_words, older_inputs,
 from bionodulo.core.paths import WalkStopped, app_file_check, app_file_holder_check
 from bionodulo.execution.cache import directory_input_roles, writes_to_directory
 from bionodulo.execution.engine.context import ExecutionContext
-from bionodulo.execution.engine.node_policy import declared_input_types, node_class_for
+from bionodulo.execution.engine.node_policy import declared_input_types, error_output_ports, node_class_for
 from bionodulo.execution.errors import NodeCancelledError
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target_port
 
@@ -623,6 +623,20 @@ def note_older_names(ctx: ExecutionContext, node_class: Any, given: Mapping[str,
         noted.append({"node_id": ctx.node_id, "older": held.older, "now": held.now, "used": held.used})
 
 
+def note_links_without_a_value(ctx: ExecutionContext, sentences: list[str]) -> None:
+    """Say *sentences* of :func:`links_without_a_value` in the step's log, and each once per step in the run's metadata.
+
+    The step goes on, on another value or with a shorter list, so without
+    this nothing would tell its result from one made of everything.
+    """
+    noted = ctx.run_metadata.setdefault("links_without_a_value", []) if sentences else []
+    for message in sentences:
+        ctx.log("warn", message)
+        entry = {"node_id": ctx.node_id, "message": message}
+        if entry not in noted:
+            noted.append(entry)
+
+
 def note_ignored_run_plumbing(ctx: ExecutionContext, names: list[str]) -> None:
     """Warn once per step, in its log and in the run's metadata, that the workflow's values for *names* were dropped.
 
@@ -809,26 +823,77 @@ def missing_input_reason(
 
     *edges* are the links into the step and *nodes* the steps they come from, by id.
     """
-
-    def named(step: dict[str, Any], node_id: str) -> str:
-        ui = step.get("ui")
-        title = ui.get("title") if isinstance(ui, dict) else ""
-        title = title or getattr(node_class_for(registry, step), "DISPLAY_NAME", "") or step.get("type", "")
-        return f"'{node_id}' ({title})"
-
     older = older_inputs(node_class_for(registry, node))
     sentences: list[str] = []
     for name in names:
         ports = {name, *(older_name for older_name, entry in older.items() if entry.now == name)}
-        links = [
-            f"the link from {named(nodes.get(edge_source(edge), {}), edge_source(edge))}, output "
-            f"'{edge_source_port(edge)}', carried nothing"
-            for edge in edges
-            if edge_target_port(edge) in ports
-        ]
+        links = [_carried_nothing(registry, edge, nodes) for edge in edges if edge_target_port(edge) in ports]
         why = " and ".join(links) if links else "none is set there, and none was handed in"
-        sentences.append(f"Step {named(node, str(node.get('id', '')))} got no value for its required input '{name}': {why}.")
+        step = _named_step(registry, node, str(node.get("id", "")))
+        sentences.append(f"Step {step} got no value for its required input '{name}': {why}.")
     return " ".join(sentences)
+
+
+def _named_step(registry: Any, step: dict[str, Any], node_id: str) -> str:
+    ui = step.get("ui")
+    title = ui.get("title") if isinstance(ui, dict) else ""
+    title = title or getattr(node_class_for(registry, step), "DISPLAY_NAME", "") or step.get("type", "")
+    return f"'{node_id}' ({title})"
+
+
+def _carried_nothing(registry: Any, edge: dict[str, Any], nodes: dict[str, dict[str, Any]]) -> str:
+    source = edge_source(edge)
+    return f"the link from {_named_step(registry, nodes.get(source, {}), source)}, output '{edge_source_port(edge)}', carried nothing"
+
+
+def links_without_a_value(
+    registry: Any,
+    node: dict[str, Any],
+    edges: list[dict[str, Any]],
+    nodes: dict[str, dict[str, Any]],
+    node_outputs: dict[str, dict[str, Any]],
+    failed_nodes: Container[str],
+    handed_in: Container[str] = (),
+) -> list[str]:
+    """One sentence for each input of the step *node* that a link left empty, or whose list a link left short.
+
+    *edges* are the links the step waited for, *nodes* the steps they come
+    from by id, and *handed_in* the inputs a port of the subgraph around it
+    fills. A link carries nothing when the step it comes from failed, when it
+    did not make that output, or when it runs where this step cannot read it.
+    An input that takes one value lacks nothing when another link brought it.
+    The error outputs of a step that did not fail are empty as they should be.
+    """
+    empty: dict[str, list[tuple[dict[str, Any], Any]]] = {}
+    filled: set[str] = set()
+    for edge in edges:
+        source, name = edge_source(edge), edge_target_port(edge)
+        value = edge_value(edge, node_outputs)
+        # A failed step that lists its outputs hands on None for each it did not make.
+        if value is not NO_VALUE and not (value is None and source in failed_nodes):
+            filled.add(name)
+        elif edge_source_port(edge) not in error_output_ports(nodes.get(source, {})):
+            empty.setdefault(name, []).append((edge, value))
+
+    if not empty:
+        return []
+    lists = list_input_ports(registry, node)
+    sentences: list[str] = []
+    for name, links in empty.items():
+        holds_others = name in filled or name in handed_in
+        if holds_others and name not in lists:
+            continue
+        why = ", and ".join(
+            _carried_nothing(registry, edge, nodes) + (", because that step failed" if edge_source(edge) in failed_nodes else "")
+            for edge, _value in links
+        )
+        if holds_others:
+            sentences.append(f"The list in input '{name}' is not complete: {why}.")
+        elif all(value is NO_VALUE for _edge, value in links):
+            sentences.append(f"Input '{name}' got nothing: {why}. The step uses the value of its own field, or its default.")
+        else:
+            sentences.append(f"Input '{name}' got nothing: {why}. The step runs without it.")
+    return sentences
 
 
 # A number as the editor writes a choice: "33", "0.5", "1e-7".

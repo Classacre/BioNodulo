@@ -235,32 +235,47 @@ def _read_besides(node_class: Any, values: dict[str, Any]) -> list[str]:
         return []
 
 
-def own_word_on_change(node_class: Any, values: dict[str, Any]) -> str | None:
-    """What a class with its own ``IS_CHANGED`` says about *values*; None for any other class.
+def own_word_on_change(
+    executor: WorkflowExecutor, node_type: str, node_class: Any, values: dict[str, Any]
+) -> str | None:
+    """What a class with its own ``IS_CHANGED`` says about *values*; None for any other class, and when it adds nothing.
 
-    NaN means "always another one", as in the key of a stored result: it is a new word each time.
+    It is asked as for the key of a stored result
+    (:func:`~bionodulo.execution.engine.node_policy.node_cache_key`): about
+    everything the step is given, also what is empty, with each file where the
+    step will open it. NaN means "always another one", so it is a new word
+    each time.
     """
     if not overrides_is_changed(node_class):
         return None
     try:
-        word = node_class.IS_CHANGED({name: value for name, value in values.items() if not name.startswith("_")})
+        asked = {**values, **(values_read_for_key(executor.workspace_dir, node_type, node_class, values) or {})}
+        word = node_class.IS_CHANGED({name: value for name, value in asked.items() if not name.startswith("_")})
+        if word is None:
+            return None
         return uuid.uuid4().hex if isinstance(word, float) and math.isnan(word) else str(word)
     except Exception:  # noqa: BLE001 - it says nothing then; the step itself runs all the same
         return "?"
 
 
-def _word_on_change(node_class: Any, params: dict[str, Any], files: FilesRead) -> str | None:
+def _word_on_change(
+    executor: WorkflowExecutor, node_type: str, node_class: Any, params: dict[str, Any], files: FilesRead
+) -> str | None:
     """What :func:`own_word_on_change` adds to a key that already holds what came through links.
 
     Most classes put every value into their word, and the path of a file that a
     run made is another one every time. So the class is asked about the values
     as they are, but for the places in a run. It has to see every setting,
     typed or linked: a random mode with a seed is a fixed draw, and without
-    one it is a new draw each time. A class that cannot answer without the
-    real path is asked with it.
+    one it is a new draw each time. A class that then has nothing to add, or
+    cannot answer, may have to look into the files: it is asked with their
+    real paths.
     """
-    word = own_word_on_change(node_class, {name: files.without_runs(plain(value)) for name, value in params.items()})
-    return own_word_on_change(node_class, params) if word == "?" else word
+    if not overrides_is_changed(node_class):
+        return None
+    elsewhere = {name: files.without_runs(plain(value)) for name, value in params.items()}
+    word = own_word_on_change(executor, node_type, node_class, elsewhere)
+    return own_word_on_change(executor, node_type, node_class, params) if word in (None, "?") else word
 
 
 def made_from_key(
@@ -337,5 +352,5 @@ def made_from_key(
         dict(hidden),
         unknown_key,
         outside,
-        _word_on_change(node_class, params, files),
+        _word_on_change(executor, node_type, node_class, params, files),
     )
