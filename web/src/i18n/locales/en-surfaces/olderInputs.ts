@@ -8,9 +8,9 @@ export default addSurfaceStrings({
   olderInputs: {
     title_one: '{{count}} setting of "{{name}}" had two values',
     title_other: '{{count}} settings of "{{name}}" had two values',
-    message_one: 'It was saved with a second field, which the step no longer has. The step now shows the value that counts. Check: {{settings}}.',
-    message_other: 'They were saved with second fields, which the steps no longer have. Each step now shows the value that counts. Check: {{settings}}.',
-    setting: '{{step}}, {{input}}: {{value}} (not {{other}})',
+    message_one: '{{settings}}. The second field is gone: change the value on the step if you meant the other one.',
+    message_other: '{{settings}}. The second fields are gone: change a value on its step if you meant the other one.',
+    setting: '{{step}}, {{input}}: {{value}} counts, not {{other}}',
     link: 'what its link brings',
   },
 });

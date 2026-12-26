@@ -64,8 +64,8 @@ describe('a tab this browser kept', () => {
     expect(queue.opened).toHaveBeenCalledWith('wf');
     await waitFor(() => expect(told()).toEqual([{
       title: '1 setting of "Counts" had two values',
-      message: 'It was saved with a second field, which the step no longer has. The step now shows the value that counts. '
-        + 'Check: featureCounts, Strand specificity: Reversely stranded (2) (not Unstranded (0)).',
+      message: 'featureCounts, Strand specificity: Reversely stranded (2) counts, not Unstranded (0). '
+        + 'The second field is gone: change the value on the step if you meant the other one.',
     }]));
   });
 
@@ -102,7 +102,7 @@ it('settles what comes in later: a file, and a value written under the older nam
   learn(result);
   act(() => { result.current.addWorkflow(saved({ strand_specificity: '1', strandness: '2' })); });
   expect(params(result)).toEqual({ strand_specificity: '1' });
-  await waitFor(() => expect(told()[0]?.message).toContain('Forward stranded (1) (not Reversely stranded (2))'));
+  await waitFor(() => expect(told()[0]?.message).toContain('Forward stranded (1) counts, not Reversely stranded (2)'));
   act(() => { result.current.setWorkflow(result.current.activeIndex, wf => ({ ...wf, nodes: [count({ strand_specificity: '0', strandness: '2' })] })); });
   expect(params(result)).toEqual({ strand_specificity: '2' });
 });

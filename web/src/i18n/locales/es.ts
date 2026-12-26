@@ -2847,9 +2847,9 @@ const es = {
   olderInputs: {
     title_one: '{{count}} ajuste de "{{name}}" tenía dos valores',
     title_other: '{{count}} ajustes de "{{name}}" tenían dos valores',
-    message_one: 'Se guardó con un segundo campo que el paso ya no tiene. El paso muestra ahora el valor que cuenta. Revisa: {{settings}}.',
-    message_other: 'Se guardaron con segundos campos que los pasos ya no tienen. Cada paso muestra ahora el valor que cuenta. Revisa: {{settings}}.',
-    setting: '{{step}}, {{input}}: {{value}} (no {{other}})',
+    message_one: '{{settings}}. El segundo campo ya no existe: cambia el valor en el paso si querías el otro.',
+    message_other: '{{settings}}. Los segundos campos ya no existen: cambia el valor en su paso si querías el otro.',
+    setting: '{{step}}, {{input}}: cuenta {{value}}, no {{other}}',
     link: 'lo que trae su enlace',
   },
   openedWorkflow: {
