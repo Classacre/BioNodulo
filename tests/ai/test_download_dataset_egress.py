@@ -287,11 +287,11 @@ def test_every_url_a_shipped_template_downloads_is_on_the_list() -> None:
 
     unlisted = sorted(url for url in urls if not is_data_download_host(httpx.URL(url).host))
 
-    assert unlisted == [], "add these hosts to DATA_DOWNLOAD_HOSTS (and docs/architecture.md)"
+    assert unlisted == [], "add these hosts to DATA_DOWNLOAD_HOSTS (and docs/architecture/assistant.md)"
 
 
 def test_the_list_is_documented() -> None:
-    document = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
+    document = (REPO_ROOT / "docs" / "architecture" / "assistant.md").read_text(encoding="utf-8")
     missing = sorted(entry for entry in DATA_DOWNLOAD_HOSTS if f"`{entry}`" not in document)
     assert missing == []
 

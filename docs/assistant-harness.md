@@ -2,9 +2,10 @@
 
 The assistant runs on its own Python turn driver, with no agent framework and no
 extra Node service. It keeps BioNodulo's tool registry, editor isolation rules,
-provider adapters and workflow proposals that the user approves. What the
-assistant may do, and how secrets are masked from the model, is in "AI
-assistant" in [architecture](architecture.md). This page says how a turn works.
+provider adapters and workflow proposals that the user approves. [What the
+assistant may do](architecture/assistant.md) and [how secrets are masked from
+the model](architecture/secrets.md#what-an-ai-reads) have pages of their own.
+This page says how a turn works.
 
 ## Components
 
@@ -156,7 +157,7 @@ standard library only.
   made while the chat was closed is kept and sent once it is shown again.
   What the assistant's check finds in the
   workflow is what the card asks the person to look at; it is not a boundary
-  (see "AI assistant" in [architecture](architecture.md)).
+  (see [what the check finds](architecture/assistant.md#what-the-check-on-the-card-finds)).
 - With the code tools on, `run_workflow` puts the workflow as the user applied
   it in the run queue and returns the run id at once; the run appears in the
   run list and keeps going after the turn ends. Either way, while the turn
