@@ -475,8 +475,9 @@ class SettingsManager:
             "bionodulo.llm.apiKey": "",
             "bionodulo.llm.temperature": 0.2,
             "bionodulo.llm.maxTokens": 4096,
-            # Lets the assistant write custom-node code, import skill folders
-            # and run the Feynman CLI, and start runs without asking.
+            # Lets the assistant write custom-node code, import skill folders,
+            # run the Feynman CLI, download from any public address and start
+            # runs without asking.
             "bionodulo.ai.allowCodeTools": False,
             "bionodulo.collab.enabled": False,
         }
