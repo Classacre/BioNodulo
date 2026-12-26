@@ -984,7 +984,9 @@ and so is one word or one quoted string on the line below its name. `pass` and
 `pwd` alone name a password beside a `user`, `username`, `user_name` or `login`
 line: in the lines `name: value` or `name = value` of one column above and
 below it, also behind `export` or `set`, with comments and deeper lines between
-them, up to a blank line or a line without a name. They do too as a quoted
+them, up to a blank line or a line without a name. A list belongs to the name
+above it, also when its items stand in the column of that name (`roles:` with
+`- admin` below it). They do too as a quoted
 member (`{'pass': 'x'}`) and in a form body (`user=a&pass=x`). A yes or no, a
 result (`passed`), a number and a path stay behind them.
 
@@ -1122,7 +1124,8 @@ listed above. In front of a command stand assignments, a prompt or trace mark
 (`$`, `+`), a word of the shell (`then`, `exec`) or a word that ends in a
 colon (`Command failed: mysql -px`), and in a log or a copied terminal a level
 or what the program does (`INFO`, `Running`), a time, a tag in brackets, the
-number of a history and a prompt (`ada@host:~$`, `PS C:\>`, `C:\Users\ada>`).
+number of a history and a prompt (`ada@host:~$`, `PS C:\>`, `C:\Users\ada>`, and
+that of zsh on macOS, whose parts are words: `ada@mac ~ %`, `ada@mac %`, `ada %`).
 Such a word hides nothing by itself, but a sentence that begins with one and
 then names a command loses the word behind its flag, as the command alone does
 (`Error docker login -p to sign in`). A program may be named by its Windows path
@@ -1195,7 +1198,11 @@ which hold for a shell string and for the text inside one argument:
   braces;
 - a program is not found behind a logger's name or another word that is not
   listed (`INFO:root:mysql -px`, `Failed to run mysql -px`), nor behind a prompt
-  whose folder holds a blank;
+  whose folder holds a blank, nor behind one of several words other than those of zsh
+  above (`ada@mac ~ $`, `root@mac ~ #`, `~ %`);
+- of a password that a variable and a text in quotes make up, the text is shown behind the
+  name of a secret (`--password=$PRE"x"`, `PGPASSWORD=$PRE"x"`), and the whole of it when
+  the variable is a call (`mysql -p$(cat f)"x"`);
 - in a search pattern with an unpaired escaped quote
   (`grep 'curl -u \"a:' f; mysql -p\"x\"`, `grep 'sshpass -p \"' f; echo
   \"{password: x}\"`) that quote pairs up with the one of the next command, whose
@@ -1677,7 +1684,8 @@ values a run refuses (`is_only_a_mask`). So
 query and a checksum stay readable. The text rule also masks what only looks
 like a value (`API_KEY=$KEY`). A secret of the open workflow is hidden too
 where it turns up elsewhere in an answer (a log line, an error), also the
-password or token alone out of a masked URL, query or header (`masked_pieces`):
+password or token alone out of a masked URL, query or header, and the text in
+quotes of a password that also holds a variable (`-p$PRE"x"`; `masked_pieces`):
 a value of 8 characters or more inside any text, a shorter one where it is a
 whole value (not that of a cookie, which may be `lang=en`). The answers that only describe the catalogue, the literature,
 skills or this computer are read as they are (`TOOL_RESULTS_READ_AS_IS`). The
