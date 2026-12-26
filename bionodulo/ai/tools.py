@@ -2136,8 +2136,8 @@ def _declared_inputs(registry: Any, node_type: str) -> dict[str, Any] | None:
 #: names. Every such step counts, whatever its values. Write File writes only
 #: inside its own step folder, but a later step can take that file as its
 #: input, and some tools start or load code from their working folder by a name
-#: in their own code (`python -m`, Rscript's `.Rprofile`). No reading of the
-#: tools' inputs can see that, so the writing side is what counts.
+#: in their own code (`python -m`). No reading of the tools' inputs can see
+#: that, so the writing side is what counts.
 _WRITES_ANY_FILE = frozenset({"write_file"})
 #: Names a node's run takes as run plumbing, not as an input: `output_dir` is
 #: the folder the tool runs in and writes to (CommandNode.run and the CWL
@@ -2232,8 +2232,8 @@ _WRITES_WHERE_TOLD = frozenset({"s3_download"})
 _LEAVES_A_TRIGGER = frozenset({"workflow_trigger"})
 _KEEPS_A_STORE = frozenset({"memoize", "cache_control"})
 #: Input nodes that download their value when it is a web address; named when
-#: they hold one or are set to read their value as one. The node refuses an
-#: address of this computer or of a private network unless
+#: they hold one or are set to read their value as one. The node always refuses
+#: a loopback address, and refuses an address of a private network unless
 #: BIONODULO_ALLOW_PRIVATE_EGRESS is set.
 _DOWNLOADS_ITS_VALUE = frozenset({
     "input_file", "input_fasta", "input_fastq", "input_gff", "input_vcf", "input_directory",
