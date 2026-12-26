@@ -816,7 +816,7 @@ class NodeRegistry:
                 nodes = dict(self._nodes)
                 packages = dict(self._custom_node_packages)
             # §44: serve builtin metadata from the prebuilt manifest (no need to
-            # import 943→10k node CLASSES just to render the palette). Overlay
+            # import every node class just to render the palette). Overlay
             # metadata for anything actually loaded (custom nodes, or builtins
             # imported on demand), so live state always wins over the static
             # snapshot. When the manifest is absent (dev tree without it), fall

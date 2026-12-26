@@ -43,6 +43,8 @@ plain. When you remove a limit, take its line out; when you find one, write it h
   broken off while that thread goes on.
 - A job that was handed to NCBI, EMBL-EBI or NVIDIA goes on there.
 - The editor shows a stopped step as skipped. A real failure in the moment of Stop is shown as cancelled, without its message.
+- When Stop meets a Resource Monitor step while it measures, and "fail on insufficient" is off, the step reads "completed" in a run that
+  reads "cancelled". Its answer is not stored.
 
 **Files that broke off**
 

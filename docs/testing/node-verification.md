@@ -1,8 +1,7 @@
 # Verifying a node
 
-Use this checklist when adding or changing an executable node. Preserve stable
-node IDs needed by saved workflows. If a node is no longer runnable, record its
-deprecation and reason rather than silently reassigning its ID.
+How to show that a step works. How to write one, and what to do with one whose tool is
+gone, is in [Writing a step](../node-authoring.md).
 
 ## Provisioning
 
@@ -22,9 +21,10 @@ deprecation and reason rather than silently reassigning its ID.
 
 ## Execution and outputs
 
-- Compare planned paths with rendered command paths. `PLAN_OUTPUTS` receives
-  the run root; `render_command` receives the node's output directory. Appending
-  the node ID twice produces outputs outside the planned location.
+- Compare the planned paths with those in the command. `PLAN_OUTPUTS` gets the
+  folder of the step and adds `NODE_ID` itself. `{output}` in the command, and
+  `inputs["output"]` in `render_command`, already end in `NODE_ID`. Adding it a second
+  time writes outside the planned place ([outputs](../node-authoring.md#outputs)).
 - Execute the real command with representative inputs and independently check
   meaningful output: records, nonempty matrices or expected measurements.
   Successful exit and file existence alone are insufficient.
@@ -34,15 +34,13 @@ deprecation and reason rather than silently reassigning its ID.
 
 ## Catalog and deployment
 
-Generate the node index before compiling the catalog: the compiler includes
-`node_metadata.json` in its input digest. See the
-[maintenance script guide](../../scripts/README.md).
+Run `make catalog` and commit what it writes.
 
-Cloud changes may require both worker and editor images to be rebuilt. The
-editor's catalog participates in preflight admission. Record and compare the
-application revisions used by both deployments before diagnosing an
-unregistered node. See the [Samtools canary](samtools-catalog-canary.md) for an
-end-to-end fixture.
+A step reaches the cloud with a release, which builds the image of the hosted
+editor and of the worker from one commit. When a step is not known there, compare
+first: `GET /api/health` of the hosted editor names its `commit` and its
+`catalog_digest`, and SITE `packages/types/release/app-release.json` the released ones. See the
+[Samtools canary](samtools-catalog-canary.md) for a run from end to end.
 
 ## Reporting evidence
 

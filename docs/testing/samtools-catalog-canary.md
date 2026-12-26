@@ -7,7 +7,8 @@ worker image or executor bypass.
 The committed workflow at
 `tests/fixtures/samtools_first_wave/workflow.json` contains one HTTPS
 `input_file` followed by Samtools View, Collate, Fixmate, Sort, Markdup, Index,
-and Flagstat. Import it through the editor and submit it with the normal cloud
+and Flagstat. The address of the input names a commit of this repository, so that commit
+has to stay in its history. Import it through the editor and submit it with the normal cloud
 Run control. The request must not contain a `catalog_canary` selector.
 
 ## What the canary proves
@@ -19,7 +20,7 @@ The generic worker must:
 - select environment `a8aef18369bd202f`;
 - materialize its committed `pixi.toml` and `pixi.lock` into the job workspace
   or content-addressed shared cache;
-- run `pixi install --locked --all` at runtime when that environment is not
+- run `pixi install --locked` at runtime when that environment is not
   already cached;
 - execute the seven normal node implementations and upload their outputs; and
 - record immutable source, catalog, environment-lock, and output identities in
@@ -31,10 +32,13 @@ preinstalled in the image.
 
 ## Fixed evidence
 
+The hashes are those of the files as Git stores them. A Windows checkout can hold other
+line ends.
+
 - Samtools version: `1.23.1`
 - Environment ID: `a8aef18369bd202f`
-- Environment lock SHA-256:
-  `da58ebe2f489d3d740f23c302e9495ab23068491bad714f605438a92fb8afaa4`
+- Environment lock: `git show HEAD:bionodulo/environments/locks/a8aef18369bd202f/pixi.lock | sha256sum`
+  gives the SHA-256 to compare with. It changes when the lock is solved again.
 - Samtools package SHA-256:
   `2cb721907a2df7c54580298d655ae7587dbed593bd5536fa8ef4a22c9ae2a496`
 - Input `tiny.sam` SHA-256:
