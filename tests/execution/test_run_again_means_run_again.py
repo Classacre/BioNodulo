@@ -32,7 +32,6 @@ from tests.execution.test_stored_results_keep_their_files import (
     Step,
     edge,
     executor_for,
-    fails_until,
     node,
     step,
 )
@@ -564,10 +563,19 @@ async def test_a_new_result_that_is_lost_is_made_again_and_not_taken_for_the_old
 async def test_a_group_that_is_tried_again_in_a_forced_run_leaves_the_results_of_its_last_attempt(
     tmp_path: Path, small_samples: None
 ) -> None:
-    flaky = fails_until(3)  # Once in the ordinary run, once in the forced one.
+    failed_in: set[str] = set()
+
+    def flaky(folder: Path, value: Any = None, **_: Any) -> Any:
+        """Fails the first attempt of every run."""
+        run_id = folder.relative_to(tmp_path / "runs").parts[0]
+        if run_id not in failed_in:
+            failed_in.add(run_id)
+            raise RuntimeError("transient failure")
+        return value
+
     classes = {
-        "policy": type("Retries", (Policy,), {"targets": ("g",), "retries": 2}),
-        "flaky": step(lambda folder, value=None, **_: (flaky(folder), value)[1], stored=False),
+        "policy": type("Retries", (Policy,), {"targets": ("g",)}),
+        "flaky": step(flaky, stored=False),
         "counted": noted(lambda folder, **_: hide(folder, f"made {len(CALLED)}")),
     }
     inner = [node("counted"), node("index"), node("flaky")]
@@ -577,14 +585,15 @@ async def test_a_group_that_is_tried_again_in_a_forced_run_leaves_the_results_of
         "edges": [edge("policy", "g", "none")],
     }
     executor = engine(tmp_path, **classes)
-    first = await executor.execute("first", workflow)
-    assert _index_of(first) == "made 1"
+    assert _index_of(await executor.execute("first", workflow)) == "made 1"
+    assert CALLED == ["counted", "index"]  # The second attempt takes both from the cache.
+
     asked = await executor.execute("asked", workflow, force=True)
-    made = _index_of(asked)
-    assert made != "made 1"
-    CALLED.clear()
-    assert _index_of(await executor.execute("after", workflow)) == made
-    assert CALLED == []
+    assert CALLED[2:] == ["counted", "index", "counted", "index"]
+    assert _index_of(asked) == "made 5"
+
+    after = await executor.execute("after", workflow)
+    assert _index_of(after) == "made 5" and len(CALLED) == 6
 
 
 @pytest.mark.asyncio

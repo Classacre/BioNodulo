@@ -521,9 +521,9 @@ clear the cache, to run it again.
 #### What a step hands on
 
 The samples of a large file or folder do not show every change, so the key of a
-step also holds the keys of the steps before it. That chain has no gap: every
-step hands on a key, also one whose own result is not stored
-(`bionodulo/execution/engine/made_from.py`).
+step also holds the keys of the steps before it. A step whose own result is not
+stored hands on a key as well, so the chain ends only at a step that reads from
+no other one (`bionodulo/execution/engine/made_from.py`).
 
 | The step | hands on |
 | --- | --- |
@@ -538,11 +538,14 @@ step hands on a key, also one whose own result is not stored
 | has no key, because a file input leads nowhere | nothing |
 
 What comes into a subgraph through a port brings its key along. In a loop each
-pass has one of its own: the place of its items in the list, or what the pass
-before was made from. It does not hold the settings of the loop, so a subgraph
-in the body keeps its results when an item is added or the number of rounds
-grows. A key that would hold nothing says nothing, so the steps inside a
-subgraph that an input step feeds have the key they always had.
+pass has one of its own: the place of its items in the list, or what the passes
+before were made from. It does not hold the settings of the loop, so a subgraph
+in the body keeps its results when the number of rounds grows. Items typed into
+the loop have no key and are known by their content, so one more item leaves the
+others alone. Something without a key adds nothing to the key of the step that
+reads it: the steps inside a subgraph that an input step feeds have the key they
+always had. A file over 64 MiB that a CWL step makes from typed values alone,
+without a link, is still known by its samples only.
 
 A result made from a key alone cannot tell two makings of one step apart. When
 a person asks for a new result (the cache is off, or the step is forced), the
