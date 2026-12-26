@@ -221,6 +221,10 @@ export interface RunRecord {
   node_params_hash?: Record<string, string>;
   execution_plan: string[];
   previews: Record<string, string>;
+  /** Which step showed each preview an event told of: its id behind the subgraphs, loop passes and branches it runs in. */
+  preview_places?: Record<string, string>;
+  /** How often a step took its preview back because it was tried again: the next plot has the same path. */
+  preview_retries?: Record<string, number>;
   artifacts: Record<string, string>;
   start_time?: string;
   end_time?: string;

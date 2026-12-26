@@ -377,7 +377,9 @@ async def test_files_a_stored_result_leads_to_are_not_cleared_for_the_step_that_
     result = await run(tmp_path, classes, [node("policy"), group], [edge("policy", "A")])
 
     assert result["status"] == "completed", result
-    assert present == [False, True]
+    # The step that made them wrote its files again somewhere else; the result behind it still leads to the first ones.
+    assert present == [False, False]
+    assert (tmp_path / "runs" / "run" / "A" / "make" / "reads.fq").exists()
     assert Path(result["outputs"]["A"]["out"]).read_text(encoding="utf-8") == "@read"
 
 

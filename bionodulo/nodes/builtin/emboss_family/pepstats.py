@@ -13,6 +13,13 @@ from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
 
+# The tables the program reads, with the ones it brings itself and reads when none is given.
+PEPSTATS_DATA_FILES = {
+    "aadata": "Your own table of amino acid properties, in the format of the program's own Eamino.dat",
+    "mwdata": "Your own table of amino acid molecular weights, in the format of the program's own Emolwt.dat",
+    "pkdata": "Your own table of amino acid pKa values, in the format of the program's own Epk.dat",
+}
+
 
 class EmbossPepstatsNode(EmbossBase):
     """Report physicochemical statistics for a protein sequence."""
@@ -34,6 +41,7 @@ class EmbossPepstatsNode(EmbossBase):
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/pepstats.html"
     UPSTREAM_MANPAGE = "doc/manuals/emboss_doc/pepstats.html"
     UPSTREAM_SOURCE = "emboss/emboss/pepstats.c"
+    KEYED_WHEN_CHANGED = frozenset({"termini", *PEPSTATS_DATA_FILES})
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": "https://bio.tools/pepstats",
@@ -71,6 +79,14 @@ class EmbossPepstatsNode(EmbossBase):
                         "description": "Use monoisotopic residue weights (EMBOSS -mono)",
                     },
                 ),
+                "termini": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "description": "Include the charge at the N and C terminus (EMBOSS default: yes)",
+                    },
+                ),
+                **{name: ("FILE", {"description": text}) for name, text in PEPSTATS_DATA_FILES.items()},
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -86,4 +102,10 @@ class EmbossPepstatsNode(EmbossBase):
         ]
         if inputs.get("mono"):
             command.append("-mono")
+        if inputs.get("termini") is False:
+            command.append("-notermini")
+        for name in PEPSTATS_DATA_FILES:
+            table = str(inputs.get(name) or "").strip()
+            if table:
+                command.extend([f"-{name}", table])
         return command

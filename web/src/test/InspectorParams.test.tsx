@@ -304,6 +304,6 @@ describe('a node of the catalogue with 94 parameters', () => {
     expect(inSection('required')).toEqual(['database_type']);
     const advanced = document.querySelector('[data-section="advanced"] .inspector-section-rows')!;
     expect(advanced.classList.contains('is-long')).toBe(true);
-    expect(row('comp_bias_corr_scale')).toHaveTextContent('Used only when Dbtype is 1');
+    expect(row('comp_bias_corr_scale')).toHaveTextContent('Used only when Dbtype is Amino acids (1)');
   });
 });

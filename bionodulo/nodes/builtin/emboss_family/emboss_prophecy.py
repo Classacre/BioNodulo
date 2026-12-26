@@ -46,7 +46,7 @@ class EmbossProphecyNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "type": ('STRING', {'options': ['F', 'G', 'H'], 'default': 'F', 'description': 'Select type. Values: F = Frequency, G = Gribskov, H = Henikoff'}),
+                "type": ('STRING', {'options': ['F', 'G', 'H'], 'option_labels': {'F': 'Frequency', 'G': 'Gribskov', 'H': 'Henikoff'}, 'default': 'F', 'description': 'Select type. Values: F = Frequency, G = Gribskov, H = Henikoff. EMBOSS profit reads a frequency matrix, prophet a Gribskov or Henikoff profile'}),
                 "name": ('STRING', {'default': 'mymatrix', 'description': 'Enter a name for the profile'}),
                 "threshold": ('INT', {'min': 1, 'max': 100, 'default': 75, 'description': 'Enter threshold reporting percentage'}),
                 "open": ('FLOAT', {'default': 3.0, 'description': 'Gap opening penalty. Used for the Gribskov and Henikoff profile types only'}),

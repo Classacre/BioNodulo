@@ -98,7 +98,7 @@ describe('the edge of a dialog on the dimmed page', () => {
     const wrong = APPLIED.filter(set => verdict[set.id] && set.mode !== 'dark').map(set => set.id);
     expect(wrong, 'an applied light palette has a dialog without an edge').toEqual([]);
     expect(verdict).toEqual({
-      light: false, dark: true, bionodulo: false, clinical: false, field: false, contrast: true, [MAKER_DARK.id]: true,
+      light: false, dark: true, fluorescence: true, bionodulo: false, clinical: false, field: false, contrast: true, [MAKER_DARK.id]: true,
     });
   });
 

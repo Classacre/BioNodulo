@@ -50,7 +50,7 @@ class EmbossCirdnaNode(EmbossBase):
                 "maxgroups": ('INT', {'min': 1, 'default': 20, 'description': 'Maximum number of groups'}),
                 "maxlabels": ('INT', {'min': 1, 'default': 10000, 'description': 'Maximum number of labels'}),
                 "ruler": ('BOOLEAN', {'default': True, 'description': 'Draw a ruler'}),
-                "blocktype": ('STRING', {'options': ['Open', 'Filled', 'Outline'], 'default': 'Filled', 'description': 'Type of blocks. Values: Open = Open blocks, Filled = Filled blocks, Outline = Black border'}),
+                "blocktype": ('STRING', {'options': ['Open', 'Filled', 'Outline'], 'option_labels': {'Open': 'Open blocks', 'Filled': 'Filled blocks', 'Outline': 'Black border'}, 'default': 'Filled', 'description': 'Type of blocks. Values: Open = Open blocks, Filled = Filled blocks, Outline = Black border'}),
                 "originangle": ('FLOAT', {'min': 0.0, 'max': 360.0, 'default': 90.0, 'description': "Position in degrees of the molecule's origin on the circle"}),
                 "posticks": ('STRING', {'options': ['In', 'Out'], 'default': 'Out', 'description': 'Ticks inside or outside the circle'}),
                 "posblocks": ('STRING', {'options': ['In', 'Out'], 'default': 'In', 'description': 'Text inside or outside the blocks'}),

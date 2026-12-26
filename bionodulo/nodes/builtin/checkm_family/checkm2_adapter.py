@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.nodes.builtin._choice_names import WHICH_GENETIC_CODE, genetic_codes
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._assembly_typing_contracts import (
     TOOLS_IUC_GIT_COMMIT,
@@ -108,7 +109,18 @@ class _CheckM2Contract(CheckM2ContractNode):
             "optional": {
                 "genes": ("BOOLEAN", {"default": False, "description": "Treat input files as predicted protein FASTA files"}),
                 "model": ("STRING", {"default": "", "options": ["", "--general", "--specific", "--allmodels"], "description": "Force general, specific, or both quality prediction models"}),
-                "ttable": ("STRING", {"default": "", "options": CHECKM2_TRANSLATION_TABLES, "description": "Prodigal translation table for nucleotide inputs"}),
+                "ttable": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": CHECKM2_TRANSLATION_TABLES,
+                        "option_labels": genetic_codes(CHECKM2_TRANSLATION_TABLES, **{"": "CheckM2 chooses 11 or 4 for each bin"}),
+                        "description": (
+                            "Genetic code Prodigal uses for nucleotide input; one code then holds for every bin. "
+                            f"{WHICH_GENETIC_CODE}"
+                        ),
+                    },
+                ),
                 "threads": ("INT", {"default": 1, "min": 1, "max": 128, "display": "slider"}),
             },
             "hidden": {"output": ("STRING", {})},

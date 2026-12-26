@@ -69,7 +69,7 @@ class EmbossPrettyplotNode(EmbossBase):
                 "ratio": ('FLOAT', {'min': 0.0, 'max': 1.0, 'default': 0.5, 'description': 'Plurality ratio for a consensus match'}),
                 "consensus": ('BOOLEAN', {'default': False, 'description': 'Display the consensus'}),
                 "collision": ('BOOLEAN', {'default': True, 'description': 'Allow collisions in calculating consensus'}),
-                "alternative": ('STRING', {'options': ['0', '1', '2', '3'], 'default': '0', 'description': 'Use alternative collisions routine. Values: 0 = Normal collision check. (default), 1 = Compares identical scores with the max score found. So if any other residue matches the identical score then a collision has occurred., ...'}),
+                "alternative": ('STRING', {'options': ['0', '1', '2', '3'], 'option_labels': {'0': 'Normal collision check', '1': 'A match equal to the best score collides', '2': 'An equal or better score that does not match collides', '3': 'A best score outside the consensus collides'}, 'default': '0', 'description': 'Use alternative collisions routine. Values: 0 = Normal collision check. (default), 1 = Compares identical scores with the max score found. So if any other residue matches the identical score then a collision has occurred., ...'}),
                 "showscore": ('INT', {'default': -1, 'description': 'Print residue scores'}),
                 "portrait": ('BOOLEAN', {'default': False, 'description': 'Set page to Portrait'}),
                 'matrixfile': ("FILE", {"description": 'Matrix file'}),

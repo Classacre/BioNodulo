@@ -109,6 +109,17 @@ tighter control.
 
 ---
 
+## Rules For One Palette
+
+`applyPalette()` also writes the palette's id to
+`document.documentElement.dataset.palette`. Tokens are the way to give a palette
+its look; a rule under `:root[data-palette="..."]` is for what tokens cannot say.
+Only Fluorescence has such rules, in `web/src/styles/fluorescence.css`: its
+`--muted`, and the places where white text on a status colour, a fixed colour or
+opacity would leave a text below 4.5:1 on its petrol surfaces.
+
+---
+
 ## Canvas Pattern Dataset
 
 The active palette also sets `document.documentElement.dataset.canvasPattern`,
@@ -130,6 +141,7 @@ Built-in mappings:
 |---|---|
 | Light (`light`) | `dots` |
 | Dark (`dark`) | `dots` |
+| Fluorescence (`fluorescence`) | `dots` |
 | BioNodulo (`bionodulo`) | `dots` |
 | Clinical (`clinical`) | `grid` |
 | Field Station (`field`) | `mesh` |
@@ -212,6 +224,15 @@ inherit them rather than declare the defaults again.
 
 `npm run lint:css` fails on a `var(--x)` whose property is defined neither in
 a stylesheet nor in `ALL_PALETTE_TOKENS`, nor set from script.
+
+## Before The Editor Runs
+
+What a person sees before a palette is applied follows the light or dark
+setting of the system: the start screen in `web/index.html` and, in the desktop
+app, the pages in `desktop/frontend/` with the colours of `theme.css` there.
+Their ground and text colours are equal, which `pages.test.mjs` checks. Without
+a saved choice the editor then starts in Light or Dark by the same setting
+(`systemDefaultPaletteId()`); no other palette is ever chosen by itself.
 
 ## Z-Index Ladder
 

@@ -603,7 +603,11 @@ class SeqSero2Node(CommandNode):
                     {
                         "default": "a",
                         "options": list(cls.WORKFLOW_OPTIONS),
-                        "description": "SeqSero2 workflow for raw reads: allele micro-assembly or k-mer",
+                        "option_labels": {"a": "Allele micro-assembly", "k": "k-mers"},
+                        "description": (
+                            "How SeqSero2 works on raw reads. a also warns when reads of several serotypes are "
+                            "mixed; k is faster and does not"
+                        ),
                     },
                 ),
                 "logfile": (

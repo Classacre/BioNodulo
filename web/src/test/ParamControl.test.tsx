@@ -254,6 +254,14 @@ describe('a choice', () => {
     }
   });
 
+  it('shows the name alone where the stored value is empty', () => {
+    const overlap: InputSpec = { type: 'STRING', default: '', options: ['', '0'], option_labels: { '': 'Default of the tool', 0: 'Start inside' } };
+    const { onCommit, field } = control(overlap, { value: '0', optional: true, pKey: 'regions_overlap' });
+    expect(Array.from(field.querySelectorAll('option')).map(option => option.textContent)).toEqual(['Default of the tool', 'Start inside (0)']);
+    fireEvent.change(field, { target: { value: '' } });
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith('');
+  });
+
   it('that is required and open asks for a value, and is marked once an edit has left it empty', () => {
     function Host() {
       const [value, setValue] = useState<unknown>(undefined);

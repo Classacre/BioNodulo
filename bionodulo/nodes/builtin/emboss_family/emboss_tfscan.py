@@ -46,7 +46,7 @@ class EmbossTfscanNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "menu": ('STRING', {'options': ['F', 'I', 'P', 'V', 'O', 'C'], 'default': 'V', 'description': 'Select class. Values: F = fungi, I = insect, P = plant, V = vertebrate, O = other, C = Custom. Classes F, I, P, V and O read a table that EMBOSS tfextract must have written into the environment; C reads the file below'}),
+                "menu": ('STRING', {'options': ['F', 'I', 'P', 'V', 'O', 'C'], 'option_labels': {'F': 'fungi', 'I': 'insect', 'P': 'plant', 'V': 'vertebrate', 'O': 'other', 'C': 'Custom'}, 'default': 'V', 'description': 'Select class. Values: F = fungi, I = insect, P = plant, V = vertebrate, O = other, C = Custom. Take the group your sequence comes from. Classes F, I, P, V and O read a table that EMBOSS tfextract must have written into the environment; C reads the file below'}),
                 "mismatch": ('INT', {'min': 0, 'default': 0, 'description': 'Number of mismatches'}),
                 "minlength": ('INT', {'min': 1, 'default': 1, 'description': 'Display matches equal to or above this length'}),
                 'custom': ("FILE", {"description": 'Transfac database data file (optional). Read only when the class is C'}),

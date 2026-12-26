@@ -201,7 +201,19 @@ class SamtoolsMpileupNode(SamtoolsCommandNode):
                 ),
                 "all_positions": (
                     "STRING",
-                    {"default": "", "options": ["", "-a", "-aa"], "description": "Emit zero-depth positions"},
+                    {
+                        "default": "",
+                        "options": ["", "-a", "-aa"],
+                        "option_labels": {
+                            "": "Only positions with reads",
+                            "-a": "Also positions without reads",
+                            "-aa": "Also sequences without any read",
+                        },
+                        "description": (
+                            "Which positions are written. Take -a or -aa when the next step must see positions "
+                            "without reads, for example to tell no coverage from no variant"
+                        ),
+                    },
                 ),
                 "output_extra": (
                     "STRING",

@@ -5,6 +5,8 @@ The entries are listed in the docstring of ``scripts/emboss_corrections``.
 
 from __future__ import annotations
 
+from .shared import GENETIC_CODE, RAGGED_ENDS
+
 # A program that draws one page per sequence, or per block of one, writes
 # graph.1.png, graph.2.png and so on; ``graph`` returns the first of them.
 _PAGES_OUTPUT = {"name": "graph_pages", "file": "graph_pages", "type": "DIRECTORY", "required": False}
@@ -67,6 +69,7 @@ CORRECTIONS: dict[str, dict] = {
         },
         **_PAGES,
     },
+    "emboss_backtranambig": {"inputs": {"table": GENETIC_CODE}},
     "emboss_backtranseq": {
         "inputs": {
             "cfile": {
@@ -161,18 +164,16 @@ CORRECTIONS: dict[str, dict] = {
         "description": "Report on protein cleavage sites. Runs pepdigest, the new name of EMBOSS digest",
         "program": "pepdigest",
         "inputs": {
-            # The ACD counts 1 to 4 as a number of selections; the fourth value is
-            # "N- or C-terminus", so the four are one choice, not a list.
-            "termini": {
-                "options": ["1", "2", "3", "4"],
-                "description": "Which terminal residues may be ragged. Values: 1 = none, 2 = N-terminus, 3 = C-terminus, 4 = N- or C-terminus",
-            },
+            "termini": RAGGED_ENDS,
+            "menu": {"note": "Take the enzyme you cut the protein with, or mean to"},
         },
     },
     "emboss_distmat": {
         "inputs": {
-            "nucmethod": {"note": "For nucleotide alignments"},
-            "protmethod": {"note": "For protein alignments"},
+            "nucmethod": {"note": "For nucleotide alignments. Uncorrected distances are too short between sequences "
+                                  "that differ much; distances of two methods cannot be compared"},
+            "protmethod": {"note": "For protein alignments. Uncorrected distances are too short between sequences "
+                                   "that differ much; distances of two methods cannot be compared"},
             "position": {
                 "description": "Codon positions of a nucleotide alignment to compare: 1, 2, 3, 12 (first two) or 123 (all). Leave 123 for proteins",
             },
@@ -203,6 +204,14 @@ CORRECTIONS: dict[str, dict] = {
     },
     "emboss_emma": {
         "inputs": {
+            **{name: {
+                "note": "For proteins. blosum and gonnet are newer and more sensitive than pam; id counts identical "
+                        "residues only",
+            } for name in ("pwmatrix", "matrix")},
+            **{name: {
+                "note": "For nucleotides. iub and clustalw score mismatches and ambiguity codes each in their own "
+                        "way, so keep one for alignments you compare",
+            } for name in ("pwdnamatrix", "dnamatrix")},
             "pairwisedatafile": {
                 "description": "Your own matrix for the pairwise alignments (needed for 'o'); used whenever it is given",
             },
@@ -218,5 +227,8 @@ CORRECTIONS: dict[str, dict] = {
             '    if inputs.get(name) == "o" and not inputs.get("mamatrixfile"):',
             "        return f\"{name} 'o' is your own matrix: give it in mamatrixfile, or choose another matrix\"",
         ),
+    },
+    "emboss_eprimer3": {
+        "inputs": {"task": {"note": "Take 2 or 3 when you have the other primer already"}},
     },
 }

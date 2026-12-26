@@ -248,6 +248,7 @@ const en = {
   palettes: {
     light: 'Light',
     dark: 'Dark',
+    fluorescence: 'Fluorescence',
     bionodulo: 'BioNodulo',
     clinical: 'Clinical',
     field: 'Field Station',
@@ -263,6 +264,7 @@ const en = {
     descriptions: {
       light: 'Bright neutral BioNodulo theme.',
       dark: 'Dark neutral BioNodulo theme.',
+      fluorescence: 'Glowing on dark petrol, like a stained slide.',
       bionodulo: 'Default teal workbench theme.',
       clinical: 'High-contrast clinical workstation theme.',
       field: 'Outdoor / field-research green theme.',
