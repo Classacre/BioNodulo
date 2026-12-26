@@ -188,7 +188,7 @@
     "pysbol3 1.1, python 3.12.*, setuptools 80.10.2",
     "python 3.12.*",
     "python-bioext 0.21.10",
-    "quast 5.3.0",
+    "quast 5.3.0, setuptools 80.10.2",
     "r-base 4.5.3",
     "r-base 4.5.3, r-ggplot2 4.0.3",
     "r-base 4.5.3, r-ggplot2 4.0.3, r-hdf5r *, r-seurat 5.3.1",
