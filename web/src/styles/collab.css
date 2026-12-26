@@ -265,7 +265,7 @@
   background: color-mix(in srgb, var(--audit-tone) 12%, transparent);
 }
 .audit-action[data-tone="added"] { --audit-tone: var(--success); --audit-text: var(--success-text); }
-.audit-action[data-tone="removed"] { --audit-tone: var(--danger); }
+.audit-action[data-tone="removed"] { --audit-tone: var(--danger); --audit-text: var(--danger-text); }
 .audit-action[data-tone="changed"] { --audit-tone: var(--accent); }
 .audit-action[data-tone="comment"] { --audit-tone: var(--warning); --audit-text: var(--warning-text); }
 .audit-pages {
@@ -301,7 +301,7 @@
   background: color-mix(in srgb, var(--diff-tone) 7%, transparent);
 }
 .version-diff-cell[data-change="added"] { --diff-tone: var(--success); --diff-text: var(--success-text); }
-.version-diff-cell[data-change="removed"] { --diff-tone: var(--danger); --diff-text: var(--danger); }
+.version-diff-cell[data-change="removed"] { --diff-tone: var(--danger); --diff-text: var(--danger-text); }
 .version-diff-label { font-size: 11px; font-weight: 600; color: color-mix(in srgb, var(--diff-text) 75%, var(--text)); }
 .version-diff-cell code, .version-diff-cell pre {
   display: block; margin: 4px 0 0; font-size: 11px; color: var(--text);

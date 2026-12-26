@@ -18,9 +18,11 @@ import { contrastRatio, parseColor } from '../utils/typeColors';
 import { appliesTo, paintedText, RULES, STATES, type State } from './helpers/paintedText';
 
 // Themes a person can have besides the built-in ones: a light and a dark one as
-// the theme maker in Settings saves them, with status colours of its own that
-// are neither dark nor light, and a copy of Fluorescence under another id.
+// the theme maker in Settings saves them, once with status colours of its own that
+// are neither dark nor light and once with the colours the maker starts from, and
+// a copy of Fluorescence under another id.
 const OWN_STATUS = { danger: '#e0483e', warning: '#c98a1b', success: '#3a9d5d', info: '#4f86d9' };
+const MAKER_STATUS = { danger: '#dc2626', warning: '#f59e0b', success: '#16a34a', info: '#2563eb' };
 const OWN_THEMES: ThemePalette[] = [
   {
     id: 'custom-light-probe', name: 'Light probe', description: '', preview: [], mode: 'light', dark: {},
@@ -29,6 +31,14 @@ const OWN_THEMES: ThemePalette[] = [
   {
     id: 'custom-dark-probe', name: 'Dark probe', description: '', preview: [], mode: 'dark', light: {},
     dark: { canvas: '#111111', surface: '#1a1a1a', text: '#eeeeee', accent: '#5eb8ff', border: '#3a3a3a', ...OWN_STATUS },
+  },
+  {
+    id: 'custom-light-maker', name: 'Light as the maker starts', description: '', preview: [], mode: 'light', dark: {},
+    light: { canvas: '#eef3f4', surface: '#ffffff', text: '#1d2930', accent: '#0d9488', border: '#d9e1e5', ...MAKER_STATUS },
+  },
+  {
+    id: 'custom-dark-maker', name: 'Dark with the status colours of the maker', description: '', preview: [], mode: 'dark', light: {},
+    dark: { canvas: '#0f172a', surface: '#1e293b', text: '#f1f5f9', accent: '#2dd4bf', border: '#475569', ...MAKER_STATUS },
   },
   { ...BUILT_IN_PALETTES.find(palette => palette.id === 'fluorescence')!, id: 'my-fluorescence', base: 'fluorescence' },
 ];

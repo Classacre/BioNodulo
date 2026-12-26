@@ -442,9 +442,9 @@ export function getBuiltInPalettes(): ThemePalette[] {
 }
 
 // Derive missing tokens from base values. The mapping intentionally sticks to
-// CSS color-mix() / rgba() so palette authors don't need to carry 66 hex
-// values per mode — only the ~16 semantic anchors. Anything explicitly set on
-// the palette wins.
+// CSS color-mix() / rgba() so palette authors don't need to carry a hex
+// value for every token of a mode — only the ~16 semantic anchors. Anything
+// explicitly set on the palette wins.
 function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: PaletteTokens): Record<PaletteToken, string> {
   const fb = fallback ?? {};
   const accent = base.accent ?? fb.accent ?? '#0d9488';
@@ -488,7 +488,7 @@ function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: Palette
     'text-3': base['text-3'] ?? mix(text, 32),
     'text-muted': base['text-muted'] ?? mix(text, 50),
     'text-inverse': inverse,
-    'text-link': base['text-link'] ?? accent,
+    'text-link': base['text-link'] ?? textOnOwnTint(accent, surface, text),
     border: base.border ?? (isDark ? '#475569' : '#d9e1e5'),
     'border-2': base['border-2'] ?? (isDark ? '#64748b' : '#c4cdd3'),
     'border-strong': base['border-strong'] ?? mix(text, 70),

@@ -35,7 +35,7 @@ tighter control.
 | `--text-3` | Tertiary text and compact metadata | Derived from `--text` when omitted |
 | `--text-muted` | Low-priority captions and placeholders | Derived from `--text` when omitted |
 | `--text-inverse` | Text on dark or saturated surfaces | White in light mode, dark canvas in dark mode unless overridden |
-| `--text-link` | Link text | Defaults to `--accent` |
+| `--text-link` | Link text | `--accent`, moved toward `--text` only as far as it takes to read on a tint of itself |
 | `--border` | Default 1px border | Core palette anchor |
 | `--border-2` | Stronger border and separator | Core palette anchor |
 | `--border-strong` | High-emphasis border | Derived from `--text` |

@@ -388,7 +388,7 @@
 }
 /* The status colour mixed with the text colour reads at 4.5:1 on its soft tint. */
 .env-message.ok { background: var(--success-soft); color: color-mix(in srgb, var(--success-text) 70%, var(--text)); }
-.env-message.err { background: var(--danger-soft); color: color-mix(in srgb, var(--danger) 70%, var(--text)); }
+.env-message.err { background: var(--danger-soft); color: color-mix(in srgb, var(--danger-text) 70%, var(--text)); }
 .env-item {
   display: flex;
   align-items: center;
