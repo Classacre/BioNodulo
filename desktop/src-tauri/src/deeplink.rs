@@ -9,7 +9,7 @@
 
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::security::validated_deep_link;
 
@@ -59,7 +59,7 @@ pub fn receive(app: &AppHandle, raw: &str) {
     } else {
         log::warn!("[deeplink] dropped unrecognized link: {}", dropped_link_summary(raw));
     }
-    focus_main(app);
+    crate::leaving::show_app(app);
 }
 
 /// The longest host a dropped link is logged with.
@@ -99,13 +99,6 @@ pub fn setup_runtime_deep_link(app: &AppHandle) {
             receive(&handle, url.as_str());
         }
     });
-}
-
-fn focus_main(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window(crate::main_window::LABEL) {
-        let _ = win.unminimize();
-        let _ = win.set_focus();
-    }
 }
 
 #[cfg(test)]

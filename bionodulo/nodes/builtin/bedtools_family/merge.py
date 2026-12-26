@@ -17,6 +17,7 @@ class BEDToolsMergeNode(BEDToolsStdoutNode):
     OUTPUT_FILENAMES = ("merged.bed",)
     DOCUMENTATION_URL = "https://bedtools.readthedocs.io/en/latest/content/tools/merge.html"
     UPSTREAM_SOURCE = "src/mergeFile/mergeFile.cpp"
+    CACHE_VERSION = "2.31.1-columns-there"
     REQUIRED_PATH_INPUTS = ("input",)
     STRANDS = ("", "same", "forward", "reverse")
 
@@ -27,7 +28,10 @@ class BEDToolsMergeNode(BEDToolsStdoutNode):
             "optional": {
                 "strand": ("STRING", {"default": "", "options": list(cls.STRANDS)}),
                 "header": ("BOOLEAN", {"default": False}),
-                "columns": ("STRING", {"default": ""}),
+                "columns": (
+                    "STRING",
+                    {"default": "", "description": "Columns of the input to summarize, counted from 1, separated by commas"},
+                ),
                 "operations": ("STRING", {"default": ""}),
                 "delimiter": ("STRING", {"default": ";"}),
             },
@@ -60,6 +64,10 @@ class BEDToolsMergeNode(BEDToolsStdoutNode):
         if "cols" in inputs or "operation" in inputs:
             return "legacy cols/operation inputs are stale; use columns/operations"
         return True
+
+    @classmethod
+    def CHECK_FILES(cls, inputs: dict[str, Any]) -> None:
+        cls.require_table_columns(inputs, "input", "columns")
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

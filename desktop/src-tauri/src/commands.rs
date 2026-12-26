@@ -71,6 +71,8 @@ async fn confirm(app: &AppHandle, question: String, yes: &str, no: &str) -> bool
     dialog.show(move |yes| {
         let _ = answer.send(yes);
     });
+    #[cfg(target_os = "macos")]
+    let _ = app.run_on_main_thread(crate::macos_quit::let_the_session_end_over_dialogs);
     answered.await.unwrap_or(false)
 }
 
@@ -581,14 +583,92 @@ pub async fn check_for_update(app: AppHandle) -> Value {
     })
 }
 
+/// What happens to running workflows, in the words of every question whose
+/// answer stops the backend.
+const LOCAL_RUNS_STOP: &str = "Workflows that are running on this computer are stopped; workflows on \
+    the cloud keep running.";
+
+/// The workflows this computer has not finished.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LocalRuns {
+    running: usize,
+    waiting: usize,
+}
+
+/// The question before the app closes, when closing would stop something.
+fn close_question(runs: LocalRuns) -> Option<String> {
+    let count = |n: usize, one: &str, more: &str| {
+        if n == 1 {
+            format!("1 workflow {one}")
+        } else {
+            format!("{n} workflows {more}")
+        }
+    };
+    let now = match runs {
+        LocalRuns { running: 0, waiting: 0 } => return None,
+        LocalRuns { running, waiting: 0 } => count(running, "is running", "are running"),
+        LocalRuns { running: 0, waiting } => count(waiting, "is waiting", "are waiting"),
+        LocalRuns { running, waiting } => {
+            format!("{} and {waiting} more waiting", count(running, "is running", "are running"))
+        }
+    };
+    Some(format!(
+        "Close BioNodulo?\n\n{now} on this computer. {LOCAL_RUNS_STOP}\n\n\
+         What a running step has done so far is lost. Finished steps are kept: after the next start \
+         the run is listed as \"{STOPPED_LABEL}\", and Retry uses them again."
+    ))
+}
+
+/// How the editor's list of runs names one that a closed app has cut off.
+const STOPPED_LABEL: &str = "Stopped by restart";
+
+/// How long the backend gets to say what is running. One that does not answer
+/// must not keep the window open.
+const RUNS_ANSWER_WAIT: Duration = Duration::from_secs(3);
+
+/// Whether the app may stop what runs on this computer: at once when nothing
+/// does, otherwise as the person answers. Runs on the cloud are not counted:
+/// they are not in the backend's queue, and go on.
+pub(crate) async fn may_stop_local_runs(app: &AppHandle) -> bool {
+    let sup = app.state::<Supervisor>();
+    if sup.status() != PythonStatus::Running {
+        return true;
+    }
+    let runs = local_runs(&sup.server_url()).await.unwrap_or_else(|| {
+        log::warn!("[leaving] the backend did not say what is running; closing without a question");
+        LocalRuns::default()
+    });
+    let Some(question) = close_question(runs) else {
+        return true;
+    };
+    if let Some(window) = app.get_webview_window(crate::main_window::LABEL) {
+        // Quit reaches a minimized window too, and the question is on it.
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+    confirm(app, question, "Stop and close", "Keep open").await
+}
+
+async fn local_runs(server_url: &str) -> Option<LocalRuns> {
+    let client = reqwest::Client::builder().timeout(RUNS_ANSWER_WAIT).build().ok()?;
+    let answer = client.get(format!("{server_url}/api/queue")).send().await.ok()?;
+    runs_in(&answer.error_for_status().ok()?.bytes().await.ok()?)
+}
+
+/// The runs in the backend's `GET /api/queue` answer.
+fn runs_in(body: &[u8]) -> Option<LocalRuns> {
+    let answer: Value = serde_json::from_slice(body).ok()?;
+    let count = |key: &str| answer.get(key)?.as_array().map(Vec::len);
+    Some(LocalRuns { running: count("running")?, waiting: count("pending")? })
+}
+
 /// The question before an update. The Windows installer is per-machine, so
 /// Windows asks for administrator rights as the app closes, and the updater
 /// ends the app whether they are given or not: the person has to know before.
 fn update_question(new_version: &str, current_version: &str, asks_for_administrator: bool) -> String {
     let mut question = format!(
         "Install BioNodulo {new_version}?\n\n\
-         BioNodulo {current_version} closes and starts again as the new version. Workflows \
-         that are running on this computer are stopped; workflows on the cloud keep running."
+         BioNodulo {current_version} closes and starts again as the new version. {LOCAL_RUNS_STOP}"
     );
     if asks_for_administrator {
         question.push_str(&format!(
@@ -799,6 +879,55 @@ mod tests {
         assert!(RESET_QUESTION.contains("cannot be undone"));
 
         assert!(OPEN_SETUP_QUESTION.contains("running on this computer are stopped"));
+    }
+
+    #[test]
+    fn closing_asks_only_when_something_runs_here_and_in_the_words_of_an_update() {
+        assert_eq!(close_question(LocalRuns { running: 0, waiting: 0 }), None);
+        for (running, waiting, now) in [
+            (1, 0, "1 workflow is running on this computer."),
+            (2, 0, "2 workflows are running on this computer."),
+            (0, 1, "1 workflow is waiting on this computer."),
+            (1, 3, "1 workflow is running and 3 more waiting on this computer."),
+            (2, 1, "2 workflows are running and 1 more waiting on this computer."),
+        ] {
+            let question = close_question(LocalRuns { running, waiting }).unwrap();
+            assert!(question.starts_with("Close BioNodulo?"), "{question}");
+            assert!(question.contains(now), "{question}");
+            assert!(question.contains(LOCAL_RUNS_STOP), "{question}");
+            // What is lost, and what is kept and how to get at it.
+            assert!(question.contains("running step has done so far is lost"), "{question}");
+            assert!(question.contains("Finished steps are kept"), "{question}");
+        }
+        assert!(update_question("0.2.0", "0.1.1", false).contains(LOCAL_RUNS_STOP));
+        assert!(LOCAL_RUNS_STOP.contains("workflows on the cloud keep running"));
+    }
+
+    /// The question sends the person to an entry of the list of runs, so it
+    /// has to call it what the editor calls it.
+    #[test]
+    fn the_question_names_a_cut_off_run_as_the_editor_does() {
+        let texts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/src/i18n/locales/en.ts");
+        let texts = std::fs::read_to_string(&texts).unwrap();
+        assert!(texts.contains(&format!("interrupted: '{STOPPED_LABEL}'")), "the editor has another name");
+    }
+
+    #[test]
+    fn the_runs_are_counted_from_the_backends_queue() {
+        let queue = br#"{"pending": [{"run_id": "b"}, {"run_id": "c"}], "running": [{"run_id": "a"}], "max_concurrent": 1}"#;
+        assert_eq!(runs_in(queue), Some(LocalRuns { running: 1, waiting: 2 }));
+        assert_eq!(runs_in(br#"{"pending": [], "running": []}"#), Some(LocalRuns::default()));
+        for body in [&br#"{"detail": "Not Found"}"#[..], br#"{"running": 1, "pending": 0}"#, b"<html>", b""] {
+            assert_eq!(runs_in(body), None, "{}", String::from_utf8_lossy(body));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_backend_that_does_not_answer_does_not_hold_the_window() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(local_runs(&format!("http://{}", silent.local_addr().unwrap())).await, None);
+        assert!(started.elapsed() < RUNS_ANSWER_WAIT * 2);
     }
 
     #[test]
