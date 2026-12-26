@@ -40,4 +40,5 @@ ENVIRONMENT_PLATFORMS: dict[str, tuple[str, ...]] = {
     "f77d48a3c217508c": ("linux-64", "osx-64", "osx-arm64",),
     "fba79120211a36f0": ("linux-64", "osx-64", "osx-arm64",),
     "fe6ff92bde2d33dc": ("linux-64", "osx-64", "osx-arm64",),
+    "ff9e7369f94d9aea": ("linux-64", "osx-64", "osx-arm64",),
 }

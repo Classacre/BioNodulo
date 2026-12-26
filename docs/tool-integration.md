@@ -65,6 +65,8 @@ with the shared version: VEP, Prokka and about twenty others, listed in
 `TOOLS_APART_FROM_SAMTOOLS` in the same file. The solver decides who belongs
 there; `tests/environments/test_tools_beside_samtools.py` holds the list to its
 recorded answers and says when a node needs a line or no longer needs it.
+BLAST Search has an environment of its own for the same reason with QUAST, which
+needs an older BLAST (`TOOLS_APART_FROM_QUAST`).
 
 A step in a named environment finds only the programs of its own packages, not
 those another step of the workflow brought. A program its command calls belongs

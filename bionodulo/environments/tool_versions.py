@@ -6,9 +6,9 @@ version the node names is not the one the whole app shares
 environment of its own inside the same workflow bundle, so two nodes of one
 workflow can use two releases of the same tool. So does a node whose tool has
 the shared version but cannot be installed beside samtools and bcftools, which
-stand in the common environment of nearly every workflow.
+stand in the common environment of nearly every workflow, or beside QUAST.
 
-Four tables say it, and nothing else:
+Five tables say it, and nothing else:
 
 ``TOOL_ENVIRONMENT_VERSIONS``
     What one such environment pins. The first package of an entry is the
@@ -20,6 +20,10 @@ Four tables say it, and nothing else:
     The part of that table for the tools that cannot stand beside samtools
     and bcftools. ``scripts/check_node_environments.py`` asks the solver, and
     a test holds this list to its answers.
+
+``TOOLS_APART_FROM_QUAST``
+    The part of it for a tool that stands beside those two but not beside
+    QUAST.
 
 ``TOOL_ENVIRONMENTS``
     Which environment a tool belongs to, derived from the first package of
@@ -68,6 +72,12 @@ TOOLS_APART_FROM_SAMTOOLS: dict[str, dict[str, str]] = {
     "ucsc-bedgraphtobigwig": {"ucsc-bedgraphtobigwig": "==455"},
 }
 
+# Tools in the version the app shares that the solver refuses beside QUAST.
+# QUAST 5.3.0 needs BLAST 2.16, and a person who assembles a genome uses both.
+TOOLS_APART_FROM_QUAST: dict[str, dict[str, str]] = {
+    "blast": {"blast": "==2.17.0"},
+}
+
 # Environment -> the versions it pins, the tool first. Exact versions are
 # written with "==": pixi warns that a bare "9.5" "will result in an error" in
 # a future release. The bare ones in PACKAGE_MIN_VERSIONS stay as they are --
@@ -75,6 +85,7 @@ TOOLS_APART_FROM_SAMTOOLS: dict[str, dict[str, str]] = {
 # made from.
 TOOL_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
     **TOOLS_APART_FROM_SAMTOOLS,
+    **TOOLS_APART_FROM_QUAST,
     "abricate": {"abricate": "==1.4.0"},
     "abritamr": {"abritamr": "==1.3.0"},
     "adapterremoval": {"adapterremoval": "==2.3.4"},

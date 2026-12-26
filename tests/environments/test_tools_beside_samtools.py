@@ -17,7 +17,11 @@ import pytest
 
 from bionodulo.environments.constants import PACKAGE_MIN_VERSIONS
 from bionodulo.environments.plan import _bare_version, node_environment_identity, workflow_to_environment_plan
-from bionodulo.environments.tool_versions import TOOL_ENVIRONMENT_VERSIONS, TOOLS_APART_FROM_SAMTOOLS
+from bionodulo.environments.tool_versions import (
+    TOOL_ENVIRONMENT_VERSIONS,
+    TOOLS_APART_FROM_QUAST,
+    TOOLS_APART_FROM_SAMTOOLS,
+)
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, env_prefix_for_node, tool_bin_dirs_for_node
 from bionodulo.nodes.registry import NodeRegistry
 from scripts import check_node_environments as check
@@ -82,7 +86,7 @@ def test_every_environment_of_the_list_holds_a_node(builtin_registry: NodeRegist
 
 def test_a_tool_that_stands_apart_keeps_the_version_the_app_shares() -> None:
     """The solver was asked about that version, and the step computes what it computed before."""
-    for environment, versions in TOOLS_APART_FROM_SAMTOOLS.items():
+    for environment, versions in {**TOOLS_APART_FROM_SAMTOOLS, **TOOLS_APART_FROM_QUAST}.items():
         assert TOOL_ENVIRONMENT_VERSIONS[environment] == versions
         for package, version in versions.items():
             assert _bare_version(version) == _bare_version(PACKAGE_MIN_VERSIONS[package]), (environment, package)
@@ -99,6 +103,17 @@ def test_an_ordinary_workflow_keeps_the_two_apart(
     assert default in plan.default_packages
     assert dict(plan.named_environments) == named
     assert not set(named) & set(plan.default_packages)
+
+
+def test_blast_search_fits_into_a_workflow_with_quast(builtin_registry: NodeRegistry) -> None:
+    """QUAST 5.3.0 needs BLAST 2.16 and BLAST Search needs 2.17.0, so the solver refuses them side by side."""
+    plan = workflow_to_environment_plan(_workflow("quast", "bp_blast", "bp_seq_stats", "samtools_view"), builtin_registry)
+    assert plan.default_packages == ("biopython", "quast", "samtools", "setuptools")
+    assert dict(plan.named_environments) == {"blast": ("biopython", "blast")}
+    assert node_environment_identity({"type": "bp_blast"}, builtin_registry) == {
+        "name": "blast",
+        "packages": {"biopython": PACKAGE_MIN_VERSIONS["biopython"], "blast": "==2.17.0"},
+    }
 
 
 def test_a_step_that_stands_apart_starts_there_and_the_common_steps_still_find_its_programs(
