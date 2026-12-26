@@ -62,9 +62,9 @@ manifest together.
 | Script | What it does | Status | Used by |
 | --- | --- | --- | --- |
 | `sync_biotools_registry.py` | Downloads a verified bio.tools snapshot; `--search` looks through one | operator | [registry sync guide](../reports/biotools_registry/SYNC.md) |
-| `audit_biotools_coverage.py` | Coverage of a snapshot against the nodes, the per-accession expansion ledger and the ranked worklist of uncovered tools | research | [expansion handbook](../docs/builtin-expansion-playbook.md), tests |
+| `audit_biotools_coverage.py` | Coverage of a snapshot against the nodes, the per-accession expansion ledger and the ranked worklist of uncovered tools | research | [registry sync guide](../reports/biotools_registry/SYNC.md), tests |
 | `diff_registry_snapshots.py` | Additions, removals and changes between two snapshots | research | tests |
-| `verify_registry_toolbox.py` | Every snapshot record has a definition that cannot run; `--api` checks the same through a running local app | operator | [toolbox guide](../docs/GENERATED_REGISTRY_TOOLBOX.md) |
+| `verify_registry_toolbox.py` | Every snapshot record has a definition that cannot run; `--api` checks the same through a running local app | operator | [toolbox guide](../docs/cwl-integration.md#the-biotools-reference-toolbox) |
 | `run_local_queue_receipt.py` | Runs a template (or `--all`) through the executor and keeps the receipt; `--provision` installs its environment first | research | `reports/run-receipts` |
 | `run_container_receipt.py` | Runs one node's own command in a digest-pinned container without network | research | `reports/run-receipts` |
 | `run_samtools_chain.py` | The samtools chain in one container, reporting planned outputs that never appear | research | `reports/run-receipts` |
