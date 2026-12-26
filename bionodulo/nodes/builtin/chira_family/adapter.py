@@ -705,7 +705,23 @@ class _ChiraMapContract(ChiRAContractNode):
                 "ref_fasta": ("FASTA", {"default": "", "description": "Reference FASTA for single-reference mode"}),
                 "ref_fasta1": ("FASTA", {"default": "", "description": "First reference FASTA for split mode"}),
                 "ref_fasta2": ("FASTA", {"default": "", "description": "Second reference FASTA for split mode"}),
-                "stranded": ("STRING", {"default": "fw", "options": cls.STRANDED_OPTIONS, "description": "BWA strand mode"}),
+                "stranded": (
+                    "STRING",
+                    {
+                        "default": "fw",
+                        "options": cls.STRANDED_OPTIONS,
+                        "option_labels": {
+                            "fw": "Transcript strand only",
+                            "rc": "Reverse complement of the transcript only",
+                            "both": "Both strands",
+                        },
+                        "description": (
+                            "On which strand of the transcripts BWA places the reads. Take fw when the reads read as "
+                            "the RNA does, rc when they are its reverse complement, and both when you do not know: "
+                            "reads of the other strand are left out without an error"
+                        ),
+                    },
+                ),
                 "seed_length1": ("INT", {"default": 12, "min": 1}),
                 "seed_length2": ("INT", {"default": 16, "min": 1}),
                 "align_score1": ("INT", {"default": 18, "min": 1}),
@@ -1236,7 +1252,18 @@ class _ChiraExtractContract(ChiRAContractNode):
                 "ref_fasta2": ("FASTA", {"default": "", "description": "Second split-reference FASTA"}),
                 "ref_fasta": ("FASTA", {"default": "", "description": "Single-reference FASTA"}),
                 "hybridize": ("BOOLEAN", {"default": False}),
-                "intarna_mode": ("STRING", {"default": "H", "options": cls.INTARNA_MODES}),
+                "intarna_mode": (
+                    "STRING",
+                    {
+                        "default": "H",
+                        "options": cls.INTARNA_MODES,
+                        "option_labels": {"H": "Heuristic", "M": "Exact", "S": "Seeds only"},
+                        "description": (
+                            "How IntaRNA looks for the interaction. H is fast and may miss the best one; M finds it "
+                            "and needs much more time and memory; S gives only the seeds, not whole interactions"
+                        ),
+                    },
+                ),
                 "seed_interaction": ("BOOLEAN", {"default": True}),
                 "seed_bp": ("INT", {"default": 5, "min": 2, "max": 19}),
                 "seed_min_pu": ("FLOAT", {"default": 0, "min": 0, "max": 1}),

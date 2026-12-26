@@ -82,7 +82,11 @@ class GalaxyBamToSamNode(SamtoolsCommandNode):
                     {
                         "default": "-h",
                         "options": ["-h", "-H", ""],
-                        "description": "Include the full SAM output with header, return only the header, or omit the header",
+                        "option_labels": {"-h": "Header and reads", "-H": "Header only", "": "Reads only"},
+                        "description": (
+                            "What the SAM file holds. Keep the header when another tool reads the file; -H leaves "
+                            "out every read"
+                        ),
                     },
                 ),
             },

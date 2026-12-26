@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.nodes.builtin._choice_names import WHICH_GENETIC_CODE
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin.taxonomy_family.protein_contracts import ValidatedCommandContract
 from bionodulo.nodes.command_node import NodeConfigError
@@ -193,7 +194,14 @@ class _DiamondAlignContract(DiamondContractNode):
                         "advanced": True,
                     },
                 ),
-                "query_gencode": ("INT", {"default": 1, "advanced": True}),
+                "query_gencode": (
+                    "INT",
+                    {
+                        "default": 1,
+                        "advanced": True,
+                        "description": f"NCBI genetic code to translate the query with, for blastx: 1 standard, 11 most bacteria. {WHICH_GENETIC_CODE}",
+                    },
+                ),
                 "query_strand": ("STRING", {"default": "both", "options": ["both", "plus", "minus"], "advanced": True}),
                 "min_orf": (
                     "INT",
@@ -593,12 +601,32 @@ class _GalaxyDiamondContract(_DiamondGalaxyMixin, DiamondContractNode):
                     {
                         "default": "1",
                         "options": ["0", "1", "2", "3", "4", "5"],
-                        "description": "Composition based statistics; blastx takes only 0 and 1",
+                        "option_labels": {
+                            "0": "Off",
+                            "1": "Scores corrected by composition",
+                            "2": "Same as 3",
+                            "3": "Matrix adjusted where needed, else as 1",
+                            "4": "Always the adjusted matrix",
+                            "5": "Like 3, but else plain statistics",
+                        },
+                        "description": (
+                            "How the scores allow for sequences of unusual composition; blastx takes only 0 and 1. "
+                            "Leave 1 for a search; 3 to 5 come closer to NCBI BLAST and are slower. 0 lets more "
+                            "chance hits through"
+                        ),
                         "advanced": True,
                     },
                 ),
                 "masking": ("STRING", {"default": "tantan", "options": ["none", "tantan", "seg"], "advanced": True}),
-                "query_gencode": ("INT", {"default": 1, "min": 1, "advanced": True}),
+                "query_gencode": (
+                    "INT",
+                    {
+                        "default": 1,
+                        "min": 1,
+                        "advanced": True,
+                        "description": f"NCBI genetic code to translate the query with, for blastx: 1 standard, 11 most bacteria. {WHICH_GENETIC_CODE}",
+                    },
+                ),
                 "query_strand": ("STRING", {"default": "both", "options": ["both", "plus", "minus"], "advanced": True}),
                 "min_orf": ("INT", {"default": 1, "min": 1, "advanced": True}),
                 "frameshift": ("INT", {"default": "", "advanced": True}),
@@ -634,14 +662,38 @@ class _GalaxyDiamondContract(_DiamondGalaxyMixin, DiamondContractNode):
                     {
                         "default": "",
                         "options": ["", "0", "1"],
-                        "description": "Mask abundant motifs: 1 on, 0 off; empty leaves it to DIAMOND, which has it on up to --sensitive",
+                        "option_labels": {
+                            "": "DIAMOND chooses by its sensitivity",
+                            "0": "Not masked",
+                            "1": "Masked",
+                        },
+                        "description": (
+                            "Mask abundant motifs: 1 on, 0 off; empty leaves it to DIAMOND, which has it on up to "
+                            "--sensitive. Take 0 when the motif itself is what you look for"
+                        ),
                         "advanced": True,
                     },
                 ),
                 "soft_masking": ("STRING", {"default": "0", "options": ["0", "seg", "tantan"], "advanced": True}),
                 "iterate": ("BOOLEAN", {"default": False, "advanced": True}),
                 "swipe": ("BOOLEAN", {"default": False, "advanced": True}),
-                "algo": ("STRING", {"default": "0", "options": ["0", "1", "ctg"], "advanced": True}),
+                "algo": (
+                    "STRING",
+                    {
+                        "default": "0",
+                        "options": ["0", "1", "ctg"],
+                        "option_labels": {
+                            "0": "Double-indexed, for large query files",
+                            "1": "Query-indexed, for small query files",
+                            "ctg": "Contiguous seeds, for small query files",
+                        },
+                        "description": (
+                            "How DIAMOND looks for seeds. It changes the speed most and the hits slightly, so keep "
+                            "one choice for searches you compare"
+                        ),
+                        "advanced": True,
+                    },
+                ),
                 "global_ranking": ("INT", {"default": "", "min": 0, "advanced": True}),
                 "block_size": (
                     "FLOAT",

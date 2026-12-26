@@ -108,7 +108,19 @@ class SamtoolsDepthNode(SamtoolsCommandNode):
                 ),
                 "all": (
                     "STRING",
-                    {"default": "", "options": ["", "-a", "-aa"], "description": "Emit zero-depth positions"},
+                    {
+                        "default": "",
+                        "options": ["", "-a", "-aa"],
+                        "option_labels": {
+                            "": "Only positions with reads",
+                            "-a": "Also positions without reads",
+                            "-aa": "Also sequences without any read",
+                        },
+                        "description": (
+                            "Which positions are written. Take -a or -aa to work out a mean depth: otherwise "
+                            "positions without reads are missing and the mean is too high"
+                        ),
+                    },
                 ),
                 "region": ("STRING", {"default": "", "description": "Manual region such as chr1:100-200"}),
                 "input_bed": ("BED", {"description": "BED regions to restrict depth calculation"}),

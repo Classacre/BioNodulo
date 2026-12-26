@@ -946,7 +946,18 @@ class _SURVIVORMergeContract(VariantEvidenceContract):
             },
             "optional": {
                 "use_type": ("INT", {"default": 1, "min": 0, "max": 1}),
-                "use_strand": ("INT", {"default": 1, "min": 0, "max": 1}),
+                "use_strand": (
+                    "INT",
+                    {
+                        "default": 1,
+                        "min": 0,
+                        "max": 1,
+                        "description": (
+                            "Whether two variants must have the same strands to be merged: 1 yes, 0 no. Take 0 when "
+                            "the callers do not all report strands; otherwise the same variant stays apart"
+                        ),
+                    },
+                ),
                 "min_sv_size": ("INT", {"default": 30, "min": 10}),
             },
             "hidden": {
