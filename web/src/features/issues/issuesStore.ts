@@ -218,7 +218,11 @@ export function toolIssues(report: ResolveReport | null, workflow: Workflow | nu
   }
   for (const item of report.missing_packages ?? []) {
     named.add(item.name);
-    issues.push(toolIssue(`tools:python:${item.name}`, item.name, 'issues.tools.python', nodesOfTypes(workflow, item.node_types, objectInfo), fix));
+    // The step runs in the app's own Python, which an install of the environment does not touch.
+    issues.push({
+      ...toolIssue(`tools:python:${item.name}`, item.name, 'issues.tools.python', nodesOfTypes(workflow, item.node_types, objectInfo), undefined),
+      detail: item.message,
+    });
   }
   for (const item of report.missing_r_packages ?? []) {
     named.add(item.name);
