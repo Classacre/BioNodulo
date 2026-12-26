@@ -52,10 +52,11 @@ const gathers = (node: WorkflowNode, input: string) => inputGathers(node, RANDOM
 /**
  * A workflow with up to three levels of subgraphs, frames, notes, Retry steps
  * that list steps behind them, and a Filter Rows that names a step by its
- * folder. With `oldCopies`, some subgraphs hold steps with the ids of steps
- * elsewhere, as copies made by earlier versions do.
+ * folder. With `old`, it is a file as earlier versions left some: subgraphs hold
+ * steps with the ids of steps elsewhere, and a port and a link lead into one
+ * input that takes one value.
  */
-export function randomWorkflow(roll: Dice, { oldCopies = false } = {}): Flow {
+export function randomWorkflow(roll: Dice, { old = false } = {}): Flow {
   let count = 0;
   const level = (depth: number): Flow & { folders: string[][] } => {
     const nodes: WorkflowNode[] = [];
@@ -63,7 +64,7 @@ export function randomWorkflow(roll: Dice, { oldCopies = false } = {}): Flow {
     const folders: string[][] = [];
     const add = (type: string, params: Record<string, unknown> = {}): WorkflowNode => {
       count += 1;
-      const id = oldCopies && depth > 0 && roll.chance(0.5) ? `n${1 + roll.below(count)}` : `n${count}`;
+      const id = old && depth > 0 && roll.chance(0.5) ? `n${1 + roll.below(count)}` : `n${count}`;
       const free = nodes.some(node => node.id === id) ? `n${count}x` : id;
       const node: WorkflowNode = { id: free, type, position: [roll.below(40) * 40, roll.below(20) * 40], params: { uid: count, ...params } };
       nodes.push(node);
@@ -90,7 +91,8 @@ export function randomWorkflow(roll: Dice, { oldCopies = false } = {}): Flow {
           for (const slot of slots) {
             const several = gathers(node, slot);
             // An input for one value has one feeder, as the editor lets a person draw it.
-            const ports = several ? roll.below(3) : taken.has(`${node.id} ${slot}`) || !roll.chance(0.5) ? 0 : 1;
+            const free = !taken.has(`${node.id} ${slot}`) || (old && roll.chance(0.5));
+            const ports = several ? roll.below(3) : free && roll.chance(0.5) ? 1 : 0;
             for (let port = 0; port < ports; port += 1) {
               inPorts.push({ name: `in__${node.id}__${slot}${port ? `_${port + 1}` : ''}`, type: 'FILE', innerNodeId: node.id, innerSlot: slot });
             }

@@ -143,8 +143,7 @@ function forAll(check: (roll: Dice, flow: Flow, unique: boolean) => boolean | vo
   let done = 0;
   for (const seed of seeds) {
     const roll = dice(seed);
-    const oldCopies = seed % 4 === 0;
-    const flow = randomWorkflow(roll, { oldCopies });
+    const flow = randomWorkflow(roll, { old: seed % 4 === 0 });
     const unique = idsInUse(flow.nodes).size === everyStep(flow.nodes).length;
     const before = JSON.stringify(flow);
     try {
@@ -303,6 +302,8 @@ describe('on random workflows', () => {
       );
       expect(made.unlinked).toBe(0);
       expectWhole(pasted, unique);
+      // Of a port and a link into one input for one value, in an old file, the paste brings the link back and says so.
+      if (pasted.missing) return;
       if (!unique) return;
       expect([...made.idMap]).toEqual(ids.length ? [...made.idMap.keys()].map(id => [id, `${prefix}${id}`]) : []);
       expect(lists(pasted)).toEqual(lists(flow));

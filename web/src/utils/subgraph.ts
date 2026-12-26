@@ -26,6 +26,8 @@ const PORT_DELIM = '__';
 export interface HostPorts {
   inputPorts: SubgraphPort[];
   outputPorts: SubgraphPort[];
+  /** The names of the input ports that get a value. */
+  fed?: ReadonlySet<string>;
 }
 
 const NO_PORTS: HostPorts = { inputPorts: [], outputPorts: [] };
@@ -302,8 +304,10 @@ function listingUnpacked(node: WorkflowNode, id: string, steps: readonly string[
  * left out and counted in `droppedLinks`: unpacking then runs on the same
  * value as the subgraph did. `gathers` says whether an inner input takes
  * several values; without it every inner link is kept, which is what the
- * editor did before, so a caller that cannot tell loses nothing. Where a port
- * of `held` feeds the input instead, its value goes before a link here as well.
+ * editor did before, so a caller that cannot tell loses nothing. The same goes
+ * for a link here into a port of the subgraph node that a port of `held` feeds
+ * as well. Where that port leads on to an input with a link inside, both stay:
+ * its value goes before the link here as it did there.
  */
 export function unpackSubgraph(
   nodes: WorkflowNode[],
@@ -362,16 +366,21 @@ export function unpackSubgraph(
   }
   const withoutPlace = ({ order: _place, ...edge }: WorkflowEdge): WorkflowEdge => edge;
   const slotKey = (nodeId: string, slot: string) => `${nodeId}\u0000${slot}`;
+  const outranked = new Set(held.inputPorts.filter(port => port.innerNodeId === subgraphId && held.fed?.has(port.name)).map(port => port.innerSlot));
   const fedByPort = new Set<string>();
+  let droppedLinks = 0;
   for (const [name, { node, slot }] of inMap) {
     for (const edge of edges) {
       if (edge.to.node !== subgraphId || edge.to.input !== name || edge.from.node === subgraphId) continue;
+      if (outranked.has(name)) {
+        droppedLinks += 1;
+        continue;
+      }
       nextEdges.push({ ...withoutPlace(edge), to: { node, input: slot } });
       fedByPort.add(slotKey(node, slot));
     }
   }
   const linkIds = new Set(nextEdges.map(edge => edge.id));
-  let droppedLinks = 0;
   for (const edge of inner.edges) {
     const from = { ...edge.from, node: nameOf(edge.from.node) };
     const to = { ...edge.to, node: nameOf(edge.to.node) };
@@ -451,12 +460,25 @@ export function groupSteps(root: Level, path: string[], selectedIds: string[], n
   return { ...writeBack(root, path, made, folders), subgraphId: made.subgraphId };
 }
 
+/** The input ports of the subgraph at `path` that get a value: from a link on the level it is on, or through the ports of that level. */
+function fedPorts(root: Level, path: string[]): Set<string> {
+  const around = path.slice(0, -1);
+  const level = path.length ? resolveLevel(root.nodes, root.edges, around) : null;
+  if (!level) return new Set();
+  const id = path[path.length - 1];
+  const above = fedPorts(root, around);
+  return new Set([
+    ...level.edges.filter(edge => edge.to.node === id).map(edge => edge.to.input),
+    ...level.inputPorts.filter(port => port.innerNodeId === id && above.has(port.name)).map(port => port.innerSlot),
+  ]);
+}
+
 /** unpackSubgraph on the level at `path` of a whole workflow. */
 export function unpackSteps(
   root: Level, path: string[], subgraphId: string, gathers?: Gathers,
 ): (Level & Pick<UnpackResult, 'droppedLinks' | 'lostLinks'>) | null {
   const level = resolveLevel(root.nodes, root.edges, path);
-  const out = level && unpackSubgraph(level.nodes, level.edges, subgraphId, gathers, level);
+  const out = level && unpackSubgraph(level.nodes, level.edges, subgraphId, gathers, { ...level, fed: fedPorts(root, path) });
   if (!out) return null;
   const folders = new Map([...out.ids].map(([was, id]) => [folderOf(path, subgraphId, was), folderOf(path, id)]));
   return { ...writeBack(root, path, out, folders), droppedLinks: out.droppedLinks, lostLinks: out.lostLinks };
