@@ -308,6 +308,29 @@ export function useWorkflow() {
     }));
   }, []);
 
+  /**
+   * Brings every open tab into the shape a workflow has when it opens now: the
+   * editor learned something about its steps after the tab opened. That is no
+   * edit: a tab that was saved stays saved, and no queue mode runs it.
+   */
+  const normalizeAgain = useCallback(() => {
+    for (const wf of current.current) {
+      const next = normalizeWorkflow(wf);
+      if (next === wf) continue;
+      const held = workflowSaveKey(wf);
+      const key = workflowSaveKey(next);
+      if (boot.localKeys.get(wf.id) === held) boot.localKeys.set(wf.id, key);
+      if (workflowDocuments.savedKey(wf.id) === held && !workflowDocuments.isConflicted(wf.id)) {
+        workflowDocuments.markSaved(wf.id, key, workflowDocuments.updatedAt(wf.id));
+      }
+      queueContentOpened(wf.id);
+    }
+    setWorkflows(prev => {
+      const next = prev.map(wf => normalizeWorkflow(wf));
+      return next.some((wf, index) => wf !== prev[index]) ? next : prev;
+    });
+  }, [boot]);
+
   const appendTab = useCallback((added: OpenWorkflow, show = true) => {
     workflowDocuments.announceLeave();
     setWorkflows(prev => {
@@ -569,7 +592,7 @@ export function useWorkflow() {
     activeIndex: masked ? 0 : activeIndex,
     activeWorkflow,
     dirtyIds, markSaved, tabSaves, saveStateOf,
-    setWorkflow, updateWorkflow, editWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, closeTab, closeTabs, reopenTabs,
+    setWorkflow, updateWorkflow, editWorkflow, updateWorkflowFromRoom, normalizeAgain, addTab, addWorkflow, closeTab, closeTabs, reopenTabs,
     reorderWorkflows, setActiveIndex,
     isCloudRow: queue.isServerBacked.bind(queue),
     addCloudWorkflow: cloud.addCloudWorkflow, openCloudWorkflow: cloud.openCloudWorkflow, newCloudWorkflow: cloud.newCloudWorkflow,
