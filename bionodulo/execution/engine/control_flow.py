@@ -49,6 +49,7 @@ from bionodulo.execution.engine.run_state import with_scope
 from bionodulo.execution.engine.subgraph import is_subgraph_node
 from bionodulo.execution.errors import (
     EnvironmentMissingError,
+    LinuxOnlyError,
     NodeCancelledError,
     NodeError,
 )
@@ -870,9 +871,10 @@ async def execute_try_catch_node(
             )
             flow_phase = phase.get("flow_control", {}).get("phase")
             outputs = phase.get("outputs", {})
-            # A refused tool stays recognisable, so that a retry policy around
-            # this node does not repeat it.
-            failure = EnvironmentMissingError if isinstance(exc, EnvironmentMissingError) else RuntimeError
+            # A refusal keeps its type, so that a retry policy around this node
+            # does not repeat it, and the steps beside a step that runs on
+            # Linux only go on.
+            failure = type(exc) if isinstance(exc, EnvironmentMissingError) else RuntimeError
 
             if flow_phase == "retrying":
                 retry_count = int(outputs.get("retry_count", retry_count + 1) or 0)
@@ -905,7 +907,11 @@ async def execute_try_catch_node(
                         state, ctx, "catch", outputs.get("catch"), bodies.get("catch"), "catch", state.previews
                     )
                 except EnvironmentMissingError as refused:
-                    if failure is EnvironmentMissingError:
+                    if issubclass(failure, EnvironmentMissingError):
+                        if isinstance(refused, LinuxOnlyError) and failure is not LinuxOnlyError:
+                            # The try branch lacks its tools, so Linux is not
+                            # the only reason and the run does not go on.
+                            raise EnvironmentMissingError(str(refused)) from refused
                         raise
                     # The try branch failed for a reason of its own. Another
                     # attempt may get past it, and then needs no handler.

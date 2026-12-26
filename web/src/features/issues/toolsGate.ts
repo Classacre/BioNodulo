@@ -10,23 +10,27 @@ import { runQuestionOpenAtom } from '../../state/runAtoms';
 import type { ResolveReport, Workflow } from '../../types';
 import { openPanel } from '../layout/layoutActions';
 import { activeModalAtom, openModal } from '../modals/modalRegistry';
-import { reportReady, toolIssues } from './issuesStore';
+import { linuxOnlyIssues, reportReady, toolIssues, type Issue } from './issuesStore';
 import type { MissingToolsChoice } from './MissingToolsDialog';
 import type { ToolsGateHost } from './useRunGate';
 
 const store = getDefaultStore();
 
-/** Workflows the person chose to run without their missing tools, until the page closes; by workflow and environment. */
+/** Workflows the person chose to run without their missing tools, or without the steps this Mac cannot run, until the page closes; by choiceKey. */
 const runAnyway = new Set<string>();
 /** Workflows whose install on Run failed, by workflow and environment: a run no one pressed does not try it again. */
 const installFailed = new Set<string>();
 
 function choiceKey(workflow: Workflow, report: ResolveReport): string {
-  return `${workflow.id ?? ''}\u0000${report.env_id ?? ''}`;
+  // A step that runs on Linux only changes nothing about the environment of a Mac. Where there is one, what the
+  // person was told depends on whether the tools of the others are installed too.
+  const linuxOnly = report.linux_only_steps?.map(step => step.node_id) ?? [];
+  const told = linuxOnly.length > 0 ? [...linuxOnly, String(report.rest_ready)] : [];
+  return [workflow.id ?? '', report.env_id ?? '', ...told].join('\u0000');
 }
 
 /** Asks the one question; Cancel when the dialog closes or another takes its place without an answer. */
-function askMissingTools(tools: readonly string[], report: ResolveReport): Promise<MissingToolsChoice> {
+function askMissingTools(tools: readonly string[], linuxOnly: readonly Issue[], report: ResolveReport): Promise<MissingToolsChoice> {
   return new Promise(resolve => {
     let settled = false;
     let opened = false;
@@ -49,6 +53,7 @@ function askMissingTools(tools: readonly string[], report: ResolveReport): Promi
       environmentPresent: Boolean(report.env_ready),
       unproven: Boolean(report.own_platform),
       refused: report.refused_tools,
+      linuxOnly,
       onChoice: settle,
     });
   });
@@ -60,11 +65,13 @@ export async function settleMissingTools(
 ): Promise<boolean> {
   const key = choiceKey(workflow, report);
   if (runAnyway.has(key)) return true;
-  const issues = toolIssues(report, workflow, host.objectInfo);
+  const linuxOnly = linuxOnlyIssues(report, workflow, host.objectInfo);
+  const listed = new Set(linuxOnly.map(issue => issue.id));
+  const issues = toolIssues(report, workflow, host.objectInfo).filter(issue => !listed.has(issue.id));
   const tools = [...new Set(issues.map(issue => issue.title).filter(Boolean))];
   const installOnRun = getSetting('bionodulo.dependencies.installOnRun') && report.installable;
   if (auto && (!installOnRun || installFailed.has(key))) return false;
-  const choice = installOnRun ? 'install' : await askMissingTools(tools, report);
+  const choice = installOnRun ? 'install' : await askMissingTools(tools, linuxOnly, report);
   if (choice === 'cancel') return false;
   if (choice === 'runAnyway') {
     runAnyway.add(key);
@@ -77,6 +84,13 @@ export async function settleMissingTools(
   const after = await host.resolve(workflow);
   if (installed && after && reportReady(after)) {
     installFailed.delete(key);
+    return true;
+  }
+  if (installed && after?.rest_ready && after.linux_only_steps?.length) {
+    installFailed.delete(key);
+    // All that can be installed is there. The question named the steps this Mac cannot run; without one, it comes now.
+    if (installOnRun) return settleMissingTools(workflow, host, { ...after, installable: false }, auto, stopped);
+    runAnyway.add(choiceKey(workflow, after));
     return true;
   }
   installFailed.add(key);

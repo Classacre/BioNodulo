@@ -94,8 +94,12 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - The workflow of a Sub-Workflow step is not in the plan of the workflow around it, because a value names the file. Install does not install its
   tools.
 - `requirements` in `bionodulo.toml` are recorded and not checked. Those in a `requirements.txt` are.
-- **On a Mac** one tool that does not exist there stops the installation of the whole workflow. Whether that stays is an open choice.
-- The Python Code step never installs on a Mac: it needs bubblewrap, a sandbox that only Linux has.
+- **On a Mac** one tool that does not exist there stops the installation of the whole workflow. Whether that stays is an open choice (D-316). A step
+  whose class says that it runs on Linux only (`LINUX_ONLY`) does not stop it.
+- The Python Code step does not run on a Mac, because its code runs in a sandbox that only Linux has. The tools of the other steps are installed all
+  the same. The person is told before the run, and the step refuses to start.
+- A Sub-Workflow that holds such a step is not looked into before the run, so nobody is told. Its failure ends the outer run: steps beside it that
+  have not started do not run.
 - fastp does not stand beside samtools on Apple Silicon, so the RNA-Seq template has no tools there.
 - An installation that is broken off ends pixi, but not a program that pixi had started. Until that one ends, the installation can wait for it.
 - The search for what a Mac refuses ends at the first group of tools that exclude each other.

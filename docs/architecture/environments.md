@@ -105,6 +105,19 @@ message names them, and the refusal is kept beside the environment for a week.
 again. Before the first attempt it answers `own_platform`: only the installation finds
 out whether every tool exists for this Mac.
 
+A step whose class says that it runs on Linux only (`LINUX_ONLY`, today Python Code with
+its sandbox) would keep the tools of all other steps from a Mac. So a Mac plans its
+environment without such steps (`workflow_to_environment_plan` with the platform), and
+the id is that of the packages that are left. Everywhere else the plan and the id do not
+depend on the platform.
+
+- `/api/manager/resolve` names the steps in `linux_only_steps`; `rest_ready` says
+  whether all others can run. The dry run carries the sentence as `linux_only`.
+- The engine does not start such a step (`LinuxOnlyError`, stored as
+  `error_code: linux_only`), and Python Code asks once more itself.
+- The steps behind it do not run. Unlike after another failure those beside it do,
+  because the person was told before the run.
+
 ## Installing
 
 `provision` installs exactly the committed or cached lock. Without one it solves first,
