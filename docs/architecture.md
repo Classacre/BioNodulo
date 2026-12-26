@@ -159,7 +159,13 @@ none does it name the first connection (a branch that was not taken).
 
 A link can also carry nothing although its source ran: that step did not make
 the output, or it failed and the run went on. Then the consumer runs on the
-value it holds itself for the input. Before a step starts, the engine compares
+value it holds itself for the input, and an input that gathers a list goes on
+with the values that did come. The step's log warns about both and names the
+input and the link (`links_without_a_value` in
+`bionodulo/execution/engine/inputs.py`); `run_metadata.json` keeps the same
+sentences under that name for the stored log. The error output of a step that
+did not fail is empty as it should be and gives no warning. Before a step
+starts, the engine compares
 its required inputs with what it got (`inputs_without_a_value` in
 `bionodulo/execution/engine/inputs.py`), and one without a value stops the step
 with a sentence that names the step, the input and the link. An input that
@@ -184,9 +190,16 @@ id sorts first. Only a step that two control nodes side by side both reach by
 themselves still goes to the one listed first. A control node
 waits for every step its body reads, at any depth, in the outer graph and
 inside a body. A try or catch branch inside a loop pass sees that pass's loop
-state and pass number. Control nodes that each sit in the other's body are
-refused as a cycle, by validation and by the plan, and a dry run fails for a
-body that cannot be ordered, naming its control node. Validation and the plan
+state and pass number. A step in a body that reads an output of its own
+control node which exists only when that node has ended (`results`, `count`,
+`error_info` and so on) is refused by validation, the plan and the dry run,
+with a sentence that names the output to use instead: `iteration` in a loop,
+`try` or `catch` in a branch (`_reads_of_own_results` in
+`bionodulo/workflow/control_flow.py`). Another link into the same input makes
+up for it, unless the input gathers a list, which would come out short.
+Control nodes that each sit in the other's body are refused as a cycle, by
+validation and by the plan, and a dry run fails for a body that cannot be
+ordered, naming its control node. Validation and the plan
 read the bodies from one function (`control_bodies` in
 `bionodulo/workflow/control_flow.py`) and order the outer graph and every
 body by the same links, so they refuse the same workflows, whatever the order

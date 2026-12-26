@@ -174,6 +174,7 @@ INNER_LOG_NOTES = (
     ("bypassed", "info"),
     ("result_steps", "info"),
     ("ignored_run_plumbing", "warn"),
+    ("links_without_a_value", "warn"),
     ("warnings", "warn"),
 )
 

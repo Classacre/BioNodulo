@@ -13,13 +13,15 @@ from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAG
 from bionodulo.environments.plan import workflow_to_environment_plan
 from bionodulo.nodes.registry import NodeRegistry
 from tests.support.builtin_registry import builtin_node_class
+from tests.support.step_keys import step_key, without_own_is_changed
 from tests.support.paths import posix
 
 
 def _context(tmp_path: Path, name: str) -> SimpleNamespace:
     node_dir = tmp_path / name
     node_dir.mkdir()
-    return SimpleNamespace(node_dir=node_dir)
+    logs: list[tuple[str, str]] = []
+    return SimpleNamespace(node_dir=node_dir, logs=logs, log=lambda level, message: logs.append((level, message)))
 
 
 def _write_trees(folder: Path, trees: list[str]) -> list[str]:
@@ -1206,6 +1208,137 @@ async def test_phylogenetic_tree_builder_majority_reports_no_clade_that_no_tree_
     consensus = Phylo.read(consensus_path, "newick")
     assert _clade_support(consensus) == {}
     assert sorted(leaf.name for leaf in consensus.get_terminals()) == ["A", "B", "C", "D", "E"]
+
+
+async def _consensus(folder: Path, trees: list[str]) -> tuple[Any, dict[str, Any], list[tuple[str, str]]]:
+    """The consensus of *trees* as a tree, the manifest and the log of the step."""
+    from Bio import Phylo
+
+    folder.mkdir()
+    context = _context(folder, "phylo_builder")
+    consensus_path, manifest_path = await builtin_node_class("phylogenetic_tree_builder")().run(
+        tree_files="\n".join(_write_trees(folder, trees)), consensus_method="majority", context=context
+    )
+    return Phylo.read(consensus_path, "newick"), json.loads(Path(manifest_path).read_text(encoding="utf-8")), context.logs
+
+
+def _split_support(tree: Any) -> dict[frozenset[str], float]:
+    """The support of every branch of a tree without a root, by the side that has no leaf "A"."""
+    everything = frozenset(leaf.name for leaf in tree.get_terminals())
+    return {
+        everything - side if "A" in side else side: support
+        for side, support in _clade_support(tree).items()
+    }
+
+
+# One tree without a root, begun beside each of its inner nodes and written with a root on one of its branches.
+ONE_TREE = ["((A,B),C,(D,(E,F)));", "(A,B,(C,(D,(E,F))));", "(E,F,(D,(C,(A,B))));", "(D,(E,F),(C,(B,A)));"]
+WITH_ROOTS = ["((A,B),(C,(D,(E,F))));", "(A,(B,(C,(D,(E,F)))));", "(F,(E,(D,(C,(B,A)))));"]
+ITS_SPLITS = {frozenset("CDEF"): 100.0, frozenset("DEF"): 100.0, frozenset("EF"): 100.0}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trees", [ONE_TREE, ONE_TREE[::-1], ONE_TREE[1:3], [ONE_TREE[1], *WITH_ROOTS]])
+async def test_one_tree_written_from_several_places_has_full_support(tmp_path: Path, trees: list[str]) -> None:
+    consensus, manifest, logs = await _consensus(tmp_path / "trees", trees)
+
+    assert _split_support(consensus) == ITS_SPLITS
+    # The answer has no root either: it begins with three branches, where the first tree without one does.
+    assert len(consensus.root.clades) == 3
+    assert manifest["compared_as"] == "unrooted trees"
+    rooted = [index for index, text in enumerate(trees) if text in WITH_ROOTS]
+    assert manifest["root_left_out"] == [str(tmp_path / "trees" / f"t{index}.nwk") for index in rooted]
+    assert [level for level, _message in logs] == (["info", "warn"] if rooted else ["info"])
+    if rooted:
+        assert logs[1][1].startswith("Compared without their roots: t1.nwk, t2.nwk, t3.nwk. Another tree has none")
+
+
+@pytest.mark.asyncio
+async def test_a_split_that_most_unrooted_trees_hold_is_not_lost_to_where_they_begin(tmp_path: Path) -> None:
+    trees = ["((A,B),C,(D,E));", "(D,E,(C,(B,A)));", "((A,C),B,(D,E));"]
+
+    consensus, _manifest, _logs = await _consensus(tmp_path / "trees", trees)
+
+    assert _split_support(consensus) == {
+        frozenset("CDE"): pytest.approx(200 / 3, abs=0.01), frozenset("DE"): 100.0,
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_consensus_of_ties_does_not_depend_on_where_the_trees_begin(tmp_path: Path) -> None:
+    """Two trees that agree on nothing: each split is in half of them, and either tree would do."""
+    first = ["((A,B),C,(D,E));", "(D,E,(C,(A,B)));", "(C,(A,B),(E,D));"]
+    second = ["((A,D),C,(B,E));", "(B,E,(C,(A,D)));", "(A,D,(C,(E,B)));"]
+    found = []
+    for number, trees in enumerate(zip(first, second)):
+        consensus, _manifest, _logs = await _consensus(tmp_path / str(number), list(trees))
+        found.append(_split_support(consensus))
+
+    assert found[0] == found[1] == found[2] and len(found[0]) == 2
+
+
+@pytest.mark.asyncio
+async def test_the_lengths_of_a_branch_that_a_root_cuts_in_two_are_added_up(tmp_path: Path) -> None:
+    trees = ["((A:1,B:1):4,C:3,D:1);", "((A:1,B:1):1,(C:3,D:1):3);", "(C:1,(D:1,(A:1,B:1):4):2);"]
+
+    consensus, _manifest, _logs = await _consensus(tmp_path / "trees", trees)
+
+    lengths = {leaf.name: leaf.branch_length for leaf in consensus.get_terminals()}
+    assert lengths == {name: pytest.approx(length) for name, length in {"A": 1, "B": 1, "C": 3, "D": 1}.items()}
+    (inner,) = [clade for clade in consensus.get_nonterminals() if clade.confidence is not None]
+    assert (inner.confidence, inner.branch_length) == (pytest.approx(100.0), pytest.approx(4.0))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("trees", "elsewhere"),
+    [
+        (WITH_ROOTS, ["t1.nwk", "t2.nwk"]),
+        (["((A,B),C);", "((A,B),C);", "(A,(B,C));"], ["t2.nwk"]),
+        (["[&R] ((A,B),C,(D,E));", "[&R] ((A,B),C,(D,E));", "[&R] (A,B,(C,(D,E)));"], ["t2.nwk"]),
+        ([WITH_ROOTS[0]] * 3, []),
+    ],
+)
+async def test_trees_with_a_root_keep_it_and_the_log_names_the_ones_rooted_elsewhere(
+    tmp_path: Path, trees: list[str], elsewhere: list[str]
+) -> None:
+    consensus, manifest, logs = await _consensus(tmp_path / "trees", trees)
+
+    assert manifest["compared_as"] == "rooted trees"
+    assert [Path(path).name for path in manifest["rooted_elsewhere"]] == elsewhere
+    assert (min(_clade_support(consensus).values()) < 100) is bool(elsewhere)
+    assert logs[0] == ("info", "Compared as rooted trees")
+    assert [message.split(". ")[0] for level, message in logs if level == "warn"] == (
+        [f"Rooted elsewhere than the other trees: {', '.join(elsewhere)}"] if elsewhere else []
+    )
+
+
+@pytest.mark.asyncio
+async def test_what_a_tree_says_of_its_root_counts_before_its_shape(tmp_path: Path) -> None:
+    marked = ["[&U] ((A,B),(C,(D,(E,F))));", "[&u](A,(B,(C,(D,(E,F)))));", "[&U] (((A,B),C),(D,(E,F)));"]
+
+    consensus, manifest, _logs = await _consensus(tmp_path / "trees", marked)
+
+    assert manifest["compared_as"] == "unrooted trees"
+    assert _split_support(consensus) == ITS_SPLITS
+
+
+def test_only_a_consensus_that_a_root_changed_loses_its_stored_result(tmp_path: Path) -> None:
+    served = builtin_node_class("phylogenetic_tree_builder")
+
+    def moved(folder: str, trees: list[str], **settings: Any) -> bool:
+        (tmp_path / folder).mkdir()
+        values = {"tree_files": "\n".join(_write_trees(tmp_path / folder, trees)), **settings}
+        keys = [step_key(tmp_path, node_class, **values) for node_class in (without_own_is_changed(served), served)]
+        assert None not in keys
+        return keys[0] != keys[1]
+
+    assert moved("begun elsewhere", ONE_TREE)
+    assert not moved("first tree only", ONE_TREE, consensus_method="first")
+    assert not moved("rooted", WITH_ROOTS)
+    assert not moved("same place", ["((A,B),C,(D,(E,F)));", "((F,E),(B,A),(D,C));"][:1] * 3)
+    # Begun at the same leaf, as IQ-TREE writes them, two different trees were compared rightly before.
+    assert not moved("same leaf", ["(A,(B,C),(D,(E,F)));", "(A,(B,(C,D)),(E,F));", "(A,B,(C,(D,(E,F))));"])
 
 
 @pytest.mark.asyncio

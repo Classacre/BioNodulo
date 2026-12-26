@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from bionodulo.execution.engine.inputs import resolve_workflow_parameters
+from bionodulo.execution.engine.inputs import list_input_ports, resolve_workflow_parameters
 from bionodulo.execution.engine.node_policy import coerce_node_id_set, declared_hidden_inputs, node_class_for
 from bionodulo.workflow import control_flow
 from bionodulo.workflow.control_flow import (
@@ -155,8 +155,9 @@ def build_execution_plan(
 
     Notes and frames are left out, a run of target nodes keeps the targets
     and what they read from, and the nodes a loop or try/catch node runs
-    itself are taken out of the outer graph. A step inside a loop that reads
-    that loop's own results is refused: they exist only after the last pass.
+    itself are taken out of the outer graph. A step that reads the results of
+    the loop or try/catch node it runs in is refused: they exist only after
+    that node has ended.
     *resolve_env* decides the run's environment; it may raise ``ValueError``
     for a declaration it cannot read.
     """
@@ -205,7 +206,7 @@ def build_execution_plan(
         message = f"Cycle detected involving nodes: {[node_id for node_id in all_nodes if node_id in control.circled]}"
         raise PlanError(message, announce=f"Cycle detected: {message}")
     if control.own_results:
-        raise PlanError("; ".join(own_result_text(read) for read in control.own_results))
+        raise PlanError("; ".join(own_result_text(read, control) for read in control.own_results))
     owner_of = control.owner_of
     _refuse_unordered_nested_bodies(control, all_nodes, edges)
     nodes = {node_id: node for node_id, node in all_nodes.items() if node_id in control.outer}
@@ -300,7 +301,9 @@ def _class_readers(
 
 def _control_bodies(registry: Any, nodes: dict[str, dict[str, Any]], edges: list[dict[str, Any]]) -> ControlBodies:
     """What the loop and try/catch nodes among *nodes* run themselves, with the classes *registry* holds."""
-    return control_bodies(nodes, edges, *_class_readers(registry, nodes))
+    return control_bodies(
+        nodes, edges, *_class_readers(registry, nodes), lambda node_id: list_input_ports(registry, nodes[node_id])
+    )
 
 
 def _refuse_unordered_nested_bodies(
