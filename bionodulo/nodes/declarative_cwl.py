@@ -497,9 +497,9 @@ class DeclarativeCwlNode(BaseNode, abc.ABC):
         "runtime. This profile does not provide an operating-system sandbox."
     )
     EXPERIMENTAL = True
-    # The current executor does not include IS_CHANGED in its cache key.  Until
-    # that general cache contract changes, every descriptor-backed invocation
-    # must re-run its executable probe and output collection.
+    # A stored result is never used: every descriptor-backed invocation must
+    # re-run its executable probe and output collection. IS_CHANGED below goes
+    # into the step's key all the same (execution/engine/node_policy.py).
     EXECUTOR_CACHE_POLICY = "always_run"
 
     @classmethod
