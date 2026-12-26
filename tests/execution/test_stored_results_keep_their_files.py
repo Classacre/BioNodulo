@@ -114,7 +114,8 @@ class Stored:
         return {
             path.as_posix(): (before, path.read_bytes())
             for key, files in self.files.items()
-            if cache.read_marker(key) is not None
+            # Not read_marker: it no longer hands on a result whose files were changed.
+            if cache.stored(key) is not None and all(path.exists() for path in files)
             for path, before in files.items()
             if path.read_bytes() != before
         }
