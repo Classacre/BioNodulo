@@ -42,6 +42,7 @@ from bionodulo.execution.events import (
     SCOPE_OUTER,
 )
 from bionodulo.execution.executor import WorkflowExecutor
+from bionodulo.execution.known_credentials import run_credentials
 from bionodulo.execution.run_store import TERMINAL_STATUSES, RunStore
 from bionodulo.workflow.graph import edge_source, edge_target, reachable, topological_sort
 from bionodulo.workflow.ui_nodes import is_ui_only, node_flag
@@ -1033,6 +1034,11 @@ class RunQueue:
         entry["workflow"] = r.workflow
         entry["result"] = r.result
         return entry
+
+    def credentials_of(self, run_id: str) -> set[str]:
+        """The credentials typed into a run (:func:`run_credentials`), to hide them from a program that reads about it."""
+        r = self._find(run_id)
+        return run_credentials(r.workflow, r.options, getattr(self.executor, "registry", None)) if r else set()
 
     async def list_summaries(
         self, statuses: list[str] | None = None, limit: int = 50, offset: int = 0
