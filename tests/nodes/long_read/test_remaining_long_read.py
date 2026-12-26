@@ -31,7 +31,8 @@ def test_pinned_authorities_outputs() -> None:
 
     assert MedakaConsensusNode.GIT_COMMIT == "03b58482ca38088790edfa4b196f8bf619f83c05"
     assert MedakaConsensusNode.PACKAGE_CONSTRAINT == "medaka = 2.0.1"
-    assert MedakaConsensusNode.REQUIRED_CONDA_PACKAGES == ["medaka"]
+    assert MedakaConsensusNode.REQUIRED_CONDA_PACKAGES == ["medaka", "setuptools"]
+    assert MedakaConsensusNode.CONDA_PACKAGE_CONSTRAINTS == {"medaka": "2.0.1", "setuptools": "80.10.2"}
 
 
 def test_dorado_correct_renders_fasta_correction_without_model_downloads() -> None:

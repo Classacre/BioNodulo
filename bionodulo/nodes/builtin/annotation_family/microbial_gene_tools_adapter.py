@@ -316,7 +316,9 @@ class EukRepNode(CommandNode):
 
     LEGACY_NODE_ID = "eukrep"
     DISPLAY_NAME = "EukRep"
-    REQUIRED_CONDA_PACKAGES = ["eukrep"]
+    # EukRep imports pkg_resources when it starts (EukRep/EukRep.py), and its
+    # Bioconda package does not ask for setuptools, which has it.
+    REQUIRED_CONDA_PACKAGES = ["eukrep", "setuptools"]
     CATEGORY = "metagenomics"
     DESCRIPTION = "Classify eukaryotic and prokaryotic sequences from metagenomic datasets with EukRep."
     SEARCH_ALIASES = [

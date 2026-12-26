@@ -6,9 +6,9 @@ version the node names is not the one the whole app shares
 environment of its own inside the same workflow bundle, so two nodes of one
 workflow can use two releases of the same tool. So does a node whose tool has
 the shared version but cannot be installed beside samtools and bcftools, which
-stand in the common environment of nearly every workflow.
+stand in the common environment of nearly every workflow, or beside QUAST.
 
-Four tables say it, and nothing else:
+Five tables say it, and nothing else:
 
 ``TOOL_ENVIRONMENT_VERSIONS``
     What one such environment pins. The first package of an entry is the
@@ -20,6 +20,10 @@ Four tables say it, and nothing else:
     The part of that table for the tools that cannot stand beside samtools
     and bcftools. ``scripts/check_node_environments.py`` asks the solver, and
     a test holds this list to its answers.
+
+``TOOLS_APART_FROM_QUAST``
+    The part of it for a tool that stands beside those two but not beside
+    QUAST.
 
 ``TOOL_ENVIRONMENTS``
     Which environment a tool belongs to, derived from the first package of
@@ -68,6 +72,12 @@ TOOLS_APART_FROM_SAMTOOLS: dict[str, dict[str, str]] = {
     "ucsc-bedgraphtobigwig": {"ucsc-bedgraphtobigwig": "==455"},
 }
 
+# Tools in the version the app shares that the solver refuses beside QUAST.
+# QUAST 5.3.0 needs BLAST 2.16, and a person who assembles a genome uses both.
+TOOLS_APART_FROM_QUAST: dict[str, dict[str, str]] = {
+    "blast": {"blast": "==2.17.0"},
+}
+
 # Environment -> the versions it pins, the tool first. Exact versions are
 # written with "==": pixi warns that a bare "9.5" "will result in an error" in
 # a future release. The bare ones in PACKAGE_MIN_VERSIONS stay as they are --
@@ -75,6 +85,7 @@ TOOLS_APART_FROM_SAMTOOLS: dict[str, dict[str, str]] = {
 # made from.
 TOOL_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
     **TOOLS_APART_FROM_SAMTOOLS,
+    **TOOLS_APART_FROM_QUAST,
     "abricate": {"abricate": "==1.4.0"},
     "abritamr": {"abritamr": "==1.3.0"},
     "adapterremoval": {"adapterremoval": "==2.3.4"},
@@ -111,8 +122,9 @@ TOOL_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
     "biapy": {"biapy": "==3.6.8"},
     "biom-format": {"biom-format": "==2.1.17"},
     "bionet": {"bioconductor-bionet": "==1.34.0", "r-base": "3.3.*"},
-    # The BLAST XML script of this node needs Biopython below 1.82.
-    "blastxml": {"bcbiogff": "==0.6.4", "biopython": "==1.81"},
+    # The script of this node loads BCBio, which imports Bio.Seq.UnknownSeq.
+    # Biopython 1.81 dropped it; 1.80 has no build above Python 3.11.
+    "blastxml": {"bcbiogff": "==0.6.4", "biopython": "==1.80", "python": "3.11.*"},
     "bmtagger": {"bmtagger": "==3.101"},
     "busco": {"busco": "==5.8.0"},
     "bwameth": {"bwameth": "==0.2.9"},
@@ -133,7 +145,12 @@ TOOL_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
     "control-freec": {"control-freec": "==11.6"},
     "crossmap": {"crossmap": "==0.7.3"},
     "das-tool": {"das_tool": "==1.1.7"},
-    "eukrep": {"eukrep": "==0.6.7"},
+    # setuptools 81 dropped pkg_resources, which EukRep imports. With the app's
+    # 80.10.2 the solver takes an older build of EukRep on Python 3.13, because
+    # the newest build and its scikit-learn stand on Python 3.6.
+    "eukrep": {"eukrep": "==0.6.7", "setuptools": "<81"},
+    # The script that makes GFF3 of Exonerate's result loads BCBio, as in "blastxml".
+    "exonerate": {"exonerate": "==2.4.0", "biopython": "==1.80", "python": "3.11.*"},
     # bx-python 0.7.1 has no build above Python 2.7.
     "extract-genomic-dna": {"bx-python": "==0.7.1", "python": "2.7.*"},
     "fastani": {"fastani": "==1.3"},
@@ -149,9 +166,13 @@ TOOL_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
     "gtftobed12": {"ucsc-gtftogenepred": "==357", "ucsc-genepredtobed": "==357"},
     "heinz": {"heinz": "==2.0"},
     "htseq": {"htseq": "==2.1.2"},
-    "hybpiper": {"hybpiper": "==2.1.6"},
+    # HybPiper imports Bio.Align.Applications when it starts; Biopython 1.86 dropped it.
+    "hybpiper": {"hybpiper": "==2.1.6", "biopython": "<1.86"},
     "hyphy": {"hyphy": "==2.5.96"},
-    "kleborate": {"kleborate": "==2.3.2", "kaptive": "==2.0.6"},
+    # Kleborate imports pkg_resources, which setuptools 81 dropped. It needs
+    # Biopython below 1.78, which ends at Python 3.8, and the app's setuptools
+    # 80.10.2 needs a newer Python.
+    "kleborate": {"kleborate": "==2.3.2", "kaptive": "==2.0.6", "setuptools": "<81"},
     "krakentools": {"krakentools": "==1.2.1"},
     "krona-2-7": {"krona": "==2.7.1"},
     "magicblast": {"magicblast": "==1.7.0"},
@@ -162,6 +183,8 @@ TOOL_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
     "miniasm": {"miniasm": "==0.3_r179"},
     "modeltest-ng": {"modeltest-ng": "==0.1.7"},
     "nonpareil": {"nonpareil": "==3.5.5"},
+    # Panaroo imports Bio.Align.Applications when it starts; Biopython 1.86 dropped it.
+    "panaroo": {**TOOLS_APART_FROM_SAMTOOLS["panaroo"], "biopython": "<1.86"},
     "pbsv": {"pbsv": "==2.10.0"},
     "pear": {"pear": "==0.9.6"},
     "phyml": {"phyml": "==3.3.20220408"},
@@ -240,10 +263,13 @@ ENVIRONMENT_EXTRA_PACKAGES: dict[str, tuple[str, ...]] = {
     "barcode-splitter": ("python",),
     "baredsc": ("anndata", "matplotlib", "python"),
     "bctools": ("biopython", "python"),
-    "blastxml": ("biopython",),
+    "blastxml": ("biopython", "python"),
     "cherri": ("biofilm",),
     "chopin2": ("numpy",),
+    "exonerate": ("biopython",),
     "extract-genomic-dna": ("python",),
+    "hybpiper": ("biopython",),
+    "panaroo": ("biopython",),
     # These tools are Python programs whose package sets no upper bound on the
     # interpreter. Alone in an environment the solver would give them the
     # newest Python; asking for python puts them on the app's 3.12, which is

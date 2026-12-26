@@ -783,7 +783,7 @@ def test_hybpiper_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
         "dummy_output",
     ]
     assert info["required_executables"] == ["hybpiper"]
-    assert info["required_conda_packages"] == ["hybpiper"]
+    assert info["required_conda_packages"] == ["hybpiper", "setuptools"]
     assert info["documentation_url"] == "https://github.com/mossmatters/HybPiper"
     assert info["citation_dois"] == ["10.3732/apps.1600016"]
     assert info["citation_urls"] == ["https://doi.org/10.3732/apps.1600016"]

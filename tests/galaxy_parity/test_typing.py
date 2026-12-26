@@ -570,7 +570,7 @@ def test_kleborate_exposes_galaxy_metadata_inputs_outputs_and_dois() -> None:
     assert node_info["output"] == ["TSV", "TSV", "TSV", "TSV"]
     assert node_info["output_name"] == ["concise", "full", "kaptive_k", "kaptive_o"]
     assert node_info["required_executables"] == ["kleborate"]
-    assert node_info["required_conda_packages"] == ["kleborate", "kaptive"]
+    assert node_info["required_conda_packages"] == ["kleborate", "kaptive", "setuptools"]
     assert node_info["documentation_url"] == "https://github.com/klebgenomics/Kleborate"
     assert node_info["citation_dois"] == ["10.1038/s41467-021-24448-3", "10.1099/mgen.0.000102"]
     assert node_info["citation_urls"] == [

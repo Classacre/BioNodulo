@@ -35,6 +35,7 @@ from bionodulo.environments.tool_versions import (
     ENVIRONMENT_EXTRA_PACKAGES,
     TOOL_ENVIRONMENT_VERSIONS,
     TOOL_ENVIRONMENTS,
+    TOOLS_APART_FROM_QUAST,
     TOOLS_APART_FROM_SAMTOOLS,
 )
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, env_prefix_for_node
@@ -331,6 +332,7 @@ def test_no_node_of_a_shipped_template_runs_another_release_than_the_app_shares(
     builtin_registry: NodeRegistry,
 ) -> None:
     """A node moved for its version would change what a template computes, and its committed lock with it."""
+    for_another_release = set(TOOL_ENVIRONMENT_VERSIONS) - set(TOOLS_APART_FROM_SAMTOOLS) - set(TOOLS_APART_FROM_QUAST)
     for template in sorted(TEMPLATES.glob("*.json")):
         workflow = json.loads(template.read_text(encoding="utf-8"))
         for node in workflow.get("nodes", []):
@@ -338,7 +340,7 @@ def test_no_node_of_a_shipped_template_runs_another_release_than_the_app_shares(
             if not packages or node_class is None:
                 continue
             name = node_environment_name(node_class, packages)
-            assert name not in set(TOOL_ENVIRONMENT_VERSIONS) - set(TOOLS_APART_FROM_SAMTOOLS), (template.name, node.get("type"), name)
+            assert name not in for_another_release, (template.name, node.get("type"), name)
 
 
 def test_the_command_of_a_moved_step_names_its_own_environment(builtin_registry: NodeRegistry) -> None:

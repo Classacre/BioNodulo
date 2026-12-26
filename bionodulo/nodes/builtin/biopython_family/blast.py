@@ -55,7 +55,9 @@ class BLASTSearchNode(BiopythonNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("blast_xml",)
     REQUIRES_EXTERNAL_TOOLS = True
-    REQUIRED_CONDA_PACKAGES = ["biopython", "blast"]
+    # BLAST stands first: the first package decides the environment of a step,
+    # and BLAST has one of its own because QUAST needs an older release of it.
+    REQUIRED_CONDA_PACKAGES = ["blast", "biopython"]
     CONDA_PACKAGE_CONSTRAINTS = {
         "biopython": BIOPYTHON_PACKAGE_CONSTRAINTS[0].split("==", 1)[1],
         "blast": BLAST_VERSION,
