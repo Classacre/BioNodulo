@@ -35,6 +35,7 @@ from bionodulo.environments.tool_versions import (
     ENVIRONMENT_EXTRA_PACKAGES,
     TOOL_ENVIRONMENT_VERSIONS,
     TOOL_ENVIRONMENTS,
+    TOOLS_APART_FROM_SAMTOOLS,
 )
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, env_prefix_for_node
 from bionodulo.nodes.registry import NodeRegistry
@@ -326,8 +327,10 @@ def test_every_version_a_node_names_reaches_its_environment(builtin_registry: No
     assert not stale, f"these pairs no longer need a reason in LEFT: {stale}"
 
 
-def test_no_node_of_a_shipped_template_moved(builtin_registry: NodeRegistry) -> None:
-    """A moved node would change a template's environment id, and its committed lock with it."""
+def test_no_node_of_a_shipped_template_runs_another_release_than_the_app_shares(
+    builtin_registry: NodeRegistry,
+) -> None:
+    """A node moved for its version would change what a template computes, and its committed lock with it."""
     for template in sorted(TEMPLATES.glob("*.json")):
         workflow = json.loads(template.read_text(encoding="utf-8"))
         for node in workflow.get("nodes", []):
@@ -335,7 +338,7 @@ def test_no_node_of_a_shipped_template_moved(builtin_registry: NodeRegistry) -> 
             if not packages or node_class is None:
                 continue
             name = node_environment_name(node_class, packages)
-            assert name not in TOOL_ENVIRONMENT_VERSIONS, (template.name, node.get("type"), name)
+            assert name not in set(TOOL_ENVIRONMENT_VERSIONS) - set(TOOLS_APART_FROM_SAMTOOLS), (template.name, node.get("type"), name)
 
 
 def test_the_command_of_a_moved_step_names_its_own_environment(builtin_registry: NodeRegistry) -> None:
@@ -418,12 +421,17 @@ def test_a_custom_node_that_names_the_same_tool_and_version_joins_the_same_envir
 
 
 def test_a_helper_never_moves_a_node() -> None:
-    """minigraph_cactus needs mash 2.3, but mash is not what the step runs."""
+    """A step that needs mash 2.3 beside its tool stays where its tool is: mash is not what it runs."""
     mine = type("Mine", (), {
+        "REQUIRED_CONDA_PACKAGES": ["odgi", "mash"],
+        "PACKAGE_CONSTRAINT": "odgi==0.9.2; mash==2.3",
+    })
+    assert node_environment_name(mine, {"odgi", "mash"}) is None
+    cactus = type("Cactus", (), {
         "REQUIRED_CONDA_PACKAGES": ["cactus", "mash"],
         "PACKAGE_CONSTRAINT": "cactus==2.9.9; mash==2.3",
     })
-    assert node_environment_name(mine, {"cactus", "mash"}) is None
+    assert node_environment_name(cactus, {"cactus", "mash"}) == "cactus"
 
 
 def test_prose_beside_a_version_names_no_package() -> None:

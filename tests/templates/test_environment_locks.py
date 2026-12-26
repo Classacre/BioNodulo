@@ -334,3 +334,29 @@ def test_variant_templates_keep_manta_and_its_python_2_in_their_own_environment(
     assert any("/manta-" in url for url in urls["manta"])
     assert not any("/manta-" in url for url in urls["default"])
     assert not any("/samtools-" in url or "/bcftools-" in url for url in urls["manta"])
+
+
+def test_quast_has_setuptools_beside_it_in_every_template_lock(builtin_registry: NodeRegistry) -> None:
+    """QUAST imports distutils when it starts. Python has not had that module since 3.12, setuptools has it,
+    and the solver does not know that QUAST needs it."""
+    bundles = {
+        get_environment_plan_id(workflow_to_environment_plan(load_template(path.stem), builtin_registry))
+        for path in template_paths()
+        if path.stem not in NEEDS_NO_PACKAGES
+    }
+    with_quast: set[tuple[str, str]] = set()
+    for bundle in sorted(bundles):
+        text = (LOCKS_DIR / bundle / "pixi.lock").read_text(encoding="utf-8")
+        if "/quast-" not in text:
+            continue
+        for name, environment in yaml.safe_load(text)["environments"].items():
+            for platform, packages in environment["packages"].items():
+                files = [item["conda"].rsplit("/", 1)[-1] for item in packages if "conda" in item]
+                if any(file.startswith("quast-") for file in files):
+                    with_quast.add((bundle, platform))
+                    assert any(file.startswith("setuptools-") for file in files), (bundle, name, platform)
+
+    assembly = get_environment_plan_id(
+        workflow_to_environment_plan(load_template("assembly_pipeline"), builtin_registry)
+    )
+    assert {(assembly, "linux-64"), (assembly, "osx-64")} <= with_quast

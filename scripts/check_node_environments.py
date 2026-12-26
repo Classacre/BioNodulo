@@ -12,6 +12,12 @@ That is the proof that no choice of nodes can fail inside an environment: a
 workflow may hold any of them, and a package set that solves still solves when
 one of its packages is taken out.
 
+And it asks about the packages of every node of the common environment beside
+samtools and bcftools, which stand in that environment in nearly every
+workflow. Tools the solver refuses there need an environment of their own
+(``TOOLS_APART_FROM_SAMTOOLS`` in ``bionodulo/environments/tool_versions.py``);
+it asks about those too, and says which of them could stand there again.
+
 Usage::
 
     python scripts/check_node_environments.py
@@ -19,8 +25,9 @@ Usage::
 
 ``--state`` keeps every answer in a file, so that a run that was stopped goes
 on where it was. ``--write-names`` also writes the packages the solver found
-to ``tests/fixtures/conda_packages.json``, which a test compares with what the
-nodes ask for.
+to ``tests/fixtures/conda_packages.json`` and its answers about samtools and
+bcftools to ``tests/fixtures/tools_beside_samtools.json``, which tests compare
+with what the nodes ask for.
 
 Exit codes: 0 every node can get its tools, 1 some cannot, 2 the solver gave
 no answer for some (no network, or too slow).
@@ -50,14 +57,19 @@ if str(REPO_ROOT) not in sys.path:
 from bionodulo.environments.pixi import get_pixi_path  # noqa: E402
 from bionodulo.environments.plan import (  # noqa: E402
     DEFAULT_LOCK_PLATFORM,
+    WorkflowEnvironmentPlan,
+    _constraint_identity,
     _manifest_text_for_plan,
     node_environment_identity,
     workflow_to_environment_plan,
 )
+from bionodulo.environments.tool_versions import TOOLS_APART_FROM_SAMTOOLS  # noqa: E402
 from bionodulo.execution.subprocess_runner import sanitized_parent_env  # noqa: E402
 from bionodulo.nodes.registry import NodeRegistry  # noqa: E402
 
 NAMES_PATH = REPO_ROOT / "tests" / "fixtures" / "conda_packages.json"
+BESIDE_PATH = REPO_ROOT / "tests" / "fixtures" / "tools_beside_samtools.json"
+COMMON_TOOLS = ("bcftools", "samtools")
 SOLVE_TIMEOUT_S = 600
 
 _PLATFORMS_LINE = re.compile(r"^platforms = \[.*?\]$", re.M)
@@ -85,8 +97,10 @@ def _manifest_of(node_ids: Iterable[str], registry: Any) -> str | None:
         "edges": [],
     }
     plan = workflow_to_environment_plan(workflow, registry)
-    if not plan.all_packages:
-        return None
+    return _manifest_to_solve(plan) if plan.all_packages else None
+
+
+def _manifest_to_solve(plan: WorkflowEnvironmentPlan) -> str:
     return _PLATFORMS_LINE.sub(f'platforms = ["{DEFAULT_LOCK_PLATFORM}"]', _manifest_text_for_plan(plan))
 
 
@@ -124,10 +138,64 @@ def manifests_of_named_environments(registry: Any) -> dict[str, list[str]]:
     return dict(by_manifest)
 
 
+@dataclass(frozen=True)
+class ToolSet:
+    """The packages some nodes ask for, to be asked about beside samtools and bcftools.
+
+    ``apart`` says that the nodes run in an environment of their own because
+    the solver refused that.
+    """
+
+    packages: tuple[str, ...]
+    nodes: tuple[str, ...]
+    apart: bool
+
+    @property
+    def manifest(self) -> str:
+        return _manifest_to_solve(
+            WorkflowEnvironmentPlan(default_packages=tuple(sorted({*self.packages, *COMMON_TOOLS})))
+        )
+
+
+def tool_sets(registry: Any) -> list[ToolSet]:
+    """Every set of packages that stands in the common environment, or stands apart from samtools and bcftools."""
+    nodes_by_set: dict[tuple[tuple[str, ...], bool], list[str]] = defaultdict(list)
+    for node_id, _node_class in _active_nodes(registry):
+        identity = node_environment_identity({"type": node_id}, registry)
+        if identity is None:
+            continue
+        apart = identity["name"] in TOOLS_APART_FROM_SAMTOOLS
+        if apart or identity["name"] == "default":
+            nodes_by_set[tuple(sorted(identity["packages"])), apart].append(node_id)
+    return [ToolSet(packages, tuple(nodes), apart) for (packages, apart), nodes in sorted(nodes_by_set.items())]
+
+
+def spelled(packages: Iterable[str]) -> str:
+    """A set of packages with the versions the common environment pins, as the record writes it."""
+    words = []
+    for package in sorted(packages):
+        constraint = _constraint_identity(package, "default")
+        words.append(" ".join([package, *([constraint] if isinstance(constraint, str) else constraint.values())]))
+    return ", ".join(words)
+
+
+def manifests_beside_common_tools(registry: Any) -> dict[str, list[str]]:
+    """The tools of each node of the common environment together with samtools and bcftools."""
+    by_manifest: dict[str, list[str]] = defaultdict(list)
+    for tools in tool_sets(registry):
+        if not tools.apart:
+            by_manifest[tools.manifest].extend(f"{node_id} beside samtools and bcftools" for node_id in tools.nodes)
+    return dict(by_manifest)
+
+
 def manifests_to_solve(registry: Any) -> dict[str, list[str]]:
-    """Every manifest the check asks about, each with what it stands for."""
+    """Every manifest that has to solve, each with what it stands for."""
     everything: dict[str, list[str]] = defaultdict(list)
-    for source in (manifests_of_nodes(registry), manifests_of_named_environments(registry)):
+    for source in (
+        manifests_of_nodes(registry),
+        manifests_of_named_environments(registry),
+        manifests_beside_common_tools(registry),
+    ):
         for manifest, names in source.items():
             everything[manifest].extend(names)
     return dict(everything)
@@ -247,8 +315,8 @@ def solve_all(
 def report(nodes_by_manifest: Mapping[str, list[str]], answers: Mapping[str, Answer]) -> tuple[list[str], int]:
     """The lines of the summary, by cause, and the exit code.
 
-    A manifest stands for one node or for a whole named environment; both are
-    named by the lines the same way.
+    A manifest stands for one node, alone or beside samtools and bcftools, or
+    for a whole named environment; all are named by the lines the same way.
     """
     refused: dict[str, list[str]] = defaultdict(list)
     unanswered: list[str] = []
@@ -261,7 +329,7 @@ def report(nodes_by_manifest: Mapping[str, list[str]], answers: Mapping[str, Ans
     total = sum(len(nodes) for nodes in nodes_by_manifest.values())
     count = sum(len(nodes) for nodes in refused.values())
     lines = [
-        f"{total} nodes and whole environments need packages, in {len(nodes_by_manifest)} environments; "
+        f"{total} nodes, pairings and whole environments need packages, in {len(nodes_by_manifest)} environments; "
         f"{count} cannot get their tools, {len(unanswered)} without an answer"
     ]
     for cause, nodes in sorted(refused.items(), key=lambda item: (-len(item[1]), item[0])):
@@ -295,11 +363,31 @@ def write_names(path: Path, answers: Mapping[str, Answer], today: date) -> None:
     path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
+def write_tool_sets(path: Path, sets: Iterable[ToolSet], answers: Mapping[str, Answer], today: date) -> None:
+    """Record which sets of packages the solver accepts beside samtools and bcftools, and which it refuses."""
+    accepted: set[str] = set()
+    refused: set[str] = set()
+    for tools in sets:
+        solved = answers[tools.manifest].solved
+        if solved is not None:
+            (accepted if solved else refused).add(spelled(tools.packages))
+    document = {
+        "written_by": "scripts/check_node_environments.py --write-names",
+        "checked": today.isoformat(),
+        "channels": ["conda-forge", "bioconda"],
+        "platform": DEFAULT_LOCK_PLATFORM,
+        "beside": spelled(COMMON_TOOLS),
+        "accepted": sorted(accepted),
+        "refused": sorted(refused),
+    }
+    path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--state", type=Path, help="JSON file that keeps the answers between runs")
     parser.add_argument("--jobs", type=int, default=2, help="how many environments to solve at a time")
-    parser.add_argument("--write-names", action="store_true", help=f"write {NAMES_PATH.relative_to(REPO_ROOT).as_posix()}")
+    parser.add_argument("--write-names", action="store_true", help="write the two records the tests read")
     args = parser.parse_args(argv)
 
     pixi = get_pixi_path()
@@ -309,11 +397,21 @@ def main(argv: list[str] | None = None) -> int:
     registry = NodeRegistry.create_isolated()
     registry.load_builtin_nodes()
     nodes_by_manifest = manifests_to_solve(registry)
-    answers = solve_all(nodes_by_manifest, lambda manifest: solve(str(pixi), manifest), jobs=args.jobs, state=args.state)
+    sets = tool_sets(registry)
+    # A set that stands apart is meant to be refused, so its answer is no fault of the library.
+    apart = {tools.manifest: tools for tools in sets if tools.apart}
+    answers = solve_all(
+        [*nodes_by_manifest, *(manifest for manifest in apart if manifest not in nodes_by_manifest)],
+        lambda manifest: solve(str(pixi), manifest), jobs=args.jobs, state=args.state,
+    )
     lines, code = report(nodes_by_manifest, answers)
+    for manifest, tools in apart.items():
+        if answers[manifest].solved:
+            lines.append(f"could stand beside samtools and bcftools again: {', '.join(tools.nodes)}")
     print("\n".join(lines))
     if args.write_names:
         write_names(NAMES_PATH, answers, date.today())
+        write_tool_sets(BESIDE_PATH, sets, answers, date.today())
     return code
 
 
