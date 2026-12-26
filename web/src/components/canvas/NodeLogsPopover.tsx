@@ -12,7 +12,7 @@ import { useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { useTranslation } from 'react-i18next';
 import { logIndexAtom } from '../../state/logs';
-import { foreignRunIdsAtom } from '../../state/runs';
+import { openWorkflowRunIdsAtom } from '../../state/runs';
 import { nodeResultAtomFamily, outputText } from '../../features/runFeedback/runResults';
 import { ensureRunLog } from '../../features/runs/runLogs';
 import Icon from '../ui/Icon';
@@ -101,11 +101,10 @@ export default function NodeLogsPopover({
   );
   const nodeLogs = useAtomValue(nodeLinesAtom);
   const result = useAtomValue(nodeResultAtomFamily(nodeId));
-  // Another open workflow can reuse this node id; its runs' lines are not this node's.
-  const foreignRuns = useAtomValue(foreignRunIdsAtom);
+  const runIds = useAtomValue(openWorkflowRunIdsAtom);
   const [newest, ...earlier] = useMemo(
-    () => groupLinesByRun(nodeLogs).filter(group => !foreignRuns.has(group.runId)),
-    [nodeLogs, foreignRuns],
+    () => groupLinesByRun(nodeLogs).filter(group => runIds.has(group.runId)),
+    [nodeLogs, runIds],
   );
   const newestLines = newest?.lines ?? NO_LINES;
   // The run may be from before the page was loaded, when only the newest run's log is read.
@@ -167,7 +166,7 @@ export default function NodeLogsPopover({
             ))}
           </dl>
         )}
-        {nodeLogs.length === 0 ? (
+        {!newest ? (
           <p className="node-logs-popover-empty">
             {t('canvas.nodeLogs.empty')}
           </p>

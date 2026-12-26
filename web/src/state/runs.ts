@@ -291,6 +291,16 @@ export interface CanvasRunScope {
 export const canvasRunScopeAtom = atom<CanvasRunScope>({ workflow: null, editorMode: false, cloudSources: new Map() });
 
 /**
+ * Whether a run is one of the workflow with this id. Node ids repeat across
+ * workflows (a copied tab keeps them), so what a run left on a step is shown
+ * only where this holds. A run that does not say which workflow it ran, as one
+ * a program started may not, is of none.
+ */
+export function isRunOf(run: RunRecord, workflowId: string | undefined): boolean {
+  return Boolean(workflowId) && run.workflow_id === workflowId;
+}
+
+/**
  * The run whose node statuses the canvas paints: the newest run of the open
  * workflow, or the one at work while newer ones wait (a batch, a run queued
  * behind another): a waiting run has nothing to paint. A cloud run counts when it was submitted from the unchanged open
@@ -306,7 +316,7 @@ export const canvasRunAtom = atom<RunRecord | null>(get => {
   const runs = get(runsAtom);
   const ofWorkflow = (run: RunRecord) => (run.options?.cloud === true
     ? canProjectCloudRunOntoWorkflow(run, workflow, cloudSources.get(run.run_id))
-    : !editorMode && Boolean(workflow.id) && run.workflow_id === workflow.id);
+    : !editorMode && isRunOf(run, workflow.id));
   const newest = runs.find(ofWorkflow) ?? null;
   return newest?.status === 'pending' ? runs.find(run => run.status === 'running' && ofWorkflow(run)) ?? newest : newest;
 });
@@ -317,16 +327,10 @@ function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return true;
 }
 
-/**
- * Runs known to belong to a workflow other than the open one. Node ids repeat
- * across workflows (an imported copy keeps them), so a node's log lines are
- * read without these runs.
- */
-export const foreignRunIdsAtom = selectAtom(
+/** The runs of the open workflow (isRunOf), older ones too: a step's log shows the lines of these. */
+export const openWorkflowRunIdsAtom = selectAtom(
   atom(get => ({ workflowId: get(canvasRunScopeAtom).workflow?.id, runs: [...get(runsAtom), ...get(olderRunsAtom)] })),
-  ({ workflowId, runs }): ReadonlySet<string> => new Set(workflowId
-    ? runs.filter(run => run.workflow_id && run.workflow_id !== workflowId).map(run => run.run_id)
-    : []),
+  ({ workflowId, runs }): ReadonlySet<string> => new Set(runs.filter(run => isRunOf(run, workflowId)).map(run => run.run_id)),
   sameIds,
 );
 

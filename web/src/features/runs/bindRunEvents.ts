@@ -19,7 +19,7 @@ import {
   updateRun,
   type NodeRunDetails,
 } from '../../state/runs';
-import { nodeDownloadProgressAtom } from '../../state/runAtoms';
+import { nodeDownloadKey, nodeDownloadProgressAtom } from '../../state/runAtoms';
 import { runFeedback } from '../runFeedback/runFeedback';
 import { failureReason, subgraphPathOf } from '../runFeedback/runResults';
 import type { LogEntry, NodeStatus } from '../../types';
@@ -150,17 +150,17 @@ function nodeRunDetails(type: unknown, payload: Payload, timestamp: string): Omi
 function setDownloadProgress(payload: Payload): void {
   // Rendered as a bar on the node itself. Cleared on completion so a
   // finished node does not keep a stale bar.
-  const nodeId = String(payload.node_id);
+  const key = nodeDownloadKey(String(payload.run_id), String(payload.node_id));
   store.set(nodeDownloadProgressAtom, previous => {
     if (payload.done) {
-      if (!(nodeId in previous)) return previous;
+      if (!(key in previous)) return previous;
       const next = { ...previous };
-      delete next[nodeId];
+      delete next[key];
       return next;
     }
     return {
       ...previous,
-      [nodeId]: {
+      [key]: {
         downloaded: Number(payload.downloaded_bytes) || 0,
         total: Number(payload.total_bytes) || 0,
         url: payload.url ? String(payload.url) : undefined,

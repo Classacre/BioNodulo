@@ -5,7 +5,7 @@ import '../i18n';
 import { closeEvents, connectEvents } from '../api/events';
 import { useWorkflowMessages } from '../hooks/workflow/useWorkflowMessages';
 import { flushLogs, logsAtom, setLogs } from '../state/logs';
-import { nodeDownloadProgressAtom } from '../state/runAtoms';
+import { nodeDownloadKey, nodeDownloadProgressAtom } from '../state/runAtoms';
 import { getRuns, setRuns } from '../state/runs';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { runFeedback } from '../features/runFeedback/runFeedback';
@@ -226,10 +226,10 @@ describe('event handling', () => {
 
   it('tracks node download progress and clears it when done', () => {
     const send = mountMessages();
-    send({ type: 'node_download_progress', data: { node_id: 'n', downloaded_bytes: 5, total_bytes: 10 } });
-    expect(getDefaultStore().get(nodeDownloadProgressAtom).n).toEqual({ downloaded: 5, total: 10, url: undefined });
-    send({ type: 'node_download_progress', data: { node_id: 'n', done: true } });
-    expect(getDefaultStore().get(nodeDownloadProgressAtom)).not.toHaveProperty('n');
+    send({ type: 'node_download_progress', data: { run_id: 'r', node_id: 'n', downloaded_bytes: 5, total_bytes: 10 } });
+    expect(getDefaultStore().get(nodeDownloadProgressAtom)).toEqual({ [nodeDownloadKey('r', 'n')]: { downloaded: 5, total: 10, url: undefined } });
+    send({ type: 'node_download_progress', data: { run_id: 'r', node_id: 'n', done: true } });
+    expect(getDefaultStore().get(nodeDownloadProgressAtom)).toEqual({});
   });
 
   it('ignores frames it does not handle', () => {

@@ -56,8 +56,8 @@ export function runToastId(runId: string): string {
 export interface RunFeedbackHost {
   /** Display title of a node of the open workflow, if it is there. */
   nodeTitle: (nodeId: string, nodeType?: string) => string | undefined;
-  /** Select the node and bring it into view. */
-  showNode: (nodeId: string) => void;
+  /** Bring the node of that run into view. */
+  showNode: (nodeId: string, runId: string) => void;
   /** Bring the run's results into view. */
   showResults: (runId: string) => void;
   /** Open the console: on that run's lines (on one node's when a node is named) when a run is named, else as it is (a dry run's plan). */
@@ -331,7 +331,7 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
     const actions: NotificationOptions['actions'] = [];
     const nodeId = state.failedNodeId;
     // Show node frames the node clear of the message, which stays.
-    if (nodeId) actions.push({ label: t('runFeedback.showNode'), onClick: () => host.showNode(nodeId) });
+    if (nodeId) actions.push({ label: t('runFeedback.showNode'), onClick: () => host.showNode(nodeId, state.runId) });
     // The log is where the rest of the story is, and for a run that failed
     // while setting up (no node to point at) the only place. The console it
     // opens makes the canvas shorter, and the message would then lie on the

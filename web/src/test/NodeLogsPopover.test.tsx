@@ -22,9 +22,18 @@ const entry = (node_id: string, message: string, level: LogEntry['level'] = 'inf
 
 const anchor: PopoverAnchor = { left: 100, top: 100, right: 300, bottom: 220 };
 
+const run = (run_id: string, workflow_id?: string): RunRecord => ({
+  run_id, workflow_id, status: 'completed', workflow_name: run_id, node_statuses: [], node_outputs: {},
+  execution_plan: [], previews: {}, artifacts: {},
+});
+const open = { id: 'wf-open', name: 'Open', version: '2.0', app: 'bionodulo', nodes: [], edges: [] } as unknown as Workflow;
+
+/** The popover over these lines, which are of runs of the open workflow unless `setup` says otherwise. */
 function renderWith(logs: LogEntry[], nodeId = 'node-a', setup?: (store: ReturnType<typeof createStore>) => void) {
   const store = createStore();
   store.set(logsAtom, logs);
+  store.set(runsAtom, [...new Set(logs.map(line => line.run_id))].map(runId => run(String(runId), 'wf-open')));
+  store.set(canvasRunScopeAtom, { workflow: open, editorMode: false, cloudSources: new Map() });
   setup?.(store);
   return render(
     <Provider store={store}>
@@ -92,23 +101,19 @@ describe('NodeLogsPopover', () => {
     expect(screen.getByText('1 line')).toBeInTheDocument();
   });
 
-  it('leaves out the runs of another workflow that reuses the node id', () => {
-    const run = (run_id: string, workflow_id: string): RunRecord => ({
-      run_id, workflow_id, status: 'completed', workflow_name: run_id, node_statuses: [], node_outputs: {},
-      execution_plan: [], previews: {}, artifacts: {},
-    });
-    const open = { id: 'wf-open', name: 'Open', version: '2.0', app: 'bionodulo', nodes: [], edges: [] } as unknown as Workflow;
+  it('leaves out the runs of another workflow that reuses the node id, and those nobody can place', () => {
     renderWith([
       entry('node-a', 'own run line', 'info', 'run-own', '2026-08-02T11:00:00.000Z'),
       entry('node-a', 'imported copy line', 'info', 'run-copy', '2026-08-02T12:00:00.000Z'),
       entry('node-a', 'unknown run line', 'info', 'run-unknown', '2026-08-02T10:00:00.000Z'),
+      entry('node-a', 'program run line', 'info', 'run-program', '2026-08-02T13:00:00.000Z'),
     ], 'node-a', store => {
-      store.set(runsAtom, [run('run-copy', 'wf-copy'), run('run-own', 'wf-open')]);
-      store.set(canvasRunScopeAtom, { workflow: open, editorMode: false, cloudSources: new Map() });
+      store.set(runsAtom, [run('run-program'), run('run-copy', 'wf-copy'), run('run-own', 'wf-open')]);
     });
     expect(screen.getByText('own run line')).toBeInTheDocument();
     expect(screen.queryByText('imported copy line')).not.toBeInTheDocument();
-    expect(screen.getByText('unknown run line')).toBeInTheDocument();
+    expect(screen.queryByText('unknown run line')).not.toBeInTheDocument();
+    expect(screen.queryByText('program run line')).not.toBeInTheDocument();
   });
 
   it('shows times as local clock times, not UTC slices', () => {
@@ -119,14 +124,14 @@ describe('NodeLogsPopover', () => {
   });
 
   it('lists every output of the node in its newest run', () => {
-    const run: RunRecord = {
+    const withOutputs: RunRecord = {
       run_id: 'r1', workflow_id: 'wf', status: 'completed', workflow_name: 'wf', execution_plan: ['node-a'],
       node_statuses: [{ node_id: 'node-a', status: 'completed' }],
       node_outputs: { 'node-a': { result: 'HELLO', length: 5, matched: false, extra: 'x' } },
       previews: {}, artifacts: {},
     };
     renderWith([entry('node-a', 'alpha')], 'node-a', store => {
-      store.set(runsAtom, [run]);
+      store.set(runsAtom, [withOutputs]);
       store.set(canvasRunScopeAtom, { workflow: { id: 'wf', nodes: [] } as unknown as Workflow, editorMode: false, cloudSources: new Map() });
     });
     const outputs = screen.getByLabelText('Outputs');
