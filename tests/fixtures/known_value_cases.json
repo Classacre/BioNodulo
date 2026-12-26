@@ -1,0 +1,527 @@
+{
+ "about": [
+  "Credentials that are known, in the ways a program writes them, and what a program that reads the text gets to see.",
+  "The application holds this file as tests/fixtures/known_value_cases.json and the website as apps/web/__tests__/__fixtures__/known-value-cases.json: change both, and the checksum in both tests.",
+  "ordinary and secret: values that are not hidden by their value, and values that are. ordinary_inputs: the inputs of a step whose name reads like a secret's and whose value is none.",
+  "The secrets repeat a few characters, so that no scanner takes one for real."
+ ],
+ "hidden": [
+  {
+   "why": "one that begins as a variable does, and one in braces",
+   "values": [
+    "$ummer2026x",
+    "{aaaa1111}"
+   ],
+   "text": "plain $ummer2026x end {aaaa1111} '$ummer2026x' %24ummer2026x",
+   "shown": "plain *** end *** '***' ***"
+  },
+  {
+   "why": "as it is, wherever it stands",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "sent aaaa1111-bbbb to xaaaa1111-bbbby",
+   "shown": "sent *** to x***y"
+  },
+  {
+   "why": "beside a name as Node, Java and Python print it",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "{ name: 'API_KEY', value: 'aaaa1111-bbbb' } {name=API_KEY, value=aaaa1111-bbbb} EnvVar(name='API_KEY', value='aaaa1111-bbbb') [('API_KEY', 'aaaa1111-bbbb')]",
+   "shown": "{ name: 'API_KEY', value: '***' } {name=API_KEY, value=***} EnvVar(name='API_KEY', value='***') [('API_KEY', '***')]"
+  },
+  {
+   "why": "several words on the line below a name",
+   "values": [
+    "two words 1111 aaaa"
+   ],
+   "text": "password:\ntwo words 1111 aaaa",
+   "shown": "password:\n***"
+  },
+  {
+   "why": "in an object that follows a masked word without a blank",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "Cookie: a=b{\"name\":\"API_KEY\",\"value\":\"aaaa1111-bbbb\"}",
+   "shown": "Cookie: a=b{\"name\":\"API_KEY\",\"value\":\"***\"}"
+  },
+  {
+   "why": "in dictionaries with other keys and prefixes",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "{1: 'a', 'name': 'API_KEY', 'value': 'aaaa1111-bbbb'} {u'name': u'API_KEY', u'value': u'aaaa1111-bbbb'} {'f': <function <lambda> at 0x1>, 'value': 'aaaa1111-bbbb'}",
+   "shown": "{1: 'a', 'name': 'API_KEY', 'value': '***'} {u'name': u'API_KEY', u'value': u'***'} {'f': <function <lambda> at 0x1>, 'value': '***'}"
+  },
+  {
+   "why": "in JSON with comments",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "{\n  \"name\": \"API_KEY\", // the key\n  \"value\": \"aaaa1111-bbbb\"\n}",
+   "shown": "{\n  \"name\": \"API_KEY\", // the key\n  \"value\": \"***\"\n}"
+  },
+  {
+   "why": "with colour codes between the members and inside",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "{\"name\": \"API_KEY\",\u001b[32m \"value\": \"aaaa11\u001b[0m11-bbbb\"}",
+   "shown": "{\"name\": \"API_KEY\",\u001b[32m \"value\": \"***\"}"
+  },
+  {
+   "why": "in a JSON line that Python quoted",
+   "values": [
+    "it's $a \"1111\"\\n2b"
+   ],
+   "text": "'{\"password\": \"a\\\\\"b\", \"value\": \"it\\'s $a \\\\\"1111\\\\\"\\\\\\\\n2b\"}'",
+   "shown": "'{\"password\": \"a\\\\\"b\", \"value\": \"***\"}'"
+  },
+  {
+   "why": "in a group on the next line",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "{\"credentials\": {\"seq\":\"AC\",\n\"user2\":\"aaaa1111-bbbb\"}}",
+   "shown": "{\"credentials\": {\"seq\":\"AC\",\n\"user2\":\"***\"}}"
+  },
+  {
+   "why": "as bytes and in a call",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "{'password': b'aaaa1111-bbbb'} SecretStr('aaaa1111-bbbb')",
+   "shown": "{'password': b'***'} SecretStr('***')"
+  },
+  {
+   "why": "as JSON, once and twice",
+   "values": [
+    "it's $a \"1111\"\\n2b"
+   ],
+   "text": "a=\"it's $a \\\"1111\\\"\\\\n2b\" b=\"\\\"it's $a \\\\\\\"1111\\\\\\\"\\\\\\\\n2b\\\"\"",
+   "shown": "a=\"***\" b=\"\\\"***\\\"\""
+  },
+  {
+   "why": "as a shell writes it, three ways",
+   "values": [
+    "it's $a \"1111\"\\n2b"
+   ],
+   "text": "x 'it'\"'\"'s $a \"1111\"\\n2b' 'it'\\''s $a \"1111\"\\n2b' \"it's \\$a \\\"1111\\\"\\\\n2b\" y",
+   "shown": "x '***' '***' \"***\" y"
+  },
+  {
+   "why": "as Python prints it",
+   "values": [
+    "it's $a \"1111\"\\n2b"
+   ],
+   "text": "'it\\'s $a \"1111\"\\\\n2b' and ['\\'it\\\\\\'s $a \"1111\"\\\\\\\\n2b\\'']",
+   "shown": "'***' and ['\\'***\\'']"
+  },
+  {
+   "why": "with the letters of other languages as escapes",
+   "values": [
+    "pä/ss+1111=&<x>"
+   ],
+   "text": "\"p\\u00e4/ss+1111=&<x>\" 'p\\xe4/ss+1111=&<x>' b'p\\xc3\\xa4/ss+1111=&<x>'",
+   "shown": "\"***\" '***' b'***'"
+  },
+  {
+   "why": "percent-encoded, once and twice",
+   "values": [
+    "pä/ss+1111=&<x>"
+   ],
+   "text": "u=p%C3%A4%2Fss%2B1111%3D%26%3Cx%3E v=p%25C3%25A4%252fss%252B1111%253D%2526%253Cx%253E",
+   "shown": "u=*** v=***"
+  },
+  {
+   "why": "in a form, where a blank is a plus",
+   "values": [
+    "two words 1111 aaaa"
+   ],
+   "text": "q=two+words+1111+aaaa&n=1",
+   "shown": "q=***&n=1"
+  },
+  {
+   "why": "as entities of XML",
+   "values": [
+    "pä/ss+1111=&<x>",
+    "it's $a \"1111\"\\n2b"
+   ],
+   "text": "<v>pä/ss+1111=&amp;&lt;x&gt;</v> <v>it&#39;s $a &quot;1111&quot;\\n2b</v>",
+   "shown": "<v>***</v> <v>***</v>"
+  },
+  {
+   "why": "a value that holds what reads as an escape",
+   "values": [
+    "ab\\new%41-1111"
+   ],
+   "text": "r=ab\\new%41-1111 j=\"ab\\\\new%41-1111\" u=ab%5Cnew%2541-1111",
+   "shown": "r=*** j=\"***\" u=***"
+  },
+  {
+   "why": "in base64 at each of the three places",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "YWFhYTExMTEtYmJiYg== dTphYWFhMTExMS1iYmJi YWJhYWFhMTExMS1iYmJieg==",
+   "shown": "***== dT*** YW***eg=="
+  },
+  {
+   "why": "in base64 as the credential of a header, and in an address",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "Authorization: Basic dXNlcjphYWFhMTExMS1iYmJi https://h/x?a=dTphYWFhMTExMS1iYmJi",
+   "shown": "Authorization: Basic dXNlcj*** https://h/x?a=dT***"
+  },
+  {
+   "why": "in base64 inside JSON, whose letters are escapes or as they are",
+   "values": [
+    "pä/ss+1111=&<x>"
+   ],
+   "text": "eyJwIjogInBcdTAwZTQvc3MrMTExMT0mPHg+In0= eyJwIjogInDDpC9zcysxMTExPSY8eD4ifQ==",
+   "shown": "eyJwIjogI***In0= eyJwIjogI***ifQ=="
+  },
+  {
+   "why": "in base64 with the other two characters, wrapped at 76",
+   "values": [
+    "pä/ss+1111=&<x>"
+   ],
+   "text": "data Pz5ww6Qvc3MrMTExMT0mPHg-eA==\neHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHhww6Qvc3Mr\nMTExMT0mPHg+eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eQ==\n",
+   "shown": "data Pz***eA==\neHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eH***\n***eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eQ==\n"
+  },
+  {
+   "why": "split over a line end, with a margin and as a shell does it",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "a aaaa111\n    1-bbbb b aaaa\\\n1111-bbbb c aaaa1\\n111-bbbb",
+   "shown": "a ***\n*** b ***\n*** c ***"
+  },
+  {
+   "why": "in pieces as Python and Node print a long text",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "['aaaa11'\n '11-bbbb'] { v: 'aaaa11' +\n    '11-bbbb' }",
+   "shown": "['***\n***'] { v: '***\n***' }"
+  },
+  {
+   "why": "several words that a program wrapped",
+   "values": [
+    "two words 1111 aaaa"
+   ],
+   "text": "two words\n  1111 aaaa and two words 1111\naaaa.",
+   "shown": "***\n*** and ***\n***."
+  },
+  {
+   "why": "a list of numbers, one on each line, is no password",
+   "values": [
+    "12345678"
+   ],
+   "text": "1\n2\n3\n4\n5\n6\n7\n8\n9",
+   "shown": "1\n2\n3\n4\n5\n6\n7\n8\n9"
+  },
+  {
+   "why": "parts of it and ordinary words stay",
+   "values": [
+    "aaaa1111-bbbb",
+    "two words 1111 aaaa"
+   ],
+   "text": "aaaa1111 bbbb two words aaaa",
+   "shown": "aaaa1111 bbbb two words aaaa"
+  },
+  {
+   "why": "ordinary values stay",
+   "values": [
+    "password",
+    "credentials.json",
+    "/home/ada/.ssh/id_rsa",
+    "admin",
+    "true"
+   ],
+   "text": "password credentials.json /home/ada/.ssh/id_rsa admin true",
+   "shown": "password credentials.json /home/ada/.ssh/id_rsa admin true"
+  }
+ ],
+ "cut": [
+  {
+   "why": "a long text that ends in the middle of it",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx aaaa111",
+   "is_part": false,
+   "shown": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx ***"
+  },
+  {
+   "why": "the same with dots behind",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx aaaa111...",
+   "is_part": false,
+   "shown": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx ***..."
+  },
+  {
+   "why": "a line that was cut in the middle of it",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "got aaaa111 [... 12 more characters]\nnext",
+   "is_part": false,
+   "shown": "got *** [... 12 more characters]\nnext"
+  },
+  {
+   "why": "too little of it says nothing",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx aaa",
+   "is_part": false,
+   "shown": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx aaa"
+  },
+  {
+   "why": "a short text is not cut",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "end aaaa111",
+   "is_part": false,
+   "shown": "end aaaa111"
+  },
+  {
+   "why": "a log that begins behind the middle of it",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "1111-bbbb and more",
+   "is_part": true,
+   "shown": "*** and more"
+  },
+  {
+   "why": "a line whose beginning was not read",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "…1111-bbbb and more",
+   "is_part": true,
+   "shown": "…*** and more"
+  },
+  {
+   "why": "a page of a log that ends in the middle of it",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "more aaaa11",
+   "is_part": true,
+   "shown": "more ***"
+  },
+  {
+   "why": "a log that begins with something else",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "text": "1111 reads",
+   "is_part": true,
+   "shown": "1111 reads"
+  }
+ ],
+ "logs": [
+  {
+   "why": "the lines of a log keep their number, and what the rules hide stays hidden",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "lines": [
+    "start",
+    "x aaaa11",
+    "11-bbbb y",
+    "password=hunter2",
+    "done"
+   ],
+   "shown": [
+    "start",
+    "x ***",
+    "*** y",
+    "password=***",
+    "done"
+   ]
+  },
+  {
+   "why": "a known value that is the name of another one",
+   "values": [
+    "DATABASE_PASSWORD"
+   ],
+   "lines": [
+    "DATABASE_PASSWORD=hunter2 ok"
+   ],
+   "shown": [
+    "***=*** ok"
+   ]
+  },
+  {
+   "why": "a value of which the rules hide only a part",
+   "values": [
+    "two words 1111 aaaa"
+   ],
+   "lines": [
+    "password=two words 1111 aaaa ok"
+   ],
+   "shown": [
+    "password=*** ok"
+   ]
+  },
+  {
+   "why": "a log without one of them",
+   "values": [
+    "aaaa1111-bbbb"
+   ],
+   "lines": [
+    "password=hunter2",
+    "reads 12"
+   ],
+   "shown": [
+    "password=***",
+    "reads 12"
+   ]
+  }
+ ],
+ "collected": [
+  {
+   "why": "by the name of a parameter, a pair and inside other values",
+   "tree": {
+    "nodes": [
+     {
+      "id": "n",
+      "type": "t",
+      "params": {
+       "password": "aaaa1111-bbbb",
+       "api_key": 12345678,
+       "on": true,
+       "url": "https://ada:pw%2B11112222@h/x?a=1",
+       "env": [
+        {
+         "name": "DB_PASSWORD",
+         "value": "cccc-2222"
+        }
+       ],
+       "note": "plain words"
+      }
+     }
+    ]
+   },
+   "values": [
+    "12345678",
+    "aaaa1111-bbbb",
+    "ada:pw%2B11112222",
+    "cccc-2222",
+    "pw%2B11112222",
+    "pw+11112222"
+   ]
+  },
+  {
+   "why": "the lines of a key and the rest of a secret address",
+   "tree": {
+    "private_key": "-----BEGIN KEY-----\naaaabbbb1111\n-----END KEY-----\n",
+    "webhook_url": "https://hooks.example.org/services/T1/aaaa1111"
+   },
+   "values": [
+    "-----BEGIN KEY-----",
+    "-----BEGIN KEY-----\naaaabbbb1111\n-----END KEY-----\n",
+    "-----END KEY-----",
+    "/services/T1/aaaa1111",
+    "aaaabbbb1111",
+    "https://hooks.example.org/services/T1/aaaa1111"
+   ]
+  },
+  {
+   "why": "JSON inside a value",
+   "tree": {
+    "body": "{\"user\": \"ada\", \"password\": \"dddd-3333\"}",
+    "cmd": "curl -H 'Authorization: Bearer eeee-44445555' https://h"
+   },
+   "values": [
+    "Bearer eeee-44445555",
+    "dddd-3333",
+    "eeee-44445555"
+   ]
+  }
+ ],
+ "ordinary": [
+  "reads.fastq.gz",
+  "table of keys.xlsx",
+  "true",
+  "admin",
+  "hunter2",
+  "password",
+  "Changeme",
+  "administrator",
+  "credentials.json",
+  "keys/service account.pem",
+  "/home/ada/.ssh/id_rsa",
+  "C:\\Users\\ada\\key",
+  "~/.aws/credentials",
+  "$API_KEY",
+  "${db_password}",
+  "{{ db_password }}",
+  "credential://ncbi",
+  "Credential://NCBI",
+  "-----BEGIN KEY-----"
+ ],
+ "secret": [
+  "aaaa1111-bbbb",
+  "it's $a \"1111\"\\n2b",
+  "two words 1111 aaaa",
+  "pä/ss+1111=&<x>",
+  "12345678",
+  "hunter22",
+  "$ummer2026x",
+  "{aaaa1111}",
+  "chromosome",
+  "/bPxRfiCYEXAMPLE",
+  "aaaa/bbbb+1111=",
+  "https://hooks.example.org/services/T1/aaaa1111"
+ ],
+ "ordinary_inputs": {
+  "anndata_manipulate": [
+   "key",
+   "new_key"
+  ],
+  "best_so_far": [
+   "key"
+  ],
+  "biscot": [
+   "key"
+  ],
+  "csvtk_gather": [
+   "key"
+  ],
+  "csvtk_spread": [
+   "key"
+  ],
+  "dictionary": [
+   "key"
+  ],
+  "extract_metaphlan_database": [
+   "database_key"
+  ],
+  "json_operations": [
+   "key"
+  ],
+  "s3_download": [
+   "key"
+  ],
+  "s3_upload": [
+   "key"
+  ],
+  "vcflib_vcfannotate": [
+   "key"
+  ],
+  "yaml_operations": [
+   "key"
+  ]
+ }
+}
