@@ -67,6 +67,30 @@ def test_a_port_of_a_subgraph_is_asked_about_whatever_it_is_called() -> None:
     assert "access" in _refused(_workflow(_in_a_subgraph(inner, ports, access="***"))).errors[0]
 
 
+@pytest.mark.parametrize("inside", [False, True], ids=["on the step", "on the subgraph around it"])
+@pytest.mark.parametrize(
+    ("flags", "runs"),
+    [
+        ({}, True),
+        ({"muted": True}, True),
+        ({"bypassed": True}, True),
+        ({"ui": {"muted": True}}, False),
+        ({"meta": {"bypassed": True}}, False),
+    ],
+    ids=str,
+)
+def test_only_a_step_the_engine_leaves_out_is_not_asked_about(flags: dict[str, Any], runs: bool, inside: bool) -> None:
+    # The engine reads the two flags under ui and meta only: with one on the
+    # node itself the step runs, so its mistake has to be said before the run.
+    step = _node("a", "http_request", **ASK, auth_mode="basic", username="ada", password="***")
+    if inside:
+        step = _in_a_subgraph(_workflow(step), [])
+    workflow = _workflow({**step, **flags})
+
+    assert validate_workflow(workflow, REGISTRY).valid is not runs
+    assert (_refused(workflow) is not None) is runs
+
+
 @pytest.mark.parametrize(
     "node",
     [

@@ -6,15 +6,19 @@ import type { TFunction } from 'i18next';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import rawMetadata from '../../../bionodulo/nodes/node_metadata.json';
+import { useTabActions } from '../app/useTabActions';
 import type { CommandContext } from '../commands/context';
 import { WORKFLOW_COMMANDS } from '../commands/definitions/workflow';
 import ParamControl from '../components/canvas/ParamControl';
 import { DEFAULT_EXPORT_OPTIONS, downloadExport, downloadWorkflowJson, downloadWorkflowsArchive, exportSpec } from '../features/export/exportSpecs';
 import { checkGraph } from '../features/issues/graphChecks';
 import { useTemplateActions, type TemplateActionsHost } from '../features/templates/useTemplateActions';
+import { CLOSED_TAB_CONTENT_KEY } from '../features/workflow/closedTabs';
+import type { OpenWorkflow } from '../features/workflow/openWorkflow';
 import { passwordsToEnter, withoutPasswords } from '../features/workflow/withoutPasswords';
 import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
 import i18n, { setLanguage } from '../i18n';
+import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { nodeCatalogAtom } from '../state/openTab';
 import type { InputSpec, Workflow, WorkflowNode } from '../types';
@@ -177,12 +181,67 @@ describe.each(Object.entries(WAYS))('the %s', (_name, leave) => {
   });
 });
 
+const THE_TAB_KEEPS_THEM = 'Passwords and keys were left out of the file. The tab keeps them.';
+const ENTER_AGAIN = 'Passwords and keys were left out of the file. Enter them again when you open it.';
+
+/** The tab actions of the local editor, in a browser that cannot keep a closed tab. */
+function tabActions(open: Workflow[]) {
+  const realSet = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+    if (key.startsWith(CLOSED_TAB_CONTENT_KEY)) throw new DOMException('quota', 'QuotaExceededError');
+    realSet.call(this, key, value);
+  });
+  const closeTabs = vi.fn();
+  const { result } = renderHook(() => useTabActions({
+    editorMode: false, workflowsRef: { current: open as OpenWorkflow[] }, storageScope: LOCAL_BROWSER_STORAGE_SCOPE,
+    saveStateOf: () => 'saved', isCloudRow: () => false, markSaved: vi.fn(), saveCloudWorkflowNow: vi.fn(), retryCloudSave: vi.fn(),
+    saveAsCopy: vi.fn(), addTab: vi.fn(), newCloudWorkflow: vi.fn(), addWorkflow: vi.fn(), updateWorkflow: vi.fn(),
+    reorderWorkflows: vi.fn(), closeTabs, reopenTabs: vi.fn(), t: i18n.t.bind(i18n),
+  }));
+  return { actions: result.current, closeTabs };
+}
+
+const savedMessages = () => getNotificationsSnapshot().filter(({ title }) => title.startsWith(i18n.t('workflowTabs.savedCopy', { name: '' })))
+  .map(({ message }) => message);
+
+describe('what a person is told about the copy', () => {
+  it('Ctrl+S says that the tab keeps the passwords', async () => {
+    const { actions, closeTabs } = tabActions([planted()]);
+    await act(() => actions.saveTab('wf'));
+
+    expect(savedMessages()).toEqual([THE_TAB_KEEPS_THEM]);
+    expect(closeTabs).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['one tab', () => [planted()], 'en', ENTER_AGAIN],
+    ['several tabs', () => [planted(), { ...ordinary(), id: 'other' }], 'en', ENTER_AGAIN],
+    ['one tab in Spanish', () => [planted()], 'es', 'Las contraseñas y claves se omitieron en el archivo. Introdúcelas de nuevo cuando lo abras.'],
+    ['a tab without a password', () => [ordinary()], 'en', undefined],
+  ] as const)('closing %s says what is true once it is closed', async (_name, open, language, message) => {
+    await setLanguage(language);
+    const tabs = open();
+    const ids = tabs.map(({ id }) => id!);
+    const { actions, closeTabs } = tabActions(tabs);
+
+    const closing = actions.closeTabs(ids);
+    await waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    resolveDialog(getDialogSnapshot()[0].id, 'save');
+    await act(() => closing);
+
+    expect(savedMessages()).toEqual([message]);
+    expect(closeTabs).toHaveBeenCalledExactlyOnceWith(ids);
+    expect(saved).toHaveLength(1);
+    expect(await textOf(saved[0].blob)).not.toContain('planted');
+  });
+});
+
 describe('the same workflow by other ways', () => {
   it('Ctrl+S and closing tabs write a file without passwords, and say so only when there were any', async () => {
-    expect(downloadWorkflowJson(planted())).toEqual({ filename: 'Shared.json', note: 'Passwords and keys were left out of the file. The tab keeps them.' });
+    expect(downloadWorkflowJson(planted())).toEqual({ filename: 'Shared.json', note: THE_TAB_KEEPS_THEM });
     expect(await textOf(saved.pop()!.blob)).not.toContain('planted');
     expect(downloadWorkflowJson(ordinary())).toEqual({ filename: 'Shared.json' });
-    expect(downloadWorkflowsArchive([ordinary(), planted()]).note).toBeDefined();
+    expect(downloadWorkflowsArchive([ordinary(), planted()]).note).toBe(ENTER_AGAIN);
     expect(await textOf(saved.pop()!.blob)).not.toContain('planted');
     expect(downloadWorkflowsArchive([ordinary()]).note).toBeUndefined();
   });

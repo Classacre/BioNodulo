@@ -192,21 +192,23 @@ export interface SavedCopy {
 
 const openCatalogue = (): ObjectInfo => getDefaultStore().get(nodeCatalogAtom);
 
-function savedCopy(filename: string, workflows: readonly Workflow[]): SavedCopy {
+/** `closing`: the tabs close behind the copy, so nothing keeps what the file leaves out. */
+function savedCopy(filename: string, workflows: readonly Workflow[], closing: boolean): SavedCopy {
   const leftOut = workflows.some(workflow => withoutPasswords(workflow, openCatalogue()).places.length > 0);
-  return { filename, ...(leftOut ? { note: i18n.t('exportModal.savedWithoutPasswords') } : {}) };
+  return { filename, ...(leftOut ? { note: i18n.t(closing ? 'exportModal.closedWithoutPasswords' : 'exportModal.savedWithoutPasswords') } : {}) };
 }
 
-/** Downloads the workflow as its JSON file. */
-export function downloadWorkflowJson(workflow: Workflow): SavedCopy {
+/** Downloads the workflow as its JSON file; `closing` when its tab closes once it is saved. */
+export function downloadWorkflowJson(workflow: Workflow, closing = false): SavedCopy {
   const filename = `${exportBaseName(workflow)}.json`;
   saveToFile(workflowJson(workflow, openCatalogue()), filename, 'application/json');
-  return savedCopy(filename, [workflow]);
+  return savedCopy(filename, [workflow], closing);
 }
 
 /**
- * Downloads several workflows as one ZIP of their JSON files (each named as
- * its own download would be; a name used twice gets a number).
+ * Downloads the workflows of several tabs that are closing as one ZIP of their
+ * JSON files (each named as its own download would be; a name used twice gets
+ * a number).
  */
 export function downloadWorkflowsArchive(workflows: readonly Workflow[]): SavedCopy {
   const encoder = new TextEncoder();
@@ -220,5 +222,5 @@ export function downloadWorkflowsArchive(workflows: readonly Workflow[]): SavedC
   });
   const filename = `${i18n.t('exportModal.archiveFilename')}.zip`;
   downloadBlob(new Blob([zipArchive(files)], { type: 'application/zip' }), filename);
-  return savedCopy(filename, workflows);
+  return savedCopy(filename, workflows, true);
 }

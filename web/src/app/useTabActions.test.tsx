@@ -78,7 +78,7 @@ describe('the tab actions', () => {
 
     await act(async () => { await result.current.saveTab('a'); });
 
-    expect(download).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a' }));
+    expect(download).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a' }), false);
     expect(props.markSaved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a' }));
     expect(props.saveCloudWorkflowNow).not.toHaveBeenCalled();
     expect(props.retryCloudSave).not.toHaveBeenCalled();

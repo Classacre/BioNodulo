@@ -90,10 +90,10 @@ export function useTabActions(input: TabActionsHost): TabActions {
 
     // Ctrl+S: the local editor stores every tab as it is edited, so a person
     // asking to save gets a file; the cloud editor saves the row now.
-    const saveLocalCopy = async (wf: Workflow) => {
+    const saveLocalCopy = async (wf: Workflow, closing = false) => {
       workflowDocuments.flush();
       const { downloadWorkflowJson } = await import('../features/export/exportSpecs');
-      const { filename, note } = downloadWorkflowJson(wf);
+      const { filename, note } = downloadWorkflowJson(wf, closing);
       latest.current.markSaved(wf);
       toast.success(latest.current.t('workflowTabs.savedCopy', { name: filename }), { message: note });
     };
@@ -158,7 +158,7 @@ export function useTabActions(input: TabActionsHost): TabActions {
         saveStateOf: now.saveStateOf,
         isCloudRow: now.isCloudRow,
         save: async (wf, state, unkept) => {
-          if (kept(state, unkept)) await saveLocalCopy(wf);
+          if (kept(state, unkept)) await saveLocalCopy(wf, true);
           else if (!now.editorMode) workflowDocuments.flush();
           else if (state === 'conflict' || state === 'gone') await now.saveAsCopy(wf.id);
           else if (state !== 'signedOut') await now.saveCloudWorkflowNow(wf);

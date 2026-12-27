@@ -37,6 +37,7 @@ export default addSurfaceStrings({
     contentLabel: 'Content of the {{extension}} file',
     copyToClipboard: 'Copy to Clipboard',
     savedWithoutPasswords: 'Passwords and keys were left out of the file. The tab keeps them.',
+    closedWithoutPasswords: 'Passwords and keys were left out of the file. Enter them again when you open it.',
     references: {
       formatLabel: 'Reference format',
       formatRis: 'RIS',

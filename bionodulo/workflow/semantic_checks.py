@@ -310,8 +310,8 @@ def check_workflow_semantics(
             states[node_id] = {}
             continue
         contract = library.contract_for(node_type)
-        muted = bool(node.get("muted")) or node_flag(node, "muted")
-        bypassed = not muted and (bool(node.get("bypassed")) or node_flag(node, "bypassed"))
+        muted = node_flag(node, "muted")
+        bypassed = not muted and node_flag(node, "bypassed")
         if muted or bypassed:
             contract = None
         # What the run hands the step where no link feeds it. The other branch

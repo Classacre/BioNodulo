@@ -582,7 +582,7 @@ def _is_refused_as_withdrawn(node_class: Any, values: dict[str, Any]) -> bool:
 
 def _does_not_run(node: dict[str, Any]) -> bool:
     """Whether the engine skips the node: a muted node does not run and a bypassed one hands its inputs on."""
-    return any(bool(node.get(flag)) or node_flag(node, flag) for flag in ("muted", "bypassed"))
+    return node_flag(node, "muted") or node_flag(node, "bypassed")
 
 
 def _held_by_a_part_that_does_not_run(graph: WorkflowGraph, node_id: str) -> bool:

@@ -95,6 +95,8 @@ def test_the_sentence_never_holds_the_address(builtin_registry: Any) -> None:
     _node("input_directory", {"directory": S3}),
     _node("input_vcf", {"vcf": "https://example.org/a.vcf.gz", "vcf_index": S3}),
     _node("cwl_file_input", {"file": S3}),
+    # The engine reads the flag under ui and meta only, so this step runs.
+    _reads(S3, muted=True),
 ], ids=lambda node: f"{node['type']} {node['params']}")
 def test_an_input_step_that_cannot_fetch_its_address_is_an_error(node: dict[str, Any], builtin_registry: Any) -> None:
     [(path, _name, scheme, severity)] = _found(_workflow(node), builtin_registry)
@@ -122,7 +124,7 @@ def test_the_input_steps_do_fail_on_such_an_address(builtin_registry: Any) -> No
     _reads("data/reads.fq"),
     _reads("C://Users/me/reads.fq"),
     _reads(S3, ui={"muted": True}),
-    _reads(S3, muted=True),
+    _reads(S3, meta={"muted": True}),
     _reads(S3, ui={"bypassed": True}),
     _reads(S3, meta={"continue_on_fail": True}),
     _node("input_file", {"file": "data/a.txt", "file_path": S3}),

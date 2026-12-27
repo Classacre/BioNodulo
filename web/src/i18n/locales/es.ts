@@ -2834,6 +2834,7 @@ const es = {
     contentLabel: 'Contenido del archivo {{extension}}',
     copyToClipboard: 'Copiar al portapapeles',
     savedWithoutPasswords: 'Las contraseñas y claves se omitieron en el archivo. La pestaña las conserva.',
+    closedWithoutPasswords: 'Las contraseñas y claves se omitieron en el archivo. Introdúcelas de nuevo cuando lo abras.',
     references: {
       formatLabel: 'Formato de referencias',
       formatRis: 'RIS',
