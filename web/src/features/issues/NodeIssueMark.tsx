@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import Icon from '../../components/ui/Icon';
 import { issueViewId, useNodeIssues } from './issuesStore';
 
-/** The inputs of a node (by its canvas id) that need a link before the workflow can run. */
+/** The inputs of a node (by its canvas id) that need a link, or another one than they have. */
 export function useNodeIssueInputs(viewId: string): ReadonlySet<string> {
   const issues = useNodeIssues(viewId);
   return useMemo(() => new Set(issues
