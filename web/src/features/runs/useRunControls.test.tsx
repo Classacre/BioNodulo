@@ -233,7 +233,7 @@ describe('the run controls', () => {
     )));
     const corrected = flow('First', 'right');
     const { result } = renderHook(() => useRunControls(input({ workflow: corrected })));
-    const retried = result.current.panel.onRetryRun({
+    const retried = result.current.panel.onRetryRun!({
       run_id: 'failed', workflow_id: 'wf', workflow_name: 'First', status: 'error', node_statuses: [],
       execution_plan: [], node_outputs: {}, previews: {}, artifacts: {},
     });
