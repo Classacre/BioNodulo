@@ -217,6 +217,22 @@ its bytes. A step may return a path it did not make: the run shows it and leaves
 it alone. A reused result keeps the workflow of the run that made it, and a
 cancelled run does not write into a picture that a finished step has read.
 
+Then it writes its record, `ro-crate/` in its folder (`provenance/rocrate_export.py`).
+Every file that a step handed on stands there with its SHA-256, also each one of a list
+and each one in an output folder. The rest is counted or named, never left out in
+silence:
+
+- One record lists at most 10,000 files of output folders (`folderFilesLimit`). How many
+  more there are stands on the folder and on the root (`filesLeftOut`). A link to another
+  folder is not followed, and is counted there too.
+- A folder that does not lie in a step of a run is one the run was given. It is named only.
+- The folder of a group or of a Sub-Workflow has a record of its own, which stands in the
+  outer one with its hash.
+- The workflow that a run writes beside a result (`<name>.bionodulo.json`) is not listed.
+
+A hash is worked out once for the same path, size and time while the app runs. A
+cancelled run has no such record.
+
 ## What a step may fetch
 
 An address that a workflow names is checked by `netguard.py` before the request
@@ -235,7 +251,9 @@ redirect. The mail server in `BIONODULO_SMTP_HOST` is the operator's choice and 
 checked; a workflow cannot point it at another port.
 
 A downloaded file in `<workspace>/.bionodulo/url_cache` is used again only with the
-record the downloader wrote, and only while its content has the digest in it.
+record the downloader wrote, only while its content has the digest in it, and until a
+person asks for a new result ([run again](result-cache.md#what-a-step-hands-on)). The log
+of the step says from when it is.
 Records of example data lie apart, in `.records/`, because such a folder is
 handed to a tool whole.
 

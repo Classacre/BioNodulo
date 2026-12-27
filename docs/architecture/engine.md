@@ -60,11 +60,13 @@ Run and dry run build one plan (`build_execution_plan` in `engine/plan.py`). The
 plan imports no node module.
 
 Each step goes through the stages of `engine/node_runner.py`: `gate_node` (does
-it run at all), `prepare_node` (values, key, folder), then `replay_cache_hit` or
-`run_node`, then `finish_node`; `fail_node` and `cancel_node` are the other two
-ends. A step in a loop or branch goes through the same stages on the state of
-its pass (`BodyRunner` in `engine/control_flow.py`). `run()` of a node is handed
-an `ExecutionContext`, which only `prepare_node` builds.
+it run at all), `prepare_node` (values, key, folder), `check_files_brought_in`,
+then `replay_cache_hit` or `run_node`, then `finish_node`; `fail_node` and
+`cancel_node` are the other two ends. `take_through_the_stages` is the one way
+through them, for a step of the graph (`process_node`) and for one in a loop or
+branch, on the state of its pass (`BodyRunner` in `engine/control_flow.py`). A new
+check before a step belongs in there. `run()` of a node is handed an
+`ExecutionContext`, which only `prepare_node` builds.
 
 - A step starts when all steps it reads from have ended. Independent steps run
   side by side, up to `max_workers`.

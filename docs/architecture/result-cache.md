@@ -14,6 +14,7 @@ share genome indexes.
 | `bionodulo/core/files_read.py` | Files that no input is the path of |
 | `bionodulo/execution/engine/made_from.py` | What a step hands on to the keys behind it |
 | `bionodulo/nodes/packed_files.py` | Whether a packed file is whole |
+| `bionodulo/nodes/stored_answers.py` | Whether a download or an answer of a server that is kept still counts |
 | `bionodulo/execution/reference_cache.py` | The shared store of genome indexes |
 
 **A result is stored and looked up under `result_cache_key`, through
@@ -135,6 +136,26 @@ Sub-Workflow; in any other body the loop does it for all. When a step fails, its
 result is gone; when the run is stopped, it stays. The store of a Cache Control step
 has its own switch (`force_refresh`) and is not touched.
 
+**It reaches what is kept beside the store.** For each step the engine says whether it
+was asked for anew (`asking_for`), and whoever keeps an answer asks `may_use`:
+
+- a download in `.bionodulo/url_cache` is fetched again, once for each address in a
+  run, also when several steps or passes want it. The older one is replaced only after
+  the new one came whole;
+- an answer that `APIHttpClient` keeps for some minutes is asked for again;
+- a checkpoint from before is not used by the app
+  ([whether one still fits](queue-and-history.md#retry-and-going-on-from-a-checkpoint)).
+
+**Clearing the store** (`CacheStore.clear`) counts for the same three. The store gets a
+new name each time (`last_cleared`), and a download, an answer and a checkpoint note the
+one they were made under.
+
+**Steps that ask a server.** HTTP Request and S3 Upload always run, so a request that
+changes something is sent in every run. Within `cache_ttl` HTTP Request takes the answer
+to the same GET or HEAD from memory. S3 Download puts the ETag of the object into its key
+(`IS_CHANGED`), also in a dry run. All others keep their answer
+([limits](limits.md#stored-results)).
+
 ## What a stored result must hold
 
 A result is handed on only while its files are what the step left. A person can
@@ -169,8 +190,8 @@ them. Files are read in a worker thread.
 bwa, minimap2, kallisto, hisat2, seqtk and others take the place where an interrupted
 download breaks off for its end and leave with exit code 0. So
 `check_files_brought_in` in `bionodulo/execution/engine/node_runner.py` has every
-packed file from outside the run read to its end before a step runs
-(`bionodulo/nodes/packed_files.py`), and the input steps do the same with what they
+packed file from outside the run read to its end before a step runs, in the body of a
+loop or Try/Catch too (`bionodulo/nodes/packed_files.py`), and the input steps do the same with what they
 download. It is asked before a stored result is handed on as well, and before a run
 goes on from a checkpoint: a result made from a broken file before this was checked
 does not come back. The key of the step does not move, so a result of a whole file
@@ -178,8 +199,8 @@ does. A dry run reads no file to its end.
 
 - **Which files.** Those the key of the step holds, and the packed files in a folder it
   is given, found there by their names. Left out is a file in the folder of a step that
-  came through a link: a finished step made it. A path that a person typed counts
-  wherever it leads, because the run it lies in may have been stopped while the file was
+  came through a link: a finished step made it. A path that a person typed, into the
+  step or into the loop around it, counts wherever it leads, because the run it lies in may have been stopped while the file was
   written. Left out too are the inputs in `FILES_ONLY_NAMED`: Wait For may wait until a
   transfer has ended, and never opens the file.
 - **Once.** gzip takes about 20 seconds for a packed gigabyte. What was found is kept by

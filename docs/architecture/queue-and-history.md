@@ -59,16 +59,18 @@ when these steps would still give the same.
 **Which checkpoints are candidates.** Retry and recovery look for one that leaves out only
 finished steps (`covering_checkpoint`): each step that is not run again has finished, or
 was skipped with all it waits for finished. They name the candidates
-(`resume_checkpoint`, `resume_earlier`); without one, Retry starts from the beginning. A
+(`resume_checkpoint`, `resume_earlier`); without one, Retry starts from the beginning, and
+the log says so when the run has checkpoints. Retry looks for one after a run that failed,
+was stopped or was cut off by a restart; one that completed is run from the beginning. A
 retry of a resumed run repeats that resume while it can be planned. A checkpoint inside a
 subgraph or a body is not used.
 
 **Whether one still fits** is decided by the engine when the run starts, because a file
 can change while the run waits. The Checkpoint step writes into its file what the keys of
 the steps before it are made of (`made_from`): the definition of every step at every level,
-where its tool came from, and each file from outside with its fingerprint. A failed run
-keeps the same in `run_metadata.json`. `resume_check.py` works all of it out again and
-compares:
+where its tool came from, and each file from outside with its fingerprint. A run that
+failed or was stopped keeps what its steps had read in `run_metadata.json`.
+`resume_check.py` works all of it out again and compares:
 
 - **Chosen by the app** (Retry, `auto_resume`): when something changed, the next earlier
   checkpoint is tried, and when none fits, the run starts from the beginning, where
@@ -77,6 +79,12 @@ compares:
   Running the changed steps again unasked could take days, and handing on the saved value
   would be wrong. A change behind the checkpoint does not matter. One without a record is
   used, with a warning in the log.
+
+**A person can ask for new results without a change that shows:** force a step, switch the
+cache off for a run, or clear the store. So the record also keeps what the result of each
+step was called for its readers (`called`) and under which name of the store it was made
+(`cleared`). When one of them is another now (`asked_anew`), the app does not take the
+checkpoint. A person who chooses it gets it, with a warning.
 
 The log says where the run starts and why (`start_notes`). A step that draws a random
 number is the same for this check, whatever it would draw now.
