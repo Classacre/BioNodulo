@@ -226,7 +226,7 @@ class NimEvo2GenerateNode(NimInferenceNode):
                 "disclaimer": "NON-SCIENTIFIC FIXTURE: deterministic synthetic bases hashed from the input, not Evo 2 output.",
             }
         else:
-            api_key = resolve_api_key(kwargs.get("api_key", ""), context)
+            api_key = resolve_api_key(kwargs.get("api_key", ""), context, kwargs.get("base_url", ""))
             base_url = resolve_base_url(kwargs.get("base_url", ""))
             endpoint = evo2_endpoint(base_url, "generate")
             client = NimClient(

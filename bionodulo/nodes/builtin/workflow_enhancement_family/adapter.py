@@ -26,7 +26,8 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from bionodulo.ai.tools import _shape_problems
-from bionodulo.core.credentials import redact_tree
+from bionodulo.core.credentials import REDACTED, redact_error_text, redact_tree
+from bionodulo.core.known_values import KnownValues
 from bionodulo.core.netguard import assert_safe_host_async, safe_request_event_hook
 from bionodulo.core.paths import TEMPLATES_DIR, file_name_problem, plain_name_problem, printable_name
 from bionodulo.execution.engine.inputs import bind_workflow_parameters
@@ -97,6 +98,19 @@ async def _post_json_to_a_reachable_address(url: str, payload: dict[str, Any], t
 def _ctx_emit(context: Any, event: str, payload: dict[str, Any]) -> None:
     if context is not None and hasattr(context, "emit"):
         context.emit(event, payload)
+
+
+def _shown_error(exc: Exception, context: Any, *secrets: str) -> str:
+    """The text of *exc* without *secrets*, which it can quote, and without the credentials the run knows."""
+    text = str(exc)
+    # What stands behind the server in a secret address is the secret of it, and a program may write the rest otherwise.
+    behind = [found.group(1) for secret in secrets if (found := re.fullmatch(r"[^/]*//[^/]+(/\S+)", secret.strip()))]
+    parts = [part for secret in (*secrets, *behind) if (part := secret.strip())]
+    for part in parts:
+        text = text.replace(part, REDACTED)
+    text = KnownValues(parts).hide(text)
+    hide = getattr(context, "hide_credentials", redact_error_text)
+    return str(hide(text))
 
 
 def _node_output_dir(node: BaseNode, context: Any) -> Path:
@@ -2348,8 +2362,11 @@ class NotificationNode(WorkflowEnhancementContract):
         payload = self._build_payload(channel, message, run_info)
         if include_results and context is not None:
             # The run's details leave this machine on every channel, so they are
-            # masked here, once, and not per channel.
-            payload["run_metadata"] = redact_tree(getattr(context, "run_metadata", {}))
+            # masked here, once, and not per channel: what the run knows as a
+            # credential first, then what a name gives away.
+            details = getattr(context, "run_metadata", {})
+            typed = getattr(context, "typed", None)
+            payload["run_metadata"] = redact_tree(details if typed is None else typed.without_them(details))
 
         delivery_info: dict[str, Any] = {
             "channel": channel,
@@ -2395,8 +2412,9 @@ class NotificationNode(WorkflowEnhancementContract):
                     await assert_safe_host_async(settings["host"], settings["port"])
                 email_result = await self._send_email(settings, payload, timeout)
             except Exception as exc:
-                delivery_info.update({"status": "failed", "error": str(exc)})
-                _ctx_log(context, "error", f"Notification [email] failed: {exc}")
+                error = _shown_error(exc, context, settings["password"])
+                delivery_info.update({"status": "failed", "error": error})
+                _ctx_log(context, "error", f"Notification [email] failed: {error}")
                 return (False, _json_text(delivery_info))
             recipients = [str(item) for item in email_result.get("recipients", settings["to_addresses"])]
             delivery_info.update(
@@ -2418,8 +2436,9 @@ class NotificationNode(WorkflowEnhancementContract):
         try:
             response = await self._post_json(webhook_url, payload, timeout)
         except Exception as exc:
-            delivery_info.update({"status": "failed", "error": str(exc)})
-            _ctx_log(context, "error", f"Notification [{channel}] failed: {exc}")
+            error = _shown_error(exc, context, webhook_url)
+            delivery_info.update({"status": "failed", "error": error})
+            _ctx_log(context, "error", f"Notification [{channel}] failed: {error}")
             return (False, _json_text(delivery_info))
 
         status_code = int(response.get("status_code", 0) or 0)
@@ -3001,6 +3020,7 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
                 webhook_url=str(kwargs.get("webhook_url", "") or ""),
                 payload=payload,
                 timeout=timeout,
+                context=context,
             )
         elif trigger_type == "schedule":
             info, triggered = self._record_schedule(
@@ -3057,7 +3077,9 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
             raise ValueError("payload must be a JSON object")
         return value
 
-    async def _trigger_webhook(self, webhook_url: str, payload: dict[str, Any], timeout: float) -> tuple[dict[str, Any], bool]:
+    async def _trigger_webhook(
+        self, webhook_url: str, payload: dict[str, Any], timeout: float, context: Any = None
+    ) -> tuple[dict[str, Any], bool]:
         if not webhook_url:
             return (
                 {
@@ -3074,7 +3096,7 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
             return (
                 {
                     "status": "failed",
-                    "error": str(exc),
+                    "error": _shown_error(exc, context, webhook_url),
                     "webhook_url_configured": True,
                 },
                 False,
@@ -3845,6 +3867,7 @@ class SubWorkflowNode(WorkflowEnhancementContract):
         typed = TypedCredentials(
             prepared_workflow, options, getattr(executor, "registry", None),
             Path(getattr(context, "workspace_dir", node_dir)) / "runs", metadata["sub_run_id"],
+            around=getattr(context, "typed", None),
         )
         metadata = await asyncio.to_thread(typed.without_them, metadata)
         metadata_file = self._write_metadata(node_dir, metadata)

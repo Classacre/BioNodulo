@@ -1,9 +1,9 @@
 # Passwords and masking
 
 **A password belongs in the credential store, not in the parameter of a step.** A step
-names it as `credential://name` in a field made for a password or a token, and the workflow
-holds only that name. A reference in another field, such as a header of HTTP Request, is
-sent as the text it is. A password that is
+names it as `credential://name` in a field made for a password or a token, or in a header or
+query value of HTTP Request, and the workflow holds only that name. A reference in another
+field is used as the text it is. A password that is
 typed into a field is part of the workflow: it is kept with every run, so that the run can
 be opened and tried again, and with every version of the workflow.
 
@@ -16,17 +16,49 @@ or a log anyway. Masking is a net with holes. The holes that are known are liste
 | `bionodulo/core/credentials.py` | The rules for names, texts, commands and logs; putting a masked value back |
 | `bionodulo/contract/secret_keys.py` | The words that make a name a secret's, shared with editor and website |
 | `bionodulo/core/known_values.py`, `bionodulo/execution/known_credentials.py` | Finding a password by its value |
+| `bionodulo/core/key_addresses.py` | Which address a key of the app may be sent to |
 | `bionodulo/api/program_readers.py` | What an AI program reads of a run |
 | `bionodulo/workflow/workflow_file.py` | The copies of a workflow among a run's results |
 
+## Where a key may go
+
+A workflow can come from somebody else, and a step names the address it calls. So a key
+that the app keeps (`api_secrets`, a variable of the environment) goes only to the
+service's own address and to the one the operator set beside it. For any other address the
+step brings a key of its own, typed or named as `credential://name`; without one it stops
+with "this address needs a key of its own". The rule is in `key_addresses.py`. A configured
+address counts with its path, because one server can serve many customers.
+
+| Step | Own address | Configured address |
+| --- | --- | --- |
+| LLM steps (`api_base`, or a model name that is an address) | `api.openai.com`, `api.anthropic.com`, `openrouter.ai` | `BIONODULO_LLM_BASE_URL`; for the provider `litellm` also `BIONODULO_LITELLM_BASE_URL` |
+| NIM steps (`base_url`, `status_url`) | `api.nvidia.com` and the hosts below it | `BIONODULO_NIM_BASE_URL`, `BIONODULO_NIM_STATUS_URL` |
+| Beacon2 Import (`db_host`) | This computer | None |
+| Notification (`smtp_host`) | None | `BIONODULO_SMTP_HOST` |
+| HTTP Request | None | None |
+
+The provider `litellm` without any address calls `localhost:4000`. Another step can listen
+there, so only a stored `llm_api_key` or `LITELLM_API_KEY` is sent. A server of a person
+that wants no key gets the word `no-key`: without one LiteLLM would look for a key in the
+environment by itself.
+
+In HTTP Request `credential://name` works in `bearer_token`, `password`, the headers and
+the query, also inside a value (`Token credential://name`). An unknown name stops the step.
+Names are compared without regard to case. A header that holds a key does not follow a
+redirect to another host (`APIHttpClient`), as httpx does it for `Authorization`.
+
 ## What is masked, and where
 
-**Text that leaves the engine** goes through `redact_error_text`: the line `[subprocess]
-Starting:` of every tool and the server log of a command, the messages of command errors,
-the reason and traceback of a failed step wherever they go (events, the run store, the
-answers of the API, `run_metadata.json`, error outputs, a catch branch), and
-`queue_error`. The website stores what the cloud worker forwards, so it is masked there
-too. The broader `redact_secret_text` is for summaries of outputs only; it also masks each
+**Commands and server logs** go through `redact_error_text`: the line `[subprocess]
+Starting:` of every tool and the server log of a command.
+
+**Errors** go through `TypedCredentials.hide`, for a step `context.hide_credentials`. It
+adds to those rules what the engine knows: the credentials typed into this run, into the
+runs around it and inside it, and the keys the app keeps. That holds for the reason and
+traceback of a failed step wherever they go (events, the run store, the answers of the
+API, `run_metadata.json`, the RO-Crate, error outputs, a catch branch), for a run that
+cannot start, and for `queue_error`. The website stores what the cloud worker forwards, so
+it is masked there too. The broader `redact_secret_text` is for summaries of outputs only; it also masks each
 URL query and long random-looking runs.
 
 **Not changed** are the command that is run, the values steps hand to each other, and what
@@ -37,7 +69,8 @@ was printed.
 the team can read those. `TypedCredentials` takes the passwords a person typed out of
 `run_metadata.json`, `sub_workflow_metadata.json`, the file of a Checkpoint step and the
 log of a Batch Submitter: values under a secret's name, and those that a step uses under
-one (`api_key: {{item}}`). Two files keep what was typed, because they are read for it:
+one (`api_key: {{item}}`). In the errors and summaries of the steps it takes them out by
+their value. Two files keep what was typed, because they are read for it:
 `sub_workflow_prepared.json`, from which the app learns what to hide, and
 `batch_job_<n>.json`, which is there to be run. The cloud worker puts neither among the
 results when a password stands in it. A new file of this kind has to use
@@ -52,7 +85,8 @@ hidden.
 
 **The plan of a dry run** is masked by name and by text, its command with
 `redact_shell_text`, which keeps the ordinary part of a URL query. The Notification step
-masks the run details it sends. Request lines in the server log are masked by
+sends the run details as `run_metadata.json` shows them, masked by name once more, and
+leaves the address of the webhook out of its errors. Request lines in the server log are masked by
 `api/log_masking.py`, and `GET /api/settings` masks its secrets.
 
 In the editor an input that takes a password or key is hidden on the screen
@@ -94,7 +128,8 @@ Most passwords of a run are known, though. What an AI program or the assistant's
 reads leaves these out by their value:
 
 - what stands under a secret's name in the steps and parameters of the run, with the
-  parameters in the place of `{{ name }}`, and a credential inside another value;
+  parameters in the place of `{{ name }}`, and a credential inside another value. A
+  parameter is judged by its place, also when a quote in it breaks the JSON around it;
 - the same in the workflows of its Sub-Workflow steps, at any depth, read from
   `sub_workflow_prepared.json`; and what is known of the runs around an inner run;
 - all of this for the run whose checkpoint this one started from, and so on back;

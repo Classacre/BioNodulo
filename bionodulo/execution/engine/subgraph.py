@@ -436,6 +436,7 @@ async def execute_subgraph_node(
         _input_keys=input_keys,
         _files_read=ctx.files_read,
         _filled_in=ctx.filled_in or FilledIn(),
+        _typed_around=ctx.typed,
     )
 
     keep_inner_notes(ctx.run_metadata, inner_result.get("metadata"), child_path, ctx.node_id)
