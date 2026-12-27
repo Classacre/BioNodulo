@@ -121,14 +121,14 @@ def test_a_program_reads_the_run_and_the_lists_without_the_known_values(app: Sim
     person, run = _get(app, "/api/runs/r1"), _get(app, "/api/runs/r1", **PROGRAM)
 
     assert PARAMETER in json.dumps(person) and shows(json.dumps(run, ensure_ascii=False)) == []
-    # The error is cut inside the password, so that no rule can recognise the rest.
-    assert person["node_statuses"][0]["error"].endswith("and it's $a") and run["node_statuses"][0]["error"].endswith("and ***")
+    # The error is cut inside the password, so that no rule can recognise the rest. The engine leaves it out for everybody.
+    assert [view["node_statuses"][0]["error"][-7:] for view in (person, run)] == ["and ***"] * 2
     assert "workflow" not in run and run["node_count"] == 1
     assert (run["status"], run["workflow_name"]) == ("failed", person["workflow_name"])
     for path in ("/api/history", "/api/queue"):
         assert shows(json.dumps(_get(app, path, **PROGRAM), ensure_ascii=False)) == [], path
     assert _get(app, "/api/history", **PROGRAM)["count"] == 1
-    assert PARAMETER in json.dumps(_get(app, "/api/history"))
+    assert "refused *** and ***" in json.dumps(_get(app, "/api/history"))
 
 
 def test_a_run_that_left_memory_is_read_the_same(app: SimpleNamespace) -> None:
@@ -143,7 +143,10 @@ def test_a_program_reads_no_password_of_a_workflow_that_a_step_runs(app: SimpleN
     app.http.portal.call(lambda: app.queue.submit(nested_workflow(app.root, where), run_id="r2", options=OPTIONS))
     app.http.portal.call(app.queue.drain)
     assert sorted(folder.name for folder in (app.root / "runs").glob("r2*")) == ["r2", *NESTED[where]]
-    assert PASSWORD in json.dumps(_get(app, "/api/runs/r2"), ensure_ascii=False).replace('\\"', '"')
+    # The run around it repeats the error without the password; the log of the step still holds it as it was printed.
+    assert " and *** by host" in json.dumps(_get(app, "/api/runs/r2"))
+    printed = "\n".join(_messages(_get(app, f"/api/runs/{NESTED[where][-1]}/logs")))
+    assert f"plain {PASSWORD} end" in printed
     # Read back after a restart, the run is known the same.
     restarted = RunQueue(executor=app.queue.executor, store=app.queue._store)
 

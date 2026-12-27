@@ -1109,7 +1109,7 @@ class _FakeExecutor:
 async def _sub(tmp_path: Path, executor: Any, **inputs: Any) -> Any:
     context = _context(
         tmp_path, "sub", scoped_id="sub", executor=executor, cancel_event=asyncio.Event(), api_secrets={},
-        files_read=None, inside={},
+        files_read=None, inside={}, typed=None,
     )
     return await _run("sub_workflow", context=context, **inputs)
 
