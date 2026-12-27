@@ -871,7 +871,6 @@ const en = {
     },
     field: {
       required: 'Required',
-      enterAgain: 'Enter again',
       useToolDefault: 'Use tool default',
       chooseValue: 'Choose a value',
       none: 'None',

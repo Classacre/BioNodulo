@@ -165,8 +165,7 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
     ...(error || missing ? { 'aria-invalid': true } as const : {}),
     ...(error || hint ? { 'aria-describedby': error ? errorId : hintId } : {}),
   };
-  const requiredProps = markRequired || leftOut
-    ? { 'aria-required': true, placeholder: t(leftOut ? 'canvas.field.enterAgain' : 'canvas.field.required') } as const : {};
+  const requiredProps = markRequired || leftOut ? { 'aria-required': true, placeholder: t('canvas.field.required') } as const : {};
   // A choice commits at once, so on the node Escape only leaves it.
   const leaveOnEscape = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === 'Escape' && variant === 'node') event.currentTarget.blur();

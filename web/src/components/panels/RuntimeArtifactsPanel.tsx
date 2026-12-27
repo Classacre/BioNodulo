@@ -340,7 +340,7 @@ export default function RuntimeArtifactsPanel({ onClose, onResumeCheckpointSelec
       message: (
         <>
           <p>{triggerEffect(trigger, t)}</p>
-          <p>{t('runtimeArtifacts.confirmTriggerMessage')}</p>
+          <p style={{ marginTop: 10 }}>{t('runtimeArtifacts.confirmTriggerMessage')}</p>
         </>
       ),
       confirmLabel: t('runtimeArtifacts.confirmTrigger'),

@@ -260,7 +260,7 @@ describe('opening it again', () => {
     render(<ParamControl pKey="api_key" spec={spec} value="***" optional onCommit={onCommit} variant="node" />);
     const field = screen.getByLabelText('API key');
     expect(field).toHaveValue('');
-    expect(field).toHaveAttribute('placeholder', 'Enter again');
+    expect(field).toHaveAttribute('placeholder', 'Required');
     expect(field).toHaveAttribute('aria-invalid', 'true');
     // Looking at it changes nothing: the step still asks.
     fireEvent.focus(field);

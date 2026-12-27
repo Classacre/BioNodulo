@@ -116,6 +116,8 @@
 .runtime-artifacts-empty p { margin: 0; }
 .runtime-artifacts-empty p + p { margin-top: 8px; }
 .runtime-artifacts-section {
+  /* The panel scrolls; a section that gave way would cut off its last buttons. */
+  flex: none;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-2);

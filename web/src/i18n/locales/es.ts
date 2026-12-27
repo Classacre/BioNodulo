@@ -2051,7 +2051,6 @@ const es = {
     },
     field: {
       required: 'Obligatorio',
-      enterAgain: 'Introducir otra vez',
       useToolDefault: 'Usar el valor por defecto de la herramienta',
       chooseValue: 'Elige un valor',
       none: 'Ninguno',
