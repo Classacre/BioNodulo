@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import time
 from collections.abc import Sequence
@@ -39,7 +40,7 @@ from bionodulo.execution.events import (
     SCOPE_OUTER,
     SCOPE_SUBGRAPH,
 )
-from bionodulo.execution.known_credentials import TypedCredentials
+from bionodulo.execution.known_credentials import TypedCredentials, application_credentials
 from bionodulo.nodes.stored_answers import asked_in_this_run
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 
@@ -73,7 +74,7 @@ class RunState:
     *stored_before* is what a record begun in this state starts from.
     *folder_numbers* names the steps that do not work in the folder with their
     own id, because a stored result leads to the files there. *typed* hides
-    what a person typed as a credential in the files the run writes about itself.
+    what a person typed as a credential in its errors and in the files the run writes about itself.
 
     *force* says that a person asked for new results. A body node runs in
     every pass without it, and the steps of a subgraph in the body do not.
@@ -303,6 +304,7 @@ def start_run(
     input_keys: dict[str, dict[str, str | None]] | None = None,
     files_read_here: FilesRead | None = None,
     filled_in: FilledIn = FilledIn(),
+    typed_around: TypedCredentials | None = None,
 ) -> RunState:
     """Build the state of a planned run and announce its start.
 
@@ -390,7 +392,9 @@ def start_run(
         run_metadata=run_metadata,
         empty_outputs=empty_outputs,
         typed=TypedCredentials(
-            workflow, options, executor.registry, executor.workspace_dir / "runs", run_id, folder=run_root
+            workflow, options, executor.registry, executor.workspace_dir / "runs", run_id, folder=run_root,
+            handed_in=input_overrides, around=typed_around,
+            kept=functools.partial(application_credentials, executor.settings),
         ),
         # What a body node hands on exists only inside its body: outside it
         # the connection carries nothing, like any other empty output.
@@ -407,6 +411,7 @@ def start_run(
         asked=asked_in_this_run() if subgraph_path or started_by is not None else set(),
         cleared=before.get("cleared"),
     )
+    state.typed.tell_the_run_around(of_its_own=started_by is not None)
     # A checkpoint of this run says what it was made from. Behind one that did not say so, it cannot either.
     if before and not subgraph_path and any(
         saves_checkpoint(node_class_for(executor.registry, node)) for node in plan.nodes.values()
@@ -583,7 +588,7 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
                 registry=executor.registry,
                 run_summary={
                     "status": final_status,
-                    "metadata": run_metadata,
+                    "metadata": state.typed.without_them(run_metadata),
                     "node_results": state.node_results,
                     "artifacts": artifacts,
                 },
@@ -595,7 +600,7 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
                 ),
             )
         except Exception as exc:
-            run_metadata["provenance_error"] = str(exc)
+            run_metadata["provenance_error"] = state.typed.hide(str(exc))
             logger.exception("Failed to write run crate for %s", run_id)
             return False
         return True

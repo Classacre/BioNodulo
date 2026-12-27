@@ -7,7 +7,7 @@ export default addSurfaceStrings({
   account: {
     title: 'Account',
     signedOutTitle: 'Not signed in',
-    signedOutHint: 'Sign in to run on the cloud and sync files.',
+    signedOutHint: 'Sign in to run on the cloud and use your cloud files.',
     signIn: 'Sign in to BioNodulo Cloud',
     signInBrowser: 'Sign in with browser',
     signInBrowserHint: 'Opens BioNodulo Cloud to sign in, then returns here.',

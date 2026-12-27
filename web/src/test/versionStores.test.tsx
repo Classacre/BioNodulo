@@ -14,7 +14,7 @@ import { normalizeWorkflow } from '../features/workflow/openWorkflow';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import { authUserAtom, cloudConfigAtom } from '../state/appAtoms';
-import { collabRoom, collabRoomIdAtom, type CollabRoomSync } from '../state/collabSession';
+import { collabRoom, collabRoomIdAtom, collabSessionAtom, IDLE_COLLAB_SESSION, type CollabRoomSync } from '../state/collabSession';
 import type { Workflow, WorkflowNode } from '../types';
 import '../i18n';
 
@@ -206,6 +206,18 @@ describe('a workflow joined at somebody else\'s', () => {
   });
 });
 
+describe('a page that came through the host\'s tunnel', () => {
+  it('has the versions of the host while the session lasts, and says where they are afterwards', () => {
+    openEditor(node('a'));
+    store.set(cloudConfigAtom, { editorMode: false, tunnelGuest: true } as never);
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', joined: { workflowId: 'wf', role: 'editor' } });
+    expect(versionsOf('wf').store).not.toBeNull();
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, endedByHost: true });
+    expect(versionsOf('wf')).toEqual({ store: null, why: 'ended' });
+    store.set(collabSessionAtom, IDLE_COLLAB_SESSION);
+  });
+});
+
 describe('the state a save on this computer replaces', () => {
   const replaced = () => bodies().filter(body => body.kind === 'replaced');
   const change = (now: Partial<Workflow> = { nodes: [node('a', '2')] }): Replaced => {
@@ -253,6 +265,43 @@ describe('the state a save on this computer replaces', () => {
     expect(replaced()).toHaveLength(1);
     keepReplaced([change()]); await pass(1);
     expect(replaced()).toHaveLength(2);
+  });
+
+  it('is handed over also within the ten minutes when somebody else in the session took steps away', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-26T10:00:00Z') });
+    const { editor, edit } = openEditor(node('a'), node('b'), node('c'));
+    on('POST', 'workflow_versions', { version: {}, next_in: 600 });
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const stored = async () => { await pass(LOCAL_SAVE_DELAY_MS); await vi.dynamicImportSettled(); await pass(1); };
+    const fromRoom = (change: (nodes: WorkflowNode[]) => WorkflowNode[]) => act(() => {
+      editor.current.updateWorkflowFromRoom('wf', tab => ({ nodes: change(tab.nodes) }));
+    });
+    const steps = () => replaced().map(body => [(body.definition as Workflow).nodes.map(item => item.id).join(''), body.taken_by_others]);
+    edit('2');
+    await stored();
+    expect(steps()).toEqual([['abc', undefined]]);
+    await pass(120_000);
+
+    // Somebody else changes a value, and this person takes a step away: both wait for the ten minutes.
+    fromRoom(nodes => nodes.map(item => ({ ...item, params: { v: 'theirs' } })));
+    await stored();
+    act(() => { editor.current.editWorkflow(0, { nodes: editor.current.activeWorkflow.nodes.filter(item => item.id !== 'c') }); });
+    await stored();
+    expect(steps()).toHaveLength(1);
+
+    fromRoom(nodes => nodes.filter(item => item.id !== 'b'));
+    await stored();
+    expect(steps()).toEqual([['abc', undefined], ['ab', true]]);
+    // Step after step, once a minute is enough.
+    fromRoom(() => []);
+    await stored();
+    expect(steps()).toHaveLength(2);
+    await pass(61_000);
+    fromRoom(() => [node('d')]);
+    await stored();
+    fromRoom(() => []);
+    await stored();
+    expect(steps()).toEqual([['abc', undefined], ['ab', true], ['d', true]]);
   });
 
   it('is nobody\'s business at another host, and not the host\'s from a guest of its tunnel', async () => {

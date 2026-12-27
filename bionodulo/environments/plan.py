@@ -25,6 +25,7 @@ from bionodulo.environments.constants import (
     PACKAGE_MIN_VERSIONS,
     R_PACKAGE_TO_CONDA_PACKAGE,
     conda_package_for_program,
+    is_conda_package_name,
     conda_packages_for_r,
     normalize_conda_package,
 )
@@ -165,7 +166,13 @@ def _constraint_identity(
 
 
 def _dependency_line(pkg: str, environment: str, overrides: Mapping[tuple[str, str], str] | None = None) -> str:
-    """Render one canonical Pixi dependency, with its exact build or its channel if set."""
+    """Render one canonical Pixi dependency, with its exact build or its channel if set.
+
+    Raises ``ValueError`` for a name that could be read as more than a name:
+    in quotes a line break or a quote would begin a table of its own.
+    """
+    if not is_conda_package_name(pkg):
+        raise ValueError(f"{pkg[:80]!r} is not the name of a conda package, so no environment can be made with it")
     constraint = _constraint_identity(pkg, environment, overrides)
     # Without quotes TOML reads r-data.table as the key "table" inside "r-data".
     key = pkg if _TOML_BARE_KEY_RE.fullmatch(pkg) else f'"{pkg}"'
@@ -298,6 +305,14 @@ def packages_for_script(node: Any, node_class: Any) -> tuple[str, ...]:
         raise ValueError(f"Node '{node.get('id', '')}': {field}: {exc}") from exc
 
 
+def _texts_in_node_info(node: Any, field: str) -> list[str]:
+    """The texts a workflow file lists under *field* in the description it brings of a step."""
+    node_info = node.get("node_info") if isinstance(node, dict) else None
+    listed = node_info.get(field) if isinstance(node_info, dict) else None
+    listed = [listed] if isinstance(listed, str) else listed
+    return [text for text in listed if isinstance(text, str) and text] if isinstance(listed, (list, tuple)) else []
+
+
 def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any | None]:
     """The conda packages *node* needs, and its node class when the registry knows its type.
 
@@ -308,6 +323,10 @@ def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any
     says which name is none. A custom step may write a version behind a name
     in ``REQUIRED_CONDA_PACKAGES``, and needs every package it names a version
     for.
+
+    Of a step whose type is not installed the workflow file itself says what
+    it needs. The file may come from anybody, so an entry counts only when it
+    is the name of a package.
     """
     node_type = _node_type(node)
     if not node_type:
@@ -319,10 +338,17 @@ def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any
 
     packages: set[str] = set()
     if node_class is None:
-        node_info = node.get("node_info", {}) if isinstance(node, dict) else {}
-        executables = node_info.get("required_executables", [])
-        r_packages = node_info.get("required_r_packages", [])
-        conda_packages = node_info.get("required_conda_packages", [])
+        executables = _texts_in_node_info(node, "required_executables")
+        r_packages = _texts_in_node_info(node, "required_r_packages")
+        conda_packages = []
+        for named in _texts_in_node_info(node, "required_conda_packages"):
+            if is_conda_package_name(normalize_conda_package(named)):
+                conda_packages.append(named)
+            else:
+                logger.warning(
+                    "Step %s is not installed, and its workflow asks for %r, which is no conda package: left out",
+                    _step_label(node, None), named[:80],
+                )
     else:
         executables = getattr(node_class, "REQUIRED_EXECUTABLES", [])
         r_packages = getattr(node_class, "REQUIRED_R_PACKAGES", [])

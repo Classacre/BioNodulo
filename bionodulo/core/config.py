@@ -11,7 +11,7 @@ import logging
 import os
 import re
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin, get_type_hints
@@ -259,7 +259,11 @@ class Settings:
             logger.warning("Ignoring %s: the config file must hold a mapping of settings", config_path)
             config_data = {}
 
-        merged = _deep_merge(config_data, _collect_env_overrides())
+        overrides = _collect_env_overrides()
+        in_file, in_environment = config_data.get("api_secrets"), overrides.get("api_secrets")
+        if isinstance(in_file, dict) and isinstance(in_environment, dict):
+            overrides["api_secrets"] = named_as_in(in_file, in_environment)
+        merged = _deep_merge(config_data, overrides)
         values = _typed_fields(cls, merged, "")
         values["project_root"] = Path(values.get("project_root", project_root)).resolve()
         return cls(**values)
@@ -384,6 +388,16 @@ def _json_section(value: str) -> dict[str, Any] | None:
     except ValueError:
         return None
     return decoded if isinstance(decoded, dict) else None
+
+
+def named_as_in(names: Iterable[Any], secrets: Mapping[str, Any]) -> dict[str, Any]:
+    """*secrets* under the spelling in *names*, so that one replaces the secret of the same name there.
+
+    The case of a name says nothing: a variable of the environment names its
+    secret in lower case, whatever the person wrote.
+    """
+    spelling = {str(name).casefold(): name for name in names}
+    return {spelling.get(str(name).casefold(), name): value for name, value in secrets.items()}
 
 
 def _deep_merge(base: Mapping[str, Any], overrides: Mapping[str, Any]) -> dict[str, Any]:

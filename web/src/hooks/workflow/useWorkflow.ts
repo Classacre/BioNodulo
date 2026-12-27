@@ -145,7 +145,8 @@ export function useWorkflow() {
         if (workflowDocuments.isConflicted(wf.id) && held !== undefined) workflowDocuments.markSaved(wf.id, held);
       }
     }, (replaced, savedAt) => {
-      import('../../features/versions/keepReplaced').then(unit => unit.keepReplaced(replaced, savedAt))
+      const taken = new Set(replaced.filter(([, now]) => workflowDocuments.takenByOthers.lostBy(now).lost).map(([, now]) => now.id));
+      import('../../features/versions/keepReplaced').then(unit => unit.keepReplaced(replaced, savedAt, taken))
         .catch((error: unknown) => logError('versions.keepReplaced', error));
     });
     return localWriter;

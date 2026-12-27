@@ -22,9 +22,6 @@ from itertools import accumulate
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from bionodulo.core.credentials import (
-    redact_error_text,
-)
 from bionodulo.execution.engine import node_runner
 from bionodulo.execution.engine.artifacts import PassRecord
 from bionodulo.execution.engine.context import ExecutionContext
@@ -520,7 +517,7 @@ async def run_foreach(runner: BodyRunner, inputs: dict[str, Any]) -> dict[str, A
             raise
         except Exception as exc:
             all_succeeded = False
-            reason = redact_error_text(str(exc))
+            reason = ctx.hide_credentials(str(exc))
             ctx.emit(
                 NODE_ERROR,
                 {
@@ -676,7 +673,7 @@ async def run_parallel_for(runner: BodyRunner, node: dict[str, Any], inputs: dic
                     {
                         "run_id": ctx.run_id,
                         "node_id": ctx.node_id,
-                        "error": redact_error_text(f"Parallel loop iteration {chunk_index + 1} failed: {exc}"),
+                        "error": ctx.hide_credentials(f"Parallel loop iteration {chunk_index + 1} failed: {exc}"),
                     },
                 )
                 return None, False
@@ -852,7 +849,7 @@ async def execute_try_catch_node(
         except Exception as exc:
             # The catch branch, the node's error output and the run's
             # stored result all show this reason.
-            try_error = redact_error_text(str(exc))
+            try_error = ctx.hide_credentials(str(exc))
             phase = await execute_try_catch_phase(
                 executor,
                 ctx,

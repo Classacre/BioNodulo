@@ -89,6 +89,7 @@ One place for each of these; do not write a second.
 | Links and order of a workflow | `bionodulo/workflow/graph.py`; bodies of loops `bionodulo/workflow/control_flow.py` |
 | A path from a workflow, a request, a page or a model | `resolve_inside` (`bionodulo/core/paths.py`) before the disk is asked, with a row in `tests/test_no_lookup_before_run.py` |
 | An address from outside | `assert_safe_url`, `assert_safe_url_async` (`bionodulo/core/netguard.py`) |
+| A key the app keeps, for an address a step names | `bionodulo/core/key_addresses.py`; an error a step logs itself: `context.hide_credentials` |
 | Starting a program | An explicit `env` such as `sanitized_parent_env()`, and `working_folder()` for its folder (`bionodulo/execution/subprocess_runner.py`) |
 | Reading a program's output | `bionodulo/execution/line_reader.py` |
 | A POSIX shell | `bionodulo/execution/posix_shell.py` |

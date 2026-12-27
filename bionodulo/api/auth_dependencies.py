@@ -21,10 +21,15 @@ def get_current_user(
     return validate_token(credentials.credentials)
 
 
+def read_auth_payload(request: Request) -> dict[str, Any] | None:
+    """The token from Authorization or query params; None without one that is valid."""
+    token = get_token_from_header_or_query(request)
+    return validate_token(token) if token else None
+
+
 def require_auth_payload(request: Request) -> dict[str, Any]:
     """Extract and validate a token from Authorization or query params."""
-    token = get_token_from_header_or_query(request)
-    payload = validate_token(token) if token else None
+    payload = read_auth_payload(request)
     if payload is None:
         raise HTTPException(status_code=401, detail="Invalid or missing authentication token")
     return payload

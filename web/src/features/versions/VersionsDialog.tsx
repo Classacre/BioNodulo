@@ -44,6 +44,8 @@ function byDay(versions: readonly WorkflowVersion[]): Array<{ day: Date; version
   return days;
 }
 
+const NONE_TO_SHOW = { unsaved: 'versions.notSavedYet', guest: 'versions.ofTheTeam', ended: 'versions.sessionEnded' } as const;
+
 export default function VersionsDialog({ workflow, objectInfo, onClose }: VersionsDialogProps) {
   const { t, i18n } = useTranslation();
   const id = workflow.id ?? '';
@@ -200,7 +202,7 @@ export default function VersionsDialog({ workflow, objectInfo, onClose }: Versio
           </div>
         )}
         <div className="version-list" aria-busy={working || (store !== null && versions === null && !problem)}>
-          {!store && <div className="collab-sheet-empty">{t(kept.why === 'guest' ? 'versions.ofTheTeam' : 'versions.notSavedYet')}</div>}
+          {!store && <div className="collab-sheet-empty">{t(NONE_TO_SHOW[kept.why])}</div>}
           {store && versions === null && !problem && <div className="collab-sheet-empty" role="status">{t('versions.loading')}</div>}
           {versions?.length === 0 && <div className="collab-sheet-empty">{t('versions.none')}</div>}
           {byDay(versions ?? []).map(group => (

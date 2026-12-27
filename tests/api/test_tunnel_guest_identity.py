@@ -261,17 +261,22 @@ def test_ending_a_session_disconnects_the_guests_and_retires_the_link(app_client
     assert _join(client, _bearer(second_token, TUNNEL), "wf-other", other_invite).status_code == 200
 
 
-def test_a_session_is_ended_only_by_who_may_share_the_room(app_client: tuple[Any, TestClient]) -> None:
+def test_a_session_is_ended_by_the_app_itself_and_by_no_guest(app_client: tuple[Any, TestClient]) -> None:
     _app, client = app_client
     host_token, _host_id = _token(client, "Host")
     invite = _room(client, _bearer(host_token), "wf-mine")
-    stranger_token, _stranger_id = _token(client, "Stranger")
-    stranger = _bearer(stranger_token)
-
-    assert client.post("/api/collab/rooms/end", headers=stranger, json={"workflow_ids": ["wf-mine"]}).json() == {"ended": []}
     guest_token, _guest_id = _token(client, "Guest", TUNNEL, invite)
+    # A guest's token ends nothing, also when it does not come through the tunnel.
+    assert client.post(
+        "/api/collab/rooms/end", headers=_bearer(guest_token), json={"workflow_ids": ["wf-mine"]},
+    ).json() == {"ended": []}
     assert _join(client, _bearer(guest_token, TUNNEL), "wf-mine", invite).status_code == 200
-    assert client.post("/api/collab/rooms/end", headers=stranger, json={"workflow_ids": ["bad id!"]}).status_code == 400
+
+    # Each sign-in of the host gives a new id, so the app's own page is not asked for the one that opened the room.
+    again_token, _again_id = _token(client, "Host again")
+    again = _bearer(again_token)
+    assert client.post("/api/collab/rooms/end", headers=again, json={"workflow_ids": ["wf-mine"]}).json() == {"ended": ["wf-mine"]}
+    assert client.post("/api/collab/rooms/end", headers=again, json={"workflow_ids": ["bad id!"]}).status_code == 400
 
 
 def test_a_bad_room_id_ends_none_of_the_rooms_named_with_it(app_client: tuple[Any, TestClient]) -> None:

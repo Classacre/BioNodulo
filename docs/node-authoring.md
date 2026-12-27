@@ -359,10 +359,18 @@ somebody else. So three rules hold, with functions in `bionodulo/core/paths.py`:
   a reference `credential://name`, or a key the app keeps. Say in the description
   that `credential://name` works, because a typed password is saved with the
   workflow.
+- When the step also names the address (`base_url`, `db_host`), a key the app keeps
+  goes only to the service's own address or a configured one. Decide it with
+  `bionodulo/core/key_addresses.py`, stop with `needs_own_key` otherwise, and add the
+  step to the table in
+  [where a key may go](architecture/secrets.md#where-a-key-may-go)
+  (`tests/test_keys_and_foreign_workflows.py`). A header that holds a key goes into
+  `key_headers` of `APIHttpClient`, so that it does not follow a redirect.
 - Give it to a program in an environment variable or a file, not as an argument.
   Other users of the computer can read arguments. The program does not get the
   credentials of the server itself, so put what it needs into `env`.
-- Mask an error text of your own with `redact_error_text`.
+- The engine masks the error a step stops with. An error the step logs or hands on
+  itself goes through `context.hide_credentials`.
 
 ## Packages and environments
 

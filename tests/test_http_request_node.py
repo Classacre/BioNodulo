@@ -72,7 +72,7 @@ async def test_http_request_posts_json_and_writes_response_outputs(
         body_format="json",
         body='{"gene": "TP53"}',
         auth_mode="bearer",
-        bearer_token="",
+        bearer_token="credential://http_bearer_token",
         output_name="gene-response",
         context=context,
     )

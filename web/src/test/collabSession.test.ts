@@ -5,6 +5,7 @@ import { getCollabHost } from '../api/remoteBase';
 import { setAuthSession, setAuthUser, getToken } from '../auth/authStorage';
 import { collabSessionReducer, useCollabSession, type CollabSessionEvent } from '../collab/session/useCollabSession';
 import { cloudInviteTransport, localRoomTransport, type SessionShell } from '../collab/session/transports';
+import { noteShared } from '../collab/sharedHere';
 import { CLOUD_HOST } from '../collab/shareLinks';
 import { activeModalAtom } from '../features/modals/modalRegistry';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
@@ -13,6 +14,7 @@ import {
   type CollabSessionState,
 } from '../state/collabSession';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
+import { openWorkflowAtom, openWorkflowNamesAtom } from '../state/openTab';
 import type { Workflow } from '../types';
 import '../i18n';
 
@@ -209,9 +211,111 @@ describe('the end of a session on the local transport', () => {
     localRoomTransport.leave(host.shell, { endedByHost: false });
     expect(api.apiPost).not.toHaveBeenCalled();
   });
+
+  /** Makes a link for each workflow, as the person does from its tab. */
+  async function share(host: ReturnType<typeof editor>, ...ids: string[]) {
+    const { t } = (await import('../i18n')).default;
+    api.apiPost.mockImplementation(async (path: string, body: { workflow_id?: string }) => (
+      path === '/api/collab/rooms' ? { workflow_id: body.workflow_id, invite_token: 'inv', role: 'editor', public_url: null } : {}));
+    for (const id of ids) {
+      host.state.tab = { ...workflow(id), name: `Name of ${id}` };
+      await localRoomTransport.create(host.shell, t);
+    }
+    api.apiPost.mockReset();
+  }
+  const named = () => api.apiPost.mock.calls.filter(call => call[0] === '/api/collab/rooms/end').map(call => (call[1] as { workflow_ids: string[] }).workflow_ids);
+
+  it('ends every workflow a link was made for, also one whose tab is closed or whose page was loaded again', async () => {
+    const host = editor();
+    await share(host, 'wf-a', 'wf-b');
+    // The tab of wf-a is closed: no room of it is open here any more. Another page knows both all the same.
+    const later = editor();
+    later.hostedRooms.mockReturnValue(['wf-b', 'wf-c']);
+    api.apiPost.mockResolvedValue({ ended: ['wf-a', 'wf-b', 'wf-c'] });
+    expect(await localRoomTransport.leave(later.shell, { endedByHost: false })).toEqual([]);
+    expect(named()).toEqual([['wf-b', 'wf-c', 'wf-a']]);
+    // Ended is ended.
+    later.hostedRooms.mockReturnValue([]);
+    expect(await localRoomTransport.leave(later.shell, { endedByHost: false })).toEqual([]);
+    expect(named()).toHaveLength(1);
+  });
+
+  it('answers the names of those that were not ended, and names them again at the next stop', async () => {
+    const host = editor();
+    await share(host, 'wf-a', 'wf-b');
+    api.apiPost.mockResolvedValue({ ended: ['wf-a'] });
+    expect(await localRoomTransport.leave(host.shell, { endedByHost: false })).toEqual(['Name of wf-b']);
+    api.apiPost.mockRejectedValue(new api.ApiError('expired', 401, 'Unauthorized', null));
+    expect(await localRoomTransport.leave(host.shell, { endedByHost: false })).toEqual(['Name of wf-b']);
+    expect(named()).toEqual([['wf-a', 'wf-b'], ['wf-b']]);
+  });
+
+  it('names no room of somebody else that the backend left alone, also when the first request failed', async () => {
+    // A guest of two rooms: the editor takes the one joined first for their own.
+    const guest = editor();
+    guest.hostedRooms.mockReturnValue(['wf-theirs']);
+    store.set(openWorkflowNamesAtom, { 'wf-theirs': 'Theirs' });
+    api.apiPost.mockResolvedValue({ ended: [] });
+    expect(await localRoomTransport.leave(guest.shell, { endedByHost: false })).toEqual([]);
+
+    // Without an answer nobody knows whose it is, so the next try names it too, although its tab is out of the room.
+    api.apiPost.mockRejectedValue(new Error('No answer'));
+    expect(await localRoomTransport.leave(guest.shell, { endedByHost: false })).toEqual(['Theirs']);
+    guest.hostedRooms.mockReturnValue([]);
+    api.apiPost.mockResolvedValue({ ended: [] });
+    expect(await localRoomTransport.leave(guest.shell, { endedByHost: false })).toEqual([]);
+    expect(named()).toEqual([['wf-theirs'], ['wf-theirs'], ['wf-theirs']]);
+    // Answered is settled.
+    expect(await localRoomTransport.leave(guest.shell, { endedByHost: false })).toEqual([]);
+    expect(named()).toHaveLength(3);
+  });
+
+  it('leaves out an id no room can have, for which the backend would refuse the whole request', async () => {
+    const host = editor();
+    host.hostedRooms.mockReturnValue(['my reads/2026', 'wf-a']);
+    api.apiPost.mockResolvedValue({ ended: ['wf-a'] });
+    expect(await localRoomTransport.leave(host.shell, { endedByHost: false })).toEqual([]);
+    expect(named()).toEqual([['wf-a']]);
+  });
+
+  it('counts a workflow as shared as soon as its link lets people in, also when a later step fails', async () => {
+    const host = editor();
+    const { t } = (await import('../i18n')).default;
+    api.apiPost.mockImplementation(async (path: string) => {
+      if (path === '/api/collab/rooms') return { workflow_id: 'wf-open', invite_token: 'inv', role: 'editor', public_url: 'https://a.trycloudflare.com' };
+      if (path.endsWith('/snapshot')) throw new Error('No answer');
+      return {};
+    });
+    await expect(localRoomTransport.create(host.shell, t)).rejects.toThrow('No answer');
+    api.apiPost.mockReset();
+    api.apiPost.mockResolvedValue({ ended: ['wf-open'] });
+    await localRoomTransport.leave(host.shell, { endedByHost: false });
+    expect(named()).toEqual([['wf-open']]);
+  });
 });
 
 describe('the cloud transport', () => {
+  it('says which passwords the link it made shows, unless the Share dialog does', async () => {
+    const { shell } = editor();
+    website.call.mockResolvedValue({ link: 'https://cloud.example/build?workflow=wf-open&invite=bni_1', token: 'bni_1' });
+    const { t } = (await import('../i18n')).default;
+    const step = { id: 's', type: 's3_download', position: [0, 0] as [number, number], params: { secret_key: 'typed' }, ui: { title: 'Fetch' } };
+    store.set(openWorkflowAtom, { ...workflow(), nodes: [step] });
+    await cloudInviteTransport.create(shell, t);
+    const [warning] = toasts().filter(toast => toast.tone === 'warning');
+    expect(warning.message).toContain('Fetch: ');
+    expect(warning.message).not.toContain('typed');
+
+    dismissAllNotifications();
+    store.set(activeModalAtom, { id: 'share', args: undefined });
+    await cloudInviteTransport.create(shell, t);
+    store.set(activeModalAtom, null);
+    store.set(openWorkflowAtom, { ...workflow(), nodes: [{ ...step, params: { secret_key: '' } }] });
+    await cloudInviteTransport.create(shell, t);
+    store.set(openWorkflowAtom, null);
+    expect(toasts().filter(toast => toast.tone === 'warning')).toEqual([]);
+  });
+
   it('makes a share link for the workflow on screen and offers to invite teammates', async () => {
     const { shell } = editor();
     website.call.mockResolvedValue({ link: 'https://cloud.example/build?workflow=wf-open&invite=bni_1', token: 'bni_1' });
@@ -496,6 +600,29 @@ describe('a session in the editor', () => {
       expect(openRoomTab).toHaveBeenCalledWith('wf-open', { own: false });
       expect(opened?.joined).toEqual({ workflowId: 'wf-open', role: 'owner' });
     });
+  });
+
+  it('says that a session could not be ended, not that it stopped, and tries again on request', async () => {
+    store.set(authUserAtom, signedIn);
+    const host = editor();
+    host.hostedRooms.mockReturnValue(['wf-open']);
+    noteShared('wf-open', 'Open');
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', invite: { workflowId: 'wf-open', inviteToken: 'own' }, shared: ['wf-open'] });
+    mount(localRoomTransport, host);
+    store.set(openWorkflowNamesAtom, { 'wf-open': 'Open' });
+    api.apiPost.mockResolvedValue({ ended: [] });
+    act(() => requestCollab({ type: 'leave' }));
+    await waitFor(() => expect(toasts()).toHaveLength(1));
+    expect(toasts()[0]).toMatchObject({ tone: 'error', title: 'The session is not ended' });
+    expect(toasts()[0].message).toContain('"Open" is still shared');
+
+    host.hostedRooms.mockReturnValue([]);
+    api.apiPost.mockResolvedValue({ ended: ['wf-open'] });
+    const [shown] = getNotificationsSnapshot();
+    expect(shown.duration).toBe(0);
+    act(() => shown.actions[0].onClick(shown.id));
+    await waitFor(() => expect(toasts()).toContainEqual(expect.objectContaining({ tone: 'info', title: 'Collaboration stopped' })));
+    expect(api.apiPost).toHaveBeenLastCalledWith('/api/collab/rooms/end', { workflow_ids: ['wf-open'] }, { collabHost: null });
   });
 
   it('joins a team workflow from a link, and leaves the session on request', async () => {

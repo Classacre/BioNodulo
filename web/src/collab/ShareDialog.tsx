@@ -8,8 +8,10 @@ import { toast } from '../components/ui';
 import Dialog from '../components/ui/Dialog';
 import { logError } from '../state/logging';
 import { collabPresenceAtom, collabSessionAtom, requestCollab, useCollabShare } from '../state/collabSession';
+import { nodeCatalogAtom, openWorkflowAtom } from '../state/openTab';
 import { useRoster } from './awarenessStore';
 import { COLLAB_TRANSPORT } from './config';
+import { passwordsInLink } from './passwordsInLink';
 import '../i18n/locales/en-surfaces/collab';
 
 interface ShareDialogProps {
@@ -40,7 +42,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
   isOpen,
   onClose,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { enabled: collabEnabled, shareLink: roomLink, linkCreated } = useCollabShare(workflowId ?? '');
   const creatingLink = useAtomValue(collabSessionAtom).status === 'joining';
   // Sharing with a named user is kept by the app's own backend; the cloud
@@ -102,6 +104,13 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
     || t('collab.sharePersonNotHere', { id: share.user_id.slice(0, 10) });
 
   const localShareLink = isLocalShareLink(roomLink);
+  const workflow = useAtomValue(openWorkflowAtom);
+  const objectInfo = useAtomValue(nodeCatalogAtom);
+  const passwords = useMemo(
+    () => (workflow && workflow.id === workflowId ? passwordsInLink(workflow, objectInfo) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the sentence is in the language on screen
+    [workflow, workflowId, objectInfo, i18n.language],
+  );
 
   const handleCreateLink = useCallback(() => requestCollab({ type: 'create' }), []);
 
@@ -128,6 +137,8 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
       footer={<button type="button" className="btn btn-sm" onClick={onClose}>{t('common.close')}</button>}
     >
       {!collabEnabled && <div className="share-notice">{t('collab.shareOfflineNotice')}</div>}
+
+      {passwords && <div className="share-notice" role="note">{passwords}</div>}
 
       {userShares && (
         <div className="share-invite-row">

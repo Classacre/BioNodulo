@@ -22,6 +22,7 @@ from enum import Enum
 from typing import Any, Callable, Literal
 
 from bionodulo.core.credentials import redact_error_text
+from bionodulo.core.known_values import KnownValues
 from bionodulo.execution.checkpoints import CheckpointManifest
 from bionodulo.execution.engine.plan import ExecutionPlan, PlanError, build_execution_plan, executed_when_resumed
 from bionodulo.execution.events import (
@@ -44,6 +45,7 @@ from bionodulo.execution.events import (
 )
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.known_credentials import (
+    application_credentials,
     inner_run_credentials,
     resumed_from,
     run_and_those_around,
@@ -1114,7 +1116,10 @@ class RunQueue:
                 earlier = resumed_from(r.options)
                 waiting += run_and_those_around(earlier) if earlier else []
             if r is None or starts_runs(r.workflow):
-                found |= inner_run_credentials(self.executor.workspace_dir / "runs", name, registry)
+                found |= inner_run_credentials(
+                    self.executor.workspace_dir / "runs", name, registry,
+                    given=r.options.get("parameters") if r is not None else None,
+                )
         return found
 
     async def list_summaries(
@@ -1306,6 +1311,15 @@ class RunQueue:
                     return str(node_id), redact_error_text(_first_line(reason))
         return None, redact_error_text(_first_line(str(result.get("error") or "")))
 
+    def _without_credentials(self, request: RunRequest, text: str) -> str:
+        """An error of the engine itself, without the credentials that are recognised in it or known of the run."""
+        try:
+            kept = application_credentials(getattr(self.executor, "settings", None))
+            return KnownValues(self.credentials_of(request.run_id) | kept).read_text(text, redact_error_text)
+        except Exception as exc:
+            logger.warning("The credentials of run %s could not be read (%s)", request.run_id, type(exc).__name__)
+            return redact_error_text(text)
+
     async def _run_request(self, request: RunRequest) -> None:
         """Execute one queued request and update queue state."""
         if request.cancel_event.is_set():
@@ -1339,7 +1353,8 @@ class RunQueue:
                 else:
                     request.status = RunStatus.FAILED
             except Exception as exc:
-                reason = redact_error_text(str(exc))
+                # Not in a thread: a stop while it waits would leave the run without its end.
+                reason = self._without_credentials(request, str(exc))
                 request.result = {"status": "failed", "error": reason}
                 if request.status not in (RunStatus.CANCELLED, RunStatus.INTERRUPTED):
                     request.status = RunStatus.FAILED

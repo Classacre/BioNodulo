@@ -172,7 +172,7 @@ class NimEvo2ScoreNode(NimInferenceNode):
             layers = [str(item).strip() for item in parse_json_list(kwargs.get("output_layers") or '["output_layer"]', "output_layers") if str(item).strip()]
             if not layers:
                 raise ValueError("output_layers must be a non-empty JSON list of layer names")
-            api_key = resolve_api_key(kwargs.get("api_key", ""), context)
+            api_key = resolve_api_key(kwargs.get("api_key", ""), context, kwargs.get("base_url", ""))
             base_url = resolve_base_url(kwargs.get("base_url", ""))
             client = NimClient(
                 base_url=base_url,

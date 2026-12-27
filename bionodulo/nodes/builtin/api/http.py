@@ -9,7 +9,7 @@ import time
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Iterable
 
 import httpx
 
@@ -189,8 +189,11 @@ class APIHttpClient:
         send: ResponseSender | None = None,
         cache: APICache | None = None,
         rate_limiter: TokenBucketRateLimiter | None = None,
+        key_headers: Iterable[str] = (),
     ) -> None:
+        """*key_headers* are the headers that hold a key: like Authorization, they do not follow a redirect elsewhere."""
         self._send = send
+        self._key_headers = tuple(key_headers)
         self.cache = cache
         self.rate_limiter = rate_limiter
 
@@ -268,9 +271,25 @@ class APIHttpClient:
         async with httpx.AsyncClient(
             timeout=kwargs.pop("timeout"),
             follow_redirects=kwargs.pop("follow_redirects"),
-            event_hooks={"request": [safe_request_event_hook()]},
+            event_hooks={"request": [safe_request_event_hook(), self._leave_keys_behind(httpx.URL(url))]},
         ) as client:
             return await client.request(method, url, **kwargs)
+
+    def _leave_keys_behind(self, first: httpx.URL) -> Callable[[httpx.Request], Awaitable[None]]:
+        def origin(url: httpx.URL) -> tuple[str, str, int | None]:
+            return url.scheme, url.host, url.port
+
+        # The same host over HTTPS is no other place, as httpx sees it for Authorization.
+        own = {origin(first)}
+        if origin(first) == ("http", first.host, None):
+            own.add(("https", first.host, None))
+
+        async def hook(request: httpx.Request) -> None:
+            if origin(request.url) not in own:
+                for name in self._key_headers:
+                    request.headers.pop(name, None)
+
+        return hook
 
     @staticmethod
     def _should_retry_status(status_code: int) -> bool:
