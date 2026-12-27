@@ -3,6 +3,7 @@
 import { useTranslation } from 'react-i18next';
 import { ApiError, apiGetText } from '../../api/client';
 import { readHeadPage, tableHead, textHead, type PreviewHead } from '../../utils/fileHead';
+import '../../i18n/locales/en-surfaces/canvas';
 
 /** What a step shows of its result: five rows, eight lines. A result can be large, so only its start is asked for. */
 const SHOWN_ROWS = 5;

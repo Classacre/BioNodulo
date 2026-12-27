@@ -825,8 +825,6 @@ const en = {
     subgraphAddOutput: '+ Add output',
     previewAvailable: 'Preview available',
     previewOpen: 'Open {{name}}',
-    previewMore: 'There is more: open it to see it',
-    previewMoreRows: '+{{count}} more rows',
     previewCollapse: 'Collapse preview',
     previewExpand: 'Expand preview',
     previewLoadFailed: 'Could not load preview',
