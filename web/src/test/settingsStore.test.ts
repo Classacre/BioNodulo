@@ -286,4 +286,31 @@ describe('settings store', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(storedBlob()['bionodulo.cacheEnabled']).toBe(false);
   });
+
+  it('counts as the backend\'s own once its copy was read, until a write is lost', async () => {
+    const store = await loadStore();
+    const { result } = renderHook(() => store.useSettingsAsBackend());
+    expect(result.current).toBe(false);
+
+    act(() => store.loadServerSettings());
+    await vi.waitFor(() => expect(result.current).toBe(true));
+
+    fetchSpy.mockRejectedValue(new TypeError('Failed to fetch'));
+    await act(async () => { store.setSetting('bionodulo.llm.baseUrl', 'http://localhost:11434/v1'); });
+    await vi.waitFor(() => expect(result.current).toBe(false));
+  });
+
+  it('never counts as the backend\'s own when its copy cannot be read or there is none', async () => {
+    fetchSpy.mockRejectedValue(new TypeError('Failed to fetch'));
+    const offline = await loadStore();
+    const reading = renderHook(() => ({ ready: offline.useSettingsReady(), known: offline.useSettingsAsBackend() }));
+    await vi.waitFor(() => expect(reading.result.current.ready).toBe(true));
+    expect(reading.result.current.known).toBe(false);
+
+    const hosted = await loadStore();
+    hosted.setSettingsEditorMode(true);
+    const cloud = renderHook(() => ({ ready: hosted.useSettingsReady(), known: hosted.useSettingsAsBackend() }));
+    await vi.waitFor(() => expect(cloud.result.current.ready).toBe(true));
+    expect(cloud.result.current.known).toBe(false);
+  });
 });

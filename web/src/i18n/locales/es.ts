@@ -695,6 +695,12 @@ const es = {
         edgeLabel_other: '{{count}} aristas',
       },
     },
+    privacy: {
+      hosted: 'Este asistente envía tus mensajes, tu flujo de trabajo, los archivos adjuntos y los archivos y registros que lee a proveedores de IA externos en planes gratuitos.',
+      withoutKey: 'Sin una clave propia, tus mensajes, tu flujo de trabajo, los archivos adjuntos y los archivos y registros que lee el asistente van a proveedores de IA externos en planes gratuitos.',
+      terms: 'Sus condiciones pueden permitirles usar estos datos para mejorar sus modelos. No envíes datos personales ni confidenciales.',
+      more: 'Qué se envía',
+    },
     steps: {
       tool: 'Herramienta',
       modelReceived: 'Respuesta del modelo recibida',
