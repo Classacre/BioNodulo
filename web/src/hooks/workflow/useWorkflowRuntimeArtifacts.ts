@@ -7,6 +7,7 @@ import {
   validatePauseRequestsResponse,
   validateResolveCheckpointResponse,
   validateResolvePauseRequestResponse,
+  validateWorkflowTriggerConfirmResponse,
   validateWorkflowTriggerEvaluationResponse,
   validateWorkflowTriggersResponse,
 } from '../../api/runtimeArtifactValidators';
@@ -82,7 +83,14 @@ export interface WorkflowTriggerRecord {
   target_workflow?: string;
   status?: string;
   payload?: Record<string, unknown>;
+  workflow?: unknown;
   events?: Array<Record<string, string>>;
+  /** The name of its record; confirming and removing go by it. */
+  name?: string;
+  /** Whether a person confirmed it as it is now. */
+  confirmed?: boolean;
+  /** What a confirmation stands for: sent back so that it holds for what was shown. */
+  fingerprint?: string;
   [key: string]: unknown;
 }
 
@@ -209,6 +217,26 @@ export function useWorkflowRuntimeArtifacts() {
     return data.pause_request;
   }, [refresh]);
 
+  /** Lets the trigger start its workflow each time it is due, as it was when `fingerprint` was read. */
+  const confirmWorkflowTrigger = useCallback(async (name: string, fingerprint: string) => {
+    try {
+      validateWorkflowTriggerConfirmResponse(await apiPost<unknown>('/workflow_triggers/confirm', { name, fingerprint }));
+      setTriggerEvaluation(null);
+    } finally {
+      // Also when a run has changed it since: the list then shows it as it is.
+      await refresh();
+    }
+  }, [refresh]);
+
+  const removeWorkflowTrigger = useCallback(async (name: string) => {
+    try {
+      await apiPost<unknown>('/workflow_triggers/remove', { name });
+      setTriggerEvaluation(null);
+    } finally {
+      await refresh();
+    }
+  }, [refresh]);
+
   useEffect(() => {
     void refresh();
   }, [refresh]);
@@ -224,6 +252,8 @@ export function useWorkflowRuntimeArtifacts() {
     error,
     refresh,
     evaluateWorkflowTriggers,
+    confirmWorkflowTrigger,
+    removeWorkflowTrigger,
     resolveCheckpoint,
     resolvePauseRequest,
   };

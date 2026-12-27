@@ -6,6 +6,7 @@ import json
 import pytest
 
 from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
+from tests.support.triggers import confirmed
 
 
 @pytest.mark.asyncio
@@ -39,6 +40,7 @@ async def test_workflow_trigger_runner_advances_due_schedule_after_submission(tm
             return str(kwargs["run_id"])
 
     queue = Queue()
+    confirmed(trigger_file)
     runner = WorkflowTriggerRunner(trigger_dir=trigger_dir, queue=queue)
 
     first = await runner.evaluate(now="2026-06-07T18:30:00+00:00", submit_runs=True)
@@ -97,6 +99,7 @@ async def test_workflow_trigger_runner_polling_loop_submits_file_watch_events_on
 
     queue = Queue()
     stop_event = asyncio.Event()
+    confirmed(trigger_file)
     runner = WorkflowTriggerRunner(trigger_dir=trigger_dir, queue=queue)
 
     result = await runner.run_polling(
@@ -148,6 +151,7 @@ async def test_workflow_trigger_runner_does_not_advance_file_watch_baseline_when
         async def submit(self, **kwargs: object) -> str:
             raise RuntimeError("queue unavailable")
 
+    confirmed(trigger_file)
     runner = WorkflowTriggerRunner(trigger_dir=trigger_dir, queue=FailingQueue())
 
     result = await runner.evaluate(submit_runs=True)

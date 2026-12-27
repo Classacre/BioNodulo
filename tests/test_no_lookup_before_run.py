@@ -204,6 +204,8 @@ DOORS: dict[str, Door] = {
     "pause of a step": _pauses(node_id="FORM"),
     "pause of a step in a run": _pauses(run_id="r", node_id="FORM"),
     "pause in a run": _pauses(run_id="FORM", node_id="n"),
+    "confirm a trigger": _posts("/api/workflow_triggers/confirm", lambda form: {"name": form, "fingerprint": "x"}),
+    "remove a trigger": _posts("/api/workflow_triggers/remove", lambda form: {"name": form}),
     "resume from a checkpoint": _posts(
         "/api/runs",
         lambda form: {

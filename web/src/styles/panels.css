@@ -187,6 +187,7 @@
   margin-top: 2px;
   overflow-wrap: anywhere;
 }
+.runtime-artifact-waits { color: var(--warning-text); }
 .runtime-artifact-actions {
   display: flex;
   gap: 6px;

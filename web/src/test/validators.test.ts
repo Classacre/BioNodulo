@@ -13,6 +13,7 @@ import {
   validatePauseRequestsResponse,
   validateResolveCheckpointResponse,
   validateResolvePauseRequestResponse,
+  validateWorkflowTriggerConfirmResponse,
   validateWorkflowTriggerEvaluationResponse,
   validateWorkflowTriggersResponse,
 } from '../api/runtimeArtifactValidators';
@@ -189,6 +190,9 @@ describe('runtime artifact API validators', () => {
     });
 
     expect(resolvedCheckpoint.checkpoint?.checkpoint_name).toBe('after_qc');
+
+    expect(validateWorkflowTriggerConfirmResponse({ trigger: { name: 'a.json', confirmed: true } }).trigger.name).toBe('a.json');
+    expect(() => validateWorkflowTriggerConfirmResponse({ trigger: { name: 'a.json', confirmed: false } })).toThrow(ApiValidationError);
 
     const triggerEvaluation = validateWorkflowTriggerEvaluationResponse({
       due_schedule_triggers: [{ target_workflow: 'weekly-qc' }],

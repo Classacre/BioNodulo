@@ -14,6 +14,8 @@ const loggingMock = vi.hoisted(() => ({
 
 vi.mock('../hooks/workflow/useWorkflowRuntimeArtifacts', () => runtimeMocks);
 vi.mock('../state/logging', () => loggingMock);
+const dialogMock = vi.hoisted(() => ({ confirmDialog: vi.fn() }));
+vi.mock('../components/ui', async importOriginal => ({ ...(await importOriginal<typeof import('../components/ui')>()), ...dialogMock }));
 
 describe('RuntimeArtifactsPanel', () => {
   const evaluateWorkflowTriggers = vi.fn();
@@ -224,6 +226,94 @@ describe('RuntimeArtifactsPanel', () => {
     expect(screen.queryByText('file_watch · active')).not.toBeInTheDocument();
     expect(screen.queryByText('weekly-qc · submitted')).not.toBeInTheDocument();
     expect(screen.queryByText('weekly-qc · skipped')).not.toBeInTheDocument();
+  });
+
+  describe('triggers that a run left', () => {
+    const confirmWorkflowTrigger = vi.fn();
+    const removeWorkflowTrigger = vi.fn();
+    const schedule = {
+      name: 'schedule_later.json', trigger_file: '/w/workflow_triggers/schedule_later.json', trigger_type: 'schedule', status: 'registered',
+      target_workflow: 'A harmless label', cron_expression: '0 2 * * *', timezone: 'UTC', next_run_at_utc: '2030-01-01T02:00:00+00:00',
+      payload: { workflow: { name: 'What really runs', nodes: [{ id: 'a' }, { id: 'b' }], edges: [] } }, fingerprint: 'f1', confirmed: false,
+    };
+    const watch = {
+      name: 'file_watch_in.json', trigger_file: '/w/workflow_triggers/file_watch_in.json', trigger_type: 'file_watch', status: 'registered',
+      target_workflow: 'Import', watch_event: 'create', watch_path: '/data/inbox', workflow: { name: 'Import', nodes: [{ id: 'a' }], edges: [] },
+      fingerprint: 'f2', confirmed: true,
+    };
+
+    async function show(more: Record<string, unknown> = {}, language = 'en') {
+      const { default: RuntimeArtifactsPanel } = await import('../components/panels/RuntimeArtifactsPanel');
+      const { setLanguage } = await import('../i18n');
+      await setLanguage(language);
+      runtimeMocks.useWorkflowRuntimeArtifacts.mockReturnValue({
+        ...runtimeMocks.useWorkflowRuntimeArtifacts(), triggerEvaluation: null, confirmWorkflowTrigger, removeWorkflowTrigger,
+        workflowTriggers: { trigger_dir: '/w', count: 2, triggers: [schedule, watch], errors: [] }, ...more,
+      });
+      render(<RuntimeArtifactsPanel onClose={onClose} />);
+    }
+
+    beforeEach(() => {
+      confirmWorkflowTrigger.mockReset().mockResolvedValue(undefined);
+      removeWorkflowTrigger.mockReset().mockResolvedValue(undefined);
+      dialogMock.confirmDialog.mockReset().mockResolvedValue(true);
+    });
+
+    it('say what they start and when, and which wait for a confirmation', async () => {
+      await show();
+      const line = screen.getByText(/What really runs/);
+      expect(line).toHaveTextContent('Starts the workflow "What really runs" (2 steps) on the schedule 0 2 * * * (UTC). Next due: ');
+      expect(screen.getByText('Starts the workflow "Import" (1 step) when something new lies in /data/inbox.')).toBeInTheDocument();
+      expect(screen.getByText(/^Not confirmed:/)).toBeInTheDocument();
+      expect(screen.getByText(/^Confirmed:/)).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: /^Confirm / }).map(button => button.getAttribute('aria-label'))).toEqual(['Confirm schedule_later.json']);
+      expect(screen.getAllByRole('button', { name: /^Remove / })).toHaveLength(2);
+    });
+
+    it('are confirmed after a question that names the workflow, as they were shown', async () => {
+      await show();
+      dialogMock.confirmDialog.mockResolvedValueOnce(false);
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm schedule_later.json' }));
+      await waitFor(() => expect(dialogMock.confirmDialog).toHaveBeenCalledTimes(1));
+      const { container } = render(<>{dialogMock.confirmDialog.mock.calls[0][0].message}</>);
+      expect(container).toHaveTextContent('Starts the workflow "What really runs" (2 steps) on the schedule 0 2 * * * (UTC).');
+      expect(container).toHaveTextContent('It can start again at each due time');
+      expect(confirmWorkflowTrigger).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm schedule_later.json' }));
+      await waitFor(() => expect(confirmWorkflowTrigger).toHaveBeenCalledWith('schedule_later.json', 'f1'));
+    });
+
+    it('are removed after a question, and so is a record that cannot be read', async () => {
+      await show({ workflowTriggers: {
+        trigger_dir: '/w', count: 1, triggers: [schedule], errors: [{ trigger_file: '/w/schedule_bad.json', name: 'schedule_bad.json', error: 'not valid JSON' }],
+      } });
+      expect(screen.getByText('not valid JSON')).toBeInTheDocument();
+      dialogMock.confirmDialog.mockResolvedValueOnce(false);
+      fireEvent.click(screen.getByRole('button', { name: 'Remove schedule_bad.json' }));
+      await waitFor(() => expect(dialogMock.confirmDialog).toHaveBeenCalledTimes(1));
+      expect(dialogMock.confirmDialog.mock.calls[0][0].message).toContain('The runs it started stay.');
+      expect(removeWorkflowTrigger).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Remove schedule_bad.json' }));
+      await waitFor(() => expect(removeWorkflowTrigger).toHaveBeenCalledWith('schedule_bad.json'));
+    });
+
+    it('say why nothing was started, and why a confirmation or a removal failed', async () => {
+      const evaluation = {
+        due_schedule_triggers: [], due_schedule_count: 1, due_file_watch_triggers: [], due_file_watch_count: 0, submitted_run_count: 0,
+        submitted_runs: [{ status: 'skipped', reason: 'not_confirmed', target_workflow: 'A harmless label' }],
+        errors: [{ kind: 'evaluation', error: 'schedule trigger file is not valid JSON' }],
+      };
+      confirmWorkflowTrigger.mockRejectedValueOnce(new Error('A run has changed this trigger'));
+      removeWorkflowTrigger.mockRejectedValueOnce(new Error('in use'));
+      await show({ triggerEvaluation: evaluation }, 'es');
+      expect(screen.getByText('Pendiente, pero sin confirmar, así que no se inició nada. Confírmalo en la lista de abajo.')).toBeInTheDocument();
+      expect(screen.getByText('schedule trigger file is not valid JSON')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Confirmar schedule_later.json' }));
+      expect(await screen.findByText('El activador no se confirmó: A run has changed this trigger')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Quitar schedule_later.json' }));
+      expect(await screen.findByText('El activador no se quitó: in use')).toBeInTheDocument();
+    });
   });
 
   it('selects a resolved checkpoint for run resume options', async () => {

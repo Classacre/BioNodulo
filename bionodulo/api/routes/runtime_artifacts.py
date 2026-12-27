@@ -10,16 +10,22 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, HTTPException, Request
 
 from bionodulo.api.deps import State, require_execute_permission
-from bionodulo.api.schemas import PauseRequestResolveRequest, WorkflowTriggerEvaluateRequest
+from bionodulo.api.schemas import (
+    PauseRequestResolveRequest,
+    WorkflowTriggerConfirmRequest,
+    WorkflowTriggerEvaluateRequest,
+    WorkflowTriggerRemoveRequest,
+)
 from bionodulo.core.config import Settings
 from bionodulo.core.credentials import redact_tree
-from bionodulo.core.paths import new_run_id, resolve_inside
+from bionodulo.core.paths import new_run_id, printable_name, resolve_inside
 from bionodulo.execution.checkpoints import CheckpointManifest
 from bionodulo.execution.pause_state import PauseStateStore
 
 if TYPE_CHECKING:
+    from types import ModuleType
+
     from bionodulo.nodes.registry import NodeRegistry
-    from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
 
 router = APIRouter()
 
@@ -32,8 +38,8 @@ def _workflow_triggers_dir(settings: Settings) -> Path:
     return settings.project_root / "workflow_triggers"
 
 
-def _trigger_runner_class(registry: NodeRegistry) -> type[WorkflowTriggerRunner]:
-    """The trigger runner class, imported once the builtin families its module needs are loaded.
+def _trigger_runner(registry: NodeRegistry) -> ModuleType:
+    """The module of the trigger runner, imported once the builtin families it needs are loaded.
 
     Builtin node modules are imported only through the registry, which does it
     under its import lock and retries a failure caused by another thread's
@@ -47,9 +53,9 @@ def _trigger_runner_class(registry: NodeRegistry) -> type[WorkflowTriggerRunner]
     # families its code imports inside functions. When the family cannot be
     # imported the runner import below raises the real error.
     registry.get("workflow_trigger")
-    from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
+    from bionodulo.workflow import trigger_runner
 
-    return WorkflowTriggerRunner
+    return trigger_runner
 
 
 def _checkpoint_resume_contract() -> dict[str, Any]:
@@ -120,7 +126,7 @@ def _workflow_trigger_runtime_contract() -> dict[str, Any]:
         "run_submission_supported": False,
         "workflow_trigger_note": (
             "Workflow trigger registrations are pollable metadata; the durable polling runner can evaluate "
-            "schedule and file-watch triggers and submit embedded workflows."
+            "schedule and file-watch triggers and submit embedded workflows of triggers that a person has confirmed."
         ),
     }
 
@@ -146,15 +152,27 @@ def _read_pause_request_file(path: Path) -> dict[str, Any]:
     return _normalize_pause_contract(data)
 
 
-def _read_workflow_trigger_file(path: Path) -> dict[str, Any]:
+def _trigger_record_path(settings: Settings, name: str) -> Path:
+    """The record *name* in the workspace's workflow_triggers folder, or an HTTPException with the reason.
+
+    The name is compared with those in the folder, so nothing a request says is
+    looked up on the disk.
+    """
+    trigger_dir = _workflow_triggers_dir(settings)
+    if "/" in name or "\\" in name:
+        raise HTTPException(status_code=400, detail="Name a record in the workflow_triggers folder, not a path")
+    found = next((path for path in trigger_dir.glob("*.json") if path.name == name), None)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"There is no trigger {printable_name(name)!r} any more")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"workflow trigger file is not valid JSON: {path}") from exc
-    if not isinstance(data, dict):
-        raise ValueError(f"workflow trigger file must contain a JSON object: {path}")
-    data.setdefault("trigger_file", str(path))
-    return data
+        resolve_inside(found, trigger_dir)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400, detail=f"The trigger {printable_name(name)!r} is a link that leads out of the workspace"
+        ) from exc
+    if not found.is_file():
+        raise HTTPException(status_code=400, detail=f"{printable_name(name)!r} is not a file")
+    return found
 
 
 def _resolve_pause_request_path(settings: Settings, body: PauseRequestResolveRequest) -> Path:
@@ -270,14 +288,23 @@ async def resolve_pause_request(state: State, body: PauseRequestResolveRequest) 
 async def list_workflow_triggers(state: State) -> dict[str, Any]:
     """List persisted workflow trigger registrations for the current workspace."""
     trigger_dir = _workflow_triggers_dir(state.settings)
-    triggers: list[dict[str, Any]] = []
-    errors: list[dict[str, str]] = []
-    if trigger_dir.exists():
-        for path in sorted(trigger_dir.glob("*.json")):
+
+    def read() -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+        triggers: list[dict[str, Any]] = []
+        errors: list[dict[str, str]] = []
+        paths = sorted(trigger_dir.glob("*.json"))
+        if not paths:
+            return triggers, errors
+        runner = _trigger_runner(state.registry)
+        for path in paths:
             try:
-                triggers.append(redact_tree(_read_workflow_trigger_file(path)))
-            except ValueError as exc:
-                errors.append({"trigger_file": str(path), "error": str(exc)})
+                # Where the record lies, whatever it says itself.
+                triggers.append(runner.shown_trigger({**runner.read_trigger_record(path), "trigger_file": str(path)}))
+            except (OSError, ValueError) as exc:
+                errors.append({"trigger_file": str(path), "name": path.name, "error": str(exc)})
+        return triggers, errors
+
+    triggers, errors = await asyncio.to_thread(read)
     return {
         "trigger_dir": str(trigger_dir),
         "triggers": triggers,
@@ -285,6 +312,45 @@ async def list_workflow_triggers(state: State) -> dict[str, Any]:
         "errors": errors,
         **_workflow_trigger_runtime_contract(),
     }
+
+
+@router.post("/workflow_triggers/confirm")
+async def confirm_workflow_trigger(
+    request: Request, state: State, body: WorkflowTriggerConfirmRequest
+) -> dict[str, Any]:
+    """Confirm a trigger that a run left, so that it may start its workflow each time it is due."""
+    require_execute_permission(request, None)
+
+    def confirm() -> dict[str, Any]:
+        runner = _trigger_runner(state.registry)
+        path = _trigger_record_path(state.settings, body.name)
+        try:
+            record = runner.confirm_trigger(path, body.fingerprint)
+        except runner.TriggerChangedError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return runner.shown_trigger({**record, "trigger_file": str(path)})
+
+    return {"trigger": await asyncio.to_thread(confirm)}
+
+
+@router.post("/workflow_triggers/remove")
+async def remove_workflow_trigger(
+    request: Request, state: State, body: WorkflowTriggerRemoveRequest
+) -> dict[str, Any]:
+    """Delete one trigger record, also one that cannot be read. The runs it started stay."""
+    require_execute_permission(request, None)
+
+    def remove() -> None:
+        path = _trigger_record_path(state.settings, body.name)
+        try:
+            _trigger_runner(state.registry).remove_trigger(path)
+        except OSError as exc:
+            raise HTTPException(status_code=409, detail=f"The trigger could not be removed: {exc}") from exc
+
+    await asyncio.to_thread(remove)
+    return {"removed": body.name}
 
 
 @router.post("/workflow_triggers/evaluate")
@@ -298,12 +364,12 @@ async def evaluate_workflow_triggers(
         require_execute_permission(request, None)
     # The runner reads its schedules through the trigger node's code, which the
     # registry loads on first use rather than at start-up.
-    runner_class = await asyncio.to_thread(_trigger_runner_class, state.registry)
+    trigger_runner = await asyncio.to_thread(_trigger_runner, state.registry)
 
     trigger_dir = _workflow_triggers_dir(state.settings)
     errors: list[dict[str, str]] = []
     try:
-        runner = runner_class(
+        runner = trigger_runner.WorkflowTriggerRunner(
             trigger_dir=trigger_dir,
             queue=state.require_run_queue(),
             run_id_factory=lambda workflow, trigger: new_run_id(
@@ -326,9 +392,9 @@ async def evaluate_workflow_triggers(
     errors.extend(evaluation.get("errors", []))
     return {
         "trigger_dir": evaluation["trigger_dir"],
-        "due_schedule_triggers": redact_tree(evaluation["due_schedule_triggers"]),
+        "due_schedule_triggers": [trigger_runner.shown_trigger(trigger) for trigger in evaluation["due_schedule_triggers"]],
         "due_schedule_count": evaluation["due_schedule_count"],
-        "due_file_watch_triggers": redact_tree(evaluation["due_file_watch_triggers"]),
+        "due_file_watch_triggers": [trigger_runner.shown_trigger(trigger) for trigger in evaluation["due_file_watch_triggers"]],
         "due_file_watch_count": evaluation["due_file_watch_count"],
         "submitted_runs": redact_tree(evaluation["submitted_runs"]),
         "submitted_run_count": evaluation["submitted_run_count"],
@@ -337,7 +403,7 @@ async def evaluate_workflow_triggers(
             **_workflow_trigger_runtime_contract(),
             "run_submission_supported": bool(body.submit_runs),
             "workflow_trigger_note": (
-                "Workflow trigger evaluation submitted embedded workflows for due triggers."
+                "Workflow trigger evaluation submitted embedded workflows for due triggers that a person has confirmed."
                 if body.submit_runs
                 else _workflow_trigger_runtime_contract()["workflow_trigger_note"]
             ),
