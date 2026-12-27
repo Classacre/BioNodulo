@@ -1349,7 +1349,8 @@ class RunQueue:
                 else:
                     request.status = RunStatus.FAILED
             except Exception as exc:
-                reason = await asyncio.to_thread(self._without_credentials, request, str(exc))
+                # Not in a thread: a stop while it waits would leave the run without its end.
+                reason = self._without_credentials(request, str(exc))
                 request.result = {"status": "failed", "error": reason}
                 if request.status not in (RunStatus.CANCELLED, RunStatus.INTERRUPTED):
                     request.status = RunStatus.FAILED
