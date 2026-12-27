@@ -111,9 +111,10 @@ const sockets = vi.hoisted(() => {
       }
       this.ws!.receive(0, 1, 2, 0, 0);
     }
-    /** The line drops, and the provider is about to try again. */
-    fail() {
-      this.emit('connection-close', null);
+    /** The line drops, or the backend closes the socket, and the provider is about to try again unless it was told not to. */
+    fail(event: { code: number; reason: string } | null = null) {
+      this.emit('connection-close', event);
+      if (!this.shouldConnect) return;
       this.wsconnected = false;
       this.synced = false;
       this.ws = new FakeSocket();
@@ -418,7 +419,7 @@ describe('a guest whose role the host changes', () => {
   }
   const look = (api: { current: Editor }, index: number) => act(() => api.current.setActiveIndex(index));
 
-  /** The host lowers the role: the backend closes the open socket, and refuses this person's writes from then on. */
+  /** The host lowers the role on an app from before the code for that: its close reads as a removal, and the person is out until they come back to the tab. */
   function closedForRole(provider: Provider) {
     backend.role = async () => 'viewer';
     act(() => provider.emit('connection-close', { code: 4403, reason: 'Collaboration access changed' }));
@@ -451,6 +452,68 @@ describe('a guest whose role the host changes', () => {
     expect(roomNodes(back.doc).map(([id]) => id)).toEqual(['h1', 'h2']);
     expect(getDialogSnapshot()).toEqual([]);
     expect(told()).toEqual([lowered, [KEPT, 'Host workflow (my copy)']]);
+    view.unmount();
+  });
+
+  /** The host changes the role: the backend closes the open socket with the code for that, and the provider opens the next one. */
+  function closedForNewRole(provider: Provider, role: 'viewer' | 'editor') {
+    backend.role = async () => role;
+    act(() => provider.fail({ code: 4411, reason: 'Your role in this session changed' }));
+    expect(store.get(collabConnectionAtom)).toMatchObject({ error: null, connecting: true });
+  }
+
+  it('from editor to viewer is back by themselves, on the tab they look at, and what they had not sent stays as a copy', async () => {
+    const { api, view, provider } = await joined();
+    closedForNewRole(provider, 'viewer');
+    addNode(api, 'mine');
+    hostAdds('h2');
+    act(() => connect(provider, server, false));
+    // The room is met anew, because the document holds what the room will never take.
+    const anew = await nextProvider(2);
+    act(() => connect(anew, server, false));
+    await waitFor(() => expect(live()).toBe(true));
+    await passes(100);
+
+    expect(api.current.activeIndex).toBe(1);
+    expect(store.get(collabSessionAtom).joined).toEqual({ workflowId: 'room-1', role: 'viewer' });
+    expect(collabRoom.current?.canWrite()).toBe(false);
+    expect(api.current.workflows.slice(1).map(tab => tab.name)).toEqual(['Host workflow', 'Host workflow (my copy)']);
+    expect(nodes(api.current.workflows[1])).toEqual(['h1', 'h2']);
+    expect(nodes(api.current.workflows[2])).toContain('mine');
+    expect(inRoom()).toEqual(['h1', 'h2']);
+    expect(store.get(collabConnectionAtom).error).toBeNull();
+    expect(getDialogSnapshot()).toEqual([]);
+    expect(told()).toEqual([lowered, [KEPT, 'Host workflow (my copy)']]);
+    view.unmount();
+  });
+
+  it('from viewer to editor is back by themselves, and what they write reaches the room', async () => {
+    const { api, view, provider } = await joined();
+    closedForNewRole(provider, 'viewer');
+    act(() => connect(provider, server, false));
+    await waitFor(() => expect(collabRoom.current?.canWrite()).toBe(false));
+    closedForNewRole(provider, 'editor');
+    act(() => connect(provider, server));
+    await waitFor(() => expect(collabRoom.current?.canWrite()).toBe(true));
+    await waitFor(() => expect(live()).toBe(true));
+    addNode(api, 'mine');
+    act(() => syncTo(provider.doc, server));
+    expect(inRoom()).toEqual(['h1', 'mine']);
+    expect(sockets.FakeProvider.opened).toHaveLength(1);
+    expect(api.current.workflows).toHaveLength(2);
+    expect(told()).toEqual([lowered, [RAISED, undefined]]);
+    view.unmount();
+  });
+
+  it('is out for good when they are removed: nothing connects again', async () => {
+    const { view, provider } = await joined();
+    act(() => provider.fail({ code: 4403, reason: 'The host removed your access to this room' }));
+    await passes(5000);
+    expect(provider.shouldConnect).toBe(false);
+    expect(store.get(collabConnectionAtom)).toMatchObject({
+      connected: false, connecting: false, error: 'The host removed your access to this room',
+    });
+    expect(sockets.FakeProvider.opened).toHaveLength(1);
     view.unmount();
   });
 

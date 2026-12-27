@@ -30,6 +30,12 @@ const settings = vi.hoisted(() => ({ values: {} as Record<string, unknown>, setS
 vi.mock('../api/client', () => api);
 vi.mock('../api/website', () => website);
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
+// The link the page was opened with.
+const page = vi.hoisted(() => ({ link: null as { workflowId: string; inviteToken: string } | null }));
+vi.mock('../state/collabSession', async importOriginal => {
+  const actual = await importOriginal<typeof import('../state/collabSession')>();
+  return { ...actual, get initialCollabLink() { return page.link; } };
+});
 vi.mock('../settings/store', () => ({
   useSettingsReady: () => true,
   getSetting: (key: string) => settings.values[key] ?? false,
@@ -105,13 +111,13 @@ describe('the session reducer', () => {
   });
 
   it('keeps an open session through a second link request, a join that is given up or refused and a stray cancel', () => {
-    const active = run([{ type: 'started' }, { type: 'opened', cloudLink: { workflowId: 'wf', link: 'https://x/1' } }]);
+    const active = run([{ type: 'started' }, { type: 'opened', cloudLink: { workflowId: 'wf', link: 'https://x/1', id: 'invite' } }]);
     expect(run([{ type: 'started' }], active)).toEqual(active);
     expect(run([{ type: 'started' }, { type: 'cancelled' }], active)).toEqual(active);
     expect(run([{ type: 'started' }, { type: 'failed' }], active)).toEqual(active);
     expect(run([{ type: 'authCancelled' }], active)).toEqual(active);
     // A new link replaces the old one and keeps the rest.
-    expect(run([{ type: 'opened', cloudLink: { workflowId: 'wf', link: 'https://x/2' } }], active).cloudLink?.link).toBe('https://x/2');
+    expect(run([{ type: 'opened', cloudLink: { workflowId: 'wf', link: 'https://x/2', id: 'invite' } }], active).cloudLink?.link).toBe('https://x/2');
   });
 
   it('keeps the role in the joined room current, and nothing else changes with it', () => {
@@ -128,7 +134,7 @@ describe('the session reducer', () => {
   it('forgets whose guest the person was when they open a room of their own in the hosted editor, and not on a rejoin', () => {
     const joined = { workflowId: 'wf-room', role: 'viewer' };
     const active = run([{ type: 'opened', joined }]);
-    expect(run([{ type: 'opened', joined: null, cloudLink: { workflowId: 'wf-own', link: 'https://x/1' } }], active).joined).toBeNull();
+    expect(run([{ type: 'opened', joined: null, cloudLink: { workflowId: 'wf-own', link: 'https://x/1', id: 'invite' } }], active).joined).toBeNull();
     expect(run([{ type: 'opened' }], active).joined).toEqual(joined);
   });
 
@@ -326,6 +332,24 @@ describe('the cloud transport', () => {
     expect(opened).toEqual({ joined: null, cloudLink: { workflowId: 'wf-open', link: 'https://cloud.example/build?workflow=wf-open&invite=bni_1' } });
     expect(api.apiPost).not.toHaveBeenCalled();
     expect(store.get(activeModalAtom)?.id).toBe('invite');
+  });
+
+  it('says until when the link works, and that it lets people edit, not run', async () => {
+    const { shell } = editor();
+    const expiresAt = new Date(Date.now() + 30 * 24 * 3600_000).toISOString();
+    website.call.mockResolvedValue({ id: 'invite-1', link: 'https://cloud.example/l', token: 'bni_1', expiresInHours: 720, expiresAt });
+    const i18n = (await import('../i18n')).default;
+    const opened = await cloudInviteTransport.create(shell, i18n.t);
+    // The Share dialog names the day, and cancels the link by its id.
+    expect(opened.cloudLink).toEqual({ workflowId: 'wf-open', link: 'https://cloud.example/l', id: 'invite-1', expiresAt });
+    const day = new Intl.DateTimeFormat('en', { dateStyle: 'long' }).format(new Date(expiresAt));
+    expect(toasts()[0].message).toBe(`Share link copied — anyone who opens it can edit this workflow, until ${day}.`);
+
+    // A website from before links always ended.
+    dismissAllNotifications();
+    website.call.mockResolvedValue({ id: 'invite-1', link: 'https://cloud.example/l', token: 'bni_1', expiresInHours: null });
+    await cloudInviteTransport.create(shell, i18n.t);
+    expect(toasts()[0].message).toBe('Share link copied — anyone who opens it can edit this workflow.');
   });
 
   it('still opens the room for the team when the link cannot be made, and stays in the Share dialog that asked', async () => {
@@ -625,6 +649,22 @@ describe('a session in the editor', () => {
     expect(api.apiPost).toHaveBeenLastCalledWith('/api/collab/rooms/end', { workflow_ids: ['wf-open'] }, { collabHost: null });
   });
 
+  it.each([
+    ['ended or was cancelled', 404, 'Invite not found', 'Your access to this shared workflow has ended. Ask for a new link.'],
+    ['cannot be looked up now', 503, 'Collaboration backend not configured', 'Collaboration backend not configured'],
+  ])('tells a person whose link %s what to do', async (_case, status, error, message) => {
+    page.link = { workflowId: 'wf-shared', inviteToken: 'bni_old' };
+    localStorage.setItem('bionodulo.collab.guestName', 'Grace');
+    website.call.mockRejectedValue(Object.assign(new Error(error), { status }));
+    store.set(cloudConfigAtom, { editorMode: true, user: null } as unknown as CloudConfig);
+    const { unmount } = mount(cloudInviteTransport);
+    await waitFor(() => expect(toasts()).toEqual([{ tone: 'error', title: 'Could not join collaboration', message }]));
+    expect(website.call).toHaveBeenCalledWith('/collab/join', expect.anything());
+    expect(session()).toEqual(IDLE_COLLAB_SESSION);
+    unmount();
+    page.link = null;
+  });
+
   it('joins a team workflow from a link, and leaves the session on request', async () => {
     store.set(authUserAtom, signedIn);
     store.set(cloudConfigAtom, cloudEditor);
@@ -673,7 +713,7 @@ describe('a session in the editor', () => {
 
 describe('what the controls show of a session', () => {
   it('shows the link made for the workflow on screen, not one made for another tab', () => {
-    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', cloudLink: { workflowId: 'wf-a', link: 'https://cloud.example/a' } });
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', cloudLink: { workflowId: 'wf-a', link: 'https://cloud.example/a', id: 'invite' } });
     const onA = renderHook(() => useCollabShare('wf-a')).result.current;
     expect(onA).toMatchObject({ enabled: true, shareLink: 'https://cloud.example/a', linkCreated: true });
     const onB = renderHook(() => useCollabShare('wf-b')).result.current;

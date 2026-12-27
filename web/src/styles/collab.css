@@ -307,6 +307,17 @@
 .share-role[data-role="owner"], .share-role[data-role="editor"] {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
+/* The links of a cloud workflow: a long name of a maker takes more lines, never the room of the button. */
+.share-links { margin: 0; padding: 0; list-style: none; }
+.share-link-text { flex: 1 1 auto; min-width: 0; }
+.share-link-maker { font-weight: 500; overflow-wrap: anywhere; }
+.share-link-left {
+  width: fit-content; margin-top: 3px; padding: 1px 6px; border: 1px solid var(--warning); border-radius: 4px;
+  color: var(--text); font-size: 11px; font-weight: 600;
+}
+.share-link-facts { display: flex; flex-wrap: wrap; gap: 0 10px; margin-top: 3px; font-size: 11px; color: var(--muted); }
+.share-links .btn { flex: none; }
+.share-links-problem { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text); }
 
 /* The comments dock. */
 .comments-drawer {

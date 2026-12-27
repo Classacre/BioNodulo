@@ -160,6 +160,8 @@ export default function CollabBadge({ currentWorkflowId, workflowNames = {} }: C
       },
     ] : [
       { key: 'notice', kind: 'custom' as const, render: () => <div className="collab-menu-note">{t('collab.badgeOfflineNotice')}</div> },
+      // The links of a cloud workflow work, and are cancelled, whether or not this person is in a session.
+      ...(localRoom ? [] : [{ key: 'share', icon: 'link', label: t('collab.shareDialogTitle'), onClick: () => openModal('share') }]),
       { key: 'create', icon: 'link', label: t('collab.badgeCreateLink'), onClick: () => requestCollab({ type: 'create' }) },
       { key: 'join', icon: 'users', label: t('collab.badgeJoinCollaboration'), onClick: () => requestCollab({ type: 'join', target: joinTarget }) },
     ]),

@@ -19,7 +19,11 @@ import { CLOUD_COLLAB_HOST, COLLAB_TRANSPORT } from './config';
 import type { CollabUser } from './types';
 import '../i18n/locales/en-surfaces/collab';
 
-/** The app's own collaboration socket closes with these when it refuses a participant. */
+/**
+ * The app's own collaboration socket closes with these when it refuses a
+ * participant. A change of their role closes it with 4411, which is not one of
+ * them: the provider connects again, and the role is asked at that connection.
+ */
 const AUTH_CLOSE_CODES = new Set([4401, 4403]);
 /** ... and with this one when the host of the room ended the session. */
 const SESSION_ENDED_CLOSE_CODE = 4410;
