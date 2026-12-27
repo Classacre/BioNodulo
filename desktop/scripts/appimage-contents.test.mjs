@@ -5,12 +5,13 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  RECORDED_LISTING,
+  checkAgainstRecorded,
   contentsList,
   describeLibraries,
   filesUnder,
   libraryFiles,
   licensesOf,
+  recordedLibraries,
   sourceOf,
 } from "./appimage-contents.mjs";
 import { readFileSync } from "node:fs";
@@ -99,6 +100,25 @@ test("a library of no package or without a text stops the build", () => {
   );
 });
 
+test("a library of the bundle that is not recorded stops the build, a recorded one that is gone does not", (t) => {
+  const warned = t.mock.method(console, "warn", () => {});
+  const bundle = libraryFiles(APPDIR);
+
+  // The package manager knows this one, so only the recorded names can miss it.
+  assert.throws(
+    () => checkAgainstRecorded(bundle, bundle.filter((file) => file !== "libpixbufloader-svg.so")),
+    /does not name[\s\S]*\n  libpixbufloader-svg\.so\n/
+  );
+  assert.equal(warned.mock.callCount(), 0);
+
+  checkAgainstRecorded(bundle, [...bundle, "libold.so.1"]);
+  assert.equal(warned.mock.callCount(), 1);
+  assert.match(warned.mock.calls[0].arguments[0], /not in the bundle:\n  libold\.so\.1$/);
+
+  checkAgainstRecorded(bundle, bundle);
+  assert.equal(warned.mock.callCount(), 1);
+});
+
 test("the licences and the address come out of the copyright text", () => {
   assert.deepEqual(licensesOf("License: LGPL-2.1+\nLicense: BSD-2-clause\nLicense: LGPL-2.1+\n"), ["LGPL-2.1+", "BSD-2-clause"]);
   assert.equal(sourceOf("Source: https://webkitgtk.org/\n", "", "x"), "https://webkitgtk.org/");
@@ -107,7 +127,7 @@ test("the licences and the address come out of the copyright text", () => {
 });
 
 test("the recorded listing names WebKitGTK and the libraries it opens", () => {
-  const recorded = libraryFiles(readFileSync(RECORDED_LISTING, "utf8").split("\n"));
+  const recorded = recordedLibraries();
   assert.ok(recorded.includes("libwebkit2gtk-4.1.so.0"));
   assert.ok(recorded.includes("libgtk-3.so.0"));
   assert.ok(recorded.length > 50, `${recorded.length} libraries recorded`);

@@ -61,7 +61,7 @@ class BaseNode(abc.ABC):
     REPLACED_BY: ClassVar[str] = ""
     MIGRATIONS: ClassVar[list[dict[str, Any]]] = []
     ENVIRONMENT: ClassVar[dict[str, Any]] = {}
-    # What the licence of the program this step starts forbids being paid for, as the end of "because ...";
+    # What the licence of the program this step starts forbids being paid for, as the end of "a program that ...";
     # empty for a step whose tools may be used for money. A run of such a step on BioNodulo's own paid cloud
     # would be BioNodulo selling the use of somebody else's program: the website refuses it, and the editor
     # says so before the run. On the computer of the person who runs it nothing changes: the licence is theirs

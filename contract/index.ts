@@ -375,7 +375,7 @@ export interface GpuNode {
 export interface NonCommercialNode {
   id: string;
   type: string;
-  /** Why, as the end of "because ..."; the NON_COMMERCIAL of the node's class. */
+  /** Why, as the end of "a program that ..."; the NON_COMMERCIAL of the node's class. */
   reason: string;
 }
 

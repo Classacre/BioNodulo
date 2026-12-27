@@ -4,14 +4,14 @@
 # bundle, where the AppDir does not exist yet, and asks the build machine for
 # the version, the licence and the copyright text of the package each name
 # belongs to. The step after the bundle reads the real AppDir instead, refuses
-# a library that belongs to no package or brings no text, and prints every
-# name that this file does not have: record those names here, then the list
-# inside the AppImage says the same as the AppImage.
+# a library that belongs to no package or brings no text, and one that this
+# file does not name: the list inside the AppImage comes from here and would
+# leave it out. The error prints those names; record them and build again.
 #
 # These names are the WebKitGTK stack that the bundler copies on Ubuntu 22.04.
 # They were written without a Linux build at hand -- the first Linux release
-# build prints the real list, and a name that is not on the build machine is
-# skipped with a warning rather than stopping the build.
+# build stops with the names that are missing here. A name that is not on the
+# build machine or not in the bundle is a warning.
 usr/lib/libwebkit2gtk-4.1.so.0
 usr/lib/libjavascriptcoregtk-4.1.so.0
 usr/lib/libgtk-3.so.0

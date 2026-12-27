@@ -68,12 +68,12 @@ class NonCommercialNode(ContractModel):
     model_config = example({
         "id": "editing",
         "type": "crispresso2",
-        "reason": "Edilytics allows CRISPResso2 for non-commercial research and academic purposes only, and the cloud of BioNodulo is paid for",
+        "reason": "the General Hospital Corporation licenses for non-commercial research or academic purposes only, and the cloud of BioNodulo is paid for",
     })
 
     id: str
     type: str
-    reason: str = Field(description='Why, as the end of "because ..."; the NON_COMMERCIAL of the node\'s class.')
+    reason: str = Field(description='Why, as the end of "a program that ..."; the NON_COMMERCIAL of the node\'s class.')
 
 
 class CloudRunValues(ContractModel):

@@ -17,8 +17,10 @@
  *
  * --listing reads the recorded library names of desktop/appimage-libraries.txt
  * instead of an AppDir, which is what the step before the bundle has, because
- * the AppDir is only built afterwards. --appdir reads the real AppDir of the
- * finished bundle and is the run that can refuse an unlisted library.
+ * the AppDir is only built afterwards. The list written then is the one that
+ * travels inside the AppImage, so --appdir, which reads the real AppDir of the
+ * finished bundle, stops the build when it holds a library whose name is not
+ * recorded.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -55,6 +57,12 @@ export function filesUnder(folder) {
   return readdirSync(folder, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile() || entry.isSymbolicLink())
     .map((entry) => path.relative(folder, path.join(entry.parentPath, entry.name)));
+}
+
+/** The library names a listing records; its comment lines are no names. */
+export function recordedLibraries(listing = RECORDED_LISTING) {
+  const lines = readFileSync(listing, "utf8").split("\n").map((line) => line.trim());
+  return libraryFiles(lines.filter((line) => !line.startsWith("#")));
 }
 
 /** The licences a Debian copyright text names, in the order they first appear. */
@@ -121,6 +129,22 @@ export function describeLibraries(files, ask, { strict = true } = {}) {
     );
   }
   return libraries;
+}
+
+/** Refuse a bundle that holds a library the recorded names, and so the list inside the AppImage, leave out. */
+export function checkAgainstRecorded(files, recorded) {
+  const unrecorded = files.filter((file) => !recorded.includes(file));
+  const gone = recorded.filter((file) => !files.includes(file));
+  if (gone.length) {
+    // The list says too much then, which hides nothing from anyone.
+    console.warn(`[appimage-contents] recorded, but not in the bundle:\n  ${gone.join("\n  ")}`);
+  }
+  if (unrecorded.length) {
+    throw new Error(
+      `The bundle holds libraries that desktop/${path.basename(RECORDED_LISTING)} does not name, so the list inside the ` +
+        `AppImage leaves them out:\n  ${unrecorded.join("\n  ")}\nAdd these names to that file and build again.`
+    );
+  }
 }
 
 const cell = (text) => String(text).replaceAll("|", "\\|").replaceAll("\n", " ");
@@ -199,10 +223,7 @@ function main(argv) {
     console.log("[appimage-contents] only the Linux build carries system libraries; nothing to write");
     return;
   }
-  const paths = appdir
-    ? filesUnder(appdir)
-    : readFileSync(listing, "utf8").split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
-  const files = libraryFiles(paths);
+  const files = appdir ? libraryFiles(filesUnder(appdir)) : recordedLibraries(listing);
   if (!files.length) throw new Error(`No library found in ${appdir ?? listing}; the layout of the bundle changed.`);
   if (!existsSync(path.join(out, "LICENSE"))) {
     throw new Error(`${out} holds no LICENSE: run prepare-backend.mjs first, or name the staged backend with --out.`);
@@ -212,22 +233,7 @@ function main(argv) {
   const where = path.join(out, LIST_NAME);
   writeFileSync(where, contentsList(libraries, { source: appdir ? "the AppDir of this build" : path.basename(listing) }));
   console.log(`[appimage-contents] ${libraries.length} system libraries -> ${where}`);
-  if (appdir && existsSync(RECORDED_LISTING)) {
-    // The step before the bundle has no AppDir and works from the recorded
-    // names. Say when they are no longer what the bundler copies, so the next
-    // commit records the list this build saw.
-    const recorded = new Set(libraryFiles(readFileSync(RECORDED_LISTING, "utf8").split("\n")));
-    const apart = [
-      ...files.filter((file) => !recorded.has(file)).map((file) => `+ ${file}`),
-      ...[...recorded].filter((file) => !files.includes(file)).map((file) => `- ${file}`),
-    ];
-    if (apart.length) {
-      console.log(
-        `[appimage-contents] ${path.relative(desktop, RECORDED_LISTING)} is no longer what the bundle holds:\n  ` +
-          `${apart.join("\n  ")}\n[appimage-contents] record these names, so the staged list says the same as the AppDir.`
-      );
-    }
-  }
+  if (appdir) checkAgainstRecorded(files, recordedLibraries());
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

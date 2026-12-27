@@ -1,7 +1,7 @@
 """CRISPResso2 may be used for research that is not paid for, so the cloud refuses it.
 
-Edilytics licenses CRISPResso2 for non-commercial research and academic
-purposes only. BioNodulo's cloud is paid for, so a run of that step there would
+The General Hospital Corporation licenses CRISPResso2 "for non-commercial
+research or academic purposes only". BioNodulo's cloud is paid for, so a run of that step there would
 be BioNodulo taking money for somebody else's program. The step keeps its place
 in the library and runs on the computer of whoever has it: the license is
 theirs, not BioNodulo's, and nothing of the local run changes here.
@@ -24,7 +24,7 @@ from bionodulo.workflow.validation import preflight_facts
 ROOT = Path(__file__).resolve().parents[2]
 NODE_TYPE = "crispresso2"
 EXPECTED_REASON = (
-    "Edilytics allows CRISPResso2 for non-commercial research and academic purposes only, "
+    "the General Hospital Corporation licenses for non-commercial research or academic purposes only, "
     "and the cloud of BioNodulo is paid for"
 )
 

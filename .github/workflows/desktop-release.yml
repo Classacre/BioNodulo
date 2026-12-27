@@ -252,12 +252,12 @@ jobs:
       # bundler copies GTK, WebKitGTK and the libraries those open into the
       # AppDir. The step before the bundle (beforeBundleCommand in
       # tauri.conf.json) wrote the recorded list into the staged backend; this
-      # one reads the AppDir that was really packed. A library that belongs to
-      # no package of the runner, or to one that brings no copyright text,
-      # fails this job, and the draft is never promoted: the Lesser GPL of
-      # WebKitGTK asks that whoever gets the AppImage is told what is in it and
-      # where that code comes from. The log names every library the recorded
-      # list does not have yet.
+      # one reads the AppDir that was really packed. A library that the recorded
+      # list does not name, that belongs to no package of the runner, or whose
+      # package brings no copyright text fails this job, and the draft is never
+      # promoted: the Lesser GPL of WebKitGTK asks that whoever gets the
+      # AppImage is told what is in it and where that code comes from. The error
+      # prints the names to add to desktop/appimage-libraries.txt.
       - name: List the system libraries the AppImage carries
         if: matrix.os == 'ubuntu-22.04'
         working-directory: desktop

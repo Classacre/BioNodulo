@@ -14,7 +14,7 @@ import type { ObjectInfo, ResolveReport, RunRecord, Workflow } from '../types';
 // so the refusal has them while the test looks.
 import '../features/runs/cloudRunTrouble';
 
-const REASON = 'allows CRISPResso2 for non-commercial research and academic purposes only, and the cloud of BioNodulo is paid for';
+const REASON = 'the General Hospital Corporation licenses for non-commercial research or academic purposes only, and the cloud of BioNodulo is paid for';
 
 const objectInfo: ObjectInfo = {
   reader: { id: 'reader', display_name: 'Reader', category: 'IO', return_types: ['FASTQ'], return_names: ['reads'] },

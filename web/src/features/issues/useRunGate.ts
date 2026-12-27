@@ -81,7 +81,7 @@ export interface NonCommercialStep {
   nodeId: string;
   /** What the step is called on the canvas. */
   title: string;
-  /** Why its program may not be paid for, as the end of "because ...". */
+  /** Why its program may not be paid for, as the end of "a program that ...". */
   reason: string;
 }
 

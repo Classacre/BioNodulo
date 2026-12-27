@@ -1975,7 +1975,7 @@
       "examples": [
         {
           "id": "editing",
-          "reason": "Edilytics allows CRISPResso2 for non-commercial research and academic purposes only, and the cloud of BioNodulo is paid for",
+          "reason": "the General Hospital Corporation licenses for non-commercial research or academic purposes only, and the cloud of BioNodulo is paid for",
           "type": "crispresso2"
         }
       ],
@@ -1985,7 +1985,7 @@
           "type": "string"
         },
         "reason": {
-          "description": "Why, as the end of \"because ...\"; the NON_COMMERCIAL of the node's class.",
+          "description": "Why, as the end of \"a program that ...\"; the NON_COMMERCIAL of the node's class.",
           "title": "Reason",
           "type": "string"
         },

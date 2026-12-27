@@ -356,3 +356,5 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - `BIONODULO_ACCOUNT_URL` does not reach the backend in the WSL2 mode. An app that is opened under another name than localhost gets no cloud account by itself.
 - With local execution on, the app cannot start a tunnel for a shared session.
 - There is no local execution on Windows on Arm.
+- The names in `desktop/appimage-libraries.txt` were written by hand, without a Linux build. The first Linux release stops with the
+  names that are missing; record them and build again. Until then nobody has seen `APPIMAGE_CONTENTS.md` with real versions.

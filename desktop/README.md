@@ -588,9 +588,11 @@ recorded names of `appimage-libraries.txt` and asks the build machine for the
 version, the license and the copyright text of the package each library belongs
 to. The Linux job of `desktop-release.yml` runs it again on the AppDir that was
 really packed (`--appdir`): a library that belongs to no package, or to one that
-brings no copyright text, fails that job before the draft is published, and
-every library the recorded file does not name is printed to be recorded. On
-Windows and macOS the script writes nothing.
+brings no copyright text, fails that job before the draft is published. So does
+a library the recorded file does not name, because the list inside the AppImage
+was made from that file: the error prints the names, record them and build again.
+A recorded name that the AppDir no longer holds is only a warning. On Windows and
+macOS the script writes nothing.
 
 The interpreter, `uv` and `cloudflared` are fetched by `prepare-python.mjs` and
 `prepare-cloudflared.mjs` and end up inside the installer. Each script holds a

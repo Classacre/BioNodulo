@@ -134,7 +134,8 @@ include the GPL and other copyleft licenses, terms of a vendor, limits to academ
 citation, and terms of a data set. Among those that need attention:
 
 - FastQC, MultiQC, BWA, Bowtie2, STAR, SPAdes and R are under versions of the GPL.
-- CRISPResso2, which the CRISPR template uses, may be used for non-commercial research or academic purposes only. The
+- CRISPResso2, which the CRISPR template uses, is licensed by The General Hospital Corporation
+  [for non-commercial research or academic purposes only](https://raw.githubusercontent.com/pinellolab/CRISPResso2/v2.3.4/LICENSE.txt). The
   cloud of BioNodulo is paid for, so it refuses a run that holds that step and says so before anything is charged; on
   your own computer the license is yours and the step runs as before.
 - Cell Ranger and other programs of a vendor are not supplied by BioNodulo. Bring your own
