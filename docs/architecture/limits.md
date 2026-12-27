@@ -7,8 +7,8 @@ plain. When you remove a limit, take its line out; when you find one, write it h
 
 - **Bypass reads declarations, not meaning.** A step whose first required port is not its data path, or whose first output is
   not what the main input turns into, passes the wrong thing on unless its class declares `BYPASS`.
-- A step that two loops side by side both reach goes to the one listed first and gets no value from the other. In rare cases the
-  order of the list also decides whether the workflow is refused.
+- A step that a loop and a Try/Catch side by side both reach goes to the loop and gets no value from the branch; of two
+  Try/Catch nodes side by side it goes to the one listed first. Two loops side by side are refused instead.
 - A Counter inside a subgraph starts again in every pass, because the state of a loop does not reach into a subgraph.
 - **The check compares the types of a link only where both ends name a kind of data it knows** (`bionodulo/workflow/link_types.py`): an
   annotation in the reads of an aligner is a warning. It says nothing where one end is a plain file, a text or JSON, nor between kinds

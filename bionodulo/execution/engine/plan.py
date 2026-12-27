@@ -27,6 +27,7 @@ from bionodulo.workflow.control_flow import (
     body_ordering_links,
     control_bodies,
     leaves_its_body,
+    meeting_step_text,
     own_result_text,
 )
 from bionodulo.workflow.graph import (
@@ -213,8 +214,12 @@ def build_execution_plan(
     if control.circled:
         message = f"Cycle detected involving nodes: {[node_id for node_id in all_nodes if node_id in control.circled]}"
         raise PlanError(message, announce=f"Cycle detected: {message}")
-    if control.own_results:
-        raise PlanError("; ".join(own_result_text(read, control) for read in control.own_results))
+    refused = [
+        *(own_result_text(read, control) for read in control.own_results),
+        *(meeting_step_text(meeting) for meeting in control.meeting_steps),
+    ]
+    if refused:
+        raise PlanError("; ".join(refused))
     owner_of = control.owner_of
     _refuse_unordered_nested_bodies(control, all_nodes, edges)
     nodes = {node_id: node for node_id, node in all_nodes.items() if node_id in control.outer}

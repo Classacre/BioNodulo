@@ -6,9 +6,11 @@ canvas happened to save it. Every shape here is planned in many such orders
 and must get one plan, and is run in four of them and must hand back the
 same values.
 
-What still follows the lists, and is not tested here: a step two loops side
-by side both reach, which of several last steps is the result of a loop
-without a result link, and two links into one input that takes one value.
+What still follows the lists, and is not tested here: a step two try/catch
+nodes side by side both reach, which of several last steps is the result of a
+loop without a result link, and two links into one input that takes one value.
+A step the passes of two loops side by side both feed is refused in every order
+(``test_a_step_fed_by_two_loops.py``).
 """
 
 from __future__ import annotations

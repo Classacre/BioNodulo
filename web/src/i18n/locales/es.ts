@@ -2448,6 +2448,7 @@ const es = {
     empty: 'Sin incidencias. Listo para ejecutar.',
     engine: '{{text}}',
     cycle: 'Conexión en círculo: {{nodes}}. Quita uno de los enlaces entre ellos.',
+    separateLoops: 'Aquí se juntan valores de las pasadas de estos bucles: {{loops}}. Los bucles no están uno dentro del otro, así que ninguna pasada tiene todos los valores. Enlaza un valor de la pasada del bucle exterior con el bucle interior, o enlaza con este paso la salida Results de uno de los bucles.',
     withdrawn: 'Este paso se ha retirado y puede no funcionar.',
     withdrawnFails: 'Este paso se ha retirado y siempre falla. La ejecución se detendrá aquí, salvo que el flujo de trabajo continúe tras un paso fallido.',
     withdrawnToo: 'Este paso se ha retirado por el mismo motivo.',

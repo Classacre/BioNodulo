@@ -155,8 +155,11 @@ Who owns a step:
   loop that only pulled it in as a source.
 - A source that only loops pulled in belongs to the outermost of them; of loops
   side by side to the one whose id sorts first.
-- A step that two control nodes side by side both reach by themselves goes to the
-  one listed first.
+- A step that a loop and a Try/Catch side by side both reach by themselves goes
+  to the loop, and of two Try/Catch nodes to the one listed first. Of two loops
+  side by side only one can be the owner, so a step that
+  would run is refused (below); where one of the loops is muted or bypassed, the
+  other one owns the step, and the step is skipped because of the empty link.
 
 What waits, and what is refused:
 
@@ -166,6 +169,13 @@ What waits, and what is refused:
   and name the output to use: `iteration` in a loop, `try` or `catch` in a
   branch. Another link into the same input makes up for it, unless the input
   gathers a list.
+- A step that the passes of two loops feed, of which neither is inside the other,
+  is refused (`meeting_steps` in `control_flow.py`): it would run in one loop
+  without the value of the other. Validation, plan and dry run name the step
+  where the loops meet, not those behind it, and the loops. Two ways out: link a
+  value of the outer loop's pass to the inner loop, which puts it inside, or read
+  the `results` of one loop. A step or a loop that is muted or bypassed is not
+  refused, nor is a source that both loops pull in.
 - Control nodes that each sit in the other's body are refused as a cycle.
 - A Try/Catch whose branch cannot be ordered fails before any of its steps runs.
   That is a fault of the wiring, not a failed attempt for the catch branch.

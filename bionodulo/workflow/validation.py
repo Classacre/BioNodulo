@@ -30,7 +30,8 @@ invalid_node_values        a node whose params, widgets or inputs is not an obje
 unknown_parameter          a ``{{name}}`` no workflow parameter defines
 cycle                      a cycle, in the graph or inside a control node's body (``node_ids``
                            names the nodes of one circle, in link order), or a step inside a loop
-                           that reads the results of that loop (without ``node_ids``)
+                           that reads the results of that loop or a step that two separate loops
+                           feed (both without ``node_ids``)
 missing_subgraph_workflow  a subgraph node without its embedded workflow
 invalid_subgraph_port      a subgraph port list that is malformed or names a missing node
 semantic_violation         a link that breaks a declared data contract
@@ -60,7 +61,12 @@ from typing import Any, NamedTuple
 from bionodulo.core.credentials import is_only_a_mask, redact_tree
 from bionodulo.core.older_inputs import held_values, in_two_words, is_empty, older_inputs, told
 from bionodulo.core.paths import plain_name_problem, printable_name
-from bionodulo.workflow.control_flow import body_ordering_links, control_result_inputs, own_result_text
+from bionodulo.workflow.control_flow import (
+    body_ordering_links,
+    control_result_inputs,
+    meeting_step_text,
+    own_result_text,
+)
 from bionodulo.workflow.graph import (
     EdgeRef,
     WorkflowGraph,
@@ -469,6 +475,8 @@ def _check_level(
     if fed_inputs is not None:
         for read in control.own_results:
             report.node(read.reader, "cycle", own_result_text(read, control))
+        for meeting in control.meeting_steps:
+            report.node(meeting.step, "cycle", meeting_step_text(meeting))
 
     # The list of steps starts with the nodes no control node reaches by
     # itself. A provider a loop pulled into its body is one of them: it is
