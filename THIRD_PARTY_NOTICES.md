@@ -16,6 +16,7 @@ under [Not settled](#not-settled).
 | --- | --- | --- |
 | Editor | React, React Flow (`@xyflow/react`), dagre, Jotai, i18next, Yjs, Fuse.js, html-to-image, Clerk, the MCP Apps SDK | `web/dist/third-party-licenses.md`, written by every build of the editor. It is part of the installer and of the hosted editor |
 | Desktop program | Tauri and the other Rust packages | `bionodulo/licenses/rust.md`, written when an installer is built and part of the installer |
+| System libraries of the Linux AppImage | WebKitGTK, GTK, GLib, GStreamer and what those open with them | `APPIMAGE_CONTENTS.md`, written by `desktop/scripts/appimage-contents.mjs` when the AppImage is built and part of it. It names every library with the package it came from, its version, its license and the address of its source code |
 | Backend | FastAPI, Pydantic, Uvicorn, SQLAlchemy, httpx, PyYAML, pycrdt, LiteLLM, pypdf, and Biopython under its own license | Not in the installer: the app fetches the packages that `pyproject.toml` names when it starts for the first time. A package brings its license in the folder `*.dist-info` of the environment |
 
 These Rust packages are under the Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/) and unmodified:
@@ -75,6 +76,7 @@ Python contains these libraries. The texts are in `bionodulo/licenses/python/`:
 | Terms of the EDAM ontology | Descriptions of steps, and the bio.tools catalogue | [EDAM](https://edamontology.org), by the EDAM contributors, licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | Skill pack of the assistant, unmodified | `bionodulo/ai/bundled_skills/feynman/` | [Feynman](https://github.com/companion-inc/feynman), Copyright (c) 2026 Companion, Inc. MIT License; the text is in the folder |
 | Most icons of the editor, some changed | `web/src/components/ui/Icon.tsx` | [Lucide](https://lucide.dev), Copyright (c) 2026 Lucide Icons and Contributors, ISC License; [Feather](https://feathericons.com), Copyright (c) 2013-present Cole Bemis, MIT License. Both texts: `bionodulo/licenses/lucide.txt` |
+| The two fonts of the editor, unmodified | `web/src/assets/fonts/inter-latin.woff2`, `web/src/assets/fonts/inter-latin-ext.woff2`, `web/src/assets/fonts/jetbrains-mono-latin.woff2`, `web/src/assets/fonts/jetbrains-mono-latin-ext.woff2`, declared in `web/src/styles/reset.css` | [Inter](https://github.com/rsms/inter), Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter); [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono). Both under the [SIL Open Font License, Version 1.1](https://openfontlicense.org), `bionodulo/licenses/fonts/inter.txt` and `bionodulo/licenses/fonts/jetbrains-mono.txt`. The files are the Latin subsets Google Fonts serves; the fonts are passed on with the app and are not sold on their own, and their reserved names are not used |
 | Address and public login of the UCSC database | `ucsc_db_connection.conf` | Published by the [UCSC Genome Browser](https://genome.ucsc.edu/goldenPath/help/mysql.html) for everybody. UCSC asks for no license for it and does not permit excessive use by programs |
 
 These helper scripts are BioNodulo's own: `beacon2_findings_to_json.py`, `canonicalize_vcf2bff.py`,
@@ -90,8 +92,7 @@ These helper scripts are BioNodulo's own: `beacon2_findings_to_json.py`, `canoni
 | `data/glori/` | Gene Expression Omnibus, sample GSM6432590 of series GSE210563, by the Yi Lab, Peking University (PMID 36302990). NCBI itself places no restrictions on the use or distribution of the data |
 | `data/egfp_u55762.fasta`, `data/insulin_nm000207.fasta`, `data/il12b_nm002187.fasta`, `data/luc_m15077.fasta`, `data/rbd_nc045512_22517_23185.fasta`, `data/wt1_nm000378.fasta` | NCBI records U55762, NM_000207, NM_002187, M15077, NC_045512 and NM_000378, with headers by BioNodulo. NCBI places no restrictions on the use or distribution of GenBank data |
 | `templates/data/mirna_seeds_hsa_top20.tsv` | Names and seeds after [miRBase](https://mirbase.org), public domain |
-| `data/constructs.tsv`, `data/samples.csv` | The repository [barnalab/persist](https://github.com/barnalab/persist), for the GEO series GSE173083. See [Not settled](#not-settled) |
-| `data/hsapiens_codon_usage.tsv` | The [Codon Usage Database](https://www.kazusa.or.jp/codon/) of the Kazusa DNA Research Institute. See [Not settled](#not-settled) |
+| `data/hsapiens_codon_usage.tsv` | Counted by BioNodulo from the [Consensus CDS](https://www.ncbi.nlm.nih.gov/projects/CCDS/CcdsBrowse.cgi) nucleotide set of NCBI, release 24 for GRCh38.p14 (`CCDS_nucleotide.20221027.fna.gz`, 35,572 coding sequences). NCBI itself places no restrictions on the use or distribution of the data. Pujar et al., Nucleic Acids Research 2018, doi:10.1093/nar/gkx1031 |
 
 These example data are BioNodulo's own: `templates/data/smoke/`, `templates/data/deseq2_gene_sets.json` and
 `templates/data/deseq2_airway_example_gene_sets.json`. `templates/data/accession_manifest.tsv` and
@@ -99,13 +100,8 @@ These example data are BioNodulo's own: `templates/data/smoke/`, `templates/data
 
 ## Not settled
 
-- **PERSIST tables** (`data/constructs.tsv`, `data/samples.csv`): their repository names no license.
-- **Codon table** (`data/hsapiens_codon_usage.tsv`, and the same numbers in the codon design steps): the Kazusa institute
-  does not allow its contents to be copied without permission, and none is on record here.
 - **OpenVaccine data**: the file is the one of the GitHub repository under the MIT License; the Kaggle page of the same
   contest allows no commercial use and no passing on.
-- **Linux AppImage**: it packs system libraries of Ubuntu 22.04, among them WebKitGTK, which is partly under the LGPL. They are not
-  listed here, and their texts and a way to their source are missing.
 - **React Flow**: the MIT License sets no limit here, but its makers ask that only subscribers hide their label, and the
   editor hides it.
 
@@ -118,8 +114,9 @@ These are not in the installer. They come from their own servers, under their ow
 - the Microsoft Edge WebView2 Runtime, from Microsoft, when Windows does not have it;
 - Pixi, and the tools of a workflow, when a run needs them;
 - an Ubuntu image, for local execution on Windows;
-- the fonts Inter and JetBrains Mono, from Google Fonts, when the editor opens. Google then receives the IP address of the
-  computer;
+- the two PERSIST tables of the ROBUST Designer template (the construct panel and the sample sheet), from the repository
+  [barnalab/persist](https://github.com/barnalab/persist) for the GEO series GSE173083, when a run needs them. That
+  repository names no license, so the app does not pass the files on;
 - example data of the templates, from the servers of their publishers (`bionodulo/manager/example_data.py` names each address).
   The airway example comes from [bioconnector/workshops](https://github.com/bioconnector/workshops) under CC BY-NC-SA 4.0, which
   does not permit commercial use;
@@ -137,7 +134,10 @@ include the GPL and other copyleft licenses, terms of a vendor, limits to academ
 citation, and terms of a data set. Among those that need attention:
 
 - FastQC, MultiQC, BWA, Bowtie2, STAR, SPAdes and R are under versions of the GPL.
-- CRISPResso2, which the CRISPR template uses, may be used for non-commercial research or academic purposes only.
+- CRISPResso2, which the CRISPR template uses, is licensed by The General Hospital Corporation
+  [for non-commercial research or academic purposes only](https://raw.githubusercontent.com/pinellolab/CRISPResso2/v2.3.4/LICENSE.txt). The
+  cloud of BioNodulo is paid for, so it refuses a run that holds that step and says so before anything is charged; on
+  your own computer the license is yours and the step runs as before.
 - Cell Ranger and other programs of a vendor are not supplied by BioNodulo. Bring your own
   copy and license.
 - Packages of R, Bioconductor and conda have terms of their own, some with a duty to cite or to

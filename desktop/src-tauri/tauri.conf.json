@@ -4,6 +4,7 @@
   "version": "0.1.1-alpha.10",
   "identifier": "com.bionodulo.desktop",
   "build": {
+    "beforeBundleCommand": "node scripts/appimage-contents.mjs",
     "frontendDist": [
       "../frontend/error.html",
       "../frontend/error.js",

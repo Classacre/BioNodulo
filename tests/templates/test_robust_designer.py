@@ -101,6 +101,12 @@ def _miniature(workflow: dict[str, Any], smoke_fasta: Path) -> dict[str, Any]:
             node["params"]["ablation_weights"] = ""
         if node["id"] in HEAVY_PHASES:
             node.setdefault("meta", {})["muted"] = True
+        # The construct panel is fetched from the PERSIST repository when a run
+        # needs it (bionodulo/manager/example_data.py). Its only reader is phase
+        # e3, which is muted here, so the input is muted too: a test may not
+        # reach the network.
+        if node["id"] == "constructs_in":
+            node.setdefault("meta", {})["muted"] = True
 
     for _, node in _iter_nodes(miniature):
         if node.get("type") == "while_loop":

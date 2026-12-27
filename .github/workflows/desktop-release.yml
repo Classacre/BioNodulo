@@ -248,6 +248,35 @@ jobs:
           includeUpdaterJson: false
           args: ${{ matrix.args }}
 
+      # The AppImage runs on other distributions than this runner, so the
+      # bundler copies GTK, WebKitGTK and the libraries those open into the
+      # AppDir. The step before the bundle (beforeBundleCommand in
+      # tauri.conf.json) wrote the recorded list into the staged backend; this
+      # one reads the AppDir that was really packed. A library that the recorded
+      # list does not name, that belongs to no package of the runner, or whose
+      # package brings no copyright text fails this job, and the draft is never
+      # promoted: the Lesser GPL of WebKitGTK asks that whoever gets the
+      # AppImage is told what is in it and where that code comes from. The error
+      # prints the names to add to desktop/appimage-libraries.txt.
+      - name: List the system libraries the AppImage carries
+        if: matrix.os == 'ubuntu-22.04'
+        working-directory: desktop
+        run: |
+          set -euo pipefail
+          appdir=$(find src-tauri/target -maxdepth 6 -type d -name '*.AppDir' | head -n 1)
+          if [ -z "$appdir" ]; then
+            echo "No AppDir under src-tauri/target: the bundler's layout changed." >&2
+            exit 1
+          fi
+          node scripts/appimage-contents.mjs --appdir "$appdir"
+      - name: Keep the list of the AppImage's libraries with the run
+        if: matrix.os == 'ubuntu-22.04'
+        uses: actions/upload-artifact@v4
+        with:
+          name: appimage-contents
+          path: desktop/assets/bionodulo-backend/APPIMAGE_CONTENTS.md
+          if-no-files-found: error
+
   publish-updater:
     needs: build
     # Without a rule on this GitHub environment the job runs at once. A required

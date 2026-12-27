@@ -57,7 +57,12 @@ samtools alone, and the version of pixi stands in both repositories.
 **Before it starts.** `bionodulo/workflow/cloud_files.py` alone decides which files the machine would not have. Validate answers them as
 `preflight.cloud_missing_files`, and the website refuses the run with 422 `files_missing`, before anything is paid for. The editor
 collects what to upload with `web/src/utils/workflowFiles.ts`; `tests/fixtures/cloud_file_cases.json` runs on both sides. A file inside
-a longer text is named and not uploaded, because the worker replaces whole texts only. Prices and limits come from `POST
+a longer text is named and not uploaded, because the worker replaces whole texts only. A step whose program may be used for research
+nobody pays for (`NON_COMMERCIAL` of its class) is answered as `preflight.non_commercial_nodes`, and the website refuses the run with
+422 `license_forbids_paid_run`; the editor says the same sentence before the press leaves the machine
+(`features/issues/useRunGate.ts`, `passesLicenseGate`). All three leave out a muted or bypassed step, and read those flags only where
+the engine does (`node_flag`: under `ui` and `meta`), because a step with the flag anywhere else runs. A local run is
+not touched: that license is the person's own. Prices and limits come from `POST
 /api/billing/estimate`; the constants in the editor are the copy for being offline.
 
 **While it runs.** The website keeps what the worker posts. The editor asks `GET /api/runs/{id}/events` for what follows the last event

@@ -10,12 +10,14 @@ import { cloudAccount } from '../../auth/authStorage';
 import i18n from '../../i18n';
 import '../../i18n/locales/en-surfaces/accountNotices';
 import '../../i18n/locales/en-surfaces/formerAccountRun';
+import '../../i18n/locales/en-surfaces/nonCommercialSteps';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
 import { accountUrlFrom } from '../../utils/accountUrl';
 import { openExternal } from '../../utils/links';
 import { cloudTrouble } from '../cloudRuns/accountNotices';
+import type { NonCommercialStep } from '../issues/useRunGate';
 
 /**
  * Why the desktop's Run on Cloud did not start, in the words the Account panel
@@ -34,6 +36,21 @@ export function accountTrouble(error: unknown): string | null {
   // Nobody is signed in any more: the error asks to sign in.
   if (error.status === 401) return cloudAccount() ? i18n.t('accountNotices.refused') : null;
   return cloudTrouble(error) === 'noTeam' ? i18n.t('accountNotices.noTeam') : null;
+}
+
+/**
+ * Says that the cloud will not run this workflow, because a step of it starts a
+ * program that may be used for research nobody pays for. BioNodulo's cloud is
+ * paid for, so a run there would be BioNodulo taking money for somebody else's
+ * program; on the person's own computer the step runs as it always did. The
+ * website refuses such a submission too (useRunGate.ts, passesLicenseGate).
+ */
+export function tellNonCommercialSteps(steps: readonly NonCommercialStep[]): void {
+  const names = steps.map(step => step.title).join(', ');
+  toast.error(i18n.t('nonCommercialSteps.title'), {
+    message: i18n.t('nonCommercialSteps.message', { count: steps.length, names, reason: steps[0].reason }),
+    duration: 0,
+  });
 }
 
 /** The website started the run, and the account was changed before its answer came. Returns the line for the console. */

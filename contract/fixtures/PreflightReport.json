@@ -18,6 +18,7 @@
       "report"
     ],
     "gpu_nodes": [],
+    "non_commercial_nodes": [],
     "requires_gpu": false,
     "reserved_node_types": []
   },

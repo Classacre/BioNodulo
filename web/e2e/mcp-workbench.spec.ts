@@ -349,11 +349,15 @@ test('production MCP resource loads dynamic App canvas assets from the asset ori
   page.on('requestfailed', request => { if (isAsset(new URL(request.url()))) assetFailures.push(request.url()); });
   page.on('response', response => { const url = new URL(response.url()); if (isAsset(url) && !response.ok()) assetFailures.push(`${url.href}: ${response.status()}`); if (isAsset(url) && url.pathname.endsWith('.css') && response.ok()) loadedStyles.push(url.href); });
   await page.route(url => url.origin === hostOrigin && isAsset(url), route => route.fulfill({ status: 404, body: 'MCP host has no app assets' }));
-  await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
   const f = await fixture(page, { assetOrigin });
   expect(f.resourceHtml).not.toMatch(/<base\b/i);
   await expect(f.app.locator('.react-flow__edge')).toHaveCount(1);
   await expect(f.app.locator('.react-flow__pane')).toHaveCSS('position', 'absolute');
+  // The editor's own font arrives from there as well, and the browser can read it.
+  const faces = () => f.app.locator('html').evaluate(html => [...html.ownerDocument.fonts]
+    .map(face => `${face.family.replace(/["']/g, '')} ${face.status}`));
+  await expect.poll(faces).toContain('Inter loaded');
+  expect((await faces()).filter(face => face.endsWith(' error'))).toEqual([]);
   expect(hostAssets).toEqual([]);
   expect(assetFailures).toEqual([]);
   expect(loadedStyles.some(url => new URL(url).origin === assetOrigin)).toBe(true);
