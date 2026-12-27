@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RunRecord } from '../types';
-import { deriveLatestPreviews, parseDelimitedPreview, previewKindForPath, previewUrl } from '../utils/nodePreview';
+import { parseDelimitedPreview } from '../utils/fileHead';
+import { deriveLatestPreviews, previewKindForPath, previewUrl } from '../utils/nodePreview';
 
 describe('previewKindForPath', () => {
   it('detects images', () => {

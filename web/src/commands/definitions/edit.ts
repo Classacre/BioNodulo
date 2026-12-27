@@ -14,6 +14,15 @@ export function isSettledInspectorField(field: HTMLElement): boolean {
   return field.closest('.inspector-param') !== null && field.closest('[data-pending]') === null;
 }
 
+/**
+ * A title that is open for renaming and still reads as it did: a new frame
+ * opens its own by itself, and Ctrl+Z then takes the frame back.
+ */
+const isUntouchedTitle = (field: HTMLElement) => field instanceof HTMLInputElement
+  && field.classList.contains('bio-title-input') && field.value === field.defaultValue;
+
+const leavesUndoToWorkflow = (field: HTMLElement) => isSettledInspectorField(field) || isUntouchedTitle(field);
+
 export const EDIT_COMMANDS: Command[] = [
   {
     id: 'edit.bulkParams',
@@ -36,7 +45,7 @@ export const EDIT_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.Edit,
     defaultBinding: 'Mod+Z',
     scope: 'canvas',
-    allowInInputs: isSettledInspectorField,
+    allowInInputs: leavesUndoToWorkflow,
     enabled: ctx => ctx.services.canUndo(),
     run: ctx => ctx.services.undo(),
   },
@@ -46,7 +55,7 @@ export const EDIT_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.Edit,
     defaultBinding: 'Mod+Y',
     scope: 'canvas',
-    allowInInputs: isSettledInspectorField,
+    allowInInputs: leavesUndoToWorkflow,
     enabled: ctx => ctx.services.canRedo(),
     run: ctx => ctx.services.redo(),
   },
@@ -58,7 +67,7 @@ export const EDIT_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.Edit,
     defaultBinding: 'Mod+Shift+Z',
     scope: 'canvas',
-    allowInInputs: isSettledInspectorField,
+    allowInInputs: leavesUndoToWorkflow,
     palette: false,
     enabled: ctx => ctx.services.canRedo(),
     run: ctx => ctx.services.redo(),

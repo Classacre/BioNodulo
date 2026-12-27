@@ -84,8 +84,10 @@ def test_a_preview_runs_on_an_origin_of_its_own(client: TestClient, name: str) -
     assert response.status_code == 200
     _assert_sandboxed(response)
     assert response.content == FILES[name]
-    # Windows reads some of these types from the registry, so none is written out here.
-    expected = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    # Any text that is no page is sent as plain text (test_results_are_visible.py). Windows
+    # reads some of the other types from the registry, so none is written out here.
+    expected = "text/plain" if name in {"table.csv", "notes.txt", "unknown.zzz"} else mimetypes.guess_type(name)[0]
+    assert expected is not None
     assert response.headers["content-type"].startswith(expected)
 
 

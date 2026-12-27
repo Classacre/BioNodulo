@@ -22,21 +22,21 @@ import '../../styles/ux/ports.css';
 import { memo, useContext, useEffect, useRef, type CSSProperties } from 'react';
 import { Handle, Position, NodeResizer, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
-import { useAtomValue } from 'jotai';
-import { nodeStatusAtomFamily } from '../../state/runs';
+import { atom, useAtom, useAtomValue } from 'jotai';
+import { canvasRunAtom, nodeStatusAtomFamily } from '../../state/runs';
+import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
 import { NODE_HEADER_H, NODE_PIN_H } from '../../utils/nodeLayout';
 import Icon from '../ui/Icon';
 import type { GraphNode } from './canvasModel';
 import { BioNodeActionsContext } from './bioNodeActions';
 import InlineTitle from './InlineTitle';
 import NodeWidgets from './NodeWidgets';
-import NodePreview, { CloudNodePreviewMenu } from './NodePreview';
+import CloudNodePreviewMenu from './CloudNodePreviewMenu';
 import NodeDownloadBar from './NodeDownloadBar';
 import { isGeneratedRegistryNodeId } from '../../utils/registryNodes';
 import { sameParamLayers } from '../../utils/paramVisibility';
 import { portColorVars, textColorOn } from '../../utils/typeColors';
 import NodeRunBadge from '../../features/runFeedback/NodeRunBadge';
-import NodeRunResult from '../../features/runFeedback/NodeRunResult';
 import NodeIssueMark, { useNodeIssueInputs } from '../../features/issues/NodeIssueMark';
 import { portLabel, usePortColumns } from './portLabels';
 
@@ -220,11 +220,7 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
           <NodeWidgets nodeId={id} meta={g.meta} params={g.params} linked={g.linkedParams}
             layers={g.paramLayers} expanded={g.paramsExpanded} />
         )}
-        <NodeRunResult nodeId={g.id} />
-        {/* Inline run-output preview (image / mini-table / chip). Subscribes
-            to the previews atom itself, so the memoized node does not
-            re-render when run history changes; the node auto-sizes to fit. */}
-        <NodePreview nodeId={g.id} />
+        <LoadedResults viewId={id} nodeId={g.id} />
         </>
       ) : g.collapsed && !g.visualOnly ? (
         // Collapsed: keep handles for every port, pinned to header centre.
@@ -266,6 +262,23 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
       ) : null}
     </div>
   );
+}
+
+type ResultsPart = typeof import('./NodeResults');
+
+/** The code that shows results. Every step shares it, and it stays once it is there. */
+const resultsPartAtom = atom<ResultsPart | null>(null);
+const hasRunAtom = atom(get => get(canvasRunAtom) !== null);
+
+/** What the last run left on the step; loaded when the workflow on screen has a run. */
+function LoadedResults(props: { viewId: string; nodeId: string }) {
+  const hasRun = useAtomValue(hasRunAtom);
+  const [part, setPart] = useAtom(resultsPartAtom);
+  const wanted = hasRun && !part;
+  useEffect(() => {
+    if (wanted) void import('./NodeResults').then(setPart, notifyCodeLoadFailure);
+  }, [wanted, setPart]);
+  return part && <part.default {...props} />;
 }
 
 /** The linked parameters that are not port rows already, with their types. */

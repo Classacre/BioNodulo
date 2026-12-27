@@ -9,6 +9,9 @@ export default addSurfaceStrings({
     closeTabsLeft: 'Close tabs to left',
     closeTabsRight: 'Close tabs to right',
     menuLabel: 'Actions for {{name}}',
+    closedOne: '“{{name}}” is closed',
+    closedRunGoesOn: 'Its run goes on.',
+    reopen: 'Reopen',
     closedMany_one: 'Closed {{count}} tab',
     closedMany_other: 'Closed {{count}} tabs',
     close: {

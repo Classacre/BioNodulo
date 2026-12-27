@@ -22,6 +22,7 @@ import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
 import { readOpenWorkflowRecord, readOpenWorkflows, writeOpenWorkflows } from '../../state/openWorkflows';
 import type { Workflow } from '../../types';
+import { distinctWorkflowName } from '../../utils/workflowNaming';
 import {
   clearCloudDrafts, CloudSaveQueue, cloudDraftsKey, cloudScopeId, readCloudDrafts, SIGNED_OUT_SCOPE, writeCloudDrafts,
   type CloudSaveHost, type CloudSaveStates, type ParkedQueue,
@@ -494,7 +495,11 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   // swaps in the real id while keeping any edits made in the meantime.
   const newCloudWorkflow = useCallback(async () => {
     if (!editorMode || !queue.alive()) return;
-    const placeholder: OpenWorkflow = { ...emptyWorkflow(), cloudPending: true, cloudRequestId: createRequestId() };
+    const blank = emptyWorkflow();
+    const placeholder: OpenWorkflow = {
+      ...blank, name: distinctWorkflowName(blank.name, current.current.map(open => open.name || '')),
+      cloudPending: true, cloudRequestId: createRequestId(),
+    };
     // A fast POST can settle before React commits the placeholder render.
     // Preserve its selection when the partial-restore fallback records its ID.
     activeId.current = placeholder.id;
@@ -504,7 +509,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
       return [...prev, placeholder];
     });
     await queue.create(placeholder);
-  }, [editorMode, queue, activeId, setWorkflows, setActiveIndex]);
+  }, [editorMode, queue, activeId, current, setWorkflows, setActiveIndex]);
 
   /**
    * The row's content replaces the tab's, whatever the tab held. The tab's

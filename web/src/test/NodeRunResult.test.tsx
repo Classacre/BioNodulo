@@ -73,11 +73,17 @@ describe('NodeRunResult', () => {
     expect(store.get(nodeLogsTargetAtom)).toBe('a');
   });
 
-  it('shows a file as a chip that copies the path when the run has no preview', () => {
-    setup({ node_id: 'a', status: 'completed' }, { report: '/runs/r1/a/report.html' });
-    const chip = screen.getByRole('button', { name: 'report.html' });
-    fireEvent.click(chip);
+  it('opens a file also when the step shows no preview of it, and copies its path from a sign of its own', () => {
+    const { store } = setup({ node_id: 'a', status: 'completed' }, { report: '/runs/r1/a/report.html' });
+    fireEvent.click(screen.getByRole('button', { name: 'report.html' }));
+    expect(writeText).not.toHaveBeenCalled();
+    expect(store.get(htmlPreviewStateAtom)).toEqual({
+      src: '/api/previews/r1/a?path=%2Fruns%2Fr1%2Fa%2Freport.html', filename: 'report.html', path: '/runs/r1/a/report.html',
+    });
+    const copy = screen.getByRole('button', { name: 'Copy /runs/r1/a/report.html' });
+    fireEvent.click(copy);
     expect(writeText).toHaveBeenCalledWith('/runs/r1/a/report.html');
+    expect(copy).toHaveAttribute('title', 'Copied');
   });
 
   it('opens the preview lightbox from a file chip when the run has a preview', () => {
@@ -87,17 +93,16 @@ describe('NodeRunResult', () => {
     expect(store.get(htmlPreviewStateAtom)).toBeNull();
   });
 
-  it('opens the preview only from the chip of the file it shows, and copies the other file', () => {
+  it('opens from each chip the file it names', () => {
     const { store } = setup(
       { node_id: 'a', status: 'completed' },
       { report: '/runs/r1/a/report.html', table: '/runs/r1/a/data.csv' },
       { previews: { a: '/runs/r1/a/report.html' } },
     );
     const data = screen.getByRole('button', { name: 'data.csv' });
-    expect(data.getAttribute('title')).toBe('Copy /runs/r1/a/data.csv');
+    expect(data.getAttribute('title')).toBe('Open preview of /runs/r1/a/data.csv');
     fireEvent.click(data);
-    expect(writeText).toHaveBeenCalledWith('/runs/r1/a/data.csv');
-    expect(store.get(htmlPreviewStateAtom)).toBeNull();
+    expect(store.get(htmlPreviewStateAtom)).toMatchObject({ filename: 'data.csv', path: '/runs/r1/a/data.csv' });
 
     const report = screen.getByRole('button', { name: 'report.html' });
     expect(report.getAttribute('title')).toBe('Open preview of /runs/r1/a/report.html');
@@ -123,7 +128,7 @@ describe('NodeRunResult', () => {
     const { container } = setup({ node_id: 'a', status: 'completed' }, { value: 'x' }, { editedParams: { v: 2 } });
     const block = container.querySelector('.node-run-result') as HTMLElement;
     expect(block.dataset.stale).toBe('true');
-    expect(block.getAttribute('title')).toBe('From the last run');
+    expect(block.getAttribute('title')).toBe('Made before your last change. Run again to bring it up to date.');
   });
 
   it('takes no space when there is nothing to show', () => {

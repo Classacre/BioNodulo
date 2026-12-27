@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import operator
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Callable
 
@@ -22,6 +23,18 @@ from .adapter import (
     validate_choice,
 )
 from .table_rows import Row
+
+
+# Columns a message names: a wide table would fill the step with its header.
+_NAMED_COLUMNS = 12
+
+
+def _no_such_column(column: str, columns: Sequence[str]) -> str:
+    """What to tell somebody who named *column* for a table with *columns*: the names it has, as they are written."""
+    has = ", ".join(columns[:_NAMED_COLUMNS])
+    if len(columns) > _NAMED_COLUMNS:
+        has += f" and {len(columns) - _NAMED_COLUMNS} more"
+    return f"Column {column!r} not found in table. The table has: {has}"
 
 
 FILTER_OPERATORS = (
@@ -152,11 +165,11 @@ class FilterRowsNode(PythonDataTransformNode):
         fieldnames = whole.columns
         column = str(kwargs["column"]).strip()
         if column not in fieldnames:
-            raise ValueError(f"Column {column!r} not found in table")
+            raise ValueError(_no_such_column(column, fieldnames))
         column_2 = str(kwargs.get("column_2", "") or "").strip()
         operator_2 = str(kwargs.get("operator_2", "") or "")
         if operator_2 and column_2 not in fieldnames:
-            raise ValueError(f"Column {column_2!r} not found in table")
+            raise ValueError(_no_such_column(column_2, fieldnames))
 
         logical_op = str(kwargs.get("logical_op", "AND") or "AND")
         case_sensitive = bool(kwargs.get("case_sensitive", True))

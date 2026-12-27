@@ -18,7 +18,7 @@
 // not store. A number or JSON text that does not parse stays as typed, with a
 // message under the field, and nothing is committed until it is fixed. An
 // empty required text, path or number field says "Required" as its
-// placeholder, an open required choice says "Choose a value", and once an edit
+// placeholder (not a text whose declared default is empty), an open required choice says "Choose a value", and once an edit
 // has left one empty it has the red edge of a field in error
 // (requiredParamUnset).
 //
@@ -44,7 +44,7 @@ import {
 } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
 import { isBlankValue, requiredParamUnset, severalText, stepNumber, validateNumber, validateSeveral } from '../../utils/paramValidation';
-import FileParamControl, { isFileParamSpec } from './FileParamControl';
+import FileParamControl, { isFileParamSpec, typedPath } from './FileParamControl';
 import { labelOnOwnRow, useParamField } from './paramField';
 import SecretField from './SecretField';
 
@@ -154,7 +154,10 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
   );
   // An emptied number goes back to the default; emptied text is stored empty.
   const typed = isNumberField && isBlankValue(local) ? undefined : local;
-  const markRequired = !optional && isBlankValue(spec.default);
+  // Text with a declared default of "" may stay empty (a filter compares with
+  // nothing); the path of a file may not. Issues has the same rule (graphChecks.ts).
+  const mayBeEmpty = spec.type === 'STRING' && choices.length === 0 && spec.default === '' && !isFileParamSpec(spec);
+  const markRequired = !optional && !mayBeEmpty && isBlankValue(spec.default);
   const missing = markRequired && settled && !error && requiredParamUnset({ required: true, linked: false, value: typed, spec });
   const invalidProps = {
     ...(error || missing ? { 'aria-invalid': true } as const : {}),
@@ -393,8 +396,12 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
 
   // Multiline strings need a textarea: text inputs strip line breaks even when
   // the user only focuses the field.
-  const textValue = (target: HTMLInputElement | HTMLTextAreaElement) => (
-    optional && spec.default !== '' && target.value === '' ? undefined : target.value);
+  const textValue = (target: HTMLInputElement | HTMLTextAreaElement) => {
+    const text = isFileParamSpec(spec) ? typedPath(target.value) : target.value;
+    // Shown without its quotes also where the stored path is the same one.
+    if (text !== target.value) setLocal(text);
+    return optional && spec.default !== '' && text === '' ? undefined : text;
+  };
   const stringProps = {
     ...requiredProps,
     ...invalidProps,

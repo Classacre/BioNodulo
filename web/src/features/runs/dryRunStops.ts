@@ -6,6 +6,7 @@ import i18n from '../../i18n';
 import { appendLog } from '../../state/logs';
 import { runFeedback } from '../runFeedback/runFeedback';
 import '../../i18n/locales/en-surfaces/dryRunStops';
+import '../../i18n/locales/en-surfaces/runFeedback';
 
 /** Steps the message names before it only counts them. */
 const NAMED_STEPS = 3;

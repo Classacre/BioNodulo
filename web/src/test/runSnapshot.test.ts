@@ -3,8 +3,9 @@ import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '../i18n';
 import { PROGRESS_DELAY_MS, runFeedback } from '../features/runFeedback/runFeedback';
-import { nodeResultAtomFamily, workflowParamsHashes } from '../features/runFeedback/runResults';
+import { nodeResultAtomFamily, workflowLinksHashes, workflowParamsHashes } from '../features/runFeedback/runResults';
 import { bindRunEvents } from '../features/runs/bindRunEvents';
+import { readRun } from '../features/runs/storedRun';
 import { ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
 import { activeRunAtom, pickActiveRun } from '../features/runs/runProgress';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
@@ -76,6 +77,37 @@ afterEach(() => {
   runFeedback.reset();
   dismissAllNotifications();
   vi.useRealTimers();
+});
+
+describe('the record of a run whose workflow a program sent', () => {
+  const link = { id: 'l', from: { node: 'a', output: 'o' }, to: { node: 'b', input: 'i' } };
+  const linked = { ...workflow, edges: [link] } as unknown as Workflow;
+  const ended = async (sent: unknown) => {
+    setRuns([record({ run_id: 'r', workflow_id: 'wf' })]);
+    runFeedback.onRunEvent('queue_start', { run_id: 'r' });
+    routes['/api/runs/r'] = { run_id: 'r', status: 'completed', workflow_id: 'wf', workflow: sent, result: { node_results: { a: { status: 'completed', outputs: { value: 7 } } } } };
+    await readRun('r');
+    expect(run('r')).toMatchObject({ status: 'completed', node_outputs: { a: { value: 7 } } });
+    expect(runFeedback.unfinishedRunIds()).not.toContain('r');
+    return run('r')!;
+  };
+
+  it('is applied, and compared with the open workflow, when its links are in the flat form', async () => {
+    const flat = await ended({ ...workflow, edges: [{ from_node: 'a', from_output: 'o', to_node: 'b', to_input: 'i' }] });
+    expect(flat.node_links_hash).toEqual(workflowLinksHashes(linked));
+    store.set(canvasRunScopeAtom, { workflow: linked, editorMode: false, cloudSources: new Map() });
+    expect(store.get(nodeResultAtomFamily('a'))).toMatchObject({ outputs: { value: 7 }, stale: false });
+  });
+
+  it('is applied without a word about the links when one of them cannot be read', async () => {
+    const half = await ended({ ...workflow, edges: [link, { from_node: 'a' }] });
+    expect(half.node_params_hash).toEqual(workflowParamsHashes(workflow));
+    expect(half.node_links_hash).toBeUndefined();
+  });
+
+  it('is applied without fingerprints when its workflow is no workflow', async () => {
+    expect((await ended({ ...workflow, nodes: [null] })).node_params_hash).toBeUndefined();
+  });
 });
 
 describe('the snapshot when the page is loaded during a run', () => {

@@ -69,8 +69,10 @@ function TitleField({ nodeId, title, where = 'canvas', onCommit }: Omit<InlineTi
   const finish = (keep: boolean) => {
     if (settled.current) return;
     settled.current = true;
-    const value = inputRef.current?.value.trim() ?? latest.current.title;
-    if (keep && value !== latest.current.title) latest.current.onCommit(value);
+    const field = inputRef.current;
+    const value = field?.value.trim() ?? latest.current.title;
+    // A text nobody changed is no new title, also when an undo changed the title under it.
+    if (keep && field?.value !== field?.defaultValue && value !== latest.current.title) latest.current.onCommit(value);
     stopTitleEdit(nodeId, where);
   };
 
