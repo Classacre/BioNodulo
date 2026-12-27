@@ -84,7 +84,7 @@ export default addSurfaceStrings({
     cache: {
       enableCache: 'Enable cache',
       enableCacheDescription: 'Cache workflow node results between runs',
-      clearCacheDescription: 'Delete all cached execution results',
+      clearCacheDescription: 'Deletes all stored results. The next run does everything again and downloads files from web addresses again, large ones too.',
       serverUnreachable: 'Server unreachable',
     },
     localExecution: {

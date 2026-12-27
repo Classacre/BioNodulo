@@ -29,12 +29,19 @@ function editor<K extends keyof CommandServices>(name: K): CommandServices[K] {
 }
 
 /** Subscribes to the run list only while the comparison is open. */
-function OutputDiff({ args, onClose }: { args?: ModalArgs['outputDiff']; onClose: () => void }) {
+function OutputDiff({ args, workflowId, objectInfo, onClose }: {
+  args?: ModalArgs['outputDiff']; workflowId?: string; objectInfo: ObjectInfo; onClose: () => void;
+}) {
   const listed = useRuns();
   const older = useOlderRuns();
   const runs = useMemo(() => [...listed, ...older], [listed, older]);
   const Modal = MODALS.outputDiff.component;
-  return <Modal runs={runs} initialLeftRunId={args?.leftRunId} initialRightRunId={args?.rightRunId} onClose={onClose} />;
+  return (
+    <Modal
+      runs={runs} openWorkflowId={workflowId} objectInfo={objectInfo}
+      initialLeftRunId={args?.leftRunId} initialRightRunId={args?.rightRunId} onClose={onClose}
+    />
+  );
 }
 
 /** Edits the nodes selected on the level the canvas shows: inside a group, the steps of that group. */
@@ -72,7 +79,11 @@ function ExclusiveModal({ open, workflow, objectInfo }: { open: OpenModal; workf
       return <Modal draft={open.args as ModalArgs['import']} onImport={wf => editor('importWorkflow')(wf)} onClose={close} />;
     }
     case 'outputDiff':
-      return <OutputDiff args={open.args as ModalArgs['outputDiff'] | undefined} onClose={close} />;
+      return (
+        <OutputDiff
+          args={open.args as ModalArgs['outputDiff'] | undefined} workflowId={workflow.id} objectInfo={objectInfo} onClose={close}
+        />
+      );
     case 'bulkParams':
       return <BulkParams workflow={workflow} objectInfo={objectInfo} args={open.args as ModalArgs['bulkParams']} onClose={close} />;
     case 'doctor': {

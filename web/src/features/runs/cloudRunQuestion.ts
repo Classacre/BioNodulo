@@ -1,7 +1,7 @@
 // The one question before the desktop app runs a workflow in the cloud: which
 // files leave this computer, on which machine the run goes and what it costs
-// while it runs, and which passwords go along. Asked before the first byte is
-// sent. A run that names no file of this computer and holds no password is not
+// while it runs, which passwords go along and which stored keys do not. Asked before the first byte is
+// sent. A run that names no file and no stored key of this computer and holds no password is not
 // asked about: the press was the answer. And what the message of such a run says
 // of where it is found later. Loaded with the first run in the cloud.
 
@@ -44,6 +44,9 @@ const REFERENCE = /^\s*\{\{([^{}]*)\}\}\s*$/;
 const referencedParameter = (value: unknown): string | null =>
   (typeof value === 'string' ? REFERENCE.exec(value)?.[1].trim() || null : null);
 
+/** `credential://name`: it holds no password, only the name of a key that is stored on this computer. */
+export const namesStoredKey = (value: unknown): boolean => typeof value === 'string' && /^\s*credential:\/\//i.test(value);
+
 /** What a subgraph node holds beside values: its steps and its own parameters are read one by one, and its ports hold names. */
 const SUBGRAPH_STRUCTURE: ReadonlySet<string> = new Set(['workflow', 'input_ports', 'output_ports']);
 
@@ -68,7 +71,7 @@ export function passwordPlaces(
     const referenceHasAValue = (name: string): boolean => {
       const parameter = declaredHere.find(entry => entry?.name === name);
       return [given[name], parameter?.value, parameter?.default].some(
-        value => value !== undefined && value !== null && value !== '',
+        value => value !== undefined && value !== null && value !== '' && counts(value),
       );
     };
     for (const node of nodes ?? []) {
@@ -83,10 +86,10 @@ export function passwordPlaces(
         const own = Object.fromEntries(Object.entries(values).filter(([name]) => !inner || !SUBGRAPH_STRUCTURE.has(name)));
         const masked = (redactSecrets({ type: node.type, params: own }) as { params: Values }).params;
         for (const [name, value] of Object.entries(own)) {
-          if (JSON.stringify(masked[name]) === JSON.stringify(value) || !counts(value)) continue;
+          if (JSON.stringify(masked[name]) === JSON.stringify(value)) continue;
           const reference = referencedParameter(value);
           if (reference === null) {
-            add(titles.join(' / '), name, meta?.input_types?.required?.[name] ?? meta?.input_types?.optional?.[name]);
+            if (counts(value)) add(titles.join(' / '), name, meta?.input_types?.required?.[name] ?? meta?.input_types?.optional?.[name]);
           } else if (referenceHasAValue(reference)) {
             // A field the rule hides that holds nothing but {{name}} carries no
             // password itself: the parameter it names does, whatever its own
@@ -119,8 +122,10 @@ export type CloudRunAnswer = { go: false } | { go: true; machine?: RunCompute };
 export async function askBeforeCloudRun(
   workflow: Workflow, parameters: Values, objectInfo: ObjectInfo, files: readonly LocalInput[],
 ): Promise<CloudRunAnswer> {
-  const passwords = passwordPlaces(workflow, parameters, objectInfo);
-  if (files.length === 0 && passwords.length === 0) return { go: true };
+  const passwords = passwordPlaces(workflow, parameters, objectInfo, value => !namesStoredKey(value));
+  // The keys stored on this computer stay here: a paid run would stop at the first step that needs one.
+  const storedKeys = passwordPlaces(workflow, parameters, objectInfo, namesStoredKey);
+  if (files.length === 0 && passwords.length === 0 && storedKeys.length === 0) return { go: true };
 
   const rates = await loadComputeRates();
   const spec = store.get(computeSpecAtom);
@@ -137,6 +142,8 @@ export async function askBeforeCloudRun(
     i18n.t(files.length > 0 ? 'cloudRunQuestion.storedWithPaths' : 'cloudRunQuestion.stored'),
     ...(passwords.length > 0
       ? [i18n.t('cloudRunQuestion.password', { count: passwords.length, places: named(passwords) })] : []),
+    ...(storedKeys.length > 0
+      ? [i18n.t('cloudRunQuestion.storedKey', { count: storedKeys.length, places: named(storedKeys) })] : []),
   ];
   store.set(runQuestionOpenAtom, true);
   try {

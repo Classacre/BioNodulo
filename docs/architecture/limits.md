@@ -10,9 +10,10 @@ plain. When you remove a limit, take its line out; when you find one, write it h
 - A step that two loops side by side both reach goes to the one listed first and gets no value from the other. In rare cases the
   order of the list also decides whether the workflow is refused.
 - A Counter inside a subgraph starts again in every pass, because the state of a loop does not reach into a subgraph.
-- **The check before a run does not compare the types of a link.** An annotation in the reads of an aligner passes the check and Issues
-  unseen; only a link drawn by hand gets a warning on the canvas. The step itself refuses it when the run reaches it, in the cloud after
-  the machine has started.
+- **The check compares the types of a link only where both ends name a kind of data it knows** (`bionodulo/workflow/link_types.py`): an
+  annotation in the reads of an aligner is a warning. It says nothing where one end is a plain file, a text or JSON, nor between kinds
+  that tools often take for each other, such as a table for a BED file. The step itself refuses what it cannot read when the run
+  reaches it.
 - A step of the catch branch that reads a step of the try branch never gets a value. The check lets it pass; only a warning in the log
   says so.
 - A step in the body of a loop or branch is never taken from the store, because a result of one pass is not that of another.
@@ -178,8 +179,11 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
   nor the steps behind an If or another step that decides while the run goes. It can refuse one good run: a step names a relative path that an earlier step
   writes, without a link between the two.
 - A file named inside a longer text is found but not uploaded.
-- A run that goes on on a second machine, and ends in an error there before its first step, does not store the results that were restored from the first.
-  They stay in the checkpoint.
+- After a cloud machine is lost, a finished loop or Try/Catch runs again from its first pass and is charged again, unless a Checkpoint step of the run's own
+  graph stands behind it.
+- A cloud run that went on from such a checkpoint has no entry in its `run_metadata.json` for the steps before it. Their files are among the results.
+- The first lock of a package set stays for good. When a package of it has gone from its channel, somebody has to delete
+  `envlocks/<platform>/<environment id>/` in the bucket.
 - A line of the worker that repeats is shown less often in a long run, at most 15 minutes apart.
 - Editor image and worker image must come from one commit, or a run finds no lock for its environment and is refused before any step.
 - The keys of `api_secrets` stay on the computer that holds them. A cloud run is started without them, so a step that needs a key of
@@ -263,6 +267,9 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
   not.
 - The LLM steps call their server through LiteLLM. When that server itself answers with a redirect to another host, the key goes along where it travels in a
   header of the provider (Anthropic, Gemini, Azure). As `Authorization` (OpenAI, OpenRouter and most others) it does not.
+- An LLM step whose model name begins with `vertex_ai/` and that names an address of its own can send a Google access token of this computer to that address,
+  where the package `google-auth` is installed and somebody is signed in to Google.
+- The provider `litellm` without any address sends a stored `llm_api_key` or `LITELLM_API_KEY` to `localhost:4000`, where another step can listen.
 - With `BIONODULO_API_CACHE_DIR` and a `cache_ttl`, an answer is stored with its address, the keys in the query included.
 - An unknown `credential://name` in the key of an LLM, NIM or NCBI step counts as an empty field: at the service's own address the step takes the key of the
   environment, and an NCBI step goes on without one.
@@ -335,8 +342,6 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - The role of a guest is known for the room they joined last only.
 - The app's backend tells a newcomer about others only once they move.
 - Cloud rooms have no sharing with a named user and no audit log.
-- In a workflow of the cloud, steps that somebody else in a session deleted are in a version only when one was due: up to ten minutes of work before the
-  deletion can be lost. The editor says with its save that others took something away, but the website does not act on it yet.
 - A role that an app from before this rule stored counts as one from a link, also when it was given by name: it goes with the next session.
 - After the host's page was loaded again, guests stay in the session and its links go on working, although the page shows no session. The next stop of a
   session in that browser, or closing the app, ends them.

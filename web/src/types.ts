@@ -224,6 +224,8 @@ export interface NodeStatus {
   why_nothing_passed?: string;
   /** A subgraph node: the step inside it that failed last, with the subgraph nodes that hold it, outermost first. */
   failed_inside?: { node_id: string; path: string[] };
+  /** A step that is tried again: which attempt it is, of how many, and why the last one failed. */
+  attempt?: { number: number; of: number; error: string };
 }
 
 /** A node output as the run keeps it: scalars as they came, anything else as capped JSON text. */

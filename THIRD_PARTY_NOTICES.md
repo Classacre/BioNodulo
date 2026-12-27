@@ -28,8 +28,9 @@ Permissive - Version 2.0. Some packages do not bring the text of their license; 
 The browser reset of the editor (`web/src/styles/reset.css`) is the preflight of Tailwind CSS
 3.4.19, under the MIT License. The file holds the full text.
 
-The cloud images also hold packages from PyPI and conda-forge. No list of them has been made; the packages keep the
-license files their makers put into them.
+The cloud images also hold packages from PyPI and conda-forge. Each image names them in `PACKAGES.txt` beside its `LICENSE`
+(`/app` in the worker, `/var/task` in the editor image); images built before 2026-12-27 have no such list. The packages keep
+the license files their makers put into them.
 
 ## Programs in the desktop installer
 

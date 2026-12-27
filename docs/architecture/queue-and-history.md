@@ -115,6 +115,9 @@ in: `loop@0003/align`, `guard@try-1/fetch`, `sub/align`. Beside it stand `loop_p
   `node_id` with `scoped_id` beside it, because the editor joins the two itself and a place
   in `node_id` would stand there twice (`infrastructure/worker/README.md` in the website
   repository).
+- `node_retry` says that an attempt of a step failed and another follows: `attempt` is the number of the next one,
+  `max_attempts` how many there are, `error` why the last one failed (without the credentials that are known) and
+  `delay_seconds` how long the step waits.
 - `node_complete` and `node_cache_hit` carry `folder`, the folder the step worked in. When
   the engine itself stops, the cloud worker tells whole files from half-written ones by it
   (worker README in the website repository, "When the engine itself stops").

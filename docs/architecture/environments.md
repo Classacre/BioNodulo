@@ -129,10 +129,12 @@ depend on the platform.
 but only when the caller allows it: the desktop app does, a cloud worker never.
 `DependencyInstaller` runs one installation for each environment at a time.
 
-In the cloud the website asks the editor image for the plan before a run. When no lock
-exists, it has one solved (`scripts/solve_env_lock.py`) and published to the lock cache
-(`execution/env_lock_cache.py`); the worker computes the same plan and installs that
-lock.
+In the cloud the website asks the editor image for the plan before a run and looks in the
+lock cache (`execution/env_lock_cache.py`). Only when no lock is there, it has one solved
+(`scripts/solve_env_lock.py`) and published; the first lock of a package set stays. The
+worker computes the same plan and installs that lock. When a run goes on on a second
+machine, that machine installs the lock of the first one, which the checkpoint holds as
+`environment_lock.json`, or the run stops.
 
 Pixi starts with the process's environment without its credentials. An installation may
 run a package's build scripts, and a cloud worker has its run token and storage keys in

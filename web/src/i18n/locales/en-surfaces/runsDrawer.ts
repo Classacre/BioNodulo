@@ -22,6 +22,7 @@ export default addSurfaceStrings({
       interrupted: 'Stopped by restart',
     },
     retry: 'Retry',
+    retryTitle: 'Repeats this run with the workflow and the settings it had, not with changes made since',
     stop: 'Stop',
     cancel: 'Cancel',
     moreActions: 'More actions for {{name}}',

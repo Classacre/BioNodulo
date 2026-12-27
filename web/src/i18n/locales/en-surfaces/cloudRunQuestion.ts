@@ -16,6 +16,8 @@ export default addSurfaceStrings({
     storedWithPaths: 'The workflow is stored in your cloud account, with the paths of these files as they stand in its steps.',
     password_one: 'It holds a password ({{places}}), which is sent with it.',
     password_other: 'It holds passwords ({{places}}), which are sent with it.',
+    storedKey_one: '{{places}} names a key that is stored on this computer. The cloud does not have it, so a step that needs it stops.',
+    storedKey_other: 'These fields name keys that are stored on this computer: {{places}}. The cloud does not have them, so a step that needs one stops.',
     place: '{{step}}: {{field}}',
     uploadAndRun: 'Upload and run',
     run: 'Run',

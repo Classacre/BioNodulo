@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RunRecord } from '../types';
+import type { ObjectInfo, RunRecord } from '../types';
 
 const loggingMock = vi.hoisted(() => ({
   logError: vi.fn(),
@@ -83,8 +83,8 @@ describe('OutputDiffModal i18n', () => {
     expect(screen.getByRole('dialog', { name: 'Comparar ejecuciones' })).toBeInTheDocument();
     expect(screen.getByText(/Ejecución A \(cargando...\)/)).toBeInTheDocument();
     expect(screen.getByText(/Ejecución B \(cargando...\)/)).toBeInTheDocument();
-    expect(screen.getAllByRole('option', { name: /Terminada - left-run/ })).toHaveLength(2);
-    expect(screen.getAllByRole('option', { name: /Fallida - right-ru/ })).toHaveLength(2);
+    expect(screen.getAllByRole('option', { name: /^Sin título · \d jun 2026, .* · Terminada$/ })).toHaveLength(2);
+    expect(screen.getAllByRole('option', { name: /^Variant workflow · \d jun 2026, .* · Fallida$/ })).toHaveLength(2);
     expect(screen.getAllByRole('button', { name: 'Cerrar' }).length).toBeGreaterThan(0);
 
     await act(async () => {
@@ -148,6 +148,53 @@ describe('OutputDiffModal i18n', () => {
     expect(row('oddunknownunknown')).toHaveLength(1);
     expect(screen.queryByText('failed')).not.toBeInTheDocument();
     expect(screen.queryByText('muted')).not.toBeInTheDocument();
+  });
+
+  it('starts with the last two runs of the open workflow and tells the runs and the steps apart', async () => {
+    const { default: OutputDiffModal } = await import('../components/modals/OutputDiffModal');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    const at = (second: string, patch: Partial<RunRecord>) => runRecord({
+      run_id: `Untitled_2026120110${second}`, status: 'completed', workflow_name: 'Untitled', workflow_id: 'genes',
+      start_time: `2026-12-01T10:15:${second}.000Z`, end_time: `2026-12-01T10:16:${second}.000Z`, ...patch,
+    });
+    const runs = [
+      at('50', { workflow_id: 'other', workflow_name: 'Reads' }), at('40', { status: 'error' }), at('30', { status: 'cancelled' }), at('20', {}), at('10', {}),
+    ];
+    const workflow = { nodes: [
+      { id: 'filter_rows_55aef182', type: 'filter_rows', ui: { title: 'Only high counts' } },
+      { id: 'input_file_5396419c', type: 'input_file' }, { id: 'input_file_0f76862a', type: 'input_file' },
+    ] };
+    fetchSpy.mockImplementation(async (input: RequestInfo | URL) => {
+      const shown = runs.find(run => String(input).endsWith(run.run_id))!;
+      return new Response(JSON.stringify({ ...shown, workflow, node_statuses: workflow.nodes.map(node => ({ node_id: node.id, status: 'completed' })) }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    const objectInfo = { input_file: { id: 'input_file', display_name: 'Input File' } } as unknown as ObjectInfo;
+
+    const view = render(<OutputDiffModal runs={runs} openWorkflowId="genes" objectInfo={objectInfo} onClose={() => undefined} />);
+    const [left, right] = screen.getAllByRole<HTMLSelectElement>('combobox');
+    expect([left.value, right.value]).toEqual([runs[1].run_id, runs[3].run_id]);
+    const names = [...left.options].slice(1).map(option => option.textContent);
+    expect(new Set(names).size).toBe(4);
+    expect(names[1]).toMatch(/^Untitled · Dec \d, 2026, .*:15:40.* · Failed · 1 min 00 s$/);
+
+    await waitFor(() => expect(screen.getByText('Only high counts')).toBeInTheDocument());
+    expect([...document.querySelectorAll('.diff-row-label')].map(label => label.textContent)).toEqual([
+      'Only high counts', 'Input File (5396419c)', 'Input File (0f76862a)',
+    ]);
+    view.unmount();
+
+    // From a run's own row: the last other run of its workflow, and nothing beside it when there is none.
+    const beside = (runId: string) => {
+      const { unmount } = render(<OutputDiffModal runs={runs} openWorkflowId="genes" initialLeftRunId={runId} onClose={() => undefined} />);
+      const values = screen.getAllByRole<HTMLSelectElement>('combobox').map(select => select.value);
+      unmount();
+      return values;
+    };
+    expect(beside(runs[4].run_id)).toEqual([runs[4].run_id, runs[1].run_id]);
+    expect(beside(runs[0].run_id)).toEqual([runs[0].run_id, '']);
   });
 
   // GET /api/runs/{id} says failed for a run the list calls error, and dry_run,

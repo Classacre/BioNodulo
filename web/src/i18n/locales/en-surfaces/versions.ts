@@ -7,7 +7,7 @@ import { addSurfaceStrings } from '../../surfaceStrings';
 export default addSurfaceStrings({
   versions: {
     intro: 'One is kept while you work, at most every 10 minutes, and before every restore. The newest 50 stay. A version with a name stays until you delete it.',
-    introCloud: 'One is kept while you work, at most every 10 minutes, whenever somebody else saves, and before every restore. The newest 50 stay. A version with a name stays until it is deleted.',
+    introCloud: 'One is kept while you work, at most every 10 minutes, sooner when somebody else changes the workflow, and before every restore. The newest 50 stay, and of older ones the last of each hour for a day and of each day for a month. A version with a name stays until it is deleted.',
     readOnly: 'You may only view this session. Its host and its editors can save and restore versions.',
     save: 'Save with a name',
     nameMessage: 'The workflow is kept as it is under this name until the version is deleted.',

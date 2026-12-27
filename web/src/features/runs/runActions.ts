@@ -199,9 +199,11 @@ export function createLoadRunWorkflowHandler({ openCloudWorkflow, pollCloudRun, 
 // Retry is a button of the Runs panel, so the panel is already open. The
 // handler resolves to the id of the run it started, if it started one (a
 // cloud run's retry opens its workflow instead).
-export function createRetryRunHandler({ openCloudWorkflow, pollCloudRun }: {
+export function createRetryRunHandler({ openCloudWorkflow, pollCloudRun, beforeRepeat }: {
   openCloudWorkflow: (id: string) => Promise<boolean>;
   pollCloudRun: PollCloudRun;
+  /** Asked before a local run is repeated: false when it is not to be, with the run that was started in its place, if any. */
+  beforeRepeat?: (run: RunRecord) => Promise<{ repeat: boolean; startedInstead?: string }>;
 }) {
   return async (run: RunRecord): Promise<string | undefined> => {
     try {
@@ -215,6 +217,8 @@ export function createRetryRunHandler({ openCloudWorkflow, pollCloudRun }: {
         });
         return undefined;
       }
+      const asked = await beforeRepeat?.(run);
+      if (asked && !asked.repeat) return asked.startedInstead;
       const data = await apiPost<{ run_id: string; status?: string }>(
         `/api/runs/${encodeURIComponent(run.run_id)}/retry`,
       );

@@ -1,7 +1,7 @@
 // What the editor can tell about a workflow before it runs, from the graph and
 // the node catalogue alone: a required input that nothing feeds, a required
-// parameter that has no value. Each is a blocker, found at every subgraph
-// level and reported with the path of subgraphs it lies in.
+// parameter that has no value. Each is a blocker (but see below), found at every
+// subgraph level and reported with the path of subgraphs it lies in.
 //
 // When is a required input filled? An input drawn as a connection point (a
 // file, a table, an object handed on by another step) is filled by a link or
@@ -12,7 +12,9 @@
 // included, and so does a catalogue default; shipped workflows store "" in
 // such fields on purpose (a filter whose operator needs no value, a model a
 // step treats as "none yet"), and the gate does not refuse what the engine and
-// the step accept.
+// the step accept. But the field says "Required", and most steps stop at an
+// empty text, so one without a catalogue default is a warning: nobody declared
+// that it may be empty.
 
 import { isFlagOn } from '../../components/canvas/model/nodeFlags';
 import type { InputSpec, NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../../types';
@@ -20,7 +22,7 @@ import { isDrawingOnly } from '../../utils/drawingOnly';
 import { getVisibleInputSpecs } from '../../utils/nodeInputVisibility';
 import { isInlineFileValueSpec, isInteractiveWidgetSpec } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
-import { requiredParamUnset } from '../../utils/paramValidation';
+import { isBlankValue, requiredParamUnset } from '../../utils/paramValidation';
 import { getInnerWorkflow, getSubgraphPorts } from '../../utils/subgraphView';
 import type { Issue } from './issuesStore';
 
@@ -66,6 +68,11 @@ export function requiredInputUnfilled(
   return spec.default === undefined;
 }
 
+/** A required text field that holds nothing, where the catalogue does not say that nothing is a value (see the head of this file). */
+function requiredTextEmpty(params: Record<string, unknown>, key: string, spec: InputSpec, linked: boolean): boolean {
+  return !linked && spec.type === 'STRING' && !spec.password && spec.default === undefined && isBlankValue(params[key]);
+}
+
 /**
  * The inputs of one node that would be empty when it runs. A port (an input
  * drawn as a connection point only) asks for a link; a parameter drawn as a
@@ -77,7 +84,9 @@ function nodeProblems(
   const params = node.params ?? {};
   const issues: Issue[] = [];
   for (const [key, spec] of Object.entries(getVisibleInputSpecs(meta, params).required)) {
-    if (!requiredInputUnfilled(params, key, spec, linked.has(`${node.id}:${key}`), drawnAsPort(meta, key, spec))) continue;
+    const isLinked = linked.has(`${node.id}:${key}`);
+    const unfilled = requiredInputUnfilled(params, key, spec, isLinked, drawnAsPort(meta, key, spec));
+    if (!unfilled && !requiredTextEmpty(params, key, spec, isLinked)) continue;
     // A file input with a picker asks for a file; a plain point asks for a link.
     const kind = isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, key, spec) ? 'value' : 'connection';
     const port = kind === 'connection';
@@ -85,12 +94,12 @@ function nodeProblems(
     issues.push({
       id: issueId(kind, path, node.id, key),
       kind,
-      severity: 'blocker',
+      severity: unfilled ? 'blocker' : 'warning',
       nodeId: node.id,
       ...(path.length ? { path: [...path] } : {}),
       input: key,
       title: nodeTitleOf(node, meta),
-      message: { key: port ? 'issues.connect' : 'issues.set', values: { input: label } },
+      message: { key: port ? 'issues.connect' : unfilled ? 'issues.set' : 'issues.emptyField', values: { input: label } },
     });
   }
   return issues;

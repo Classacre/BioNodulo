@@ -44,7 +44,7 @@ storage, checkpoints and reports; everything else is this package. It uses:
 | It uses | For |
 | --- | --- |
 | `execution.headless.build_executor`, with `takes_over` | One executor without a server |
-| `environments.plan`, `environments.provision.provision`, `environments.store.get_env_dir`, `execution.env_lock_cache` | The environment; it never solves |
+| `environments.plan`, `environments.provision.provision`, `environments.store.get_env_dir`, `execution.env_lock_cache`, `environments.lockfiles.materialize_committed_environment`, `environments.lockfiles.set_lock_cache` | The environment; it never solves |
 | `core.credentials.redact_error_text`, `execution.known_credentials.run_credentials` | Masking |
 | `started_by`, `scope`, `scoped_id` and `folder` | Files and events of inner runs, whole files after a crash |
 | `contract.progress`, `contract.run_events`, `environments.pixi` | The check while the image is built |

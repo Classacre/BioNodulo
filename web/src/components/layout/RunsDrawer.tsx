@@ -308,17 +308,12 @@ function RunsDrawerBody({
   const historyBuckets = useMemo(() => bucketHistory(filteredHistory), [filteredHistory]);
   const waitingLocal = useMemo(() => filteredQueue.filter(run => run.status === 'pending' && run.options?.cloud !== true), [filteredQueue]);
 
-  // The comparison picks two local runs that finished or failed; this one and the newest other one.
+  // The comparison takes local runs that finished or failed, and picks the other side of a row's run itself.
   const comparable = useMemo(
     () => historicalRuns.filter(run => run.options?.cloud !== true && (run.status === 'completed' || run.status === 'error')),
     [historicalRuns],
   );
-  const comparableRef = useRef(comparable);
-  comparableRef.current = comparable;
-  const onCompareRun = useCallback((run: RunRecord) => {
-    const other = comparableRef.current.find(candidate => candidate.run_id !== run.run_id);
-    openModal('outputDiff', { leftRunId: run.run_id, rightRunId: other?.run_id });
-  }, []);
+  const onCompareRun = useCallback((run: RunRecord) => openModal('outputDiff', { leftRunId: run.run_id }), []);
 
   // The new run takes the steps of the one it repeats, which an older run's summary leaves out.
   const olderIdsRef = useRef(olderIds);

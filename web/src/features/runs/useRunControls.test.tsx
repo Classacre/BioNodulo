@@ -7,6 +7,7 @@ import type { CheckpointRecord } from '../../hooks/workflow/useWorkflowRuntimeAr
 import { queueModeAtom } from '../../hooks/workflow/useQueueMode';
 import type { WorkflowValidation } from '../../hooks/workflow/useWorkflowValidation';
 import { cloudConfigAtom, type CloudConfig } from '../../state/appAtoms';
+import { getDialogSnapshot, resolveDialog } from '../../state/dialogs';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../../state/notifications';
 import { openWorkflowAtom } from '../../state/openTab';
 import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointAtom, resumeCheckpointsAtom, runSubmittingAtom } from '../../state/runAtoms';
@@ -220,6 +221,31 @@ describe('the run controls', () => {
       expect(sent()).toEqual([['wf', 'a', null]]);
       expect(store.get(resumeCheckpointAtom)).toBe(later);
     });
+  });
+
+  it.each([
+    ['a run of selected steps for those steps', ['step'], ['step']],
+    ['a run of the whole workflow for all of it', [], undefined],
+  ])('answer Retry with the workflow as it is now: %s', async (_name, stored, targetNodes) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ workflow: flow('First', 'wrong'), result: { metadata: { target_nodes: stored } } }),
+      { headers: { 'Content-Type': 'application/json' } },
+    )));
+    const corrected = flow('First', 'right');
+    const { result } = renderHook(() => useRunControls(input({ workflow: corrected })));
+    const retried = result.current.panel.onRetryRun!({
+      run_id: 'failed', workflow_id: 'wf', workflow_name: 'First', status: 'error', node_statuses: [],
+      execution_plan: [], node_outputs: {}, previews: {}, artifacts: {},
+    });
+    const [dialog] = await vi.waitFor(() => {
+      expect(getDialogSnapshot()).toHaveLength(1);
+      return getDialogSnapshot();
+    });
+    resolveDialog(dialog.id, 'now');
+    await expect(retried).resolves.toBe('run-1');
+    expect(submission.submitWorkflowRun).toHaveBeenCalledOnce();
+    expect(submission.submitWorkflowRun.mock.calls[0][0]).toEqual({ workflow: corrected, mode: 'local', targetNodes });
+    vi.unstubAllGlobals();
   });
 
   it('send every run of the hosted editor to the cloud, and give its Runs panel no queue to change', () => {
