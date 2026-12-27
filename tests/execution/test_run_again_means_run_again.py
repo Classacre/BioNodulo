@@ -434,13 +434,18 @@ LOOKS_INTO_FILES: dict[str, list[tuple[Callable[[Path], dict[str, Any]], bool]]]
 }
 
 
+# These ask a server, and say what it holds now: tests/test_run_again_across_packages.py.
+ASKS_A_SERVER = {"s3_download"}
+
+
 def test_the_tables_name_every_class_of_the_library_with_a_word_of_its_own() -> None:
     classes = shared_builtin_registry().all().items()
     own = {name for name, node_class in classes if overrides_is_changed(node_class)}
     shared = UnpacksTablesNode.IS_CHANGED.__func__
     unpacks = {name for name in own if getattr(builtin_node_class(name).IS_CHANGED, "__func__", None) is shared}
     assert "taxonkit_lineage" in unpacks
-    assert own - unpacks == {*SAYS_ITSELF, *LOOKS_INTO_FILES} - unpacks and set(SAYS_ITSELF) == set(FED_BY_THE_LOOP)
+    assert own - unpacks == {*SAYS_ITSELF, *LOOKS_INTO_FILES, *ASKS_A_SERVER} - unpacks
+    assert set(SAYS_ITSELF) == set(FED_BY_THE_LOOP)
 
 
 @pytest.mark.parametrize(

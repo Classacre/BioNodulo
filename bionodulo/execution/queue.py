@@ -874,12 +874,14 @@ class RunQueue:
         inherited: Any,
         recorded: dict[str, str] | None,
     ) -> dict[str, Any]:
-        """The options that say from which checkpoint a retry of *run_id* goes on; empty to start from the beginning.
+        """The options that say from which checkpoint a retry of *run_id* goes on; without one it starts from the beginning.
 
         *inherited* is the one the run itself resumed from: that resume is
         repeated as long as it can be planned. Otherwise the run's own
-        checkpoints are looked at when it failed; *recorded* is then what it
-        recorded for its steps, and None for a run that did not fail.
+        checkpoints are looked at when it did not come to its end; *recorded*
+        is then what it recorded for its steps, nothing when it was cut off,
+        and None for a run that completed. When it has checkpoints and none of
+        them serves, ``resume_earlier`` alone has the log of the new run say so.
         Blocking: call it from a worker thread.
         """
         registry = getattr(self.executor, "registry", None)
@@ -897,6 +899,7 @@ class RunQueue:
                 "Retry of %s starts from the beginning: no checkpoint of it covers the steps that have to run again",
                 run_id,
             )
+            return {"resume_earlier": []}
         return {}
 
     async def retry(
@@ -912,12 +915,13 @@ class RunQueue:
         raised and nothing is queued.
 
         A run that was itself resumed is resumed from the same checkpoint
-        again. A failed run is resumed from its newest checkpoint that covers
-        every step which has to run again; without one the new run starts from
-        the beginning, and finished steps replay from the cache. The engine
-        takes an earlier checkpoint, or none, when a file or a setting before
-        the chosen one is no longer the same at the start of the new run, and
-        the run's log says so.
+        again. One that failed, was stopped or was cut off by a restart is
+        resumed from its newest checkpoint that covers every step which has to
+        run again; without one the new run starts from the beginning, and
+        finished steps replay from the cache. The engine takes an earlier
+        checkpoint, or none, when a file or a setting before the chosen one is
+        no longer the same at the start of the new run, or a person had a step
+        before it run again since, and the run's log says so.
         """
         async with self._lock:
             original = self._find(run_id)
@@ -932,17 +936,17 @@ class RunQueue:
             metadata = copy.deepcopy(original.metadata)
             force_nodes = set(original.force_nodes)
             force = original.force
-            failed = original.status is RunStatus.FAILED
+            unfinished = original.status in (RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED)
             recorded = recorded_node_statuses(original.result)
 
         inherited = options.pop("resume_checkpoint", None)
         options.pop("resume_earlier", None)
         metadata.pop("resume_checkpoint", None)
         go_on_from = await asyncio.to_thread(
-            self._retry_from, run_id, workflow, options, inherited, recorded if failed else None
+            self._retry_from, run_id, workflow, options, inherited, recorded if unfinished else None
         )
-        if go_on_from:
-            options |= go_on_from
+        options |= go_on_from
+        if "resume_checkpoint" in go_on_from:
             metadata["resume_checkpoint"] = go_on_from["resume_checkpoint"]
         refusal = await asyncio.to_thread(self._refusal, workflow, options)
         if refusal is not None:

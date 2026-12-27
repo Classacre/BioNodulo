@@ -1,12 +1,14 @@
 """Running one node of a run.
 
-:func:`process_node` takes a node of the outer graph through the stages
-(:func:`gate_node`, :func:`prepare_node`, :func:`replay_cache_hit`,
-:func:`run_node`, :func:`finish_node`, :func:`fail_node`); :func:`run_one_node`
-is the node's own work under a retry policy, and :func:`execute_node` one
-attempt of it. A node in the body of a loop or try/catch node goes through
-the same stages, on the state of the pass it runs in (see
-:class:`~bionodulo.execution.engine.control_flow.BodyRunner`).
+:func:`take_through_the_stages` leads a node through :func:`gate_node`,
+:func:`prepare_node`, :func:`check_files_brought_in` and either
+:func:`replay_cache_hit` or :func:`run_node` and :func:`finish_node`;
+:func:`run_one_node` is the node's own work under a retry policy, and
+:func:`execute_node` one attempt of it. :func:`process_node` does this for a node of
+the outer graph, and :class:`~bionodulo.execution.engine.control_flow.BodyRunner`
+for one in the body of a loop or try/catch node, on the state of the pass it
+runs in. What an error means (:func:`fail_node`, :func:`cancel_node`) is up to
+these two.
 """
 
 from __future__ import annotations
@@ -117,6 +119,7 @@ from bionodulo.execution.events import (
 )
 from bionodulo.nodes.packed_files import reading_for, reading_of_step, require_whole
 from bionodulo.nodes.planned_outputs import outputs_by_name, outputs_not_made, says_which_output
+from bionodulo.nodes.stored_answers import Asking, asking_for
 from bionodulo.workflow.control_flow import (
     control_result_inputs,
     executes_loop_body,
@@ -570,6 +573,8 @@ class NodeStep:
     remade_key: str | None = None
     marker: dict[str, Any] | None = None
     ctx: ExecutionContext | None = None
+    # What the step handed back when it did its own work now.
+    result: dict[str, Any] | None = None
 
     def context(self) -> ExecutionContext:
         if self.ctx is None:
@@ -591,22 +596,38 @@ async def process_node(state: RunState, index: int, node_id: str) -> str:
         node_id=node_id, node=node, node_type=node.get("type", "unknown"), started_at=time.time()
     )
     try:
-        outcome = gate_node(state, step, index)
-        if outcome is None:
-            outcome = await prepare_node(state, step)
-        if outcome is None:
-            with reading_for(reading_of_step(step.context(), _cores_for(step))):
-                await check_files_brought_in(state, step)
-                if step.marker is not None:
-                    outcome = await replay_cache_hit(state, step, step.marker)
-                else:
-                    await finish_node(state, step, await run_node(state, step))
-                    outcome = NodeOutcome.DONE
+        outcome = await take_through_the_stages(state, step, index)
     except Exception as exc:
-        # A step that says it was cancelled in a run nobody cancelled has failed.
-        cancelled = isinstance(exc, NodeCancelledError) and state.cancel_event.is_set()
-        outcome = cancel_node(state, step) if cancelled else fail_node(state, step, exc)
+        outcome = cancel_node(state, step) if was_cancelled(state, exc) else fail_node(state, step, exc)
     return outcome.value if outcome in (NodeOutcome.STOP, NodeOutcome.REFUSED) else "done"
+
+
+async def take_through_the_stages(state: RunState, step: NodeStep, index: int) -> NodeOutcome:
+    """Decide on, prepare, check and run one node, or replay its stored result.
+
+    The one way for a node of the graph and for one of a body. They differ in
+    what an error means, which is for the caller to say; whatever is asked
+    before a node runs belongs in here.
+    """
+    outcome = gate_node(state, step, index)
+    if outcome is None:
+        outcome = await prepare_node(state, step)
+    if outcome is not None:
+        return outcome
+    ctx = step.context()
+    asking = Asking(ctx.force, state.asked, state.executor.cache.last_cleared())
+    with reading_for(reading_of_step(ctx, _cores_for(step))), asking_for(asking):
+        await check_files_brought_in(state, step)
+        if step.marker is not None:
+            return await replay_cache_hit(state, step, step.marker)
+        step.result = await run_node(state, step)
+        await finish_node(state, step, step.result)
+    return NodeOutcome.DONE
+
+
+def was_cancelled(state: RunState, exc: Exception) -> bool:
+    """Whether *exc* ended a node because the run was stopped. One that says so in a run nobody stopped has failed."""
+    return isinstance(exc, NodeCancelledError) and state.cancel_event.is_set()
 
 
 def gate_node(state: RunState, step: NodeStep, index: int) -> NodeOutcome | None:
@@ -780,6 +801,13 @@ async def _key_without_a_stored_result(
     return None if is_a_source else key
 
 
+def _note_called(state: RunState, step: NodeStep, key: str, *, remade: bool) -> None:
+    """Note for a later resume what the result of *key* is called, which this step hands on; *remade* when it is made again now."""
+    reads, cache = state.files_read_by(step.node_id), state.executor.cache
+    if reads is not None:
+        reads.note_called(key, cache.key_made_in(key, state.run_id) if remade else cache.key_for_readers(key))
+
+
 async def _hand_on_without_a_stored_result(state: RunState, step: NodeStep, params: dict[str, Any]) -> None:
     """Give the steps behind a node whose result is not stored the key to know it by.
 
@@ -800,6 +828,7 @@ async def _hand_on_without_a_stored_result(state: RunState, step: NodeStep, para
         if step.node_id in state.force_nodes or (state.force and state.stores_results):
             step.remade_key = key
         known = state.executor.cache.key_for_readers(key)
+        _note_called(state, step, key, remade=step.remade_key is not None)
         key = None if is_a_source and known == key else known
     state.node_cache_keys[step.node_id] = key
 
@@ -931,6 +960,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
             )
         if step.cache_key is not None:
             state.node_cache_keys[node_id] = executor.cache.key_for_readers(step.cache_key)
+            _note_called(state, step, step.cache_key, remade=bool(step.older_keys))
         else:
             # It runs without the cache, but those behind it still have to see what it was made from.
             await _hand_on_without_a_stored_result(state, step, params)
@@ -1006,10 +1036,12 @@ async def check_files_brought_in(state: RunState, step: NodeStep) -> None:
     node_class = step.node_class
     if is_subgraph_node(step.node) or executes_loop_body(node_class) or executes_try_catch_branches(node_class):
         return
+    # What a person typed into the loop or Try/Catch around a body comes in without a key, and is no step's work.
+    typed_around = {control for control in state.plan.owner_of.values() if state.node_cache_keys.get(control) is None}
     linked = {
         edge_target_port(edge)
         for edge in state.plan.edge_map.get(step.node_id, ())
-        if edge_value(edge, state.node_outputs) is not NO_VALUE
+        if edge_value(edge, state.node_outputs) is not NO_VALUE and edge_source(edge) not in typed_around
     }
     for port in state.input_overrides.get(step.node_id, {}):
         # What a person typed on the port of a subgraph comes in without a key. So does the copy that an input

@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import os
+import re
 import shutil
+import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -14,6 +17,7 @@ from typing import Any
 from bionodulo.core.downloads import broke_off, pieces
 from bionodulo.core.paths import step_path, step_path_refusal
 from bionodulo.execution.errors import NodeError
+from bionodulo.execution.subprocess_runner import sanitized_parent_env
 
 from .adapter import (
     NO_CREDENTIALS_MESSAGE,
@@ -26,7 +30,13 @@ from .adapter import (
     required_text,
     run_command,
     s3_uri,
+    validate_bucket,
 )
+
+# How long a question for the version of an object may take. The step can go on without the answer.
+ASK_TIMEOUT_S = 15
+# The AWS CLI takes such a value for a file or a page to read the real value from.
+READ_FROM_ELSEWHERE = re.compile(r"\s*(?:fileb?|https?)://", re.IGNORECASE)
 
 # Single-stream TCP over a long-fat path (e.g. cross-continent to an
 # open-data bucket) saturates around 15 MB/s regardless of host bandwidth;
@@ -87,6 +97,53 @@ class S3DownloadNode(S3BaseNode):
         if local_path.exists() and local_path.is_dir():
             return "S3 Download local_path must name a file, not a directory"
         return cls.validate_common(inputs)
+
+    @classmethod
+    def IS_CHANGED(cls, inputs: dict[str, Any]) -> Any:
+        """The version of the object that is in the bucket now, so that a stored download counts only for that one.
+
+        NaN when nobody says: the step then downloads. The AWS CLI of the
+        workflow's environment is not asked, because no step runs yet.
+        """
+        bucket, key = str(inputs.get("bucket") or "").strip(), str(inputs.get("key") or "").strip().lstrip("/")
+        if not key or validate_bucket(bucket) is not True or cls.validate_common(inputs) is not True:
+            return float("nan")
+        if cls._truthy(inputs.get("anonymous")) or shutil.which("aws") is None:
+            version = cls._version_of_public_object(bucket, key)
+        else:
+            version = cls._version_by_cli(bucket, key, inputs)
+        return version or float("nan")
+
+    @classmethod
+    def _version_of_public_object(cls, bucket: str, key: str) -> str | None:
+        try:
+            request = urllib.request.Request(cls._public_url(bucket, key), method="HEAD")
+            with urllib.request.urlopen(request, timeout=ASK_TIMEOUT_S) as response:
+                etag = response.headers.get("ETag")
+        except (OSError, ValueError, http.client.HTTPException):
+            return None
+        return str(etag) if etag else None
+
+    @classmethod
+    def _version_by_cli(cls, bucket: str, key: str, inputs: dict[str, Any]) -> str | None:
+        if READ_FROM_ELSEWHERE.match(key):
+            return None
+        command = ["aws", "s3api", "head-object", f"--bucket={bucket}", f"--key={key}", "--output=json"]
+        # Without extra_args: they are options of another command.
+        cls.append_common_args(command, {**inputs, "extra_args": ""})
+        try:
+            answer = subprocess.run(  # noqa: S603 - an argument list, checked above
+                command, env=sanitized_parent_env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=ASK_TIMEOUT_S,
+            )
+            etag = json.loads(answer.stdout).get("ETag") if answer.returncode == 0 else None
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+            return None
+        return str(etag) if etag else None
+
+    @staticmethod
+    def _public_url(bucket: str, key: str) -> str:
+        # Quoted, or "#", "?" and "%" in a key would ask for another object.
+        return f"https://{bucket}.s3.amazonaws.com/{urllib.parse.quote(key, safe='/~')}"
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -177,8 +234,7 @@ class S3DownloadNode(S3BaseNode):
             transport = "https-anonymous"
             bucket = str(run_inputs.get("bucket", "") or "").strip()
             key = str(run_inputs.get("key", "") or "").strip().lstrip("/")
-            # Quoted, or "#", "?" and "%" in a key would ask for another object.
-            url = f"https://{bucket}.s3.amazonaws.com/{urllib.parse.quote(key, safe='/~')}"
+            url = self._public_url(bucket, key)
             try:
                 # The whole HTTP fetch (HEAD, ranged streams, reassembly) runs
                 # in a worker thread: this node's run() is async-declared, so
