@@ -23,7 +23,7 @@ export default addSurfaceStrings({
     noArtifacts: 'Neither run produced artifacts yet.',
     picker: {
       emptyOption: '- pick a run -',
-      optionLabel: '{{name}} - {{status}} - {{runId}}',
+      optionLabel: '{{name}} · {{details}}',
     },
     errors: {
       title: 'Errors',

@@ -375,6 +375,8 @@ function TopBar({ onHostFullscreen }: TopBarProps) {
           modes={modes}
           modesNote={pauseNote}
           blockedCount={blockedCount}
+          // A dry run plans once, whatever the count.
+          runCount={!editorMode && dryRunPreview ? 1 : clampedCount}
         />
 
         {/* Drag-and-drop into the canvas already covers import, so the

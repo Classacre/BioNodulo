@@ -112,12 +112,13 @@ engine would call before and after, on random workflows.
 A workflow has versions, the states it had before, on every plan and with or without a shared session. The rule
 is the same wherever they are kept:
 
-- A save keeps the state it replaces when no version is younger than ten minutes, and in the cloud also
-  whenever somebody else saves than the time before. The newest 50 stay. The empty state of a new workflow is not
+- A save keeps the state it replaces when no version is younger than ten minutes, and in the cloud, when somebody else
+  saves than the time before, when none is younger than three. The newest 50 stay; in the cloud also, of the older ones, the last
+  of each of the last 24 hours and of each of the last 30 days that have one. The empty state of a new workflow is not
   kept, nor one of which only the name or description changed.
 - A state from which somebody else in a session took steps or links away is worth a version sooner, because the person's own Undo
   does not bring those back. The editor says so with the save (`takenByOthers.ts`; `taken_by_others` on this computer, `takenByOthers`
-  in the cloud). This computer keeps the state when no version is younger than a minute. The website does not read the word yet.
+  in the cloud). This computer and the website then keep the state when no version is younger than a minute.
 - A version saved with a name stays until it is deleted, at most 100 for a workflow.
 - A restore keeps the present state first, whatever its age. It brings back steps, links, frames and workflow
   parameters. Name, description and comments stay as they are.
@@ -186,6 +187,15 @@ after one question that names it (`cloudRunQuestion.ts`). Every row of a sample 
 cloud workflow and submitted against that revision; `CloudSaveQueue.hold` keeps the tab's own save back until the
 website has answered. The files of all rows are checked together, and one missing file refuses the whole sheet.
 
+**Retry repeats a run as it was**, with its stored workflow. So `retryQuestion.ts` compares that with the open workflow first
+and, when they are not the same, asks: repeat the old run, or run the open workflow as it is now. It names the steps and
+settings that differ, never a value. After a run of selected steps both answers run only those steps (`target_nodes` of the
+stored run). A row of a sample sheet is stored with its sample's values, so it always differs from the open workflow; there
+repeating the old run is the highlighted answer.
+
+**A step that is tried again** (`node_retry`) shows on its header which attempt it is, and the console has a line for each
+attempt that failed, with the reason and the wait. The same lines are in the stored log of a run on this computer.
+
 **A chosen checkpoint** belongs to the workflow that was open (`resumeCheckpointsAtom`) and counts for one press of
 Run. The press that queues a run takes it away, all copies of a batch count as one press, and a dry run or a refused
 press keeps it. Run anyway, after a check without an answer, takes the checkpoint chosen by then. A queue mode never
@@ -194,7 +204,8 @@ uses one: a run that nobody pressed would show the result of older settings as t
 ## Issues
 
 The engine's check (`POST /api/workflow/validate`) and its refusal of a run (422) name errors by step. Issues lists
-them and marks the steps until the step or its links change. Steps in a circle are named by their titles, and that
+them and marks the steps until the step or its links change. An error about a step inside a subgraph names that step by its
+title, and Locate leads to it. Steps in a circle are named by their titles, and that
 row goes with an edit of any step. A check that got no answer does not make a workflow valid: nothing runs until the
 person chooses Run anyway.
 
@@ -206,6 +217,8 @@ rest. So a sentence, its pattern and the shared fixture change together, and a n
 | An address that the step cannot fetch (`unfetchable_addresses` in `cloud_files.py`) | `address_messages.json` |
 | A step whose type was withdrawn, or that always fails | `withdrawn_steps.json` |
 | A text in a number field that the step would refuse | `number_texts.json` |
+| A setting that names a step or a folder which is not there | `names_without_a_step.json` |
+| A link that brings another kind of data than its input takes (`link_types.py`) | `link_types.json` |
 
 An address in an input step that nothing can fetch (`s3://`, `gs://`) is an error. In the file input of another step it
 is a warning, since a few tools open an address themselves. An input step from outside the app is not judged. The

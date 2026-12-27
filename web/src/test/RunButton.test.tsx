@@ -80,6 +80,18 @@ describe('RunButton', () => {
     expect(commands.services.runWorkflow).toHaveBeenCalledOnce();
   });
 
+  it('says how many runs a press starts when it is more than one, and keeps one width with Stop', () => {
+    const { rerender } = render(<RunButton menuItems={[]} menuTitle="Run options" runCount={3} />);
+    expect(main()).toHaveTextContent(/^Run ×3$/);
+    expect(main()).toHaveAccessibleName('Run workflow 3 times (Ctrl+Enter)');
+    act(() => setRuns([activeRun()]));
+    expect(main()).toHaveTextContent(/^Stop$/);
+    expect(main().querySelector<HTMLElement>('.run-split-label')?.dataset.sizer).toBe('Run ×3');
+    act(() => setRuns([]));
+    rerender(<RunButton menuItems={[]} menuTitle="Run options" runCount={1} />);
+    expect(main()).toHaveTextContent(/^Run$/);
+  });
+
   it('waits, disabled, while the run request is out', () => {
     render(<RunButton menuItems={[]} menuTitle="Run options" />);
     act(() => {

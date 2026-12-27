@@ -20,6 +20,7 @@ export default addSurfaceStrings({
     withdrawnFails: 'This step was withdrawn and always fails. The run will stop here, unless the workflow goes on after a failed step.',
     withdrawnToo: 'This step was withdrawn for the same reason.',
     textForNumber: '{{input}} holds a text where this step takes a number, and the step refuses it. The run will stop here, unless the workflow goes on after a failed step. Enter the number again.',
+    linkTypes: '{{input}} takes {{takes}}, but the link from {{source}} brings {{brings}}. Link an output that fits, or go on if you know that this step reads it.',
     noSuchStep: '{{input}} names {{names}}, and there is no such step beside this one, so nothing is tried again for it. Enter the id of the step again, or open the template again.',
     noSuchFolder: '{{input}} names the folder {{names}}, and this workflow has no such group or loop, so no row matches it. Open the template again, or enter the folder again.',
     sections: {

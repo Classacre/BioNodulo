@@ -124,6 +124,8 @@ interface RunState {
   index?: number;
   total?: number;
   currentNodeId?: string;
+  /** The attempt the current node is at, when it is tried again. */
+  attempt?: { number: number; of: number };
   nodeTypes: Map<string, string>;
   failedNodeId?: string;
   error?: string;
@@ -279,6 +281,7 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
     const parts = [t('runFeedback.running', { name: runName(state) })];
     if (state.index !== undefined && state.total) parts.push(t('runFeedback.progress', { index: state.index, total: state.total }));
     if (state.currentNodeId) parts.push(nodeTitle(state, state.currentNodeId));
+    if (state.attempt) parts.push(t('runFeedback.attempt', state.attempt));
     return {
       id: runToastId(state.runId),
       tone: 'loading',
@@ -498,6 +501,19 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
             state.total = progress.total;
           }
           if (nodeId) state.currentNodeId = nodeId;
+          state.attempt = undefined;
+          armTimer(state);
+          refreshProgress(state);
+          return;
+        }
+        case 'node_retry': {
+          const state = stateOf(runId, true);
+          const number = Number(payload.attempt);
+          const of = Number(payload.max_attempts);
+          if (!isOwnStep(payload) || typeof payload.node_id !== 'string' || !(number > 1) || !(of >= number)) return;
+          start(state);
+          state.currentNodeId = payload.node_id;
+          state.attempt = { number, of };
           armTimer(state);
           refreshProgress(state);
           return;

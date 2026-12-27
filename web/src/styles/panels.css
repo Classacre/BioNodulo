@@ -112,6 +112,9 @@
   align-items: center;
   gap: 6px;
 }
+.runtime-artifacts-section .runtime-artifacts-toolbar { padding: 0 10px 10px; }
+.runtime-artifacts-empty p { margin: 0; }
+.runtime-artifacts-empty p + p { margin-top: 8px; }
 .runtime-artifacts-section {
   border: 1px solid var(--border);
   border-radius: 8px;

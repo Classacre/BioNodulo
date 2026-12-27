@@ -593,7 +593,10 @@ describe('RuntimeArtifactsPanel', () => {
     expect(screen.getByText('Artefactos de ejecución')).toBeInTheDocument();
     expect(screen.getByText('Puntos de control')).toBeInTheDocument();
     expect(screen.getByText('0 puntos de control')).toBeInTheDocument();
-    expect(screen.getByText('Todavía no hay manifiesto de puntos de control.')).toBeInTheDocument();
+    // What a checkpoint is, how to get one, and that a failed run needs none.
+    expect(screen.getByText('No hay puntos de control registrados.')).toBeInTheDocument();
+    expect(screen.getByText(/Añade el paso «Checkpoint» detrás de una parte larga/)).toBeInTheDocument();
+    expect(screen.getByText(/Tras una ejecución fallida no te hace falta ninguno/)).toBeInTheDocument();
     expect(screen.getByText('Solicitud de pausa')).toBeInTheDocument();
     expect(screen.getByText('1 · rechazado')).toBeInTheDocument();
     expect(screen.getByText('Activador de flujo de trabajo')).toBeInTheDocument();

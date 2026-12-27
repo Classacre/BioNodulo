@@ -64,9 +64,9 @@ describe('createNodeFromMeta', () => {
     expect(node.params).toEqual({ missed: 0, name: '' });
     const named = (params: Record<string, unknown>) => (
       checkGraph({ nodes: [{ ...node, params }], edges: [] }, { search }).map(({ input, severity }) => [input, severity]));
-    expect(named(node.params)).toEqual([['tolerance', 'blocker'], ['length', 'blocker']]);
+    expect(named(node.params)).toEqual([['tolerance', 'blocker'], ['length', 'blocker'], ['name', 'warning']]);
     // A 0 somebody typed is a value.
-    expect(named({ ...node.params, tolerance: 0, length: 5 })).toEqual([]);
+    expect(named({ ...node.params, tolerance: 0, length: 5, name: 'x' })).toEqual([]);
   });
 
   it('leaves a required choice without a default open, so that the check names it', () => {

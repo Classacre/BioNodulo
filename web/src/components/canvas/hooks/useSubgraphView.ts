@@ -115,15 +115,15 @@ export function useSubgraphView({
   const navPath = useMemo(() => stack.map(l => l.nodeId), [stack]);
   const derived = useMemo(() => {
     let path = navPath;
-    let view = deriveView(nodes, edges, path, readPanelPositions(workflowId ?? null, path) ?? undefined);
+    let view = deriveView(nodes, edges, path, readPanelPositions(workflowId ?? null, path) ?? undefined, objectInfo);
     // The path can dangle after an undo/delete removed its host subgraph:
     // fall back to the deepest prefix that still resolves.
     while (!view && path.length > 0) {
       path = path.slice(0, -1);
-      view = deriveView(nodes, edges, path, readPanelPositions(workflowId ?? null, path) ?? undefined);
+      view = deriveView(nodes, edges, path, readPanelPositions(workflowId ?? null, path) ?? undefined, objectInfo);
     }
     return { view: view!, path };
-  }, [nodes, edges, navPath, workflowId]);
+  }, [nodes, edges, navPath, workflowId, objectInfo]);
   // If the fallback above shortened the path, sync the nav atom once.
   useEffect(() => {
     if (workflowId && derived.path.length !== navPath.length) {

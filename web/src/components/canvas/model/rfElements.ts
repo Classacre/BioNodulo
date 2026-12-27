@@ -36,7 +36,7 @@ export function toRfNode(wn: WorkflowNode, graph: GraphNode | null, { parent, se
   if (isIOPanelNode(wn)) {
     const kind = wn.type === IO_INPUTS_TYPE ? 'inputs' : 'outputs';
     const ports = Array.isArray(wn.params?.ports)
-      ? wn.params.ports as { name: string; type: string; connected: boolean }[]
+      ? wn.params.ports as { name: string; label?: string; type: string; connected: boolean }[]
       : [];
     const title = wn.params?.title ? String(wn.params.title) : kind;
     return {
