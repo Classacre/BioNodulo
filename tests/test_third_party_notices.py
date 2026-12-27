@@ -80,6 +80,7 @@ def test_every_license_text_is_named_and_has_its_source() -> None:
         folder, _, file = inside.rpartition("/")
         named = {
             "": name in NAMED,
+            "fonts": file in NAMED or f"bionodulo/licenses/{inside}" in NAMED,
             "python": file in NAMED,
             "rust": f'"{inside}"' in rust,
             "editor": f"node_modules/{file.removesuffix('.txt').replace('__', '/')}" in npm,

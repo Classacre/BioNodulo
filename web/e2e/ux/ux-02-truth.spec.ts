@@ -403,13 +403,23 @@ test.describe('the editor does not lie or jump', () => {
     await look(page, PKG, 'welcome-dialog');
   });
 
-  test('fonts never block first paint and the editor boots without them', async ({ editorHost, page }) => {
-    await page.route('https://fonts.googleapis.com/**', route => route.abort());
-    await page.route('https://fonts.gstatic.com/**', route => route.abort());
+  test('the fonts come from the app itself and nothing is asked of another host', async ({ editorHost, page }) => {
+    const asked: string[] = [];
+    page.on('request', request => asked.push(request.url()));
     await editorHost.open();
-    const html = await (await page.request.get('/')).text();
-    expect(html).not.toMatch(/<link[^>]+rel="stylesheet"[^>]+fonts\.googleapis/);
-    await expect(page.locator('link[rel="stylesheet"][href^="https://fonts.googleapis.com/"]')).toHaveCount(1);
     await expect(page.locator('.react-flow__pane')).toBeVisible();
+    const html = await (await page.request.get('/')).text();
+    expect(html).not.toMatch(/fonts\.(?:googleapis|gstatic)\.com/);
+    expect(asked.filter(url => /fonts\.(?:googleapis|gstatic)\.com/.test(url))).toEqual([]);
+    // The browser could read what the app answered. document.fonts.check says
+    // true for a font that failed to load as well, so ask each face instead: a
+    // subset the page does not write in stays 'unloaded', and none is 'error'.
+    const faces = () => page.evaluate(() => [...document.fonts]
+      .map(face => `${face.family.replace(/["']/g, '')} ${face.status}`));
+    await expect.poll(faces).toEqual(expect.arrayContaining(['Inter loaded', 'JetBrains Mono loaded']));
+    expect((await faces()).filter(face => face.endsWith(' error'))).toEqual([]);
+    const fonts = asked.map(url => new URL(url).pathname).filter(path => path.endsWith('.woff2'));
+    expect(fonts.length).toBeGreaterThan(0);
+    expect(fonts.filter(path => !path.includes('/assets/'))).toEqual([]);
   });
 });

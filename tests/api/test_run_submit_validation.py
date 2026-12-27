@@ -170,6 +170,7 @@ def test_the_validate_answer_keeps_its_keys_and_adds_errors_by_node_and_the_pref
         "requires_gpu": False,
         "gpu_nodes": [],
         "reserved_node_types": [],
+        "non_commercial_nodes": [],
         "cloud_missing_files": [],
     }
 
@@ -201,5 +202,6 @@ def test_the_preflight_names_the_nodes_that_need_a_gpu_by_the_engine_rule() -> N
             {"id": "sub/inner", "type": "dorado_basecaller"},
         ],
         "reserved_node_types": ["biotools_" + "a" * 32],
+        "non_commercial_nodes": [],
         "cloud_missing_files": [],
     }

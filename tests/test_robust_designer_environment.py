@@ -62,7 +62,7 @@ def test_the_gates_files_hold_the_same_bytes_on_a_windows_checkout(tmp_path: Pat
         for row in csv.DictReader(manifest.splitlines(), delimiter="\t")
         if row["file"].startswith("data/")
     }
-    assert len(expected) == 10
+    assert len(expected) == 8
 
     # Git for Windows converts line endings on checkout unless .gitattributes says otherwise.
     subprocess.run(
@@ -88,6 +88,7 @@ def _texts(value: Any) -> Iterator[str]:
 
 def test_the_desktop_ships_every_data_file_the_template_names() -> None:
     named: set[str] = set()
+    fetched: set[str] = set()
     for node in nodes_at_every_level(load_template("robust_designer")):
         # An S3 key is the name of an object in a bucket, whatever it looks like.
         params = {
@@ -96,8 +97,13 @@ def test_the_desktop_ships_every_data_file_the_template_names() -> None:
             if (node["type"], name) != ("s3_download", "key")
         }
         # A value may hold a table with one file per line.
-        named |= {word for text in _texts(params) for word in text.split() if word.startswith("data/")}
-    assert {"data/constructs.tsv", "data/egfp_u55762.fasta"} <= named
+        words = {word for text in _texts(params) for word in text.split()}
+        named |= {word for word in words if word.startswith("data/")}
+        fetched |= {word for word in words if word.startswith("examples/data/")}
+    # The PERSIST construct panel is fetched at run time (example_data.py), so
+    # the template names it under examples/data/ and no installer carries it.
+    assert "examples/data/mrna_design/constructs.tsv" in fetched
+    assert {"data/egfp_u55762.fasta"} <= named
 
     source = (ROOT / "desktop" / "scripts" / "backend-files.mjs").read_text(encoding="utf-8")
     [listed] = re.findall(r"const BUNDLED_DATA_FILES = \[(.*?)\];", source, re.DOTALL)

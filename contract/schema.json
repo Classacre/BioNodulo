@@ -1969,6 +1969,39 @@
       "title": "NodeUi",
       "type": "object"
     },
+    "NonCommercialNode": {
+      "additionalProperties": false,
+      "description": "A node whose program may not be paid for, and why.",
+      "examples": [
+        {
+          "id": "editing",
+          "reason": "the General Hospital Corporation licenses for non-commercial research or academic purposes only, and the cloud of BioNodulo is paid for",
+          "type": "crispresso2"
+        }
+      ],
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why, as the end of \"a program that ...\"; the NON_COMMERCIAL of the node's class.",
+          "title": "Reason",
+          "type": "string"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "reason"
+      ],
+      "title": "NonCommercialNode",
+      "type": "object"
+    },
     "PreflightFacts": {
       "additionalProperties": false,
       "description": "What the website needs to admit a cloud run, computed from the node catalogue.",
@@ -1980,6 +2013,7 @@
             "fastqc"
           ],
           "gpu_nodes": [],
+          "non_commercial_nodes": [],
           "requires_gpu": false,
           "reserved_node_types": []
         }
@@ -2014,6 +2048,14 @@
             "$ref": "#/$defs/GpuNode"
           },
           "title": "Gpu Nodes",
+          "type": "array"
+        },
+        "non_commercial_nodes": {
+          "description": "The nodes whose program may be used for non-commercial research only, so that a paid cloud may not run them; empty from a backend that does not look for them yet.",
+          "items": {
+            "$ref": "#/$defs/NonCommercialNode"
+          },
+          "title": "Non Commercial Nodes",
           "type": "array"
         },
         "requires_gpu": {
@@ -2062,6 +2104,7 @@
               "report"
             ],
             "gpu_nodes": [],
+            "non_commercial_nodes": [],
             "requires_gpu": false,
             "reserved_node_types": []
           },

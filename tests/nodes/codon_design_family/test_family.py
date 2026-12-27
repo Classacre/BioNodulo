@@ -26,17 +26,17 @@ from scripts.gen_node_index import build_index
 
 
 
-def test_human_codon_usage_holds_the_published_kazusa_fractions() -> None:
-    """Homo sapiens [gbpri], 93,487 CDS, at kazusa.or.jp/codon: the cited table."""
-    published = {
-        "ACA": 0.28, "ACG": 0.11, "AGC": 0.24, "AGG": 0.21, "CAA": 0.27, "CAC": 0.58,
-        "CAG": 0.73, "CAT": 0.42, "CCA": 0.28, "CCC": 0.32, "CCG": 0.11, "CGC": 0.18,
-        "CGT": 0.08, "CTA": 0.07, "CTG": 0.40, "GAC": 0.54, "GAT": 0.46, "GCA": 0.23,
-        "GCC": 0.40, "GGG": 0.25, "GGT": 0.16, "GTC": 0.24, "GTG": 0.46, "GTT": 0.18,
-        "TAC": 0.56, "TAT": 0.44, "TCC": 0.22, "TGC": 0.54, "TGT": 0.46,
+def test_human_codon_usage_holds_the_counted_fractions() -> None:
+    """A sample of the table counted from the NCBI Consensus CDS set (release 24)."""
+    counted = {
+        "ACA": 0.293, "ACG": 0.110, "AGC": 0.237, "AGG": 0.208, "CAA": 0.272, "CAC": 0.568,
+        "CAG": 0.728, "CAT": 0.432, "CCA": 0.286, "CCC": 0.312, "CCG": 0.109, "CGC": 0.174,
+        "CGT": 0.081, "CTA": 0.073, "CTG": 0.388, "GAC": 0.519, "GAT": 0.481, "GCA": 0.238,
+        "GCC": 0.392, "GGG": 0.244, "GGT": 0.166, "GTC": 0.233, "GTG": 0.453, "GTT": 0.190,
+        "TAC": 0.542, "TAT": 0.458, "TCC": 0.209, "TGC": 0.529, "TGT": 0.471,
     }
 
-    assert {codon: HUMAN_CODON_USAGE[codon] for codon in published} == published
+    assert {codon: HUMAN_CODON_USAGE[codon] for codon in counted} == counted
 
 
 FAMILY_IDS = ("codon_optimizer", "codon_metrics", "immune_motif_scanner", "mirna_seed_scanner", "utr_feature_builder")
