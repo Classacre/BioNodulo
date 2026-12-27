@@ -185,10 +185,6 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - **On the screen** a typed key can still be read in the header and query lists of HTTP Request, in the bulk edit of such lists, in a step whose type is not
   installed here, and in the question for a workflow parameter. Two ordinary inputs are hidden although they hold no secret: `db_auth_source` of the Beacon2
   steps and `secret_key` of Notification.
-- A `credential://name` written into the headers or query parameters of HTTP Request is sent to the server as that text. Only the
-  **Bearer token** and the **Password** field look a reference up, and the name must match exactly: a key set through
-  `BIONODULO_API_SECRETS__NCBI_API_KEY` is kept as `ncbi_api_key`, and a name that is not in `api_secrets` gives an empty value with no
-  message.
 - Parameters of a run that hold only `***` are not judged by the engine. `desktop_submit_run` refuses them, except in a dry run.
 
 **A password in a text stays readable** when it has one of these forms. They hold for a shell string and for the text inside one argument.

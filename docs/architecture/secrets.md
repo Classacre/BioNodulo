@@ -1,9 +1,9 @@
 # Passwords and masking
 
 **A password belongs in the credential store, not in the parameter of a step.** A step
-names it as `credential://name` in a field made for a password or a token, and the workflow
-holds only that name. A reference in another field, such as a header of HTTP Request, is
-sent as the text it is. A password that is
+names it as `credential://name` in a field made for a password or a token, or in a header or
+query value of HTTP Request, and the workflow holds only that name. A reference in another
+field is used as the text it is. A password that is
 typed into a field is part of the workflow: it is kept with every run, so that the run can
 be opened and tried again, and with every version of the workflow.
 
