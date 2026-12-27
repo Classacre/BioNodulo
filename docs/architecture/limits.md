@@ -30,7 +30,10 @@ plain. When you remove a limit, take its line out; when you find one, write it h
   keeps such a run from it: a killed run recorded nothing, and nobody guesses.
 - **Checkpoints of older versions** say nothing about what they were made from. The app never picks one; a person who picks one gets it
   unchecked, with a warning.
-- An index that appears beside an input after a checkpoint was saved is not noticed when a run goes on from it.
+- An index that appears beside an input after a checkpoint was saved is not noticed when a run goes on from it. Nor is a new object
+  behind an S3 Download step that gets its bucket or key through a link.
+- **A request goes out once more** when a machine takes over a cloud run: HTTP Request, S3 Upload and Notification have no stored
+  result, so what they do on a server is done again.
 - After a group passes its time limit, Issues can lead to an inner step that was allowed to fail and had nothing to do with it.
 - A Sub-Workflow that passes its time limit and does not stop within 10 seconds is broken off, and its own record keeps the state
   "running".
@@ -60,8 +63,8 @@ plain. When you remove a limit, take its line out; when you find one, write it h
   rare, only a packed file shows that it broke off.
 - Of what a version before this check downloaded, these are not noticed: a plain `.tar` archive that broke off between two of its files, a
   `.gz` file that was unpacked on arrival and broke off exactly between two of its parts, example data that is unpacked (the same) or gets
-  renamed columns (the two tables of `deseq2`, wherever they broke off), and a result of S3 Download without the AWS CLI. Delete
-  `.bionodulo/url_cache` in the workspace, or force the step, when in doubt.
+  renamed columns (the two tables of `deseq2`, wherever they broke off), and a result of S3 Download without the AWS CLI. Force
+  the step when in doubt, or clear the execution cache: it is fetched again then.
 - In a folder with more than 200,000 files not every packed file is looked at. The log of the step says so.
 
 **Packed files that a program takes for text**
@@ -83,6 +86,14 @@ plain. When you remove a limit, take its line out; when you find one, write it h
 
 Force the step, or run once with the cache off, when one of these hides a change. The new result then takes the place of the older one.
 
+- **What a server holds.** An input step uses the download it has, and its log says from when; nobody asks whether the address holds
+  something else now. The steps that ask a database keep their answer in the same way: NCBI ESearch, NCBI EFetch, NCBI BLAST, GEO Query,
+  SRA Fetch, SRA Download, Ensembl Gene Lookup, Ensembl VEP, KEGG Pathway, STRING DB, Open Targets, InterProScan, UniProt Search,
+  UniProt Retrieve, PDB Download, PDB Retrieve, AlphaFold DB, PhyloT, EBI Clustal Omega, UCSC Genome Browser and AI Literature Search.
+  So do the steps that ask a language model or NVIDIA NIM, because asking again may cost money.
+- **S3 Download** asks for the version of the object (ETag) before a stored file is used, with the AWS CLI on the PATH, else without
+  credentials. When nobody answers it downloads again in every run. That is so for a private bucket when only the environment of the
+  workflow has the AWS CLI.
 - **Large files.** A file over 64 MiB, or past 1 GiB for one step, is known by samples. An edit between them that keeps the size is not seen.
 - **Large folders.** The same past 1,000 sampled files or 32 MiB. Past 20,000 files only their number counts, and the count stops at 200,000
   entries.

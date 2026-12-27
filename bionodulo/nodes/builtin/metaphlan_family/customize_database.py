@@ -7,8 +7,9 @@ from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
+from bionodulo.nodes.table_columns import UnpacksTablesNode
 
-class CustomizeMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
+class CustomizeMetaPhlAnDatabaseNode(UnpacksTablesNode, ToolsIUCCommandContract):
     """Customize marker sequences and metadata for a MetaPhlAn database."""
 
     NODE_ID = "customize_metaphlan_database"
@@ -28,6 +29,16 @@ class CustomizeMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
     RETURN_TYPES = ("FASTA", "JSON")
     RETURN_NAMES = ("out_fasta", "out_json")
     REQUIRED_EXECUTABLES = ["python", "seqtk"]
+    # add_marker joins both FASTA files with `cat`, which takes a packed one for
+    # text: the new marker would be the packed bytes and the step would be green.
+    ONLY_UNPACKED = ("marker_sequences", "new_marker_sequences")
+    READER = "cat"
+
+    @classmethod
+    def takes_for_text(cls, name: str, inputs: dict[str, Any]) -> bool:
+        """Only the add-marker operation hands these files to `cat`; the others use seqtk, which reads a packed FASTA."""
+        return cls._operation(inputs) == "add_marker"
+
     DOCUMENTATION_URL = "https://github.com/biobakery/MetaPhlAn"
     CITATION_DOIS = [METAPHLAN_DOI]
     CITATION_URLS = [f"{DOI_URL}{METAPHLAN_DOI}"]

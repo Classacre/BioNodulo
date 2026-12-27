@@ -27,6 +27,8 @@ class S3UploadNode(S3BaseNode):
     RETURN_TYPES = ("STRING", "JSON")
     RETURN_NAMES = ("s3_uri", "metadata")
     CACHE_VERSION = "2.36.2-s3uri"
+    # Nobody can tell from here whether the object is still in the bucket.
+    EXECUTOR_CACHE_POLICY = "always_run"
     UPSTREAM_SOURCE = "awscli/customizations/s3 cp command"
 
     @classmethod

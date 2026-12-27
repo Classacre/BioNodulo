@@ -194,12 +194,17 @@ class FilesRead:
     of the run, and it is made again when what it was made from has changed.
     *also* notes the same files: it belongs to the Sub-Workflow step whose run
     this one is.
+
+    *called* holds beside them the key of each of these steps, with what its
+    result was called for its readers then: it is called something else once a
+    person had it made again.
     """
 
     def __init__(self, workspace_dir: Path, also: FilesRead | None = None) -> None:
         self._runs = os.path.join(_comparable(workspace_dir / "runs"), "")
         self._also = also
         self.found: dict[str, list[str]] = {}
+        self.called: dict[str, str] = {}
 
     def made_in_a_run(self, path: str) -> bool:
         """Whether *path* lies in the folder of a run."""
@@ -246,6 +251,12 @@ class FilesRead:
     def note_unknown(self, by: str) -> None:
         """Note that nobody can say what step *by* read."""
         self._add(by, NOBODY_KNOWS, by)
+
+    def note_called(self, key: str, name: str) -> None:
+        """Note that readers know the result of *key* as *name* (:meth:`~bionodulo.execution.cache.CacheStore.key_for_readers`)."""
+        self.called[key] = name
+        if self._also is not None:
+            self._also.note_called(key, name)
 
     def _add(self, place: str, held: str, by: str) -> None:
         self.found[place] = [held, by]

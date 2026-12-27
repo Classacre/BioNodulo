@@ -525,7 +525,8 @@ without a version counts as any version.
   (`bionodulo/execution/engine/made_from.py`). `float("nan")` means "always another
   result". When `IS_CHANGED` fails, the step has no stored result. A new class
   with an `IS_CHANGED` of its own needs a row in
-  `tests/execution/test_run_again_means_run_again.py`.
+  `tests/execution/test_run_again_means_run_again.py`. Where a server can say
+  cheaply which version it holds, put that in, as `S3DownloadNode` does.
 - **An input that is added later** would move the key of every step that has it.
   When its default is what the tool did before, make it optional and name it in
   `KEYED_WHEN_CHANGED`. It then counts only when it is neither empty nor at its
@@ -534,8 +535,12 @@ without a version counts as any version.
   different things, `IS_CHANGED` tells them apart, as for the mitochondrial code of
   SnpEff.
 - `EXECUTOR_CACHE_POLICY = "always_run"` is for a step that has to run each time
-  (`cache_policy` in `node_policy.py`). It hands a key on to the steps behind it
-  that says what it was made from.
+  (`cache_policy` in `node_policy.py`), such as one that changes something on a
+  server. It hands a key on to the steps behind it that says what it was made from.
+- A step that keeps an answer of a server or a download itself asks `may_use` before
+  it takes it, and says `note_asked` after a new one
+  (`bionodulo/nodes/stored_answers.py`). `APIHttpClient` and the input steps do.
+  Otherwise it comes back although a person had the step run again.
 - A step of that kind which hands an input on unchanged names the output and the
   input in `PASSES_ON`, for example `{"passthrough": "input"}` (`passes_on` in
   `made_from.py`). The key of the input then goes through it, and the step's own

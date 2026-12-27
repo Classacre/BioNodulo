@@ -101,7 +101,7 @@ class CasOffinderNode(UnpacksTablesNode, CrisprCommandNode):
         validation = validate_iupac_sequence(inputs.get("guide_seq", ""), "guide_seq")
         if validation is not True:
             return validation
-        validation = validate_iupac_sequence(inputs.get("pam_sequence", "NNG"), "pam_sequence")
+        validation = validate_iupac_sequence(inputs.get("pam_sequence", "NGG"), "pam_sequence")
         if validation is not True:
             return validation
         validation = validate_int(
@@ -139,7 +139,7 @@ class CasOffinderNode(UnpacksTablesNode, CrisprCommandNode):
     @classmethod
     def _write_native_input(cls, inputs: dict[str, Any], input_file: Path) -> None:
         guide = str(inputs["guide_seq"]).upper()
-        pam = str(inputs.get("pam_sequence", "NNG")).upper()
+        pam = str(inputs.get("pam_sequence", "NGG")).upper()
         pattern = f"{'N' * len(guide)}{pam}"
         input_file.parent.mkdir(parents=True, exist_ok=True)
         input_file.write_text(

@@ -8,6 +8,13 @@ the step. A loop has no key that could be looked up, so the checkpoint keeps
 what those keys are made of: the definition of every step at every level, and
 the content of every file from outside the run that was read on the way.
 
+A person can also ask for new results without any change that shows: force a
+step, switch the cache off for a run, or empty the store. So the checkpoint
+keeps as well what the result of each step was called then, and which emptying
+of the store was the last one when its run began: a value in it can be older
+than one that came later. The app takes no checkpoint from before such a
+request. A person who chooses one gets it, with a warning.
+
 The definitions are worked out from the workflow alone. A value that travels
 along a link needs no word of its own: it follows from the steps before it.
 """
@@ -66,7 +73,10 @@ logger = logging.getLogger(__name__)
 
 # Where a run says it in run_metadata.json, and a checkpoint in its file.
 MADE_FROM = "made_from"
+# In that record: by step of the run's own graph, the keys of FilesRead.called.
+CALLED = "called"
 
+_FROM_THE_CACHE = "Every step that is still the same is taken from the cache."
 _WITHOUT_A_RECORD = "it does not say what it was made from, like every checkpoint of an older version"
 
 
@@ -145,8 +155,18 @@ def _steps_of(executor: WorkflowExecutor, plan: ExecutionPlan) -> dict[str, list
     )
 
 
-def record_of(state: RunState, node_id: str | None = None) -> dict[str, Any]:
-    """What the steps that have finished in *state* were made from; for a checkpoint of *node_id* also what it hands on.
+def what_was_read(state: RunState) -> dict[str, Any]:
+    """The files that the steps of *state* have read so far, and what their results are called."""
+    # Copied at once: a step beside this one may add to it from another thread.
+    noted = list((state.files_read or {}).items())
+    return {
+        "read": {step: files.found.copy() for step, files in noted},
+        CALLED: {step: files.called.copy() for step, files in noted},
+    }
+
+
+def record_of(state: RunState, node_id: str) -> dict[str, Any]:
+    """What the steps that have finished in *state* were made from, for a checkpoint of *node_id*, and what it hands on.
 
     Empty when that cannot be said: a run does not fail over its own record.
     """
@@ -155,16 +175,14 @@ def record_of(state: RunState, node_id: str | None = None) -> dict[str, Any]:
     except Exception:
         logger.warning("Could not note what the steps of run %s were made from", state.run_id, exc_info=True)
         return {}
-    record: dict[str, Any] = {
+    return {
         "hash_mode": cache_hash_mode(state.executor.settings),
         "tools": "environment" if uses_environment(state.plan.workflow_env) else "path",
         "steps": steps,
-        # Copied at once: a step beside this one may add to it from another thread.
-        "read": {step: files.found.copy() for step, files in list((state.files_read or {}).items())},
+        **what_was_read(state),
+        "cleared": state.cleared,
+        "hands_on": state.node_cache_keys.get(node_id),
     }
-    if node_id is not None:
-        record["hands_on"] = state.node_cache_keys.get(node_id)
-    return record
 
 
 @dataclass
@@ -212,6 +230,17 @@ class _Now:
                 if path not in only_named:
                     held.setdefault(path, noted[1])
         return self._broken(held)
+
+    def asked_anew(self, record: dict[str, Any], wanted: set[str]) -> str | None:
+        """How a person has asked since *record* for new results of the steps *wanted*, as the middle of a sentence."""
+        cache = self.executor.cache
+        if record.get("cleared") != cache.last_cleared():
+            return "the execution cache was cleared since then"
+        called = record.get(CALLED)
+        for step, names in called.items() if isinstance(called, dict) else ():
+            if step in wanted and isinstance(names, dict) and any(cache.key_for_readers(key) != name for key, name in names.items()):
+                return f"step '{step}' was run again on request since then"
+        return None
 
     def _only_named(self, node_id: str) -> set[str]:
         """The files that a person typed into an input of step *node_id* whose file it never opens."""
@@ -286,8 +315,10 @@ def _record_of_the_run(executor: WorkflowExecutor, checkpoint: dict[str, Any], r
         ended = json.loads(path.read_text(encoding="utf-8")).get(MADE_FROM)
     except (OSError, ValueError, AttributeError):
         return record
-    read = ended.get("read") if isinstance(ended, dict) else None
-    return {**record, "read": {**read, **record.get("read", {})}} if isinstance(read, dict) else record
+    if not isinstance(ended, dict):
+        return record
+    more = {part: ended[part] for part in ("read", CALLED) if isinstance(ended.get(part), dict)}
+    return {**record, **{part: {**steps, **(record.get(part) or {})} for part, steps in more.items()}}
 
 
 def _named(checkpoint: dict[str, Any], node_id: str) -> str:
@@ -334,12 +365,20 @@ def _plan_with_a_checkpoint_that_fits(
                 f"Goes on from {name}. Nobody can tell whether a file or a setting before it has changed since: "
                 f"{_WITHOUT_A_RECORD}.",
             )]
-        different = now.difference(resume.record, reachable({resume.node_id}, whole.upstream_of))
+        before = reachable({resume.node_id}, whole.upstream_of)
+        different = now.difference(resume.record, before)
         if different is not None:
             raise PlanError(
                 f"{name[0].upper()}{name[1:]} no longer fits this workflow: {different}. Run without the checkpoint: "
                 "every step that is still the same is taken from the cache."
             )
+        asked = now.asked_anew(resume.record, before)
+        if asked is not None:
+            return plan, [_note(
+                "warn",
+                f"Goes on from {name}, because it was chosen, although {asked}. It holds the older value: the steps "
+                "before it do not run again.",
+            )]
         return plan, [_note("info", f"Goes on from {name}. The steps before it do not run again.")]
 
     for checkpoint in (options["resume_checkpoint"], *earlier):
@@ -350,15 +389,14 @@ def _plan_with_a_checkpoint_that_fits(
         name = _named(resume.checkpoint, resume.node_id)
         # The steps beside it are left out as well, and nobody has said that they may be.
         run_again = executed_when_resumed(resume.node_id, whole.upstream_of, whole.downstream_of)
-        different = now.difference(
-            _record_of_the_run(executor, resume.checkpoint, resume.record),
-            {resume.node_id} | (set(whole.nodes) - run_again),
-        )
+        left_out = {resume.node_id} | (set(whole.nodes) - run_again)
+        record = _record_of_the_run(executor, resume.checkpoint, resume.record)
+        different = now.difference(record, left_out) or now.asked_anew(record, left_out)
         if different is None:
             return plan, [*notes, _note("info", f"Goes on from {name}. The steps before it do not run again.")]
         notes.append(_note("warn", f"Does not go on from {name}: {different}."))
     if notes:
-        notes.append(_note("info", "Starts from the beginning. Every step that is still the same is taken from the cache."))
+        notes.append(_note("info", f"Starts from the beginning. {_FROM_THE_CACHE}"))
     return whole, notes
 
 
@@ -377,14 +415,22 @@ async def plan_run(
     asked could take days, and handing on the old value would be wrong. With
     ``resume_earlier``, a list of further checkpoints that may be empty, the app
     made the choice (a Retry, a restart). Then the next one is tried, and when
-    none fits the run starts from the beginning.
+    none fits the run starts from the beginning. ``resume_earlier`` alone says
+    that the run has checkpoints, and that none covers what has to run again.
 
     With *reading* a checkpoint does not fit either when a packed file before
     it breaks off. Raises :class:`~bionodulo.execution.errors.NodeCancelledError`
     when that reading is stopped.
     """
     if not options.get("resume_checkpoint"):
-        return build_execution_plan(workflow, options, executor.registry, resolve_env=resolve_env), []
+        passed_over = options.get("resume_earlier") is not None
+        return build_execution_plan(workflow, options, executor.registry, resolve_env=resolve_env), [
+            _note(
+                "info",
+                "Starts from the beginning: no checkpoint of the run it repeats covers the steps that have to run again. "
+                f"{_FROM_THE_CACHE}",
+            )
+        ] if passed_over else []
     decided: list[WorkflowEnv] = []
 
     def env_once() -> WorkflowEnv:

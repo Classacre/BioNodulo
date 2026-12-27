@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import stat
+import uuid
 import zlib
 from collections.abc import Iterator
 from pathlib import Path
@@ -393,7 +394,7 @@ _NAMED_FILES = 3
 _Noted = list[Any]
 
 
-def _output_paths(outputs: Any) -> Iterator[str]:
+def output_paths(outputs: Any) -> Iterator[str]:
     """Every absolute path in *outputs*. Other values are ignored: numbers, inline JSON, relative names."""
     if isinstance(outputs, (str, Path)):
         text = str(outputs)
@@ -401,10 +402,10 @@ def _output_paths(outputs: Any) -> Iterator[str]:
             yield text
     elif isinstance(outputs, dict):
         for value in outputs.values():
-            yield from _output_paths(value)
+            yield from output_paths(value)
     elif isinstance(outputs, (list, tuple)):
         for value in outputs:
-            yield from _output_paths(value)
+            yield from output_paths(value)
 
 
 def _exists(path: str) -> bool:
@@ -523,7 +524,7 @@ def files_of_result(outputs: dict[str, Any], runs: str | Path | None) -> str:
     root = os.path.normcase(os.path.abspath(runs)) if runs is not None else None
     paths = {
         os.path.normcase(path): path
-        for path in _output_paths(outputs)
+        for path in output_paths(outputs)
         if root is not None and lies_in_a_step(path, root) and _exists(path)
     }
     own = frozenset(paths)
@@ -557,7 +558,7 @@ def why_not_whole(marker: dict[str, Any], *, trust_times: bool = True) -> str | 
     A result stored before this was noted counts when its paths exist.
     """
     outputs = marker.get("outputs")
-    paths = {os.path.normcase(path): path for path in _output_paths(outputs)}
+    paths = {os.path.normcase(path): path for path in output_paths(outputs)}
     gone = [path for path in paths.values() if not _exists(path)]
     if gone:
         return _counted(gone, "is gone", "are gone")
@@ -624,6 +625,8 @@ def _counted(paths: list[str], one: str, several: str) -> str:
 _MADE_AGAIN = "made again:"
 # In front of the name of a packed file that was read to its end (CacheStore.note_whole_file).
 _WHOLE_FILE = "whole file:"
+# Which emptying of the store was the last one (CacheStore.last_cleared).
+_CLEARED = "cleared"
 
 
 def _making_of(run_id: str) -> str:
@@ -1087,10 +1090,23 @@ class CacheStore:
         self._metadata.set(cache_key, marker)
 
     def clear(self) -> int:
-        """Forget every stored result, without touching any file, and return how many there were."""
-        results = sum(not str(key).startswith((_MADE_AGAIN, _WHOLE_FILE)) for key in self._metadata.iterkeys())
-        self._metadata.clear()
+        """Forget every stored result, without touching any file, and return how many there were.
+
+        A checkpoint and a downloaded file are results too, kept elsewhere:
+        both note :meth:`last_cleared`, and one from before no longer counts.
+        """
+        results = sum(
+            not str(key).startswith((_MADE_AGAIN, _WHOLE_FILE)) and key != _CLEARED for key in self._metadata.iterkeys()
+        )
+        with self._metadata.transact(retry=True):
+            self._metadata.clear(retry=True)
+            self._metadata.set(_CLEARED, uuid.uuid4().hex, retry=True)
         return results
+
+    def last_cleared(self) -> str | None:
+        """A name for the last time a person emptied the store, or None when nobody has."""
+        cleared = self._metadata.get(_CLEARED, default=None)
+        return cleared if isinstance(cleared, str) else None
 
     def close(self) -> None:
         """Close the disk-backed metadata store."""

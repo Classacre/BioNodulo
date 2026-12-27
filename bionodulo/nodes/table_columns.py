@@ -122,6 +122,9 @@ class UnpacksTablesNode(CommandNode):
     ONLY_UNPACKED: ClassVar[tuple[str, ...]] = ()
     # Those of which it reads what bgzip packed, and takes any other packed file for text.
     ONLY_BGZIP: ClassVar[tuple[str, ...]] = ()
+    # The program that reads these files, where it is not the first of REQUIRED_EXECUTABLES:
+    # a step whose command hands the file to another program names that one in its refusal.
+    READER: ClassVar[str] = ""
 
     @classmethod
     def takes_for_text(cls, name: str, inputs: dict[str, Any]) -> bool:
@@ -131,7 +134,7 @@ class UnpacksTablesNode(CommandNode):
     @classmethod
     def refused_files(cls, inputs: dict[str, Any]) -> dict[Path, str]:
         """The packed files that the program would take for text, each with the sentence that refuses it."""
-        program = cls.REQUIRED_EXECUTABLES[0]
+        program = cls.READER or cls.REQUIRED_EXECUTABLES[0]
         refused: dict[Path, str] = {}
         for name in (*cls.ONLY_UNPACKED, *cls.ONLY_BGZIP):
             if not cls.takes_for_text(name, inputs):
@@ -174,7 +177,7 @@ class UnpacksTablesNode(CommandNode):
         super().CHECK_FILES(inputs)
         for sentence in cls.refused_files(inputs).values():
             raise ValueError(sentence)
-        program = cls.REQUIRED_EXECUTABLES[0]
+        program = cls.READER or cls.REQUIRED_EXECUTABLES[0]
         tables = cls.packed_tables(inputs)
         for path, packing in tables.items():
             _refuse_other_packing(path, packing, program, cls.PACKINGS)

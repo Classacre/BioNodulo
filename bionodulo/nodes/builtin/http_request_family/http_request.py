@@ -282,6 +282,9 @@ class HTTPRequestNode(BaseNode):
     RETURN_TYPES = ("FILE", "JSON")
     RETURN_NAMES = ("response_body", "metadata")
     REQUIRES_EXTERNAL_TOOLS = False
+    # The server may answer something else, or is to do something, each time. Within cache_ttl the
+    # answer of an earlier run is taken from HTTP_API_CACHE.
+    EXECUTOR_CACHE_POLICY = "always_run"
     EXPERIMENTAL = True
     VERSION = "1.0.0"
     GIT_URL = "https://github.com/encode/httpx.git"
@@ -336,7 +339,7 @@ class HTTPRequestNode(BaseNode):
                 ),
                 "timeout": ("FLOAT", {"default": REQUEST_TIMEOUT_S, "min": 1, "max": MAX_TIMEOUT_S}),
                 "follow_redirects": ("BOOLEAN", {"default": True}),
-                "cache_ttl": ("FLOAT", {"default": 0, "min": 0, "max": MAX_CACHE_TTL_S, "description": "Cache GET/HEAD responses for N seconds; 0 disables cache"}),
+                "cache_ttl": ("FLOAT", {"default": 0, "min": 0, "max": MAX_CACHE_TTL_S, "description": "Use the answer to the same GET or HEAD request again for this many seconds; with 0 every run asks the server"}),
                 "rate_limit_per_second": ("FLOAT", {"default": 0, "min": 0, "max": MAX_RATE_LIMIT_PER_SECOND, "description": "Maximum requests per second to this host, shared by all steps with the same limit; 0 disables rate limiting"}),
                 "output_name": ("STRING", {"default": "", "description": "Optional response filename stem"}),
             },

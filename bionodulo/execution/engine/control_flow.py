@@ -302,25 +302,22 @@ class BodyRunner:
             node_id=node_id, node=node, node_type=str(node.get("type", "unknown")), started_at=time.time()
         )
         try:
-            outcome = node_runner.gate_node(region, step, index)
-            if outcome is None:
-                outcome = await node_runner.prepare_node(region, step)
-            if outcome is None:
-                result = await node_runner.run_node(region, step)
-                await node_runner.finish_node(region, step, result)
-                return result
-        except NodeCancelledError:
-            raise
+            await node_runner.take_through_the_stages(region, step, index)
         except Exception as exc:
-            node_runner.fail_node(region, step, exc)
-            if not continues_on_fail(node):
+            if node_runner.was_cancelled(region, exc):
                 raise
-            return None
+            node_runner.fail_node(region, step, exc)
+            if continues_on_fail(node):
+                return None
+            if isinstance(exc, NodeCancelledError):
+                # Nobody stopped the run: a failed pass like any other for the construct.
+                raise NodeError(str(exc)) from exc
+            raise
         if node_id in region.failed_nodes and not continues_on_fail(node):
             # It failed before its own work started (an input, its folder) and is
             # recorded. Raised out here, so that it is not reported twice.
             raise RuntimeError(str(region.node_results[node_id].get("error") or f"Node '{node_id}' could not start"))
-        return None
+        return step.result
 
     async def run(self, region: RunState, name: str) -> str:
         """Run the body once, in *region*; return the loop signal that ended the pass early, else ``"none"``.

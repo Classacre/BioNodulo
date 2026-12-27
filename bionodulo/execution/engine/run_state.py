@@ -28,7 +28,7 @@ from bionodulo.execution.engine.made_from import FilesRead, FilledIn, HandedOn, 
 from bionodulo.execution.engine.mute_bypass import EmptyOutputs
 from bionodulo.execution.engine.node_policy import continues_on_fail, node_class_for
 from bionodulo.execution.engine.plan import ExecutionPlan, leaves_its_body
-from bionodulo.execution.engine.resume_check import MADE_FROM, record_of
+from bionodulo.execution.engine.resume_check import CALLED, MADE_FROM, what_was_read
 from bionodulo.execution.events import (
     LOG,
     NODE_BYPASS,
@@ -41,6 +41,7 @@ from bionodulo.execution.events import (
     SCOPE_SUBGRAPH,
 )
 from bionodulo.execution.known_credentials import TypedCredentials, application_credentials
+from bionodulo.nodes.stored_answers import asked_in_this_run
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 
 if TYPE_CHECKING:
@@ -86,7 +87,11 @@ class RunState:
     results. *filled_in* is what the Sub-Workflow step around this run wrote
     into its workflow. *files_read* has, for
     each step of the run's own graph, the files it read; *files_read_here* is
-    the entry the nodes of an inner level add to.
+    the entry the nodes of an inner level add to. *asked* is what this run and
+    those inside it have asked a server for although an older answer was there
+    (:mod:`~bionodulo.nodes.stored_answers`). *cleared* names the last
+    emptying of the store before the run began. A run that goes on from a
+    checkpoint has the name in that checkpoint, because its values are older.
     """
 
     executor: WorkflowExecutor
@@ -128,6 +133,8 @@ class RunState:
     filled_in: FilledIn = FilledIn()
     files_read: dict[str, FilesRead] | None = None
     files_read_here: FilesRead | None = None
+    asked: set[str] = field(default_factory=set)
+    cleared: str | None = None
 
     @property
     def in_body(self) -> bool:
@@ -368,6 +375,7 @@ def start_run(
     if plan.resume is not None:
         run_metadata["resume_checkpoint"] = plan.resume.checkpoint
 
+    before = plan.resume.record if plan.resume is not None else {"read": {}, "cleared": executor.cache.last_cleared()}
     state = RunState(
         executor=executor,
         run_id=run_id,
@@ -399,9 +407,11 @@ def start_run(
         input_keys=input_keys or {},
         files_read_here=files_read_here,
         filled_in=filled_in,
+        # Only of the step this run stands in: a run that a step hands to the queue is no part of it.
+        asked=asked_in_this_run() if subgraph_path or started_by is not None else set(),
+        cleared=before.get("cleared"),
     )
     state.typed.tell_the_run_around(of_its_own=started_by is not None)
-    before = plan.resume.record if plan.resume is not None else {"read": {}}
     # A checkpoint of this run says what it was made from. Behind one that did not say so, it cannot either.
     if before and not subgraph_path and any(
         saves_checkpoint(node_class_for(executor.registry, node)) for node in plan.nodes.values()
@@ -410,6 +420,7 @@ def start_run(
         for step, read in before["read"].items():
             state.files_read[step] = FilesRead(executor.workspace_dir)
             state.files_read[step].found.update(read)
+            state.files_read[step].called.update(before.get(CALLED, {}).get(step, {}))
     state.emit(RUN_START, {"run_id": run_id, "total_nodes": len(plan.order)})
     if start_notes:
         run_metadata["start_notes"] = list(start_notes)
@@ -521,6 +532,11 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
             "node_results": state.node_results,
         }
 
+    async def note_what_was_read() -> None:
+        # A retry may go on from a checkpoint of this run, and it leaves out the steps beside it too.
+        if state.files_read is not None:
+            run_metadata[MADE_FROM] = await asyncio.to_thread(what_was_read, state)
+
     if state.cancel_event.is_set():
         # Persist what ran so logs/report endpoints and crash recovery can
         # see the partial run instead of an empty directory.
@@ -531,6 +547,7 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
         artifacts = collect_artifacts(run_id, plan.nodes, state.node_results)
         run_metadata["artifacts"] = artifacts
         state.note_empty_outputs()
+        await note_what_was_read()
         try:
             await write_record()
         except Exception:
@@ -547,9 +564,8 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
     artifacts = collect_artifacts(run_id, plan.nodes, state.node_results)
     run_metadata["artifacts"] = artifacts
     state.note_empty_outputs()
-    if final_status == "failed" and state.files_read is not None:
-        # A retry may go on from a checkpoint of this run, and it leaves out the steps beside it too.
-        run_metadata[MADE_FROM] = await asyncio.to_thread(record_of, state)
+    if final_status == "failed":
+        await note_what_was_read()
     await write_record()
 
     def write_provenance() -> bool:
@@ -577,6 +593,11 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
                     "artifacts": artifacts,
                 },
                 semantic_result=semantic_result,
+                runs=executor.workspace_dir / "runs",
+                stopped=state.cancel_event.is_set,
+                log=lambda message: state.emit(
+                    LOG, {"run_id": run_id, "node_id": "engine", "level": "info", "message": message}
+                ),
             )
         except Exception as exc:
             run_metadata["provenance_error"] = state.typed.hide(str(exc))

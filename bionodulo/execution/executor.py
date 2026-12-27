@@ -285,7 +285,8 @@ class WorkflowExecutor:
             return refuse(str(exc), exc.announce)
         except NodeCancelledError:
             # Stopped before the first step. The run starts all the same, and ends there as cancelled.
-            plan, start_notes = await plan_run(self, workflow, {**options, "resume_checkpoint": None}, decide_env)
+            unresumed = {**options, "resume_checkpoint": None, "resume_earlier": None}
+            plan, start_notes = await plan_run(self, workflow, unresumed, decide_env)
         finally:
             reading.over = True
 

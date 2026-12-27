@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.table_columns import UnpacksTablesNode
 from bionodulo.nodes.builtin.taxonomy_family.contracts import ToolsIUCCommandContract
 
 class _KrakentoolsCombineKreportsContract(ToolsIUCCommandContract):
@@ -531,7 +532,7 @@ class _TaxonomyKronaChartContract(ToolsIUCCommandContract):
             "hidden": {"output": ("STRING", {})},
         }
 
-class _MothurTaxonomyToKronaContract(ToolsIUCCommandContract):
+class _MothurTaxonomyToKronaContract(UnpacksTablesNode, ToolsIUCCommandContract):
     """Convert mothur consensus taxonomy tables to Krona text input."""
 
     LEGACY_NODE_ID = "mothur_taxonomy_to_krona"
@@ -552,6 +553,10 @@ class _MothurTaxonomyToKronaContract(ToolsIUCCommandContract):
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("outputfile",)
     REQUIRED_EXECUTABLES = ["cat", "tail", "cut", "sed"]
+    # The command begins with `cat`, which takes a packed file for text: the step
+    # would be green and the Krona chart empty.
+    ONLY_UNPACKED = ("inputfile",)
+
     DOCUMENTATION_URL = "https://github.com/marbl/Krona/wiki"
     CITATION_DOIS = [MOTHUR_DOI, KRONA_CITATION_DOIS[0]]
     CITATION_URLS = [f"{DOI_URL}{doi}" for doi in CITATION_DOIS]

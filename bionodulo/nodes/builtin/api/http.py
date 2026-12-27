@@ -13,6 +13,8 @@ from typing import Any, Awaitable, Callable, Iterable
 
 import httpx
 
+from bionodulo.nodes.stored_answers import last_cleared, may_use, note_asked
+
 
 # The body is kept unpacked, so what the server said about its packing no longer holds.
 _TRANSFER_HEADERS = frozenset({"content-encoding", "content-length", "transfer-encoding"})
@@ -213,7 +215,7 @@ class APIHttpClient:
         method = method.upper()
         clean_params = params or {}
         cache_key = self._cache_key(method, url, clean_params, headers or {}) if cache_ttl and method in {"GET", "HEAD"} else ""
-        if cache_key and self.cache is not None:
+        if cache_key and self.cache is not None and may_use(cache_key, last_cleared()):
             cached = self.cache.get(cache_key)
             if cached is not None:
                 return cached
@@ -241,6 +243,7 @@ class APIHttpClient:
                 response.raise_for_status()
                 if cache_key and self.cache is not None:
                     self.cache.set(cache_key, response, ttl_seconds=cache_ttl)
+                    note_asked(cache_key)
                 return response
             except httpx.HTTPStatusError as exc:
                 last_error = exc
@@ -310,4 +313,5 @@ class APIHttpClient:
         request = httpx.Request(method, url, params=params or None, headers=headers)
         header_items = sorted((str(key).lower(), str(value)) for key, value in headers.items())
         header_digest = hashlib.sha256(json.dumps(header_items, separators=(",", ":")).encode("utf-8")).hexdigest()
-        return f"{method} {request.url} {header_digest}"
+        # Another key once the store of results was emptied: the older answer then expires unread.
+        return " ".join(filter(None, (method, str(request.url), header_digest, last_cleared())))

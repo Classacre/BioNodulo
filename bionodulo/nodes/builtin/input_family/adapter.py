@@ -5,7 +5,8 @@ These nodes serve as workflow entry points for various file formats.
 
 URL-aware: any input that looks like an http(s)/ftp URL is fetched to a
 workspace-scoped cache directory on first run; subsequent runs reuse the
-cached copy. This replaces the older "Download example data" startup
+cached copy, until a person has the step run again or empties the store of
+results (bionodulo.nodes.stored_answers). This replaces the older "Download example data" startup
 prompt — templates ship URLs directly in their node params and download on
 demand instead of requiring a separate up-front fetch.
 """
@@ -34,6 +35,7 @@ import zipfile
 import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -48,6 +50,7 @@ from bionodulo.nodes.packed_files import (
     tell_the_step,
     what_is_known,
 )
+from bionodulo.nodes.stored_answers import last_cleared, may_use, note_asked
 from bionodulo import __version__ as _BIONODULO_VERSION
 
 logger = logging.getLogger(__name__)
@@ -136,7 +139,8 @@ def _alone_at(entry: Path) -> Iterator[None]:
 # without its record, or whose content no longer has the recorded digest,
 # was not written by this downloader and is fetched again. Older versions did
 # not compare what came with the length the server announced; a record without
-# the mark for that is one of theirs.
+# the mark for that is one of theirs. The record also says when the entry was
+# fetched, and which emptying of the store of results was the last one then.
 _RECORD_SUFFIX = ".bionodulo-download.json"
 _LENGTH_COMPARED = "length_compared"
 _DIGEST_CHUNK_BYTES = 1024 * 1024
@@ -191,8 +195,12 @@ def _record_download(entry: Path, source: str, record_path: Path | None = None) 
     its records elsewhere.
     """
     record_path = record_path or _record_path(entry)
-    record = {"source": source, "name": entry.name, "digest": _content_digest(entry), _LENGTH_COMPARED: True}
+    record = {
+        "source": source, "name": entry.name, "digest": _content_digest(entry), _LENGTH_COMPARED: True,
+        "fetched_at": time.time(), "cleared": last_cleared(),
+    }
     _write_record(record_path, record)
+    note_asked(str(entry))
 
 
 def _write_record(record_path: Path, record: dict[str, Any]) -> None:
@@ -241,7 +249,9 @@ def _downloaded_here(entry: Path, source: str, record_path: Path | None = None, 
 
     A file that breaks off is not: the connection may have ended early. A
     packed one shows it. Any other is compared with the size the server names
-    when it holds the bytes *as_sent* and an older version recorded it.
+    when it holds the bytes *as_sent* and an older version recorded it. One
+    that is whole does not count either when a person asked for a new one.
+    The log of the step says when the one it uses was fetched.
     """
     if not (entry.exists() or entry.is_symlink()):
         return False
@@ -250,6 +260,9 @@ def _downloaded_here(entry: Path, source: str, record_path: Path | None = None, 
         record = json.loads(record_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         record = None
+    if isinstance(record, dict) and not may_use(str(entry), record.get("cleared")):
+        logger.info("Fetching %s again, because a new result was asked for", entry)
+        return False
     usable = (
         isinstance(record, dict)
         and record.get("source") == source
@@ -265,7 +278,18 @@ def _downloaded_here(entry: Path, source: str, record_path: Path | None = None, 
             entry,
         )
         return False
-    return not (as_sent and not record.get(_LENGTH_COMPARED) and _cut_short_before(entry, source, record_path, record))
+    if as_sent and not record.get(_LENGTH_COMPARED) and _cut_short_before(entry, source, record_path, record):
+        return False
+    fetched_at = record.get("fetched_at")
+    moment = datetime.fromtimestamp(
+        fetched_at if isinstance(fetched_at, (int, float)) else record_path.stat().st_mtime, timezone.utc
+    )
+    tell_the_step(
+        "info",
+        f"Uses the download of {entry.name} from {moment:%Y-%m-%d %H:%M} UTC. Run the step again without the cache to "
+        "fetch it anew",
+    )
+    return True
 
 
 def _set_aside(entry: Path) -> Path | None:
@@ -813,10 +837,16 @@ def _materialise_example_entry(entry: Any, dest: Path, examples_root: Path) -> b
         if _downloaded_here(dest, _example_source(entry), record_path, as_sent=_is_kept_as_sent(entry)):
             return True
         stale = _set_aside(dest)
+        made = False
         try:
             made = _make_example_entry(entry, dest)
         finally:
-            _remove_entry(stale)
+            if stale is not None and not made:
+                # Back in its place: it can be whole, and only a new one was asked for.
+                _remove_entry(dest)
+                os.replace(stale, dest)
+            else:
+                _remove_entry(stale)
         if made:
             _record_download(dest, _example_source(entry), record_path)
         return made
@@ -887,10 +917,7 @@ def _make_example_entry(entry: Any, dest: Path) -> bool:
         except BrokenDownload:
             raise  # Else the step would say that the file does not exist.
         except Exception as exc:
-            logger.warning(
-                "Failed to download example data %s/%s: %s",
-                entry.category, entry.filename, exc,
-            )
+            _warn(f"Failed to download example data {entry.category}/{entry.filename}: {exc}")
             return False
     generator = getattr(entry, "generator", None)
     if callable(generator):
