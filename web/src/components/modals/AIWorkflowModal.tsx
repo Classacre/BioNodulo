@@ -33,6 +33,7 @@ import {
   type SkillSummary,
 } from '../../utils/aiAssistant';
 import { hideSecrets } from '../../utils/secretInputs';
+import { AssistantDataNote } from './AssistantDataNote';
 import {
   holdRunProposalDecisions,
   markRunProposalLive,
@@ -1369,6 +1370,8 @@ function AIWorkflowSession({
           ))}
         </div>
       )}
+      {/* In an MCP host the host's own AI answers. */}
+      {!mcpRuntime && <AssistantDataNote />}
       <div className="ai-input-row">
         {!mcpRuntime && <button
           className="btn btn-icon btn-sm"

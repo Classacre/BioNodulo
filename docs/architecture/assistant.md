@@ -76,7 +76,8 @@ workflow can see them. They are listed under [limits](limits.md#the-assistant).
 ## Where it sends and fetches
 
 **To a model.** The hosted assistant goes through the website's proxy (`BIONODULO_CLOUD_API_URL`)
-with the person's sign-in. A key of the person's own goes straight to the provider they chose,
+with the person's sign-in, and from there to third-party AI providers on free tiers. Beside the input field a note says so
+while the hosted model answers, or while the page cannot tell (`web/src/components/modals/AssistantDataNote.tsx`). A key of the person's own goes straight to the provider they chose,
 and always wins. The model library (litellm) makes no request of its own: it would fetch its
 price list and header list from `raw.githubusercontent.com`, so the app sets
 `LITELLM_LOCAL_MODEL_COST_MAP` and `LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS` before the first import
