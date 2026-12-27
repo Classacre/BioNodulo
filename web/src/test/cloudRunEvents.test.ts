@@ -463,7 +463,7 @@ describe('reading the event log', () => {
     expect(frames('log', { lines: [{ ts: at(0), level: 'ERROR', message: 'x', node_id: null }, null, { message: '' }] })).toEqual([
       { type: 'log', data: { run_id: 'cloud', node_id: 'cloud', level: 'error', message: 'x', timestamp: at(0) } },
     ]);
-    for (const type of ['complete', 'cancelled', 'queue_clear', 'queue_finish', 'snapshot', 'node_retry', 'run_submission_context']) {
+    for (const type of ['complete', 'cancelled', 'queue_clear', 'queue_finish', 'snapshot', 'run_submission_context']) {
       expect(frames(type, { node_id: 'a', run_id: 'cloud' })).toEqual([]);
     }
     expect(frames('node_start', null)).toEqual([]);

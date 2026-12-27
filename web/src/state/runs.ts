@@ -241,6 +241,7 @@ export interface NodeRunDetails {
   inactive_outputs?: string[];
   why_nothing_passed?: string;
   failed_inside?: NodeStatus['failed_inside'];
+  attempt?: NodeStatus['attempt'];
 }
 
 /**
@@ -261,7 +262,11 @@ export function setNodeRunStatus(
     const existing = run.node_statuses.find(node => node.node_id === nodeId);
     const shown = status ?? existing?.status;
     if (!shown) return run;
-    const nodeStatus: NodeStatus = { ...existing, node_id: nodeId, status: shown, ...(error ? { error } : {}) };
+    // A step that starts anew or ended is at no further attempt.
+    const { attempt, ...rest } = existing ?? {};
+    const nodeStatus: NodeStatus = {
+      ...rest, ...(attempt && status === null ? { attempt } : {}), node_id: nodeId, status: shown, ...(error ? { error } : {}),
+    };
     for (const [key, value] of Object.entries(fields)) {
       if (value !== undefined) (nodeStatus as unknown as Record<string, unknown>)[key] = value;
     }

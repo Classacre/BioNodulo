@@ -158,6 +158,27 @@ function nodeRunDetails(type: unknown, payload: Payload, timestamp: string): Omi
   }
 }
 
+/** A step whose attempt failed and that is tried again: the console says why and how long it waits, the step which attempt it is. */
+function noteRetry(payload: Payload, runId: string, old: boolean, t: TFunction, log: (entry: Omit<LogEntry, 'timestamp'>) => void): void {
+  forgetPreviews(runId, String(payload.scoped_id || payload.node_id));
+  const number = Number(payload.attempt);
+  const of = Number(payload.max_attempts);
+  if (!(number > 1) || !(of >= number)) return;
+  const reason = failureReason(String(payload.error ?? ''));
+  const wait = Number(payload.delay_seconds) || 0;
+  if (subgraphPathOf(payload).length === 0 && payload.scope !== 'subgraph') {
+    setNodeRunStatus(runId, String(payload.node_id), old ? null : 'running', undefined, { attempt: { number, of, error: reason } });
+  }
+  log({
+    run_id: runId,
+    node_id: stepKey(payload),
+    level: 'warn',
+    message: t(wait > 0 ? 'console.actions.attemptFailedWaitLog' : 'console.actions.attemptFailedLog', {
+      number: number - 1, of, seconds: wait, message: reason || t('console.actions.nodeErrorFallback'),
+    }),
+  });
+}
+
 function setDownloadProgress(payload: Payload): void {
   // Rendered as a bar on the node itself. Cleared on completion so a
   // finished node does not keep a stale bar.
@@ -232,7 +253,7 @@ export function handleRunEvent(message: unknown, { t, quiet = false }: RunEventD
 
   const nodeEvent = NODE_EVENTS.get(type);
   const runId = String(payload.run_id || data.source || 'workflow');
-  const old = nodeEvent !== undefined && isInSnapshot(runId, payload.timestamp);
+  const old = (nodeEvent !== undefined || type === 'node_retry') && isInSnapshot(runId, payload.timestamp);
   if (typeof type === 'string' && !old && !quiet) runFeedback.onRunEvent(type, payload);
   if (nodeEvent) {
     const nodeId = String(payload.node_id);
@@ -260,7 +281,7 @@ export function handleRunEvent(message: unknown, { t, quiet = false }: RunEventD
 
   switch (type) {
     case 'node_retry':
-      forgetPreviews(runId, String(payload.scoped_id || payload.node_id));
+      noteRetry(payload, runId, old, t, log);
       return;
     case 'start': {
       const count = Number(payload.total_nodes || 0);

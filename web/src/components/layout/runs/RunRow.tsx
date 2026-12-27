@@ -104,11 +104,11 @@ export default function RunRow({
   const failureText = failedNode && failure?.reason ? `${failedNode}: ${failure.reason}` : failedNode ?? failure?.reason;
 
   const retryLabel = cloud ? t('console.openSavedWorkflow') : t('runsDrawer.retry');
-  let primary: { label: string; icon: string; run: () => void } | null = null;
+  let primary: { label: string; icon: string; title?: string; run: () => void } | null = null;
   if (active && actions.onCancelRun) {
     primary = { label: run.status === 'running' ? t('runsDrawer.stop') : t('runsDrawer.cancel'), icon: 'stop', run: () => actions.onCancelRun?.(run) };
   } else if ((status === 'failed' || status === 'cancelled' || status === 'interrupted') && actions.onRetryRun) {
-    primary = { label: retryLabel, icon: cloud ? 'folder' : 'play', run: () => actions.onRetryRun?.(run) };
+    primary = { label: retryLabel, icon: cloud ? 'folder' : 'play', title: cloud ? undefined : t('runsDrawer.retryTitle'), run: () => actions.onRetryRun?.(run) };
   }
 
   const copyOutputFolder = async () => {
@@ -189,7 +189,7 @@ export default function RunRow({
             </>
           )}
           {primary && (
-            <button type="button" className="btn btn-sm run-row-primary" onClick={primary.run}>
+            <button type="button" className="btn btn-sm run-row-primary" title={primary.title} onClick={primary.run}>
               <Icon name={primary.icon} size={12} /> {primary.label}
             </button>
           )}

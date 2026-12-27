@@ -55,12 +55,12 @@ describe('checkGraph', () => {
     }, objectInfo);
     expect(linked).toEqual([]);
 
-    // A step may take empty text on purpose (no value for an "is empty" filter).
+    // A step may take empty text on purpose, so it stops nothing. Where no default says so, it is a warning.
     const blank = checkGraph({
       nodes: [node('src', 'reader'), node('trim', 'fastp', { adapter: '', mode: '' })],
       edges: [edge('src', 'reads', 'trim', 'reads')],
     }, objectInfo);
-    expect(blank).toEqual([]);
+    expect(blank.map(({ input, severity, message }) => [input, severity, message.key])).toEqual([['adapter', 'warning', 'issues.emptyField']]);
 
     // A value taken back (stored as nothing) is no value.
     const cleared = checkGraph({

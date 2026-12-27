@@ -1,6 +1,6 @@
 // Which part of the canvas is free: the canvas less what lies over it. A panel
-// lying over a side (a narrow window) and the status island along the bottom
-// are edges; the zoom buttons and the minimap are boxes in the corners. Fit,
+// lying over a side (a narrow window), the status island along the bottom and
+// the path bar of an open subgraph along the top are edges; the zoom buttons and the minimap are boxes in the corners. Fit,
 // Locate, the reveal after a refused run, where a new node or Quick Add lands,
 // and the view kept when a panel opens all ask this one question.
 
@@ -22,7 +22,7 @@ function inset(style: CSSStyleDeclaration | null, name: string): number {
 /**
  * What lies over the canvas element `host`, measured on the page: the panels
  * lying over its sides (--left-panel-inset, --right-panel-inset), the status
- * island at the bottom, and the zoom buttons and the minimap in its corners;
+ * island at the bottom, the path bar of an open subgraph at the top, and the zoom buttons and the minimap in its corners;
  * the minimap's box is marked `yields`. A canvas that is not laid out yet
  * counts as the window.
  */
@@ -34,6 +34,8 @@ export function measureCanvasCover(host: HTMLElement | null): FrameCover {
     if (!box || !element || element.height <= 0) return 0;
     return Math.max(0, box.bottom - element.top) + 12;
   };
+  // The path bar is there only inside a subgraph.
+  const pathBar = host?.querySelector('.subgraph-breadcrumb')?.getBoundingClientRect();
   const corners = host && box
     ? Array.from(host.querySelectorAll('.react-flow__controls, .react-flow__minimap'), element => {
       const rect = element.getBoundingClientRect();
@@ -46,7 +48,7 @@ export function measureCanvasCover(host: HTMLElement | null): FrameCover {
     width: box?.width || window.innerWidth,
     height: box?.height || window.innerHeight,
     edges: {
-      top: 0,
+      top: box && pathBar && pathBar.height > 0 ? Math.max(0, pathBar.bottom - box.top) + 12 : 0,
       bottom: clearance('.island'),
       left: inset(style, '--left-panel-inset'),
       right: inset(style, '--right-panel-inset'),

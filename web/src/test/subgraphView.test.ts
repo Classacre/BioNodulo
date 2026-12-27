@@ -95,6 +95,16 @@ describe('deriveView', () => {
     expect(boundaryEdgePort(boundaryIn!.id, prefix)).toEqual({ direction: 'input', portName: 'in__innerX__data' });
   });
 
+  it('calls the ports of the boundary panels as the subgraph node outside does', () => {
+    const { nodes, edges } = makeRoot();
+    const view = deriveView(nodes, edges, ['sub1'])!;
+    const labels = (type: string) => (view.nodes.find(node => node.type === type)!.params.ports as { label: string }[]).map(port => port.label);
+    const host = nodes.find(node => node.id === 'sub1')!;
+    expect(labels(IO_INPUTS_TYPE)).toEqual([...subgraphPortLabels(host, 'input_ports', {}).values()]);
+    expect(labels(IO_INPUTS_TYPE)).toEqual(['Data']);
+    expect(labels(IO_OUTPUTS_TYPE)).toEqual(['Result']);
+  });
+
   it('resolves nested paths through multiple subgraph levels', () => {
     // sub2 lives inside sub1 and hosts innerZ.
     const sub2 = subgraphNode(

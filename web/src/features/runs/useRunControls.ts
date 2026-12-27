@@ -102,7 +102,15 @@ export function useRunControls(input: RunControlsInput): RunControls {
     const whole = (more: Pick<RunRequest, 'trigger' | 'resumeCheckpoint'> = {}) => submitWorkflowRun({
       workflow: latest.current.workflow, mode: mode(), batch: store.get(batchCountAtom), dryRun: store.get(dryRunPreviewAtom), ...more,
     }, host());
+    /** Retry repeats a run as it was: asks when the open workflow is not that any more, and runs it as it is now if the person wants that. */
+    const beforeRepeat = async (run: RunRecord) => {
+      const { workflow: open, objectInfo: catalogue } = latest.current;
+      const answer = await (await import('./retryQuestion')).askBeforeRetry(run, open, catalogue);
+      if (answer !== 'now') return { repeat: answer === 'repeat' };
+      return { repeat: false, startedInstead: (await submitWorkflowRun({ workflow: open, mode: mode() }, host()))[0] };
+    };
     return {
+      beforeRepeat,
       run: () => whole({ resumeCheckpoint: store.get(resumeCheckpointsAtom)[latest.current.workflow.id ?? '']?.checkpoint }),
       runAuto: () => whole({ trigger: 'auto' }),
       runSelected: (nodeIds: string[]) => submitWorkflowRun({ workflow: latest.current.workflow, mode: mode(), targetNodes: nodeIds }, host()),
@@ -115,7 +123,9 @@ export function useRunControls(input: RunControlsInput): RunControls {
   const loadRunWorkflow = useMemo(() => createLoadRunWorkflowHandler({
     openCloudWorkflow, pollCloudRun: cloudRuns.poll, addWorkflow, editorMode, canvasRef,
   }), [openCloudWorkflow, cloudRuns.poll, addWorkflow, editorMode, canvasRef]);
-  const retryRun = useMemo(() => createRetryRunHandler({ openCloudWorkflow, pollCloudRun: cloudRuns.poll }), [openCloudWorkflow, cloudRuns.poll]);
+  const retryRun = useMemo(() => createRetryRunHandler({
+    openCloudWorkflow, pollCloudRun: cloudRuns.poll, beforeRepeat: submit.beforeRepeat,
+  }), [openCloudWorkflow, cloudRuns.poll, submit]);
   const panel = useMemo<RunsDrawerHandlers>(() => ({
     onCancelRun: createCancelRunHandler({ updateRun }),
     onRetryRun: retryRun,
@@ -172,5 +182,8 @@ export function useRunControls(input: RunControlsInput): RunControls {
     return () => runFeedback.setHost(null);
   }, []);
 
-  return useMemo(() => ({ ...submit, panel }), [submit, panel]);
+  return useMemo(() => {
+    const { beforeRepeat: _ofRetry, ...controls } = submit;
+    return { ...controls, panel };
+  }, [submit, panel]);
 }

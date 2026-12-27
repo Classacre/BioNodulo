@@ -209,6 +209,7 @@ function makePanelNode(
   title: string,
   ports: SubgraphPortView[],
   connectedPorts: Set<string>,
+  labels: ReadonlyMap<string, string>,
   position: [number, number],
 ): WorkflowNode {
   return {
@@ -217,7 +218,7 @@ function makePanelNode(
     position,
     params: {
       title,
-      ports: ports.map(p => ({ name: p.name, type: p.type, connected: connectedPorts.has(p.name) })),
+      ports: ports.map(p => ({ name: p.name, label: labels.get(p.name) ?? p.name, type: p.type, connected: connectedPorts.has(p.name) })),
     },
     ui: { pinned: true },
   };
@@ -227,13 +228,15 @@ function makePanelNode(
  * Build the graph the canvas shows for `path`: inner nodes/edges namespaced by
  * the path (so React Flow ids stay unique across levels — stored inner ids are
  * never rewritten), the two IO panel nodes, and boundary edges derived from
- * the host's port entries.
+ * the host's port entries. The panels call their ports as the subgraph node
+ * does on the level around it, with the names from `objectInfo`.
  */
 export function deriveView(
   rootNodes: WorkflowNode[],
   rootEdges: WorkflowEdge[],
   path: string[],
   panelPositions?: PanelPositions,
+  objectInfo: ObjectInfo = {},
 ): DerivedView | null {
   const level = resolveLevel(rootNodes, rootEdges, path);
   if (!level) return null;
@@ -286,9 +289,10 @@ export function deriveView(
   }
 
   const defaults = defaultPanelPositions(level);
+  const labels = (key: 'input_ports' | 'output_ports') => (level.host ? subgraphPortLabels(level.host, key, objectInfo) : new Map<string, string>());
   const panels: WorkflowNode[] = [
-    makePanelNode(IO_INPUTS_TYPE, inputsId, 'inputs', level.inputPorts, connectedInputs, panelPositions?.inputs ?? defaults.inputs),
-    makePanelNode(IO_OUTPUTS_TYPE, outputsId, 'outputs', level.outputPorts, connectedOutputs, panelPositions?.outputs ?? defaults.outputs),
+    makePanelNode(IO_INPUTS_TYPE, inputsId, 'inputs', level.inputPorts, connectedInputs, labels('input_ports'), panelPositions?.inputs ?? defaults.inputs),
+    makePanelNode(IO_OUTPUTS_TYPE, outputsId, 'outputs', level.outputPorts, connectedOutputs, labels('output_ports'), panelPositions?.outputs ?? defaults.outputs),
   ];
   return { nodes: [...panels, ...nodes], edges, level };
 }

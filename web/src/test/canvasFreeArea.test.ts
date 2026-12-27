@@ -75,6 +75,15 @@ describe('measuring what lies over the canvas', () => {
     ]);
   });
 
+  it('keeps clear of the path bar while a subgraph is open', () => {
+    const host = element('workflow-canvas-host', { left: 64, top: 76, width: 960, height: 624, right: 1024, bottom: 700 });
+    const bar = element('subgraph-breadcrumb', { left: 400, top: 86, width: 260, height: 32, bottom: 118 }, host);
+    expect(measureCanvasCover(host).edges.top).toBe(42 + 12);
+    expect(freeArea(measureCanvasCover(host)).rect.y).toBe(54);
+    bar.remove();
+    expect(measureCanvasCover(host).edges.top).toBe(0);
+  });
+
   it('keeps the box of a minimap folded out of sight, as an obstacle for a fit', () => {
     const host = element('workflow-canvas-host', { left: 64, top: 76, width: 960, height: 624, right: 1024, bottom: 700 });
     element('react-flow__minimap', { left: 745, top: 535, width: 200, height: 150 }, host).style.visibility = 'hidden';

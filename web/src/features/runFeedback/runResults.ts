@@ -141,6 +141,8 @@ export interface NodeResult {
    * finish, so it ends after its run did.
    */
   stopping: boolean;
+  /** Running, and not for the first time: which attempt this is. */
+  attempt?: NodeStatus['attempt'];
 }
 
 const currentParamsAtom = atom(get => {
@@ -178,6 +180,7 @@ function resultFor(
     stale,
     failedNodeId: failed,
     stopping: node.status === 'running' && !isActiveRun(run),
+    attempt: node.attempt,
   };
 }
 
@@ -187,7 +190,7 @@ function sameResult(a: NodeResult | null, b: NodeResult | null): boolean {
   return a.runId === b.runId && a.status === b.status && a.error === b.error && a.outputs === b.outputs
     && a.previewPath === b.previewPath && a.previewRetry === b.previewRetry && a.startedAt === b.startedAt && a.endedAt === b.endedAt
     && a.skipReason === b.skipReason && a.stale === b.stale && a.failedNodeId === b.failedNodeId
-    && a.stopping === b.stopping;
+    && a.stopping === b.stopping && a.attempt === b.attempt;
 }
 
 const resultAtoms = new Map<string, Atom<NodeResult | null>>();
