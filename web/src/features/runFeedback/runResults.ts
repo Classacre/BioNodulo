@@ -9,6 +9,7 @@ import { isFlagOn } from '../../components/canvas/model/nodeFlags';
 import { nodePreviewsAtom } from '../../state/nodePreviews';
 import { canvasRunAtom, canvasRunScopeAtom, isActiveRun, runsAtom } from '../../state/runs';
 import type { NodeOutputValue, NodeSkipReason, NodeStatus, RunRecord, Workflow, WorkflowEdge, WorkflowNode } from '../../types';
+import { isDrawingOnly } from '../../utils/drawingOnly';
 import { withReadableLinksInside } from '../../utils/workflowEdges';
 
 export type OutputKind = 'scalar' | 'path' | 'other';
@@ -124,9 +125,11 @@ function usedParams(node: Pick<WorkflowNode, 'type' | 'params'>): Record<string,
   const held = node.type === 'subgraph' ? params.workflow as Partial<Workflow> | null | undefined : undefined;
   if (!Array.isArray(held?.nodes)) return params;
   const { nodes, edges, parameters } = withReadableLinksInside(held as Workflow);
-  const run = nodes.filter(step => step && step.type !== 'note' && step.type !== 'group');
-  const links = workflowLinksHashes({ nodes: run, edges: edges ?? [] });
-  const steps = Object.fromEntries(run.map(step => [step.id, [step.type, usedParams(step), links[step.id]]]));
+  const all = nodes.filter(Boolean);
+  const links = workflowLinksHashes({ nodes: all, edges: edges ?? [] });
+  // A note or a frame has no link; a reroute stands between the links of two steps.
+  const steps = Object.fromEntries(all.filter(step => links[step.id] || !isDrawingOnly(step))
+    .map(step => [step.id, [step.type, usedParams(step), links[step.id]]]));
   return { ...params, workflow: { steps, parameters } };
 }
 

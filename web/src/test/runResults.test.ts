@@ -142,6 +142,11 @@ describe('staleNodes', () => {
     expect(staleAfter(before, inside({ params: { n: 1 } }, { ui: { bypassed: true } }))).toEqual(behind);
     expect(staleAfter(before, inside({ params: { n: 1 } }, {}, []))).toEqual(behind);
     expect(staleAfter(before, inside({ params: { n: 1 } }, {}, undefined, [step('new')]))).toEqual(behind);
+
+    // What a reroute passes on comes from the step in front of it.
+    const through = (from: string) => inside({}, {}, [link(from, 'dot'), link('dot', 'nested')], [step('two'), step('dot', { type: 'reroute' })]);
+    expect(staleAfter(through('one'), through('one'))).toEqual([]);
+    expect(staleAfter(through('one'), through('two'))).toEqual(behind);
   });
 
   it('notices that the links into one input change places, and not that links into other inputs do', () => {
