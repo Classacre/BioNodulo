@@ -584,6 +584,11 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
                     "artifacts": artifacts,
                 },
                 semantic_result=semantic_result,
+                runs=executor.workspace_dir / "runs",
+                stopped=state.cancel_event.is_set,
+                log=lambda message: state.emit(
+                    LOG, {"run_id": run_id, "node_id": "engine", "level": "info", "message": message}
+                ),
             )
         except Exception as exc:
             run_metadata["provenance_error"] = str(exc)

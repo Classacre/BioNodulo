@@ -1,6 +1,9 @@
 """RO-Crate run metadata with an experimental semantic-contract extension.
 
-Actual executor records and output hashes are preserved. Static predictions
+Actual executor records are preserved, and every output file is listed with
+its hash: a single one, each of a list, and each in an output folder, up to
+``FOLDER_FILES_LIMIT`` of the last kind in one record. What is left out is
+counted in the record, on the folder and on the root. Static predictions
 are distinguished from observed files. Workflow Run/Provenance Run profile
 conformance and measured external binary versions are not asserted: their
 additional requirements still need standards validation and runtime tracing.
@@ -11,11 +14,17 @@ from __future__ import annotations
 import json
 import hashlib
 import mimetypes
+import os
+import stat
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from bionodulo.execution.cache import lies_in_a_step, output_paths
 from bionodulo.nodes.semantic_contracts import UNKNOWN
+from bionodulo.provenance.workflow_embed import SIDECAR_ENDING
 from bionodulo.workflow.ui_nodes import is_ui_only
 from bionodulo.workflow.workflow_file import workflow_for_result
 
@@ -27,6 +36,168 @@ WORKFLOW_RUN_CRATE_PROFILE = "https://w3id.org/ro/wfrun/workflow/0.5"
 PROVENANCE_RUN_CRATE_PROFILE = "https://w3id.org/ro/wfrun/provenance/0.5"
 
 _BIONODULO_PREFIX = "bionodulo:"
+
+# Of all output folders of a run together. 10,000 files take 6 MB of the record.
+FOLDER_FILES_LIMIT = 10_000
+_READ_AT_A_TIME = 1024 * 1024
+# From this size on a person is told what the run still waits for.
+_WORTH_A_WORD = 1024 * 1024 * 1024
+# The hashes this app has worked out, by path, size, times and inode: a run whose steps
+# are all taken from the store does not read a hundred gigabytes for its record again.
+_HASHES: dict[tuple[Any, ...], str] = {}
+_HASHES_KEPT = 50_000
+
+
+def _sha256(path: Path, stopped: Callable[[], bool]) -> str | None:
+    """The SHA-256 of *path*, or None when *stopped* says to leave off."""
+    status = path.stat()
+    name = (os.path.normcase(path), status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
+    if name in _HASHES:
+        return _HASHES[name]
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(_READ_AT_A_TIME):
+            if stopped():
+                return None
+            digest.update(chunk)
+    if len(_HASHES) >= _HASHES_KEPT:
+        _HASHES.clear()
+    _HASHES[name] = digest.hexdigest()
+    return _HASHES[name]
+
+
+class _OutputFiles:
+    """The files and folders that the steps handed on, as entities of the record, each once.
+
+    *runs* is the folder all runs work in. A folder outside the steps there is
+    one the run was given, which can be a person's whole disk: it is named and
+    not listed. None lists every folder.
+    """
+
+    def __init__(self, graph: list[dict[str, Any]], runs: Path | None) -> None:
+        self._graph = graph
+        self._runs = None if runs is None else os.path.normcase(os.path.abspath(runs))
+        self._paths: dict[str, Path] = {}
+        self._entities: dict[str, dict[str, Any]] = {}
+        self._to_list: dict[str, Path] = {}
+        self._room = FOLDER_FILES_LIMIT
+        self.handed_on: dict[str, None] = {}
+        """The ids of what is an output itself. The files of a folder are parts of that folder."""
+        self.left_out = 0
+
+    def add(self, path: Path) -> str | None:
+        """The id of the entity for the output *path*, or None when nothing is there. Raises OSError."""
+        if path.is_dir():
+            entity_id = self._add_folder(path)
+        elif path.is_file():
+            entity_id = self._add_file(path)
+        else:
+            return None
+        self.handed_on[entity_id] = None
+        return entity_id
+
+    def entity(self, entity_id: str) -> dict[str, Any]:
+        return self._entities[entity_id]
+
+    def _note(self, entity_id: str, entity_type: str, **props: Any) -> dict[str, Any]:
+        entity = self._entities[entity_id] = _entity(entity_id, entity_type, **props)
+        self._graph.append(entity)
+        return entity
+
+    def _add_file(self, path: Path) -> str:
+        real = path.resolve()
+        file_id = real.as_uri()
+        if file_id not in self._entities:
+            size = real.stat().st_size
+            self._paths[file_id] = real
+            self._note(
+                file_id, "File", name=path.name, contentSize=size,
+                encodingFormat=mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+            )
+        return file_id
+
+    def _add_folder(self, path: Path) -> str:
+        folder = path.resolve()
+        folder_id = f"{folder.as_uri()}/"
+        if folder_id in self._entities:
+            return folder_id
+        entity = self._note(folder_id, "Dataset", name=path.name or str(path))
+        own_record = folder / "ro-crate" / "ro-crate-metadata.json"
+        if (folder / "run_metadata.json").is_file() and own_record.is_file():
+            entity["description"] = "The folder of an inner run, which has a record of its own. That record lists its files."
+            entity["hasPart"] = [_ref(self._add_file(own_record))]
+            return folder_id
+        if self._runs is not None and not lies_in_a_step(str(path), self._runs):
+            entity["description"] = "A folder from outside the run. Its files are not listed."
+            return folder_id
+        self._to_list[folder_id] = folder
+        return folder_id
+
+    def list_folders(self) -> None:
+        """Add the files of every folder. Done last: a file that is an output itself has its entity then, and takes no room."""
+        for folder_id, folder in self._to_list.items():
+            self._list(self._entities[folder_id], folder)
+
+    def _list(self, entity: dict[str, Any], folder: Path) -> None:
+        parts: list[dict[str, str]] = []
+        left_out: dict[str, int] = {}
+
+        def leave_out(why: str) -> None:
+            left_out[why] = left_out.get(why, 0) + 1
+
+        for root, folders, files in os.walk(folder, onerror=lambda _exc: leave_out("a folder cannot be read")):
+            links = {name for name in folders if _leads_elsewhere(os.path.join(root, name))}
+            for _link in links:
+                leave_out("a link leads to another folder")
+            folders[:] = sorted(set(folders) - links)
+            names = set(files)
+            for name in sorted(files):
+                if name.endswith(SIDECAR_ENDING) and name.removesuffix(SIDECAR_ENDING) in names:
+                    continue  # The workflow that a run writes beside a result is no work of the step.
+                file = Path(root, name)
+                try:
+                    known = file.resolve().as_uri() in self._entities
+                    if not stat.S_ISREG(file.stat().st_mode):
+                        leave_out("it is no ordinary file")
+                    elif known or self._room:
+                        parts.append(_ref(self._add_file(file)))
+                        self._room -= not known
+                    else:
+                        leave_out(f"a record lists at most {FOLDER_FILES_LIMIT:,} files of output folders")
+                except OSError:
+                    leave_out("it cannot be read")
+        entity["hasPart"] = parts
+        if left_out:
+            count = sum(left_out.values())
+            self.left_out += count
+            entity[_BIONODULO_PREFIX + "filesLeftOut"] = count
+            entity["description"] = f"Not listed here: {'; '.join(f'{n:,} ({why})' for why, n in left_out.items())}."
+
+    def add_hashes(self, stopped: Callable[[], bool], log: Callable[[str], None]) -> None:
+        """Read every file and add its hash, several side by side. An entity without one says why."""
+        size = sum(self._entities[file_id]["contentSize"] for file_id in self._paths)
+        if size >= _WORTH_A_WORD:
+            log(f"Works out the checksums of {len(self._paths):,} files, {size / 1e9:.1f} GB, for the record of the run")
+
+        def add_hash(file_id: str) -> None:
+            entity = self._entities[file_id]
+            try:
+                digest = _sha256(self._paths[file_id], stopped)
+            except OSError as exc:
+                entity[_BIONODULO_PREFIX + "artifactReadError"] = str(exc)
+                return
+            if digest is None:
+                entity["description"] = "Without a hash: the run was stopped while the hashes were worked out."
+            else:
+                entity[_BIONODULO_PREFIX + "sha256"] = digest
+
+        with ThreadPoolExecutor(min(8, os.cpu_count() or 1), "record-of-the-run") as pool:
+            list(pool.map(add_hash, self._paths))
+
+
+def _leads_elsewhere(folder: str) -> bool:
+    """Whether *folder* is a link or, on Windows, a junction, which os.walk would follow."""
+    return os.path.islink(folder) or getattr(os.path, "isjunction", lambda _path: False)(folder)
 
 
 def _entity(entity_id: str, entity_type: str | list[str], **props: Any) -> dict[str, Any]:
@@ -107,6 +278,9 @@ def build_run_crate(
     semantic_result: Any | None = None,
     agent_name: str = "BioNodulo",
     generated_at: datetime | None = None,
+    runs: Path | None = None,
+    stopped: Callable[[], bool] = lambda: False,
+    log: Callable[[str], None] = lambda _message: None,
 ) -> dict[str, Any]:
     """Build a ro-crate-metadata.json payload for one workflow (run).
 
@@ -118,6 +292,10 @@ def build_run_crate(
     resolved states become ``bionodulo:hasSemanticState`` on outputs and its
     violations become failed ``ContractCheck`` records on the consuming
     action.
+
+    Every file that a step handed on is read for its hash. *runs* is the
+    folder all runs work in (see :class:`_OutputFiles`), *stopped* ends the
+    reading early, and *log* is told when there is much to read.
     """
     run_summary = run_summary or {}
     node_metadata = node_metadata or {}
@@ -233,7 +411,7 @@ def build_run_crate(
 
     mentions: list[dict[str, str]] = []
     emitted_tools: set[str] = set()
-    emitted_files: dict[str, dict[str, Any]] = {}
+    output_files = _OutputFiles(graph, runs)
     known_state_ids: set[str] = set()
     for node in node_list:
         node_id = node["id"]
@@ -313,36 +491,31 @@ def build_run_crate(
                     )
                 )
 
-        output_refs = []
-        for port, raw_path in (run_info.get("outputs") or {}).items():
-            if not isinstance(raw_path, str):
-                continue
-            path = Path(raw_path)
-            try:
-                if not path.is_file():
+        handed_on: dict[str, None] = {}
+        for port, value in (run_info.get("outputs") or {}).items():
+            for text in dict.fromkeys(output_paths(value)):
+                try:
+                    entity_id = output_files.add(Path(text))
+                except OSError as exc:
+                    action[_BIONODULO_PREFIX + "artifactReadError"] = str(exc)
                     continue
-                file_id = path.resolve().as_uri()
-                if file_id not in emitted_files:
-                    with path.open("rb") as handle:
-                        digest = hashlib.file_digest(handle, "sha256").hexdigest()
-                    emitted_files[file_id] = _entity(
-                        file_id, "File", name=path.name, contentSize=path.stat().st_size,
-                        encodingFormat=mimetypes.guess_type(path.name)[0] or "application/octet-stream",
-                        **{_BIONODULO_PREFIX + "sha256": digest},
-                    )
-                    graph.append(emitted_files[file_id])
+                if entity_id is None:
+                    continue
                 state_id = f"#state-{node_id}-{port}"
                 if state_id in known_state_ids:
-                    emitted_files[file_id][_BIONODULO_PREFIX + "hasSemanticState"] = _ref(state_id)
-                output_refs.append(_ref(file_id))
-            except OSError as exc:
-                action[_BIONODULO_PREFIX + "artifactReadError"] = str(exc)
-        if output_refs:
-            action["result"] = output_refs
+                    output_files.entity(entity_id)[_BIONODULO_PREFIX + "hasSemanticState"] = _ref(state_id)
+                handed_on[entity_id] = None
+        if handed_on:
+            action["result"] = [*map(_ref, handed_on)]
 
+    output_files.list_folders()
+    output_files.add_hashes(stopped, log)
     root = graph[1]
     root["mentions"] = mentions
-    root["hasPart"] = [_ref(workflow_file_id), *[_ref(file_id) for file_id in emitted_files]]
+    root["hasPart"] = [_ref(workflow_file_id), *map(_ref, output_files.handed_on)]
+    root[_BIONODULO_PREFIX + "folderFilesLimit"] = FOLDER_FILES_LIMIT
+    if output_files.left_out:
+        root[_BIONODULO_PREFIX + "filesLeftOut"] = output_files.left_out
     root[_BIONODULO_PREFIX + "semanticVerification"] = semantic_payload.get("verification", "unverified")
     if run_summary:
         status = run_summary.get("status") or metadata.get("status")
@@ -350,7 +523,7 @@ def build_run_crate(
             "#workflow-run", "CreateAction", name=workflow_name,
             instrument=_ref(workflow_file_id), agent=_ref("#engine"),
             actionStatus={"completed": "CompletedActionStatus", "failed": "FailedActionStatus", "cancelled": "FailedActionStatus"}.get(status, "PotentialActionStatus"),
-            result=[_ref(file_id) for file_id in emitted_files],
+            result=[*map(_ref, output_files.handed_on)],
         ))
         mentions.append(_ref("#workflow-run"))
 

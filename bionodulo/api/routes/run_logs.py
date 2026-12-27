@@ -516,7 +516,8 @@ async def get_run_ro_crate(state: State, run_id: str) -> JSONResponse:
     path = run_dir / "ro-crate" / "ro-crate-metadata.json"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="RO-Crate metadata is unavailable for this run")
-    payload = json.loads(await asyncio.to_thread(path.read_text, encoding="utf-8"))
+    # Thousands of files can stand in it, so it is read in the thread as well.
+    payload = await asyncio.to_thread(lambda: json.loads(path.read_text(encoding="utf-8")))
     return JSONResponse(payload, headers={"Content-Disposition": 'attachment; filename="ro-crate-metadata.json"'})
 
 
