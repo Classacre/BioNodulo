@@ -180,10 +180,12 @@ function submittedRunTitle(record: SubmittedWorkflowTriggerRun, t: (key: string)
 }
 
 function submittedRunMeta(record: SubmittedWorkflowTriggerRun, t: (key: string) => string): string {
+  const due = valueAsString(record.due_at);
   return [
     valueAsString(record.target_workflow),
     submittedRunStatusLabel(record.status, t),
-    valueAsString(record.due_at),
+    // Of a watched folder it is the list of what happened there, as JSON.
+    due?.startsWith('[') ? undefined : due,
   ].filter(Boolean).join(' · ');
 }
 
