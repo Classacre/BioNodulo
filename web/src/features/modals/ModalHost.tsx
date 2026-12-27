@@ -63,7 +63,7 @@ function Previews() {
       )}
       {htmlPreview && (
         <LazySurface name={name} fallback={loading(closeHtmlPreview)} onClose={closeHtmlPreview}>
-          <HtmlPreviewModal src={htmlPreview.src} filename={htmlPreview.filename} onClose={closeHtmlPreview} />
+          <HtmlPreviewModal {...htmlPreview} onClose={closeHtmlPreview} />
         </LazySurface>
       )}
       {cloudPreview && (

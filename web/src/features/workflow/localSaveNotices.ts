@@ -12,7 +12,7 @@
 // is hidden is shown when the page is visible again.
 import i18n from '../../i18n';
 import { getNotificationsSnapshot, toast } from '../../state/notifications';
-import { isUntitledWorkflowName } from '../../utils/workflowNaming';
+import { shownWorkflowName } from '../../utils/workflowNaming';
 import { workflowSaveKey, type OpenWorkflow } from './openWorkflow';
 import type { TabSave } from './saveState';
 import '../../i18n/locales/en-surfaces/workflowTabs';
@@ -65,7 +65,7 @@ function onVisibility() {
 const t = i18n.t.bind(i18n);
 
 function nameOf(wf: OpenWorkflow): string {
-  return !wf.name || isUntitledWorkflowName(wf.name) ? t('common.untitled') : wf.name;
+  return shownWorkflowName(wf.name ?? '');
 }
 
 /**

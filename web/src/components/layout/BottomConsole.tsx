@@ -7,7 +7,7 @@ import { useOlderRuns } from '../../features/runs/useOlderRuns';
 import { consoleFocusAtom, useRunDetail } from '../../features/runs/runDetail';
 import { ensureRunLog, loadRunLog, storedLogStatesAtom } from '../../features/runs/runLogs';
 import type { ObjectInfo } from '../../types';
-import type { NodeNaming } from '../../utils/runDisplay';
+import { nodeTitle, type NodeNaming } from '../../utils/runDisplay';
 import ConsoleHeader, { type ConsoleTab } from './console/ConsoleHeader';
 import ConsoleLogTree, { newestRunGroupId, useLogTreeState, withStoredLogs } from './console/ConsoleLogTree';
 import ConsolePreviewGrid, { derivePreviews } from './console/ConsolePreviewGrid';
@@ -225,6 +225,10 @@ export default function BottomConsole({
 
   const previews = useMemo(() => derivePreviews(runs, t), [runs, t]);
   const previewCount = previews.images.length + previews.html.length;
+  const previewTitle = (nodeId: string, runId: string) => nodeTitle(nodeId, {
+    naming: nodeNames?.get(nodeId), objectInfo,
+    type: runs.find(run => run.run_id === runId)?.node_statuses.find(node => node.node_id === nodeId)?.type,
+  });
   const allRunIds = groups.map(run => run.runId);
   const hasLogs = groups.length > 0 || logIndex.solverCount > 0;
 
@@ -303,7 +307,7 @@ export default function BottomConsole({
             t={t}
           />
         )}
-        {tab === 'outputs' && <ConsolePreviewGrid previews={previews} t={t} />}
+        {tab === 'outputs' && <ConsolePreviewGrid previews={previews} titleOf={previewTitle} t={t} />}
         {tab === 'report' && (
           <ConsoleReportPanel history={runs} selectedRunId={selectedRun?.run_id ?? null} onSelectRun={setChosenRunId} t={t} />
         )}

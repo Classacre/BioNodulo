@@ -10,7 +10,7 @@ import {
   marksTab, saveStateText, useSavingMark, type TabSave,
 } from '../../features/workflow/saveState';
 import { collabUnansweredAtom } from '../../state/collabSession';
-import { isUntitledWorkflowName } from '../../utils/workflowNaming';
+import { shownWorkflowName } from '../../utils/workflowNaming';
 import { cutAtStart, EDGE_FADE, revealTab, wholeTabScroll } from './tabStrip';
 
 export interface WorkflowTab {
@@ -149,8 +149,6 @@ function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onR
     if (delta) node.scrollBy({ left: delta, behavior: 'smooth' });
   };
 
-  const displayName = (name: string) => (isUntitledWorkflowName(name) ? t('common.untitled') : name);
-
   const handleRenameSubmit = () => {
     const index = renaming ? tabs.findIndex(tab => tab.id === renaming.id) : -1;
     if (renaming && onRename && index >= 0) {
@@ -185,7 +183,7 @@ function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onR
         case 'Enter':
         case ' ': onChange(index); return true;
         case 'F2':
-          if (onRename) setRenaming({ id: tabs[index].id, name: displayName(tabs[index].name) });
+          if (onRename) setRenaming({ id: tabs[index].id, name: shownWorkflowName(tabs[index].name) });
           return true;
         case 'Delete':
           // The last tab stays; the key is the tab's even then.
@@ -259,7 +257,7 @@ function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onR
           <WorkflowTabItem
             key={tab.id}
             tab={tab}
-            name={displayName(tab.name)}
+            name={shownWorkflowName(tab.name)}
             active={i === active}
             tabStop={i === stopIndex}
             closable={tabs.length > 1}
@@ -278,7 +276,7 @@ function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onR
             } : null}
             onSelect={() => { setMenu(null); onChange(i); }}
             onClose={() => onClose(i)}
-            onStartRename={() => setRenaming({ id: tab.id, name: displayName(tab.name) })}
+            onStartRename={() => setRenaming({ id: tab.id, name: shownWorkflowName(tab.name) })}
             onMenu={() => openMenu(i)}
             onFocus={() => setFocused(tab.id)}
             onKeyDown={event => onTabKeyDown(event, i)}
@@ -309,11 +307,11 @@ function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onR
           <WorkflowTabMenu
             tabs={tabs}
             index={menuIndex}
-            name={displayName(menuTab.name)}
+            name={shownWorkflowName(menuTab.name)}
             anchorRef={menuAnchor}
             onClose={() => setMenu(null)}
             onShow={() => onChange(menuIndex)}
-            onRename={onRename ? () => setRenaming({ id: menuTab.id, name: displayName(menuTab.name) }) : undefined}
+            onRename={onRename ? () => setRenaming({ id: menuTab.id, name: shownWorkflowName(menuTab.name) }) : undefined}
             onDuplicate={onDuplicate ? () => onDuplicate(menuIndex) : undefined}
             onCloseTab={() => onClose(menuIndex)}
             onCloseMany={onCloseMany}

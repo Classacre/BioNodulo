@@ -9,10 +9,12 @@ import {
   nodeResultAtomFamily,
   previewForOutput,
   samePath,
+  staleNodes,
+  workflowLinksHashes,
   workflowParamsHashes,
 } from '../features/runFeedback/runResults';
 import { capNodeOutputs, canvasRunScopeAtom, NODE_OUTPUT_MAX_CHARS, NODE_OUTPUT_MAX_KEYS, runsAtom } from '../state/runs';
-import type { RunRecord, Workflow } from '../types';
+import type { RunRecord, Workflow, WorkflowEdge, WorkflowNode } from '../types';
 
 describe('classifyOutput', () => {
   it.each([
@@ -99,9 +101,60 @@ describe('failure text', () => {
 
 describe('nodeParamsHash', () => {
   it('ignores key order and notices a changed value', () => {
-    expect(nodeParamsHash({ params: { a: 1, b: { c: 2, d: 3 } } })).toBe(nodeParamsHash({ params: { b: { d: 3, c: 2 }, a: 1 } }));
-    expect(nodeParamsHash({ params: { a: 1 } })).not.toBe(nodeParamsHash({ params: { a: 2 } }));
-    expect(nodeParamsHash({ params: undefined as unknown as Record<string, unknown> })).toBe(nodeParamsHash({ params: {} }));
+    const hash = (params: Record<string, unknown> | undefined) => nodeParamsHash({ type: 'math', params: params! });
+    expect(hash({ a: 1, b: { c: 2, d: 3 } })).toBe(hash({ b: { d: 3, c: 2 }, a: 1 }));
+    expect(hash({ a: 1 })).not.toBe(hash({ a: 2 }));
+    expect(hash(undefined)).toBe(hash({}));
+  });
+});
+
+describe('staleNodes', () => {
+  const link = (from: string, to: string, input = 'in') => ({ id: `${from}-${to}-${input}`, from: { node: from, output: 'out' }, to: { node: to, input } });
+  const step = (id: string, patch: Partial<WorkflowNode> = {}): WorkflowNode => ({ id, type: 'math', position: [0, 0], params: {}, ...patch });
+  const flow = (nodes: WorkflowNode[], edges: WorkflowEdge[]) => ({ id: 'wf', nodes, edges }) as unknown as Workflow;
+  const staleAfter = (before: Workflow, now: Workflow) => [...staleNodes(
+    { node_params_hash: workflowParamsHashes(before), node_links_hash: workflowLinksHashes(before) } as RunRecord, now,
+  )].sort();
+
+  it('looks into a subgraph for what a run uses, and not for where its steps stand or what they are called', () => {
+    // A subgraph in a subgraph, each with two linked steps, and two steps behind the outer one.
+    const inside = (deep: Partial<WorkflowNode>, near: Partial<WorkflowNode> = {}, links = [link('one', 'nested')], more: WorkflowNode[] = []) => flow([
+      step('host', { type: 'subgraph', params: { workflow: { name: 'Part', nodes: [
+        step('one', near),
+        step('nested', { type: 'subgraph', params: { workflow: { nodes: [step('x', deep), step('y')], edges: [link('x', 'y')] } } }),
+        ...more,
+      ], edges: links } } }),
+      step('b'), step('c'),
+    ], [link('host', 'b'), link('b', 'c')]);
+    const before = inside({ params: { n: 1 } });
+    const looks: Partial<WorkflowNode> = { position: [90, 40], ui: { title: 'Mine', color: '#ff0000', width: 400, collapsed: true } };
+
+    expect(staleAfter(before, inside({ params: { n: 1 } }))).toEqual([]);
+    expect(staleAfter(before, inside({ params: { n: 1 } }, looks))).toEqual([]);
+    expect(staleAfter(before, inside({ params: { n: 1 }, ...looks }))).toEqual([]);
+    expect(staleAfter(before, inside({ params: { n: 1 } }, {}, undefined, [step('note', { type: 'note' }), step('frame', { type: 'group' })]))).toEqual([]);
+
+    const behind = ['b', 'c', 'host'];
+    expect(staleAfter(before, inside({ params: { n: 2 } }))).toEqual(behind);
+    expect(staleAfter(before, inside({ params: { n: 1 } }, { params: { n: 2 } }))).toEqual(behind);
+    expect(staleAfter(before, inside({ params: { n: 1 }, type: 'debug' }))).toEqual(behind);
+    expect(staleAfter(before, inside({ params: { n: 1 }, ui: { muted: true } }))).toEqual(behind);
+    expect(staleAfter(before, inside({ params: { n: 1 } }, { ui: { bypassed: true } }))).toEqual(behind);
+    expect(staleAfter(before, inside({ params: { n: 1 } }, {}, []))).toEqual(behind);
+    expect(staleAfter(before, inside({ params: { n: 1 } }, {}, undefined, [step('new')]))).toEqual(behind);
+
+    // What a reroute passes on comes from the step in front of it.
+    const through = (from: string) => inside({}, {}, [link(from, 'dot'), link('dot', 'nested')], [step('two'), step('dot', { type: 'reroute' })]);
+    expect(staleAfter(through('one'), through('one'))).toEqual([]);
+    expect(staleAfter(through('one'), through('two'))).toEqual(behind);
+  });
+
+  it('notices that the links into one input change places, and not that links into other inputs do', () => {
+    const nodes = [step('a'), step('b'), step('merge')];
+    const [first, second, other] = [link('a', 'merge', 'files'), link('b', 'merge', 'files'), link('a', 'merge', 'names')];
+    const before = flow(nodes, [first, second, other]);
+    expect(staleAfter(before, flow(nodes, [second, first, other]))).toEqual(['merge']);
+    expect(staleAfter(before, flow(nodes, [other, first, second]))).toEqual([]);
   });
 });
 

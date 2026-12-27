@@ -12,8 +12,21 @@ import { isDrawingOnly } from './drawingOnly';
 
 const UNTITLED = new Set(['', 'untitled', 'untitled workflow', 'new workflow']);
 
+// The number that tells one new tab from another: "Untitled (2)".
+const NUMBER = /\s+\(\d+\)$/;
+
 export function isUntitledWorkflowName(name: string): boolean {
-  return UNTITLED.has(name.trim().toLowerCase());
+  return UNTITLED.has(name.trim().replace(NUMBER, '').toLowerCase());
+}
+
+/** The name as a tab shows it: an untitled one in the language of the editor, with its number. */
+export function shownWorkflowName(name: string): string {
+  return isUntitledWorkflowName(name) ? `${i18n.t('common.untitled')}${NUMBER.exec(name.trim())?.[0] ?? ''}` : name;
+}
+
+/** Whether a workflow still has the name a new tab gets. A stored one can lack a name. */
+export function hasNewTabName(name: string | undefined): boolean {
+  return name?.replace(NUMBER, '') === i18n.t('common.untitled');
 }
 
 /**

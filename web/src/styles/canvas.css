@@ -508,7 +508,9 @@
   flex-direction: column;
   gap: 4px;
 }
+.bio-node-preview-bar { display: flex; align-items: center; gap: 4px; }
 .bio-node-preview-toggle {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -537,6 +539,43 @@
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.18);
   cursor: zoom-in;
+}
+.bio-node-preview-open,
+.node-run-output-copy {
+  flex: none;
+  display: inline-flex;
+  padding: 2px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.bio-node-preview-open:hover,
+.node-run-output-copy:hover { background: var(--surface-2); color: var(--text); }
+.bio-node-preview-stale {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 9px;
+  font-weight: 600;
+}
+/* Pale, but its mark stays readable: the rows are from before the last change. */
+.bio-node-preview[data-stale] > :not(.bio-node-preview-bar) { opacity: 0.6; }
+.bio-node-preview-text {
+  max-height: 120px;
+  margin: 0;
+  padding: 3px 4px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1.4;
+  white-space: pre;
 }
 .bio-node-preview-table-wrap {
   max-height: 120px;
@@ -650,10 +689,14 @@
 .node-run-badge.is-completed,
 .node-run-badge.is-error { width: 18px; padding: 0; justify-content: center; }
 .node-run-badge.is-error { background: var(--danger); color: var(--danger-contrast); }
+.node-run-badge.is-stale { background: rgba(0, 0, 0, 0.45); }
 .node-run-badge.is-skipped { background: rgba(0, 0, 0, 0.45); }
 
 /* A node that did not run because an earlier one failed or the run stopped. */
 .bio-node[data-status="skipped"]:not(.muted):not(.bypassed) { border-style: dashed; border-color: var(--muted); }
+
+/* Its margins are part of its height, which the canvas makes room for. */
+.bio-node-results { display: flow-root; }
 
 /* What the last run produced, under the node's parameters. The block sits on
    the surface colour, with a border to set it apart from the node body: the
@@ -696,7 +739,12 @@
   white-space: nowrap;
   font-family: 'JetBrains Mono', ui-monospace, monospace;
 }
-.node-run-output.is-path { cursor: default; }
+.node-run-output.is-path { position: relative; cursor: default; align-items: center; }
+/* The copy sign lies over the end of the row while the row is used, so that the name of the file has the room. */
+.node-run-output.is-path .node-run-output-copy { position: absolute; right: 0; padding: 3px; background: var(--surface-2); }
+@media (hover: hover) {
+  .node-run-output.is-path:not(:hover, :focus-within) .node-run-output-copy { opacity: 0; }
+}
 .node-run-output-chip {
   min-width: 0;
   max-width: 100%;

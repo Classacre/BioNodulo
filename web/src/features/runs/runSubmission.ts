@@ -38,7 +38,7 @@ import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
 import { confirmMissingTools, passesIssueGate, RUN_GATE_TOAST_ID } from '../issues/useRunGate';
 import { showConsole } from '../layout/layoutActions';
 import { dryRunSummary, runFeedback, type DryRunSummary, type RunNote } from '../runFeedback/runFeedback';
-import { workflowParamsHashes } from '../runFeedback/runResults';
+import { workflowLinksHashes, workflowParamsHashes } from '../runFeedback/runResults';
 import { workflowDocuments } from '../workflow/documents';
 import { foreignContent, queuePauseOf } from './foreignContent';
 import type { CloudRunPress } from './desktopInputs';
@@ -384,6 +384,7 @@ function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunR
       run_id: result.run_id, workflow_id: workflow.id, workflow_name: name,
       execution_plan: workflowExecutionPlan(workflow, request.targetNodes),
       node_params_hash: workflowParamsHashes(workflow),
+      node_links_hash: workflowLinksHashes(workflow),
     }));
     return result.run_id;
   }

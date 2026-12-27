@@ -5,8 +5,12 @@
 
 import { atom, type Atom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
-import { canvasRunAtom, canvasRunScopeAtom, isActiveRun } from '../../state/runs';
-import type { NodeOutputValue, NodeSkipReason, NodeStatus, RunRecord, Workflow, WorkflowNode } from '../../types';
+import { isFlagOn } from '../../components/canvas/model/nodeFlags';
+import { nodePreviewsAtom } from '../../state/nodePreviews';
+import { canvasRunAtom, canvasRunScopeAtom, isActiveRun, runsAtom } from '../../state/runs';
+import type { NodeOutputValue, NodeSkipReason, NodeStatus, RunRecord, Workflow, WorkflowEdge, WorkflowNode } from '../../types';
+import { isDrawingOnly } from '../../utils/drawingOnly';
+import { withReadableLinksInside } from '../../utils/workflowEdges';
 
 export type OutputKind = 'scalar' | 'path' | 'other';
 
@@ -89,6 +93,14 @@ export function firstLine(text: string): string {
   return text.split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? '';
 }
 
+// The folders of a full path, up to the last separator. Not in an address, nor in "a/b" within a sentence.
+const FOLDERS = /(?:\b[A-Za-z]:[\\/]|\\\\|(?<![\w:/.\\])\/)(?:[^\\/:*?"<>|\r\n]+[\\/]){2,}/g;
+
+/** A message with the folders of long paths left out, so that a step, which shows its first lines, names the file. */
+export function shortPaths(text: string): string {
+  return text.replace(FOLDERS, folders => (folders.length > 24 ? `…${folders[folders.length - 1]}` : folders));
+}
+
 // Params objects are replaced, not mutated, when a node is edited, so a hash
 // is computed once per params object.
 const hashes = new WeakMap<object, string>();
@@ -103,12 +115,30 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
+/**
+ * The parameters of a node as far as a run uses them. Those of a subgraph hold
+ * the workflow inside it, with the place, size, title and colour of each step:
+ * of that only what its steps do and what reaches them counts, at every level.
+ */
+function usedParams(node: Pick<WorkflowNode, 'type' | 'params'>): Record<string, unknown> {
+  const params = node.params ?? {};
+  const held = node.type === 'subgraph' ? params.workflow as Partial<Workflow> | null | undefined : undefined;
+  if (!Array.isArray(held?.nodes)) return params;
+  const { nodes, edges, parameters } = withReadableLinksInside(held as Workflow);
+  const all = nodes.filter(Boolean);
+  const links = workflowLinksHashes({ nodes: all, edges: edges ?? [] });
+  // A note or a frame has no link; a reroute stands between the links of two steps.
+  const steps = Object.fromEntries(all.filter(step => links[step.id] || !isDrawingOnly(step))
+    .map(step => [step.id, [step.type, usedParams(step), links[step.id]]]));
+  return { ...params, workflow: { steps, parameters } };
+}
+
 /** A fingerprint of a node's parameters that does not depend on key order. */
-export function nodeParamsHash(node: Pick<WorkflowNode, 'params'>): string {
+export function nodeParamsHash(node: Pick<WorkflowNode, 'type' | 'params'>): string {
   const params = node.params ?? {};
   let hash = hashes.get(params);
   if (hash === undefined) {
-    hash = stableJson(params);
+    hash = stableJson(usedParams(node));
     hashes.set(params, hash);
   }
   return hash;
@@ -117,6 +147,56 @@ export function nodeParamsHash(node: Pick<WorkflowNode, 'params'>): string {
 /** Parameter fingerprints of every node, stored on a run when it is submitted. */
 export function workflowParamsHashes(workflow: Pick<Workflow, 'nodes'>): Record<string, string> {
   return Object.fromEntries(workflow.nodes.map(node => [node.id, nodeParamsHash(node)]));
+}
+
+/**
+ * What reaches each node, stored on a run beside the parameters: the links
+ * into it, and whether it was muted or bypassed, which changes what it hands on.
+ * An input that gathers takes its values in the order of the list, so the links
+ * into one input keep theirs. Ids are compared as text, as the engine does.
+ */
+export function workflowLinksHashes(workflow: Pick<Workflow, 'nodes' | 'edges'>): Record<string, string> {
+  const into = new Map<string, WorkflowEdge[]>();
+  for (const edge of workflow.edges) {
+    const id = String(edge.to.node);
+    const links = into.get(id);
+    if (links) links.push(edge); else into.set(id, [edge]);
+  }
+  return Object.fromEntries(workflow.nodes.map(node => {
+    const links = (into.get(String(node.id)) ?? [])
+      .sort(({ to: a }, { to: b }) => (a.input < b.input ? -1 : a.input > b.input ? 1 : 0))
+      .map(({ from, to }) => `${to.input}<${from.node}:${from.output}`);
+    return [node.id, [isFlagOn(node, 'muted') ? 'muted' : isFlagOn(node, 'bypassed') ? 'bypassed' : '', ...links].join('\n')];
+  }));
+}
+
+const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * The nodes whose result in `run` was made before the last change: their
+ * parameters or their links are others now, or those of a node before them.
+ */
+export function staleNodes(run: RunRecord | null | undefined, workflow: Workflow | null): ReadonlySet<string> {
+  const { node_params_hash: params, node_links_hash: links } = run ?? {};
+  if (!workflow || !(params || links)) return NONE;
+  const linksNow = links ? workflowLinksHashes(workflow) : {};
+  const stale = new Set<string>();
+  const changed = workflow.nodes
+    .filter(({ id, ...node }) => (params?.[id] !== undefined && params[id] !== nodeParamsHash(node))
+      || (links?.[id] !== undefined && links[id] !== linksNow[id]))
+    .map(node => node.id);
+  if (changed.length === 0) return NONE;
+  const behind = new Map<string, string[]>();
+  for (const { from, to } of workflow.edges ?? []) {
+    const next = behind.get(from.node);
+    if (next) next.push(to.node); else behind.set(from.node, [to.node]);
+  }
+  for (let id = changed.pop(); id !== undefined; id = changed.pop()) {
+    if (stale.has(id)) continue;
+    stale.add(id);
+    changed.push(...(behind.get(id) ?? []));
+  }
+  return stale;
 }
 
 export interface NodeResult {
@@ -132,7 +212,7 @@ export interface NodeResult {
   endedAt: string | null;
   cached: boolean;
   skipReason: NodeSkipReason | null;
-  /** The node's parameters changed after the run was submitted. */
+  /** Made before the last change to the node or to one before it (staleNodes). */
   stale: boolean;
   /** The node whose failure stopped the run, for a skipped node's explanation. */
   failedNodeId: string | null;
@@ -145,24 +225,33 @@ export interface NodeResult {
   attempt?: NodeStatus['attempt'];
 }
 
-const currentParamsAtom = atom(get => {
-  const workflow = get(canvasRunScopeAtom).workflow;
-  return new Map((workflow?.nodes ?? []).map(node => [node.id, node.params ?? null] as const));
+const resultSourceAtom = atom(get => {
+  const run = get(canvasRunAtom);
+  return { run, stale: staleNodes(run, get(canvasRunScopeAtom).workflow) };
 });
 
-const resultSourceAtom = atom(get => ({ run: get(canvasRunAtom), params: get(currentParamsAtom) }));
+/** By node id: whether the preview drawn on it was made before the last change. */
+export const stalePreviewsAtom = atom((get): ReadonlySet<string> => {
+  const { workflow } = get(canvasRunScopeAtom);
+  const runs = get(runsAtom);
+  // A run of selected nodes leaves the previews of the others to an earlier run.
+  const staleIn = new Map<string, ReadonlySet<string>>();
+  const stale = new Set<string>();
+  for (const [nodeId, { runId }] of Object.entries(get(nodePreviewsAtom))) {
+    let nodes = staleIn.get(runId);
+    if (!nodes) staleIn.set(runId, nodes = staleNodes(runs.find(run => run.run_id === runId), workflow));
+    if (nodes.has(nodeId)) stale.add(nodeId);
+  }
+  return stale;
+});
 
 function resultFor(
   run: RunRecord | null,
-  params: ReadonlyMap<string, WorkflowNode['params'] | null>,
+  stale: ReadonlySet<string>,
   nodeId: string,
 ): NodeResult | null {
   const node = run?.node_statuses.find(candidate => candidate.node_id === nodeId);
   if (!run || !node || node.status === 'pending') return null;
-  const submitted = run.node_params_hash?.[nodeId];
-  const current = params.get(nodeId);
-  const stale = submitted !== undefined && current !== undefined
-    && submitted !== nodeParamsHash({ params: current ?? {} });
   const failed = node.status === 'skipped' && node.skip_reason === 'upstream-failed'
     ? run.node_statuses.find(candidate => candidate.status === 'error')?.node_id ?? null
     : null;
@@ -177,7 +266,7 @@ function resultFor(
     endedAt: node.ended_at ?? null,
     cached: node.status === 'cached',
     skipReason: node.skip_reason ?? null,
-    stale,
+    stale: stale.has(nodeId),
     failedNodeId: failed,
     stopping: node.status === 'running' && !isActiveRun(run),
     attempt: node.attempt,
@@ -203,7 +292,7 @@ const resultAtoms = new Map<string, Atom<NodeResult | null>>();
 export function nodeResultAtomFamily(nodeId: string): Atom<NodeResult | null> {
   let cached = resultAtoms.get(nodeId);
   if (!cached) {
-    cached = selectAtom(resultSourceAtom, ({ run, params }) => resultFor(run, params, nodeId), sameResult);
+    cached = selectAtom(resultSourceAtom, ({ run, stale }) => resultFor(run, stale, nodeId), sameResult);
     resultAtoms.set(nodeId, cached);
   }
   return cached;

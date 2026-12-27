@@ -33,8 +33,9 @@ describe('useWorkflow normalization', () => {
       result.current.addTab();
     });
 
-    expect(result.current.activeWorkflow.name).toBe('Sin título');
-    expect(result.current.workflows.map(workflow => workflow.name)).toEqual(['Sin título', 'Sin título']);
+    // Numbered, so that two new tabs can be told apart in the strip and in Recently closed.
+    expect(result.current.activeWorkflow.name).toBe('Sin título (2)');
+    expect(result.current.workflows.map(workflow => workflow.name)).toEqual(['Sin título', 'Sin título (2)']);
   });
 
   it('normalizes legacy persisted workflows to an empty workflow parameter array', () => {

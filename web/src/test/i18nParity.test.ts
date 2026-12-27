@@ -47,6 +47,15 @@ describe('locale parity', () => {
     expect(leafKeys(es as LocaleTree).filter(key => !englishKeys.has(key))).toEqual([]);
   });
 
+  // Workflows of the desktop app are never sent to the account, and files only for a run.
+  it('promises a signed-out person no syncing', () => {
+    for (const strings of [english, spanish]) {
+      const [hint] = strings.get('account.signedOutHint') ?? [];
+      expect(hint).toBeTruthy();
+      expect(hint).not.toMatch(/sync|sincroni/i);
+    }
+  });
+
   it('uses the same interpolation placeholders in both locales', () => {
     const mismatched = [...english].flatMap(([key, texts]) => {
       const translated = spanish.get(key);

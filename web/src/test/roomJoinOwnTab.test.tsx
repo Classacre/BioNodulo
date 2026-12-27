@@ -201,7 +201,7 @@ describe('a tab for a joined room', () => {
   it('is not a blank tab that other people share: their room keeps its tab', () => {
     const { result, join } = editor([workflow('blank', 'Untitled', [])]);
     join('room-1', { othersWithTabOnScreen: true });
-    expect(tabs(result.current as Editor)).toEqual([['blank', 'Untitled', []], ['room-1', 'Untitled', []]]);
+    expect(tabs(result.current as Editor)).toEqual([['blank', 'Untitled', []], ['room-1', 'Untitled (2)', []]]);
     expect(result.current.activeWorkflow.id).toBe('room-1');
   });
 

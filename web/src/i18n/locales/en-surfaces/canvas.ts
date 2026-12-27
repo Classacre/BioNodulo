@@ -1,12 +1,19 @@
 // The canvas strings that only parts loaded on first use show (a node's log
 // window, the workspace file picker, comments on nodes, Convert to subgraph and
-// Unpack subgraph). The modules that show them import this
+// Unpack subgraph, the preview of a result). The modules that show them import this
 // file, so the strings arrive in their chunk, before they first render. The
 // canvas strings of the start-up path are in ../en.ts.
 import { addSurfaceStrings } from '../../surfaceStrings';
 
 export default addSurfaceStrings({
   canvas: {
+    previewAvailable: 'Preview available',
+    previewOpen: 'Open {{name}}',
+    previewCollapse: 'Collapse preview',
+    previewExpand: 'Expand preview',
+    previewLoadFailed: 'Could not load preview',
+    previewMore: 'There is more: open it to see it',
+    previewMoreRows: '+{{count}} more rows',
     nodeLogs: {
       count_one: '{{count}} line',
       count_other: '{{count}} lines',

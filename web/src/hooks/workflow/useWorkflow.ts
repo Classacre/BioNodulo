@@ -346,7 +346,10 @@ export function useWorkflow() {
 
   // `show: false` leaves the tab on screen there. Showing that one again after
   // this call would not do: the new tab is selected when the list is drawn.
-  const addTab = useCallback((options?: { show?: boolean }) => appendTab(emptyWorkflow(), options?.show !== false), [appendTab]);
+  const addTab = useCallback((options?: { show?: boolean }) => {
+    const blank = emptyWorkflow();
+    appendTab({ ...blank, name: distinctWorkflowName(blank.name, current.current.map(open => open.name || '')) }, options?.show !== false);
+  }, [appendTab]);
 
   // Imported JSON can carry an existing server id, while converters can
   // assign the same placeholder id to repeated imports. Every cloud copy

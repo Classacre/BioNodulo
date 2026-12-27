@@ -314,9 +314,13 @@
 }
 .run-detail-outputs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
 }
+/* The step over its files, so that two files of one name can be told apart. */
+.run-detail-files dt { color: var(--text-2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-detail-files dd { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 0; }
 .run-detail-chip {
   display: inline-flex;
   align-items: center;
@@ -338,13 +342,6 @@
 }
 .run-detail-chip:hover {
   border-color: var(--accent);
-}
-.run-detail-chip.is-file {
-  cursor: default;
-  color: var(--text-2);
-}
-.run-detail-chip.is-file:hover {
-  border-color: var(--border);
 }
 /* The label over the path; the path shares its line with the Copy button. */
 .run-detail-folder {

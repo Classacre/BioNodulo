@@ -260,6 +260,35 @@ describe('an emptied required field is marked on the node', () => {
     expect(withDefault.input()).not.toHaveAttribute('aria-invalid');
   });
 
+  it.each(['node', 'inspector'] as const)('does not call a text required whose declared default is empty, in the %s', variant => {
+    const field = (spec: InputSpec) => {
+      const onCommit = vi.fn();
+      const control = (value: string) => <ParamControl variant={variant} pKey="value" spec={spec} value={value} optional={false} onCommit={onCommit} />;
+      const view = render(control('case'));
+      const input = view.container.querySelector<HTMLInputElement>('input[type="text"]')!;
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: '' } });
+      fireEvent.blur(input);
+      expect(onCommit).toHaveBeenLastCalledWith('');
+      view.rerender(control(''));
+      return input;
+    };
+    // Value of Filter Rows.
+    const mayBeEmpty = field({ type: 'STRING', default: '' });
+    expect(mayBeEmpty).not.toHaveAttribute('placeholder', 'Required');
+    expect(mayBeEmpty).not.toHaveAttribute('aria-required');
+    expect(mayBeEmpty).not.toHaveAttribute('aria-invalid');
+    cleanup();
+    // Without a default nobody said that it may be empty, and an input file has to be there.
+    for (const spec of [{ type: 'STRING' }, { type: 'STRING', default: '', accept: '.fastq' }] as InputSpec[]) {
+      const required = field(spec);
+      expect(required).toHaveAttribute('placeholder', 'Required');
+      expect(required).toHaveAttribute('aria-required', 'true');
+      expect(required).toHaveAttribute('aria-invalid', 'true');
+      cleanup();
+    }
+  });
+
   it('is one rule: required, not linked, and no value of its own or from a default', () => {
     expect(requiredParamUnset({ required: true, linked: false, value: '  ', spec: {} })).toBe(true);
     expect(requiredParamUnset({ required: true, linked: false, value: undefined, spec: { default: '' } })).toBe(true);

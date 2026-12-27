@@ -149,7 +149,7 @@ describe('U2 turned round: a workflow longer than a million characters', () => {
     await act(async () => { await closeWorkflowTabs([id], closeHost(result, scope)); });
     await tick(600);
     expect(getDialogSnapshot()).toEqual([]);
-    expect(getNotificationsSnapshot()).toEqual([]);
+    expect(getNotificationsSnapshot().map(notice => notice.title)).toEqual(['“Big workflow” is closed', '“Small workflow” is closed']);
     expect(storedClosed(scope)).toEqual(['Big workflow', 'Small workflow']);
     const entry = getClosedTabs(scope)[0];
     expect(localStorage.getItem(`${CLOSED_TAB_CONTENT_KEY}${scope.storageSuffix}:${entry.key}`)!.length).toBeGreaterThan(1_000_000);
@@ -212,7 +212,8 @@ describe('U3 turned round: a write of the open tabs that the browser refuses', (
     expect(storedClosed(other)).toEqual(['Other account']);
     // The refused write is said, on the tab and once in a message.
     expect(result.current.saveStateOf(result.current.activeWorkflow.id!)).toBe('error');
-    expect(getNotificationsSnapshot().map(notice => notice.title)).toEqual(['Your workflows could not be saved in this browser']);
+    expect(getNotificationsSnapshot().map(notice => notice.title))
+      .toEqual(['Your workflows could not be saved in this browser', '“Closed last week” is closed']);
   });
 });
 

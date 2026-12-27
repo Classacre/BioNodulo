@@ -3,13 +3,15 @@
 // workflow lives on only in "Recently closed", so a tab whose entry this
 // browser cannot keep is asked about before it closes, together with the
 // tabs whose work is not stored where it lives. One question names them and
-// offers to save them, close them anyway or keep them open. Closing several
-// tabs at once offers Undo. Loaded the first time a tab closes.
+// offers to save them, close them anyway or keep them open. A message then
+// names what closed and brings it back. Loaded the first time a tab closes.
 
 import type { TFunction } from 'i18next';
 import { choiceDialog, confirmDialog } from '../../state/dialogs';
 import { dismissNotification, toast } from '../../state/notifications';
+import { getRuns, isActiveRun, isRunOf } from '../../state/runs';
 import type { BrowserStorageScope } from '../../utils/browserStorageScope';
+import { shownWorkflowName } from '../../utils/workflowNaming';
 import { getClosedTabs, subscribeClosedTabs, type ClosedTab } from './closedTabs';
 import { rememberClosedTabs, removeClosedTabs } from './closedTabWrites';
 import { closeTabsMessage } from './closeTabsMessage';
@@ -142,7 +144,7 @@ export interface TabCloseHost {
  * Closes the tabs `ids`. A pending save is written first and what closes is
  * remembered; a tab whose work is safe (stored where it lives, and, if it
  * holds a workflow, kept in "Recently closed") closes without a question. One
- * question names the others. A batch of several shows "Closed N tabs" with Undo.
+ * question names the others. A message says what closed and brings it back.
  */
 export async function closeWorkflowTabs(ids: readonly string[], host: TabCloseHost): Promise<void> {
   const closing = new Set(ids);
@@ -211,14 +213,20 @@ export async function closeWorkflowTabs(ids: readonly string[], host: TabCloseHo
   }
   if (tabs.length === 0) return;
   host.close(tabs.map(wf => wf.id));
-  if (tabs.length < 2) return;
+  // A blank tab that nobody touched goes without a word.
+  const only = tabs.length === 1 ? tabs[0] : null;
+  if (only && !isSubstantiveDraft(only)) return;
   const batch = tabs.map(wf => entries.get(wf.id)!);
+  const running = getRuns().some(run => isActiveRun(run) && tabs.some(wf => isRunOf(run, wf.id)));
   const toastId = `tabs-closed-${now}`;
-  toast.info(host.t('workflowTabs.closedMany', { count: tabs.length }), {
+  toast.info(only
+    ? host.t('workflowTabs.closedOne', { name: shownWorkflowName(only.name ?? '') })
+    : host.t('workflowTabs.closedMany', { count: tabs.length }), {
     id: toastId,
+    ...(running && { message: host.t('workflowTabs.closedRunGoesOn') }),
     duration: CLOSE_UNDO_MS,
     actions: [{
-      label: host.t('common.undo'),
+      label: host.t(only ? 'workflowTabs.reopen' : 'common.undo'),
       dismiss: true,
       onClick: () => {
         removeClosedTabs(batch.map(entry => entry.key), host.scope);
