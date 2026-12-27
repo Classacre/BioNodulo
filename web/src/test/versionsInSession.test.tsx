@@ -167,3 +167,54 @@ describe('a restore', () => {
     await end(ann);
   }, 120_000);
 });
+
+describe('what somebody else in the session takes away', () => {
+  it('is said with the save that loses it, and with no other', async () => {
+    const sim = start(6, { a: '1', b: '1' });
+    const saves: Array<[string, boolean]> = [];
+    sim.onSaved = (_who, body) => {
+      const { nodes } = body.definition as { nodes: Array<{ id: string }> };
+      saves.push([nodes.map(node => node.id).join(''), body.takenByOthers === true]);
+    };
+    const ann = await member(sim, 'ann'); await live(sim, ann);
+    const gus = new Client(sim, 'gus', 'guest');
+    await gus.boot();
+    await sim.until('the guest is in', () => Boolean(gus.tab) && gus.connection.synced, 30_000);
+    await sim.step(1500);
+    ann.add('c', 'ann'); await sim.step(4000);
+    gus.add('d', 'gus'); await sim.step(4000);
+    ann.del('d'); await sim.step(4000);
+    expect(saves.filter(([, taken]) => taken)).toEqual([]);
+
+    for (const id of ['a', 'b', 'c']) gus.del(id);
+    await sim.step(4000);
+    expect(rowNodesOf(sim)).toEqual({});
+    expect(saves.filter(([, taken]) => taken)).toEqual([['', true]]);
+    // The next save loses nothing of the kind.
+    ann.add('e', 'ann'); await sim.step(4000);
+    expect(saves.at(-1)).toEqual(['e', false]);
+    await end(ann, gus);
+  }, 120_000);
+
+  it('is said again when the save that lost it did not go through', async () => {
+    const sim = start(7, { a: '1', b: '1' });
+    const flags: boolean[] = [];
+    sim.onSaved = (_who, body) => { flags.push(body.takenByOthers === true); };
+    const ann = await member(sim, 'ann'); await live(sim, ann);
+    const gus = new Client(sim, 'gus', 'guest');
+    await gus.boot();
+    await sim.until('the guest is in', () => Boolean(gus.tab) && gus.connection.synced, 30_000);
+    await sim.step(1500);
+    gus.del('b');
+    await sim.until('Ann has it', () => !('b' in nodesOf(ann.tab)));
+    ann.online = false;
+    await sim.step(4000);
+    expect(rowNodesOf(sim)).toEqual({ a: '1', b: '1' });
+    ann.online = true;
+    ann.set('a', 'later');
+    await sim.step(8000);
+    expect(rowNodesOf(sim)).toEqual({ a: 'later' });
+    expect(flags).toEqual([true]);
+    await end(ann, gus);
+  }, 120_000);
+});

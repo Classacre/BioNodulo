@@ -10,6 +10,9 @@ plain. When you remove a limit, take its line out; when you find one, write it h
 - A step that two loops side by side both reach goes to the one listed first and gets no value from the other. In rare cases the
   order of the list also decides whether the workflow is refused.
 - A Counter inside a subgraph starts again in every pass, because the state of a loop does not reach into a subgraph.
+- **The check before a run does not compare the types of a link.** An annotation in the reads of an aligner passes the check and Issues
+  unseen; only a link drawn by hand gets a warning on the canvas. The step itself refuses it when the run reaches it, in the cloud after
+  the machine has started.
 - A step of the catch branch that reads a step of the try branch never gets a value. The check lets it pass; only a warning in the log
   says so.
 - A step in the body of a loop or branch is never taken from the store, because a result of one pass is not that of another.
@@ -168,6 +171,8 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
   They stay in the checkpoint.
 - A line of the worker that repeats is shown less often in a long run, at most 15 minutes apart.
 - Editor image and worker image must come from one commit, or a run finds no lock for its environment and is refused before any step.
+- The keys of `api_secrets` stay on the computer that holds them. A cloud run is started without them, so a step that needs a key of
+  one's own runs locally or gets the key from its own field.
 - ROBUST Designer cannot run on the cloud: a machine there has neither its files under `data/` nor the disk for its POD5 file.
 
 ## Passwords and masking
@@ -180,6 +185,10 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - **On the screen** a typed key can still be read in the header and query lists of HTTP Request, in the bulk edit of such lists, in a step whose type is not
   installed here, and in the question for a workflow parameter. Two ordinary inputs are hidden although they hold no secret: `db_auth_source` of the Beacon2
   steps and `secret_key` of Notification.
+- A `credential://name` written into the headers or query parameters of HTTP Request is sent to the server as that text. Only the
+  **Bearer token** and the **Password** field look a reference up, and the name must match exactly: a key set through
+  `BIONODULO_API_SECRETS__NCBI_API_KEY` is kept as `ncbi_api_key`, and a name that is not in `api_secrets` gives an empty value with no
+  message.
 - Parameters of a run that hold only `***` are not judged by the engine. `desktop_submit_run` refuses them, except in a dry run.
 
 **A password in a text stays readable** when it has one of these forms. They hold for a shell string and for the text inside one argument.
@@ -291,6 +300,8 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
   - an input that a tool reads as an expression or formula in a language of its own, such as awk, Python or R text a node writes around a value.
 
   The steps that were found to have one were changed. Tools also read configuration and model files in their own languages, which nobody looks for.
+- A provider, model and key of one's own are desktop settings. The hosted editor does not show them and its server always uses the hosted
+  model, whatever a workflow or a request names.
 - A listed host that hands a file to another host is refused with it. Figshare does, because its files lie on Amazon S3.
 - A model that is newer than the installed litellm has no price and no capability flags there. For a custom or LiteLLM-proxy endpoint a bare name that is not in its
   list needs the prefix `openai/` in the setting.
@@ -317,6 +328,13 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - The role of a guest is known for the room they joined last only.
 - The app's backend tells a newcomer about others only once they move.
 - Cloud rooms have no sharing with a named user and no audit log.
+- In a workflow of the cloud, steps that somebody else in a session deleted are in a version only when one was due: up to ten minutes of work before the
+  deletion can be lost. The editor says with its save that others took something away, but the website does not act on it yet.
+- A role that an app from before this rule stored counts as one from a link, also when it was given by name: it goes with the next session.
+- After the host's page was loaded again, guests stay in the session and its links go on working, although the page shows no session. The next stop of a
+  session in that browser, or closing the app, ends them.
+- Where the app keeps its public address over a restart (`BIONODULO_PUBLIC_URL`, a tunnel of one's own), a guest of before gets in again after the
+  restart, until the host stops the session or makes the next link.
 - A guest who may edit can use up the 100 named versions of a workflow on the host's computer. The host can delete them.
 - A proposal of the assistant without a record of what it was made from can only replace the workflow as a whole.
 

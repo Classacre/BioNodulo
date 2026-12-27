@@ -62,7 +62,7 @@ def test_the_gates_files_hold_the_same_bytes_on_a_windows_checkout(tmp_path: Pat
         for row in csv.DictReader(manifest.splitlines(), delimiter="\t")
         if row["file"].startswith("data/")
     }
-    assert len(expected) == 9
+    assert len(expected) == 10
 
     # Git for Windows converts line endings on checkout unless .gitattributes says otherwise.
     subprocess.run(

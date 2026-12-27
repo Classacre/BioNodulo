@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -129,6 +130,7 @@ class PermissionChecker:
                 user_id=user_id,
                 role="owner",
                 invited_by=user_id,
+                given_role="owner",
             )
             self._store.add_share(share)
             self._cache.setdefault(workflow_id, {})[user_id] = "owner"
@@ -145,15 +147,27 @@ class PermissionChecker:
         user_id: str,
         role: str,
         invited_by: str = "",
+        *,
+        by_link: bool = False,
     ) -> WorkflowShare:
-        """Grant a role to a user on a workflow."""
+        """Grant a role to a user on a workflow.
+
+        A role that came with a link (``by_link``) ends with the session
+        (``end_link_roles``), also when the host changed it meanwhile; one given
+        to a person by name stays.
+        """
         if role not in _ROLE_RANK:
             raise ValueError(f"Invalid role: {role}")
+        before = next((s for s in self._store.list_shares(workflow_id) if s.user_id == user_id), None)
+        given = before.given_role if before is not None else None
+        if not by_link and (before is None or given is not None):
+            given = role
         share = WorkflowShare(
             workflow_id=workflow_id,
             user_id=user_id,
             role=role,
             invited_by=invited_by,
+            given_role=given,
         )
         self._store.add_share(share)
         self._cache.setdefault(workflow_id, {})[user_id] = role
@@ -172,6 +186,19 @@ class PermissionChecker:
         self._remove_role(workflow_id, user_id)
         self._persist_cache()
         return True
+
+    def end_link_roles(self, workflow_id: str, but: Collection[str] = ()) -> None:
+        """Take back every role that came from a link, except from the people in ``but``.
+
+        Who was given a role by name goes back to that one.
+        """
+        for share in self._store.list_shares(workflow_id):
+            if share.user_id in but or share.role == share.given_role:
+                continue
+            if share.given_role is None:
+                self.revoke(workflow_id, share.user_id)
+            else:
+                self.grant(workflow_id, share.user_id, share.given_role, share.invited_by)
 
     def list_users(self, workflow_id: str) -> list[dict[str, Any]]:
         """Return all users and roles for a workflow."""

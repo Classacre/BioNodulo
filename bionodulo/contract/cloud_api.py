@@ -150,6 +150,11 @@ class WorkflowWrite(ContractModel):
     name: str | None = None
     description: str | None = None
     definition: Workflow | None = None
+    takenByOthers: bool | None = Field(
+        default=None,
+        description="Somebody else in a live session took steps or links of the saved workflow away, "
+        "and this save would lose them: the state it replaces is worth a version sooner than usual.",
+    )
     expectedUpdatedAt: str | None = Field(
         default=None, description="Refuse the write (409) when the row is no longer at this revision.",
     )

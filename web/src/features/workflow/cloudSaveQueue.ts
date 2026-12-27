@@ -583,6 +583,7 @@ export class CloudSaveQueue {
   private async put(wf: OpenWorkflow, key: string): Promise<void> {
     const id = wf.id;
     if (!this.alive()) return;
+    let taken: ReturnType<WorkflowDocuments['takenByOthers']['lostBy']> | undefined;
     try {
       // The row turned out to be deleted while this write waited.
       if (this.gone.has(id)) throw new Error(i18n.t('cloudSave.deletedMessage'));
@@ -592,14 +593,17 @@ export class CloudSaveQueue {
         return;
       }
       if (this.latestKeys.get(id) === key && this.states[id]?.key === key) this.setState(id, { key, phase: 'saving' });
+      taken = this.documents.takenByOthers.lostBy(wf);
+      const lost = taken.lost ? { takenByOthers: true } : {};
       for (let resends = 0; ; resends += 1) {
         const expected = this.documents.updatedAt(id);
         try {
           if (!this.writeContext) throw new Error('Cloud write identity unavailable');
           if (this.documents.isConflicted(id)) throw new Error(i18n.t('cloudSave.conflictMessage'));
           this.noteSent(id, key);
-          const row = await saveCloudWorkflow(wf, expected === undefined
-            ? this.writeContext : { ...this.writeContext, expectedUpdatedAt: expected });
+          const row = await saveCloudWorkflow(wf, {
+            ...this.writeContext, ...lost, ...(expected === undefined ? {} : { expectedUpdatedAt: expected }),
+          });
           if (!this.alive()) return;
           this.confirm(id, key, row?.updatedAt);
           return;
@@ -622,6 +626,9 @@ export class CloudSaveQueue {
           throw error;
         }
       }
+    } catch (error) {
+      taken?.giveBack();
+      throw error;
     } finally {
       if (this.alive() && this.queuedKeys.get(id) === key) this.queuedKeys.delete(id);
     }

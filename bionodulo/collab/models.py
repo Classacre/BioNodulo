@@ -48,6 +48,9 @@ class WorkflowShare:
     invited_by: str = ""
     invited_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     accepted_at: str | None = None
+    #: The role somebody gave this person by name, which outlasts a session.
+    #: None for one who only came by a link: that role ends with the session.
+    given_role: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -70,6 +73,9 @@ class WorkflowVersion:
     when the workflow was like this, ``kept_at`` when the version was made.
     ``user_id`` is who made it in a shared session; a version made by the editor
     of this computer has none, and is its host's alone (``in_session``).
+    ``session_id`` is the session it was made in, which is all that people other
+    than the host see. ``before_others`` is a state this computer's editor kept
+    because somebody else in the session took steps or links away.
     """
 
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -83,6 +89,8 @@ class WorkflowVersion:
     edge_count: int = 0
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     kept_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    session_id: str | None = None
+    before_others: bool = False
 
     @property
     def in_session(self) -> bool:
@@ -126,6 +134,7 @@ class WorkflowShareRow(Base):
     invited_by: Mapped[str | None] = mapped_column(String)
     invited_at: Mapped[str] = mapped_column(String, nullable=False)
     accepted_at: Mapped[str | None] = mapped_column(String)
+    given_role: Mapped[str | None] = mapped_column(String)
 
 
 class WorkflowVersionRow(Base):
@@ -147,6 +156,18 @@ class WorkflowVersionRow(Base):
     created_at: Mapped[str] = mapped_column(String, nullable=False)
     # Empty in a version from before the column: such a version was made at created_at.
     kept_at: Mapped[str | None] = mapped_column(String)
+    # Empty also in a version from before the column: no session shows it.
+    session_id: Mapped[str | None] = mapped_column(String)
+    before_others: Mapped[bool | None] = mapped_column(Boolean)
+
+
+# Columns that came later, with what fills them in the rows a store has already.
+# Whether a role came from a link was not noted, so an older one counts as such;
+# the owner of a workflow never came by one.
+_LATER_COLUMNS: dict[str, dict[str, str]] = {
+    "workflow_versions": {"kept_at": "", "session_id": "", "before_others": ""},
+    "workflow_shares": {"given_role": "UPDATE workflow_shares SET given_role = role WHERE role = 'owner'"},
+}
 
 
 # ---------------------------------------------------------------------------
@@ -171,14 +192,20 @@ class CollabStore:
             future=True,
         )
         Base.metadata.create_all(self.engine)
-        self._add_kept_at()
+        self._add_later_columns()
 
-    def _add_kept_at(self) -> None:
-        """Give a store from before versions had ``kept_at`` that column. Its rows stay as they are."""
-        if any(column["name"] == "kept_at" for column in inspect(self.engine).get_columns("workflow_versions")):
-            return
-        with self.engine.begin() as connection:
-            connection.execute(text("ALTER TABLE workflow_versions ADD COLUMN kept_at VARCHAR"))
+    def _add_later_columns(self) -> None:
+        """Give an older store the columns it lacks. What its rows held stays as it is."""
+        for table, later in _LATER_COLUMNS.items():
+            there = {column["name"] for column in inspect(self.engine).get_columns(table)}
+            for name, fill in later.items():
+                if name in there:
+                    continue
+                kind = Base.metadata.tables[table].columns[name].type.compile(self.engine.dialect)
+                with self.engine.begin() as connection:
+                    connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind}"))
+                    if fill:
+                        connection.execute(text(fill))
 
     @staticmethod
     def _create_engine(db_path: str) -> Engine:
@@ -223,6 +250,7 @@ class CollabStore:
             row.invited_by = share.invited_by
             row.invited_at = share.invited_at
             row.accepted_at = share.accepted_at
+            row.given_role = share.given_role
             session.commit()
         return share
 
@@ -277,6 +305,8 @@ class CollabStore:
                     edge_count=version.edge_count,
                     created_at=version.created_at,
                     kept_at=version.kept_at,
+                    session_id=version.session_id,
+                    before_others=version.before_others,
                 )
             )
             session.commit()
@@ -287,13 +317,16 @@ class CollabStore:
             row = session.get(WorkflowVersionRow, version_id)
             return self._row_to_version(row) if row else None
 
-    def list_versions(self, workflow_id: str, limit: int = 200, *, only_in_session: bool = False) -> list[WorkflowVersion]:
-        """The versions of a workflow, newest first, without their snapshots; all, or only those made in sessions."""
+    def list_versions(self, workflow_id: str, limit: int = 200, *, of_session: str | None = None) -> list[WorkflowVersion]:
+        """The versions of a workflow, newest first, without their snapshots; all, or only those made in one session."""
+        shown = [WorkflowVersionRow.workflow_id == workflow_id]
+        if of_session is not None:
+            shown += [self._made(True), WorkflowVersionRow.session_id == of_session]
         listed = [column for column in WorkflowVersionRow.__table__.columns if column.name != "snapshot"]
         with self._session() as session:
             rows = session.execute(
                 select(*listed)
-                .where(WorkflowVersionRow.workflow_id == workflow_id, *([self._made(True)] if only_in_session else []))
+                .where(*shown)
                 .order_by(WorkflowVersionRow.created_at.desc(), WorkflowVersionRow.kept_at.desc())
                 .limit(limit)
             ).all()
@@ -330,6 +363,10 @@ class CollabStore:
     def _made(in_session: bool) -> Any:
         return WorkflowVersionRow.user_id != "" if in_session else WorkflowVersionRow.user_id == ""
 
+    @staticmethod
+    def _kept_before_others(before_others: bool) -> Any:
+        return func.coalesce(WorkflowVersionRow.before_others, False).is_(before_others)
+
     def last_version_kept_at(self, workflow_id: str) -> str | None:
         """When this computer's editor made its newest version of a workflow; None when it has made none."""
         with self._session() as session:
@@ -338,13 +375,17 @@ class CollabStore:
                 .where(WorkflowVersionRow.workflow_id == workflow_id, self._made(False))
             )
 
-    def drop_unnamed_versions(self, workflow_id: str, keep: int, *, in_session: bool) -> None:
-        """Delete the versions nobody gave a name but the ``keep`` that were made last.
+    def drop_unnamed_versions(self, workflow_id: str, keep: int, *, like: WorkflowVersion) -> None:
+        """Delete the versions nobody gave a name but the ``keep`` that were made last, of the kind of ``like``.
 
-        Those made in sessions and those of this computer's editor are counted
-        apart, so that no guest can push out the host's.
+        Three kinds are counted apart, so that no guest can push out the host's:
+        those made in sessions, those this computer's editor kept by itself, and
+        those it kept because somebody else took steps or links away.
         """
-        unnamed = (WorkflowVersionRow.workflow_id == workflow_id, WorkflowVersionRow.name.is_(None), self._made(in_session))
+        unnamed = (
+            WorkflowVersionRow.workflow_id == workflow_id, WorkflowVersionRow.name.is_(None),
+            self._made(like.in_session), self._kept_before_others(like.before_others),
+        )
         newest = (
             select(WorkflowVersionRow.id).where(*unnamed)
             .order_by(func.coalesce(WorkflowVersionRow.kept_at, WorkflowVersionRow.created_at).desc())
@@ -367,6 +408,7 @@ class CollabStore:
             invited_by=row.invited_by or "",
             invited_at=row.invited_at,
             accepted_at=row.accepted_at,
+            given_role=row.given_role,
         )
 
     @staticmethod
@@ -408,6 +450,8 @@ class CollabStore:
             edge_count=row.edge_count or 0,
             created_at=row.created_at,
             kept_at=row.kept_at or row.created_at,
+            session_id=row.session_id,
+            before_others=bool(row.before_others),
         )
 
     def close(self) -> None:
