@@ -39,9 +39,9 @@ export function AssistantDataNote() {
   return (
     <p className="ai-step-propose-elsewhere workspace-cloud-hint">
       <Icon name="info" size={12} />
-      <span className="ai-markdown">
+      <span>
         {t(cloudEditor ? 'aiWorkflow.privacy.hosted' : 'aiWorkflow.privacy.withoutKey')} {t('aiWorkflow.privacy.terms')}{' '}
-        <a href={AI_PRIVACY_URL} target="_blank" rel="noopener noreferrer" onClick={open}>{t('aiWorkflow.privacy.more')}</a>
+        <a href={AI_PRIVACY_URL} target="_blank" rel="noopener noreferrer" onClick={open} style={{ color: 'var(--text-link)', textDecoration: 'underline' }}>{t('aiWorkflow.privacy.more')}</a>
       </span>
     </p>
   );
