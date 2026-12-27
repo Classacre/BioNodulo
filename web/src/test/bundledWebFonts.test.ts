@@ -1,5 +1,5 @@
-// The editor serves its own fonts: nothing it loads asks fonts.googleapis.com
-// or fonts.gstatic.com, and every file a @font-face names is in the app.
+// The editor serves its own fonts: nothing it loads asks a font host of
+// Google, and every file a @font-face names is in the app.
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,7 +44,9 @@ describe('the fonts the editor ships', () => {
   });
 
   it('asks no outside host for a font, in no source file', () => {
-    const asking = sources().filter(path => /fonts\.(?:googleapis|gstatic)\.com/.test(read(path)));
+    // Spelled in parts, or this file would be a hit of its own search.
+    const hosts = new RegExp(`fonts\\.(?:goog${'leapis'}|gst${'atic'})\\.com`);
+    const asking = sources().filter(path => hosts.test(read(path)));
 
     // The tests of the start-up check hold such a line on purpose: it is what
     // that check now refuses.
