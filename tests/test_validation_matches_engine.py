@@ -536,7 +536,7 @@ _UNCHANGED_SHAPES: dict[str, tuple[dict[str, Any], list[str]]] = {
             }},
         ],
         "edges": [_link("fq", "reads", "S1", "in_reads")],
-    }, ["Subgraph 'S1': Node 'qc' (fastqc) missing required input 'reads'"]),
+    }, []),
     "foreach_body": ({
         "nodes": [
             {"id": "s", "type": "string_primitive", "params": {"value": "a,b"}},

@@ -321,15 +321,15 @@ async def run_one_node(
                 setattr(exc, "attempts", attempts)
                 raise
             next_attempt = attempts + 1
-            ctx.emit(
-                NODE_RETRY,
-                {
-                    "run_id": ctx.run_id,
-                    "node_id": ctx.node_id,
-                    "attempt": next_attempt,
-                    "max_attempts": max_attempts,
-                },
-            )
+            delay = retry_delay(policy, attempts)
+            # Why the last attempt failed and how long the next one waits: nothing else says it while the run goes.
+            again = {
+                "attempt": next_attempt,
+                "max_attempts": max_attempts,
+                "error": ctx.hide_credentials(str(exc) or type(exc).__name__),
+                "delay_seconds": delay,
+            }
+            ctx.emit(NODE_RETRY, {"run_id": ctx.run_id, "node_id": ctx.node_id, **again})
             record_run_event(
                 executor.run_store,
                 ctx.run_id,
@@ -338,8 +338,7 @@ async def run_one_node(
                     ctx.run_metadata,
                     {
                         "node_id": ctx.node_id,
-                        "attempt": next_attempt,
-                        "max_attempts": max_attempts,
+                        **again,
                         "error_code": error_code(exc),
                         **ctx.scope_tags,
                     },
@@ -349,7 +348,6 @@ async def run_one_node(
                 apply_memory_escalation(executor.run_store, ctx, policy, next_attempt)
             ctx.forget_previews()
             staged = await _start_clean(ctx, node, attempts, staged)
-            delay = retry_delay(policy, attempts)
             if delay > 0 and not ctx.cancel_event.is_set():
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(ctx.cancel_event.wait(), delay)

@@ -18,7 +18,7 @@ from bionodulo.api.program_readers import Reader, log_page_for_a_program
 from bionodulo.api.routes.previews import SANDBOX_POLICY
 from bionodulo.core.config import Settings
 from bionodulo.core.paths import plain_name_problem, safe_run_dir
-from bionodulo.execution.events import NODE_START, NODE_TERMINAL_EVENTS, QUEUE_FINISH, QUEUE_START
+from bionodulo.execution.events import NODE_RETRY, NODE_START, NODE_TERMINAL_EVENTS, QUEUE_FINISH, QUEUE_START
 from bionodulo.execution.queue import node_failure_reason
 from bionodulo.execution.run_store import RUN_EVENT_RETENTION
 from bionodulo.workflow.ui_nodes import is_ui_only
@@ -146,6 +146,18 @@ def _first_time(*candidates: float | None, default: float) -> float:
     return next((value for value in candidates if value is not None), default)
 
 
+def _failed_attempt(node_id: str, retry: dict[str, Any]) -> str:
+    """The line for an attempt of a step that failed and was followed by another one."""
+    delay = retry.get("delay_seconds")
+    wait = f" {delay:g} s later" if isinstance(delay, (int, float)) and delay > 0 else ""
+    # A run stored by an older version has no reason here.
+    reason = f": {node_failure_reason(node_id, retry['error'])}" if retry.get("error") else ""
+    return (
+        f"Attempt {int(retry.get('attempt') or 2) - 1} of {retry.get('max_attempts') or '?'} failed, "
+        f"tried again{wait}{reason}"
+    )
+
+
 async def _run_record_and_events(state: AppState, run_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The local queue's record of a run and its durable events (empty in editor mode)."""
     queue = state.run_queue
@@ -194,6 +206,7 @@ async def get_run_logs(
 
     The engine's own lines come from ``run_metadata.json``: the checkpoint
     the run went on from or why it went on from none, ignored values,
+    attempts that failed before another one (from the durable events),
     the step a loop took as its result, inputs a link left empty, bypassed
     nodes, warnings, and those
     of a subgraph's inner run (``subgraph_notes``), which are shown on the
@@ -290,6 +303,14 @@ async def get_run_logs(
             node_started.setdefault(str(node_id), ts)
         elif event_type in NODE_TERMINAL_EVENTS:
             node_ended[str(node_id)] = ts
+        elif event_type == NODE_RETRY:
+            node_notes.setdefault(str(node_id), []).append({
+                "node_id": str(node_id),
+                "level": "warn",
+                "message": _failed_attempt(str(node_id), payload),
+                "stream": "event",
+                "timestamp": _iso_utc(ts),
+            })
 
     final_status = str(record.get("status") or meta.get("status") or "unknown")
 
@@ -360,7 +381,7 @@ async def get_run_logs(
                 "timestamp": _iso_utc(started),
                 "stream": "event",
             })
-        lines.extend({**note, "timestamp": _iso_utc(ended)} for note in node_notes.get(node_id, ()))
+        lines.extend({"timestamp": _iso_utc(ended), **note} for note in node_notes.get(node_id, ()))
 
         for stream_name, level in (("stdout", "stdout"), ("stderr", "stderr")):
             log_path = node_dir / f"{stream_name}.log"
@@ -463,7 +484,7 @@ async def get_run_logs(
     # its lines at the end of the run.
     for noted_node_id, notes in node_notes.items():
         if noted_node_id not in noted_nodes:
-            logs.extend({**note, "timestamp": closing_time} for note in notes)
+            logs.extend({"timestamp": closing_time, **note} for note in notes)
     if run_finished is not None:
         logs.append({
             "node_id": "engine",

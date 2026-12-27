@@ -209,7 +209,10 @@ async def test_workflow_executor_retries_downstream_node_after_retry_policy(tmp_
     assert FlakyNode.attempts == 2
     assert (
         "node_retry",
-        {"run_id": "retry-run", "node_id": "flaky", "attempt": 2, "max_attempts": 2, "scope": "outer"},
+        {
+            "run_id": "retry-run", "node_id": "flaky", "attempt": 2, "max_attempts": 2, "scope": "outer",
+            "error": "temporary failure", "delay_seconds": 0.0,
+        },
     ) in events
 
 
@@ -303,7 +306,10 @@ async def test_workflow_executor_retry_policy_applies_to_branch_descendants(tmp_
     assert FlakyNode.attempts == 2
     assert (
         "node_retry",
-        {"run_id": "retry-descendant-run", "node_id": "flaky", "attempt": 2, "max_attempts": 2, "scope": "outer"},
+        {
+            "run_id": "retry-descendant-run", "node_id": "flaky", "attempt": 2, "max_attempts": 2, "scope": "outer",
+            "error": "descendant transient failure", "delay_seconds": 0.0,
+        },
     ) in events
 
 

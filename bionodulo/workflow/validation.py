@@ -193,10 +193,12 @@ def validate_workflow(
        that will run and whose type was withdrawn is a warning with the
        reason, which also says so when that step can only fail.
     3. Links join nodes and ports that exist; two links into an input that
-       takes one value are a warning, and so is a link from an output its
-       node does not make with its settings.
+       takes one value are a warning, and so are a link from an output its
+       node does not make with its settings and one whose declared types
+       disagree for certain.
     4. No cycles (DAG); a loop or try/catch node's body is ordered on its own.
-    5. Required inputs are connected, set or have defaults (a number counts
+    5. Required inputs are connected, also through a port of the subgraph
+       they are in, set or have defaults (a number counts
        only when it is one, not an empty text), and no input holds
        only ``***`` where a credential belongs (muted and bypassed nodes do
        not run and are not checked).
@@ -249,11 +251,13 @@ def _check_level(
     *,
     depth: int,
     fed_inputs: frozenset[tuple[str, str]] | None = frozenset(),
+    port_inputs: frozenset[tuple[str, str]] = frozenset(),
 ) -> tuple[_Report, WorkflowGraph | None, list[str]]:
     """The structural checks of one workflow level; the graph is None when its nodes cannot be read.
 
     ``fed_inputs`` are the inputs, as (node id, input), whose value a run takes from the level around a subgraph;
-    None for the inside of a subgraph that does not run, whose values no run uses.
+    None for the inside of a subgraph that does not run, whose values no run uses. ``port_inputs`` are then the inputs
+    its ports lead to: what would come in there is not known, so none of them counts as empty.
     """
     report = _Report()
     if depth > MAX_SUBGRAPH_DEPTH:
@@ -418,6 +422,7 @@ def _check_level(
             )
     _warn_of_links_into_one_value(graph, report)
     if fed_inputs is not None:
+        _warn_of_types_that_disagree(graph, report)
         _warn_of_outputs_not_made(graph, fed_inputs, report)
 
     # Check 3: No cycles.
@@ -490,7 +495,8 @@ def _check_level(
     for subgraph_id, inner_order in sorted(subgraph_orders.items()):
         sorted_order.extend(f"{subgraph_id}/{inner_id}" for inner_id in inner_order)
 
-    # Check 4: Required inputs connected, set or defaulted
+    # Check 4: Required inputs connected, fed through a port of the subgraph, set or defaulted
+    fed_from_outside = port_inputs if fed_inputs is None else fed_inputs
     for node_id in nodes:
         if node_id in unreadable or not nodes[node_id] or _does_not_run(nodes[node_id]):
             continue
@@ -513,18 +519,20 @@ def _check_level(
         for older, entry in older_inputs(graph.node_class(node_id)).items():
             older_names.setdefault(entry.now, []).append(older)
         for in_name, spec in required.items():
-            if in_name in connected:
+            if in_name in connected or (node_id, str(in_name)) in fed_from_outside:
                 continue
             # The run takes what stands under an older name of the input.
             if any(
-                older in connected or not is_empty(literal.get(older, values.get(older)))
+                older in connected
+                or (node_id, older) in fed_from_outside
+                or not is_empty(literal.get(older, values.get(older)))
                 for older in older_names.get(str(in_name), ())
             ):
                 continue
             if _is_a_number_without_default(spec):
-                # An empty text is no number: the run refuses the step. What a
-                # port of the subgraph hands in is not known here.
-                if fed_inputs is None or (node_id, str(in_name)) in fed_inputs:
+                # An empty text is no number: the run refuses the step. In a
+                # part that does not run no value is judged.
+                if fed_inputs is None:
                     continue
                 if literal.get(in_name, values.get(in_name)) not in (None, ""):
                     continue
@@ -1034,6 +1042,34 @@ def _warn_of_links_into_one_value(graph: WorkflowGraph, report: _Report) -> None
                 )
 
 
+def _warn_of_types_that_disagree(graph: WorkflowGraph, report: _Report) -> None:
+    """A warning for each link that brings a kind of data its input does not take.
+
+    Never an error: the declared types are not always right, and the step
+    itself has the last word when the run reaches it. The editor finds both
+    steps, the input and the types in this sentence
+    (web/src/features/issues/engineIssues.ts).
+    """
+    from bionodulo.workflow.link_types import input_types_of, output_types, types_disagree
+
+    for link in graph.links:
+        src, dst, output, port = link.ref.source, link.ref.target, link.ref.source_port, link.ref.target_port
+        if src not in graph.nodes or dst not in graph.nodes or not output or not port:
+            continue
+        if any(_does_not_run(graph.nodes[node_id]) for node_id in (src, dst)):
+            continue
+        brings, takes = output_types(graph, src, output), input_types_of(graph, dst, port)
+        if types_disagree(brings, takes):
+            report.warnings.append(
+                f"Node '{dst}' ({graph.node_type(dst)}): '{port}' takes {_type_list(takes)}, but the link from "
+                f"'{src}' ({graph.node_type(src)}), output '{output}', brings {_type_list(brings)}"
+            )
+
+
+def _type_list(names: Collection[str]) -> str:
+    return " or ".join(sorted(names))
+
+
 def _warn_of_outputs_not_made(
     graph: WorkflowGraph, fed_inputs: frozenset[tuple[str, str]], report: _Report,
 ) -> None:
@@ -1284,9 +1320,11 @@ def _validate_subgraph_node(
     # The inner inputs a port of this subgraph fills: the structural checks and
     # the data check read the same set, so neither judges the value a field
     # inside still holds where the run replaces it.
-    fed_inputs = None if given_ports is None else _inputs_fed_through_ports(params.get("input_ports"), given_ports)
+    port_inputs = _inputs_fed_through_ports(params.get("input_ports"), given_ports)
+    fed_inputs = None if given_ports is None else port_inputs
     inner_report, inner_graph, inner_order = _check_level(
-        inner_workflow, registry, SUBGRAPH_IMPLICIT_PARAMETERS, depth=depth + 1, fed_inputs=fed_inputs,
+        inner_workflow, registry, SUBGRAPH_IMPLICIT_PARAMETERS,
+        depth=depth + 1, fed_inputs=fed_inputs, port_inputs=port_inputs,
     )
     inner = _with_semantics(inner_report, inner_graph, inner_order, inner_workflow, registry, fed_inputs)
     for issue in inner_report.issues:
@@ -1304,13 +1342,13 @@ def _validate_subgraph_node(
     return inner.sorted_node_order
 
 
-def _inputs_fed_through_ports(input_ports: Any, given_ports: set[str]) -> frozenset[tuple[str, str]]:
-    """The inner inputs, as (node id, input), that the engine fills from the subgraph's ports."""
+def _inputs_fed_through_ports(input_ports: Any, given_ports: set[str] | None) -> frozenset[tuple[str, str]]:
+    """The inner inputs, as (node id, input), that the engine fills from the *given_ports* of a subgraph, or from all of them."""
     return frozenset(
         (str(entry.get("innerNodeId", entry.get("inner_node_id", "")) or ""),
          str(entry.get("innerSlot", entry.get("inner_slot", "")) or ""))
         for entry in (input_ports if isinstance(input_ports, (list, tuple)) else ())
-        if isinstance(entry, dict) and str(entry.get("name", "") or "") in given_ports
+        if isinstance(entry, dict) and (given_ports is None or str(entry.get("name", "") or "") in given_ports)
     )
 
 
