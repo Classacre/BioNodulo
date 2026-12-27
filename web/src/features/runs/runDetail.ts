@@ -1,7 +1,8 @@
 // What one run did, for the run detail in the Runs panel and the console
 // header: the run record the editor keeps, completed by one request for the
 // run's stored result (node times and reasons, what bypassed nodes passed on,
-// the mute and bypass warnings, the workflow it ran and its output folder).
+// the mute and bypass warnings, what a step went without, the workflow it ran
+// and its output folder).
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { TFunction } from 'i18next';
@@ -38,6 +39,13 @@ export interface RunWarning {
   emptyOutputs: string[];
 }
 
+/** What a step ran without although a link into it stood for it, in the words of the engine. */
+export interface MissingInput {
+  /** The step on the canvas: for one inside a subgraph, the subgraph. */
+  nodeId: string;
+  message: string;
+}
+
 export interface StoredRunDetail {
   /** The folder on this computer the run wrote its outputs to. */
   runDir?: string;
@@ -45,6 +53,7 @@ export interface StoredRunDetail {
   naming: ReadonlyMap<string, NodeNaming>;
   nodes: ReadonlyMap<string, StoredNode>;
   warnings: RunWarning[];
+  missing: MissingInput[];
   /** Node ids in execution order. */
   plan: string[];
   /** Node id to output path, as on the run record. */
@@ -137,13 +146,23 @@ export function parseRunDetail(raw: unknown): StoredRunDetail {
       emptyOutputs: strings(warning.empty_outputs),
     });
   }
+  const missing: MissingInput[] = [];
+  const addMissing = (nodeId: unknown, message: unknown) => {
+    if (typeof nodeId === 'string' && typeof message === 'string' && message) missing.push({ nodeId, message });
+  };
+  for (const note of Array.isArray(metadata.links_without_a_value) ? metadata.links_without_a_value : []) {
+    if (isRecord(note)) addMissing(note.node_id, note.message);
+  }
+  for (const note of Array.isArray(metadata.subgraph_notes) ? metadata.subgraph_notes : []) {
+    if (isRecord(note) && note.missing === true) addMissing(note.host, note.message);
+  }
   const outputs: StoredRunDetail['outputs'] = {};
   for (const [nodeId, nodeResult] of Object.entries(nodeResults)) {
     const kept = isRecord(nodeResult) ? capNodeOutputs(nodeResult.outputs) : null;
     if (kept) outputs[nodeId] = kept;
   }
   return {
-    outputs, runDir: text(data.run_dir), naming, nodes, warnings,
+    outputs, runDir: text(data.run_dir), naming, nodes, warnings, missing,
     plan: strings(data.execution_plan), previews: stringMap(data.previews) ?? {}, artifacts: stringMap(data.artifacts) ?? {},
   };
 }

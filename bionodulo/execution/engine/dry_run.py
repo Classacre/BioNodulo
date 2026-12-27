@@ -39,7 +39,13 @@ from bionodulo.execution.engine.control_flow import (
     planned_passes,
 )
 from bionodulo.execution.engine.made_from import HandedOn, key_behind
-from bionodulo.execution.engine.mute_bypass import bypass_outputs, skip_decision
+from bionodulo.execution.engine.mute_bypass import (
+    bypass_outputs,
+    missing_results,
+    note_missing_in_key,
+    skip_decision,
+    without_typed_stand_ins,
+)
 from bionodulo.execution.engine.node_policy import (
     auto_scale_threads,
     cache_policy,
@@ -365,6 +371,30 @@ async def preview_run(
                 )
                 continue
             resolved_inputs = resolve_inputs(registry, node_id, node, edge_map, node_outputs, workflow_parameters)
+            # What a subgraph or a body leaves empty before anything ran goes back to a mute or a bypass in it.
+            missing = missing_results(
+                registry,
+                node_id,
+                node,
+                edge_map.get(node_id, []),
+                node_outputs,
+                skipped_nodes,
+                node_inactive_outputs,
+                plan.all_nodes,
+                plan.edges,
+                plan.owner_of,
+                {
+                    source: sorted(ports) for source, ports in node_inactive_outputs.items()
+                    if source not in plan.inner_outputs
+                },
+                dict.fromkeys(fed_slots.get(node_id, ())),
+            )
+            filled = {
+                edge_target_port(edge)
+                for edge in edge_map.get(node_id, [])
+                if edge_value(edge, node_outputs) is not NO_VALUE
+            }
+            without_typed_stand_ins(resolved_inputs, missing, node_class, filled | fed_slots.get(node_id, set()))
             given_params = with_defaults(node, resolved_inputs, node_class, workflow_parameters)
             resolved_params = threads_for_pass(node_class, values_for_step(node_class, given_params))
             upstream_keys: dict[str, str | None] = {}
@@ -372,6 +402,7 @@ async def preview_run(
                 source = edge_source(edge)
                 port = edge_source_port(edge)
                 upstream_keys[f"{source}:{port}->{edge_target_port(edge)}"] = key_behind(node_cache_keys, source, port)
+            note_missing_in_key(upstream_keys, missing)
 
             # A body node always runs: a result cached for one pass is not
             # replayed for another.
@@ -433,6 +464,9 @@ async def preview_run(
                 cache={"key": cache_key, "hit": cache_hit, "forced": forced_node},
                 **tags,
             )
+            without = [result.note() for result in missing if result.why]
+            if without:
+                plan_entry["missing_results"] = without
             plan_nodes.append(plan_entry)
 
             if runs_a_body:

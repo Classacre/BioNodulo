@@ -75,11 +75,15 @@ from bionodulo.execution.engine.made_from import (
     texts_in,
 )
 from bionodulo.execution.engine.mute_bypass import (
+    MissingResult,
     announce_skip,
     apply_skip_downstream,
     bypass_node,
     inactive_output_ports,
+    missing_results,
+    note_missing_in_key,
     skip_decision,
+    without_typed_stand_ins,
 )
 from bionodulo.execution.engine.node_policy import (
     auto_scale_threads,
@@ -563,6 +567,8 @@ class NodeStep:
     inputs: dict[str, Any] = field(default_factory=dict)
     params: dict[str, Any] = field(default_factory=dict)
     upstream_keys: dict[str, str | None] = field(default_factory=dict)
+    # Of a report: the links that brought it nothing.
+    missing: list[MissingResult] = field(default_factory=list)
     cache_key: str | None = None
     # When a person asked for a new result: every key an older one may be found under.
     older_keys: tuple[str, ...] = ()
@@ -723,7 +729,32 @@ def gate_node(state: RunState, step: NodeStep, index: int) -> NodeOutcome | None
         state.node_outputs[node_id] = state.node_results[node_id]["outputs"]
         state.node_cache_keys[node_id] = _keys_passed_on(state, node_id, node, state.node_results[node_id]["passed"])
         return NodeOutcome.DONE
+    step.missing = missing_results(
+        registry,
+        node_id,
+        node,
+        plan.edge_map.get(node_id, []),
+        state.node_outputs,
+        state.skipped_nodes,
+        state.node_inactive_outputs,
+        plan.all_nodes,
+        plan.edges,
+        plan.owner_of,
+        state.node_withheld_outputs,
+        state.input_overrides.get(node_id),
+    )
+    without_typed_stand_ins(step.inputs, step.missing, step.node_class, _filled_ports(state, node_id))
     return None
+
+
+def _filled_ports(state: RunState, node_id: str) -> set[str]:
+    """The inputs of a node that a link, or a port of the subgraph around it, gave a value."""
+    linked = {
+        edge_target_port(edge)
+        for edge in state.plan.edge_map.get(node_id, ())
+        if edge_value(edge, state.node_outputs) is not NO_VALUE
+    }
+    return linked | set(state.input_overrides.get(node_id, {}))
 
 
 def _key_into(state: RunState, node_id: str, node: dict[str, Any], port: str) -> str | None:
@@ -901,6 +932,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
     written_in = state.filled_in.key_for(node_id)
     if written_in is not None:
         step.upstream_keys["{{}}"] = written_in
+    note_missing_in_key(step.upstream_keys, step.missing)
 
     asked_again = state.force or node_id in state.force_nodes
     # A subgraph, a loop and a try/catch node always run again: what they
@@ -1003,6 +1035,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
             if state.files_read is not None and saves_checkpoint(node_class)
             else None
         ),
+        missing_results=step.missing,
     )
     if step.marker is None and not_whole is not None:
         message = f"Runs again, because its stored result is not whole: {not_whole}"
@@ -1012,7 +1045,9 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
     if older_inputs(node_class):
         # Without its class: the values the workflow holds, and none of the type's defaults.
         note_older_names(step.ctx, node_class, with_defaults(node, step.inputs, None, plan.workflow_parameters))
-    note_links_without_a_value(step.ctx, _empty_links(state, step))
+    note_links_without_a_value(step.ctx, [
+        *(result.note() for result in step.missing if result.why), *_empty_links(state, step),
+    ])
     return None
 
 

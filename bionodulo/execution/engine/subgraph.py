@@ -251,6 +251,8 @@ def keep_inner_notes(
                     "node_id": str(note.get("node_id") or ""),
                     "level": level,
                     "message": str(note["message"]),
+                    # The details of the run name what a step went without, wherever it runs.
+                    **({"missing": True} if key == "links_without_a_value" else {}),
                 })
     deeper = inner_metadata.get("subgraph_notes")
     for note in deeper if isinstance(deeper, list) else ():

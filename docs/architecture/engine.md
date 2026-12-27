@@ -138,6 +138,28 @@ A class with `ALLOW_INACTIVE_INPUTS` (Merge) is the exception: it runs on what
 did arrive, and is skipped only when no link carries anything. Its skip names a
 link that a mute or a bypass emptied, if there is one, and else the first link.
 
+A report is the other exception. HTML Report, PDF Report, QC Dashboard and
+MultiQC are `MADE_FROM_WHAT_ARRIVED`: they run on the results that did arrive when
+a step before them was muted, was skipped because of that, or is on a branch that
+was not taken, and are skipped only when no data link carries anything.
+
+- `missing_results` in `engine/mute_bypass.py` lists each link that brought
+  nothing, with the title of its step, the reason and the place it would have had
+  in the list. The report reads it from its context and names the results in a
+  section of its own; MultiQC writes its own page, so there only the run says it.
+- The log of the step, `links_without_a_value` in `run_metadata.json` and the
+  details of the run name them too, also when the result comes from the store.
+- What is missing is part of the key, with its name, reason and place, so a
+  complete report and one with a gap are never taken for each other.
+- The names a person gave the sections go by position. A missing result keeps its
+  place. One that may have been a list of any length takes the names behind it
+  away, and those sections are called after their files.
+- A linked title or text that brings nothing falls back to its field and is named.
+  A path typed below a link that brings nothing is not used in its place.
+- The flag is no control-flow flag: a bypassed report passes on what it always did.
+- A step that failed, or ran without making the output, is not named in the
+  report. What a step gets after a failed one is an open choice.
+
 A link can also be empty although its source ran: the step did not make that
 output, or it failed and the run went on. Then the consumer runs on the value it
 holds itself, and a gathering input goes on with what came. The step's log warns
@@ -292,7 +314,7 @@ the outputs it left empty and the steps that were skipped because of it. A muted
 step that only muted steps read writes nothing, so a chain muted on purpose stays
 quiet. A subgraph gets such a line for its ports and lists them under
 `withheld_outputs`. A branch that an If did not take is ordinary control flow and
-gives no warning.
+gives no warning. A report says of such a branch too what it was made without.
 
 What the engine does not do is listed under
 [limits: runs, loops and retries](limits.md#runs-loops-and-retries).

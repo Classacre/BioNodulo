@@ -9,6 +9,9 @@ plain. When you remove a limit, take its line out; when you find one, write it h
   not what the main input turns into, passes the wrong thing on unless its class declares `BYPASS`.
 - A step that a loop and a Try/Catch side by side both reach goes to the loop and gets no value from the branch; of two
   Try/Catch nodes side by side it goes to the one listed first. Two loops side by side are refused instead.
+- A report inside a subgraph is made from what is there only when the gap is inside with it. A muted step in front of the subgraph skips
+  the whole subgraph, as it does any step that is no report.
+- A report names no result that is missing because its step failed and the run went on; only the log and the run's details do.
 - A Counter inside a subgraph starts again in every pass, because the state of a loop does not reach into a subgraph.
 - **The check compares the types of a link only where both ends name a kind of data it knows** (`bionodulo/workflow/link_types.py`): an
   annotation in the reads of an aligner is a warning. It says nothing where one end is a plain file, a text or JSON, nor between kinds
