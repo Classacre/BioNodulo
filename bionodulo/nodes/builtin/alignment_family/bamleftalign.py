@@ -5,14 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from bionodulo.nodes.command_node import CommandNode
 from bionodulo.nodes.builtin._reference_sidecars import validate_colocated_reference_index
+from bionodulo.nodes.table_columns import UnpacksTablesNode
 
 from .adapter import stage_file
 from .legacy_adapter import path_value, validate_int
 
 
-class BamLeftAlignNode(CommandNode):
+class BamLeftAlignNode(UnpacksTablesNode):
     """Left-align BAM indels while reading the alignment sequentially."""
 
     NODE_ID = "bamleftalign"
@@ -34,6 +34,8 @@ class BamLeftAlignNode(CommandNode):
     CITATION_URLS = ["https://doi.org/10.1371/journal.pcbi.1002385"]
     UPSTREAM_SOURCE = "src/bamleftalign.cpp"
     SHELL = True
+    # bamleftalign compares the reads with the packed bytes, moves no indel and ends with exit code 0, or aborts.
+    ONLY_UNPACKED = ("reference",)
     OUTPUT_FILENAME = "realigned.bam"
 
     @classmethod

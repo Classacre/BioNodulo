@@ -618,7 +618,12 @@ step of a program like that is an `UnpacksTablesNode` (`table_columns.py`).
 - It refuses a packing the program takes for text, and zstd, which Python here cannot
   unpack.
 - An input of which the program takes any packed file for text stands in
-  `ONLY_UNPACKED`: gffread finds no gene in one and ends with exit code 0.
+  `ONLY_UNPACKED`: gffread finds no gene in one and ends with exit code 0. One of
+  which it reads what bgzip packed, but no other gzip file, stands in `ONLY_BGZIP`,
+  like the genome of cuteSV. Where that depends on the settings, `takes_for_text`
+  says when, so that a file the program does not use is not refused.
+  `tests/test_steps_that_need_unpacked_files.py` holds these steps; add yours.
+- Try the program with a plain, a gzip and a bgzip file before you say what it reads.
 - One gap is left: a gzip file of several parts that breaks off exactly between two
   parts looks whole.
 - Break a file off in several places before you say that a program notices. Some do

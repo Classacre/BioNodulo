@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.nodes.builtin._bam_index import validate_colocated_alignment_index
+from bionodulo.nodes.table_columns import UnpacksTablesNode
 
 from .adapter import (
     IndexedBamReferenceNode,
@@ -15,7 +16,7 @@ from .adapter import (
 )
 
 
-class DellyNode(IndexedBamReferenceNode):
+class DellyNode(UnpacksTablesNode, IndexedBamReferenceNode):
     """Call short- or long-read structural variants with DELLY."""
 
     NODE_ID = "delly"
@@ -68,6 +69,8 @@ class DellyNode(IndexedBamReferenceNode):
         "the number of input samples."
     )
     MODES = ("call", "lr")
+    # DELLY finds no region in a packed list, excludes nothing and ends with exit code 0.
+    ONLY_UNPACKED = ("exclude_regions",)
     TECHNOLOGIES = ("ont", "pb")
 
     @classmethod

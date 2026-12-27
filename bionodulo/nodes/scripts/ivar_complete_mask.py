@@ -1,3 +1,5 @@
+# After tools/ivar/completemask.py of https://github.com/galaxyproject/tools-iuc,
+# rewritten by BioNodulo. Copyright (c) 2014 galaxy-iuc, MIT License (bionodulo/licenses/tools-iuc.txt).
 """Expand iVar masked primer names to complete amplicon primer sets."""
 from __future__ import annotations
 

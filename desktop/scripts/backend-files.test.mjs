@@ -27,6 +27,7 @@ async function fixture(t) {
     else await write(source, entry);
   }
   await write(source, "web/dist/index.html");
+  await write(source, "web/dist/third-party-licenses.md");
   return { source, assets, destination };
 }
 
@@ -38,7 +39,8 @@ test("staging preserves runtime assets and excludes local state", async t => {
     "bionodulo/ai/bundled_skills/example/SKILL.md",
     "bionodulo/nodes/generated/semantic_contracts.json",
     "bionodulo/nodes/generated/catalog.lock.json",
-    "web/dist/index.html", "templates/data/smoke/reads.fastq",
+    "bionodulo/licenses/tools-iuc.txt", "bionodulo/licenses/python/openssl-3.txt",
+    "web/dist/index.html", "web/dist/third-party-licenses.md", "templates/data/smoke/reads.fastq",
     "templates/workflow.json",
   ];
   const required = [
@@ -70,6 +72,8 @@ test("staging preserves runtime assets and excludes local state", async t => {
 test("missing required input preserves an existing stage", async t => {
   const { source, assets, destination } = await fixture(t);
   await write(destination, "keep.txt");
+  await rm(path.join(source, "web", "dist", "third-party-licenses.md"));
+  await assert.rejects(stageBackend(source, destination, assets), /Missing backend asset: web\/dist\/third-party-licenses\.md/);
   await rm(path.join(source, "web", "dist", "index.html"));
   await assert.rejects(stageBackend(source, destination, assets), /Missing backend asset: web\/dist\/index\.html/);
   assert.equal(await readFile(path.join(destination, "keep.txt"), "utf8"), "keep.txt");

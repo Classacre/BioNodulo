@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from bionodulo.nodes.command_node import CommandNode
+from bionodulo.nodes.table_columns import UnpacksTablesNode
 
 
 def _path(value: Any) -> str | None:
@@ -17,7 +17,7 @@ def _path(value: Any) -> str | None:
     return path if path.strip() else None
 
 
-class StringTieNode(CommandNode):
+class StringTieNode(UnpacksTablesNode):
     """Assemble and quantify transcripts from coordinate-sorted RNA-seq alignments."""
 
     NODE_ID = "stringtie"
@@ -56,6 +56,17 @@ class StringTieNode(CommandNode):
     CITATION_URLS = ["https://doi.org/10.1038/nbt.3122"]
     CITATION_TEXT = "StringTie enables improved reconstruction of a transcriptome from RNA-seq reads."
     SHELL = False
+    # With another packed genome StringTie reads nothing from a CRAM file, writes no transcript and ends with exit code 0.
+    ONLY_BGZIP = ("cram_reference",)
+
+    @classmethod
+    def takes_for_text(cls, name: str, inputs: dict[str, Any]) -> bool:
+        """The genome is opened for a CRAM file only."""
+        try:
+            with open(str(inputs.get("bam", "")), "rb") as alignment:
+                return alignment.read(4) == b"CRAM"
+        except OSError:  # StringTie says so itself.
+            return False
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

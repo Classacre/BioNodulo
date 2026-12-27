@@ -5,10 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.table_columns import UnpacksTablesNode
+
 from .adapter import PhylogenyCommandNode, path_value, validate_choice, validate_int
 
 
-class MAFFTNode(PhylogenyCommandNode):
+class MAFFTNode(UnpacksTablesNode, PhylogenyCommandNode):
     """Align FASTA sequences and capture MAFFT's native stdout alignment."""
 
     NODE_ID = "mafft"
@@ -48,6 +50,8 @@ class MAFFTNode(PhylogenyCommandNode):
     CITATION_DOIS = ["10.1093/molbev/mst010"]
     CITATION_URLS = ["https://doi.org/10.1093/molbev/mst010"]
     CITATION_TEXT = "MAFFT multiple sequence alignment software version 7."
+    # MAFFT finds no sequence in a packed file and ends with exit code 0.
+    ONLY_UNPACKED = ("input",)
     STRATEGIES = ("auto", "linsi", "ginsi", "einsi")
 
     @classmethod

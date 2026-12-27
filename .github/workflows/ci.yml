@@ -327,6 +327,10 @@ jobs:
       - name: Test desktop packaging and release scripts
         run: node --test desktop/scripts/*.test.mjs
 
+      # A new package without a license text stops here and not in the release.
+      - name: Check the licenses of the Rust packages
+        run: node desktop/scripts/prepare-licenses.mjs --check
+
       - name: Test the desktop error and loading pages
         working-directory: desktop
         run: npm run test:frontend
