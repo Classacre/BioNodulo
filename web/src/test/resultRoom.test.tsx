@@ -1,4 +1,4 @@
-import { act, render, renderHook } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { ReactFlowProvider } from '@xyflow/react';
 import { getDefaultStore } from 'jotai';
 import type { ComponentProps } from 'react';
@@ -172,6 +172,10 @@ describe('the canvas with results on it', () => {
     const { container } = render(
       <ReactFlowProvider><BioNode {...{ id: 'a', selected: false, data } as unknown as ComponentProps<typeof BioNode>} /></ReactFlowProvider>,
     );
+    // What shows results loads with the first run, and stays for a workflow without one.
+    expect(container.querySelector('.bio-node-results')).toBeNull();
+    act(() => setRuns([run('completed')]));
+    await waitFor(() => expect(container.querySelector('.bio-node-results')).not.toBeNull());
     // jsdom lays nothing out: a step of 100, with results of the height given.
     const drawn = async (results: number) => {
       const part = container.querySelector<HTMLElement>('.bio-node-results')!;

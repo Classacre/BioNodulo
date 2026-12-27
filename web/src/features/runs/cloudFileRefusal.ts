@@ -19,6 +19,7 @@ import { nodeTitleOf } from '../issues/graphChecks';
 import { RUN_GATE_TOAST_ID, upstreamOf } from '../issues/useRunGate';
 import '../../i18n/locales/en-surfaces/batchSampleSheet';
 import '../../i18n/locales/en-surfaces/cloudFiles';
+import '../../i18n/locales/en-surfaces/runFeedback';
 import type { RunRequest } from './runSubmission';
 
 /** Places a message names before it only counts them. */

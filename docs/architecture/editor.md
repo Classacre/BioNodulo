@@ -170,8 +170,9 @@ run uses counts, at every level, not where its steps stand, their size, name or 
 **Results open** through `useOpenResult` (`features/runFeedback/openResult.ts`), on a step, in the inspector and in a run's list of files: a picture
 in the lightbox, anything else in one window (`HtmlPreviewModal`). It shows a report as the page it is, a table as a table and other text as
 text, from the first 512 KB, and says in a sentence what it cannot show. On a step the editor draws the first rows or lines itself. For Table Preview,
-Text Preview and the page the engine makes of any other file it takes them out of that page (`readHeadPage` in `utils/nodePreview.ts`);
+Text Preview and the page the engine makes of any other file it takes them out of that page (`readHeadPage` in `utils/fileHead.ts`);
 `tests/fixtures/head_pages.json` holds both sides together.
+What a step shows of a run (`components/canvas/NodeResults.tsx`) loads with the first run of a workflow on screen, not at the start.
 
 **Room for results.** A step grows by its results, so the canvas draws the steps that stood below it lower (`components/canvas/model/resultRoom.ts`).
 Only the drawing moves: a run is no edit, and `view.nodes` holds the places on screen while the workflow keeps its own. An edit that moves, adds or removes

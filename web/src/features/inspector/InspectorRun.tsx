@@ -21,6 +21,7 @@ import type { LogEntry } from '../../types';
 import { formatClock, formatDuration } from '../../utils/runTime';
 import '../../i18n/locales/en-surfaces/inspector';
 import '../../i18n/locales/en-surfaces/runDetail';
+import '../../i18n/locales/en-surfaces/runFeedback';
 
 /** The log lines the tab shows: the newest ones. */
 export const RUN_TAB_LINES = 20;

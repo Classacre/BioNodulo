@@ -21,6 +21,7 @@ import {
   shortPaths,
   type NodeResult,
 } from './runResults';
+import '../../i18n/locales/en-surfaces/runFeedback';
 
 /** Output rows shown on the node before "+N more". */
 export const VISIBLE_OUTPUTS = 3;
