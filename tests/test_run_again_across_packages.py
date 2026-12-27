@@ -517,8 +517,9 @@ def _before(place: str) -> dict[str, Any]:
         return {"nodes": [inner, *ends], "edges": [edge("g", "cp", "input"), *behind]}
     if place == "beside it":
         return {
-            "nodes": [node("first", "align"), node("script"), *ends],
-            "edges": [edge("first", "cp", "input"), edge("script", "analyse", "after"), *behind],
+            # The one in front of the script lets the checkpoint be written before the script begins.
+            "nodes": [node("first", "align"), node("other", "align"), node("script"), *ends],
+            "edges": [edge("first", "cp", "input"), edge("other", "script", "after"), *behind],
         }
     body = node("align") if place == "a loop" else group("align", [node("script")], [], takes={"at": ("script", "after")}, gives={"out": ("script", "out")})
     into = "value" if place == "a loop" else "at"
@@ -588,6 +589,32 @@ async def test_a_retry_of_the_run_that_was_forced_goes_on_from_its_own_checkpoin
 
 
 @pytest.mark.asyncio
+async def test_a_checkpoint_of_a_resumed_run_knows_the_steps_before_the_one_it_went_on_from(queue: RunQueue) -> None:
+    def last(folder: Path, value: Any = None, **_: Any) -> str:
+        if HIDDEN["holds"] != "NEW" or HIDDEN["broken"]:
+            raise RuntimeError("disk full")
+        return str(value)
+
+    queue.executor.registry._classes["last"] = step(last)
+    workflow = _before("a step")
+    workflow["nodes"] += [node("cp2", "checkpoint"), node("last")]
+    workflow["edges"] += [edge("analyse", "cp2", "input"), edge("cp2", "last", "value", "passthrough")]
+    await queue.submit(workflow, "orig")
+    await _finish(queue, "orig")
+    HIDDEN["broken"] = ""
+    await queue.retry("orig", "resumed")
+    assert {"cp": "resumed", "cp2": "completed", "last": "failed"}.items() <= states(await _finish(queue, "resumed")).items()
+
+    HIDDEN.update(holds="NEW", broken="yes")
+    await queue.submit(workflow, "again", force_nodes={"script"})
+    await _finish(queue, "again")
+    HIDDEN["broken"] = ""
+    await queue.retry("resumed", "retry")
+    result = await _finish(queue, "retry")
+    assert result["outputs"]["last"]["out"] == "analysed NEW", _log(result)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("remedy", ["cleared", "cache off", "nothing"])
 async def test_a_checkpoint_that_a_person_chooses_stays_usable_with_a_warning(queue: RunQueue, remedy: str) -> None:
     workflow = _before("a step")
@@ -631,8 +658,11 @@ async def test_a_retry_of_a_run_without_an_end_does_not_repeat_a_finished_loop(
 
 
 @pytest.mark.asyncio
-async def test_a_run_that_was_really_stopped_goes_on_beside_the_checkpoint_too(queue: RunQueue) -> None:
-    """The step beside the checkpoint had finished; the stopped run says what it had read."""
+async def test_a_run_that_was_really_stopped_goes_on_beside_the_checkpoint_too(
+    queue: RunQueue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The step beside the checkpoint began after it was written; the stopped run says what that step had read."""
+    monkeypatch.setenv("BIONODULO_MAX_WORKERS", "1")
     started = asyncio.Event()
 
     class Waits(step(_analyse)):  # type: ignore[misc]
@@ -656,15 +686,10 @@ async def test_a_run_that_was_really_stopped_goes_on_beside_the_checkpoint_too(q
 
 @pytest.mark.asyncio
 async def test_the_log_says_when_no_checkpoint_of_the_run_serves(queue: RunQueue) -> None:
-    workflow = _before("beside it")
-    await queue.submit(workflow, "orig")
+    await queue.submit(_before("beside it"), "orig")
     result = await _finish(queue, "orig")
     # The step beside the checkpoint did not finish, so going on would leave it out.
     result["node_results"]["script"]["status"] = result["metadata"]["nodes"]["script"]["status"] = "cancelled"
-    workflow["edges"] = [link for link in workflow["edges"] if link["source_node"] != "script"]
-    original = queue._find("orig")
-    assert original is not None
-    original.workflow["edges"] = workflow["edges"]
     HIDDEN["broken"] = ""
     await queue.retry("orig", "retry")
     retried = await _finish(queue, "retry")
