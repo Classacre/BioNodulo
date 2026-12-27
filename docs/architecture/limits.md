@@ -64,6 +64,21 @@ plain. When you remove a limit, take its line out; when you find one, write it h
   `.bionodulo/url_cache` in the workspace, or force the step, when in doubt.
 - In a folder with more than 200,000 files not every packed file is looked at. The log of the step says so.
 
+**Packed files that a program takes for text**
+
+- About 80 programs were given the same file plain and packed. Where one took the packed bytes for text and ended well, its step refuses the
+  file ([how](../node-authoring.md#steps-that-hand-on-a-table)). Nobody has tried these: ampliGone, AMRFinderPlus, ARTIC, assembly-stats,
+  abriTAMR, autoBIGS, Bakta, BASIL, bctools, bealign, berokka, Binette, Binning_refiner, biom, BiSCoT, bmtagger, callvariants.sh, BUSCO,
+  bwameth, Cactus, CAMI AMBER, CAT, cawlign, Cell Ranger, CheckM, CheckM2, CheRRI, chewBBACA, ChiRA, CHROMEISTER, CIRCexplorer2, CNVkit,
+  CNVnator, ColabFold, COMEBin, Comet, Compleasm, cooltools, CoverageReport2, cramino, DAS Tool, DeepVariant, DIA-NN, Dorado, dRep, EASTR,
+  eggNOG-mapper, EukRep, fARGene, FragGeneScan, FragPipe, Freyja, GAMMA, GATK, GRIDSS, GTDB-Tk, HiC-Pro, HybPiper, InterProScan, iVar,
+  Kleborate, Magic-BLAST, mafCoverage, mafFetch, mafFrags, mafGene, Manta, MaxQuant, megahit_toolkit, MELT, modkit, MSFragger, NanoPlot,
+  Panaroo, pbsv, Percolator, PGGB, PlasClass, PlasFlow, Platypus, Red, Sage, smoove, sort-bed, StarAMR, Strelka, TrimN, vg, and the steps
+  that hand a file to a script in Python or R.
+- Of programs that were tried, these inputs were not: the lists of Arriba, the candidate variants of Clair3, a GenBank file for snpEff, the
+  training of AUGUSTUS, barcodes for Chromap, taxon tables for DIAMOND, and the genome of jgi_summarize_bam_contig_depths. A file packed
+  with bzip2, xz or zstd was given to none of them.
+
 ## Stored results
 
 Force the step, or run once with the cache off, when one of these hides a change. The new result then takes the place of the older one.

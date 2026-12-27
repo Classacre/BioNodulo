@@ -5,8 +5,9 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
+from bionodulo.nodes.table_columns import UnpacksTablesNode
 
-class EvidenceModelerNode(CommandNode):
+class EvidenceModelerNode(UnpacksTablesNode):
     """Combine gene prediction evidence into consensus gene structures with EVidenceModeler."""
 
     NODE_ID = "evidencemodeler"
@@ -34,6 +35,12 @@ class EvidenceModelerNode(CommandNode):
         "Eukaryotic genome annotation using EVidenceModeler and the Program to Assemble Spliced Alignments."
     )
     VERSION = "2.1.0"
+    # EVidenceModeler takes the packed bytes for names of contigs. It finds no gene, or leaves out the evidence of that file,
+    # and ends with exit code 0, unless one of the names is too long for a folder.
+    ONLY_UNPACKED = (
+        "input_genome", "input_predictions", "input_weights", "input_proteins", "input_transcript", "input_repeat",
+        "input_terminalexon",
+    )
     SHELL = True
 
     STOP_CODONS = ["TAA", "TGA", "TAG"]

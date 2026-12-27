@@ -8,8 +8,9 @@ from bionodulo.nodes.builtin.wrapped_beacon_ucsc_family.adapter import (
     KENT_GIT_URL,
     pin_contract,
 )
+from bionodulo.nodes.table_columns import UnpacksTablesNode
 
-class FaSplitNode(CommandNode):
+class FaSplitNode(UnpacksTablesNode):
     """Split a FASTA file into multiple FASTA files."""
 
     LEGACY_NODE_ID = "fasplit"
@@ -36,6 +37,9 @@ class FaSplitNode(CommandNode):
     CITATION_TEXT = UCSC_UTILS_CITATION_TEXT
     VERSION = "482+galaxy0"
     CACHE_VERSION = "482+galaxy0-pieces"
+    # faSplit unpacks the file, but reckons the size of the parts from its packed size in the modes that take a number of
+    # files. The parts are then very uneven.
+    ONLY_UNPACKED = ("input",)
 
     SPLIT_TYPES = ["sequence", "base", "size", "byname", "about", "gap"]
     MODES_WITH_COUNT = {"sequence", "base", "size", "about", "gap"}
@@ -43,6 +47,10 @@ class FaSplitNode(CommandNode):
     @classmethod
     def _split_type(cls, inputs: dict[str, Any]) -> str:
         return str(inputs.get("split_type", "sequence") or "sequence")
+
+    @classmethod
+    def takes_for_text(cls, name: str, inputs: dict[str, Any]) -> bool:
+        return cls._split_type(inputs) in {"sequence", "base"}
 
     @classmethod
     def _output_dir(cls, inputs: dict[str, Any]) -> str:

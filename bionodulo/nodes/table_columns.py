@@ -19,16 +19,21 @@ from typing import IO, Any, ClassVar
 
 from bionodulo.core.files_read import paths_in, text_shapes
 from bionodulo.nodes.command_node import CommandNode
-from bionodulo.nodes.packed_files import CANNOT_BE_CHECKED, Finding, not_whole, packing_of, require_whole
+from bionodulo.nodes.packed_files import CANNOT_BE_CHECKED, Finding, made_by_bgzip, not_whole, packing_of, require_whole
 
 # What opens a packed file. Python reads no zstd before 3.14.
 _OPENERS: dict[str, Callable[..., Any]] = {"gzip": gzip.open, "bzip2": bz2.open, "xz": lzma.open}
 _UNREADABLE = (EOFError, OSError, zlib.error, lzma.LZMAError)
 
 
+def not_read(path: Path, packing: str, program: str) -> str:
+    """The sentence that refuses *path*, whose packed bytes *program* would take for text."""
+    return f"{path.name} is packed with {packing}, which {program} does not read. Unpack it first"
+
+
 def _refuse_other_packing(path: Path, packing: str, program: str, reads: tuple[str, ...]) -> None:
     if packing not in reads:
-        raise ValueError(f"{path.name} is packed with {packing}, which {program} does not read. Unpack it first")
+        raise ValueError(not_read(path, packing, program))
     if packing in CANNOT_BE_CHECKED:
         raise ValueError(
             f"{path.name} is packed with {packing}. {program} goes on without a word where such a file breaks off, and "
@@ -115,6 +120,31 @@ class UnpacksTablesNode(CommandNode):
     PACKINGS: ClassVar[tuple[str, ...]] = ("gzip",)
     # The inputs of which it takes a packed file for text, whatever it reads elsewhere.
     ONLY_UNPACKED: ClassVar[tuple[str, ...]] = ()
+    # Those of which it reads what bgzip packed, and takes any other packed file for text.
+    ONLY_BGZIP: ClassVar[tuple[str, ...]] = ()
+
+    @classmethod
+    def takes_for_text(cls, name: str, inputs: dict[str, Any]) -> bool:
+        """Whether the program does so with *name*, an input of ONLY_UNPACKED or ONLY_BGZIP, under these settings."""
+        return True
+
+    @classmethod
+    def refused_files(cls, inputs: dict[str, Any]) -> dict[Path, str]:
+        """The packed files that the program would take for text, each with the sentence that refuses it."""
+        program = cls.REQUIRED_EXECUTABLES[0]
+        refused: dict[Path, str] = {}
+        for name in (*cls.ONLY_UNPACKED, *cls.ONLY_BGZIP):
+            if not cls.takes_for_text(name, inputs):
+                continue
+            for path, packing in cls._packed_in(inputs, [name]).items():
+                if packing != "gzip" or name in cls.ONLY_UNPACKED:
+                    refused[path] = not_read(path, packing, program)
+                elif not made_by_bgzip(path):
+                    refused[path] = (
+                        f"{path.name} is packed with gzip, and {program} reads only what bgzip packed. "
+                        "Unpack it first, or pack it again with bgzip"
+                    )
+        return refused
 
     @classmethod
     def packed_tables(cls, inputs: Mapping[str, Any]) -> dict[Path, str]:
@@ -142,9 +172,9 @@ class UnpacksTablesNode(CommandNode):
     @classmethod
     def CHECK_FILES(cls, inputs: dict[str, Any]) -> None:
         super().CHECK_FILES(inputs)
+        for sentence in cls.refused_files(inputs).values():
+            raise ValueError(sentence)
         program = cls.REQUIRED_EXECUTABLES[0]
-        for path, packing in cls._packed_in(inputs, cls.ONLY_UNPACKED).items():
-            _refuse_other_packing(path, packing, program, ())
         tables = cls.packed_tables(inputs)
         for path, packing in tables.items():
             _refuse_other_packing(path, packing, program, cls.PACKINGS)
@@ -152,6 +182,6 @@ class UnpacksTablesNode(CommandNode):
 
     @classmethod
     def IS_CHANGED(cls, inputs: dict[str, Any]) -> Any:
-        """Nothing for a step without a packed table: its result was right before these were checked."""
-        packed = cls.packed_tables(inputs) or cls._packed_in(inputs, cls.ONLY_UNPACKED)
+        """Nothing for a step without such a file: its result was right before these were checked."""
+        packed = cls.packed_tables(inputs) or cls.refused_files(inputs)
         return "packed tables are read to their end" if packed else None

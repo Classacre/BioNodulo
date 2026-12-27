@@ -172,6 +172,17 @@ def packing_of(path: Path) -> str | None:
     return packing
 
 
+def _begins_as_bgzip_begins(data: bytes) -> bool:
+    return data[3:4] == b"\x04" and b"BC\x02\x00" in data[12 : 12 + int.from_bytes(data[10:12], "little")]
+
+
+def made_by_bgzip(path: Path) -> bool:
+    """Whether *path* is packed in the blocks of bgzip, which some programs read where they take other gzip for text."""
+    with path.open("rb") as raw:
+        data = raw.read(_READ_AT_A_TIME)
+    return data.startswith(_BEGINS["gzip"]) and _begins_as_bgzip_begins(data)
+
+
 def _ends_as_bgzip_ends(path: Path) -> bool:
     with path.open("rb") as raw:
         raw.seek(max(0, path.stat().st_size - len(_LAST_BLOCK_OF_BGZIP)))
@@ -196,7 +207,7 @@ class _Told:
 def _gzip_to_end(raw: _Told) -> Finding:
     """Unpack every part of a gzip file. zlib compares the length and the checksum of each."""
     data = raw.read(_READ_AT_A_TIME)
-    by_bgzip = data[3:4] == b"\x04" and b"BC\x02\x00" in data[12 : 12 + int.from_bytes(data[10:12], "little")]
+    by_bgzip = _begins_as_bgzip_begins(data)
     while True:
         part = zlib.decompressobj(wbits=31)
         while True:
