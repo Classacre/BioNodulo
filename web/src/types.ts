@@ -236,6 +236,8 @@ export interface RunRecord {
   node_outputs: Record<string, Record<string, NodeOutputValue>>;
   /** Parameters of each node when the run was submitted, to tell a result from an edited node. */
   node_params_hash?: Record<string, string>;
+  /** The links into each node then, and whether it was muted or bypassed. */
+  node_links_hash?: Record<string, string>;
   execution_plan: string[];
   /** By step id; a step inside a subgraph by the ids of the subgraphs around it and its own ("sub/plot"). */
   previews: Record<string, string>;

@@ -81,7 +81,8 @@ describe('the Run tab', () => {
     runWith({ node_id: 'align', status: 'completed' }, { a: 1, b: 2, c: 3, d: 4, e: '/runs/run-7/align/out.bam' });
     render(<InspectorRun nodeId="align" localEngine={false} />);
     const outputs = screen.getByRole('heading', { name: 'Outputs' }).closest('section')!;
-    expect(within(outputs).getAllByRole('button', { name: /^Copy / })).toHaveLength(4);
+    // Four values that are copied, and the copy sign of the file.
+    expect(within(outputs).getAllByRole('button', { name: /^Copy / })).toHaveLength(5);
     expect(within(outputs).getByRole('button', { name: 'out.bam' })).toBeInTheDocument();
     expect(within(outputs).queryByRole('button', { name: /more/ })).toBeNull();
   });

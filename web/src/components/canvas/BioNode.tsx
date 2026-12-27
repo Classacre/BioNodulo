@@ -19,7 +19,7 @@
 // ring (data-issue) and the header a mark, from the issue list.
 import '../../styles/ux/selection.css';
 import '../../styles/ux/ports.css';
-import { memo, useContext, useEffect, useRef, type CSSProperties } from 'react';
+import { memo, useContext, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { Handle, Position, NodeResizer, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
@@ -37,6 +37,7 @@ import { sameParamLayers } from '../../utils/paramVisibility';
 import { portColorVars, textColorOn } from '../../utils/typeColors';
 import NodeRunBadge from '../../features/runFeedback/NodeRunBadge';
 import NodeRunResult from '../../features/runFeedback/NodeRunResult';
+import { watchResultSize } from '../../features/runFeedback/resultSizes';
 import NodeIssueMark, { useNodeIssueInputs } from '../../features/issues/NodeIssueMark';
 import { portLabel, usePortColumns } from './portLabels';
 
@@ -220,11 +221,7 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
           <NodeWidgets nodeId={id} meta={g.meta} params={g.params} linked={g.linkedParams}
             layers={g.paramLayers} expanded={g.paramsExpanded} />
         )}
-        <NodeRunResult nodeId={g.id} />
-        {/* Inline run-output preview (image / mini-table / chip). Subscribes
-            to the previews atom itself, so the memoized node does not
-            re-render when run history changes; the node auto-sizes to fit. */}
-        <NodePreview nodeId={g.id} />
+        <NodeResults viewId={id} nodeId={g.id} />
         </>
       ) : g.collapsed && !g.visualOnly ? (
         // Collapsed: keep handles for every port, pinned to header centre.
@@ -264,6 +261,23 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
           ))}
         </>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * What the last run left: values and files, and a preview of one (a picture,
+ * the first rows or lines, a chip). Both read the runs themselves, so the
+ * memoized node does not re-render when run history changes; the node
+ * auto-sizes to fit, and the steps below make room (useResultRoom).
+ */
+function NodeResults({ viewId, nodeId }: { viewId: string; nodeId: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => (ref.current ? watchResultSize(viewId, ref.current) : undefined), [viewId]);
+  return (
+    <div ref={ref} className="bio-node-results">
+      <NodeRunResult nodeId={nodeId} />
+      <NodePreview nodeId={nodeId} />
     </div>
   );
 }

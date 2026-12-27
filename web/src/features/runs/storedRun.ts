@@ -8,7 +8,7 @@ import { ApiError, apiGet } from '../../api/client';
 import { canvasRunAtom, capNodeOutputs, getRuns, isActiveRun, isCloudRun, normalizeNodeStatus, normalizeNodeStatuses, setRuns, updateRun } from '../../state/runs';
 import type { NodeOutputValue, NodeStatus, RunRecord, Workflow } from '../../types';
 import { runFeedback } from '../runFeedback/runFeedback';
-import { workflowParamsHashes } from '../runFeedback/runResults';
+import { workflowLinksHashes, workflowParamsHashes } from '../runFeedback/runResults';
 import { runOutcome, type RunOutcome } from './bindRunEvents';
 import { loadRunLog, LOG_TAIL_LINES } from './runLogs';
 
@@ -61,9 +61,13 @@ function recordedNodes(data: Stored): { nodes: Map<string, NodeStatus>; outputs:
 }
 
 /** The fingerprints a run submitted before the page was loaded lost: the record holds the workflow it ran. */
-function paramsHashes(data: Stored): Record<string, string> | undefined {
-  const workflow = data.workflow as Partial<Workflow> | null | undefined;
-  return Array.isArray(workflow?.nodes) ? workflowParamsHashes({ nodes: workflow.nodes }) : undefined;
+function fingerprints(data: Stored): Pick<RunRecord, 'node_params_hash' | 'node_links_hash'> {
+  const { nodes, edges } = (data.workflow ?? {}) as Partial<Workflow>;
+  if (!Array.isArray(nodes)) return { node_params_hash: undefined };
+  return {
+    node_params_hash: workflowParamsHashes({ nodes }),
+    ...(Array.isArray(edges) && { node_links_hash: workflowLinksHashes({ nodes, edges }) }),
+  };
 }
 
 /**
@@ -92,7 +96,7 @@ function applyStoredRun(
     execution_plan: [...new Set([...(Array.isArray(data.execution_plan) ? data.execution_plan as string[] : []), ...nodes.keys()])],
     previews: pathsByNode(result?.previews),
     artifacts: pathsByNode(result?.artifacts),
-    ...(before?.node_params_hash ? {} : { node_params_hash: paramsHashes(data) }),
+    ...(before?.node_params_hash ? {} : fingerprints(data)),
   });
 }
 

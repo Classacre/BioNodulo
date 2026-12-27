@@ -11,8 +11,8 @@ import i18n from '../../i18n';
 import { setRunsDrawerOpen, showConsole } from '../layout/layoutActions';
 import { failureReason, firstLine } from '../runFeedback/runResults';
 import { toast } from '../../state/notifications';
-import { isActiveRun, normalizeNodeStatus, removeRun } from '../../state/runs';
-import type { NodeSkipReason, NodeStatus, RunRecord } from '../../types';
+import { capNodeOutputs, isActiveRun, normalizeNodeStatus, removeRun } from '../../state/runs';
+import type { NodeOutputValue, NodeSkipReason, NodeStatus, RunRecord } from '../../types';
 import type { NodeNaming } from '../../utils/runDisplay';
 
 /** A node as the run's stored result recorded it. */
@@ -50,6 +50,8 @@ export interface StoredRunDetail {
   /** Node id to output path, as on the run record. */
   previews: Record<string, string>;
   artifacts: Record<string, string>;
+  /** What each node gave on each output. */
+  outputs: Record<string, Record<string, NodeOutputValue>>;
 }
 
 type Raw = Record<string, unknown>;
@@ -135,8 +137,13 @@ export function parseRunDetail(raw: unknown): StoredRunDetail {
       emptyOutputs: strings(warning.empty_outputs),
     });
   }
+  const outputs: StoredRunDetail['outputs'] = {};
+  for (const [nodeId, nodeResult] of Object.entries(nodeResults)) {
+    const kept = isRecord(nodeResult) ? capNodeOutputs(nodeResult.outputs) : null;
+    if (kept) outputs[nodeId] = kept;
+  }
   return {
-    runDir: text(data.run_dir), naming, nodes, warnings,
+    outputs, runDir: text(data.run_dir), naming, nodes, warnings,
     plan: strings(data.execution_plan), previews: stringMap(data.previews) ?? {}, artifacts: stringMap(data.artifacts) ?? {},
   };
 }

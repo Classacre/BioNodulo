@@ -1,17 +1,19 @@
 import { useMemo } from 'react';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { useAtomValue } from 'jotai';
 import type { TFunction } from 'i18next';
 import { CommandButton } from '../../../commands/CommandButton';
 import Icon from '../../ui/Icon';
-import { derivePreviews } from '../console/ConsolePreviewGrid';
 import MiddlePath from './MiddlePath';
 import ShowInFolderButton from './ShowInFolderButton';
 import {
   copyText, hasStoredDetail, runDetailNodes, runNodeStateLabel, runSkipReasonLabel, useRunDetail, type RunDetailNode, type RunNodeState,
 } from '../../../features/runs/runDetail';
+import { runFiles } from '../../../features/runs/runFiles';
+import { useOpenResult } from '../../../features/runFeedback/openResult';
+import { fileName } from '../../../features/runFeedback/runResults';
 import { canvasRunScopeAtom } from '../../../state/runs';
-import { htmlPreviewStateAtom, openLightboxAtom } from '../../../state/lightboxAtoms';
 import type { ObjectInfo, RunRecord } from '../../../types';
+import { previewKindForPath } from '../../../utils/nodePreview';
 import { nodeTitle, type NodeNaming } from '../../../utils/runDisplay';
 import { formatDuration } from '../../../utils/runTime';
 import '../../../styles/ux/runs.css';
@@ -61,8 +63,8 @@ function BypassNote({ node, t }: { node: RunDetailNode; t: TFunction }) {
 /**
  * What one run did: its nodes in execution order with status and duration,
  * the reason of a failed node with the way to it and to its log, what bypassed
- * nodes passed on and what mutes and bypasses kept from running, the outputs
- * and the folder they are in.
+ * nodes passed on and what mutes and bypasses kept from running, the files of
+ * each node and the folder they are in.
  */
 export default function RunDetail({ run, id, names, objectInfo, outputFolder, t, locale }: {
   run: RunRecord;
@@ -77,13 +79,14 @@ export default function RunDetail({ run, id, names, objectInfo, outputFolder, t,
 }) {
   const { detail, failed: detailFailed, retry } = useRunDetail(run);
   const scope = useAtomValue(canvasRunScopeAtom);
-  const openLightbox = useSetAtom(openLightboxAtom);
-  const setHtmlPreview = useSetAtom(htmlPreviewStateAtom);
+  const openResult = useOpenResult();
   const nodes = useMemo(() => runDetailNodes(run, detail), [run, detail]);
   // Of an older run only the summary is listed: its outputs are in the stored record.
-  const ownOutputs = Object.keys(run.previews ?? {}).length > 0 || Object.keys(run.artifacts ?? {}).length > 0;
-  const outputs = ownOutputs ? run : { ...run, previews: detail?.previews ?? {}, artifacts: detail?.artifacts ?? {} };
-  const previews = derivePreviews([outputs], t);
+  const ownOutputs = [run.node_outputs, run.previews, run.artifacts].some(kept => Object.keys(kept ?? {}).length > 0);
+  const files = useMemo(() => runFiles(
+    ownOutputs || !detail ? run : { node_outputs: detail.outputs, previews: detail.previews, artifacts: detail.artifacts },
+    nodes.map(node => node.nodeId),
+  ), [ownOutputs, run, detail, nodes]);
 
   const name = (nodeId: string, type?: string) => nodeTitle(nodeId, {
     naming: detail?.naming.get(nodeId) ?? names?.get(nodeId), type, objectInfo,
@@ -96,8 +99,6 @@ export default function RunDetail({ run, id, names, objectInfo, outputFolder, t,
   const sameWorkflow = Boolean(workflow) && (!run.workflow_id || run.workflow_id === workflow?.id);
   const onCanvas = (nodeId: string) => sameWorkflow && Boolean(workflow?.nodes.some(node => node.id === nodeId));
 
-  const artifacts = Object.entries(outputs.artifacts ?? {})
-    .filter(([nodeId, path]) => path && outputs.previews?.[nodeId] !== path);
   const runDir = outputFolder ? detail?.runDir : undefined;
 
   return (
@@ -186,39 +187,27 @@ export default function RunDetail({ run, id, names, objectInfo, outputFolder, t,
         </ul>
       )}
 
-      {(previews.images.length > 0 || previews.html.length > 0 || artifacts.length > 0) && (
-        <div className="run-detail-outputs" role="group" aria-label={t('runDetail.outputsLabel')}>
-          {previews.images.map((image, index) => (
-            <button
-              key={`img-${image.nodeId}`}
-              type="button"
-              className="run-detail-chip"
-              title={titleOf(image.nodeId)}
-              onClick={() => openLightbox({
-                images: previews.images.map(item => ({ src: item.src, alt: item.alt, filename: item.filename })),
-                index,
-              })}
-            >
-              <Icon name="image" size={12} /><span>{image.filename}</span>
-            </button>
+      {files.length > 0 && (
+        <dl className="run-detail-outputs" aria-label={t('runDetail.outputsLabel')}>
+          {files.map(({ nodeId, files: left }) => (
+            <div key={nodeId} className="run-detail-files">
+              <dt title={nodeId}>{titleOf(nodeId)}</dt>
+              <dd>
+                {left.map(({ path, preview }) => (
+                  <button
+                    key={path}
+                    type="button"
+                    className="run-detail-chip"
+                    title={t('runFeedback.openPreview', { path })}
+                    onClick={() => openResult({ runId: run.run_id, nodeId, path, retry: run.preview_retries?.[nodeId] }, preview)}
+                  >
+                    <Icon name={previewKindForPath(path) === 'image' ? 'image' : 'file'} size={12} /><span>{fileName(path)}</span>
+                  </button>
+                ))}
+              </dd>
+            </div>
           ))}
-          {previews.html.map(item => (
-            <button
-              key={`html-${item.nodeId}`}
-              type="button"
-              className="run-detail-chip"
-              title={titleOf(item.nodeId)}
-              onClick={() => setHtmlPreview({ src: item.src, filename: item.filename })}
-            >
-              <Icon name="file" size={12} /><span>{item.filename}</span>
-            </button>
-          ))}
-          {artifacts.map(([nodeId, path]) => (
-            <span key={`file-${nodeId}`} className="run-detail-chip is-file" title={`${titleOf(nodeId)}: ${path}`}>
-              <Icon name="file" size={12} /><span>{path.split(/[\\/]/).pop()}</span>
-            </span>
-          ))}
-        </div>
+        </dl>
       )}
 
       {runDir && (

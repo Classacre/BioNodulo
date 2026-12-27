@@ -51,7 +51,12 @@ export function derivePreviews(history: RunRecord[], t: TFunction): ConsolePrevi
   return { images, html };
 }
 
-export default function ConsolePreviewGrid({ previews, t }: { previews: ConsolePreviews; t: TFunction }) {
+export default function ConsolePreviewGrid({ previews, titleOf = id => id, t }: {
+  previews: ConsolePreviews;
+  /** The name of a step, as on the canvas. */
+  titleOf?: (nodeId: string, runId: string) => string;
+  t: TFunction;
+}) {
   const openLightbox = useSetAtom(openLightboxAtom);
   const setHtmlPreviewState = useSetAtom(htmlPreviewStateAtom);
   const { images, html } = previews;
@@ -78,7 +83,7 @@ export default function ConsolePreviewGrid({ previews, t }: { previews: ConsoleP
             onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
           />
           <div className="console-preview-caption">
-            <span>{img.nodeId}</span>
+            <span>{titleOf(img.nodeId, img.runId)}</span>
             <button
               className="btn btn-xs btn-ghost console-preview-open"
               onClick={e => { e.stopPropagation(); openInWindow(img.src, img.filename); }}
@@ -106,8 +111,8 @@ export default function ConsolePreviewGrid({ previews, t }: { previews: ConsoleP
             />
           </div>
           <div className="console-preview-card-footer">
-            <span className="console-preview-card-name">
-              <Icon name="file" size={10} /> {item.filename}
+            <span className="console-preview-card-name" title={item.filename}>
+              <Icon name="file" size={10} /> {titleOf(item.nodeId, item.runId)}
             </span>
             <div className="console-preview-card-actions">
               <span className="console-preview-badge">{t('console.previewHtmlBadge')}</span>

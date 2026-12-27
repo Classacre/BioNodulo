@@ -1,6 +1,6 @@
 // Run status at the right end of a node's header: a spinner and elapsed time
-// while the node runs, then a check, a "cached" or "skipped" tag, or an error
-// mark. A node that never ran, or that is muted or bypassed, shows nothing.
+// while the node runs, then a check, a "cached" or "skipped" tag, an error
+// mark, or "outdated" once the result is from before the last change. A node that never ran, or that is muted or bypassed, shows nothing.
 
 import { memo, useSyncExternalStore } from 'react';
 import { useAtomValue } from 'jotai';
@@ -81,6 +81,9 @@ function NodeRunBadge({ nodeId, inactive = false }: NodeRunBadgeProps) {
   const { t } = useTranslation();
   const result = useAtomValue(nodeResultAtomFamily(nodeId));
   if (!result || inactive) return null;
+  if (result.stale && (result.status === 'completed' || result.status === 'cached')) {
+    return <span className="node-run-badge is-stale" title={t('runFeedback.staleTitle')}>{t('runFeedback.staleTag')}</span>;
+  }
   switch (result.status) {
     // Not a live region: the elapsed time changes every second, and a screen
     // reader would read each change aloud for every running node. The run's

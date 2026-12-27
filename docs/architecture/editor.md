@@ -160,6 +160,21 @@ not list is read once with `GET /api/runs/{id}` (`storedRun.ts`), and so is each
 works out by itself how a step ended while that record can be read. A log is read when it is looked at
 (`runLogs.ts`).
 
+**A result is outdated** once the parameters of its step, the links into it, its mute or bypass, or any of these on a step
+before it are not those the run was submitted with (`staleNodes` in `features/runFeedback/runResults.ts`). The step then says so in its
+header and beside its preview. The run carries the fingerprints; for one from before a reload they are made from the workflow in its record.
+
+**Results open** through `useOpenResult` (`features/runFeedback/openResult.ts`), on a step, in the inspector and in a run's list of files: a picture
+in the lightbox, anything else in one window (`HtmlPreviewModal`). It shows a report as the page it is, a table as a table and other text as
+text, from the first 512 KB, and says in a sentence what it cannot show. On a step the editor draws the first rows or lines itself. For Table Preview,
+Text Preview and the page the engine makes of any other file it takes them out of that page (`readHeadPage` in `utils/nodePreview.ts`);
+`tests/fixtures/head_pages.json` holds both sides together.
+
+**Room for results.** A step grows by its results, so the canvas draws the steps that stood below it lower (`components/canvas/model/resultRoom.ts`).
+Only the drawing moves: a run is no edit, and `view.nodes` holds the places on screen while the workflow keeps its own. An edit that moves, adds or removes
+a step writes the places on screen, all of them; one of a value, a link or a name writes none (`placesToWrite`). While the
+steps run again, the room of their former results is kept. A pinned step stays where it is, and a frame grows with its steps.
+
 **Older runs** are read from the store page by page and live in `olderRunsAtom`, which the canvas does not read.
 
 **A cloud run** goes through the same reducer (`bindRunEvents.ts`) with polled events; see

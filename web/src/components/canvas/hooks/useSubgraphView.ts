@@ -16,6 +16,7 @@ import type { ObjectInfo, WorkflowEdge, WorkflowNode } from '../../../types';
 import { notifyCodeLoadFailure } from '../../../utils/codeLoadNotice';
 import { deriveView, getInnerWorkflow, viewPrefix, writeViewBack } from '../../../utils/subgraphView';
 import type { RegroupHost } from './regroup';
+import { useResultRoom } from './useResultRoom';
 
 export interface Graph {
   nodes: WorkflowNode[];
@@ -26,7 +27,7 @@ export interface Graph {
 export interface GraphRefs {
   /** The whole document. */
   root: RefObject<Graph>;
-  /** Nodes and edges of the level on screen, in view space. */
+  /** Nodes and edges of the level on screen, in view space; the nodes where they are drawn (useResultRoom). */
   nodes: RefObject<WorkflowNode[]>;
   edges: RefObject<WorkflowEdge[]>;
   /** Nav path of the level on screen (raw inner node ids). */
@@ -130,8 +131,9 @@ export function useSubgraphView({
     }
   }, [workflowId, derived.path.length, navPath.length, jumpToDepth]);
 
+  const { shown, toWrite } = useResultRoom(derived.view.nodes, `${workflowId ?? ''}\n${derived.path.join('\n')}`);
   const rootRef = useRef<Graph>({ nodes, edges }); rootRef.current = { nodes, edges };
-  const nodesRef = useRef(derived.view.nodes); nodesRef.current = derived.view.nodes;
+  const nodesRef = useRef(shown); nodesRef.current = shown;
   const edgesRef = useRef(derived.view.edges); edgesRef.current = derived.view.edges;
   const pathRef = useRef(derived.path); pathRef.current = derived.path;
   const refs = useMemo<GraphRefs>(() => ({ root: rootRef, nodes: nodesRef, edges: edgesRef, path: pathRef }), []);
@@ -140,8 +142,8 @@ export function useSubgraphView({
   // port entries) disappear, so both halves are folded together.
   const emitView = useCallback((nextViewNodes: WorkflowNode[], nextViewEdges: WorkflowEdge[]) => {
     const root = rootRef.current;
-    handUpGraph(root, writeViewBack(root.nodes, root.edges, pathRef.current, nextViewNodes, nextViewEdges), onNodesChange, onEdgesChange);
-  }, [onNodesChange, onEdgesChange]);
+    handUpGraph(root, writeViewBack(root.nodes, root.edges, pathRef.current, toWrite(nextViewNodes), nextViewEdges), onNodesChange, onEdgesChange);
+  }, [toWrite, onNodesChange, onEdgesChange]);
   const emitNodes = useCallback((nextViewNodes: WorkflowNode[]) => {
     emitView(nextViewNodes, edgesRef.current);
   }, [emitView]);
@@ -201,7 +203,7 @@ export function useSubgraphView({
     workflowId,
     stack,
     path: derived.path,
-    nodes: derived.view.nodes,
+    nodes: shown,
     edges: derived.view.edges,
     refs,
     emitView,

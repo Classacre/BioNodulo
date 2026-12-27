@@ -6,10 +6,10 @@
 import { memo, useState } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { htmlPreviewStateAtom, openLightboxAtom } from '../../state/lightboxAtoms';
-import { previewKindForPath, previewUrl } from '../../utils/nodePreview';
+import Icon from '../../components/ui/Icon';
 import { paramLabel } from '../../utils/paramLabels';
 import type { NodeOutputValue } from '../../types';
+import { useOpenResult } from './openResult';
 import {
   classifyOutput,
   fileName,
@@ -18,6 +18,7 @@ import {
   nodeResultAtomFamily,
   outputText,
   previewForOutput,
+  shortPaths,
   type NodeResult,
 } from './runResults';
 
@@ -61,8 +62,7 @@ function OutputRow({ nodeId, name, value, result, nodePaths, copied, onCopy }: {
   onCopy: (key: string, text: string) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const openLightbox = useSetAtom(openLightboxAtom);
-  const setHtmlPreview = useSetAtom(htmlPreviewStateAtom);
+  const openResult = useOpenResult();
   const text = outputText(value);
   // Named as the node names its output port.
   const label = paramLabel(name);
@@ -70,26 +70,25 @@ function OutputRow({ nodeId, name, value, result, nodePaths, copied, onCopy }: {
   if (classifyOutput(value) === 'path') {
     const file = fileName(text);
     const preview = previewForOutput(text, result.previewPath, nodePaths);
-    const open = () => {
-      if (!preview) {
-        onCopy(name, text);
-        return;
-      }
-      const src = previewUrl({ runId: result.runId, nodeId, path: preview, retry: result.previewRetry });
-      const filename = fileName(preview);
-      if (previewKindForPath(preview) === 'image') openLightbox({ images: [{ src, alt: filename, filename }], index: 0 });
-      else setHtmlPreview({ src, filename });
-    };
     return (
       <div className="node-run-output is-path">
         <span className="node-run-output-name" title={label}>{label}</span>
         <button
           type="button"
           className="node-run-output-chip nodrag"
-          title={preview ? t('runFeedback.openPreview', { path: text }) : t('runFeedback.copyPath', { path: text })}
-          onClick={open}
+          title={t('runFeedback.openPreview', { path: text })}
+          onClick={() => openResult({ runId: result.runId, nodeId, path: text, retry: result.previewRetry }, preview)}
         >
-          {copied ? t('runFeedback.copied') : file}
+          {file}
+        </button>
+        <button
+          type="button"
+          className="node-run-output-copy nodrag"
+          aria-label={t('runFeedback.copyPath', { path: text })}
+          title={copied ? t('runFeedback.copied') : t('runFeedback.copyPath', { path: text })}
+          onClick={() => onCopy(name, text)}
+        >
+          <Icon name={copied ? 'check' : 'copy'} size={11} />
         </button>
       </div>
     );
@@ -146,14 +145,14 @@ function NodeRunResult({ nodeId }: { nodeId: string }) {
   if (!result) return null;
 
   const staleProps = result.stale
-    ? { 'data-stale': 'true', title: t('runFeedback.fromLastRun') }
+    ? { 'data-stale': 'true', title: t('runFeedback.staleTitle') }
     : {};
 
   if (result.status === 'error') {
     const reason = result.error ?? '';
     return (
       <div className="node-run-result is-error nodrag" {...staleProps}>
-        {reason && <p className="node-run-error" title={reason}>{firstLine(reason)}</p>}
+        {reason && <p className="node-run-error" title={reason}>{shortPaths(firstLine(reason))}</p>}
         <div className="node-run-error-actions">
           <button type="button" className="node-run-link nodrag" onClick={() => openLogs(nodeId)}>{t('runFeedback.viewLog')}</button>
           {reason && (

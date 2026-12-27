@@ -178,8 +178,9 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
   nor the steps behind an If or another step that decides while the run goes. It can refuse one good run: a step names a relative path that an earlier step
   writes, without a link between the two.
 - A file named inside a longer text is found but not uploaded.
-- A run that goes on on a second machine, and ends in an error there before its first step, does not store the results that were restored from the first.
-  They stay in the checkpoint.
+- After a cloud machine is lost, a finished loop or Try/Catch runs again from its first pass and is charged again, unless a Checkpoint step of the
+  run's own graph had finished behind it.
+- A cloud run that went on from such a checkpoint has no entry in its `run_metadata.json` for the steps before it. Their files are among the results.
 - A line of the worker that repeats is shown less often in a long run, at most 15 minutes apart.
 - Editor image and worker image must come from one commit, or a run finds no lock for its environment and is refused before any step.
 - The keys of `api_secrets` stay on the computer that holds them. A cloud run is started without them, so a step that needs a key of
@@ -323,6 +324,10 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - A Filter Rows step that is pasted on another level keeps the old folder names, so it can match no rows.
 - The editor cannot tell who wrote a file, so a person's own file also pauses the queue modes. The newest 500 marks are kept.
 - A drop takes up to 10 files of 20 MB each.
+- A window shows the first 512 KB of a result, and of a table at most 1,000 rows. A PDF and a packed file are not shown in it, and a folder is only named.
+- A result is not called outdated when a workflow parameter was changed after the run, or a file that a step reads.
+- A pinned step does not make room for the results of the step above it, and a step added from the library or by a drop while others stand lower
+  can move down a little to stay clear of them.
 
 ## Shared sessions
 
