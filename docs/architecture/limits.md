@@ -153,6 +153,9 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
   candidates). Python 3.10 and older ignore it.
 - A tool that starts a helper by a relative name from its working folder is a matter of its node.
 - Some steps need a helper script that is not shipped. They stop and name it.
+- HUMAnN finds the abundance of a species in its profile by the place in the line. That is right for what MetaPhlAn writes with analysis type `rel_ab`.
+  In a profile with read statistics it takes the coverage, and in one whose lines end with the abundance it takes the tax id, so the threshold then
+  chooses the wrong species. When no species of the profile is in the nucleotide database, the run ends green with the results of the protein search alone.
 - A `lua:` operation of a vcfanno configuration can still print into the output, loop for ever or use up memory. It cannot reach files or load code.
 - `seqkit bam --exec-before` and `--exec-after` run a command. The assistant counts such a step as code.
 

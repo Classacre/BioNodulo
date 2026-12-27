@@ -37,8 +37,13 @@ class HUMAnNNode(MetagenomicsCommandNode):
     REQUIRED_EXECUTABLES = ["humann"]
     # `python` is listed so the 3.12 pin in PACKAGE_MIN_VERSIONS reaches this
     # environment: the bioconda humann build targets 3.12 but does not say so.
-    REQUIRED_CONDA_PACKAGES = ["humann", "python"]
+    # `metaphlan` is listed so the release HUMAnN can work with reaches it
+    # (CLASS_NAMED_ENVIRONMENT_VERSIONS). HUMAnN asks it for its version before
+    # every run, also when a profile is given, and MetaPhlAn 4.1.1 imports
+    # distutils when it starts, which Python 3.12 has only through `setuptools`.
+    REQUIRED_CONDA_PACKAGES = ["humann", "python", "metaphlan", "setuptools"]
     VERSION = "3.9"
+    CACHE_VERSION = "3.9-species-of-the-profile"
     BIOCONDA_VERSION = VERSION
     BIOCONDA_CONSTRAINT = "humann=3.9"
     BIOCONDA_PACKAGE_URL = "https://anaconda.org/bioconda/humann/files?version=3.9"
@@ -102,7 +107,14 @@ class HUMAnNNode(MetagenomicsCommandNode):
                 ),
                 "taxonomic_profile": (
                     "METAPHLAN_PROFILE",
-                    {"description": "MetaPhlAn profile for the same sample, avoiding an implicit internal prescreen"},
+                    {
+                        "description": (
+                            "MetaPhlAn profile of the same sample. Only the species it lists at or above the "
+                            "prescreen threshold are searched in the nucleotide database; reads that match none "
+                            "of them go to the protein search. Make it with analysis type rel_ab: in a profile "
+                            "with read statistics HUMAnN takes the coverage for the abundance"
+                        )
+                    },
                 ),
                 "nucleotide_database": ("DIRECTORY", {"description": "ChocoPhlAn nucleotide database directory"}),
                 "protein_database": ("DIRECTORY", {"description": "UniRef translated-search database directory"}),
@@ -112,7 +124,19 @@ class HUMAnNNode(MetagenomicsCommandNode):
                 "input_format": ("STRING", {"options": list(cls.INPUT_FORMATS)}),
                 "search_mode": ("STRING", {"options": list(cls.SEARCH_MODES)}),
                 "memory_use": ("STRING", {"default": "minimum", "options": list(cls.MEMORY_MODES)}),
-                "prescreen_threshold": ("FLOAT", {"default": 0.01, "min": 0.0, "max": 100.0}),
+                "prescreen_threshold": (
+                    "FLOAT",
+                    {
+                        "default": 0.01,
+                        "min": 0.0,
+                        "max": 100.0,
+                        "description": (
+                            "Smallest abundance in the profile, in percent, for a species to be searched in the "
+                            "nucleotide database. A higher value searches fewer species there and leaves more "
+                            "reads to the protein search"
+                        ),
+                    },
+                ),
                 "translated_alignment": (
                     "STRING",
                     {"default": "diamond", "options": list(cls.TRANSLATED_ALIGNERS)},
@@ -270,20 +294,6 @@ class HUMAnNNode(MetagenomicsCommandNode):
             str(inputs.get("threads", 1)),
             "--taxonomic-profile",
             path_value(inputs.get("taxonomic_profile")),
-            # Sent against the tool's intent, and only until the environment can
-            # do without it. With this flag create_custom_database
-            # (humann/search/prescreen.py) adds every file of the ChocoPhlAn
-            # directory and never reads the species of the profile, so the
-            # required profile and --prescreen-threshold do nothing: the search
-            # covers the whole database. Dropping it is the repair, but then
-            # HUMAnN version-checks MetaPhlAn by the LAST line of
-            # `metaphlan --version`, and the metaphlan 4.2.4 this environment
-            # pins prints a database line after the version, so the parse raises
-            # and every run aborts with "CRITICAL ERROR: Can not call software
-            # version for metaphlan". The flag goes once the humann environment
-            # pins metaphlan >=4.0,<4.1.2 (or bioconda humann 3.9 build 2, which
-            # carries that limit itself) and the lock is made again.
-            "--bypass-prescreen",
             "--nucleotide-database",
             path_value(inputs.get("nucleotide_database")),
             "--protein-database",
