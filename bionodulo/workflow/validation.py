@@ -1752,7 +1752,9 @@ def preflight_facts(
         graph = WorkflowGraph.read(level, registry)
         edges = listed_edges(level)
         for node_id, node in graph.nodes.items():
-            if graph.is_ui_only(node_id) or _does_not_run(node):
+            # The engine's own reading of the toggles: what it runs must be counted here, also a
+            # step with a flag in a place it does not read.
+            if graph.is_ui_only(node_id) or node_flag(node, "muted") or node_flag(node, "bypassed"):
                 continue
             if graph.node_type(node_id) == SUBGRAPH_NODE_TYPE:
                 inner = subgraph_inner_workflow(node)

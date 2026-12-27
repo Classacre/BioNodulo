@@ -60,7 +60,9 @@ collects what to upload with `web/src/utils/workflowFiles.ts`; `tests/fixtures/c
 a longer text is named and not uploaded, because the worker replaces whole texts only. A step whose program may be used for research
 nobody pays for (`NON_COMMERCIAL` of its class) is answered as `preflight.non_commercial_nodes`, and the website refuses the run with
 422 `license_forbids_paid_run`; the editor says the same sentence before the press leaves the machine
-(`features/issues/useRunGate.ts`, `passesLicenseGate`). A local run is not touched: that license is the person's own. Prices and limits come from `POST
+(`features/issues/useRunGate.ts`, `passesLicenseGate`). All three leave out a muted or bypassed step, and read those flags only where
+the engine does (`node_flag`: under `ui` and `meta`), because a step with the flag anywhere else runs. A local run is
+not touched: that license is the person's own. Prices and limits come from `POST
 /api/billing/estimate`; the constants in the editor are the copy for being offline.
 
 **While it runs.** The website keeps what the worker posts. The editor asks `GET /api/runs/{id}/events` for what follows the last event

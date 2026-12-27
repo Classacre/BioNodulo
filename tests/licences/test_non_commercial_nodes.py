@@ -14,10 +14,14 @@ class, the catalogue and the exported contract.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.validation import preflight_facts
 
@@ -68,6 +72,67 @@ def test_the_facts_of_a_workflow_name_the_step_and_the_reason() -> None:
     facts = preflight_facts(_workflow(nested=nested, muted=muted), registry, ["reads", "editing"])
 
     assert [node["id"] for node in facts["non_commercial_nodes"]] == ["editing", "sub/inner"]
+
+
+class _Licensed:
+    """A step that carries the mark, needs a GPU by its class, and starts no program."""
+
+    NON_COMMERCIAL = EXPECTED_REASON
+    REQUIRES_GPU = True
+    RETURN_TYPES = ("ANY",)
+    RETURN_NAMES = ("out",)
+    ran: list[str] = []
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {}, "optional": {}, "hidden": {}}
+
+    async def run(self, context: Any, **_: Any) -> dict[str, Any]:
+        _Licensed.ran.append(context.node_id)
+        return {"outputs": {"out": "done"}}
+
+
+class _Registry:
+    def get(self, node_type: str) -> type | None:
+        return _Licensed if node_type == "licensed" else None
+
+
+@pytest.mark.parametrize("inside", [False, True], ids=["on the step", "on the subgraph around it"])
+@pytest.mark.parametrize(
+    ("flags", "runs"),
+    [
+        ({}, True),
+        ({"muted": True}, True),
+        ({"bypassed": True}, True),
+        ({"ui": {"muted": False, "bypassed": False}}, True),
+        ({"ui": {"muted": True}}, False),
+        ({"ui": {"bypassed": True}}, False),
+        ({"meta": {"muted": True}}, False),
+        ({"meta": {"bypassed": True}}, False),
+    ],
+    ids=str,
+)
+def test_the_facts_name_exactly_the_steps_the_engine_runs(
+    tmp_path: Path, flags: dict[str, Any], runs: bool, inside: bool
+) -> None:
+    # The engine reads the toggles under ui and meta only. A flag on the node
+    # itself stops nothing, so it must not take the step out of the facts.
+    step: dict[str, Any] = {"id": "editing", "type": "licensed", "params": {}}
+    if inside:
+        inner = {"nodes": [step], "edges": []}
+        step = {"id": "group", "type": "subgraph", "params": {"workflow": inner, "input_ports": [], "output_ports": []}}
+    workflow = {"nodes": [{**step, **flags}], "edges": []}
+    _Licensed.ran.clear()
+
+    facts = preflight_facts(workflow, _Registry(), [step["id"]])
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=_Registry())
+    result = asyncio.run(executor.execute("run", workflow, options={"embed_provenance": False}))
+
+    assert result["status"] == "completed", result["node_results"]
+    assert _Licensed.ran == (["editing"] if runs else [])
+    named = ["group/editing" if inside else "editing"] if runs else []
+    assert [node["id"] for node in facts["non_commercial_nodes"]] == named
+    assert [node["id"] for node in facts["gpu_nodes"]] == named
 
 
 def test_a_workflow_without_such_a_step_names_none() -> None:
