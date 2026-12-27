@@ -827,7 +827,7 @@ const es = {
   account: {
     title: 'Cuenta',
     signedOutTitle: 'No has iniciado sesión',
-    signedOutHint: 'Inicia sesión para ejecutar en la nube y sincronizar archivos.',
+    signedOutHint: 'Inicia sesión para ejecutar en la nube y usar tus archivos de la nube.',
     signIn: 'Iniciar sesión en BioNodulo Cloud',
     signInBrowser: 'Iniciar sesión con el navegador',
     signInBrowserHint: 'Abre BioNodulo Cloud para iniciar sesión y luego vuelve aquí.',
