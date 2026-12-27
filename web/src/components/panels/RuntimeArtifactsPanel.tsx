@@ -350,14 +350,6 @@ export default function RuntimeArtifactsPanel({ onClose, onResumeCheckpointSelec
           <button className="btn btn-sm" onClick={() => void refresh()} type="button">
             {t('common.refresh')}
           </button>
-          <button className="btn btn-sm btn-primary" onClick={() => void handleEvaluate()} disabled={evaluating} type="button">
-            <Icon name={evaluating ? 'spinner' : 'activity'} size={14} />
-            {evaluating ? t('runtimeArtifacts.evaluating') : t('runtimeArtifacts.evaluateTriggers')}
-          </button>
-          <button className="btn btn-sm" onClick={() => void handleSubmitDueTriggers()} disabled={submittingTriggers} type="button">
-            <Icon name={submittingTriggers ? 'spinner' : 'play'} size={14} />
-            {submittingTriggers ? t('runtimeArtifacts.submittingTriggers') : t('runtimeArtifacts.submitDueTriggers')}
-          </button>
         </div>
 
         {loading && <div className="runtime-artifacts-state">{t('common.loading')}</div>}
@@ -427,7 +419,9 @@ export default function RuntimeArtifactsPanel({ onClose, onResumeCheckpointSelec
             </div>
           ) : (
             <div className="runtime-artifacts-empty">
-              {checkpointManifest?.exists ? t('runtimeArtifacts.noCheckpoints') : t('runtimeArtifacts.noCheckpointManifest')}
+              <p>{t('runtimeArtifacts.noCheckpoints')}</p>
+              <p>{t('runtimeArtifacts.howToGetOne')}</p>
+              <p>{t('runtimeArtifacts.withoutOne')}</p>
             </div>
           )}
         </section>
@@ -527,7 +521,7 @@ export default function RuntimeArtifactsPanel({ onClose, onResumeCheckpointSelec
               })}
             </div>
           )}
-          {triggerBadges.length > 0 && (
+          {triggerList.length > 0 && triggerBadges.length > 0 && (
             <div className="runtime-artifacts-evaluation">
               {triggerBadges.map(label => (
                 <span key={label}>{label}</span>
@@ -553,6 +547,16 @@ export default function RuntimeArtifactsPanel({ onClose, onResumeCheckpointSelec
           ) : (
             <div className="runtime-artifacts-empty">{t('runtimeArtifacts.noWorkflowTriggers')}</div>
           )}
+          <div className="runtime-artifacts-toolbar">
+            <button className="btn btn-sm btn-primary" onClick={() => void handleEvaluate()} disabled={evaluating} type="button">
+              <Icon name={evaluating ? 'spinner' : 'activity'} size={14} />
+              {evaluating ? t('runtimeArtifacts.evaluating') : t('runtimeArtifacts.evaluateTriggers')}
+            </button>
+            <button className="btn btn-sm" onClick={() => void handleSubmitDueTriggers()} disabled={submittingTriggers} type="button">
+              <Icon name={submittingTriggers ? 'spinner' : 'play'} size={14} />
+              {submittingTriggers ? t('runtimeArtifacts.submittingTriggers') : t('runtimeArtifacts.submitDueTriggers')}
+            </button>
+          </div>
         </section>
       </div>
     </div>

@@ -240,6 +240,35 @@ def test_node_lines_use_recorded_event_times_and_order(monkeypatch, tmp_path) ->
     assert body["finished_at"] == _iso(t0 + 9)
 
 
+def test_failed_attempts_stand_with_their_step(monkeypatch, tmp_path) -> None:
+    from server import create_app
+
+    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
+    run_dir = _write_run(tmp_path, "run_tries", nodes={"b": {"type": "filter_rows", "status": "completed"}}, status="completed")
+    (run_dir / "b").mkdir()
+    t0 = 1_780_000_000.0
+    retry = {"node_id": "b", "attempt": 2, "max_attempts": 3, "error": "no such column", "delay_seconds": 3.0}
+    events = [
+        {"seq": 1, "ts": t0, "type": "node_start", "payload": {"node_id": "b"}},
+        {"seq": 2, "ts": t0 + 1, "type": "node_retry", "payload": retry},
+        # A step of a subgraph that reuses the id is another step.
+        {"seq": 3, "ts": t0 + 2, "type": "node_retry", "payload": {**retry, "subgraph_path": "sg"}},
+        {"seq": 4, "ts": t0 + 5, "type": "node_finished", "payload": {"node_id": "b"}},
+    ]
+
+    with TestClient(create_app()) as client:
+        client.app.state.run_queue = _FakeQueue(None, events)
+        body = client.get("/api/runs/run_tries/logs").json()
+
+    assert [line for line in body["logs"] if "Attempt" in line["message"]] == [{
+        "node_id": "b",
+        "level": "warn",
+        "message": "Attempt 1 of 3 failed, tried again 3 s later: no such column",
+        "stream": "event",
+        "timestamp": _iso(t0 + 1),
+    }]
+
+
 def test_run_record_times_and_status_win(monkeypatch, tmp_path) -> None:
     from server import create_app
 

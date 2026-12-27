@@ -134,19 +134,6 @@ export const WORKFLOW_COMMANDS: Command[] = [
     run: ctx => ctx.services.openDialog('export'),
   },
   {
-    id: 'workflow.import',
-    titleKey: 'commandPalette.commands.workflow.import',
-    group: COMMAND_GROUPS.Workflow,
-    defaultBinding: 'Mod+I',
-    run: ctx => ctx.services.openDialog('import'),
-  },
-  {
-    id: 'workflow.new',
-    titleKey: 'commandPalette.commands.workflow.newTab',
-    group: COMMAND_GROUPS.Workflow,
-    run: ctx => ctx.services.newWorkflow(),
-  },
-  {
     // The tab bar's "+" makes a blank workflow, so this is the only way to
     // reach the picker for an existing one. The picker lists the account's
     // cloud workflows, so only the cloud editor offers it.
@@ -155,6 +142,22 @@ export const WORKFLOW_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.Workflow,
     when: ctx => ctx.editorMode,
     run: ctx => ctx.services.openDialog('openWorkflow'),
+  },
+  {
+    // The start card calls it "Open a workflow file", and a person who looks for that finds it by these words.
+    id: 'workflow.import',
+    titleKey: 'commandPalette.commands.workflow.import',
+    descriptionKey: 'emptyCanvas.openFile',
+    group: COMMAND_GROUPS.Workflow,
+    keywords: ['open', 'open workflow', 'open file', 'open a file', 'load workflow'],
+    defaultBinding: 'Mod+I',
+    run: ctx => ctx.services.openDialog('import'),
+  },
+  {
+    id: 'workflow.new',
+    titleKey: 'commandPalette.commands.workflow.newTab',
+    group: COMMAND_GROUPS.Workflow,
+    run: ctx => ctx.services.newWorkflow(),
   },
   {
     // Browsers keep Ctrl+W for closing their own tab, so only the desktop app has the key.

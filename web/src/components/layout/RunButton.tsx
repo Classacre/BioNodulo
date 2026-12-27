@@ -45,6 +45,8 @@ export interface RunButtonProps {
   modesNote?: string | null;
   /** How many problems would stop a run; shown as a count on the button's corner when above 0. */
   blockedCount?: number;
+  /** How many runs a press starts; above 1 the button says so. */
+  runCount?: number;
 }
 
 /**
@@ -54,7 +56,7 @@ export interface RunButtonProps {
  * the run's progress along its bottom edge. Someone else's run of the same
  * workflow leaves it on Run.
  */
-export default function RunButton({ menuItems, menuTitle, modes = [], modesNote = null, blockedCount = 0 }: RunButtonProps) {
+export default function RunButton({ menuItems, menuTitle, modes = [], modesNote = null, blockedCount = 0, runCount = 1 }: RunButtonProps) {
   const { t } = useTranslation();
   const submitting = useAtomValue(runSubmittingAtom);
   // A question of the press is open: nothing is being sent, so no spinner.
@@ -80,6 +82,7 @@ export default function RunButton({ menuItems, menuTitle, modes = [], modesNote 
   const waiting = !progress && submitting && !answering && (install !== null || uploading !== null) && stopCommand.enabled;
   const stoppable = Boolean(progress) || waiting;
 
+  const runLabel = runCount > 1 ? t('topbar.runTimes', { count: runCount }) : t('topbar.run');
   let tooltip: string;
   if (progress) tooltip = withShortcut(stopTooltip(progress, others, t), stopCommand.shortcut);
   else if (waiting) {
@@ -88,9 +91,8 @@ export default function RunButton({ menuItems, menuTitle, modes = [], modesNote 
   }
   else if (submitting) tooltip = t('topbar.runSubmitting');
   else {
-    const label = blocked
-      ? `${t('topbar.runWorkflow')}. ${t('topbar.runBlocked', { count: blockedCount })}`
-      : t('topbar.runWorkflow');
+    const press = runCount > 1 ? t('topbar.runWorkflowTimes', { count: runCount }) : t('topbar.runWorkflow');
+    const label = blocked ? `${press}. ${t('topbar.runBlocked', { count: blockedCount })}` : press;
     tooltip = withShortcut(label, runCommand.shortcut);
   }
 
@@ -115,8 +117,8 @@ export default function RunButton({ menuItems, menuTitle, modes = [], modesNote 
         {stoppable
           ? <Icon name="stop" size={14} />
           : submitting && !answering ? <Icon name="spinner" size={14} /> : <Icon name="play" size={14} />}
-        <span className="run-split-label" data-sizer={stoppable ? t('topbar.run') : t('topbar.stop')}>
-          {stoppable ? t('topbar.stop') : t('topbar.run')}
+        <span className="run-split-label" data-sizer={stoppable ? runLabel : t('topbar.stop')}>
+          {stoppable ? t('topbar.stop') : runLabel}
         </span>
         {blocked && (
           <span className="run-blocked-mark" aria-hidden>{blockedCount}</span>

@@ -126,9 +126,9 @@ Moving or renaming one of these breaks a build in SITE.
 
 **A change to both repositories**
 
-- Work on branches of the same name and push APP first. The website's worker tests run beside the recorded release, else
-  the commit in the variable `BIONODULO_APP_COMMIT`, else APP's branch of that name (SITE `infrastructure/ci/app_revision.py`).
-  SITE's `master` never takes a branch: it needs one of the first two.
+- Work on branches of the same name and push APP first. On a work branch the website's worker tests run beside
+  APP's branch of that name, else the commit in the variable `BIONODULO_APP_COMMIT`, else the recorded release (SITE
+  `infrastructure/ci/app_revision.py`). SITE's `master` never takes a branch: the recorded release, else the variable.
 - After a change to the contract, export it here and take the copy in SITE. `CONTRACT_VERSION` rises only when a field changes its meaning or goes.
 - The worker uses modules and functions of this package by name. A renamed function breaks it while every test here stays green
   ([what it uses](docs/architecture/cloud-seam.md#the-cloud-worker)). A new module goes into `WORKER_START_MODULES` in

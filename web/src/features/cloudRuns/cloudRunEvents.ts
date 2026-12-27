@@ -74,7 +74,7 @@ export function toLocalEvents(runId: string, event: RunEvent): RunFrame[] {
         },
       }));
   }
-  if (!STEP_TRANSITIONS.has(event.type) && event.type !== 'node_error') return [];
+  if (!STEP_TRANSITIONS.has(event.type) && event.type !== 'node_error' && event.type !== 'node_retry') return [];
   if (typeof (payload as Partial<NodeEventPayload>).node_id !== 'string') return [];
   return [{ type: event.type, data: { ...payload, run_id: runId, timestamp: typeof payload.timestamp === 'string' ? payload.timestamp : event.createdAt } }];
 }

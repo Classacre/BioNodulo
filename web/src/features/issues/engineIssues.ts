@@ -2,18 +2,18 @@
 // answer of POST /workflow/validate, and the refusal of POST /runs, name the
 // errors by node. Loaded when the engine first finds an error, an address in a
 // step that most likely cannot open it, a text in a number field, a name no
-// step has, or a step that was withdrawn.
+// step has, a link whose types do not match, or a step that was withdrawn.
 
 import { getDefaultStore } from 'jotai';
 import type { GraphError, NodeError, ValidationErrorCode } from '@bionodulo/contract';
-import type { NodeMetadata, ObjectInfo, Workflow } from '../../types';
+import type { NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../../types';
 import { paramLabel } from '../../utils/paramLabels';
-import { getInnerWorkflow } from '../../utils/subgraphView';
+import { getInnerWorkflow, subgraphPortLabels } from '../../utils/subgraphView';
 import { issueId, nodeTitleOf } from './graphChecks';
 import '../../i18n/locales/en-surfaces/issues';
 import { contentOf, engineIssuesAtom, issueSourcesAtom, type EngineIssue, type Issue, type IssueSeverity } from './issuesStore';
 
-/** The errors of an answer, by node and for the workflow as a whole, and its warnings, of which only those about an address, a text for a number, a name no step has or a withdrawn step are shown. */
+/** The errors of an answer, by node and for the workflow as a whole, and its warnings, of which only those about an address, a text for a number, a name no step has, a link whose types do not match or a withdrawn step are shown. */
 export interface EngineErrors {
   node_errors?: Record<string, NodeError[]>;
   graph_errors?: GraphError[];
@@ -42,16 +42,23 @@ function addressTextKey(outcome: string): string {
   return fromS3 ? 'issues.address.s3Input' : 'issues.address.input';
 }
 
-/** The node an id of the engine names, one inside a subgraph as `<subgraph id>/<node id>`; null when it is not there. */
-function nodeNamed(id: string, workflow: Workflow, objectInfo: ObjectInfo): { nodeId: string; path: string[]; title: string; meta: NodeMetadata | null } | null {
-  const path = id.split('/');
-  const last = path.pop();
-  let nodes = workflow.nodes;
+interface NamedStep { nodeId: string; path: string[]; title: string; meta: NodeMetadata | null }
+
+/** The nodes inside the subgraphs of `path`, outermost first. */
+function nodesAt(path: readonly string[], workflow: Workflow): readonly WorkflowNode[] {
+  let nodes: readonly WorkflowNode[] = workflow.nodes;
   for (const hostId of path) {
     const host = nodes.find(node => String(node.id) === hostId);
     nodes = (host && getInnerWorkflow(host)?.nodes) ?? [];
   }
-  const node = nodes.find(candidate => String(candidate.id) === last);
+  return nodes;
+}
+
+/** The node an id of the engine names, one inside a subgraph as `<subgraph id>/<node id>`; null when it is not there. */
+function nodeNamed(id: string, workflow: Workflow, objectInfo: ObjectInfo): NamedStep | null {
+  const path = id.split('/');
+  const last = path.pop();
+  const node = nodesAt(path, workflow).find(candidate => String(candidate.id) === last);
   const meta = (node && (objectInfo[node.type] ?? node.node_info)) ?? null;
   return node ? { nodeId: node.id, path, title: nodeTitleOf(node, meta), meta } : null;
 }
@@ -154,6 +161,43 @@ function nameWithoutAStepIssue(text: string, workflow: Workflow, objectInfo: Obj
   };
 }
 
+/** A link that brings another kind of data than its input takes, as the engine words it (_warn_of_types_that_disagree in bionodulo/workflow/validation.py). */
+const LINK_TYPES = /^((?:Subgraph '[^']*': )*)Node '([^']*)' \([^)]*\): '([^']*)' takes (.*), but the link from '([^']*)' \([^)]*\), output '([^']*)', brings (.*)$/;
+
+/**
+ * An input whose link brings something else, such as an annotation in the
+ * reads of an aligner. A warning, because the declared types are not always
+ * right. The row leads to the input, also inside a subgraph, and holds until
+ * the workflow changes. Null for any other text, and when a node is not there.
+ */
+function linkTypesIssue(text: string, workflow: Workflow, objectInfo: ObjectInfo): EngineIssue | null {
+  const [, hosts, nodeId, input, takes, sourceId, output, brings] = LINK_TYPES.exec(text) ?? [];
+  const step = brings === undefined ? null : warnedStep(hosts, nodeId, workflow, objectInfo);
+  const source = brings === undefined ? null : warnedStep(hosts, sourceId, workflow, objectInfo);
+  if (!step || !source) return null;
+  return {
+    issue: {
+      id: `${issueId('connection', step.path, step.nodeId, input)}:${sourceId}:${output}`,
+      kind: 'connection',
+      severity: 'warning',
+      nodeId: step.nodeId,
+      ...(step.path.length ? { path: step.path } : {}),
+      input,
+      title: step.title,
+      message: { key: 'issues.linkTypes', values: { input: inputLabel(step, input, workflow, objectInfo), takes, source: source.title, brings } },
+    },
+    foundIn: contentOf(workflow),
+    whole: true,
+  };
+}
+
+/** The name of an input as the step shows it, a port of a subgraph too. */
+function inputLabel(step: NamedStep, input: string, workflow: Workflow, objectInfo: ObjectInfo): string {
+  const node = nodesAt(step.path, workflow).find(candidate => candidate.id === step.nodeId);
+  const port = node?.type === 'subgraph' ? subgraphPortLabels(node, 'input_ports', objectInfo).get(input) : undefined;
+  return port ?? paramLabel(input, step.meta?.input_types?.required?.[input] ?? step.meta?.input_types?.optional?.[input]);
+}
+
 /** A step whose type was withdrawn, as the engine words it (_check_level in bionodulo/workflow/validation.py). */
 const WITHDRAWN = /^((?:Subgraph '[^']*': )*)Node '([^']*)' \([^)]*\) was withdrawn(?:: ([^]*))?$/;
 
@@ -217,8 +261,39 @@ function circleIssue(error: NodeError | GraphError, workflow: Workflow, objectIn
   };
 }
 
+/** An error about a step inside a subgraph: the engine reports it on the subgraph and names the step in its text. */
+const INSIDE = /^((?:Subgraph '[^']*': )+)Node '([^']*)'(?: \([^)]*\))?:? ([^]*)$/;
+/** What is left of that text for an input nothing fills. */
+const MISSING_INPUT = /^missing required input '([^']*)'$/;
+
+/** Such an error on the step itself, by its title, so that Locate leads to it. Null for any other text, and when the step is not there. */
+function insideIssue(error: NodeError | GraphError, workflow: Workflow, objectInfo: ObjectInfo): EngineIssue | null {
+  const [, hosts, nodeId, text] = INSIDE.exec(error.message) ?? [];
+  const step = text === undefined ? null : warnedStep(hosts, nodeId, workflow, objectInfo);
+  if (!step) return null;
+  const kind = VALUE_CODES.has(error.code) ? 'value' : 'connection';
+  const input = MISSING_INPUT.exec(text)?.[1];
+  return {
+    issue: {
+      id: input === undefined ? `engine:${[...step.path, step.nodeId].join('/')}:${text}` : issueId(kind, step.path, step.nodeId, input),
+      kind,
+      severity: 'blocker',
+      nodeId: step.nodeId,
+      path: step.path,
+      ...(input === undefined ? {} : { input }),
+      title: step.title,
+      message: input === undefined
+        ? { key: 'issues.engine', values: { text } }
+        : { key: kind === 'value' ? 'issues.set' : 'issues.connect', values: { input: inputLabel(step, input, workflow, objectInfo) } },
+    },
+    foundIn: contentOf(workflow),
+    whole: true,
+  };
+}
+
 function engineIssue(error: NodeError | GraphError, workflow: Workflow, objectInfo: ObjectInfo, nodeId?: string): EngineIssue {
-  const worded = circleIssue(error, workflow, objectInfo, nodeId) ?? addressIssue(error.message, 'blocker', workflow, objectInfo);
+  const worded = circleIssue(error, workflow, objectInfo, nodeId) ?? addressIssue(error.message, 'blocker', workflow, objectInfo)
+    ?? insideIssue(error, workflow, objectInfo);
   if (worded) return worded;
   const node = workflow.nodes.find(candidate => candidate.id === nodeId);
   const meta = node ? objectInfo[node.type] ?? node.node_info ?? null : null;
@@ -254,7 +329,7 @@ export function publishEngineErrors(workflow: Workflow, errors: EngineErrors, { 
     ...Object.entries(errors.node_errors ?? {}).flatMap(([nodeId, list]) => list.map(error => engineIssue(error, workflow, objectInfo, nodeId))),
     ...(errors.graph_errors ?? []).map(error => engineIssue(error, workflow, objectInfo)),
     ...(errors.warnings ?? []).flatMap(text => addressIssue(text, 'warning', workflow, objectInfo) ?? textForNumberIssue(text, workflow, objectInfo)
-      ?? nameWithoutAStepIssue(text, workflow, objectInfo) ?? []),
+      ?? nameWithoutAStepIssue(text, workflow, objectInfo) ?? linkTypesIssue(text, workflow, objectInfo) ?? []),
     // Steps withdrawn for one reason stand together: the panel gives the reason once.
     ...(errors.warnings ?? []).flatMap(text => withdrawnIssue(text, workflow, objectInfo) ?? [])
       .sort((a, b) => (a.issue.detail ?? '').localeCompare(b.issue.detail ?? '')),

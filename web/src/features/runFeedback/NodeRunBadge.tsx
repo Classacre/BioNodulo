@@ -77,6 +77,21 @@ function SkippedBadge({ result }: { result: NodeResult }) {
   return <span className="node-run-badge is-skipped" title={title} aria-label={title}>{t('runFeedback.skippedTag')}</span>;
 }
 
+/** A step that failed and is tried again. It would look like one that simply takes long. */
+function AttemptBadge({ attempt, since }: { attempt: NonNullable<NodeResult['attempt']>; since: string | null }) {
+  const { t } = useTranslation();
+  const label = t('runFeedback.attempt', { number: attempt.number, of: attempt.of });
+  const why = attempt.error ? t('runFeedback.attemptFailed', { number: attempt.number - 1, reason: attempt.error }) : '';
+  const title = [label, why].filter(Boolean).join('\n');
+  return (
+    <span className="node-run-badge is-running is-retrying" role="img" aria-label={title} title={title}>
+      <Icon name="spinner" size={11} className="node-run-badge-icon" />
+      <span className="node-run-badge-attempt" aria-hidden="true">{label}</span>
+      {since && <Elapsed since={since} />}
+    </span>
+  );
+}
+
 function NodeRunBadge({ nodeId, inactive = false }: NodeRunBadgeProps) {
   const { t } = useTranslation();
   const result = useAtomValue(nodeResultAtomFamily(nodeId));
@@ -94,6 +109,7 @@ function NodeRunBadge({ nodeId, inactive = false }: NodeRunBadgeProps) {
           </span>
         );
       }
+      if (result.attempt) return <AttemptBadge attempt={result.attempt} since={result.startedAt} />;
       return (
         <span className="node-run-badge is-running" role="img" aria-label={t('runFeedback.runningLabel')} title={t('runFeedback.runningLabel')}>
           <Icon name="spinner" size={11} className="node-run-badge-icon" />

@@ -20,7 +20,7 @@ const IO_TEXT = textColorOn(IO_COLOR);
 
 interface SubgraphIONodeData extends Record<string, unknown> {
   kind: 'inputs' | 'outputs';
-  ports: { name: string; type: string; connected: boolean }[];
+  ports: { name: string; label?: string; type: string; connected: boolean }[];
 }
 
 function SubgraphIONodeComponent({ data, selected }: NodeProps) {
@@ -59,7 +59,7 @@ function SubgraphIONodeComponent({ data, selected }: NodeProps) {
                   data-type={port.type}
                 />
               )}
-              <span className="bio-node-port-label">{port.name}</span>
+              <span className="bio-node-port-label" title={port.label ?? port.name}>{port.label ?? port.name}</span>
               {isInputs && (
                 <Handle
                   type="source"

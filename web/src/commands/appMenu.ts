@@ -55,6 +55,7 @@ export const APP_MENU: readonly AppMenuSection[] = [
       'canvas.selectAll',
       SEPARATOR,
       'canvas.quickAdd', 'canvas.rename', 'canvas.group', 'canvas.ungroup',
+      'canvas.convertToSubgraph', 'canvas.unpackSubgraph',
       {
         id: 'align',
         titleKey: 'appMenu.align',

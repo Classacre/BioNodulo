@@ -67,8 +67,9 @@ export default addSurfaceStrings({
     fileWatchDueCount_other: '{{count}} file-watch triggers due',
     submittedRunCount_one: '{{count}} workflow run submitted',
     submittedRunCount_other: '{{count}} workflow runs submitted',
-    noCheckpointManifest: 'No checkpoint manifest yet.',
-    noCheckpoints: 'No checkpoints recorded.',
+    noCheckpoints: 'No checkpoint yet.',
+    howToGetOne: 'A checkpoint is a saved point that a later run can start from. Add the step "Checkpoint" behind a long part of the workflow: each run that passes it saves one here.',
+    withoutOne: 'After a failed run you need none: Run takes the results of finished steps that did not change and runs only the rest.',
     noPauseRequests: 'No pause requests.',
     noWorkflowTriggers: 'No workflow triggers.',
     errors: {

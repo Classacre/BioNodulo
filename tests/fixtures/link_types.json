@@ -1,0 +1,31 @@
+{
+  "workflow": {
+    "nodes": [
+      {"id": "genes", "type": "input_gff", "params": {"annotation": "genes.gff3"}},
+      {"id": "reads", "type": "input_fastq", "params": {"reads": "a.fastq.gz"}},
+      {"id": "check", "type": "fastqc", "params": {}},
+      {"id": "fine", "type": "fastqc", "params": {}},
+      {"id": "off", "type": "fastqc", "params": {}, "ui": {"muted": true}},
+      {
+        "id": "group",
+        "type": "subgraph",
+        "ui": {"title": "Quality"},
+        "params": {
+          "workflow": {"nodes": [{"id": "inner", "type": "fastqc", "position": [0, 0], "params": {}}], "edges": []},
+          "input_ports": [{"name": "in__inner__reads", "type": "FASTQ_LIST", "innerNodeId": "inner", "innerSlot": "reads"}],
+          "output_ports": []
+        }
+      }
+    ],
+    "edges": [
+      {"id": "e1", "from": {"node": "genes", "output": "annotation"}, "to": {"node": "check", "input": "reads"}},
+      {"id": "e2", "from": {"node": "reads", "output": "reads"}, "to": {"node": "fine", "input": "reads"}},
+      {"id": "e3", "from": {"node": "genes", "output": "annotation"}, "to": {"node": "off", "input": "reads"}},
+      {"id": "e4", "from": {"node": "genes", "output": "annotation"}, "to": {"node": "group", "input": "in__inner__reads"}}
+    ]
+  },
+  "warnings": [
+    "Node 'check' (fastqc): 'reads' takes FASTQ_LIST, but the link from 'genes' (input_gff), output 'annotation', brings GFF_GTF",
+    "Node 'group' (subgraph): 'in__inner__reads' takes FASTQ_LIST, but the link from 'genes' (input_gff), output 'annotation', brings GFF_GTF"
+  ]
+}

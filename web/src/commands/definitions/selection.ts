@@ -1,7 +1,9 @@
 import { ALIGN_EDGES, DISTRIBUTE_AXES, MIN_DISTRIBUTE, type AlignEdge, type DistributeAxis } from '../../components/canvas/alignment';
 import type { CanvasActions, FlowPoint } from '../../components/canvas/canvasModel';
 import { readClipboard, writeClipboard } from '../../components/canvas/clipboard';
+import { levelOnScreen } from '../../features/canvasInput/createNode';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
+import { viewPrefix } from '../../utils/subgraphView';
 import type { CommandContext } from '../context';
 import type { Command } from '../registry';
 
@@ -31,6 +33,12 @@ export function selectionTargets(ctx: CommandContext, args?: unknown): string[] 
 }
 
 const hasSelection = (ctx: CommandContext) => ctx.hasSelection;
+/** The selected steps that are subgraphs, as the canvas names them. */
+function selectedSubgraphs(ctx: CommandContext): string[] {
+  const { path, nodes } = levelOnScreen(ctx.services.getActiveWorkflow());
+  const subgraphs = new Set(nodes.filter(node => node.type === 'subgraph').map(node => `${viewPrefix(path)}${node.id}`));
+  return (ctx.canvas?.getSelectedNodeIds() ?? []).filter(id => subgraphs.has(id));
+}
 const hasOne = (ctx: CommandContext) => (ctx.canvas?.getSelectedNodeIds().length ?? 0) === 1;
 
 // Text the user selected on the page (in a log, say) is theirs to copy.
@@ -144,6 +152,25 @@ export const SELECTION_COMMANDS: Command[] = [
     allowRepeat: false,
     enabled: hasOne,
   }, (actions, ids) => { if (ids.length === 1) actions.rename(ids[0]); }),
+  selectionCommand({
+    id: 'canvas.convertToSubgraph',
+    titleKey: 'canvas.subgraphConvertSelection',
+    allowRepeat: false,
+    enabled: ctx => (ctx.canvas?.getSelectedNodeIds().length ?? 0) >= 2,
+  }, actions => actions.convertSelectionToSubgraph()),
+  {
+    // The subgraph a menu was opened on, else the selected one (the first, of several).
+    id: 'canvas.unpackSubgraph',
+    titleKey: 'canvas.subgraphUnpack',
+    group: COMMAND_GROUPS.Edit,
+    scope: 'canvas',
+    allowRepeat: false,
+    enabled: ctx => selectedSubgraphs(ctx).length > 0,
+    run: (ctx, args) => {
+      const id = argsOf(args).nodeId ?? selectedSubgraphs(ctx)[0];
+      if (id) ctx.canvas?.actions.unpackSubgraph(id);
+    },
+  },
   selectionCommand({
     id: 'canvas.bypass',
     titleKey: 'canvas.menu.bypassNode',

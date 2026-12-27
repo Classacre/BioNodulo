@@ -123,7 +123,7 @@ describe('SettingsPanel shell i18n', () => {
     expect(screen.getByText('Activar caché')).toBeInTheDocument();
     expect(screen.getByText('Guardar resultados de nodos de flujo de trabajo entre ejecuciones')).toBeInTheDocument();
     expect(screen.getByText('Limpiar caché')).toBeInTheDocument();
-    expect(screen.getByText('Eliminar todos los resultados de ejecución guardados temporalmente')).toBeInTheDocument();
+    expect(screen.getByText('Elimina todos los resultados guardados. La próxima ejecución hace todo de nuevo y vuelve a descargar los archivos de direcciones web, también los grandes.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Limpiar' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Ejecución' }));
