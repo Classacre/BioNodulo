@@ -58,6 +58,7 @@ desktop/
     prepare-backend.mjs     Stage BioNodulo source -> assets/bionodulo-backend
     backend-files.mjs       Runtime file list and local-cache exclusions
     prepare-licenses.mjs    Write the licenses of the Rust packages into the staged backend
+    appimage-contents.mjs   List the system libraries the Linux AppImage carries (bundle step)
     prepare-python.mjs      Fetch python-build-standalone + uv -> assets/
     prepare-cloudflared.mjs Fetch cloudflared (share/collaboration tunnel)
     verified-download.mjs   The download both use: streamed to disk, kept only with the pinned SHA-256
@@ -575,6 +576,21 @@ the text from its repository into `bionodulo/licenses/rust/` and name it in
 `ADDED_TEXTS`. `node scripts/prepare-licenses.mjs --check` looks for that
 without a stage. What an installer contains from others is in
 [Third-party notices](../THIRD_PARTY_NOTICES.md).
+
+`appimage-contents.mjs` writes the system libraries of the Linux AppImage into
+the stage, as `APPIMAGE_CONTENTS.md` beside the `LICENSE`. The AppImage runs on
+other distributions than the one it was built on, so the bundler copies
+WebKitGTK, GTK and the libraries those open into the AppDir; WebKitGTK is partly
+under the Lesser GPL, which asks that whoever gets the program is told what it
+holds and where that code comes from. `tauri.conf.json` runs it as
+`beforeBundleCommand`, where the AppDir does not exist yet, so it reads the
+recorded names of `appimage-libraries.txt` and asks the build machine for the
+version, the license and the copyright text of the package each library belongs
+to. The Linux job of `desktop-release.yml` runs it again on the AppDir that was
+really packed (`--appdir`): a library that belongs to no package, or to one that
+brings no copyright text, fails that job before the draft is published, and
+every library the recorded file does not name is printed to be recorded. On
+Windows and macOS the script writes nothing.
 
 The interpreter, `uv` and `cloudflared` are fetched by `prepare-python.mjs` and
 `prepare-cloudflared.mjs` and end up inside the installer. Each script holds a

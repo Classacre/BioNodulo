@@ -16,6 +16,7 @@ under [Not settled](#not-settled).
 | --- | --- | --- |
 | Editor | React, React Flow (`@xyflow/react`), dagre, Jotai, i18next, Yjs, Fuse.js, html-to-image, Clerk, the MCP Apps SDK | `web/dist/third-party-licenses.md`, written by every build of the editor. It is part of the installer and of the hosted editor |
 | Desktop program | Tauri and the other Rust packages | `bionodulo/licenses/rust.md`, written when an installer is built and part of the installer |
+| System libraries of the Linux AppImage | WebKitGTK, GTK, GLib, GStreamer and what those open with them | `APPIMAGE_CONTENTS.md`, written by `desktop/scripts/appimage-contents.mjs` when the AppImage is built and part of it. It names every library with the package it came from, its version, its license and the address of its source code |
 | Backend | FastAPI, Pydantic, Uvicorn, SQLAlchemy, httpx, PyYAML, pycrdt, LiteLLM, pypdf, and Biopython under its own license | Not in the installer: the app fetches the packages that `pyproject.toml` names when it starts for the first time. A package brings its license in the folder `*.dist-info` of the environment |
 
 These Rust packages are under the Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/) and unmodified:
@@ -100,8 +101,6 @@ These example data are BioNodulo's own: `templates/data/smoke/`, `templates/data
 
 - **OpenVaccine data**: the file is the one of the GitHub repository under the MIT License; the Kaggle page of the same
   contest allows no commercial use and no passing on.
-- **Linux AppImage**: it packs system libraries of Ubuntu 22.04, among them WebKitGTK, which is partly under the LGPL. They are not
-  listed here, and their texts and a way to their source are missing.
 - **React Flow**: the MIT License sets no limit here, but its makers ask that only subscribers hide their label, and the
   editor hides it.
 
