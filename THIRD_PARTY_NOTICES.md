@@ -90,7 +90,7 @@ These helper scripts are BioNodulo's own: `beacon2_findings_to_json.py`, `canoni
 | `data/glori/` | Gene Expression Omnibus, sample GSM6432590 of series GSE210563, by the Yi Lab, Peking University (PMID 36302990). NCBI itself places no restrictions on the use or distribution of the data |
 | `data/egfp_u55762.fasta`, `data/insulin_nm000207.fasta`, `data/il12b_nm002187.fasta`, `data/luc_m15077.fasta`, `data/rbd_nc045512_22517_23185.fasta`, `data/wt1_nm000378.fasta` | NCBI records U55762, NM_000207, NM_002187, M15077, NC_045512 and NM_000378, with headers by BioNodulo. NCBI places no restrictions on the use or distribution of GenBank data |
 | `templates/data/mirna_seeds_hsa_top20.tsv` | Names and seeds after [miRBase](https://mirbase.org), public domain |
-| `data/hsapiens_codon_usage.tsv` | The [Codon Usage Database](https://www.kazusa.or.jp/codon/) of the Kazusa DNA Research Institute. See [Not settled](#not-settled) |
+| `data/hsapiens_codon_usage.tsv` | Counted by BioNodulo from the [Consensus CDS](https://www.ncbi.nlm.nih.gov/projects/CCDS/CcdsBrowse.cgi) nucleotide set of NCBI, release 24 for GRCh38.p14 (`CCDS_nucleotide.20221027.fna.gz`, 35,572 coding sequences). NCBI itself places no restrictions on the use or distribution of the data. Pujar et al., Nucleic Acids Research 2018, doi:10.1093/nar/gkx1031 |
 
 These example data are BioNodulo's own: `templates/data/smoke/`, `templates/data/deseq2_gene_sets.json` and
 `templates/data/deseq2_airway_example_gene_sets.json`. `templates/data/accession_manifest.tsv` and
@@ -98,8 +98,6 @@ These example data are BioNodulo's own: `templates/data/smoke/`, `templates/data
 
 ## Not settled
 
-- **Codon table** (`data/hsapiens_codon_usage.tsv`, and the same numbers in the codon design steps): the Kazusa institute
-  does not allow its contents to be copied without permission, and none is on record here.
 - **OpenVaccine data**: the file is the one of the GitHub repository under the MIT License; the Kaggle page of the same
   contest allows no commercial use and no passing on.
 - **Linux AppImage**: it packs system libraries of Ubuntu 22.04, among them WebKitGTK, which is partly under the LGPL. They are not
