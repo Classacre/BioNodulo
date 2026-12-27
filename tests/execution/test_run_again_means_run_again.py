@@ -431,7 +431,12 @@ LOOKS_INTO_FILES: dict[str, list[tuple[Callable[[Path], dict[str, Any]], bool]]]
         (lambda folder: _table(folder, "ids.txt", b"9606\n"), False),
         (lambda folder: _table(folder, "ids.gz", gzip.compress(b"9606\n")), True),
     ],
-    # Not into a file: a request that names a stored key used to send the reference itself.
+    # Not into a file: an empty type used to be sent as protein.
+    "rapidnj": [
+        (lambda folder: {"alignments": str(folder / "a.fa"), "alignment_type": "p"}, False),
+        (lambda folder: {"alignments": str(folder / "a.fa"), "alignment_type": ""}, True),
+    ],
+    # Nor here: a request that names a stored key used to send the reference itself.
     "http_request": [
         (lambda folder: {"url": "https://example.org/x", "headers": '{"X-Trace": "abc"}'}, False),
         (lambda folder: {"url": "https://example.org/x", "headers": '{"X-Api-Key": "credential://lab"}'}, True),

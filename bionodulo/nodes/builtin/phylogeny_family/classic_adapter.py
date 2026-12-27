@@ -368,6 +368,11 @@ class RapidNJNode(CommandNode):
     ALIGNMENT_TYPE_OPTIONS = ["p", "d", "auto"]
 
     @classmethod
+    def IS_CHANGED(cls, inputs: dict[str, Any]) -> Any:
+        """An empty alignment type used to be sent as protein: only the trees made that way are not used again."""
+        return None if inputs.get("alignment_type", "auto") else "empty alignment type means auto"
+
+    @classmethod
     def _input_format(cls, inputs: dict[str, Any]) -> str:
         return str(inputs.get("input_format", "fasta") or "fasta")
 
@@ -409,7 +414,8 @@ class RapidNJNode(CommandNode):
         ]
         if inputs.get("bootstrap") not in (None, ""):
             cmd.extend(["--bootstrap", str(inputs.get("bootstrap"))])
-        alignment_type = str(inputs.get("alignment_type", "p") or "p")
+        alignment_type = str(inputs.get("alignment_type", "auto") or "auto")
+        # RapidNJ has no word for "auto": it finds out the kind when the option is left out.
         if alignment_type != "auto":
             cmd.extend(["--alignment-type", alignment_type])
         if inputs.get("no_negative_length"):
@@ -442,7 +448,7 @@ class RapidNJNode(CommandNode):
         evolution_model = str(inputs.get("evolution_model", "kim") or "kim")
         if evolution_model not in cls.EVOLUTION_MODEL_OPTIONS:
             return f"evolution_model must be one of: {', '.join(cls.EVOLUTION_MODEL_OPTIONS)}"
-        alignment_type = str(inputs.get("alignment_type", "p") or "p")
+        alignment_type = str(inputs.get("alignment_type", "auto") or "auto")
         if alignment_type not in cls.ALIGNMENT_TYPE_OPTIONS:
             return f"alignment_type must be one of: {', '.join(cls.ALIGNMENT_TYPE_OPTIONS)}"
         if inputs.get("bootstrap") not in (None, ""):
@@ -496,12 +502,13 @@ class RapidNJNode(CommandNode):
                 "alignment_type": (
                     "STRING",
                     {
-                        "default": "p",
+                        "default": "auto",
                         "options": cls.ALIGNMENT_TYPE_OPTIONS,
                         "option_labels": {"p": "Protein", "d": "DNA", "auto": "Found out by RapidNJ"},
                         "description": (
-                            "What the alignment holds. The step starts at protein, so change it for DNA, or take "
-                            "auto"
+                            "What the alignment holds. Left at auto, RapidNJ decides by the letters of the first "
+                            "sequence: A, C, G, T, U, N and gaps are DNA, any other letter makes it protein. "
+                            "Choose DNA when the first sequence of a DNA alignment has other letters, such as R or Y"
                         ),
                     },
                 ),
