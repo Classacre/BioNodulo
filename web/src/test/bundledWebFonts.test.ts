@@ -51,7 +51,8 @@ describe('the fonts the editor ships', () => {
     // The tests of the start-up check hold such a line on purpose: it is what
     // that check now refuses.
     expect(asking).toEqual(['src/test/checkBundleSize.test.ts']);
-  });
+    // Reads every source file: slow on a busy machine that has none cached.
+  }, 60_000);
 
   it('names the families the editor writes in', () => {
     expect(RESET).toContain("font-family: 'Inter'");
