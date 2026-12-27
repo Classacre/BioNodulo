@@ -131,7 +131,7 @@ export function useSubgraphView({
     }
   }, [workflowId, derived.path.length, navPath.length, jumpToDepth]);
 
-  const { shown, toWrite } = useResultRoom(derived.view.nodes, `${workflowId ?? ''}\n${derived.path.join('\n')}`);
+  const { shown, toWrite } = useResultRoom(derived.view.nodes, workflowId ?? '', derived.path);
   const rootRef = useRef<Graph>({ nodes, edges }); rootRef.current = { nodes, edges };
   const nodesRef = useRef(shown); nodesRef.current = shown;
   const edgesRef = useRef(derived.view.edges); edgesRef.current = derived.view.edges;

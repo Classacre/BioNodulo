@@ -6,7 +6,9 @@
 import { getDefaultStore } from 'jotai';
 import { ApiError, apiGet } from '../../api/client';
 import { canvasRunAtom, capNodeOutputs, getRuns, isActiveRun, isCloudRun, normalizeNodeStatus, normalizeNodeStatuses, setRuns, updateRun } from '../../state/runs';
+import { logError } from '../../state/logging';
 import type { NodeOutputValue, NodeStatus, RunRecord, Workflow } from '../../types';
+import { withReadableLinks } from '../../utils/workflowEdges';
 import { runFeedback } from '../runFeedback/runFeedback';
 import { workflowLinksHashes, workflowParamsHashes } from '../runFeedback/runResults';
 import { runOutcome, type RunOutcome } from './bindRunEvents';
@@ -60,14 +62,25 @@ function recordedNodes(data: Stored): { nodes: Map<string, NodeStatus>; outputs:
   return { nodes, outputs };
 }
 
-/** The fingerprints a run submitted before the page was loaded lost: the record holds the workflow it ran. */
+/**
+ * The fingerprints a run submitted before the page was loaded lost: the record
+ * holds the workflow it ran, as it was sent, so its links can be in any form
+ * the engine reads. Where one of them cannot be read, nothing is said about
+ * the links. What the run did is told in any case, also without fingerprints.
+ */
 function fingerprints(data: Stored): Pick<RunRecord, 'node_params_hash' | 'node_links_hash'> {
-  const { nodes, edges } = (data.workflow ?? {}) as Partial<Workflow>;
-  if (!Array.isArray(nodes)) return { node_params_hash: undefined };
-  return {
-    node_params_hash: workflowParamsHashes({ nodes }),
-    ...(Array.isArray(edges) && { node_links_hash: workflowLinksHashes({ nodes, edges }) }),
-  };
+  const stored = data.workflow as Workflow | null | undefined;
+  if (!Array.isArray(stored?.nodes)) return { node_params_hash: undefined };
+  try {
+    const { workflow, dropped } = withReadableLinks(stored);
+    return {
+      node_params_hash: workflowParamsHashes(workflow),
+      ...(Array.isArray(stored.edges) && dropped === 0 && { node_links_hash: workflowLinksHashes(workflow) }),
+    };
+  } catch (error) {
+    logError('run.fingerprints', error);
+    return { node_params_hash: undefined };
+  }
 }
 
 /**

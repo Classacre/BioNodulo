@@ -6,7 +6,7 @@ import {
 } from '../features/workflow/closedTabs';
 import { ORPHAN_CONTENT_AGE_MS, rememberClosedTabs, takeClosedTabs } from '../features/workflow/closedTabWrites';
 import { workflowDocuments } from '../features/workflow/documents';
-import type { OpenWorkflow } from '../features/workflow/openWorkflow';
+import { isSubstantiveDraft, type OpenWorkflow } from '../features/workflow/openWorkflow';
 import type { TabSaveState } from '../features/workflow/saveState';
 import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
@@ -243,6 +243,11 @@ describe('closing tabs', () => {
     const editor = host([{ ...workflow('a', 0), name: 'Untitled (2)' }, workflow('b')], freshScope());
     await closeWorkflowTabs(['a'], editor);
     expect(getNotificationsSnapshot()).toEqual([]);
+  });
+
+  it('takes an empty stored workflow without a name for work', () => {
+    expect(isSubstantiveDraft({ ...workflow('a', 0), name: undefined as unknown as string })).toBe(true);
+    expect(isSubstantiveDraft({ ...workflow('a', 0), name: 'Untitled' })).toBe(false);
   });
 
   it('waits for a save on its way, then closes without a question', async () => {

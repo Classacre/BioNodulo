@@ -122,6 +122,11 @@ export function withReadableLinks(workflow: Workflow): { workflow: Workflow; dro
   return readLevel(workflow, usableEdges);
 }
 
+/** The workflow inside a subgraph as the engine reads it: its links as above, at every level below too, for a look at it that says nothing. */
+export function withReadableLinksInside<T extends Level>(inner: T): T {
+  return readLevel(inner, joinedInside).workflow;
+}
+
 let edgeIdSeq = 0;
 
 /**

@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import { atom, useAtomValue } from 'jotai';
-import { resultSizesAtom } from '../../../features/runFeedback/resultSizes';
+import { resultSizeKey, resultSizesAtom } from '../../../features/runFeedback/resultSizes';
 import { canvasRunAtom, isActiveRun } from '../../../state/runs';
 import type { WorkflowNode } from '../../../types';
 import { notifyCodeLoadFailure } from '../../../utils/codeLoadNotice';
@@ -24,7 +24,8 @@ export interface ResultRoom {
   toWrite: (next: WorkflowNode[]) => WorkflowNode[];
 }
 
-export function useResultRoom(nodes: WorkflowNode[], level: string): ResultRoom {
+export function useResultRoom(nodes: WorkflowNode[], workflowId: string, path: string[]): ResultRoom {
+  const level = [workflowId, ...path].join('\n');
   const rf = useReactFlow();
   const sizes = useAtomValue(resultSizesAtom);
   const running = useAtomValue(runGoesOnAtom);
@@ -44,13 +45,13 @@ export function useResultRoom(nodes: WorkflowNode[], level: string): ResultRoom 
       const measured = rf.getNode(node.id)?.measured;
       const width = measured?.width ?? node.ui?.width ?? NODE_WIDTH;
       const height = measured?.height ?? node.ui?.height ?? 80;
-      const size = node.ui?.collapsed ? undefined : sizes.get(node.id);
+      const size = node.ui?.collapsed ? undefined : sizes.get(resultSizeKey(workflowId, node.id));
       if (!size) return { width, height, rest: height };
       const grown = Math.max(size.height - size.rest, room.get(node.id) ?? 0);
       if (running) room.set(node.id, grown);
       return { width, height: size.rest + grown, rest: size.rest };
     });
-  }, [nodes, sizes, running, level, rf, unit]);
+  }, [nodes, sizes, running, workflowId, level, rf, unit]);
   const latest = useRef({ nodes, shown, unit });
   latest.current = { nodes, shown, unit };
   const toWrite = useCallback((next: WorkflowNode[]) => {

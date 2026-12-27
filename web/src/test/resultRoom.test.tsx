@@ -1,11 +1,13 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 import { ReactFlowProvider } from '@xyflow/react';
 import { getDefaultStore } from 'jotai';
+import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../i18n';
+import BioNode from '../components/canvas/BioNode';
 import { useSubgraphView } from '../components/canvas/hooks/useSubgraphView';
 import { makeRoom, placesToWrite, type StepSize } from '../components/canvas/model/resultRoom';
-import { resultSizesAtom } from '../features/runFeedback/resultSizes';
+import { resultSizeKey, resultSizesAtom, type ResultSize } from '../features/runFeedback/resultSizes';
 import { canvasRunScopeAtom, setRuns } from '../state/runs';
 import type { RunRecord, Workflow, WorkflowNode } from '../types';
 
@@ -101,7 +103,11 @@ describe('the canvas with results on it', () => {
     run_id: 'r', workflow_id: 'wf', status, workflow_name: '', node_statuses: [], node_outputs: {}, execution_plan: [], previews: {}, artifacts: {},
   });
 
+  const sizes = (size: ResultSize, workflowId = 'wf') => store.set(resultSizesAtom, new Map([[resultSizeKey(workflowId, 'a'), size]]));
+  const open = (id: string) => store.set(canvasRunScopeAtom, { workflow: { ...workflow, id }, editorMode: false, cloudSources: new Map() });
+
   afterEach(() => {
+    vi.unstubAllGlobals();
     store.set(resultSizesAtom, new Map());
     store.set(canvasRunScopeAtom, { workflow: null, editorMode: false, cloudSources: new Map() });
     setRuns([]);
@@ -118,7 +124,7 @@ describe('the canvas with results on it', () => {
     expect(result.current.nodes).toBe(nodes);
 
     // The code for it arrives with the first results.
-    await act(async () => store.set(resultSizesAtom, new Map([['a', { rest: 100, height: 250 }]])));
+    await act(async () => sizes({ rest: 100, height: 250 }));
     expect(top()).toBe(266);
     expect(onNodesChange).not.toHaveBeenCalled();
 
@@ -129,9 +135,60 @@ describe('the canvas with results on it', () => {
 
     // The run goes again: the step has no results for a moment.
     act(() => setRuns([run('running')]));
-    act(() => store.set(resultSizesAtom, new Map([['a', { rest: 100, height: 100 }]])));
+    act(() => sizes({ rest: 100, height: 100 }));
     expect(top()).toBe(266);
     act(() => setRuns([run('completed')]));
     expect(top()).toBe(110);
+  });
+
+  it('makes no room in a copy of the workflow, whose steps have the same ids', async () => {
+    const props = { nodes, edges: workflow.edges, objectInfo: {}, onNodesChange: vi.fn(), onEdgesChange: vi.fn(), onPushHistory: vi.fn() };
+    const { result, rerender } = renderHook(({ workflowId }) => useSubgraphView({ ...props, workflowId }), {
+      wrapper: ReactFlowProvider, initialProps: { workflowId: 'wf' },
+    });
+    const top = () => result.current.nodes[1].position[1];
+    await act(async () => sizes({ rest: 100, height: 300 }));
+    expect(top()).toBe(316);
+    rerender({ workflowId: 'copy' });
+    expect(top()).toBe(110);
+    rerender({ workflowId: 'wf' });
+    expect(top()).toBe(316);
+  });
+
+  it('measures a step again when another workflow with the same ids is opened', async () => {
+    const observers: Array<{ on: Set<Element>; measure: () => void }> = [];
+    vi.stubGlobal('ResizeObserver', class {
+      private readonly entry: { on: Set<Element>; measure: () => void };
+      constructor(measure: () => void) { observers.push(this.entry = { on: new Set(), measure }); }
+      observe(target: Element) { this.entry.on.add(target); }
+      unobserve(target: Element) { this.entry.on.delete(target); }
+      disconnect() { this.entry.on.clear(); }
+    });
+    const data = { categoryLabel: '', missingDependency: false, g: {
+      id: 'a', type: 'x', category: '', width: 220, height: 0, inputs: [], outputs: [], params: {}, linkedParams: [], meta: null, color: '#64748b',
+      muted: false, bypassed: false, collapsed: false, pinned: false, shape: 'card', title: 'A', visualOnly: false, isSubgraph: false,
+    } };
+    open('wf');
+    const { container } = render(
+      <ReactFlowProvider><BioNode {...{ id: 'a', selected: false, data } as unknown as ComponentProps<typeof BioNode>} /></ReactFlowProvider>,
+    );
+    // jsdom lays nothing out: a step of 100, with results of the height given.
+    const drawn = async (results: number) => {
+      const part = container.querySelector<HTMLElement>('.bio-node-results')!;
+      const step = container.querySelector<HTMLElement>('.bio-node')!;
+      const set = (element: HTMLElement, name: string, value: number) => Object.defineProperty(element, name, { value, configurable: true });
+      set(step, 'offsetHeight', 100 + results);
+      set(part, 'offsetHeight', results);
+      set(part, 'offsetTop', 100);
+      const watching = observers.filter(({ on }) => on.has(part));
+      expect(watching).toHaveLength(1);
+      await act(async () => watching[0].measure());
+    };
+    await drawn(200);
+    act(() => open('copy'));
+    await drawn(50);
+    expect(Object.fromEntries(store.get(resultSizesAtom))).toEqual({
+      [resultSizeKey('wf', 'a')]: { height: 300, rest: 100 }, [resultSizeKey('copy', 'a')]: { height: 150, rest: 100 },
+    });
   });
 });

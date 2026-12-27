@@ -37,7 +37,7 @@ import { sameParamLayers } from '../../utils/paramVisibility';
 import { portColorVars, textColorOn } from '../../utils/typeColors';
 import NodeRunBadge from '../../features/runFeedback/NodeRunBadge';
 import NodeRunResult from '../../features/runFeedback/NodeRunResult';
-import { watchResultSize } from '../../features/runFeedback/resultSizes';
+import { resultSizeKey, resultsWorkflowIdAtom, watchResultSize } from '../../features/runFeedback/resultSizes';
 import NodeIssueMark, { useNodeIssueInputs } from '../../features/issues/NodeIssueMark';
 import { portLabel, usePortColumns } from './portLabels';
 
@@ -273,7 +273,9 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
  */
 function NodeResults({ viewId, nodeId }: { viewId: string; nodeId: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => (ref.current ? watchResultSize(viewId, ref.current) : undefined), [viewId]);
+  // The step can stay mounted when another workflow with the same ids is opened.
+  const key = resultSizeKey(useAtomValue(resultsWorkflowIdAtom), viewId);
+  useLayoutEffect(() => (ref.current ? watchResultSize(key, ref.current) : undefined), [key]);
   return (
     <div ref={ref} className="bio-node-results">
       <NodeRunResult nodeId={nodeId} />

@@ -8,7 +8,8 @@ import { selectAtom } from 'jotai/utils';
 import { isFlagOn } from '../../components/canvas/model/nodeFlags';
 import { nodePreviewsAtom } from '../../state/nodePreviews';
 import { canvasRunAtom, canvasRunScopeAtom, isActiveRun, runsAtom } from '../../state/runs';
-import type { NodeOutputValue, NodeSkipReason, NodeStatus, RunRecord, Workflow, WorkflowNode } from '../../types';
+import type { NodeOutputValue, NodeSkipReason, NodeStatus, RunRecord, Workflow, WorkflowEdge, WorkflowNode } from '../../types';
+import { withReadableLinksInside } from '../../utils/workflowEdges';
 
 export type OutputKind = 'scalar' | 'path' | 'other';
 
@@ -113,12 +114,28 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
+/**
+ * The parameters of a node as far as a run uses them. Those of a subgraph hold
+ * the workflow inside it, with the place, size, title and colour of each step:
+ * of that only what its steps do and what reaches them counts, at every level.
+ */
+function usedParams(node: Pick<WorkflowNode, 'type' | 'params'>): Record<string, unknown> {
+  const params = node.params ?? {};
+  const held = node.type === 'subgraph' ? params.workflow as Partial<Workflow> | null | undefined : undefined;
+  if (!Array.isArray(held?.nodes)) return params;
+  const { nodes, edges, parameters } = withReadableLinksInside(held as Workflow);
+  const run = nodes.filter(step => step && step.type !== 'note' && step.type !== 'group');
+  const links = workflowLinksHashes({ nodes: run, edges: edges ?? [] });
+  const steps = Object.fromEntries(run.map(step => [step.id, [step.type, usedParams(step), links[step.id]]]));
+  return { ...params, workflow: { steps, parameters } };
+}
+
 /** A fingerprint of a node's parameters that does not depend on key order. */
-export function nodeParamsHash(node: Pick<WorkflowNode, 'params'>): string {
+export function nodeParamsHash(node: Pick<WorkflowNode, 'type' | 'params'>): string {
   const params = node.params ?? {};
   let hash = hashes.get(params);
   if (hash === undefined) {
-    hash = stableJson(params);
+    hash = stableJson(usedParams(node));
     hashes.set(params, hash);
   }
   return hash;
@@ -132,18 +149,22 @@ export function workflowParamsHashes(workflow: Pick<Workflow, 'nodes'>): Record<
 /**
  * What reaches each node, stored on a run beside the parameters: the links
  * into it, and whether it was muted or bypassed, which changes what it hands on.
+ * An input that gathers takes its values in the order of the list, so the links
+ * into one input keep theirs. Ids are compared as text, as the engine does.
  */
 export function workflowLinksHashes(workflow: Pick<Workflow, 'nodes' | 'edges'>): Record<string, string> {
-  const into = new Map<string, string[]>();
-  for (const { from, to } of workflow.edges) {
-    const links = into.get(to.node);
-    const link = `${to.input}<${from.node}:${from.output}`;
-    if (links) links.push(link); else into.set(to.node, [link]);
+  const into = new Map<string, WorkflowEdge[]>();
+  for (const edge of workflow.edges) {
+    const id = String(edge.to.node);
+    const links = into.get(id);
+    if (links) links.push(edge); else into.set(id, [edge]);
   }
-  return Object.fromEntries(workflow.nodes.map(node => [
-    node.id,
-    [isFlagOn(node, 'muted') ? 'muted' : isFlagOn(node, 'bypassed') ? 'bypassed' : '', ...(into.get(node.id) ?? []).sort()].join('\n'),
-  ]));
+  return Object.fromEntries(workflow.nodes.map(node => {
+    const links = (into.get(String(node.id)) ?? [])
+      .sort(({ to: a }, { to: b }) => (a.input < b.input ? -1 : a.input > b.input ? 1 : 0))
+      .map(({ from, to }) => `${to.input}<${from.node}:${from.output}`);
+    return [node.id, [isFlagOn(node, 'muted') ? 'muted' : isFlagOn(node, 'bypassed') ? 'bypassed' : '', ...links].join('\n')];
+  }));
 }
 
 const NONE: ReadonlySet<string> = new Set();

@@ -24,9 +24,9 @@ export function shownWorkflowName(name: string): string {
   return isUntitledWorkflowName(name) ? `${i18n.t('common.untitled')}${NUMBER.exec(name.trim())?.[0] ?? ''}` : name;
 }
 
-/** Whether a workflow still has the name a new tab gets. */
-export function hasNewTabName(name: string): boolean {
-  return name.replace(NUMBER, '') === i18n.t('common.untitled');
+/** Whether a workflow still has the name a new tab gets. A stored one can lack a name. */
+export function hasNewTabName(name: string | undefined): boolean {
+  return name?.replace(NUMBER, '') === i18n.t('common.untitled');
 }
 
 /**
