@@ -11,7 +11,8 @@ the content of every file from outside the run that was read on the way.
 A person can also ask for new results without any change that shows: force a
 step, switch the cache off for a run, or empty the store. So the checkpoint
 keeps as well what the result of each step was called then, and which emptying
-of the store was the last one. The app takes no checkpoint from before such a
+of the store was the last one when its run began: a value in it can be older
+than one that came later. The app takes no checkpoint from before such a
 request. A person who chooses one gets it, with a warning.
 
 The definitions are worked out from the workflow alone. A value that travels
@@ -179,7 +180,7 @@ def record_of(state: RunState, node_id: str) -> dict[str, Any]:
         "tools": "environment" if uses_environment(state.plan.workflow_env) else "path",
         "steps": steps,
         **what_was_read(state),
-        "cleared": state.executor.cache.last_cleared(),
+        "cleared": state.cleared,
         "hands_on": state.node_cache_keys.get(node_id),
     }
 

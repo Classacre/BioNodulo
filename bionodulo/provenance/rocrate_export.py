@@ -71,12 +71,12 @@ class _OutputFiles:
 
     *runs* is the folder all runs work in. A folder outside the steps there is
     one the run was given, which can be a person's whole disk: it is named and
-    not listed. None lists every folder.
+    not listed. A link counts as the folder it leads to. None lists every folder.
     """
 
     def __init__(self, graph: list[dict[str, Any]], runs: Path | None) -> None:
         self._graph = graph
-        self._runs = None if runs is None else os.path.normcase(os.path.abspath(runs))
+        self._runs = None if runs is None else os.path.normcase(os.path.realpath(runs))
         self._paths: dict[str, Path] = {}
         self._entities: dict[str, dict[str, Any]] = {}
         self._to_list: dict[str, Path] = {}
@@ -127,7 +127,7 @@ class _OutputFiles:
             entity["description"] = "The folder of an inner run, which has a record of its own. That record lists its files."
             entity["hasPart"] = [_ref(self._add_file(own_record))]
             return folder_id
-        if self._runs is not None and not lies_in_a_step(str(path), self._runs):
+        if self._runs is not None and not lies_in_a_step(str(folder), self._runs):
             entity["description"] = "A folder from outside the run. Its files are not listed."
             return folder_id
         self._to_list[folder_id] = folder

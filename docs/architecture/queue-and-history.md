@@ -82,9 +82,10 @@ failed or was stopped keeps what its steps had read in `run_metadata.json`.
 
 **A person can ask for new results without a change that shows:** force a step, switch the
 cache off for a run, or clear the store. So the record also keeps what the result of each
-step was called for its readers (`called`) and under which name of the store it was made
-(`cleared`). When one of them is another now (`asked_anew`), the app does not take the
-checkpoint. A person who chooses it gets it, with a warning.
+step was called for its readers (`called`) and which name the store had when the run
+began (`cleared`). A run that goes on from a checkpoint keeps the name in that one. When
+one of them is another now (`asked_anew`), the app does not take the checkpoint. A person
+who chooses it gets it, with a warning.
 
 The log says where the run starts and why (`start_notes`). A step that draws a random
 number is the same for this check, whatever it would draw now.

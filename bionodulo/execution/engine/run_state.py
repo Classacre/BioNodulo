@@ -88,7 +88,9 @@ class RunState:
     each step of the run's own graph, the files it read; *files_read_here* is
     the entry the nodes of an inner level add to. *asked* is what this run and
     those inside it have asked a server for although an older answer was there
-    (:mod:`~bionodulo.nodes.stored_answers`).
+    (:mod:`~bionodulo.nodes.stored_answers`). *cleared* names the last
+    emptying of the store before the run began. A run that goes on from a
+    checkpoint has the name in that checkpoint, because its values are older.
     """
 
     executor: WorkflowExecutor
@@ -131,6 +133,7 @@ class RunState:
     files_read: dict[str, FilesRead] | None = None
     files_read_here: FilesRead | None = None
     asked: set[str] = field(default_factory=set)
+    cleared: str | None = None
 
     @property
     def in_body(self) -> bool:
@@ -370,6 +373,7 @@ def start_run(
     if plan.resume is not None:
         run_metadata["resume_checkpoint"] = plan.resume.checkpoint
 
+    before = plan.resume.record if plan.resume is not None else {"read": {}, "cleared": executor.cache.last_cleared()}
     state = RunState(
         executor=executor,
         run_id=run_id,
@@ -401,8 +405,8 @@ def start_run(
         filled_in=filled_in,
         # Only of the step this run stands in: a run that a step hands to the queue is no part of it.
         asked=asked_in_this_run() if subgraph_path or started_by is not None else set(),
+        cleared=before.get("cleared"),
     )
-    before = plan.resume.record if plan.resume is not None else {"read": {}}
     # A checkpoint of this run says what it was made from. Behind one that did not say so, it cannot either.
     if before and not subgraph_path and any(
         saves_checkpoint(node_class_for(executor.registry, node)) for node in plan.nodes.values()

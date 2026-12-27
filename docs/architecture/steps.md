@@ -225,7 +225,8 @@ silence:
 - One record lists at most 10,000 files of output folders (`folderFilesLimit`). How many
   more there are stands on the folder and on the root (`filesLeftOut`). A link to another
   folder is not followed, and is counted there too.
-- A folder that does not lie in a step of a run is one the run was given. It is named only.
+- A folder that does not lie in a step of a run is one the run was given. It is
+  named only. An output that is a link to a folder counts as the folder it leads to.
 - The folder of a group or of a Sub-Workflow has a record of its own, which stands in the
   outer one with its hash.
 - The workflow that a run writes beside a result (`<name>.bionodulo.json`) is not listed.

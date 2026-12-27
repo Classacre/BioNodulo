@@ -506,6 +506,12 @@ def _log(result: dict[str, Any]) -> str:
     return "\n".join(note["message"] for note in result["metadata"].get("start_notes") or [])
 
 
+def _checkpoint_of(queue: RunQueue, run_id: str) -> dict[str, Any]:
+    """What the step "cp" of the run *run_id* saved, as a person chooses it."""
+    manifest = json.loads((queue.executor.workspace_dir / "checkpoints" / "checkpoint_manifest.json").read_text(encoding="utf-8"))
+    return manifest["latest_by_run_node"][f"{run_id}:cp"]
+
+
 def _before(place: str) -> dict[str, Any]:
     """The step that reads what nobody names, in *place*, -> cp -> analyse."""
     behind = [edge("cp", "analyse", "value", "passthrough")]
@@ -615,6 +621,63 @@ async def test_a_checkpoint_of_a_resumed_run_knows_the_steps_before_the_one_it_w
 
 
 @pytest.mark.asyncio
+async def test_a_checkpoint_written_after_the_store_was_cleared_counts_by_when_its_run_began(queue: RunQueue) -> None:
+    """The value in it is older than the clearing, although the checkpoint itself is not."""
+    waits, cleared = asyncio.Event(), asyncio.Event()
+
+    class Hold(step(_analyse)):  # type: ignore[misc]
+        async def run(self, context: Any, value: Any = None, **_: Any) -> dict[str, Any]:
+            waits.set()
+            await cleared.wait()
+            return {"outputs": {"out": value}}
+
+    queue.executor.registry._classes["hold"] = Hold
+    workflow = {
+        "nodes": [node("script"), node("hold"), node("cp", "checkpoint"), node("analyse")],
+        "edges": [edge("script", "hold", "value"), edge("hold", "cp", "input"), edge("cp", "analyse", "value", "passthrough")],
+    }
+    await queue.submit(workflow, "orig")
+    await asyncio.wait_for(waits.wait(), 30)
+    HIDDEN["holds"] = "NEW"
+    queue.executor.cache.clear()
+    cleared.set()
+    assert {"cp": "completed", "analyse": "failed"}.items() <= states(await _finish(queue, "orig")).items()
+
+    HIDDEN["broken"] = ""
+    await queue.retry("orig", "retry")
+    result = await _finish(queue, "retry")
+    assert result["outputs"]["analyse"]["out"] == "analysed NEW", _log(result)
+    assert "the execution cache was cleared since then" in _log(result) and "Starts from the beginning" in _log(result)
+
+
+@pytest.mark.asyncio
+async def test_a_checkpoint_of_a_run_that_went_on_from_one_before_the_clearing_is_no_newer(queue: RunQueue) -> None:
+    def last(folder: Path, value: Any = None, **_: Any) -> str:
+        if HIDDEN["last"]:
+            raise RuntimeError("disk full")
+        return str(value)
+
+    HIDDEN["last"] = "yes"
+    queue.executor.registry._classes["last"] = step(last)
+    workflow = _before("a step")
+    workflow["nodes"] += [node("cp2", "checkpoint"), node("last")]
+    workflow["edges"] += [edge("analyse", "cp2", "input"), edge("cp2", "last", "value", "passthrough")]
+    await queue.submit(workflow, "orig")
+    await _finish(queue, "orig")
+    HIDDEN.update(holds="NEW", broken="")
+    queue.executor.cache.clear()
+    await queue.submit(workflow, "by-hand", options={"resume_checkpoint": _checkpoint_of(queue, "orig")})
+    assert {"cp": "resumed", "cp2": "completed", "last": "failed"}.items() <= states(await _finish(queue, "by-hand")).items()
+
+    HIDDEN["last"] = ""
+    await queue.retry("by-hand", "retry")
+    result = await _finish(queue, "retry")
+    assert result["outputs"]["last"]["out"] == "analysed NEW", _log(result)
+    assert _log(result).count("the execution cache was cleared since then") == 2, "neither checkpoint serves"
+    assert "Starts from the beginning" in _log(result)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("remedy", ["cleared", "cache off", "nothing"])
 async def test_a_checkpoint_that_a_person_chooses_stays_usable_with_a_warning(queue: RunQueue, remedy: str) -> None:
     workflow = _before("a step")
@@ -626,8 +689,7 @@ async def test_a_checkpoint_that_a_person_chooses_stays_usable_with_a_warning(qu
         await queue.submit(workflow, "again", force=True)
         await _finish(queue, "again")
     HIDDEN.update(holds="NEW", broken="")
-    manifest = json.loads((queue.executor.workspace_dir / "checkpoints" / "checkpoint_manifest.json").read_text(encoding="utf-8"))
-    chosen = {"resume_checkpoint": manifest["latest_by_run_node"]["orig:cp"]}
+    chosen = {"resume_checkpoint": _checkpoint_of(queue, "orig")}
     result = await queue.executor.execute("by-hand", workflow, options=chosen)
 
     assert result["node_results"]["cp"]["status"] == "resumed" and result["outputs"]["analyse"]["out"] == "analysed OLD"
@@ -724,6 +786,15 @@ def _file(folder: Path, name: str) -> str:
     return str(path)
 
 
+def _link_folder(link: Path, to: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(to), str(link))
+    else:
+        os.symlink(to, link, target_is_directory=True)
+
+
 def _record(engine: WorkflowExecutor, run_id: str) -> dict[str, dict[str, Any]]:
     path = engine.workspace_dir / "runs" / run_id / "ro-crate" / "ro-crate-metadata.json"
     return {entity["@id"]: entity for entity in json.loads(path.read_text(encoding="utf-8"))["@graph"]}
@@ -802,6 +873,24 @@ def test_a_folder_the_run_was_given_is_named_and_not_read(tmp_path: Path) -> Non
     assert _hashed(record) == []
 
 
+def test_a_link_that_is_an_output_counts_by_the_folder_it_leads_to(tmp_path: Path) -> None:
+    _file(tmp_path / "disk", "private.txt")
+
+    def links(folder: Path, value: Any = None, **_: Any) -> dict[str, Any]:
+        folder.mkdir(parents=True, exist_ok=True)
+        _link_folder(folder / "outside", tmp_path / "disk")
+        _link_folder(folder / "of a step", Path(value))
+        return {"outside": str(folder / "outside"), "of a step": str(folder / "of a step")}
+
+    engine = engine_with(tmp_path / "ws", {"makes": step(lambda folder, **_: str(Path(_file(folder, "out/a.txt")).parent)), "links": step(links)})
+    assert run(engine, "r", {"nodes": [node("makes"), node("links")], "edges": [edge("makes", "links", "value")]})["status"] == "completed"
+    record = _record(engine, "r")
+    engine.cache.close()
+    outside = record[f"{(tmp_path / 'disk').resolve().as_uri()}/"]
+    assert outside["description"] == "A folder from outside the run. Its files are not listed." and "hasPart" not in outside
+    assert _hashed(record) == ["a.txt"]
+
+
 def test_a_group_is_recorded_by_the_record_of_its_own(tmp_path: Path) -> None:
     engine = engine_with(tmp_path, {"one": step(lambda folder, **_: _file(folder, "one.txt"))})
     run(engine, "r", {"nodes": [group("g", [node("one")], [], gives={"out": ("one", "out")})], "edges": []})
@@ -816,12 +905,7 @@ def test_a_link_in_an_output_folder_is_not_followed_to_another_folder(tmp_path: 
     out, other = tmp_path / "out", tmp_path / "other"
     _file(out, "a.txt")
     _file(other, "b.txt")
-    if sys.platform == "win32":
-        import _winapi
-
-        _winapi.CreateJunction(str(other), str(out / "link"))
-    else:
-        os.symlink(other, out / "link", target_is_directory=True)
+    _link_folder(out / "link", other)
     crate = rocrate_export.build_run_crate({"nodes": [{"id": "x", "type": "x"}]}, run_summary={"nodes": {"x": {"status": "completed", "outputs": {"out": str(out)}}}})
     record = {entity["@id"]: entity for entity in crate["@graph"]}
     assert _hashed(record) == ["a.txt"]

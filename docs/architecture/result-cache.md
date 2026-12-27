@@ -148,7 +148,8 @@ was asked for anew (`asking_for`), and whoever keeps an answer asks `may_use`:
 
 **Clearing the store** (`CacheStore.clear`) counts for the same three. The store gets a
 new name each time (`last_cleared`), and a download, an answer and a checkpoint note the
-one they were made under.
+one they were made under. For a checkpoint that is the name from when its run began: the
+values in it can be older than a clearing that came while the run was working.
 
 **Steps that ask a server.** HTTP Request and S3 Upload always run, so a request that
 changes something is sent in every run. Within `cache_ttl` HTTP Request takes the answer
