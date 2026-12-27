@@ -93,16 +93,16 @@ export function useTabActions(input: TabActionsHost): TabActions {
     const saveLocalCopy = async (wf: Workflow) => {
       workflowDocuments.flush();
       const { downloadWorkflowJson } = await import('../features/export/exportSpecs');
-      const filename = downloadWorkflowJson(wf);
+      const { filename, note } = downloadWorkflowJson(wf);
       latest.current.markSaved(wf);
-      toast.success(latest.current.t('workflowTabs.savedCopy', { name: filename }));
+      toast.success(latest.current.t('workflowTabs.savedCopy', { name: filename }), { message: note });
     };
     const saveLocalCopies = async (wfs: readonly Workflow[]) => {
       workflowDocuments.flush();
       const { downloadWorkflowsArchive } = await import('../features/export/exportSpecs');
-      const filename = downloadWorkflowsArchive(wfs);
+      const { filename, note } = downloadWorkflowsArchive(wfs);
       wfs.forEach(latest.current.markSaved);
-      toast.success(latest.current.t('workflowTabs.savedCopy', { name: filename }));
+      toast.success(latest.current.t('workflowTabs.savedCopy', { name: filename }), { message: note });
     };
     const saveTab = async (id: string) => {
       const { editorMode, workflowsRef, saveStateOf, isCloudRow, retryCloudSave, saveCloudWorkflowNow, t } = latest.current;

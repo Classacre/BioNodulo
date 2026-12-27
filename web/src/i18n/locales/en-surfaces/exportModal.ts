@@ -17,8 +17,8 @@ export default addSurfaceStrings({
     },
     formatsLabel: 'File format',
     formatHelp: {
-      image: 'A PNG picture of the workflow that carries the whole workflow inside it: drop it on the canvas or import it to open the workflow again. Passwords and keys typed into its steps are in the file too.',
-      json: 'The workflow as BioNodulo stores it. Import opens it again.',
+      image: 'A PNG picture of the workflow that carries the whole workflow inside it: drop it on the canvas or import it to open the workflow again. Passwords and keys are left out, and whoever opens it is asked for them again.',
+      json: 'The workflow as BioNodulo stores it. Import opens it again. Passwords and keys are left out: they read *** and are asked for again.',
       snakemake: 'Supports FastQC to MultiQC with one root input file. Supply the generated <node>_input key via --config and install the referenced tools before running.',
       nextflow: 'Supports FastQC to MultiQC with one root input file. Supply the generated --<node>_input argument and install the referenced tools before running.',
       cwl: 'Downloads a JSON bundle of workflow and tool files. Unpack it before running. Only five built-in data transforms are supported; other tools are rejected.',
@@ -36,7 +36,7 @@ export default addSurfaceStrings({
     download: 'Download {{extension}}',
     contentLabel: 'Content of the {{extension}} file',
     copyToClipboard: 'Copy to Clipboard',
-    secretsHidden: 'Passwords and keys read *** here. The copied text and the downloaded file hold them.',
+    savedWithoutPasswords: 'Passwords and keys were left out of the file. The tab keeps them.',
     references: {
       formatLabel: 'Reference format',
       formatRis: 'RIS',

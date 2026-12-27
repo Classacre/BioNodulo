@@ -95,7 +95,7 @@ let downloads: Blob[];
 
 /** What each writer of a workflow file hands on, as the reader of the file gets it. */
 const WRITERS: ReadonlyArray<readonly [string, Writer]> = [
-  ['the JSON text', async tab => [JSON.parse(workflowJson(tab))]],
+  ['the JSON text', async tab => [JSON.parse(workflowJson(tab, {}))]],
   ['the JSON tab of the export dialog and its Copy button', async tab => {
     const content = await exportSpec('json').generate(tab, DEFAULT_EXPORT_OPTIONS);
     return [JSON.parse(content.kind === 'text' ? content.text : '')];
@@ -115,7 +115,7 @@ const WRITERS: ReadonlyArray<readonly [string, Writer]> = [
   ['the image export and a template card dragged as a PNG', async tab => {
     const direct = await blobBytes(embedWorkflowInPngDataUrl(ONE_PIXEL_PNG, tab));
     downloads = [];
-    downloadExport(exportSpec('image'), { kind: 'image', dataUrl: ONE_PIXEL_PNG }, tab, DEFAULT_EXPORT_OPTIONS);
+    downloadExport(exportSpec('image'), { kind: 'image', dataUrl: ONE_PIXEL_PNG }, tab, DEFAULT_EXPORT_OPTIONS, {});
     const downloaded = await blobBytes(downloads[0]);
     return [extractWorkflowFromPng(direct), extractWorkflowFromPng(downloaded)];
   }],
@@ -126,8 +126,8 @@ const WRITERS: ReadonlyArray<readonly [string, Writer]> = [
     return apiMocks.apiPost.mock.calls.map(([, body]) => (body as { workflow: unknown }).workflow);
   }],
   ['the share link', async tab => {
-    const url = buildShareUrl(tab, '/');
-    return [readWorkflowFromHash(url!.slice(url!.indexOf('#')))];
+    const { url } = (await buildShareUrl(tab, {}, '/'))!;
+    return [readWorkflowFromHash(url.slice(url.indexOf('#')))];
   }],
 ];
 
@@ -179,7 +179,7 @@ describe('a workflow file this build writes, opened in the desktop build d5a2a8d
     });
 
     it('lets that build add a node to a JSON file, with an undo step', () => {
-      const opened = oldNormalize(JSON.parse(workflowJson(tab)));
+      const opened = oldNormalize(JSON.parse(workflowJson(tab, {})));
       const apply = vi.fn();
       const { result } = renderHook(() => useOwnedWorkflowHistory({
         owner: 'person', documentId: opened.id!, workflow: opened, getViewport: () => undefined, apply,

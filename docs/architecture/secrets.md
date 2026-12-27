@@ -5,7 +5,9 @@ names it as `credential://name` in a field made for a password or a token, or in
 query value of HTTP Request, and the workflow holds only that name. A reference in another
 field is used as the text it is. A password that is
 typed into a field is part of the workflow: it is kept with every run, so that the run can
-be opened and tried again, and with every version of the workflow.
+be opened and tried again, and with every version of the workflow. It does not leave
+the app in an exported picture, a JSON file or a share address
+([below](#what-leaves-the-app)).
 
 Everything else on this page limits the damage when a password is in a workflow, a command
 or a log anyway. Masking is a net with holes. The holes that are known are listed under
@@ -90,8 +92,32 @@ leaves the address of the webhook out of its errors. Request lines in the server
 `api/log_masking.py`, and `GET /api/settings` masks its secrets.
 
 In the editor an input that takes a password or key is hidden on the screen
-(`web/src/utils/secretInputs.ts`). Only the shown text is hidden; what is stored, copied,
-downloaded and run keeps the value.
+(`web/src/utils/secretInputs.ts`). Only the shown text is hidden; what is stored and run
+keeps the value.
+
+## What leaves the app
+
+An exported picture, the JSON file (from the export dialog, Ctrl+S or closing tabs), the
+address of "Copy share URL" and what the converters get hold `***` in the place of each
+typed password. One function decides it for all of them: `withoutPasswords` in
+`web/src/features/workflow/withoutPasswords.ts`.
+
+- It goes by the catalogue, which marks the inputs, and by the name where the catalogue
+  says nothing or is not loaded: in the fields of a step at every depth of subgraphs, in
+  values an importer wrote under `inputs` or `widgets`, in headers, query parameters and
+  JSON values member by member, in the user info and the query of an address, on the port
+  of a subgraph that leads to a password, and in the workflow parameters, also one with a
+  harmless name that a password field reads as `{{name}}`.
+- `credential://name`, `{{name}}`, an empty field, a yes or no, the name of a stored
+  secret and the default from the catalogue stay. A field that the step does not show with
+  its other settings loses its password without a `***`, because nobody could fill it in.
+- Who opens such a workflow is told once which steps need their password again
+  (`openedNotices.ts`). The field is empty and marked, Issues lists it, and
+  `_report_masks` refuses a run with the same names. For a workflow parameter the question
+  before the run starts empty, and the engine takes no `***` as its value.
+- The open workflow keeps its passwords, and so do its copies in this browser, its row in
+  the cloud, its versions and its runs. A session link hands over the whole workflow; the
+  share dialog says so.
 
 ## The rules in short
 
@@ -196,7 +222,8 @@ A value written back exactly as it was read is always accepted. Writing a value 
 `***` deletes the credential, since that is how a person asks for it.
 
 A workflow that holds only `***` where a credential belongs does not run: validation reports
-`missing_required_value` (`is_only_a_mask`). It judges the values of steps that run. A host
+`missing_required_value` (`is_only_a_mask`, `_report_masks`), for a workflow parameter
+`invalid_parameter`. It judges the values of steps that run. A host
 checks the copy it reads, so its check sends the word `masked` for each `***`. How the
 website's server restores and refuses is in its own architecture guide, "MCP, webhooks and
 scheduled jobs".

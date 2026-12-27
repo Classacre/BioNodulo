@@ -58,7 +58,7 @@ from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
-from bionodulo.core.credentials import is_only_a_mask, redact_tree
+from bionodulo.core.credentials import REDACTED, is_only_a_mask, parse_json_container, redact_tree
 from bionodulo.core.older_inputs import held_values, in_two_words, is_empty, older_inputs, told
 from bionodulo.core.paths import plain_name_problem, printable_name
 from bionodulo.workflow.control_flow import (
@@ -223,6 +223,7 @@ def validate_workflow(
     """
     report, graph, sorted_order = _check_level(workflow, registry, frozenset(extra_parameters), depth=0)
     _report_addresses(report, workflow, registry, parameters, uploaded)
+    _report_masked_parameters(report, workflow, parameters)
     if graph is not None:
         _warn_of_names_without_a_step(report, workflow, registry)
     return _with_semantics(report, graph, sorted_order, workflow, registry)
@@ -293,6 +294,9 @@ def _check_level(
 
     nodes = graph.nodes
     parameter_names = _validate_workflow_parameters(workflow.get("parameters", []), report)
+    if depth and fed_inputs is not None:
+        # Nobody is asked for a parameter of a subgraph.
+        _report_masked_parameters(report, workflow, {})
 
     # Check 1: All node types exist
     #
@@ -609,7 +613,9 @@ def _report_masks(
     """An error for each input whose own value a run would use and that holds only ``***`` where a credential belongs.
 
     The asterisks come from a masked copy of the workflow: one an AI program
-    wrote back, or one opened from an export or an output file.
+    wrote back, or one opened from an export or an output file. Such a copy
+    also has them in a member of a JSON value, and on the port of a subgraph
+    that leads to a credential inside, whatever these are called.
     """
     if graph.is_ui_only(node_id):
         return
@@ -623,11 +629,23 @@ def _report_masks(
     values = graph.values(node_id) | {
         name: own[name]["value"] if isinstance(own[name], dict) else own[name] for name in literals
     }
+    is_a_subgraph = _node_is_subgraph(node)
+    types = {
+        str(name): spec
+        for section in (graph.input_types(node_id) or {}).values() if isinstance(section, dict)
+        for name, spec in section.items()
+    }
     for name, value in values.items():
-        if name in linked or (node_id, name) in fed_inputs or not is_only_a_mask(value, name):
+        if name in linked or (node_id, name) in fed_inputs:
             continue
         if read is not None and name not in read and name not in literals:
             continue
+        if not is_only_a_mask(value, name) and not (value == REDACTED and is_a_subgraph):
+            # Asterisks in a text are text, unless the input takes JSON.
+            spec = types.get(name)
+            is_json = spec is None or (isinstance(spec, (list, tuple)) and bool(spec) and spec[0] == "JSON")
+            if not _holds_a_masked_member(value, is_json):
+                continue
         report.node(
             node_id,
             "missing_required_value",
@@ -635,6 +653,46 @@ def _report_masks(
             "Enter the real value: a run would send the asterisks.",
             str(name),
         )
+
+
+def _holds_a_masked_member(value: Any, is_json: bool) -> bool:
+    """Whether an object or a list, or with *is_json* the text of one, holds ``***`` under a secret's name, at any depth."""
+    members = parse_json_container(value) if is_json and isinstance(value, str) and REDACTED in value else value
+    pending = [members] if isinstance(members, (dict, list)) else []
+    while pending:
+        for name, item in _named_items(pending.pop()):
+            # A pair such as {"name": "API_KEY", "value": "***"} is asked about as a whole.
+            if is_only_a_mask(item, name):
+                return True
+            if isinstance(item, (dict, list)):
+                pending.append(item)
+    return False
+
+
+def _named_items(container: dict[str, Any] | list[Any]) -> Iterable[tuple[str, Any]]:
+    return container.items() if isinstance(container, dict) else (("", item) for item in container)
+
+
+def _report_masked_parameters(
+    report: _Report, workflow: dict[str, Any], parameters: dict[str, Any] | None,
+) -> None:
+    """An error for each workflow parameter that a run would send as ``***``, which an export left in the place of a password.
+
+    *parameters* are the values of the run. While they are not known, the
+    editor still has to ask for them, so there it is a warning.
+    """
+    # Imported here: the engine imports this module.
+    from bionodulo.execution.engine.inputs import masked_parameter, masked_parameter_text
+
+    declared = workflow.get("parameters")
+    for parameter in declared if isinstance(declared, list) else ():
+        name = masked_parameter(parameter, parameters or {})
+        if name is None:
+            continue
+        if parameters is None:
+            report.warnings.append(f"Workflow parameter '{name}' holds *** in the place of a value; the run must supply it")
+        else:
+            report.graph("invalid_parameter", masked_parameter_text(name))
 
 
 def _warn_of_values_without_a_shape(
@@ -1634,6 +1692,7 @@ def validate_selection(
         *_script_packages_outside_selection(workflow, scope, registry),
     ]
     _report_addresses(report, scope, registry, parameters, uploaded)
+    _report_masked_parameters(report, scope, parameters)
     return _with_semantics(report, graph, sorted_order, scope, registry), scope
 
 
@@ -1713,7 +1772,9 @@ def validate_for_run(
             *_broken_links_of_selection(workflow, scope),
             *_script_packages_outside_selection(workflow, scope, registry),
         ]
-    _report_addresses(report, scope, registry, parameters if isinstance(parameters, dict) else {})
+    given = parameters if isinstance(parameters, dict) else {}
+    _report_addresses(report, scope, registry, given)
+    _report_masked_parameters(report, scope, given)
     if report.issues:
         return RunRefusal("invalid", report.result(sorted_order, {}))
 

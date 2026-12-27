@@ -242,7 +242,7 @@ describe('RuntimeArtifactsPanel', () => {
       fingerprint: 'f2', confirmed: true,
     };
 
-    async function show(more: Record<string, unknown> = {}, language = 'en') {
+    async function show(more: Record<string, unknown> = {}, language: 'en' | 'es' = 'en') {
       const { default: RuntimeArtifactsPanel } = await import('../components/panels/RuntimeArtifactsPanel');
       const { setLanguage } = await import('../i18n');
       await setLanguage(language);

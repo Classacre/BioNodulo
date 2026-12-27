@@ -30,8 +30,9 @@ describe('the node catalogue arriving while the dialog is open', () => {
     return { spec: { ...exportSpec(id), generate } as ExportSpec, generate };
   }
 
-  it('makes the picture again, once per catalogue', async () => {
-    const { spec, generate } = counted('image');
+  // The catalogue also says which inputs take a password.
+  it.each(['image', 'json'] as const)('makes the %s again, once per catalogue', async id => {
+    const { spec, generate } = counted(id);
     const props = { spec, options: DEFAULT_EXPORT_OPTIONS };
     const { result, rerender } = show(props);
     await waitFor(() => expect(result.current.content).toEqual({ kind: 'text', text: 'content 1' }));
@@ -48,8 +49,8 @@ describe('the node catalogue arriving while the dialog is open', () => {
     expect(generate).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['json', 'snakemake'] as const)('does not make %s again', async id => {
-    const { spec, generate } = counted(id);
+  it('does not ask the server for a conversion again', async () => {
+    const { spec, generate } = counted('snakemake');
     const props = { spec, options: DEFAULT_EXPORT_OPTIONS };
     const { result, rerender } = show(props);
     await waitFor(() => expect(result.current.generating).toBe(false));

@@ -1,15 +1,19 @@
 // The formats a workflow can be exported in, one entry each: its file type,
 // how its content is made and how that content becomes the downloaded file.
 // The export dialog shows one tab per entry; Ctrl+S in the local editor
-// downloads the JSON one.
+// downloads the JSON one. No typed password or key is in any of them
+// (withoutPasswords).
 
+import { getDefaultStore } from 'jotai';
 import { apiPost, ApiError } from '../../api/client';
 import i18n from '../../i18n';
+import { nodeCatalogAtom } from '../../state/openTab';
 import type { ObjectInfo, Workflow } from '../../types';
 import { saveToFile } from '../../utils';
 import { embedWorkflowInPngDataUrl } from '../../utils/pngMetadata';
 import { appThumbnailTheme, renderExportPicturePng } from '../../utils/workflowPicture';
 import { zipArchive } from '../../utils/zipArchive';
+import { withoutPasswords } from '../workflow/withoutPasswords';
 import { workflowForFile } from '../workflow/workflowFile';
 import '../../i18n/locales/en-surfaces/exportModal';
 
@@ -28,7 +32,7 @@ export const DEFAULT_EXPORT_OPTIONS: ExportOptions = Object.freeze({ transparent
 
 /** What a format can use besides the workflow and its options. */
 export interface ExportContext {
-  /** The node catalogue, which names and sizes the nodes in the picture. */
+  /** The node catalogue, which names and sizes the nodes in the picture and says which inputs take a password. */
   objectInfo?: ObjectInfo;
   /** Aborted when nobody waits for the content any more. */
   signal?: AbortSignal;
@@ -69,12 +73,15 @@ export function exportErrorMessage(error: unknown): string {
 }
 
 /** The text of a workflow as a JSON file: what the JSON tab shows and what Ctrl+S saves. */
-export function workflowJson(workflow: Workflow): string {
-  return JSON.stringify(workflowForFile(workflow), null, 2);
+export function workflowJson(workflow: Workflow, objectInfo: ObjectInfo): string {
+  return JSON.stringify(workflowForFile(withoutPasswords(workflow, objectInfo).workflow), null, 2);
 }
 
-async function converted(workflow: Workflow, format: string): Promise<ExportContent> {
-  const data = await apiPost<{ content?: string; workflow?: string }>('/workflow/export', { workflow: workflowForFile(workflow), format });
+// The converters put the workflow into what they make, its parameters included.
+async function converted(workflow: Workflow, format: string, objectInfo: ObjectInfo): Promise<ExportContent> {
+  const data = await apiPost<{ content?: string; workflow?: string }>('/workflow/export', {
+    workflow: workflowForFile(withoutPasswords(workflow, objectInfo).workflow), format,
+  });
   return { kind: 'text', text: data.content || data.workflow || '' };
 }
 
@@ -87,7 +94,7 @@ function converter(id: 'snakemake' | 'nextflow' | 'cwl' | 'galaxy', extension: s
     mime: () => mime,
     dependsOn: [],
     wholeWorkflow: false,
-    generate: workflow => converted(workflow, id),
+    generate: (workflow, _options, context) => converted(workflow, id, context?.objectInfo ?? {}),
   };
 }
 
@@ -123,8 +130,9 @@ export const EXPORT_SPECS: readonly ExportSpec[] = [
     extension: () => '.json',
     mime: () => 'application/json',
     dependsOn: [],
+    usesCatalogue: true,
     wholeWorkflow: true,
-    generate: async workflow => ({ kind: 'text', text: workflowJson(workflow) }),
+    generate: async (workflow, _options, context) => ({ kind: 'text', text: workflowJson(workflow, context?.objectInfo ?? {}) }),
   },
   converter('snakemake', '.smk', 'text/plain'),
   converter('nextflow', '.nf', 'text/plain'),
@@ -138,7 +146,7 @@ export const EXPORT_SPECS: readonly ExportSpec[] = [
     mime: options => REFERENCE_FILES[options.references].mime,
     dependsOn: ['references'],
     wholeWorkflow: false,
-    generate: (workflow, options) => converted(workflow, options.references),
+    generate: (workflow, options, context) => converted(workflow, options.references, context?.objectInfo ?? {}),
   },
 ];
 
@@ -164,29 +172,43 @@ function downloadBlob(blob: Blob, filename: string): void {
 
 /**
  * Downloads what a format made and returns the file's name. An image carries
- * the workflow inside it, so it can be imported again; when the workflow
- * cannot be put into it, this throws and nothing is downloaded.
+ * the workflow inside it, without its passwords, so it can be imported again;
+ * when the workflow cannot be put into it, this throws and nothing is downloaded.
  */
-export function downloadExport(spec: ExportSpec, content: ExportContent, workflow: Workflow, options: ExportOptions): string {
+export function downloadExport(
+  spec: ExportSpec, content: ExportContent, workflow: Workflow, options: ExportOptions, objectInfo: ObjectInfo,
+): string {
   const filename = `${exportBaseName(workflow)}${spec.extension(options)}`;
-  if (content.kind === 'image') downloadBlob(embedWorkflowInPngDataUrl(content.dataUrl, workflow), filename);
+  if (content.kind === 'image') downloadBlob(embedWorkflowInPngDataUrl(content.dataUrl, withoutPasswords(workflow, objectInfo).workflow), filename);
   else saveToFile(content.text, filename, spec.mime(options));
   return filename;
 }
 
-/** Downloads the workflow as its JSON file and returns the file's name. */
-export function downloadWorkflowJson(workflow: Workflow): string {
+export interface SavedCopy {
+  filename: string;
+  /** What the person has to know about it: a file is easily taken for a full copy. */
+  note?: string;
+}
+
+const openCatalogue = (): ObjectInfo => getDefaultStore().get(nodeCatalogAtom);
+
+function savedCopy(filename: string, workflows: readonly Workflow[]): SavedCopy {
+  const leftOut = workflows.some(workflow => withoutPasswords(workflow, openCatalogue()).places.length > 0);
+  return { filename, ...(leftOut ? { note: i18n.t('exportModal.savedWithoutPasswords') } : {}) };
+}
+
+/** Downloads the workflow as its JSON file. */
+export function downloadWorkflowJson(workflow: Workflow): SavedCopy {
   const filename = `${exportBaseName(workflow)}.json`;
-  saveToFile(workflowJson(workflow), filename, 'application/json');
-  return filename;
+  saveToFile(workflowJson(workflow, openCatalogue()), filename, 'application/json');
+  return savedCopy(filename, [workflow]);
 }
 
 /**
  * Downloads several workflows as one ZIP of their JSON files (each named as
- * its own download would be; a name used twice gets a number) and returns
- * the archive's name.
+ * its own download would be; a name used twice gets a number).
  */
-export function downloadWorkflowsArchive(workflows: readonly Workflow[]): string {
+export function downloadWorkflowsArchive(workflows: readonly Workflow[]): SavedCopy {
   const encoder = new TextEncoder();
   const used = new Set<string>();
   const files = workflows.map(workflow => {
@@ -194,9 +216,9 @@ export function downloadWorkflowsArchive(workflows: readonly Workflow[]): string
     let name = `${base}.json`;
     for (let copy = 2; used.has(name.toLowerCase()); copy += 1) name = `${base} (${copy}).json`;
     used.add(name.toLowerCase());
-    return { name, data: encoder.encode(workflowJson(workflow)) };
+    return { name, data: encoder.encode(workflowJson(workflow, openCatalogue())) };
   });
   const filename = `${i18n.t('exportModal.archiveFilename')}.zip`;
   downloadBlob(new Blob([zipArchive(files)], { type: 'application/zip' }), filename);
-  return filename;
+  return savedCopy(filename, workflows);
 }

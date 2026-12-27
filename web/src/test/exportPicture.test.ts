@@ -259,7 +259,7 @@ describe('encoding the exported picture', () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
     const image = exportSpec('image').generate(workflow, DEFAULT_EXPORT_OPTIONS, { objectInfo: catalogue });
     images[0].onload!();
-    downloadExport(exportSpec('image'), await image, workflow, DEFAULT_EXPORT_OPTIONS);
+    downloadExport(exportSpec('image'), await image, workflow, DEFAULT_EXPORT_OPTIONS, catalogue);
     const bytes = await new Promise<Uint8Array>(resolve => {
       const reader = new FileReader();
       reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));

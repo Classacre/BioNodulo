@@ -70,7 +70,7 @@ describe('the tab actions', () => {
   });
 
   it('keep the work of a shared tab as a file instead of a save the team\'s row would refuse', async () => {
-    const download = vi.fn(() => 'shared.json');
+    const download = vi.fn(() => ({ filename: 'shared.json', note: 'Passwords were left out' }));
     vi.doMock('../features/export/exportSpecs', () => ({ downloadWorkflowJson: download, downloadWorkflowsArchive: vi.fn() }));
     const success = vi.spyOn(toast, 'success');
     const props = host({ saveStateOf: () => 'unsent' });
@@ -82,7 +82,7 @@ describe('the tab actions', () => {
     expect(props.markSaved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a' }));
     expect(props.saveCloudWorkflowNow).not.toHaveBeenCalled();
     expect(props.retryCloudSave).not.toHaveBeenCalled();
-    expect(success).toHaveBeenCalledOnce();
+    expect(success).toHaveBeenCalledExactlyOnceWith('workflowTabs.savedCopy', { message: 'Passwords were left out' });
     vi.doUnmock('../features/export/exportSpecs');
   });
 

@@ -58,10 +58,15 @@ const viewedOnly = (open: OpenWorkflow, t: TFunction) => (
   collabRoom.current?.canWrite() === false ? open.name || t('common.untitled') : null
 );
 
-/** Says what the person could not know about what just opened: how many nodes were given a place, and beside which shared workflow it opened. */
-function noteOpened(placed: number, beside: string | null): void {
-  if (placed === 0 && beside === null) return;
-  import('./openedNotices').then(unit => unit.showOpenedNotices(placed, beside), notifyCodeLoadFailure);
+/**
+ * Says what the person could not know about what just opened: how many nodes
+ * were given a place, beside which shared workflow it opened, and which
+ * passwords an export left out of it (`brought`: they read *** there).
+ */
+function noteOpened(placed: number, beside: string | null, brought: Workflow | null = null, objectInfo: ObjectInfo = {}): void {
+  const masked = brought && JSON.stringify(brought).includes('***') ? brought : null;
+  if (placed === 0 && beside === null && !masked) return;
+  import('./openedNotices').then(unit => unit.showOpenedNotices(placed, beside, masked, objectInfo), notifyCodeLoadFailure);
 }
 
 export interface TemplateActionsHost {
@@ -233,7 +238,7 @@ export function useTemplateActions({
       nodeCount: wf.nodes?.length ?? 0,
     }, storageScope);
     canvasRef.current?.frameWorkflow(openedId);
-    noteOpened(placed, beside);
+    noteOpened(placed, beside, wf, objectInfo);
     return true;
   }, [
     activeIndex, activeWorkflowId, addWorkflow, collabSessionActive, replaceDocument, t, storageScope, storageOwner, storageOwnerRef,

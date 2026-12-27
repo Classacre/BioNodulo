@@ -219,6 +219,7 @@ const en = {
     copyUrlTooLargeMessage: 'Some chat tools may truncate. Consider exporting instead.',
     copyUrlCopied: 'Share URL copied',
     copyUrlSizeKB: '{{size}} KB',
+    copyUrlWithoutPasswords: '{{size}} KB. Passwords and keys were left out.',
     copyUrlDialogTitle: 'Share URL',
   },
   workflowNaming: {
@@ -870,6 +871,7 @@ const en = {
     },
     field: {
       required: 'Required',
+      enterAgain: 'Enter again',
       useToolDefault: 'Use tool default',
       chooseValue: 'Choose a value',
       none: 'None',
@@ -988,6 +990,7 @@ const en = {
     connectPort: 'Connect {{input}} of {{node}}',
     set: 'Set {{input}}',
     emptyField: '{{input}} is required, but empty',
+    enterAgain: 'Enter {{input}} again: an export left it out',
     locate: 'Locate',
     fix: {
       installEnvironment: 'Install environment',

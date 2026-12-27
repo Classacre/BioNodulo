@@ -198,12 +198,16 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 **What masking does not reach**
 
 - A tool that prints a password prints it, and a person's own view of a log is not masked.
-- A password typed into a field stays in the stored workflow, in its versions, and in an exported picture or JSON file. The picture draws no value, but the
-  file holds the whole workflow.
+- A password typed into a field stays in the stored workflow, in its versions and in its runs. An exported picture, a JSON file and a share address leave it
+  out ([how](secrets.md#what-leaves-the-app)), but not where neither the catalogue nor a name says that it is one: in a command, a script, a prompt, the body of
+  HTTP Request, a note, or a field with a harmless name. File paths stay in all three. Files that an older version exported keep what they hold.
+- A shared session hands the whole workflow to everybody in it, typed passwords included. The share dialog says so.
+- A value that is no password is asked for again as well when its name says otherwise: a member called `key` in a JSON value, or `db_auth_source` of the Beacon2
+  steps.
+- A password in a parameter that a subgraph brought from an import cannot be typed again in the editor, which has no field for such a parameter.
 - **On the screen** a typed key can still be read in the header and query lists of HTTP Request, in the bulk edit of such lists, in a step whose type is not
   installed here, and in the question for a workflow parameter. Two ordinary inputs are hidden although they hold no secret: `db_auth_source` of the Beacon2
   steps and `secret_key` of Notification.
-- Parameters of a run that hold only `***` are not judged by the engine. `desktop_submit_run` refuses them, except in a dry run.
 
 **A password in a text stays readable** when it has one of these forms. They hold for a shell string and for the text inside one argument.
 

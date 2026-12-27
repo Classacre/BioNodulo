@@ -14,7 +14,6 @@ import ExportModal from '../components/modals/ExportModal';
 import InspectorParams from '../features/inspector/InspectorParams';
 import { inspectorSectionsAtom } from '../features/inspector/inspectorState';
 import { valuePreview } from '../features/inspector/WorkflowOutline';
-import { workflowJson } from '../features/export/exportSpecs';
 import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
 import i18n, { setLanguage } from '../i18n';
 import type { InputSpec, NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
@@ -210,7 +209,7 @@ describe('a workflow as text', () => {
     expect(JSON.stringify(workflow)).toBe(before);
   });
 
-  it('is shown like that in the export dialog, which says so, while the file and the copy keep the keys', async () => {
+  it('is shown, copied and downloaded without its keys by the export dialog, which says so', async () => {
     const writeText = vi.fn();
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     render(<ExportModal workflow={workflow} objectInfo={catalogue} onClose={vi.fn()} />);
@@ -218,12 +217,12 @@ describe('a workflow as text', () => {
     const text = await screen.findByRole<HTMLTextAreaElement>('textbox');
     expect(text.value).not.toContain(KEY);
     expect(JSON.parse(text.value).nodes[0].params.key).toBe('results/a.csv');
-    expect(screen.getByText(/The copied text and the downloaded file hold them/)).toBeInTheDocument();
+    expect(screen.getByText(/Passwords and keys are left out: they read \*\*\* and are asked for again/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy to Clipboard' }));
     fireEvent.click(screen.getByRole('button', { name: 'Download .json' }));
-    expect(writeText).toHaveBeenCalledExactlyOnceWith(workflowJson(workflow));
-    expect(saveToFile).toHaveBeenCalledExactlyOnceWith(workflowJson(workflow), 'W.json', 'application/json');
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(text.value);
+    expect(saveToFile).toHaveBeenCalledExactlyOnceWith(text.value, 'W.json', 'application/json');
     vi.unstubAllGlobals();
   });
 
@@ -234,7 +233,7 @@ describe('a workflow as text', () => {
       { headers: { 'X-API-Key': '***', Accept: 'text/csv' } }],
     ['query parameters', { query_params: `{"api_key":"${KEY}","q":"BRCA1"}` },
       { query_params: '{"api_key":"***","q":"BRCA1"}' }],
-  ])('hides the only key of a step in its %s, and says so', async (_name, params, shown) => {
+  ])('hides the only key of a step in its %s, and leaves it out of the export', async (_name, params, shown) => {
     const writeText = vi.fn();
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     const library = normalizeObjectInfo(rawMetadata);
@@ -243,14 +242,13 @@ describe('a workflow as text', () => {
 
     render(<ExportModal workflow={request} objectInfo={library} onClose={vi.fn()} />);
     fireEvent.click(screen.getByRole('tab', { name: 'JSON' }));
-    expect((await screen.findByRole<HTMLTextAreaElement>('textbox')).value).not.toContain(KEY);
-    expect(screen.getByText(/Passwords and keys read \*\*\* here/)).toBeInTheDocument();
+    const text = await screen.findByRole<HTMLTextAreaElement>('textbox');
+    expect(JSON.parse(text.value).nodes[0].params).toEqual({ url: 'https://example.org', ...shown });
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy to Clipboard' }));
     fireEvent.click(screen.getByRole('button', { name: 'Download .json' }));
-    expect(writeText).toHaveBeenCalledExactlyOnceWith(workflowJson(request));
-    expect(saveToFile).toHaveBeenLastCalledWith(workflowJson(request), 'W.json', 'application/json');
-    expect(workflowJson(request)).toContain(KEY);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(text.value);
+    expect(saveToFile).toHaveBeenLastCalledWith(text.value, 'W.json', 'application/json');
     vi.unstubAllGlobals();
   });
 
@@ -259,11 +257,10 @@ describe('a workflow as text', () => {
     expect(hideSecrets(request, normalizeObjectInfo(rawMetadata))).toEqual(request);
   });
 
-  it('has no such sentence without a key', async () => {
+  it('is exported as it is without a key', async () => {
     const plain = workflowOf(step('a', { region: 'eu-west-1' }));
     render(<ExportModal workflow={plain} objectInfo={catalogue} onClose={vi.fn()} />);
     fireEvent.click(screen.getByRole('tab', { name: 'JSON' }));
-    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(workflowJson(plain)));
-    expect(screen.queryByText(/Passwords and keys read/)).toBeNull();
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(JSON.stringify({ ...plain, groups: [] }, null, 2)));
   });
 });
