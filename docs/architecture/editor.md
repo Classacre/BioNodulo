@@ -172,7 +172,9 @@ website has answered. The files of all rows are checked together, and one missin
 
 **Retry repeats a run as it was**, with its stored workflow. So `retryQuestion.ts` compares that with the open workflow first
 and, when they are not the same, asks: repeat the old run, or run the open workflow as it is now. It names the steps and
-settings that differ, never a value.
+settings that differ, never a value. After a run of selected steps both answers run only those steps (`target_nodes` of the
+stored run). A row of a sample sheet is stored with its sample's values, so it always differs from the open workflow; there
+repeating the old run is the highlighted answer.
 
 **A step that is tried again** (`node_retry`) shows on its header which attempt it is, and the console has a line for each
 attempt that failed, with the reason and the wait. The same lines are in the stored log of a run on this computer.

@@ -106,8 +106,9 @@ export function useRunControls(input: RunControlsInput): RunControls {
     const beforeRepeat = async (run: RunRecord) => {
       const { workflow: open, objectInfo: catalogue } = latest.current;
       const answer = await (await import('./retryQuestion')).askBeforeRetry(run, open, catalogue);
-      if (answer !== 'now') return { repeat: answer === 'repeat' };
-      return { repeat: false, startedInstead: (await submitWorkflowRun({ workflow: open, mode: mode() }, host()))[0] };
+      if (answer === null || answer === 'repeat') return { repeat: answer === 'repeat' };
+      const { targetNodes } = answer;
+      return { repeat: false, startedInstead: (await submitWorkflowRun({ workflow: open, mode: mode(), targetNodes }, host()))[0] };
     };
     return {
       beforeRepeat,

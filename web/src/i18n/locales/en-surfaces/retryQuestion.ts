@@ -5,9 +5,12 @@ import { addSurfaceStrings } from '../../surfaceStrings';
 
 export default addSurfaceStrings({
   retryQuestion: {
-    changedTitle: 'The workflow has changed since this run',
-    changedMessage: 'Retry repeats the run of {{time}} with the settings it had then, not with your changes.',
-    changed: 'Changed since:',
+    differsTitle: 'The open workflow is not what this run ran',
+    differsMessage: 'Retry repeats "{{run}}" with the settings it had.',
+    different: 'Different in the open workflow:',
+    selection: 'This was a run of selected steps. Either way only those steps run again, with the steps they need.',
+    selectionGone: 'This was a run of selected steps, and none of them is in the open workflow.',
+    whole: 'Running it as it is now runs the whole workflow.',
     more_one: 'and {{count}} more',
     more_other: 'and {{count}} more',
     otherTitle: 'Repeat a run of another workflow?',
