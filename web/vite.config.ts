@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { resolve } from 'path';
 import { readFileSync } from 'fs';
 import { visualizer } from 'rollup-plugin-visualizer';
+import { LICENSES_FILE, packedLicenses } from './scripts/bundled-licenses.mjs';
 
 // The payloads the editor exchanges with the backend and the website are
 // generated from the backend into the repository's contract/ folder.
@@ -35,6 +36,7 @@ export default defineConfig({
         return html.replaceAll('%APP_VERSION%', appVersion);
       },
     },
+    packedLicenses(__dirname),
     ...(analyze
       ? [
           visualizer({
@@ -51,6 +53,8 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    // The licenses of the bundled packages, for the installer and the hosted editor.
+    license: { fileName: LICENSES_FILE },
     rollupOptions: {
       output: {
         // Cache large runtime libraries separately from application code. The

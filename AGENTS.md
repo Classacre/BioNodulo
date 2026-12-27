@@ -118,8 +118,8 @@ One place for each of these; do not write a second.
 | --- | --- | --- |
 | The contract | `bionodulo/contract`, exported to `contract/` | A copy in `packages/types/src/contract`, written by `node packages/types/scripts/sync-contract.mjs <APP checkout>` |
 | The hosted editor | `web/`, `contract/`, `templates/`, the node index and metadata | SITE `apps/web/scripts/build-editor-spa.sh` builds the released commit |
-| Its server | `main.py`, `server.py`, `bionodulo/`, `templates/`, `pyproject.toml`, `README.md`, `LICENSE` | SITE `infrastructure/docker/Dockerfile.editor-lambda` |
-| The cloud worker | `bionodulo/`, `pixi.toml`, `pixi.lock`, `pyproject.toml`, `templates/data/` | SITE `infrastructure/docker/Dockerfile.worker` |
+| Its server | `main.py`, `server.py`, `bionodulo/`, `templates/`, `pyproject.toml`, `README.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md` | SITE `infrastructure/docker/Dockerfile.editor-lambda` |
+| The cloud worker | `bionodulo/`, `pixi.toml`, `pixi.lock`, `pyproject.toml`, `templates/data/`, `LICENSE`, `THIRD_PARTY_NOTICES.md` | SITE `infrastructure/docker/Dockerfile.worker` |
 | The release | The commit, the version, the catalogue digest | SITE `packages/types/release/app-release.json`, never edited by hand |
 
 Moving or renaming one of these breaks a build in SITE.
@@ -165,6 +165,8 @@ with both commit ids. Otherwise the cloud job ends green without building or pus
 ## 9. Desktop
 
 - The installer ships only what `desktop/scripts/backend-files.mjs` names. A new data file goes on that list.
+- What you add from somebody else (a script, data, a program, an icon) gets its row in `THIRD_PARTY_NOTICES.md` and its text in
+  `bionodulo/licenses/`; `tests/test_third_party_notices.py` asks for both.
 - The editor talks to the shell only through `web/src/desktop/host.ts`, and a shell command needs a line in
   `desktop/src-tauri/src/command_list.rs` and a grant in a capability file ([IPC boundary](desktop/README.md#ipc-boundary)).
 - Every program the shell starts gets `clean_environment`, and every way out goes through `desktop/src-tauri/src/leaving.rs`.

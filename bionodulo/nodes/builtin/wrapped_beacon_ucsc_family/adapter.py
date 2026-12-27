@@ -13,7 +13,6 @@ TOOLS_IUC_GIT_URL = "https://github.com/galaxyproject/tools-iuc.git"
 TOOLS_IUC_GIT_COMMIT = "8eb66da1f6f16fde92688ee6c500d2bcdc924a47"
 
 KENT_GIT_URL = "https://github.com/ucscGenomeBrowser/kent.git"
-KENT_357_GIT_COMMIT = "ee250cad347b57996f7cc1125d4be37f49c7fd06"
 KENT_482_GIT_COMMIT = "e4481bfc920729522f59d98b7fdfd09023e9ce4f"
 KENT_490_GIT_COMMIT = "44cb29b33b2a210b5d5128cf6ab922b7dd3e20e6"
 

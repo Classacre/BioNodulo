@@ -8,7 +8,7 @@ from bionodulo.nodes.builtin.wrapped_beacon_ucsc_family.adapter import (
     GFFCOMPARE_GIT_URL,
     GFFREAD_GIT_COMMIT,
     GFFREAD_GIT_URL,
-    KENT_357_GIT_COMMIT,
+    KENT_482_GIT_COMMIT,
     KENT_GIT_URL,
     pin_contract,
 )
@@ -40,8 +40,8 @@ class GtfToBed12Node(CommandNode):
     CITATION_DOIS = [UCSC_GENOME_BROWSER_CITATION_DOI]
     CITATION_URLS = [f"{DOI_URL}{UCSC_GENOME_BROWSER_CITATION_DOI}"]
     CITATION_TEXT = UCSC_GENOME_BROWSER_CITATION_TEXT
-    VERSION = "357"
-    CACHE_VERSION = "357-nosimple"
+    VERSION = "482"
+    CACHE_VERSION = "482-nosimple"
     SHELL = True
 
     ADVANCED_OPTIONS = ["default", "advanced"]
@@ -214,8 +214,9 @@ class GffReadNode(UnpacksTablesNode):
     CITATION_TEXT = GFFREAD_CITATION_TEXT
     VERSION = "0.12.7"
     CACHE_VERSION = "0.12.7-trackname"
-    # gffread finds no gene in a packed file, writes an empty result and ends with exit code 0.
-    ONLY_UNPACKED = ("input",)
+    # gffread finds no gene in a packed file, writes an empty result and ends with exit code 0. With the index of a packed
+    # genome beside it, it cuts the sequences out of the packed bytes.
+    ONLY_UNPACKED = ("input", "chr_replace", "genome_fasta", "fasta_index_path", "fasta_index")
     SHELL = True
 
     GFF_FORMATS = ["none", "gff", "gtf", "bed"]
@@ -258,6 +259,11 @@ class GffReadNode(UnpacksTablesNode):
     @classmethod
     def _reference_source(cls, inputs: dict[str, Any]) -> str:
         return str(inputs.get("reference_genome_source", "none") or "none")
+
+    @classmethod
+    def takes_for_text(cls, name: str, inputs: dict[str, Any]) -> bool:
+        source = {"genome_fasta": "history", "fasta_index_path": "cached", "fasta_index": "cached"}.get(name)
+        return source in (None, cls._reference_source(inputs))
 
     @classmethod
     def _dupinfo_path(cls, inputs: dict[str, Any]) -> str:
@@ -596,7 +602,7 @@ class GffReadNode(UnpacksTablesNode):
             "hidden": {"output": ("STRING", {})},
         }
 
-class GffCompareNode(CommandNode):
+class GffCompareNode(UnpacksTablesNode):
     """Compare and track GFF/GTF transcript annotations."""
 
     LEGACY_NODE_ID = "gffcompare"
@@ -635,6 +641,13 @@ class GffCompareNode(CommandNode):
     CITATION_TEXT = GFFREAD_CITATION_TEXT
     VERSION = "0.12.10"
     CACHE_VERSION = "0.12.10-options"
+    # gffcompare finds no transcript in a packed annotation and ends with exit code 0: nothing is compared, or everything is
+    # unknown. It looks for repeats, which stand in small letters, in the bytes of a packed genome, also of one that samtools
+    # could index.
+    ONLY_UNPACKED = (
+        "gffinputs", "reference_annotation", "reference_index_path", "reference_index", "ref_genome", "seq_index_path",
+        "seq_index",
+    )
     SHELL = True
     RUN_IN_NODE_OUTPUT_DIR = True
 
@@ -679,6 +692,16 @@ class GffCompareNode(CommandNode):
     @classmethod
     def _seq_source(cls, inputs: dict[str, Any]) -> str:
         return str(inputs.get("seq_source", "history") or "history")
+
+    @classmethod
+    def takes_for_text(cls, name: str, inputs: dict[str, Any]) -> bool:
+        if name == "gffinputs":
+            return True
+        if name in ("ref_genome", "seq_index_path", "seq_index"):
+            used, source = cls._seq_selector(inputs), cls._seq_source(inputs)
+        else:
+            used, source = cls._annotation_selector(inputs), cls._ref_source(inputs)
+        return used == "yes" and source == ("history" if name in ("ref_genome", "reference_annotation") else "cached")
 
     @classmethod
     def _out_prefix(cls, inputs: dict[str, Any]) -> str:
@@ -977,10 +1000,10 @@ class GffCompareNode(CommandNode):
 
 pin_contract(
     [GtfToBed12Node],
-    runtime_version="357",
+    runtime_version="482",
     runtime_git_url=KENT_GIT_URL,
-    runtime_git_commit=KENT_357_GIT_COMMIT,
-    package_constraint="ucsc-gtftogenepred==357; ucsc-genepredtobed==357",
+    runtime_git_commit=KENT_482_GIT_COMMIT,
+    package_constraint="ucsc-gtftogenepred==482; ucsc-genepredtobed==482",
 )
 pin_contract(
     [GffReadNode],

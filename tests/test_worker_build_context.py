@@ -2,10 +2,10 @@
 
 The worker image (Dockerfile.worker in the website repository) is the only
 image built with this repository root as its context. It copies pixi.toml,
-pixi.lock, pyproject.toml, bionodulo/ and templates/data/, and recomputes the
-catalogue digest from the node manifests inside bionodulo/. Everything else
-must stay out: local environments and caches, the editor's bio.tools database,
-and source the worker never runs.
+pixi.lock, pyproject.toml, bionodulo/, templates/data/, LICENSE and
+THIRD_PARTY_NOTICES.md, and recomputes the catalogue digest from the node
+manifests inside bionodulo/. Everything else must stay out: local environments
+and caches, the editor's bio.tools database, and source the worker never runs.
 
 The rules are evaluated the way Docker evaluates them (the matcher below
 follows moby's patternmatcher), so the test checks what a build would admit,
@@ -119,6 +119,11 @@ def _template_data_file() -> str:
         "bionodulo/nodes/node_metadata.json",
         "bionodulo/nodes/generated/semantic_contracts.json",
         "bionodulo/nodes/generated/catalog.lock.json",
+        # The image passes the work of others on, so it carries their terms.
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.md",
+        "bionodulo/licenses/tools-iuc.txt",
+        "bionodulo/licenses/python/openssl-3.txt",
     ],
 )
 def test_what_the_worker_copies_is_admitted(path: str) -> None:

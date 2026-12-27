@@ -95,7 +95,7 @@
     "finding": "N0621",
     "node": "gtftobed12",
     "why": "gtfToGenePred -simple writes no genes, so the BED12 was empty and the run succeeded.",
-    "source": "https://github.com/ucscGenomeBrowser/kent/blob/ee250cad347b57996f7cc1125d4be37f49c7fd06/src/hg/utils/gtfToGenePred/gtfToGenePred.c",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/hg/utils/gtfToGenePred/gtfToGenePred.c",
     "inputs": {
       "gtf_file": "{tmp}/genes.gtf",
       "advanced_options_selector": "advanced",
@@ -107,7 +107,7 @@
     "finding": "N0627",
     "node": "gtftobed12",
     "why": "A switch set without advanced options was dropped without a word.",
-    "source": "https://github.com/ucscGenomeBrowser/kent/blob/ee250cad347b57996f7cc1125d4be37f49c7fd06/src/hg/utils/gtfToGenePred/gtfToGenePred.c",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/hg/utils/gtfToGenePred/gtfToGenePred.c",
     "inputs": {
       "gtf_file": "{tmp}/genes.gtf",
       "allErrors": true
@@ -118,7 +118,7 @@
     "finding": "N0627",
     "node": "gtftobed12",
     "why": "infoOut set without advanced options wrote no table and said nothing.",
-    "source": "https://github.com/ucscGenomeBrowser/kent/blob/ee250cad347b57996f7cc1125d4be37f49c7fd06/src/hg/utils/gtfToGenePred/gtfToGenePred.c",
+    "source": "https://github.com/ucscGenomeBrowser/kent/blob/e4481bfc920729522f59d98b7fdfd09023e9ce4f/src/hg/utils/gtfToGenePred/gtfToGenePred.c",
     "inputs": {
       "gtf_file": "{tmp}/genes.gtf",
       "infoOut": true
