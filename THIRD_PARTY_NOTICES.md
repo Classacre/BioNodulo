@@ -90,7 +90,6 @@ These helper scripts are BioNodulo's own: `beacon2_findings_to_json.py`, `canoni
 | `data/glori/` | Gene Expression Omnibus, sample GSM6432590 of series GSE210563, by the Yi Lab, Peking University (PMID 36302990). NCBI itself places no restrictions on the use or distribution of the data |
 | `data/egfp_u55762.fasta`, `data/insulin_nm000207.fasta`, `data/il12b_nm002187.fasta`, `data/luc_m15077.fasta`, `data/rbd_nc045512_22517_23185.fasta`, `data/wt1_nm000378.fasta` | NCBI records U55762, NM_000207, NM_002187, M15077, NC_045512 and NM_000378, with headers by BioNodulo. NCBI places no restrictions on the use or distribution of GenBank data |
 | `templates/data/mirna_seeds_hsa_top20.tsv` | Names and seeds after [miRBase](https://mirbase.org), public domain |
-| `data/constructs.tsv`, `data/samples.csv` | The repository [barnalab/persist](https://github.com/barnalab/persist), for the GEO series GSE173083. See [Not settled](#not-settled) |
 | `data/hsapiens_codon_usage.tsv` | The [Codon Usage Database](https://www.kazusa.or.jp/codon/) of the Kazusa DNA Research Institute. See [Not settled](#not-settled) |
 
 These example data are BioNodulo's own: `templates/data/smoke/`, `templates/data/deseq2_gene_sets.json` and
@@ -99,7 +98,6 @@ These example data are BioNodulo's own: `templates/data/smoke/`, `templates/data
 
 ## Not settled
 
-- **PERSIST tables** (`data/constructs.tsv`, `data/samples.csv`): their repository names no license.
 - **Codon table** (`data/hsapiens_codon_usage.tsv`, and the same numbers in the codon design steps): the Kazusa institute
   does not allow its contents to be copied without permission, and none is on record here.
 - **OpenVaccine data**: the file is the one of the GitHub repository under the MIT License; the Kaggle page of the same
@@ -118,6 +116,9 @@ These are not in the installer. They come from their own servers, under their ow
 - the Microsoft Edge WebView2 Runtime, from Microsoft, when Windows does not have it;
 - Pixi, and the tools of a workflow, when a run needs them;
 - an Ubuntu image, for local execution on Windows;
+- the two PERSIST tables of the ROBUST Designer template (the construct panel and the sample sheet), from the repository
+  [barnalab/persist](https://github.com/barnalab/persist) for the GEO series GSE173083, when a run needs them. That
+  repository names no license, so the app does not pass the files on;
 - example data of the templates, from the servers of their publishers (`bionodulo/manager/example_data.py` names each address).
   The airway example comes from [bioconnector/workshops](https://github.com/bioconnector/workshops) under CC BY-NC-SA 4.0, which
   does not permit commercial use;

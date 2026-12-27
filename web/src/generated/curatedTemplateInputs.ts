@@ -8,6 +8,7 @@ export const CURATED_TEMPLATE_INPUTS: readonly string[] = [
   "file:examples/data/deseq2/sample_info.csv",
   "file:examples/data/metabolomics/sample.mzML",
   "file:examples/data/metabolomics/sample_2.mzML",
+  "file:examples/data/mrna_design/constructs.tsv",
   "file:examples/data/proteomics/sample.mzML",
   "file:examples/data/proteomics/target_decoy.fasta",
   "file:templates/data/accession_manifest.tsv",
