@@ -84,6 +84,13 @@ export async function askRoomRole(workflowId: string, host: CollabHost | null): 
 }
 
 /**
+ * Rooms without a link of this browser that a stop could not ask the backend
+ * about, with their names. Leaving closed them here, so only this names them
+ * when the person tries again.
+ */
+let unasked: ReadonlyMap<string, string> = new Map();
+
+/**
  * A room on the app's own backend. The host creates it and hands out a link
  * through a public tunnel when one can be had; a guest joins with the
  * invitation the link carries.
@@ -159,22 +166,24 @@ export const localRoomTransport: SessionTransport = {
     // every workflow a link was made for, also when its tab is closed.
     if (endedByHost) return [];
     const shared = sharedHere();
-    const hosted = [...new Set([...shell.hostedRooms(), ...shared.keys()])].filter(id => ROOM_ID.test(id));
+    const hosted = [...new Set([...shell.hostedRooms(), ...shared.keys(), ...unasked.keys()])].filter(id => ROOM_ID.test(id));
     if (hosted.length === 0) return [];
-    let ended: ReadonlySet<string> = new Set();
+    const openNames = getDefaultStore().get(openWorkflowNamesAtom);
+    const names = new Map(hosted.map(id => [id, shared.get(id) || openNames[id] || unasked.get(id) || i18n.t('common.untitled')]));
+    let ended: ReadonlySet<string>;
     try {
       const answer = await apiPost<{ ended?: string[] }>('/api/collab/rooms/end', { workflow_ids: hosted }, { collabHost: null });
       ended = new Set(answer.ended);
     } catch (err) {
       logError('collab.room.end', err);
+      unasked = new Map([...names].filter(([id]) => !shared.has(id)));
+      return [...names.values()];
     }
+    unasked = new Map();
     noteEnded(ended);
-    return hosted.filter(id => !ended.has(id)).map(id => {
-      const name = shared.get(id) || getDefaultStore().get(openWorkflowNamesAtom)[id] || '';
-      // The next stop names it again.
-      noteShared(id, name);
-      return name || i18n.t('common.untitled');
-    });
+    // A room the backend left alone that no link was made for here is somebody
+    // else's: a guest of several rooms is known as one in the last of them only.
+    return hosted.filter(id => shared.has(id) && !ended.has(id)).map(id => names.get(id)!);
   },
 };
 

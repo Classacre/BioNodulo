@@ -42,15 +42,20 @@ that lets somebody in. For each room it names, `POST /api/collab/rooms/end`
 2. takes back every role that came from a link, also one the host changed meanwhile. A role given to a person by name
    (`POST /api/collab/share`, `given_role` in the table of shares) stays, or comes back if a link had raised it;
 3. begins a new session, so nobody but the host sees the versions made until then;
-4. closes the sockets of everybody else with 4410.
+4. closes every socket of everybody else with 4410. A page keeps its session id when it connects again, so several sockets can have the
+   same one: `PresenceManager` keeps them all, and only its roster shows a session id once.
 
 - **Which rooms:** those that are open in the editor, and every workflow this browser made a link for and has not ended
   (`web/src/collab/sharedHere.ts`). That list outlives the tab and the page, and the windows of one browser share it: a stop in one ends
   what the other shares.
 - **Who may end one:** each sign-in of the host has a new id, so the id that opened the room is not asked for. Whoever reaches the app
   itself may end it, on this computer also when the sign-in has run out. A guest may not, whether through the tunnel or with a guest's token.
-- **What was not ended:** the answer names the rooms that were. The editor compares, says which workflow is still shared, and
-  offers to try again.
+  Without the app's own tunnel (`BIONODULO_PUBLIC_URL`, a reverse proxy) guests hold ordinary tokens. There a guest is who has a role in the
+  room other than the owner's, or had one that the host took away. Such a guest's editor may name a room of the host when it leaves, because it
+  knows the role in the last joined room only. The backend leaves that room alone. A page opened as localhost counts as the host's, so a proxy
+  that rewrites `Host` has to send `X-Forwarded-Host`.
+- **What was not ended:** the answer names the rooms that were. The editor compares those it made a link for, says which workflow is
+  still shared, and offers to try again. Without an answer it names every room it asked about.
 - **After a start of the app** all links are dead, but roles stand in `collab.db`. The first link made for a workflow then begins a
   session as well: roles from an earlier link go, except those of people who are in the room at that moment.
 

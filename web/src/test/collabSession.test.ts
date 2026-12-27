@@ -5,6 +5,7 @@ import { getCollabHost } from '../api/remoteBase';
 import { setAuthSession, setAuthUser, getToken } from '../auth/authStorage';
 import { collabSessionReducer, useCollabSession, type CollabSessionEvent } from '../collab/session/useCollabSession';
 import { cloudInviteTransport, localRoomTransport, type SessionShell } from '../collab/session/transports';
+import { noteShared } from '../collab/sharedHere';
 import { CLOUD_HOST } from '../collab/shareLinks';
 import { activeModalAtom } from '../features/modals/modalRegistry';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
@@ -247,6 +248,26 @@ describe('the end of a session on the local transport', () => {
     api.apiPost.mockRejectedValue(new api.ApiError('expired', 401, 'Unauthorized', null));
     expect(await localRoomTransport.leave(host.shell, { endedByHost: false })).toEqual(['Name of wf-b']);
     expect(named()).toEqual([['wf-a', 'wf-b'], ['wf-b']]);
+  });
+
+  it('names no room of somebody else that the backend left alone, also when the first request failed', async () => {
+    // A guest of two rooms: the editor takes the one joined first for their own.
+    const guest = editor();
+    guest.hostedRooms.mockReturnValue(['wf-theirs']);
+    store.set(openWorkflowNamesAtom, { 'wf-theirs': 'Theirs' });
+    api.apiPost.mockResolvedValue({ ended: [] });
+    expect(await localRoomTransport.leave(guest.shell, { endedByHost: false })).toEqual([]);
+
+    // Without an answer nobody knows whose it is, so the next try names it too, although its tab is out of the room.
+    api.apiPost.mockRejectedValue(new Error('No answer'));
+    expect(await localRoomTransport.leave(guest.shell, { endedByHost: false })).toEqual(['Theirs']);
+    guest.hostedRooms.mockReturnValue([]);
+    api.apiPost.mockResolvedValue({ ended: [] });
+    expect(await localRoomTransport.leave(guest.shell, { endedByHost: false })).toEqual([]);
+    expect(named()).toEqual([['wf-theirs'], ['wf-theirs'], ['wf-theirs']]);
+    // Answered is settled.
+    expect(await localRoomTransport.leave(guest.shell, { endedByHost: false })).toEqual([]);
+    expect(named()).toHaveLength(3);
   });
 
   it('leaves out an id no room can have, for which the backend would refuse the whole request', async () => {
@@ -585,6 +606,7 @@ describe('a session in the editor', () => {
     store.set(authUserAtom, signedIn);
     const host = editor();
     host.hostedRooms.mockReturnValue(['wf-open']);
+    noteShared('wf-open', 'Open');
     store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', invite: { workflowId: 'wf-open', inviteToken: 'own' }, shared: ['wf-open'] });
     mount(localRoomTransport, host);
     store.set(openWorkflowNamesAtom, { 'wf-open': 'Open' });

@@ -526,10 +526,7 @@ async def yjs_websocket(
         logger.warning("Yjs WS error: workflow=%s user=%s exc=%s", workflow_id, effective_user_id, exc)
     finally:
         rate_limiter.reset(websocket)
-        presence_manager.unregister(
-            workflow_id,
-            str(getattr(websocket.state, "yjs_presence", {}).get("session_id", "")),
-        )
+        presence_manager.unregister(workflow_id, websocket)
         remaining = _room_connections.get(workflow_id, 1) - 1
         if remaining > 0:
             _room_connections[workflow_id] = remaining

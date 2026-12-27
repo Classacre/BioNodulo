@@ -7,12 +7,15 @@ app is closed, so what a guest may reach has to end with the session itself.
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from collections.abc import Iterator
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import pycrdt
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -25,6 +28,8 @@ from bionodulo.workflow import versions
 WF = "wf-1"
 VERSIONS = f"/api/collab/workflows/{WF}/versions"
 SNAPSHOT = f"/api/collab/workflows/{WF}/snapshot"
+# The room's answer to a request for its state (sync message, step 2).
+SYNC_ANSWER = b"\x00\x01"
 TUNNEL_HOST = "quiet-river.trycloudflare.com"
 TUNNEL = {"cf-connecting-ip": "203.0.113.7", "Host": TUNNEL_HOST}
 THIS_COMPUTER = {"Host": "127.0.0.1:8000"}
@@ -103,8 +108,10 @@ class Person:
     def stop(self, *workflow_ids: str) -> Any:
         return self.call("POST", "/api/collab/rooms/end", {"workflow_ids": list(workflow_ids or (WF,))}).json()
 
-    def socket(self) -> Any:
-        return self.client.websocket_connect(f"/ws/collab/{WF}?token={self.token}&client=y-websocket", headers=self.through)
+    def socket(self, session_id: str = "") -> Any:
+        """The room's socket. An editor names one session id for the life of its page, also when it connects again."""
+        url = f"/ws/collab/{WF}?token={self.token}&client=y-websocket&session_id={session_id}"
+        return self.client.websocket_connect(url, headers=self.through)
 
     def socket_closes_with(self) -> int | None:
         """The close code the room's socket answers with; None when it serves the room."""
@@ -126,6 +133,16 @@ def _guest(client: TestClient, name: str, invite: str) -> Person:
 def _workflow(password: str) -> dict[str, Any]:
     step = {"id": "a", "type": "x", "position": [0, 0], "params": {"password": password}}
     return {"workflow": {"name": "W", "nodes": [step], "edges": []}}
+
+
+def _close_code(ws: Any) -> int:
+    """The code an open socket is closed with. It asks for the room's state first, so one that is served answers and fails here."""
+    ws.send_bytes(pycrdt.create_sync_message(pycrdt.Doc()))
+    with pytest.raises(WebSocketDisconnect) as closed:
+        while (message := ws.receive_bytes())[:2] != SYNC_ANSWER:
+            pass
+        pytest.fail(f"The socket is still served: {message[:20]!r}")
+    return closed.value.code
 
 
 def _roles(client: TestClient) -> dict[str, str]:
@@ -200,6 +217,58 @@ def test_a_socket_that_opens_while_the_session_ends_is_not_served(client: TestCl
 
     monkeypatch.setattr(WebSocket, "accept", ended_meanwhile)
     assert alice.socket_closes_with() == 4403
+
+
+def test_a_guest_whose_page_connected_again_is_put_out(client: TestClient) -> None:
+    """The app notices that the dropped connection is gone only after the page has opened the next one."""
+    host = Person(client, "Host")
+    alice = _guest(client, "Alice", host.link())
+    presence = app_state_from_app(client.app).presence_manager
+    with ExitStack() as dropped:
+        dropped.enter_context(alice.socket("page")).receive_bytes()
+        with alice.socket("page") as live:
+            live.receive_bytes()
+            dropped.close()
+            assert [user["session_id"] for user in presence.users(WF)] == ["page"]
+            assert host.stop() == {"ended": [WF]}
+            assert _close_code(live) == 4410
+    assert presence.users(WF) == []
+
+
+def test_every_socket_of_a_guest_is_closed_also_when_they_name_one_session_id(client: TestClient) -> None:
+    host = Person(client, "Host")
+    alice = _guest(client, "Alice", host.link())
+    presence = app_state_from_app(client.app).presence_manager
+    with alice.socket("page") as first, alice.socket("page") as second:
+        first.receive_bytes()
+        second.receive_bytes()
+        assert len(presence.users(WF)) == 1
+        assert host.stop() == {"ended": [WF]}
+        assert (_close_code(first), _close_code(second)) == (4410, 4410)
+
+
+def test_a_socket_that_takes_long_to_close_keeps_no_other_one_open(client: TestClient) -> None:
+    """A connection that dropped answers the close only after seconds, or never."""
+    host = Person(client, "Host")
+    alice, bob = _guest(client, "Alice", host.link()), _guest(client, "Bob", host.link())
+    presence = app_state_from_app(client.app).presence_manager
+    other_closed = asyncio.Event()
+
+    class Dropped:
+        async def close(self, **_how: Any) -> None:
+            await asyncio.wait_for(other_closed.wait(), timeout=5)
+            answered.append("dropped")
+
+    class Live:
+        async def close(self, **_how: Any) -> None:
+            other_closed.set()
+            answered.append("live")
+
+    answered: list[str] = []
+    presence.register(WF, {"session_id": "a", "user_id": alice.id}, socket=Dropped())
+    presence.register(WF, {"session_id": "b", "user_id": bob.id}, socket=Live())
+    host.stop()
+    assert answered == ["live", "dropped"]
 
 
 def test_a_role_given_by_name_stays(client: TestClient) -> None:
@@ -369,6 +438,42 @@ def test_a_guest_ends_nothing_also_when_not_through_the_tunnel(client: TestClien
     answer = client.post("/api/collab/rooms/end", headers=direct, json={"workflow_ids": [WF]})
     assert answer.json() == {"ended": []}
     assert alice.join(invite).status_code == 200
+
+
+def test_a_guest_without_the_apps_own_tunnel_ends_no_session(client: TestClient) -> None:
+    """Under an address of the operator's own a guest holds an ordinary sign-in.
+
+    The editor of a guest of two rooms names the one joined first when it
+    leaves: it knows its role in the last one only.
+    """
+    client.app.state.collab_tunnel_process = None  # type: ignore[attr-defined]
+    host = Person(client, "Host")
+    invites = {workflow_id: host.link(workflow_id=workflow_id) for workflow_id in (WF, "wf-2")}
+    bob, removed = Person(client, "Bob"), Person(client, "Removed")
+    for guest in (bob, removed):
+        for workflow_id, invite in invites.items():
+            assert guest.join(invite, workflow_id).status_code == 200
+    share = next(item for item in host.call("GET", f"/api/collab/shares/{WF}").json()["shares"] if item["user_id"] == removed.id)
+    assert host.call("DELETE", f"/api/collab/share/{share['id']}").json() == {"status": "revoked"}
+    with bob.socket() as ws:
+        for guest in (bob, removed):
+            assert guest.stop(WF, "wf-2") == {"ended": []}
+        for workflow_id, invite in invites.items():
+            assert Person(client, "Next guest").join(invite, workflow_id).status_code == 200
+        # The host's next sign-in has a new id and no role. It ends both, as before.
+        assert Person(client, "Host").stop(WF, "wf-2") == {"ended": [WF, "wf-2"]}
+        assert _close_code(ws) == 4410
+    assert bob.join(invites[WF]).status_code == 403
+
+
+def test_the_host_on_this_computer_ends_a_session_also_after_following_the_own_link(client: TestClient) -> None:
+    host = Person(client, "Host")
+    invite = host.link()
+    again = Person(client, "Host")
+    assert again.join(invite).json()["role"] == "editor"
+    assert again.stop() == {"ended": []}
+    again.headers = {**THIS_COMPUTER, **again.headers}
+    assert again.stop() == {"ended": [WF]}
 
 
 def test_the_other_window_of_the_host_is_not_told_that_the_host_ended_it(client: TestClient) -> None:
