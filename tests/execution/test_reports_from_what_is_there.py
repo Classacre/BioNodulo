@@ -106,6 +106,9 @@ def _nothing_seen() -> None:
 
 def _node(node_id: str, node_type: str, title: str = "", *flags: str, **params: Any) -> dict[str, Any]:
     ui = {**({"title": title} if title else {}), **dict.fromkeys(flags, True)}
+    if node_type in ("table", "tables"):
+        # Two steps with the same values share one stored result.
+        params = {"word": node_id, **params}
     return {"id": node_id, "type": node_type, "position": [0, 0], "params": params, "ui": ui}
 
 
