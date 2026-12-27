@@ -126,7 +126,7 @@ describe('check-bundle-size', () => {
     expect(externalRequestProblems('<script src="//cdn.example.com/x.js"></script>', [])).toHaveLength(1);
     expect(externalRequestProblems('<script type="module" src="./assets/index-AAAAAAAA.js"></script>', [])).toEqual([]);
     // The fonts the app serves itself.
-    expect(externalRequestProblems('', [['index.css', "@font-face{src:url('/fonts/inter-latin.woff2') format('woff2')}"]])).toEqual([]);
+    expect(externalRequestProblems('', [['index.css', "@font-face{src:url(./inter-latin-AAAAAAAA.woff2) format('woff2')}"]])).toEqual([]);
     expect(externalRequestProblems('', [['index.css', "@import url('https://fonts.googleapis.com/css2?family=Inter');body{}"]]))
       .toEqual(['index.css imports https://fonts.googleapis.com/css2?family=Inter']);
   });

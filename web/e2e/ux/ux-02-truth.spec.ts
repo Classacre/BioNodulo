@@ -411,10 +411,15 @@ test.describe('the editor does not lie or jump', () => {
     const html = await (await page.request.get('/')).text();
     expect(html).not.toMatch(/fonts\.(?:googleapis|gstatic)\.com/);
     expect(asked.filter(url => /fonts\.(?:googleapis|gstatic)\.com/.test(url))).toEqual([]);
-    // The browser really loaded a font of the app: its own file answered.
-    const loaded = await page.evaluate(() => performance.getEntriesByType('resource')
-      .map(entry => entry.name).filter(name => name.includes('/fonts/')));
-    expect(loaded.some(name => name.endsWith('.woff2'))).toBe(true);
-    await expect.poll(() => page.evaluate(() => document.fonts.check('13px Inter'))).toBe(true);
+    // The browser could read what the app answered. document.fonts.check says
+    // true for a font that failed to load as well, so ask each face instead: a
+    // subset the page does not write in stays 'unloaded', and none is 'error'.
+    const faces = () => page.evaluate(() => [...document.fonts]
+      .map(face => `${face.family.replace(/["']/g, '')} ${face.status}`));
+    await expect.poll(faces).toEqual(expect.arrayContaining(['Inter loaded', 'JetBrains Mono loaded']));
+    expect((await faces()).filter(face => face.endsWith(' error'))).toEqual([]);
+    const fonts = asked.map(url => new URL(url).pathname).filter(path => path.endsWith('.woff2'));
+    expect(fonts.length).toBeGreaterThan(0);
+    expect(fonts.filter(path => !path.includes('/assets/'))).toEqual([]);
   });
 });

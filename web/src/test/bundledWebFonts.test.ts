@@ -1,7 +1,7 @@
 // The editor serves its own fonts: nothing it loads asks a font host of
 // Google, and every file a @font-face names is in the app.
-import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
@@ -26,13 +26,34 @@ function sources(): string[] {
 }
 
 describe('the fonts the editor ships', () => {
-  it('is what web/public/fonts holds', () => {
-    expect(readdirSync(join(web, 'public/fonts')).sort()).toEqual([...FONT_FILES].sort());
+  it('is what web/src/assets/fonts holds', () => {
+    expect(readdirSync(join(web, 'src/assets/fonts')).sort()).toEqual([...FONT_FILES].sort());
+  });
+
+  // The backend answers any other folder of the build with the editor page, and
+  // a collaboration tunnel refuses it: only what Vite puts into dist/assets
+  // arrives. Vite puts a file there when a stylesheet names it by a relative
+  // address, and copies web/public as it is.
+  it('reaches the build as files of dist/assets', () => {
+    const styles = sources().filter(path => path.endsWith('.css'));
+    const faces = styles.flatMap(path => [...read(path).matchAll(/@font-face\s*{[^}]*}/g)].map(([rule]) => ({ path, rule })));
+    expect(faces).toHaveLength(FONT_FILES.length);
+
+    const named = faces.flatMap(({ path, rule }) =>
+      [...rule.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)].map(([, address]) => {
+        expect(address).toMatch(/^\.\.?\//);
+        const file = resolve(web, dirname(path), address);
+        expect(statSync(file).isFile()).toBe(true);
+        return relative(join(web, 'src'), file).replace(/\\/g, '/');
+      }));
+    expect(named.sort()).toEqual(FONT_FILES.map(file => `assets/fonts/${file}`).sort());
+    const copied = readdirSync(join(web, 'public'), { recursive: true, encoding: 'utf8' });
+    expect(copied.filter(path => /\.(?:woff2?|ttf|otf)$/i.test(path))).toEqual([]);
   });
 
   it('declares every file with its weights and its subset', () => {
     for (const file of FONT_FILES) {
-      expect(RESET).toContain(`url('/fonts/${file}') format('woff2')`);
+      expect(RESET).toContain(`url('../assets/fonts/${file}') format('woff2')`);
     }
     // The variable fonts cover the weights the editor asks for: 300 to 800 for
     // Inter (reset.css, the panels) and 400 to 500 for JetBrains Mono.

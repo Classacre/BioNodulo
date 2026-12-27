@@ -12,7 +12,7 @@
 //   (b) the graph's JavaScript is larger than BUDGET_BYTES, or
 //   (c) index.html or a stylesheet it links asks another origin for anything.
 //       Such a request holds back the first paint and tells that host who is
-//       starting the editor; the web fonts travel with the app (web/public/fonts).
+//       starting the editor; the web fonts travel with the app (web/src/assets/fonts).
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
