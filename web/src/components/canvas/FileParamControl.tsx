@@ -19,6 +19,11 @@ export function isFileParamSpec(spec: InputSpec): boolean {
   return spec.type === 'STRING' && (Boolean(spec.accept) || spec.directory === true);
 }
 
+/** A path as it was typed or pasted: "Copy as path" of Windows puts it in quotes, which are no part of it. */
+export function typedPath(text: string): string {
+  return /^\s*"([^"]+)"\s*$/.exec(text)?.[1] ?? text;
+}
+
 function carriesWorkspaceFile(event: DragEvent): boolean {
   return Array.from(event.dataTransfer.types).includes(WORKSPACE_FILE_DRAG);
 }

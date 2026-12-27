@@ -44,7 +44,7 @@ import {
 } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
 import { isBlankValue, requiredParamUnset, severalText, stepNumber, validateNumber, validateSeveral } from '../../utils/paramValidation';
-import FileParamControl, { isFileParamSpec } from './FileParamControl';
+import FileParamControl, { isFileParamSpec, typedPath } from './FileParamControl';
 import { labelOnOwnRow, useParamField } from './paramField';
 import SecretField from './SecretField';
 
@@ -393,8 +393,12 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
 
   // Multiline strings need a textarea: text inputs strip line breaks even when
   // the user only focuses the field.
-  const textValue = (target: HTMLInputElement | HTMLTextAreaElement) => (
-    optional && spec.default !== '' && target.value === '' ? undefined : target.value);
+  const textValue = (target: HTMLInputElement | HTMLTextAreaElement) => {
+    const text = isFileParamSpec(spec) ? typedPath(target.value) : target.value;
+    // Shown without its quotes also where the stored path is the same one.
+    if (text !== target.value) setLocal(text);
+    return optional && spec.default !== '' && text === '' ? undefined : text;
+  };
   const stringProps = {
     ...requiredProps,
     ...invalidProps,

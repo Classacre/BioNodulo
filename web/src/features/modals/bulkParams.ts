@@ -10,6 +10,7 @@
 // link, so a value given here would be ignored without a word.
 import type { TFunction } from 'i18next';
 import { nodeMeta } from '../../components/canvas/model/toGraphNode';
+import { isFileParamSpec, typedPath } from '../../components/canvas/FileParamControl';
 import { fieldErrorText, type FieldError } from '../../components/canvas/paramField';
 import type { InputSpec, NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../../types';
 import { gathersLinks } from '../../utils/inputLinks';
@@ -171,7 +172,7 @@ export function typedValue(field: BulkField, text: string, alongside: Record<str
     if (!free) return { error: 'not-a-choice' };
   }
   if (type === 'JSON') return optional && isBlankValue(text) ? { value: undefined } : jsonValue(text);
-  let one = text;
+  let one = spec && isFileParamSpec(spec) ? typedPath(text) : text;
   if (spec && gathersLinks(spec)) {
     const several = validateSeveral(text, spec);
     if ('error' in several || typeof several.value !== 'string') return several;

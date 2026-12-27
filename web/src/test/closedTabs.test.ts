@@ -10,6 +10,7 @@ import type { OpenWorkflow } from '../features/workflow/openWorkflow';
 import type { TabSaveState } from '../features/workflow/saveState';
 import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
+import { setRuns } from '../state/runs';
 import type { BrowserStorageScope } from '../utils/browserStorageScope';
 import '../i18n';
 
@@ -221,8 +222,25 @@ describe('closing tabs', () => {
     expect(getNotificationsSnapshot()).toEqual([]);
   });
 
-  it('closes a single tab without a toast', async () => {
+  it('says that a tab with work in it closed, that its run goes on, and reopens it at its place', async () => {
     const editor = host([workflow('a'), workflow('b')], freshScope());
+    setRuns([{ run_id: 'r', workflow_id: 'a', status: 'running', workflow_name: 'Flow a', node_statuses: [], node_outputs: {}, execution_plan: [], previews: {}, artifacts: {} }]);
+    await closeWorkflowTabs(['a'], editor);
+    const [notice, ...others] = getNotificationsSnapshot();
+    expect(others).toEqual([]);
+    expect(notice).toMatchObject({ title: '“Flow a” is closed', message: 'Its run goes on.' });
+    expect(notice.actions.map(action => action.label)).toEqual(['Reopen']);
+    notice.actions[0].onClick(notice.id);
+    expect(editor.open.map(wf => wf.id)).toEqual(['a', 'b']);
+    // Another workflow's run is not this one's.
+    dismissAllNotifications();
+    await closeWorkflowTabs(['b'], editor);
+    expect(getNotificationsSnapshot()[0].message).toBeUndefined();
+    setRuns([]);
+  });
+
+  it('closes a blank tab that nobody touched without a word, also a numbered one', async () => {
+    const editor = host([{ ...workflow('a', 0), name: 'Untitled (2)' }, workflow('b')], freshScope());
     await closeWorkflowTabs(['a'], editor);
     expect(getNotificationsSnapshot()).toEqual([]);
   });

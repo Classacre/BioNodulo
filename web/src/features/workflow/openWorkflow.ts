@@ -5,6 +5,7 @@ import { inLinkOrder } from '../../utils/inputLinks';
 import { logError } from '../../state/logging';
 import { usableEdges, withEdgeIds, withReadableLinks } from '../../utils/workflowEdges';
 import { createWorkflowId } from '../../utils/workflowId';
+import { hasNewTabName } from '../../utils/workflowNaming';
 import { framesFromLegacyGroups } from './legacyGroups';
 import { placeNodes } from './placeNodes';
 
@@ -111,7 +112,7 @@ export function isSubstantiveDraft(wf: Workflow): boolean {
   const holds = (value: object | undefined) => Boolean(value) && Object.keys(value!).length > 0;
   return Boolean(wf.cloudPending || wf.nodes?.length || wf.edges?.length
     || wf.parameters?.length || wf.comments?.length || holds(wf.environment) || holds(wf.dependencies)
-    || holds(wf.outputs) || wf.description?.trim() || wf.name !== i18n.t('common.untitled'));
+    || holds(wf.outputs) || wf.description?.trim() || !hasNewTabName(wf.name));
 }
 
 export function createRequestId(): string {
