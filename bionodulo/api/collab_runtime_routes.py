@@ -80,6 +80,21 @@ def _revoked_invitees(request: Request) -> set[tuple[str, str]]:
     return revoked
 
 
+def _standing_roles(request: Request) -> dict[tuple[str, str], str]:
+    """The most a link may give a person, by ``(workflow_id, user_id)``.
+
+    Somebody the host lowered, or let in again after a removal, holds the role
+    the host gave them until the host gives another one: an invite link does
+    not raise it, also not a link of a later session. Everybody else gets the
+    role of the link. Kept in memory for as long as :func:`_revoked_invitees`.
+    """
+    standing = getattr(request.app.state, "collab_standing_roles", None)
+    if standing is None:
+        standing = {}
+        request.app.state.collab_standing_roles = standing
+    return standing
+
+
 def _refuse_through_tunnel(request: Request, detail: str) -> None:
     """Keep host-only collaboration actions off the quick tunnel guests use."""
     if is_tunnel_request(request):
@@ -347,10 +362,18 @@ async def _close_sockets(sockets: list[Any], code: int, reason: str) -> None:
     await asyncio.gather(*(socket.close(code=code, reason=reason) for socket in sockets), return_exceptions=True)
 
 
-async def close_yjs_user_sessions(request: Request, workflow_id: str, user_id: str) -> None:
-    """Reconnect a live Yjs user so changed room permissions take effect."""
+# The close codes a person's socket gets when the host takes their access away,
+# and when their role changed. An editor ends its session on the first and
+# connects again by itself on the second, asking for the role it has now. So
+# does an editor from before the second code, as on every code it does not know.
+ACCESS_REMOVED_CLOSE_CODE = 4403
+ROLE_CHANGED_CLOSE_CODE = 4411
+
+
+async def _close_role_changed(request: Request, workflow_id: str, user_id: str) -> None:
+    """Have a person who is in the room connect again: a socket keeps the rights it was opened with."""
     sockets = app_state(request).presence_manager.sockets_for_user(workflow_id, user_id)
-    await _close_sockets(sockets, 4403, "Collaboration access changed")
+    await _close_sockets(sockets, ROLE_CHANGED_CLOSE_CODE, "Your role in this session changed")
 
 
 @collab_runtime_router.post("/collab/tunnel", response_model=CollabTunnelResponse)
@@ -521,6 +544,9 @@ async def collab_join_room(
         if (workflow_id, caller_id) in _revoked_invitees(request):
             raise HTTPException(status_code=403, detail="The host removed your access to this room")
         invite_role = str(invite.get("role") or "editor")
+        standing_role = _standing_roles(request).get((workflow_id, caller_id))
+        if standing_role is not None and _role_rank(standing_role) < _role_rank(invite_role):
+            invite_role = standing_role
         current_role = permissions.get_role(workflow_id, caller_id)
         if _role_rank(invite_role) > _role_rank(current_role):
             permissions.grant(
@@ -530,6 +556,7 @@ async def collab_join_room(
                 invited_by=str(invite.get("created_by") or "share-link"),
                 by_link=True,
             )
+            await _close_role_changed(request, workflow_id, caller_id)
 
     if not permissions.can_read(workflow_id, caller_id):
         raise HTTPException(status_code=403, detail="Collaboration invite required")
@@ -547,10 +574,17 @@ async def collab_share(
     request: Request,
     body: ShareWorkflowRequest,
 ) -> dict[str, Any]:
-    """Share a workflow with another user."""
+    """Give another user a role in a workflow, or change the one they have.
+
+    A role below the one they had, or given after a removal, stands: no invite
+    link raises it until the host gives them another one. A role given to
+    somebody who had none is raised by the link they then come by.
+    """
     payload = require_auth_payload(request)
     caller_id = payload["sub"]
     permissions = require_workflow_role(request, body.workflow_id, caller_id, "share")
+    person = (body.workflow_id, body.user_id)
+    role_before = permissions.get_role(*person)
 
     share = permissions.grant(
         workflow_id=body.workflow_id,
@@ -558,9 +592,12 @@ async def collab_share(
         role=body.role,
         invited_by=caller_id,
     )
-    _revoked_invitees(request).discard((body.workflow_id, body.user_id))
+    revoked, standing = _revoked_invitees(request), _standing_roles(request)
+    if person in revoked or person in standing or _role_rank(body.role) < _role_rank(role_before):
+        standing[person] = body.role
+    revoked.discard(person)
     if body.user_id != caller_id:
-        await close_yjs_user_sessions(request, body.workflow_id, body.user_id)
+        await _close_role_changed(request, *person)
     return {
         "share_id": share.id,
         "workflow_id": share.workflow_id,
@@ -688,5 +725,6 @@ async def collab_revoke_share(
         # The invite link stays valid for the other guests, so remember who may
         # no longer redeem it; an explicit share lifts this again.
         _revoked_invitees(request).add((share.workflow_id, share.user_id))
-        await close_yjs_user_sessions(request, share.workflow_id, share.user_id)
+        sockets = app_state(request).presence_manager.sockets_for_user(share.workflow_id, share.user_id)
+        await _close_sockets(sockets, ACCESS_REMOVED_CLOSE_CODE, "The host removed your access to this room")
     return {"status": "revoked" if success else "not_found"}

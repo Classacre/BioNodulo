@@ -14,6 +14,7 @@
 import type { CollabJoin, CollabToken } from '@bionodulo/contract';
 import { call } from '../api/website';
 import { storeGuestName, type CloudInviteSession } from '../auth/inviteSession';
+import i18n from '../i18n';
 import { ROOM_PROTOCOL } from './config';
 
 /**
@@ -61,15 +62,56 @@ export async function joinCloudInvite(
   };
 }
 
+/** A share link just made. A website from before links always ended leaves `expiresAt` out. */
+export interface CloudInviteMade {
+  id: string;
+  link: string;
+  expiresAt?: string;
+}
+
 /** Create a share link (team members only — the website enforces ownership). */
-export async function createCloudInvite(
-  workflowId: string,
-  role: 'viewer' | 'editor',
-): Promise<{ link: string; token: string }> {
-  return call<{ link: string; token: string }>('/collab/invites', {
+export function createCloudInvite(workflowId: string, role: 'viewer' | 'editor'): Promise<CloudInviteMade> {
+  return call<CloudInviteMade>('/collab/invites', {
     method: 'POST',
     body: JSON.stringify({ workflowId, role }),
   });
+}
+
+/** A share link as the website lists it for the team: everything but the link itself. */
+export interface CloudInviteListed {
+  id: string;
+  role: 'viewer' | 'editor';
+  useCount: number;
+  maxUses: number | null;
+  /** Null for a link from before links always ended. */
+  expiresAt: string | null;
+  revokedAt: string | null;
+  /**
+   * Who made it, and whether they are still in the team. Null when nobody
+   * knows (their account was deleted); a website from before the field leaves
+   * it out.
+   */
+  madeBy?: { name: string | null; inTeam: boolean } | null;
+}
+
+/**
+ * The links of a workflow that are neither cancelled nor past their end,
+ * newest first. One whose uses are used up is among them: the guests who came
+ * by it are still let in again.
+ */
+export async function openCloudInvites(workflowId: string): Promise<CloudInviteListed[]> {
+  const { invites } = await call<{ invites: CloudInviteListed[] }>(`/collab/invites?workflowId=${encodeURIComponent(workflowId)}`);
+  return invites.filter(({ revokedAt, expiresAt }) => !revokedAt && (!expiresAt || Date.parse(expiresAt) > Date.now()));
+}
+
+/** The day a link ends, in the language on screen. */
+export function linkEndDay(expiresAt: string): string {
+  return new Intl.DateTimeFormat(i18n.language, { dateStyle: 'long' }).format(new Date(expiresAt));
+}
+
+/** Cancels a link, whoever of the team made it. */
+export async function cancelCloudInvite(id: string): Promise<void> {
+  await call(`/collab/invites?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 /**

@@ -50,6 +50,12 @@ export default addSurfaceStrings({
         edgeLabel_other: '{{count}} edges',
       },
     },
+    privacy: {
+      hosted: 'This assistant sends your messages, your workflow, attached files and the files and logs it reads to third-party AI providers on free tiers.',
+      withoutKey: 'Without a key of your own, your messages, your workflow, attached files and the files and logs the assistant reads go to third-party AI providers on free tiers.',
+      terms: 'Their terms may allow them to use this to improve their models. Do not send personal or confidential data.',
+      more: 'What is sent',
+    },
     steps: {
       tool: 'Tool',
       modelReceived: 'Model response received',

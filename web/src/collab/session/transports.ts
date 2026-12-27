@@ -13,7 +13,7 @@ import type { CollabSessionState } from '../../state/collabSession';
 import { logError } from '../../state/logging';
 import { openWorkflowNamesAtom } from '../../state/openTab';
 import type { Workflow } from '../../types';
-import { createCloudInvite } from '../cloudInvite';
+import { createCloudInvite, linkEndDay } from '../cloudInvite';
 import { COLLAB_TRANSPORT } from '../config';
 import { passwordsInOpenWorkflow } from '../passwordsInLink';
 import { noteEnded, noteShared, sharedHere } from '../sharedHere';
@@ -71,8 +71,8 @@ function roleLabel(t: TFunction, role: string): string {
  * The role this person has now in a room they joined on the app's own backend,
  * or at the `host` behind a tunnel it is at. A host can change it at any time.
  *
- * Asked without the invitation: with it the backend would raise a role the
- * host lowered back to the invitation's.
+ * Asked without the invitation: with it the backend raises a role below the
+ * invitation's, and an older one does so also when the host had lowered it.
  */
 export async function askRoomRole(workflowId: string, host: CollabHost | null): Promise<string> {
   const { role } = await apiPost<{ role?: unknown }>('/api/collab/rooms/join', {
@@ -197,10 +197,12 @@ export const cloudInviteTransport: SessionTransport = {
     // A session on the person's own workflow: they are nobody's guest in it.
     let opened: OpenedRoom = { joined: null };
     try {
-      const { link } = await createCloudInvite(workflowId, 'editor');
-      opened = { ...opened, cloudLink: { workflowId, link } };
+      const { id, link, expiresAt } = await createCloudInvite(workflowId, 'editor');
+      opened = { ...opened, cloudLink: { workflowId, link, id, expiresAt } };
       navigator.clipboard?.writeText(link).catch(() => undefined);
-      toast.success(t('collab.badgeLinkReady'), { message: t('collab.cloudShareLinkReady') });
+      toast.success(t('collab.badgeLinkReady'), {
+        message: expiresAt ? t('collab.cloudShareLinkReadyUntil', { date: linkEndDay(expiresAt) }) : t('collab.cloudShareLinkReady'),
+      });
       // The Share dialog says it itself.
       const passwords = getDefaultStore().get(activeModalAtom)?.id === 'share' ? null : passwordsInOpenWorkflow(workflowId);
       if (passwords) toast.warning(t('collab.linkPasswordTitle'), { message: passwords, duration: null });

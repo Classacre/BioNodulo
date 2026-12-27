@@ -11,7 +11,9 @@ import { collabPresenceAtom, collabSessionAtom, requestCollab, useCollabShare } 
 import { nodeCatalogAtom, openWorkflowAtom } from '../state/openTab';
 import { useRoster } from './awarenessStore';
 import { COLLAB_TRANSPORT } from './config';
+import { linkEndDay } from './cloudInvite';
 import { passwordsInLink } from './passwordsInLink';
+import TeamShareLinks from './TeamShareLinks';
 import '../i18n/locales/en-surfaces/collab';
 
 interface ShareDialogProps {
@@ -44,7 +46,8 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
 }) => {
   const { t, i18n } = useTranslation();
   const { enabled: collabEnabled, shareLink: roomLink, linkCreated } = useCollabShare(workflowId ?? '');
-  const creatingLink = useAtomValue(collabSessionAtom).status === 'joining';
+  const { status, cloudLink } = useAtomValue(collabSessionAtom);
+  const creatingLink = status === 'joining';
   // Sharing with a named user is kept by the app's own backend; the cloud
   // room is shared with the team, and with anyone else through its link.
   const userShares = COLLAB_TRANSPORT === 'local';
@@ -103,7 +106,13 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
   const nameOf = (share: ShareEntry) => share.name || names.get(share.user_id)
     || t('collab.sharePersonNotHere', { id: share.user_id.slice(0, 10) });
 
-  const localShareLink = isLocalShareLink(roomLink);
+  /** What there is to know about the link on screen, or about making one. */
+  const linkHint = () => {
+    if (userShares) return t(isLocalShareLink(roomLink) ? 'collab.localLinkWarning' : 'collab.temporaryLinkHint');
+    const end = linkCreated ? cloudLink?.expiresAt : undefined;
+    if (end) return t('collab.cloudLinkHint', { date: linkEndDay(end) });
+    return linkCreated ? t('collab.cloudLinkHintNoEnd') : null;
+  };
   const workflow = useAtomValue(openWorkflowAtom);
   const objectInfo = useAtomValue(nodeCatalogAtom);
   const passwords = useMemo(
@@ -136,7 +145,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
       className="share-dialog"
       footer={<button type="button" className="btn btn-sm" onClick={onClose}>{t('common.close')}</button>}
     >
-      {!collabEnabled && <div className="share-notice">{t('collab.shareOfflineNotice')}</div>}
+      {userShares && !collabEnabled && <div className="share-notice">{t('collab.shareOfflineNotice')}</div>}
 
       {passwords && <div className="share-notice" role="note">{passwords}</div>}
 
@@ -178,9 +187,11 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
             </button>
           )}
         </div>
-        <div className="share-link">{linkCreated ? roomLink : t('collab.createShareLinkHint')}</div>
-        <div className="share-hint">{localShareLink ? t('collab.localLinkWarning') : t('collab.temporaryLinkHint')}</div>
+        <div className="share-link">{linkCreated ? roomLink : t(userShares ? 'collab.createShareLinkHint' : 'collab.createCloudLinkHint')}</div>
+        <div className="share-hint">{linkHint()}</div>
       </div>
+
+      {!userShares && workflowId && <TeamShareLinks key={workflowId} workflowId={workflowId} />}
 
       {userShares && <div className="share-section-title">{t('collab.sharedWith')}</div>}
       {!userShares ? null : loading ? (

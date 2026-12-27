@@ -187,6 +187,17 @@ function setRole(page: Page, workflowId: string, userId: string, role: 'viewer' 
   })).status, { workflow_id: workflowId, user_id: userId, role });
 }
 
+/** The role somebody has in the room, by the backend's list of roles. */
+function roleOf(page: Page, workflowId: string, userId: string): Promise<string | null> {
+  return page.evaluate(async ([id, who]) => {
+    const headers = { Authorization: `Bearer ${localStorage.getItem('bionodulo_auth_token')}` };
+    const { shares } = await (await fetch(`/api/collab/shares/${encodeURIComponent(id)}`, { headers })).json() as {
+      shares: Array<{ user_id: string; role: string }>;
+    };
+    return shares.find(share => share.user_id === who)?.role ?? null;
+  }, [workflowId, userId] as const);
+}
+
 /** Ends the session, so the backend stops asking the next spec's editor for a sign-in. */
 async function stopSession(page: Page) {
   await page.locator('.collab-badge').click();
@@ -408,7 +419,7 @@ test.describe('a collaboration room on the app\'s own backend', () => {
   });
 
   for (const [where, onSharedTab] of [['on the shared tab', true], ['on a tab of their own', false]] as const) {
-    test(`a guest who is made a viewer while they are ${where} can only view from then on, and is told so`, async ({ browser, baseURL }) => {
+    test(`a guest who is made a viewer while they are ${where} can only view from then on, and is told so${onSharedTab ? ', until the host says otherwise' : ''}`, async ({ browser, baseURL }) => {
       const id = `e2e-host-role-${onSharedTab ? 'here' : 'away'}`;
       const host = await person(browser, baseURL, [hostWorkflow(id)]);
       await open(host.page, '/');
@@ -431,16 +442,15 @@ test.describe('a collaboration room on the app\'s own backend', () => {
       const own = guest.page.getByRole('tab', { name: /My analysis/ });
       if (onSharedTab) {
         expect(await setRole(host.page, id, guestId!, 'viewer')).toBe(200);
-        await expect(badge).not.toContainText('Live');
-        await own.click();
       } else {
         // Out of the room by then: there is no socket to close.
         await own.click();
         await expect.poll(() => personIn(host.page, id, 'Grace Guest')).toBeNull();
         expect(await setRole(host.page, id, guestId!, 'viewer')).toBe(200);
+        await expect(nodes).toHaveCount(1);
+        await guest.page.getByRole('tab', { name: /Trim and QC/ }).click();
       }
-      await expect(nodes).toHaveCount(1);
-      await guest.page.getByRole('tab', { name: /Trim and QC/ }).click();
+      // On the shared tab they do nothing for it: the editor connects again by itself.
       await expect(guest.page.getByText('You can only view this workflow now').first()).toBeVisible();
       await expect(badge).toContainText('Live');
       await expect(nodes).toHaveCount(2);
@@ -451,6 +461,20 @@ test.describe('a collaboration room on the app\'s own backend', () => {
       expect(Object.keys((await roomOf(host.page, id)).nodes)).toHaveLength(2);
       await addNode(host.page, 'debug');
       await expect(nodes).toHaveCount(4);
+
+      if (onSharedTab) {
+        // The old link does not make them an editor again.
+        await open(guest.page, `/?workflow=${encodeURIComponent(room.workflow_id)}&invite=${encodeURIComponent(room.invite_token)}`);
+        await expect(badge).toContainText('Live');
+        await expect.poll(() => roleOf(host.page, id, guestId!)).toBe('viewer');
+        // The host does, and they can edit without doing anything for it.
+        expect(await setRole(host.page, id, guestId!, 'editor')).toBe(200);
+        await expect(guest.page.getByText('You can edit this workflow now').first()).toBeVisible();
+        await expect(badge).toContainText('Live');
+        const held = Object.keys((await roomOf(host.page, id)).nodes).length;
+        await addNode(guest.page, 'sleep');
+        await expect.poll(async () => Object.keys((await roomOf(host.page, id)).nodes).length).toBe(held + 1);
+      }
 
       await guest.context.close();
       await stopSession(host.page);

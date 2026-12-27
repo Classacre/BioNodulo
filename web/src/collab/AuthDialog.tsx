@@ -32,6 +32,8 @@ interface AuthDialogProps {
     target: CollabLinkTarget;
     /** The name the field starts with. Nothing is sent before the person joins. */
     name: string;
+    /** Who the person is there already, from an earlier opening of the link: no name is asked for. */
+    known?: AuthSession | null;
     onGuest: (target: CollabLinkTarget, guest: AuthSession) => void;
   };
 }
@@ -66,6 +68,7 @@ const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const joinRef = useRef<HTMLButtonElement>(null);
 
   const signIn = useCallback(async (displayName: string, scope: 'join' | 'guest') => {
     setIsLoading(true);
@@ -86,7 +89,11 @@ const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({
       setIsLoading(false);
     }
   }, [cloud, onLogin, room, t]);
-  const handleJoin = () => signIn(name.trim() || generateGuestName(), 'join');
+  const known = room?.known ?? null;
+  const handleJoin = async () => {
+    if (room && known) room.onGuest(room.target, known);
+    else await signIn(name.trim() || generateGuestName(), 'join');
+  };
   const handleGuest = () => signIn(generateGuestName(), 'guest');
   const creating = purpose === 'create';
 
@@ -95,7 +102,7 @@ const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({
       title={creating ? t('collab.authCreateTitle') : t('collab.authJoinTitle')}
       onClose={onClose}
       size="sm"
-      initialFocus={nameRef}
+      initialFocus={known ? joinRef : nameRef}
       className="auth-dialog"
       describedBy="auth-dialog-text"
       footer={(
@@ -105,10 +112,12 @@ const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({
               {t('collab.authLoginInstead')}
             </button>
           )}
-          <button type="button" className="btn" onClick={() => void handleGuest()} disabled={isLoading}>
-            {t('collab.authContinueAsGuest')}
-          </button>
-          <button type="button" className="btn btn-primary" onClick={() => void handleJoin()} disabled={isLoading}>
+          {!known && (
+            <button type="button" className="btn" onClick={() => void handleGuest()} disabled={isLoading}>
+              {t('collab.authContinueAsGuest')}
+            </button>
+          )}
+          <button ref={joinRef} type="button" className="btn btn-primary" onClick={() => void handleJoin()} disabled={isLoading}>
             {isLoading ? t('collab.authJoining') : creating ? t('collab.authCreateAction') : t('collab.authJoinAction')}
           </button>
         </>
@@ -123,21 +132,23 @@ const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({
         }}
       >
         <div id="auth-dialog-text" className="auth-dialog-text">
-          <p>{t('collab.authNameDescription')}</p>
-          {room && <p>{t('collab.authRoomHost', { host: hostName(room.target) })}</p>}
+          {known ? <p>{t('collab.authKnownThere', { name: known.user.name })}</p> : <p>{t('collab.authNameDescription')}</p>}
+          {room && <p>{t(known ? 'collab.authRoomHostAgain' : 'collab.authRoomHost', { host: hostName(room.target) })}</p>}
         </div>
-        <label className="auth-dialog-field">
-          {t('collab.authDisplayNameLabel')}
-          <input
-            ref={nameRef}
-            type="text"
-            className="text-input"
-            placeholder={t('collab.authNamePlaceholder')}
-            value={name}
-            onChange={e => setName(e.target.value)}
-            disabled={isLoading}
-          />
-        </label>
+        {!known && (
+          <label className="auth-dialog-field">
+            {t('collab.authDisplayNameLabel')}
+            <input
+              ref={nameRef}
+              type="text"
+              className="text-input"
+              placeholder={t('collab.authNamePlaceholder')}
+              value={name}
+              onChange={e => setName(e.target.value)}
+              disabled={isLoading}
+            />
+          </label>
+        )}
         {error && <div className="auth-dialog-error" role="alert">{error}</div>}
       </div>
     </Dialog>

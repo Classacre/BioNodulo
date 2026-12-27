@@ -10,7 +10,8 @@
 // A room on another machine, behind its tunnel, has a sign-in of its own: the
 // person gives a name, its host issues a guest token, and that token goes with
 // the join (CollabLinkTarget.host). Their sign-in in this browser is neither
-// used nor touched.
+// used nor touched. It is remembered while the app runs, so whoever opens the
+// link again is the same person there, and only agrees to join.
 //
 // The app's own backend cannot check the token of a cloud account either (a
 // self-hosted app with the account's provider can). A person who is signed in
@@ -21,7 +22,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getDefaultStore, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { retryEvents } from '../../api/events';
-import { setCollabHost, type CollabHost } from '../../api/remoteBase';
+import { keepGuest, keptGuest, setCollabHost, type CollabHost } from '../../api/remoteBase';
 import { clearOwnSession, clearToken, cloudAccount, type AuthSession } from '../../auth/authStorage';
 import { cloudInviteSessionAtom, storedGuestName } from '../../auth/inviteSession';
 import { promptDialog, toast } from '../../components/ui';
@@ -38,7 +39,7 @@ import i18n from '../../i18n';
 import { useSettingsReady } from '../../settings/store';
 import type { Workflow } from '../../types';
 import { joinCloudInvite } from '../cloudInvite';
-import { collabErrorMessage, recoverAndReprompt } from '../collabAuthRecovery';
+import { asksForNewIdentity, collabErrorMessage, recoverAndReprompt } from '../collabAuthRecovery';
 import { clearCollabLinkParams, parseCollabLinkTarget, type CollabLinkTarget } from '../shareLinks';
 import { sessionTransport, type OpenedRoom, type SessionShell, type SessionTransport } from './transports';
 import '../../i18n/locales/en-surfaces/collab';
@@ -159,7 +160,7 @@ export interface CollabSessionApi {
     onLogin: (name: string) => void;
     onLoginWithAccount?: () => void;
     /** The room on another machine the name is asked for, and what the sign-in there resumes. */
-    room?: { target: CollabLinkTarget; name: string; onGuest: (target: CollabLinkTarget, guest: AuthSession) => void };
+    room?: { target: CollabLinkTarget; name: string; known: AuthSession | null; onGuest: (target: CollabLinkTarget, guest: AuthSession) => void };
     onClose: () => void;
   };
 }
@@ -278,6 +279,7 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
     try {
       const opened = await via.join(joinTarget, host, tr);
       if (!opened) giveUp();
+      else if (roomHost?.guest) keepGuest(roomHost.base, roomWorkflowId, roomHost.guest);
       // The session goes to another machine: the rooms this person hosts end, as when they leave.
       if (opened?.host) endHosted(via, host, true);
       dispatch(opened ? { type: 'opened', ...opened } : { type: 'cancelled' });
@@ -286,6 +288,12 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
       // dropped with this join. It says nothing about the sign-in here.
       if (!roomHost && recoverAndReprompt(err, { dropSignIn, requestCollabAuth: requireAuth, action: { type: 'join', target: joinTarget } })) return;
       giveUp();
+      if (roomHost?.guest && roomHost.guest === keptGuest(roomHost.base, roomWorkflowId) && asksForNewIdentity(err)) {
+        // It no longer knows them by the token of an earlier opening: they give a name, as at the first one.
+        keepGuest(roomHost.base, roomWorkflowId, null);
+        requireAuth({ type: 'join', target: { ...joinTarget, host: { ...roomHost, guest: null } } });
+        return;
+      }
       dispatch({ type: 'failed' });
       toast.error(tr('collab.appJoinError'), { message: collabErrorMessage(err) });
       logError('collab.room.join', err);
@@ -377,7 +385,11 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
         message: invited.role === 'viewer' ? tr('collab.joinedAsViewer') : tr('collab.joinedAsEditor'),
       });
     } catch (err) {
-      toast.error(tr('collab.appJoinError'), { message: err instanceof Error ? err.message : String(err) });
+      // A link that ended or was cancelled is not found, like one that never was.
+      const ended = (err as { status?: unknown } | null)?.status === 404;
+      toast.error(tr('collab.appJoinError'), {
+        message: ended ? tr('collab.connectionSessionEnded') : err instanceof Error ? err.message : String(err),
+      });
       logError('collab.invite.join', err);
     }
   }, [setInviteSession, setRequestedWorkflowId]);
@@ -433,7 +445,9 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
         accountSignIn();
         inviteSignInPending.current = true;
       }),
-      room: guestRoom ? { target: guestRoom, name: knownName, onGuest: joinAsGuest } : undefined,
+      room: guestRoom?.host ? {
+        target: guestRoom, name: knownName, known: keptGuest(guestRoom.host.base, guestRoom.workflowId), onGuest: joinAsGuest,
+      } : undefined,
       onClose: invitePrompt ? () => setInvitePrompt(false) : closeAuthDialog,
     },
   };

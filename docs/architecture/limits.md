@@ -319,6 +319,8 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
   The steps that were found to have one were changed. Tools also read configuration and model files in their own languages, which nobody looks for.
 - A provider, model and key of one's own are desktop settings. The hosted editor does not show them and its server always uses the hosted
   model, whatever a workflow or a request names.
+- The note beside the assistant's field, which says that messages go to third-party AI providers, goes by the settings this page has read. When a
+  key of one's own is taken away in another window, the note appears here only after a reload. A key of blanks counts as one there.
 - A listed host that hands a file to another host is refused with it. Figshare does, because its files lie on Amazon S3.
 - A model that is newer than the installed litellm has no price and no capability flags there. For a custom or LiteLLM-proxy endpoint a bare name that is not in its
   list needs the prefix `openai/` in the setting.
@@ -352,6 +354,12 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - A role that an app from before this rule stored counts as one from a link, also when it was given by name: it goes with the next session.
 - After the host's page was loaded again, guests stay in the session and its links go on working, although the page shows no session. The next stop of a
   session in that browser, or closing the app, ends them.
+- A role the host lowered, and a removal, hold for the person the host knows. Whoever starts the desktop app anew, uses a private window or clears the
+  browser comes as a new person and gets the role of the link. Stop collaboration and a new link shut out everybody.
+- A restart of the host's app forgets both. An app that lets people in without a link (`BIONODULO_COLLAB_OPEN_ROOMS`) gives them the role of an
+  editor again in the next session.
+- In a cloud room a guest whose link was cancelled can stay up to 15 minutes. A workflow's links are listed in its Share dialog only: there is no list
+  for all workflows of a team, and the end date cannot be chosen there.
 - Where the app keeps its public address over a restart (`BIONODULO_PUBLIC_URL`, a tunnel of one's own), a guest of before gets in again after the
   restart, until the host stops the session or makes the next link.
 - A guest who may edit can use up the 100 named versions of a workflow on the host's computer. The host can delete them.
