@@ -306,6 +306,8 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - A role that an app from before this rule stored counts as one from a link, also when it was given by name: it goes with the next session.
 - After the host's page was loaded again, guests stay in the session and its links go on working, although the page shows no session. The next stop of a
   session in that browser, or closing the app, ends them.
+- Where the app keeps its public address over a restart (`BIONODULO_PUBLIC_URL`, a tunnel of one's own), a guest of before gets in again after the
+  restart, until the host stops the session or makes the next link.
 - A guest who may edit can use up the 100 named versions of a workflow on the host's computer. The host can delete them.
 - A proposal of the assistant without a record of what it was made from can only replace the workflow as a whole.
 
