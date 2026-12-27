@@ -137,10 +137,6 @@ What the list is built on:
 - While a bundled page shows (loading, error after a crash, setup) only
   `default.json` applies, so none of the editor's commands answers there, and
   the DOM events are not raised.
-- Under WSL2, when loopback forwarding is broken and the editor is served from
-  the distribution's own address (see "Backend integration notes"), that origin
-  is not `127.0.0.1`: the editor's commands are refused for that launch, as
-  they all were before this boundary existed.
 
 Not there yet, each needs a Tauri plugin the shell does not ship: native file
 and folder pickers and a save dialog for the editor (the dialog plugin is used
@@ -368,10 +364,12 @@ that cannot run.
 both its API and the web UI on one port. The shell loads
 `http://127.0.0.1:<port>` and probes `/api/health` until the backend is live,
 with a 2 s per-request timeout and an overall budget of 60 s natively and 180 s
-under WSL2 (a cold VM boots first). Under WSL2 the backend listens on every
-interface of the distribution, and the distribution's own address is resolved
-before the start and probed after loopback, for when loopback forwarding is
-broken. A backend that does not answer in time is stopped.
+under WSL2 (a cold VM boots first). In both modes the backend listens on
+`127.0.0.1` only. Under WSL2 that is the loopback of the distribution, which
+Windows hands through; when it does not, the start ends in time and the error
+page names what helps. A backend that does not answer in time is stopped, and one
+that an earlier version left listening on every interface of the distribution is
+ended before the start.
 
 Each start names itself to its backend: the shell draws 16 random bytes,
 passes them as `BIONODULO_LAUNCH_ID` (under WSL2 with the other variables on
@@ -384,8 +382,7 @@ without it (the hosted editor, a developer's backend) sends no header and the
 same body as always.
 
 The backend is started with `BIONODULO_ALLOWED_HOSTS`, which turns on its Host
-allowlist against DNS rebinding: `localhost` (the loopback names) natively, and
-under WSL2 the loopback names plus the distribution's address when it is known.
+allowlist against DNS rebinding: `localhost`, which stands for the loopback names.
 
 ### Port
 
@@ -457,9 +454,7 @@ on Linux) says where it is:
 }
 ```
 
-`url` is always the loopback URL, also when the shell itself reaches a WSL2
-backend through the distribution's address. `started_at` is Unix time in
-seconds. The file is written atomically (a temporary file, then a rename) once
+`url` is always the loopback URL. `started_at` is Unix time in seconds. The file is written atomically (a temporary file, then a rename) once
 the backend answers, and removed when it stops, when it exits on its own and
 when the app quits; a start replaces one left behind by a shell that was
 killed. Readers (the desktop MCP server) must still confirm it with
