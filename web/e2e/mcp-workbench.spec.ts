@@ -349,7 +349,6 @@ test('production MCP resource loads dynamic App canvas assets from the asset ori
   page.on('requestfailed', request => { if (isAsset(new URL(request.url()))) assetFailures.push(request.url()); });
   page.on('response', response => { const url = new URL(response.url()); if (isAsset(url) && !response.ok()) assetFailures.push(`${url.href}: ${response.status()}`); if (isAsset(url) && url.pathname.endsWith('.css') && response.ok()) loadedStyles.push(url.href); });
   await page.route(url => url.origin === hostOrigin && isAsset(url), route => route.fulfill({ status: 404, body: 'MCP host has no app assets' }));
-  await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
   const f = await fixture(page, { assetOrigin });
   expect(f.resourceHtml).not.toMatch(/<base\b/i);
   await expect(f.app.locator('.react-flow__edge')).toHaveCount(1);

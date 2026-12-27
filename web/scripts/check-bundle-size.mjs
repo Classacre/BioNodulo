@@ -10,10 +10,9 @@
 //       or a part of the editor that loads on first use (LAZY_CHUNKS) has no
 //       chunk of its own or is in that graph,
 //   (b) the graph's JavaScript is larger than BUDGET_BYTES, or
-//   (c) index.html or a stylesheet it links asks another origin for something,
-//       other than a connection hint (preconnect, dns-prefetch) to ALLOWED_ORIGINS.
-//       Such a request holds back the first paint; the web fonts are requested
-//       from script once the first render is scheduled (main.tsx).
+//   (c) index.html or a stylesheet it links asks another origin for anything.
+//       Such a request holds back the first paint and tells that host who is
+//       starting the editor; the web fonts travel with the app (web/public/fonts).
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,11 +43,6 @@ export const LAZY_CHUNKS = ['WorkspaceFilePicker', 'NodeLogsPopover', 'bundledTe
 // (dynamic import) and its English strings (i18n/locales/en-surfaces/, see
 // docs/development.md) off this graph.
 export const BUDGET_BYTES = 1_103 * 1024;
-
-// The web fonts' origins: index.html may hint a connection to them.
-export const ALLOWED_ORIGINS = ['https://fonts.googleapis.com', 'https://fonts.gstatic.com'];
-
-const CONNECTION_HINTS = new Set(['preconnect', 'dns-prefetch']);
 
 /** The relative chunk files a chunk imports statically (import ... from "./x.js", import "./x.js", export ... from "./x.js"). */
 export function staticImports(code) {
@@ -105,9 +99,6 @@ export function externalRequestProblems(html, stylesheets) {
     const attrs = attributes(tag);
     const url = attrs.src ?? attrs.href;
     if (!url || !/^(?:https?:)?\/\//i.test(url)) continue;
-    const origin = new URL(url, 'https://editor.invalid').origin;
-    const rel = (attrs.rel ?? '').toLowerCase();
-    if (CONNECTION_HINTS.has(rel) && ALLOWED_ORIGINS.includes(origin)) continue;
     problems.push(`index.html requests ${url} (${tag.slice(0, 60)}...)`);
   }
   for (const [file, css] of stylesheets) {

@@ -403,13 +403,18 @@ test.describe('the editor does not lie or jump', () => {
     await look(page, PKG, 'welcome-dialog');
   });
 
-  test('fonts never block first paint and the editor boots without them', async ({ editorHost, page }) => {
-    await page.route('https://fonts.googleapis.com/**', route => route.abort());
-    await page.route('https://fonts.gstatic.com/**', route => route.abort());
+  test('the fonts come from the app itself and nothing is asked of another host', async ({ editorHost, page }) => {
+    const asked: string[] = [];
+    page.on('request', request => asked.push(request.url()));
     await editorHost.open();
-    const html = await (await page.request.get('/')).text();
-    expect(html).not.toMatch(/<link[^>]+rel="stylesheet"[^>]+fonts\.googleapis/);
-    await expect(page.locator('link[rel="stylesheet"][href^="https://fonts.googleapis.com/"]')).toHaveCount(1);
     await expect(page.locator('.react-flow__pane')).toBeVisible();
+    const html = await (await page.request.get('/')).text();
+    expect(html).not.toMatch(/fonts\.(?:googleapis|gstatic)\.com/);
+    expect(asked.filter(url => /fonts\.(?:googleapis|gstatic)\.com/.test(url))).toEqual([]);
+    // The browser really loaded a font of the app: its own file answered.
+    const loaded = await page.evaluate(() => performance.getEntriesByType('resource')
+      .map(entry => entry.name).filter(name => name.includes('/fonts/')));
+    expect(loaded.some(name => name.endsWith('.woff2'))).toBe(true);
+    await expect.poll(() => page.evaluate(() => document.fonts.check('13px Inter'))).toBe(true);
   });
 });

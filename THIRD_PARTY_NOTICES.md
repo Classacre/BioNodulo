@@ -74,6 +74,7 @@ Python contains these libraries. The texts are in `bionodulo/licenses/python/`:
 | Terms of the EDAM ontology | Descriptions of steps, and the bio.tools catalogue | [EDAM](https://edamontology.org), by the EDAM contributors, licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | Skill pack of the assistant, unmodified | `bionodulo/ai/bundled_skills/feynman/` | [Feynman](https://github.com/companion-inc/feynman), Copyright (c) 2026 Companion, Inc. MIT License; the text is in the folder |
 | Most icons of the editor, some changed | `web/src/components/ui/Icon.tsx` | [Lucide](https://lucide.dev), Copyright (c) 2026 Lucide Icons and Contributors, ISC License; [Feather](https://feathericons.com), Copyright (c) 2013-present Cole Bemis, MIT License. Both texts: `bionodulo/licenses/lucide.txt` |
+| The two fonts of the editor, unmodified | `web/public/fonts/inter-latin.woff2`, `web/public/fonts/inter-latin-ext.woff2`, `web/public/fonts/jetbrains-mono-latin.woff2`, `web/public/fonts/jetbrains-mono-latin-ext.woff2`, declared in `web/src/styles/reset.css` | [Inter](https://github.com/rsms/inter), Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter); [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono). Both under the [SIL Open Font License, Version 1.1](https://openfontlicense.org), `bionodulo/licenses/fonts/inter.txt` and `bionodulo/licenses/fonts/jetbrains-mono.txt`. The files are the Latin subsets Google Fonts serves; the fonts are passed on with the app and are not sold on their own, and their reserved names are not used |
 | Address and public login of the UCSC database | `ucsc_db_connection.conf` | Published by the [UCSC Genome Browser](https://genome.ucsc.edu/goldenPath/help/mysql.html) for everybody. UCSC asks for no license for it and does not permit excessive use by programs |
 
 These helper scripts are BioNodulo's own: `beacon2_findings_to_json.py`, `canonicalize_vcf2bff.py`,
@@ -117,8 +118,6 @@ These are not in the installer. They come from their own servers, under their ow
 - the Microsoft Edge WebView2 Runtime, from Microsoft, when Windows does not have it;
 - Pixi, and the tools of a workflow, when a run needs them;
 - an Ubuntu image, for local execution on Windows;
-- the fonts Inter and JetBrains Mono, from Google Fonts, when the editor opens. Google then receives the IP address of the
-  computer;
 - example data of the templates, from the servers of their publishers (`bionodulo/manager/example_data.py` names each address).
   The airway example comes from [bioconnector/workshops](https://github.com/bioconnector/workshops) under CC BY-NC-SA 4.0, which
   does not permit commercial use;
