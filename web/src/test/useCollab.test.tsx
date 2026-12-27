@@ -78,6 +78,15 @@ const sockets = vi.hoisted(() => {
       this.open();
       this.answer();
     }
+    /** The server closed the open socket. The provider opens the next one unless it was told not to. */
+    close(event: { code: number; reason: string }) {
+      this.emit('connection-close', event);
+      this.wsconnected = false;
+      this.synced = false;
+      if (!this.shouldConnect) return;
+      this.ws = new FakeSocket();
+      this.emit('status', { status: 'connecting' });
+    }
     /** A connection attempt the server refused or that never got through. */
     fail() {
       this.wsconnected = false;
@@ -192,6 +201,19 @@ describe('a room on the local transport', () => {
     expect(result.current.room).toBeNull();
     expect(docs.get('workflow-1')).toBeUndefined();
     expect(provider.doc.isDestroyed).toBe(true);
+  });
+
+  it('goes on when the socket is closed for a change of role: no error, the same document, and the next connection is waited for', async () => {
+    const { result, provider } = await openRoom();
+    act(() => provider.connect());
+    const { room } = result.current;
+    act(() => provider.close({ code: 4411, reason: 'Your role in this session changed' }));
+    expect(result.current).toMatchObject({ connected: false, connecting: true, synced: false, error: null, endedByHost: false });
+    expect(provider.shouldConnect).toBe(true);
+    expect(provider.disconnect).not.toHaveBeenCalled();
+    act(() => provider.connect());
+    expect(result.current).toMatchObject({ connected: true, synced: true, error: null });
+    expect(result.current.room).toBe(room);
   });
 
   it('stops when the host ends the session, and says so', async () => {

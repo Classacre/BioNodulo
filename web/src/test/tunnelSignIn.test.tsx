@@ -7,7 +7,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiGet, apiPost } from '../api/client';
-import { getCollabHost } from '../api/remoteBase';
+import { getCollabHost, keepGuest } from '../api/remoteBase';
 import { getAuthUser, getToken, registerTokenRefresher, setAuthSession } from '../auth/authStorage';
 import UserList from '../collab/UserList';
 import { joinFromDeepLink } from '../desktop/deepLinkJoin';
@@ -69,6 +69,8 @@ const everythingSentOut = () => JSON.stringify([toHost(), sockets.opened]);
 beforeEach(() => {
   localStorage.clear();
   dismissAllNotifications();
+  // As after a start of the app: no host has met this person yet.
+  keepGuest(TUNNEL, 'room-1', null);
   sent = [];
   sockets.opened = [];
   host = obliging;
@@ -226,6 +228,111 @@ describe('a link to a room behind a tunnel, followed by a person who is signed i
     expect(toHost()).toHaveLength(1);
     expect(everythingSentOut()).not.toContain(ACCOUNT);
     expectStillSignedIn();
+    unmount();
+  });
+});
+
+describe('a link that is opened again while the app runs', () => {
+  /** What the host is asked for on the way in; who is there is asked again and again. */
+  const requested = () => toHost().filter(request => !request.url.endsWith('/presence')).map(request => [request.url.slice(TUNNEL.length), request.authorization]);
+  /** The person joins the room, leaves it, and opens this link. */
+  async function joinedAndLeft(link = LINK) {
+    const { unmount } = followLink();
+    await join();
+    await waitFor(() => expect(sockets.opened).toHaveLength(1));
+    act(() => requestCollab({ type: 'leave' }));
+    sent = [];
+    act(() => joinFromDeepLink(link));
+    await screen.findByRole('dialog', { name: 'Join collaboration' });
+    return unmount;
+  }
+  const agree = () => fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+
+  it('joins as the person the host knows already: no new token, no name, and nothing sent before they agree', async () => {
+    const unmount = await joinedAndLeft();
+    expect(screen.getByText('You join as Grace, as before.')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Your name')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Use a guest name' })).toBeNull();
+    expect(sent).toEqual([]);
+    // The host made them a viewer meanwhile.
+    host = request => (request.url.endsWith('/rooms/join') ? [200, { workflow_id: 'room-1', role: 'viewer' }] : obliging(request));
+    agree();
+    await waitFor(() => expect(sockets.opened).toHaveLength(2));
+    expect(requested()).toEqual([['/api/collab/rooms/join', 'Bearer GUEST-TOKEN']]);
+    expect(sockets.opened[1].params).toMatchObject({ token: 'GUEST-TOKEN' });
+    expect(store.get(collabSessionAtom)).toMatchObject({ status: 'active', joined: { workflowId: 'room-1', role: 'viewer' } });
+    expect(JSON.stringify({ ...localStorage })).not.toContain('GUEST-TOKEN');
+    expectStillSignedIn();
+    unmount();
+  });
+
+  it('does the same without leaving the room first', async () => {
+    const { unmount } = followLink();
+    await join();
+    await waitFor(() => expect(sockets.opened).toHaveLength(1));
+    sent = [];
+    act(() => joinFromDeepLink(LINK));
+    await screen.findByText('You join as Grace, as before.');
+    agree();
+    await waitFor(() => expect(requested()).toEqual([['/api/collab/rooms/join', 'Bearer GUEST-TOKEN']]));
+    unmount();
+  });
+
+  it.each([
+    ['at another address', `bionodulo://open?h=${encodeURIComponent('https://other.trycloudflare.com')}&w=room-1&i=tok`],
+    ['to another workflow of that host', `bionodulo://open?h=${encodeURIComponent(TUNNEL)}&w=room-2&i=tok`],
+  ])('asks for a name when it is a link %s, which never gets the token', async (_case, other) => {
+    const unmount = await joinedAndLeft(other);
+    expect(screen.getByLabelText('Your name')).toBeInTheDocument();
+    await join('Grace');
+    await waitFor(() => expect(sent.length).toBeGreaterThan(0));
+    expect(sent[0]).toMatchObject({ authorization: null, body: { name: 'Grace', invite_token: 'tok' } });
+    expect(sent[0].url).toMatch(/\/api\/auth\/token$/);
+    expect(JSON.stringify(sent.filter(request => !request.url.startsWith(TUNNEL)))).not.toContain('GUEST-TOKEN');
+    unmount();
+  });
+
+  it('asks for a name when the host no longer accepts the token, and joins with the new one', async () => {
+    const unmount = await joinedAndLeft();
+    host = request => {
+      if (request.url.endsWith('/api/auth/token')) return [200, { token: 'SECOND-TOKEN', user_id: 'guest-2', name: 'Grace' }];
+      return request.authorization === 'Bearer GUEST-TOKEN' ? [401, { detail: 'Not for you' }] : obliging(request);
+    };
+    agree();
+    await join('Grace');
+    await waitFor(() => expect(sockets.opened).toHaveLength(2));
+    expect(requested().slice(0, 3)).toEqual([
+      ['/api/collab/rooms/join', 'Bearer GUEST-TOKEN'], ['/api/auth/token', null], ['/api/collab/rooms/join', 'Bearer SECOND-TOKEN'],
+    ]);
+    expect(getNotificationsSnapshot().filter(toast => toast.tone === 'error')).toEqual([]);
+    expectStillSignedIn();
+    unmount();
+  });
+
+  it('asks for a name once the time of the token is over', async () => {
+    const token = `e30.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }))}.sig`;
+    host = request => (request.url.endsWith('/api/auth/token') ? [200, { token, user_id: 'guest-1', name: 'Grace' }] : obliging(request));
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now');
+    const { unmount } = followLink();
+    await join();
+    await waitFor(() => expect(sockets.opened).toHaveLength(1));
+    act(() => requestCollab({ type: 'leave' }));
+    clock.mockImplementation(() => now + 3601_000);
+    act(() => joinFromDeepLink(LINK));
+    expect(await screen.findByLabelText('Your name')).toBeInTheDocument();
+    clock.mockRestore();
+    unmount();
+  });
+
+  it('is no way back in for somebody the host removed: they stay who they are, and read why', async () => {
+    const unmount = await joinedAndLeft();
+    host = request => (request.url.endsWith('/rooms/join') ? [403, { detail: 'The host removed your access to this room' }] : obliging(request));
+    agree();
+    await waitFor(() => expect(getNotificationsSnapshot().map(toast => toast.message)).toContain('The host removed your access to this room'));
+    act(() => joinFromDeepLink(LINK));
+    expect(await screen.findByText('You join as Grace, as before.')).toBeInTheDocument();
+    expect(requested()).toEqual([['/api/collab/rooms/join', 'Bearer GUEST-TOKEN']]);
     unmount();
   });
 });

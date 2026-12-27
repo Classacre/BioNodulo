@@ -358,6 +358,12 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - A role that an app from before this rule stored counts as one from a link, also when it was given by name: it goes with the next session.
 - After the host's page was loaded again, guests stay in the session and its links go on working, although the page shows no session. The next stop of a
   session in that browser, or closing the app, ends them.
+- A role the host lowered, and a removal, hold for the person the host knows. Whoever starts the desktop app anew, uses a private window or clears the
+  browser comes as a new person and gets the role of the link. Stop collaboration and a new link shut out everybody.
+- A restart of the host's app forgets both. An app that lets people in without a link (`BIONODULO_COLLAB_OPEN_ROOMS`) gives them the role of an
+  editor again in the next session.
+- In a cloud room a guest whose link was cancelled can stay up to 15 minutes. A workflow's links are listed in its Share dialog only: there is no list
+  for all workflows of a team, and the end date cannot be chosen there.
 - Where the app keeps its public address over a restart (`BIONODULO_PUBLIC_URL`, a tunnel of one's own), a guest of before gets in again after the
   restart, until the host stops the session or makes the next link.
 - A guest who may edit can use up the 100 named versions of a workflow on the host's computer. The host can delete them.

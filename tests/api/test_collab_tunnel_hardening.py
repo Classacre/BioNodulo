@@ -225,7 +225,8 @@ def test_revoked_guest_cannot_rejoin_with_the_same_invite_until_shared_again(
     )
     assert shared.status_code == 200
     again = _join(client, alice, "wf-revoke", invite)
-    assert again.status_code == 200 and again.json()["role"] == "editor"
+    # The role the host let them back in with stands: the editor link does not raise it.
+    assert again.status_code == 200 and again.json()["role"] == "viewer"
     assert client.get("/api/collab/workflows/wf-revoke/snapshot", headers=alice).status_code == 200
     assert bob_id != alice_id
 

@@ -288,6 +288,22 @@ describe('the collaboration menu', () => {
     expect(store.get(activeModalAtom)?.id).toBe('invite');
   });
 
+  it('leads to the links of a cloud workflow also while no session is on, and to none of a room that is not open', () => {
+    transport.COLLAB_TRANSPORT = 'cloud';
+    store.set(cloudConfigAtom, hostedEditor);
+    const { unmount } = render(<CollabBadge currentWorkflowId="workflow-1" />);
+    fireEvent.click(badge());
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Share workflow' }));
+    expect(store.get(activeModalAtom)?.id).toBe('share');
+    unmount();
+
+    transport.COLLAB_TRANSPORT = 'local';
+    store.set(cloudConfigAtom, null);
+    render(<CollabBadge currentWorkflowId="workflow-1" />);
+    fireEvent.click(badge());
+    expect(menuItems()).not.toContain('Share workflow');
+  });
+
   it('opens plain every time: the people list of the last opening is closed again, however the menu was closed', () => {
     roomWith('Ada');
     inSession({ connected: true, synced: true });
