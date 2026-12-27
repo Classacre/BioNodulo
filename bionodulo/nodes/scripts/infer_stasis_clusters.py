@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# From tools/hyphy/scripts/infer_stasis_clusters.py of https://github.com/galaxyproject/tools-iuc,
+# changed by BioNodulo. Copyright (c) 2014 galaxy-iuc, MIT License (bionodulo/licenses/tools-iuc.txt).
 """Infer stasis clusters from HyPhy B-STILL JSON results."""
 from __future__ import annotations
 

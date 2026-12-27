@@ -1,13 +1,16 @@
 # The only image built with this repository root as its context is the cloud
 # worker (infrastructure/docker/Dockerfile.worker in the website repository).
 # Admit exactly what it copies: the Pixi manifest and lock, pyproject.toml, the
-# bionodulo package and the synthetic template inputs that runs read.
+# bionodulo package, the synthetic template inputs that runs read, and the
+# license with the notices of what is from others.
 *
 !pixi.toml
 !pixi.lock
 !pyproject.toml
 !bionodulo/
 !templates/data/
+!LICENSE
+!THIRD_PARTY_NOTICES.md
 
 # Never local caches, compiled files, secrets or scratch files inside those.
 **/__pycache__/

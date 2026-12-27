@@ -92,6 +92,7 @@ branch `test/**`. Every row names its job there.
 | MCP package, on Python 3.13 | `uv run --locked --directory mcp --with pytest python -m pytest --import-mode=prepend tests/ -q` | root | MCP integrations |
 | Plugin archives | `uv run --locked --directory mcp python scripts/build_native_plugins.py` | root | MCP integrations |
 | Packaging and release scripts | `node --test desktop/scripts/*.test.mjs` | root | Desktop shell |
+| Licenses of the Rust packages | `node desktop/scripts/prepare-licenses.mjs --check` | root | Desktop shell |
 | Pages of the shell | `npm run test:frontend` | `desktop/` | Desktop shell |
 | Rust format | `cargo +1.93.1 fmt --check` | `desktop/src-tauri/` | Desktop shell |
 | Rust unit tests | `cargo test --lib` | `desktop/src-tauri/` | Desktop shell, Windows, macOS |

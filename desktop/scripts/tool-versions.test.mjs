@@ -81,6 +81,15 @@ test("the _tkinter extension is left out together with the Tcl/Tk libraries it l
   }
 });
 
+test("the _dbm extension, which holds Berkeley DB on Linux, is left out", () => {
+  const pruned = list(python, "PRUNE_UNUSED");
+  for (const target of TARGETS.filter((name) => name.endsWith("linux-gnu"))) {
+    const [machine] = target.split("-");
+    const file = `lib/python3.12/lib-dynload/_dbm.cpython-312-${machine}-linux-gnu.so`;
+    assert.ok(pruned.includes(file), file);
+  }
+});
+
 test("uv is current, with a checksum for every build", () => {
   const version = defaultOf(python, "BIONODULO_UV_VERSION");
   atLeast(version, "0.13.17");
