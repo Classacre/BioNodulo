@@ -1,10 +1,8 @@
-"""Preview image serving endpoints for BioNodulo.
-
-Allows the frontend to retrieve preview images generated during workflow
-execution (e.g., R plots, QC images).
-"""
+"""Serves the files a run made to the editor: a plot, a report, a table."""
 from __future__ import annotations
 
+import asyncio
+import codecs
 import mimetypes
 from pathlib import Path
 from typing import Any
@@ -29,6 +27,37 @@ router = APIRouter()
 SANDBOX_POLICY = (
     "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads"
 )
+
+# Types that a browser shows by itself. Any other file is sent as plain text
+# when it is text: a browser takes a .tsv or a .fasta by its own type for a
+# download, and in a sandboxed frame it then shows an empty page.
+_SHOWN_BY_ITS_TYPE = frozenset(
+    {"text/html", "application/xhtml+xml", "application/xml", "text/xml", "application/pdf", "application/json"}
+)
+_SNIFFED_BYTES = 8192
+
+
+def _is_text(path: Path) -> bool:
+    """Whether the first bytes of the file are UTF-8 text."""
+    with path.open("rb") as handle:
+        head = handle.read(_SNIFFED_BYTES)
+    if b"\x00" in head:
+        return False
+    try:
+        # A read that stops inside a character is still text.
+        codecs.getincrementaldecoder("utf-8")().decode(head, final=len(head) < _SNIFFED_BYTES)
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def _media_type(path: Path) -> str:
+    guessed, encoding = mimetypes.guess_type(str(path))
+    if encoding is None and guessed and (guessed.startswith("image/") or guessed in _SHOWN_BY_ITS_TYPE):
+        return guessed
+    if _is_text(path):
+        return "text/plain"
+    return guessed if guessed and encoding is None else "application/octet-stream"
 
 
 def _preview_root(state: AppState) -> Path | None:
@@ -93,14 +122,20 @@ async def get_preview(state: State, run_id: str, node_id: str, path: str = "") -
     if is_sensitive_workspace_path(file_path, state.settings, root=root):
         raise HTTPException(status_code=403, detail="Preview path not permitted")
 
-    if not file_path.exists() or not file_path.is_file():
+    if file_path.is_dir():
+        raise HTTPException(status_code=415, detail="This is a folder")
+    if not file_path.is_file():
         raise HTTPException(status_code=404, detail="Preview file not found")
 
-    media_type, _ = mimetypes.guess_type(str(file_path))
+    media_type = await asyncio.to_thread(_media_type, file_path)
     # nosniff keeps a browser from showing another type as a web page.
     headers = {"X-Content-Type-Options": "nosniff"}
     # A PDF is not a web page of this origin, and the PDF viewer of some
     # browsers has refused sandboxed documents.
     if media_type != "application/pdf":
         headers["Content-Security-Policy"] = SANDBOX_POLICY
-    return FileResponse(str(file_path), media_type=media_type or "application/octet-stream", headers=headers)
+    # The address ends in the id of the step: without its name a file saved from a tab is called like the step.
+    return FileResponse(
+        str(file_path), media_type=media_type, headers=headers,
+        filename=file_path.name, content_disposition_type="inline",
+    )
