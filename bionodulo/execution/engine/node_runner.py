@@ -28,7 +28,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from bionodulo.core.credentials import redact_error_text
 from bionodulo.core.older_inputs import older_inputs
 from bionodulo.environments.provision import refusal_on_this_computer
 from bionodulo.execution.cache import Fingerprints, files_of_result
@@ -818,7 +817,7 @@ def _fail_before_run(state: RunState, step: NodeStep, reason: str, exc: Exceptio
     live stream is gone. The run goes on behind a node set to continue on
     failure, with its error outputs, as it does after a later failure.
     """
-    message = redact_error_text(reason)
+    message = state.typed.hide(reason)
     code = error_code(exc)
     state.emit(NODE_ERROR, {"run_id": state.run_id, "node_id": step.node_id, "error": message})
     state.record_event(
@@ -827,7 +826,9 @@ def _fail_before_run(state: RunState, step: NodeStep, reason: str, exc: Exceptio
     failure: dict[str, Any] = {"status": "failed", "error": message, **_named_code(code)}
     goes_on = continues_on_fail(step.node)
     if goes_on:
-        handed_on = error_outputs_for(node=step.node, error=exc, message=message, traceback_text="", attempts=0)
+        handed_on = error_outputs_for(
+            node=step.node, error=exc, message=message, traceback_text="", attempts=0, hide=state.typed.hide
+        )
         failure["continue_on_fail"] = True
         failure["outputs"] = handed_on
         state.node_outputs[step.node_id] = handed_on
@@ -1282,14 +1283,14 @@ def fail_node(state: RunState, step: NodeStep, exc: Exception) -> NodeOutcome:
     The reason often quotes the command line that failed. It leaves the
     engine in the ``node_error`` event, the durable run event, the node's
     result, run_metadata.json and the error outputs of a continue-on-fail
-    node, all masked.
+    node, all without the credentials that are recognised or known.
     """
     run_id, node_id, node = state.run_id, step.node_id, step.node
     if step.older_keys and step.ctx is not None:
         state.node_cache_keys[node_id] = _in_place_of_older_results(state, step, None)
     _count_as_made_again(state, step)
-    trace = redact_error_text(traceback.format_exc())
-    message = redact_error_text(f"Execution failed for {node_id}: {exc}")
+    trace = state.typed.hide(traceback.format_exc())
+    message = state.typed.hide(f"Execution failed for {node_id}: {exc}")
     attempts = getattr(exc, "attempts", 1)
     code = error_code(exc)
     state.emit(NODE_ERROR, {"run_id": run_id, "node_id": node_id, "error": message, "traceback": trace})
@@ -1300,7 +1301,9 @@ def fail_node(state: RunState, step: NodeStep, exc: Exception) -> NodeOutcome:
         "status": "failed", "error": message, "traceback": trace, "attempts": attempts, **_named_code(code)
     }
     goes_on = continues_on_fail(node)
-    handed_on = error_outputs_for(node=node, error=exc, message=message, traceback_text=trace, attempts=attempts)
+    handed_on = error_outputs_for(
+        node=node, error=exc, message=message, traceback_text=trace, attempts=attempts, hide=state.typed.hide
+    )
     if goes_on:
         failure["continue_on_fail"] = True
         failure["outputs"] = handed_on

@@ -37,6 +37,7 @@ from bionodulo.execution.engine.run_state import finish_run, start_run
 from bionodulo.execution.engine.scheduler import drive_node_scheduler, max_parallel_nodes
 from bionodulo.execution.errors import NodeCancelledError
 from bionodulo.execution.events import LOG, RUN_ERROR
+from bionodulo.execution.known_credentials import TypedCredentials
 from bionodulo.nodes.packed_files import Reading
 from bionodulo.workflow.graph import edge_source, edge_target, listed_edges
 from bionodulo.workflow.validation import node_id_errors
@@ -194,6 +195,7 @@ class WorkflowExecutor:
         _files_read: FilesRead | None = None,
         _filled_in: FilledIn = FilledIn(),
         _started_by: ExecutionContext | None = None,
+        _typed_around: TypedCredentials | None = None,
     ) -> dict[str, Any]:
         """Execute a workflow.
 
@@ -238,6 +240,8 @@ class WorkflowExecutor:
                 those of the run around it (``emit_from_own_run``). That step
                 hands on what this run was made from, and counts the files it
                 read as its own.
+            _typed_around: Internal — the credentials that are known of the
+                run around the subgraph node this execution is nested under.
 
         Returns:
             Execution result dict with ``status``, ``outputs``, ``previews``,
@@ -246,8 +250,10 @@ class WorkflowExecutor:
         options = options or {}
 
         def refuse(error: str, announced: str | None = None, **details: Any) -> dict[str, Any]:
+            typed = TypedCredentials(workflow, options, self.registry, self.workspace_dir / "runs", run_id)
+            error = typed.hide(error)
             if emit is not None:
-                emit(RUN_ERROR, {"run_id": run_id, "message": announced or error})
+                emit(RUN_ERROR, {"run_id": run_id, "message": typed.hide(announced) if announced else error})
             return {"status": "failed", "run_id": run_id, "error": error, **details}
 
         try:
@@ -316,6 +322,7 @@ class WorkflowExecutor:
             files_read_here=_files_read if _started_by is None else _started_by.files_read,
             started_by=_started_by,
             filled_in=_filled_in,
+            typed_around=_typed_around if _started_by is None else _started_by.typed,
         )
         await drive_node_scheduler(
             execution_order=plan.order,

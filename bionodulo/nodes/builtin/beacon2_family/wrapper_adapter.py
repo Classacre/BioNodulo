@@ -6,6 +6,7 @@ from urllib.parse import quote_plus
 
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.core.credentials import resolve_secret_value
+from bionodulo.core.key_addresses import needs_own_key
 from bionodulo.nodes.builtin.wrapped_beacon_ucsc_family.adapter import (
     BEACON2_IMPORT_SDIST_SHA256,
     BEACON2_RI_GIT_COMMIT,
@@ -117,13 +118,14 @@ class Beacon2ImportNode(CommandNode):
 
     async def run(self, **kwargs: Any) -> Any:
         context = kwargs.get("context")
-        kwargs["db_auth_source"] = resolve_secret_value(
-            kwargs.get("db_auth_source"), context, "beacon2_db_auth_source"
-        )
-        kwargs["db_user"] = resolve_secret_value(kwargs.get("db_user"), context, "beacon2_db_user")
-        kwargs["db_password"] = resolve_secret_value(
-            kwargs.get("db_password"), context, "beacon2_db_password"
-        )
+        # A stored login is for the database on this computer, not for a server the workflow names.
+        host = self._db_host(kwargs).strip()
+        on_this_computer = host.lower() in {"127.0.0.1", "localhost"}
+        for name in ("db_auth_source", "db_user", "db_password"):
+            stored = (f"beacon2_{name}",) if on_this_computer else ()
+            kwargs[name] = resolve_secret_value(kwargs.get(name), context, *stored)
+        if not on_this_computer and not kwargs["db_password"]:
+            raise ValueError(needs_own_key(f"mongodb://{host}", typed="db_password"))
         return await super().run(**kwargs)
 
     @classmethod

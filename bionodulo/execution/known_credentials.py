@@ -9,8 +9,8 @@ count too. Not known are a password that reaches a step over a link from
 another step or in a file, one a program makes itself, and what was typed into
 a run that is no longer in the history.
 
-:class:`TypedCredentials` hides those of one run in the files the run writes
-about itself.
+:class:`TypedCredentials` hides those of one run in its errors and in the
+files the run writes about itself.
 """
 
 from __future__ import annotations
@@ -19,13 +19,19 @@ import json
 import logging
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import cached_property
 from pathlib import Path
 from typing import Any
 
-from bionodulo.core.credentials import is_secret_key, redact_tree, redact_value_tree
-from bionodulo.core.known_values import KnownValues, secret_values
+from bionodulo.core.credentials import (
+    is_secret_key,
+    parse_json_container,
+    redact_error_text,
+    redact_tree,
+    redact_value_tree,
+)
+from bionodulo.core.known_values import MIN_LENGTH, KnownValues, secret_values
 from bionodulo.execution.engine.inputs import bind_workflow_parameters, resolve_workflow_parameters
 from bionodulo.workflow.graph import NODE_VALUE_KEYS
 from bionodulo.workflow.workflow_file import workflow_for_file, workflow_for_result
@@ -44,6 +50,13 @@ _FILLED_WORKFLOW_RE = re.compile(re.escape(_PREPARED_WORKFLOW) + r"|batch_job_[0
 _BATCH_SUBMITTER = "batch_submitter"
 # Where the record of a run, or of a Sub-Workflow step, holds values as a person typed them.
 _TYPED_VALUES = frozenset({"workflow_parameters", "input_overrides", "resume_checkpoint", "inputs"})
+# Where they hold texts of the run, which can repeat such a value: of the record, and of each step in it.
+_TEXTS = frozenset({
+    "error", "provenance_error", "warnings", "made_again", "start_notes", "subgraph_notes", "links_without_a_value"
+})
+_TEXTS_OF_A_STEP = frozenset({"error", "traceback", "output_summary"})
+# A value of these characters alone changes nothing in how the text around it is read.
+_PLAIN_VALUE_RE = re.compile(r"[\w.~/+=-]*")
 
 
 def run_credentials(workflow: dict[str, Any], options: dict[str, Any], registry: Any = None) -> set[str]:
@@ -63,9 +76,39 @@ def run_credentials(workflow: dict[str, Any], options: dict[str, Any], registry:
     bound = workflow_for_file(bind_workflow_parameters(workflow, parameters))
     return (
         secret_values(bound, workflow_for_result(bound, registry))
+        | _parameters_in_the_place_of_one(bound, parameters, registry)
         | secret_values({"parameters": parameters})
         | secret_values({"api_secrets": options.get("api_secrets") or {}})
     )
+
+
+def _parameters_in_the_place_of_one(bound: dict[str, Any], parameters: dict[str, Any], registry: Any) -> set[str]:
+    """The parameters that stand where a credential does in the workflow with the parameters in place.
+
+    A quote in a value breaks the JSON text it is put into, and the rules find
+    only a piece of it there. They read the same place with a plain word in it.
+    """
+    values = [
+        value for value in {str(given) for given in parameters.values() if isinstance(given, str)}
+        if len(value) >= MIN_LENGTH and not _PLAIN_VALUE_RE.fullmatch(value)
+    ]
+    if not values:
+        return set()
+    words = {value: f"Bionodulo{index}Parameter{index}Value" for index, value in enumerate(values)}
+    # The longest first: one value can be the beginning of another.
+    value_re = re.compile("|".join(map(re.escape, sorted(values, key=len, reverse=True))))
+
+    def with_words(part: Any) -> Any:
+        if isinstance(part, str):
+            return value_re.sub(lambda found: words[found.group()], part)
+        if isinstance(part, dict):
+            return {key: with_words(item) for key, item in part.items()}
+        return [with_words(item) for item in part] if isinstance(part, list) else part
+
+    plain = with_words(bound)
+    # Of a JSON text that is hidden as a whole each member is judged by itself.
+    hidden = [text for text in secret_values(plain, workflow_for_result(plain, registry)) if parse_json_container(text) is None]
+    return {value for value, word in words.items() if any(word in text for text in hidden)}
 
 
 def run_and_those_around(run_id: str) -> list[str]:
@@ -89,10 +132,13 @@ def starts_runs(workflow: Any) -> bool:
     return _SUB_WORKFLOW in text or _BATCH_SUBMITTER in text
 
 
-def inner_run_credentials(runs: Path, run_id: str, registry: Any = None, *, folder: Path | None = None) -> set[str]:
+def inner_run_credentials(
+    runs: Path, run_id: str, registry: Any = None, *, folder: Path | None = None, given: Any = None
+) -> set[str]:
     """The credentials typed into the workflows that the Sub-Workflow steps of a run started, also further inside.
 
-    With *folder* only the steps that work below it are asked: those of one subgraph of the run.
+    With *folder* only the steps that work below it are asked: those of one subgraph of the run. *given* are the
+    parameters of the run, which its steps may have handed on.
     """
     prepared = set(_prepared_workflows(runs, run_id) if folder is None else _prepared_below(folder))
     if any(_SUB_WORKFLOW in text for text in prepared):
@@ -105,7 +151,7 @@ def inner_run_credentials(runs: Path, run_id: str, registry: Any = None, *, fold
         try:
             workflow = json.loads(text)
             if isinstance(workflow, dict):
-                found |= run_credentials(workflow, {}, registry)
+                found |= run_credentials(workflow, {"parameters": given}, registry)
         except (ValueError, TypeError, AttributeError, RecursionError):
             # Any step of the run can write into this folder: what is no workflow holds nothing typed into one.
             continue
@@ -151,14 +197,17 @@ def application_credentials(settings: Any, settings_manager: Any = None) -> set[
 
 
 class TypedCredentials:
-    """The credentials a person typed into one run, for the files the run writes about itself.
+    """The credentials a person typed into one run, for its errors and the files the run writes about itself.
 
     They lie among its results, where everybody in the team can read them. A
     value is hidden under a name that says what it is, as in the parameters
     of a step, and also where the run used it as a credential: ``item`` handed
     to a Sub-Workflow says nothing, but ``api_key: {{item}}`` in there does.
     *folder* is where the steps work when it is not the run's own in *runs*,
-    as for the inner workflow of a subgraph.
+    as for the inner workflow of a subgraph. *handed_in* are the values that
+    subgraph gives its steps, by step and input, and *around* what is known of
+    the run this one is a part of. *kept* gives the keys of the application: a
+    step can get one of them, and an error can quote it.
     """
 
     def __init__(
@@ -169,36 +218,93 @@ class TypedCredentials:
         runs: Path,
         run_id: str,
         folder: Path | None = None,
+        *,
+        handed_in: dict[str, dict[str, Any]] | None = None,
+        around: TypedCredentials | None = None,
+        kept: Callable[[], set[str]] | None = None,
     ) -> None:
         self._workflow, self._options, self._registry = workflow, options, registry
         self._runs, self._run_id, self._folder = runs, run_id, folder
-        self._typed: set[str] | None = None
+        self._handed_in, self._around, self._kept = handed_in or {}, around, kept
+        self._inside: set[str] = set()
+
+    @cached_property
+    def _own(self) -> set[str]:
+        return run_credentials(self._workflow, self._options, self._registry) | secret_values(self._handed_in)
+
+    @property
+    def _typed(self) -> set[str]:
+        """What was typed into this run, those around it and those that have begun inside it."""
+        typed = self._own | self._inside
+        return typed if self._around is None else typed | self._around._typed
+
+    def tell_the_run_around(self, *, of_its_own: bool) -> None:
+        """Let the run around this one know what is known here: a step behind this one can repeat it.
+
+        The workflow of a subgraph is a part of the workflow around it, so
+        only what came in through its ports is new there. A run *of_its_own*,
+        that of a Sub-Workflow step, brings another workflow.
+        """
+        if self._around is None:
+            return
+        try:
+            found = self._own if of_its_own else secret_values(self._handed_in)
+        except Exception as exc:
+            self._nothing_known(exc)
+            return
+        run: TypedCredentials | None = self._around
+        while run is not None and not found <= run._inside:
+            run._inside |= found
+            run.__dict__.pop("_known_in_errors", None)
+            run = run._around
 
     def _known(self) -> KnownValues:
         """What is known now: a Sub-Workflow step adds what was typed into its workflow when it starts."""
         try:
-            if self._typed is None:
-                self._typed = run_credentials(self._workflow, self._options, self._registry)
             inner: set[str] = set()
             if starts_runs(self._workflow):
-                inner = inner_run_credentials(self._runs, self._run_id, self._registry, folder=self._folder)
+                inner = inner_run_credentials(
+                    self._runs, self._run_id, self._registry, folder=self._folder, given=self._options.get("parameters")
+                )
             return KnownValues(self._typed | inner)
         except Exception as exc:
-            # The type alone: a message can quote the value that could not be read.
-            logger.warning(
-                "The credentials typed into run %s could not be read (%s): its files go by names alone",
-                self._run_id, type(exc).__name__,
-            )
-            return KnownValues(())
+            return self._nothing_known(exc)
+
+    def _nothing_known(self, exc: Exception) -> KnownValues:
+        # The type alone: a message can quote the value that could not be read.
+        logger.warning(
+            "The credentials typed into run %s could not be read (%s): its files go by names alone",
+            self._run_id, type(exc).__name__,
+        )
+        return KnownValues(())
+
+    @cached_property
+    def _known_in_errors(self) -> KnownValues:
+        try:
+            return KnownValues(self._typed | (self._kept() if self._kept is not None else set()))
+        except Exception as exc:
+            return self._nothing_known(exc)
+
+    def hide(self, text: str) -> str:
+        """An error text without what the rules recognise in it, and without the credentials that are known here."""
+        return self._known_in_errors.read_text(text, redact_error_text)
 
     def without_them(self, record: dict[str, Any]) -> dict[str, Any]:
         """*record*, that of the run or of the Sub-Workflow step that started it, as it is written to a file."""
         known = self._known()
 
+        def step_shown(step: Any) -> Any:
+            if not isinstance(step, dict):
+                return step
+            return {key: known.read(value, value) if key in _TEXTS_OF_A_STEP else value for key, value in step.items()}
+
         def shown(part: dict[str, Any]) -> dict[str, Any]:
             return {
                 key: _hidden(value, known) if key in _TYPED_VALUES
                 else shown(value) if key == "executor_metadata" and isinstance(value, dict)
+                else known.read(value, value) if key in _TEXTS
+                else {name: step_shown(step) for name, step in value.copy().items()}
+                if key == "nodes" and isinstance(value, dict)
                 else value
                 for key, value in part.items()
             }

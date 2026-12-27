@@ -79,6 +79,11 @@ step of the same environment needs another version, or two custom steps name two
 plan is refused with both steps and the package. A step gets out of that by naming an
 environment of its own. A version inherited from a builtin class does not count.
 
+**Of a step that is not installed** the workflow file itself says what it needs
+(`node_info`), and the file can come from anybody. An entry counts only when it is the name
+of a conda package; anything else is left out, with a line in the server log that names the
+step. The writer of the manifest refuses such a text a second time (`_dependency_line`).
+
 A `requirements.txt` beside a custom step is something else: it is about the app's own
 Python, in which the step runs. `bionodulo/manager/requirements_file.py` reads it as pip
 does and reports what is missing, with the command that installs it. The app installs

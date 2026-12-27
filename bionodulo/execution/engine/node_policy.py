@@ -312,12 +312,13 @@ def error_outputs_for(
     message: str,
     traceback_text: str,
     attempts: int,
+    hide: Callable[[str], str] = redact_error_text,
 ) -> dict[str, Any]:
     declared_outputs = node.get("outputs", {})
     output_ports = list(declared_outputs) if isinstance(declared_outputs, dict) else []
     values: dict[str, Any] = {
         "error": message,
-        "error_message": redact_error_text(str(error)),
+        "error_message": hide(str(error)),
         "error_type": type(error).__name__,
         "traceback": traceback_text,
         "attempts": attempts,

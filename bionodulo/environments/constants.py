@@ -248,6 +248,11 @@ _PACKAGE_NAME_RE = re.compile(r"[a-z0-9_][a-z0-9_.-]*")
 _SCRIPT_SUFFIXES = (".bash", ".jar", ".js", ".pl", ".py", ".r", ".rb", ".sh")
 
 
+def is_conda_package_name(name: str) -> bool:
+    """Whether *name* can be written into a manifest as the name of a conda package, and as nothing else."""
+    return _PACKAGE_NAME_RE.fullmatch(name) is not None
+
+
 def conda_package_for_program(program: str) -> str:
     """The package to ask for when *program* is all that is known, or ``""`` for none.
 
@@ -258,7 +263,7 @@ def conda_package_for_program(program: str) -> str:
     if program in EXECUTABLE_TO_CONDA_PACKAGE:
         return EXECUTABLE_TO_CONDA_PACKAGE[program]
     name = normalize_conda_package(program)
-    if name in SYSTEM_PROGRAMS or name.endswith(_SCRIPT_SUFFIXES) or not _PACKAGE_NAME_RE.fullmatch(name):
+    if name in SYSTEM_PROGRAMS or name.endswith(_SCRIPT_SUFFIXES) or not is_conda_package_name(name):
         return ""
     return name
 

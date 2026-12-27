@@ -8,9 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from bionodulo.core.credentials import (
-    merge_api_secrets,
-)
+from bionodulo.core.config import named_as_in
+from bionodulo.core.credentials import merge_api_secrets, redact_error_text
 from bionodulo.execution.engine.attempts import FinishedSteps
 from bionodulo.execution.engine.env_prefix import (
     WorkflowEnv,
@@ -119,8 +118,15 @@ class ExecutionContext:
         self.emit(LOG, {"node_id": self.node_id, "level": level, "message": message})
 
     def resolve_secret(self, key: str) -> str | None:
-        """Resolve an API secret by *key*."""
-        return self.api_secrets.get(key)
+        """Resolve an API secret by *key*, whose case says nothing where no secret has exactly this name."""
+        if key in self.api_secrets:
+            return self.api_secrets[key]
+        wanted = key.casefold()
+        return next((value for name, value in self.api_secrets.items() if name.casefold() == wanted), None)
+
+    def hide_credentials(self, text: str) -> str:
+        """*text*, which quotes an error, without the credentials that are recognised in it or known to this run."""
+        return redact_error_text(text) if self.typed is None else self.typed.hide(text)
 
     def register_preview(self, path: str | Path, label: str | None = None) -> None:
         """Register a file as a previewable artifact."""
@@ -267,6 +273,8 @@ class ExecutionContext:
 
 
 def api_secrets_for_options(settings: Any, options: dict[str, Any]) -> dict[str, str]:
-    configured = getattr(settings, "api_secrets", {}) if settings is not None else {}
+    configured = getattr(settings, "api_secrets", None) or {}
     option_secrets = options.get("api_secrets", {})
-    return merge_api_secrets(configured, option_secrets if isinstance(option_secrets, dict) else {})
+    return merge_api_secrets(
+        configured, named_as_in(configured, option_secrets) if isinstance(option_secrets, dict) else {}
+    )

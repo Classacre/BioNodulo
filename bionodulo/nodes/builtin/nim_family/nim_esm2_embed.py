@@ -202,7 +202,7 @@ class NimESM2EmbedNode(NimInferenceNode):
             }
             save_npz(npz_path, {record["id"]: embedding["mean_pooled_embedding"] for record, embedding in zip(records, embeddings, strict=True)})
         else:
-            api_key = resolve_api_key(kwargs.get("api_key", ""), context)
+            api_key = resolve_api_key(kwargs.get("api_key", ""), context, kwargs.get("base_url", ""))
             client = NimClient(
                 base_url=resolve_base_url(kwargs.get("base_url", "")),
                 api_key=api_key,

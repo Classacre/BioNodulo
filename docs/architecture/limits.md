@@ -223,6 +223,19 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
   -vpx`, `unzip -oP x`, `-NU user%x` of the Samba tools, `sqlcmd -EP x`). Behind `ssh` an option after the host is read as the command. A command given to `ssh` or a
   shell as one argument is read by the text rules. sshpass and curl are known by their word wherever it stands.
 
+**Where a key goes**
+
+- A step that names a stored key as `credential://name` sends it to the address in that step, whoever wrote the workflow. Look at the addresses of a workflow
+  from somebody else before you run it. The names of your stored keys are not in it, but usual ones can be guessed.
+- In the body of HTTP Request `credential://name` is sent as it stands there.
+- A typed key in a header whose name does not say so (`Ocp-Apim-Subscription-Key`) follows a redirect to another host. One named as `credential://name` does
+  not.
+- The LLM steps call their server through LiteLLM. When that server itself answers with a redirect to another host, the key goes along where it travels in a
+  header of the provider (Anthropic, Gemini, Azure). As `Authorization` (OpenAI, OpenRouter and most others) it does not.
+- With `BIONODULO_API_CACHE_DIR` and a `cache_ttl`, an answer is stored with its address, the keys in the query included.
+- An unknown `credential://name` in the key of an LLM, NIM or NCBI step counts as an empty field: at the service's own address the step takes the key of the
+  environment, and an NCBI step goes on without one.
+
 **In a page of a log**
 
 - A value whose name stands on the page before is shown, and so is a page that lies wholly inside a private key.
@@ -231,6 +244,9 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 **Credentials that are known**
 
 - Not known is a password that nobody typed into the run and that the app does not keep: one that a step reads from a file, makes itself or gets over a link.
+- For what a program reads: a value that comes into a subgraph through a port with a harmless name and is used as a key only inside. The files and errors of
+  the run leave it out.
+- A password with a quote in it that is typed under a harmless name into the inputs of a Sub-Workflow step, when the inner workflow puts it into a JSON text.
 - Not known either are those of a run that was deleted from the history, also for a run that started from its checkpoint, and of a checkpoint given without the
   id of its run.
 - On the website: a password that was taken out of the workflow after the run began, and one typed only into another workflow that a Sub-Workflow step runs.

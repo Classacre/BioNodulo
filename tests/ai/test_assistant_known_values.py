@@ -138,7 +138,8 @@ async def test_the_model_reads_no_password_of_the_run_whose_checkpoint_a_run_sta
         turn = ToolContext(workflow={}, settings=ctx.settings, run_queue=ctx.run_queue)
         result = await aexecute_tool(tool, arguments, turn)
         assert result["status"] == "ok", result
-        printed |= shows(json.dumps(result["result"], ensure_ascii=False)) == [PASSWORD, PARAMETER]
+        # The engine leaves what this run was given itself out of its error, and does not know what the earlier one was.
+        printed |= PASSWORD in shows(json.dumps(result["result"], ensure_ascii=False))
 
         assert shows(json.dumps(tool_result_for_model(tool, result["result"], turn), ensure_ascii=False)) == [], tool
     assert printed

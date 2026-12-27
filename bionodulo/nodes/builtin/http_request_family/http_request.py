@@ -5,13 +5,20 @@ import base64
 import json
 import re
 from collections import OrderedDict
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
-from bionodulo.core.credentials import resolve_secret_value
+from bionodulo.core.credentials import (
+    CREDENTIAL_REFERENCE_PREFIX,
+    credential_reference_key,
+    is_secret_key,
+    resolve_secret_value,
+)
+from bionodulo.core.key_addresses import needs_own_key
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.builtin.api.http import APICache, APIHttpClient, TokenBucketRateLimiter
 
@@ -45,6 +52,8 @@ SENSITIVE_QUERY_KEYS = {
     "token",
 }
 HTTP_API_CACHE = APICache.from_environment(default_ttl_seconds=300.0)
+# Where credential://name is a part of a longer value ("Bearer credential://name") the name ends at the next blank.
+_REFERENCE_IN_TEXT_RE = re.compile(re.escape(CREDENTIAL_REFERENCE_PREFIX) + r"([^\s,;]+)", re.IGNORECASE)
 # One limiter for a host and a rate, so that all steps that call the host share it.
 # The one used longest ago is dropped when there are too many: a loop over a list
 # of addresses would otherwise keep one for every host the engine ever called.
@@ -82,6 +91,40 @@ def _string_headers(value: dict[str, Any]) -> dict[str, str]:
     return {str(key): str(header_value) for key, header_value in value.items()}
 
 
+def _holds_reference(value: Any) -> bool:
+    return CREDENTIAL_REFERENCE_PREFIX in str(value).lower()
+
+
+def _stored_key(name: str, field_name: str, context: Any) -> str:
+    key = resolve_secret_value(f"{CREDENTIAL_REFERENCE_PREFIX}{name}", context)
+    if not key:
+        raise ValueError(f"{field_name}: no key is stored under the name {name!r}. Add it to api_secrets in the settings.")
+    return key
+
+
+def _with_stored_keys(value: Any, field_name: str, context: Any) -> Any:
+    """*value* with the stored key in the place of each ``credential://name``; any other value as it is."""
+    if not _holds_reference(value):
+        return value
+    if isinstance(value, list):
+        return [_with_stored_keys(item, field_name, context) for item in value]
+    name = credential_reference_key(value)
+    if name and not _holds_reference(name):
+        return _stored_key(name, field_name, context)
+    return _REFERENCE_IN_TEXT_RE.sub(lambda found: _stored_key(found.group(1), field_name, context), str(value))
+
+
+def _url_with_stored_keys(url: str, context: Any) -> tuple[str, set[str]]:
+    """*url* with the stored keys its query refers to, and the names of the parameters that hold one."""
+    parts = urlsplit(url)
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    names = {name for name, value in pairs if _holds_reference(value)}
+    if not names:
+        return url, names
+    query = urlencode([(name, _with_stored_keys(value, "url", context)) for name, value in pairs])
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment)), names
+
+
 def _redact_response_headers(value: Any) -> dict[str, str]:
     headers = dict(value)
     return {
@@ -97,7 +140,8 @@ def _sensitive_query_key(value: str) -> bool:
     )
 
 
-def _redact_url(value: Any) -> str:
+def _redact_url(value: Any, keys: Collection[str] = ()) -> str:
+    """*value* without its password and the keys in its query: those a name gives away, and the parameters in *keys*."""
     parsed = urlsplit(str(value))
     hostname = parsed.hostname or ""
     rendered_host = f"[{hostname}]" if ":" in hostname and not hostname.startswith("[") else hostname
@@ -106,7 +150,7 @@ def _redact_url(value: Any) -> str:
     netloc = f"[REDACTED]@{rendered_host}" if parsed.username is not None else rendered_host
     query = urlencode(
         [
-            (key, "[REDACTED]" if _sensitive_query_key(key) else item)
+            (key, "[REDACTED]" if key in keys or _sensitive_query_key(key) else item)
             for key, item in parse_qsl(parsed.query, keep_blank_values=True)
         ],
         doseq=True,
@@ -127,18 +171,23 @@ def _parse_bool(value: Any, field_name: str) -> bool:
     raise ValueError(f"{field_name} must be a boolean")
 
 
-def _auth_headers(kwargs: dict[str, Any], context: Any) -> dict[str, str]:
+def _auth_headers(kwargs: dict[str, Any], url: str, context: Any) -> dict[str, str]:
     mode = str(kwargs.get("auth_mode", "none") or "none").lower()
     if mode == "bearer":
-        token = resolve_secret_value(kwargs.get("bearer_token", ""), context, "http_bearer_token", "HTTP_BEARER_TOKEN")
+        # The step names the address, so a stored key goes there only when the step names the key as well.
+        token = resolve_secret_value(kwargs.get("bearer_token", ""), context)
         if not token:
-            raise ValueError("auth_mode=bearer requires a bearer token credential")
+            raise ValueError(f"auth_mode=bearer requires a bearer token credential. {needs_own_key(url, typed='bearer_token')}")
         return {"Authorization": f"Bearer {token}"}
     if mode == "basic":
         username = str(kwargs.get("username", "") or "")
-        password = resolve_secret_value(kwargs.get("password", ""), context, "http_basic_password", "HTTP_BASIC_PASSWORD")
-        if not username or not password:
+        password = resolve_secret_value(kwargs.get("password", ""), context)
+        if not username:
             raise ValueError("auth_mode=basic requires both username and password")
+        if not password:
+            raise ValueError(
+                f"auth_mode=basic requires both username and password. {needs_own_key(url, typed='password')}"
+            )
         encoded = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
         return {"Authorization": f"Basic {encoded}"}
     return {}
@@ -187,6 +236,7 @@ async def _request(
     retry_delay: float = RETRY_DELAY_S,
     cache_ttl: float | None = None,
     rate_limit_per_second: float | None = None,
+    key_headers: Collection[str] = (),
 ) -> httpx.Response:
     cache = HTTP_API_CACHE if cache_ttl and cache_ttl > 0 else None
     rate_limiter = (
@@ -194,7 +244,7 @@ async def _request(
         if rate_limit_per_second and rate_limit_per_second > 0
         else None
     )
-    client = APIHttpClient(cache=cache, rate_limiter=rate_limiter)
+    client = APIHttpClient(cache=cache, rate_limiter=rate_limiter, key_headers=key_headers)
     try:
         return await client.request(
             method,
@@ -248,8 +298,8 @@ class HTTPRequestNode(BaseNode):
                 "method": (list(HTTP_METHODS), {"default": "GET"}),
             },
             "optional": {
-                "query_params": ("STRING", {"default": "{}", "multiline": True, "description": "JSON object of query parameters, added to those in the URL; the same name replaces the one in the URL"}),
-                "headers": ("STRING", {"default": "{}", "multiline": True, "description": "JSON object of request headers"}),
+                "query_params": ("STRING", {"default": "{}", "multiline": True, "description": "JSON object of query parameters, added to those in the URL; the same name replaces the one in the URL. credential://name stands for a stored key"}),
+                "headers": ("STRING", {"default": "{}", "multiline": True, "description": "JSON object of request headers. credential://name stands for a stored key"}),
                 "body_format": ("STRING", {"default": "none", "options": ["none", "json", "text", "form"]}),
                 "body": (
                     "STRING",
@@ -292,6 +342,12 @@ class HTTPRequestNode(BaseNode):
             },
             "hidden": {},
         }
+
+    @classmethod
+    def IS_CHANGED(cls, inputs: dict[str, Any]) -> Any:
+        """Tell a request with a stored key in its headers or query from an older one that sent ``credential://name`` itself."""
+        fields = (inputs.get(name) for name in ("url", "query_params", "headers"))
+        return "stored-keys-put-in" if any(map(_holds_reference, fields)) else None
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
@@ -341,14 +397,20 @@ class HTTPRequestNode(BaseNode):
         method = str(kwargs.get("method", "GET") or "GET").upper()
 
         params = _parse_mapping(kwargs.get("query_params", "{}"), "query_params")
+        typed_headers = _parse_mapping(kwargs.get("headers", "{}"), "headers")
+        url, key_parameters = _url_with_stored_keys(url, context)
+        key_parameters |= {name for name, value in params.items() if _holds_reference(value)}
+        key_headers = {str(name) for name, value in typed_headers.items() if _holds_reference(value) or is_secret_key(name)}
+        params = {name: _with_stored_keys(value, "query_params", context) for name, value in params.items()}
+        typed_headers = {name: _with_stored_keys(value, "headers", context) for name, value in typed_headers.items()}
         if params and urlsplit(url).query:
             url = str(httpx.URL(url).copy_merge_params(params))
             params = {}
         headers = {
             "User-Agent": HTTP_USER_AGENT,
-            **_string_headers(_parse_mapping(kwargs.get("headers", "{}"), "headers")),
+            **_string_headers(typed_headers),
         }
-        headers.update(_auth_headers(kwargs, context))
+        headers.update(_auth_headers(kwargs, url, context))
         json_body, data = _request_body(str(kwargs.get("body_format", "none")), kwargs.get("body", ""))
         timeout_value = kwargs.get("timeout", REQUEST_TIMEOUT_S)
         timeout = float(REQUEST_TIMEOUT_S if timeout_value in (None, "") else timeout_value)
@@ -366,6 +428,8 @@ class HTTPRequestNode(BaseNode):
             request_options["cache_ttl"] = cache_ttl
         if rate_limit_per_second > 0:
             request_options["rate_limit_per_second"] = rate_limit_per_second
+        if key_headers:
+            request_options["key_headers"] = sorted(key_headers)
 
         response = await _request(
             method=method,
@@ -402,7 +466,7 @@ class HTTPRequestNode(BaseNode):
 
         metadata: dict[str, Any] = {
             "status_code": response.status_code,
-            "url": _redact_url(response.url),
+            "url": _redact_url(response.url, key_parameters),
             "content_type": content_type,
             "headers": _redact_response_headers(response.headers),
             "response_body": str(body_path),
