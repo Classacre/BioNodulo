@@ -10,7 +10,6 @@ export const BACKEND_DIRECTORY_ENTRIES = new Set([
 ]);
 
 const BUNDLED_DATA_FILES = [
-  "constructs.tsv",
   "egfp_u55762.fasta",
   "glori/GSM6432590_293T-mRNA-1_35bp_m2.totalm6A.FDR.csv.gz",
   "hsapiens_codon_usage.tsv",
@@ -19,7 +18,6 @@ const BUNDLED_DATA_FILES = [
   "luc_m15077.fasta",
   "openvaccine/RYOS_FULL_23Jul2021.json",
   "rbd_nc045512_22517_23185.fasta",
-  "samples.csv",
   "wt1_nm000378.fasta",
 ];
 

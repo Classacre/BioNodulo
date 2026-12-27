@@ -323,6 +323,8 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
   The steps that were found to have one were changed. Tools also read configuration and model files in their own languages, which nobody looks for.
 - A provider, model and key of one's own are desktop settings. The hosted editor does not show them and its server always uses the hosted
   model, whatever a workflow or a request names.
+- The note beside the assistant's field, which says that messages go to third-party AI providers, goes by the settings this page has read. When a
+  key of one's own is taken away in another window, the note appears here only after a reload. A key of blanks counts as one there.
 - A listed host that hands a file to another host is refused with it. Figshare does, because its files lie on Amazon S3.
 - A model that is newer than the installed litellm has no price and no capability flags there. For a custom or LiteLLM-proxy endpoint a bare name that is not in its
   list needs the prefix `openai/` in the setting.
@@ -367,3 +369,5 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - `BIONODULO_ACCOUNT_URL` does not reach the backend in the WSL2 mode. An app that is opened under another name than localhost gets no cloud account by itself.
 - With local execution on, the app cannot start a tunnel for a shared session.
 - There is no local execution on Windows on Arm.
+- The names in `desktop/appimage-libraries.txt` were written by hand, without a Linux build. The first Linux release stops with the
+  names that are missing; record them and build again. Until then nobody has seen `APPIMAGE_CONTENTS.md` with real versions.

@@ -696,6 +696,12 @@ const es = {
         edgeLabel_other: '{{count}} aristas',
       },
     },
+    privacy: {
+      hosted: 'Este asistente envía tus mensajes, tu flujo de trabajo, los archivos adjuntos y los archivos y registros que lee a proveedores de IA externos en planes gratuitos.',
+      withoutKey: 'Sin una clave propia, tus mensajes, tu flujo de trabajo, los archivos adjuntos y los archivos y registros que lee el asistente van a proveedores de IA externos en planes gratuitos.',
+      terms: 'Sus condiciones pueden permitirles usar estos datos para mejorar sus modelos. No envíes datos personales ni confidenciales.',
+      more: 'Qué se envía',
+    },
     steps: {
       tool: 'Herramienta',
       modelReceived: 'Respuesta del modelo recibida',
@@ -1702,6 +1708,12 @@ const es = {
   dryRunStops: {
     message_one: 'La ejecución se detiene en este paso si inicia una herramienta: {{names}}. Las herramientas de este flujo de trabajo no están instaladas y Aislamiento de entorno está en Siempre.',
     message_other: 'La ejecución se detiene en estos {{count}} pasos si inician una herramienta: {{names}}. Las herramientas de este flujo de trabajo no están instaladas y Aislamiento de entorno está en Siempre.',
+  },
+  nonCommercialSteps: {
+    title: 'Este flujo de trabajo no puede ejecutarse en la nube',
+    // El motivo llega del catálogo del programa, en inglés, como el de un paso que solo corre en Linux.
+    message_one: '{{names}} usa un programa que {{reason}}. Ejecuta el flujo de trabajo en este ordenador, donde esa licencia es tuya.',
+    message_other: 'Estos {{count}} pasos usan un programa que {{reason}}: {{names}}. Ejecuta el flujo de trabajo en este ordenador, donde esa licencia es tuya.',
   },
   cloudFiles: {
     title: 'La nube no tiene estos archivos',

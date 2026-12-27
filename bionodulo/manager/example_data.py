@@ -189,6 +189,7 @@ _TINYREF_PATH = "minoda-lab/universc/7cbd039613b45c64f4b6d8219906aafda28dd5f9/te
 _TINYREF_RAW = f"https://raw.githubusercontent.com/{_TINYREF_PATH}"
 _TINYREF_LFS = f"https://media.githubusercontent.com/media/{_TINYREF_PATH}"
 _VISIUM = f"{_NFCORE}/spatialvi/testdata/human-brain-cancer-11-mm-capture-area-ffpe-2-standard_v2_ffpe_cytassist/outs"
+_PERSIST = "https://raw.githubusercontent.com/barnalab/persist/232f4f67c726abc1dbf6cc10cef00c784c0f8d22/analysis"
 
 EXAMPLE_DATA_MANIFEST: list[DataFile] = [
     # fastq_qc — OpenGene fastp testdata
@@ -346,6 +347,13 @@ EXAMPLE_DATA_MANIFEST: list[DataFile] = [
     DataFile("spatial_transcriptomics", "visium_outs/spatial/tissue_positions.csv", f"{_VISIUM}/spatial/tissue_positions.csv", description="Visium tissue positions"),
     DataFile("spatial_transcriptomics", "visium_outs/spatial/tissue_hires_image.png", f"{_VISIUM}/spatial/tissue_hires_image.png", description="Visium hires image"),
     DataFile("spatial_transcriptomics", "visium_outs/spatial/tissue_lowres_image.png", f"{_VISIUM}/spatial/tissue_lowres_image.png", description="Visium lowres image"),
+
+    # mrna_design — the PERSIST construct panel and sample sheet. They are
+    # fetched from the authors' repository, pinned to the commit
+    # templates/data/accession_manifest.tsv records, because that repository
+    # names no license that would allow the app to pass the files on.
+    DataFile("mrna_design", "constructs.tsv", f"{_PERSIST}/constructs.tsv", description="PERSIST construct panel, 233 rows (GSE173083)"),
+    DataFile("mrna_design", "samples.csv", f"{_PERSIST}/samples.csv", description="PERSIST sample sheet, 96 rows (GSE173083)"),
 
     # synthetic_biology — Cello (UCF/options/netlist) + COPASI + BioModels toggle switch
     DataFile("synthetic_biology", "Eco1C1G1T1.UCF.json", "https://raw.githubusercontent.com/CIDARLAB/Cello-UCF/develop/files/v2/ucf/Eco/Eco1C1G1T1.UCF.json", description="Cello E. coli UCF"),

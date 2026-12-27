@@ -94,6 +94,8 @@ export interface NodeMetadata {
   files_in_text?: Record<string, string>;
   visual_only?: boolean;
   experimental?: boolean;
+  /** Why the step's program may not be paid for, as the end of "a program that ..."; a cloud run of it is refused. */
+  non_commercial?: string;
   requires_external_tools?: string[];
   required_conda_packages?: string[];
   required_r_packages?: string[];

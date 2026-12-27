@@ -23,7 +23,6 @@ from bionodulo.workflow.validation import MAX_SUBGRAPH_DEPTH, preflight_facts
 ROOT = Path(__file__).resolve().parents[1]
 CASES = json.loads((ROOT / "tests" / "fixtures" / "cloud_file_cases.json").read_text(encoding="utf-8"))
 TEMPLATES = sorted((ROOT / "templates").glob("*.json"))
-CONSTRUCTS = "data/constructs.tsv"
 RYOS = "data/openvaccine/RYOS_FULL_23Jul2021.json"
 GLORI = "data/glori/GSM6432590_293T-mRNA-1_35bp_m2.totalm6A.FDR.csv.gz"
 
@@ -68,7 +67,6 @@ def test_the_shipped_workflows_name_no_missing_file_but_one(path: Path, builtin_
         assert found == []
         return
     assert sorted((entry["node"], entry["input"], entry["path"]) for entry in found) == [
-        ("constructs_in", "file", CONSTRUCTS),
         ("e1_aug/cfg_aug", "targets", "data/egfp_u55762.fasta"),
         ("e1_aug/cfg_aug", "targets", "data/luc_m15077.fasta"),
         ("e2/cfg_abl", "targets", "data/egfp_u55762.fasta"),
@@ -80,12 +78,12 @@ def test_the_shipped_workflows_name_no_missing_file_but_one(path: Path, builtin_
         ("e4/glori", "file", GLORI),
         ("ov_in", "file", RYOS),
     ]
-    assert len({entry["path"] for entry in found}) == 9
+    assert len({entry["path"] for entry in found}) == 8
 
 
 def test_robust_designer_runs_once_its_files_are_uploads_and_addresses(builtin_registry: Any) -> None:
     workflow = _template("robust_designer.json")
-    uploads = [CONSTRUCTS, RYOS, GLORI]
+    uploads = [RYOS, GLORI]
 
     with_uploads = files_the_cloud_lacks(workflow, builtin_registry, uploaded=uploads)
     addressed = json.loads(json.dumps(workflow).replace("\\tdata/", "\\thttps://example.org/data/"))
@@ -174,7 +172,13 @@ def test_a_failure_of_the_search_leaves_the_key_out(
 
     facts = preflight_facts({"nodes": [], "edges": []}, builtin_registry, [])
 
-    assert facts == {"execution_node_ids": [], "requires_gpu": False, "gpu_nodes": [], "reserved_node_types": []}
+    assert facts == {
+        "execution_node_ids": [],
+        "requires_gpu": False,
+        "gpu_nodes": [],
+        "reserved_node_types": [],
+        "non_commercial_nodes": [],
+    }
     assert "files a cloud run would lack" in caplog.text
 
 

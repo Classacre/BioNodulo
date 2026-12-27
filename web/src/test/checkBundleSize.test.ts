@@ -21,6 +21,7 @@ function dist(files: Record<string, string>, head = ''): string {
   return dir;
 }
 
+// The hints the page carried while the fonts came from Google; they are a problem now.
 const fonts = '<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />';
 
 afterEach(() => {
@@ -45,7 +46,7 @@ describe('check-bundle-size', () => {
       'zod-GGGGGGGG.js': 'export const z=1;',
       'clerk-FFFFFFFF.js': 'export const c=1;',
       'index-CCCCCCCC.css': 'body{margin:0}',
-    }, fonts);
+    });
     const result = checkBundle(dir);
     expect(result.problems).toEqual([]);
     expect(result.graph.map(item => item.file)).toEqual(['App-DDDDDDDD.js', 'index-AAAAAAAA.js', 'react-BBBBBBBB.js']);
@@ -118,12 +119,14 @@ describe('check-bundle-size', () => {
     expect(checkBundle(dir).problems).toEqual(['no App chunk in dist/assets']);
   });
 
-  it('allows connection hints to the font origins and nothing else from another origin', () => {
-    expect(externalRequestProblems(`<head>${fonts}</head>`, [])).toEqual([]);
+  it('allows nothing from another origin, the font hosts included', () => {
+    expect(externalRequestProblems(`<head>${fonts}</head>`, [])).toHaveLength(2);
     expect(externalRequestProblems('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">', [])).toHaveLength(1);
     expect(externalRequestProblems('<link rel="preconnect" href="https://cdn.example.com">', [])).toHaveLength(1);
     expect(externalRequestProblems('<script src="//cdn.example.com/x.js"></script>', [])).toHaveLength(1);
     expect(externalRequestProblems('<script type="module" src="./assets/index-AAAAAAAA.js"></script>', [])).toEqual([]);
+    // The fonts the app serves itself.
+    expect(externalRequestProblems('', [['index.css', "@font-face{src:url(./inter-latin-AAAAAAAA.woff2) format('woff2')}"]])).toEqual([]);
     expect(externalRequestProblems('', [['index.css', "@import url('https://fonts.googleapis.com/css2?family=Inter');body{}"]]))
       .toEqual(['index.css imports https://fonts.googleapis.com/css2?family=Inter']);
   });

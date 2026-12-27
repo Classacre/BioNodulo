@@ -69,6 +69,9 @@ let modeKnown = !onQuickTunnel();
 
 let values: Record<string, unknown> = loadLocal();
 let ready = false;
+// Whether the values here are the backend's own: its copy was read, and no
+// write since then was lost on the way.
+let asBackend = false;
 let fetchStarted = false;
 let pending: Record<string, unknown> = {};
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -82,6 +85,13 @@ const unanswered = new Set<Record<string, unknown>>();
 const keyListeners = new Map<string, Set<Listener>>();
 const readyListeners = new Set<Listener>();
 const editorModeListeners = new Set<Listener>();
+const asBackendListeners = new Set<Listener>();
+
+function setAsBackend(value: boolean): void {
+  if (asBackend === value) return;
+  asBackend = value;
+  asBackendListeners.forEach(listener => listener());
+}
 
 function notify(keys: Iterable<string>): void {
   for (const key of keys) keyListeners.get(key)?.forEach(listener => listener());
@@ -119,7 +129,7 @@ function send(body: Record<string, unknown>, keepalive: boolean): void {
   // Fire-and-forget: the UI already shows the new value and the editor must
   // keep working while the backend is unreachable.
   void apiPost('/api/settings', { settings: body }, keepalive ? { keepalive: true } : {})
-    .catch(() => { /* offline */ })
+    .catch(() => setAsBackend(false)) // offline
     .finally(() => unanswered.delete(body));
 }
 
@@ -265,10 +275,12 @@ function fetchServerSettings(): void {
         next[key] = value;
         changed.push(key);
       }
-      if (changed.length === 0) return;
-      values = next;
-      saveLocal(values);
-      notify(changed);
+      if (changed.length > 0) {
+        values = next;
+        saveLocal(values);
+        notify(changed);
+      }
+      setAsBackend(true);
     })
     .catch(() => { /* offline: keep the local copy */ })
     .finally(markReady);
@@ -288,6 +300,21 @@ export function useSettingsReady(): boolean {
       return () => { readyListeners.delete(listener); };
     }, []),
     () => ready,
+  );
+}
+
+/**
+ * True while the settings here are known to be those the backend acts on.
+ * False before its copy was read, where it keeps none, and after a write
+ * that did not reach it.
+ */
+export function useSettingsAsBackend(): boolean {
+  return useSyncExternalStore(
+    useCallback((listener: Listener) => {
+      asBackendListeners.add(listener);
+      return () => { asBackendListeners.delete(listener); };
+    }, []),
+    () => asBackend,
   );
 }
 

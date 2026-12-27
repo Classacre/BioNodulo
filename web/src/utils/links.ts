@@ -11,6 +11,8 @@ export const DOCS_URL = 'https://docs.bionodulo.com';
 export const DOCS_GETTING_STARTED_PATH = '/getting-started/introduction';
 /** The website's changelog, which lists the GitHub releases. */
 export const RELEASE_NOTES_URL = 'https://bionodulo.com/changelog';
+/** What the hosted assistant sends to third-party AI providers: a part of the website's privacy page. */
+export const AI_PRIVACY_URL = 'https://bionodulo.com/legal/privacy#ai-services';
 export const REPORT_ISSUE_URL = 'https://github.com/Classacre/BioNodulo/issues/new';
 
 const openTab = (url: string) => window.open(url, '_blank', 'noopener,noreferrer');
