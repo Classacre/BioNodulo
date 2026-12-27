@@ -4788,6 +4788,19 @@
           ],
           "default": null,
           "title": "Name"
+        },
+        "takenByOthers": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Somebody else in a live session took steps or links of the saved workflow away, and this save would lose them: the state it replaces is worth a version sooner than usual.",
+          "title": "Takenbyothers"
         }
       },
       "title": "WorkflowWrite",

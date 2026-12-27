@@ -348,6 +348,9 @@ class KeepVersionRequest(BaseModel):
     )
     name: VersionName | None = Field(None, description="What the person calls it; for kind 'named'")
     saved_at: str | None = Field(None, description="When the workflow was last like this (ISO 8601); now when left out")
+    taken_by_others: bool = Field(
+        False, description="Somebody else in a shared session took steps or links of it away; for kind 'replaced'",
+    )
     saved_by: str = Field("", max_length=200, description="The person's display name, when the editor knows one")
 
     @model_validator(mode="after")

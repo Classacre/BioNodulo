@@ -34,6 +34,7 @@ export default addSurfaceStrings({
     loading: 'Loading the versions...',
     none: 'No versions yet. The first one is kept with one of your next changes.',
     notSavedYet: 'This workflow is not saved in your account yet. It has versions from then on.',
+    sessionEnded: 'The versions of this workflow are on the computer of its host. You see them while you are in a session with them.',
     ofTheTeam: 'This workflow belongs to the team that shared it with you. Only its members see its versions.',
     offline: 'You are offline. The versions can be used again as soon as you are back.',
     noAnswer: 'The versions could not be reached. Check that BioNodulo is running and your connection works, then try again.',

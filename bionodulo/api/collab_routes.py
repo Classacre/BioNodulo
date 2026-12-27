@@ -20,7 +20,7 @@ from fastapi.responses import PlainTextResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from bionodulo.api.app_state import app_state
-from bionodulo.api.collab_dependencies import require_workflow_role
+from bionodulo.api.collab_dependencies import require_workflow_role, session_of
 from bionodulo.api.schemas import CreateVersionRequest, RenameVersionRequest
 from bionodulo.collab.audit import AuditLogger
 from bionodulo.collab.auth import validate_token
@@ -97,15 +97,16 @@ def _is_host(request: Request, workflow_id: str, user_id: str) -> bool:
 def _version_of_session(request: Request, version_id: str, user_id: str, role: str) -> Any:
     """A version the caller may see, and the role it takes to do so.
 
-    Those the host's own editor made, before the session or during it, are the
-    host's alone: to everybody else they are not there. An earlier state can
-    hold what the host took out before sharing the workflow.
+    The host sees all. To everybody else there are only those made in this
+    session, and not by the host's own editor: an earlier state can hold what
+    the host took out before sharing the workflow, or before sharing it again.
     """
     version = _get_collab_store(request).get_version(version_id)
     if version is None:
         raise HTTPException(status_code=404, detail="Version not found")
     require_workflow_role(request, version.workflow_id, user_id, role)
-    if not version.in_session and not _is_host(request, version.workflow_id, user_id):
+    of_this_session = version.in_session and version.session_id == session_of(request, version.workflow_id)
+    if not of_this_session and not _is_host(request, version.workflow_id, user_id):
         raise HTTPException(status_code=404, detail="Version not found")
     return version
 
@@ -128,7 +129,9 @@ async def create_version(
 
     snapshot = extract_flat_snapshot(doc)
 
-    person = {"user_id": user_id, "user_name": token_payload.get("name", "")}
+    person = {
+        "user_id": user_id, "user_name": token_payload.get("name", ""), "session_id": session_of(request, workflow_id),
+    }
     if body.before_restore:
         version = workflow_versions.keep_before_restore(store, workflow_id, snapshot, **person)
     else:
@@ -163,7 +166,8 @@ async def list_versions(
     user_id = token_payload.get("sub", "")
     require_workflow_role(request, workflow_id, user_id, "read")
 
-    versions = store.list_versions(workflow_id, limit=limit, only_in_session=not _is_host(request, workflow_id, user_id))
+    of_session = None if _is_host(request, workflow_id, user_id) else session_of(request, workflow_id)
+    versions = store.list_versions(workflow_id, limit=limit, of_session=of_session)
     return {"versions": [v.to_dict() for v in versions], "count": len(versions)}
 
 

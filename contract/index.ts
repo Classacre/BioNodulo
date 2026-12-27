@@ -1274,6 +1274,8 @@ export interface WorkflowWrite {
   name?: string | null;
   description?: string | null;
   definition?: Workflow | null;
+  /** Somebody else in a live session took steps or links of the saved workflow away, and this save would lose them: the state it replaces is worth a version sooner than usual. */
+  takenByOthers?: boolean | null;
   /** Refuse the write (409) when the row is no longer at this revision. */
   expectedUpdatedAt?: string | null;
   expectedUserId?: string | null;

@@ -255,7 +255,9 @@ export function workflowDefinition(wf: Workflow): WorkflowDocument {
  * `expectedUpdatedAt` the website refuses (409) to overwrite a row that changed
  * since that revision.
  */
-export function saveCloudWorkflow(wf: Workflow, context?: CloudWriteContext & { expectedUpdatedAt?: string }): Promise<WorkflowSaved> {
+export function saveCloudWorkflow(
+  wf: Workflow, context?: CloudWriteContext & Pick<WorkflowWrite, 'expectedUpdatedAt' | 'takenByOthers'>,
+): Promise<WorkflowSaved> {
   const { id, name, description } = wf;
   const body: WorkflowWrite = {
     name: name || 'Untitled',

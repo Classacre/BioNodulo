@@ -18,13 +18,14 @@ from urllib.parse import urlsplit, urlunsplit
 from fastapi import APIRouter, HTTPException, Request
 
 from bionodulo.api.app_state import app_state
-from bionodulo.api.auth_dependencies import require_auth_payload
+from bionodulo.api.auth_dependencies import read_auth_payload, require_auth_payload
 from bionodulo.api.collab_dependencies import (
+    begin_new_session,
     ensure_open_room_access,
     open_collab_rooms_enabled,
     require_workflow_role,
 )
-from bionodulo.api.gates import is_tunnel_request
+from bionodulo.api.gates import is_tunnel_request, opened_on_this_computer
 from bionodulo.api.schemas import (
     CollabTunnelResponse,
     CreateCollabRoomRequest,
@@ -35,6 +36,7 @@ from bionodulo.api.schemas import (
     ShareWorkflowRequest,
     ShareWorkflowResponse,
 )
+from bionodulo.collab.auth import COLLAB_GUEST_SCOPE
 from bionodulo.execution.line_reader import CHUNK_SIZE, LineSplitter
 
 collab_runtime_router = APIRouter()
@@ -58,6 +60,11 @@ def _temporary_invites(request: Request) -> dict[str, dict[str, Any]]:
         invites = {}
         request.app.state.collab_temporary_invites = invites
     return invites
+
+
+def _invites_of(request: Request, workflow_id: str) -> list[str]:
+    """The invite tokens that let somebody into a room now."""
+    return [token for token, invite in _temporary_invites(request).items() if invite.get("workflow_id") == workflow_id]
 
 
 def _revoked_invitees(request: Request) -> set[tuple[str, str]]:
@@ -335,14 +342,15 @@ def workflow_payload_to_flat_snapshot(workflow_id: str, body: dict[str, Any]) ->
     return flat
 
 
+async def _close_sockets(sockets: list[Any], code: int, reason: str) -> None:
+    """Close sockets all at once: one whose other end is gone takes seconds, and the rest must not wait for it."""
+    await asyncio.gather(*(socket.close(code=code, reason=reason) for socket in sockets), return_exceptions=True)
+
+
 async def close_yjs_user_sessions(request: Request, workflow_id: str, user_id: str) -> None:
     """Reconnect a live Yjs user so changed room permissions take effect."""
-    presence_manager = app_state(request).presence_manager
-    for socket in presence_manager.sockets_for_user(workflow_id, user_id):
-        try:
-            await socket.close(code=4403, reason="Collaboration access changed")
-        except Exception:
-            pass
+    sockets = app_state(request).presence_manager.sockets_for_user(workflow_id, user_id)
+    await _close_sockets(sockets, 4403, "Collaboration access changed")
 
 
 @collab_runtime_router.post("/collab/tunnel", response_model=CollabTunnelResponse)
@@ -405,6 +413,13 @@ async def collab_create_room(
     elif not permissions.can_share(workflow_id, caller_id):
         raise HTTPException(status_code=403, detail="Only the owner can create share links")
 
+    if not _invites_of(request, workflow_id):
+        # The first link after an end, or after a start of the app, begins a
+        # session. Whoever came by a link before that, and is not in the room
+        # now, needs the new one.
+        begin_new_session(request, workflow_id)
+        permissions.end_link_roles(workflow_id, but=state.presence_manager.user_ids(workflow_id))
+
     token = secrets.token_urlsafe(24)
     created_at = datetime.now(timezone.utc).isoformat()
     _temporary_invites(request)[token] = {
@@ -435,29 +450,55 @@ async def collab_end_rooms(
     """The host ends the session of its rooms.
 
     Everyone else in each room is disconnected with ``SESSION_ENDED_CLOSE_CODE``
-    so their editor says the session ended, and the room's invite links stop
-    working: the next session needs a new link. A room this caller may not
-    share is left alone. The room's content stays as it is.
+    so their editor says the session ended. The room's invite links stop
+    working and the roles that came from them are taken back: who comes again
+    needs a link of the next session. A role given to a person by name stays,
+    and so does the room's content.
+
+    The host's id is a new one after each sign-in, so it is not asked whose id
+    opened a room. Whoever reaches the app itself, and not as a guest, may end
+    it; on this computer also when their sign-in has run out. A guest is who
+    has a guest's token, and where the app is reached without its own tunnel
+    also who has a role in the room other than the owner's, or had one that the
+    host took away. A guest ends only what is their own, and a room that is
+    left alone is missing in the answer.
     """
-    payload = require_auth_payload(request)
     _refuse_through_tunnel(request, "Only the host can end collaboration rooms")
-    caller_id = payload["sub"]
+    payload = read_auth_payload(request)
+    on_this_computer = opened_on_this_computer(request)
+    if payload is None and not on_this_computer:
+        payload = require_auth_payload(request)
+    caller_id = payload["sub"] if payload else ""
+    has_guest_token = payload is not None and payload.get("scope") == COLLAB_GUEST_SCOPE
     state = app_state(request)
+    permissions = state.permission_checker
     invites = _temporary_invites(request)
+
+    def is_guest_in(workflow_id: str) -> bool:
+        if permissions.can_share(workflow_id, caller_id):
+            return False
+        if has_guest_token or on_this_computer:
+            return has_guest_token
+        was_put_out = (workflow_id, caller_id) in _revoked_invitees(request)
+        return was_put_out or permissions.get_role(workflow_id, caller_id) is not None
+
     # Every id is checked before any room ends, so a bad id ends none of them.
     workflow_ids = [_validate_workflow_id(raw_id) for raw_id in body.workflow_ids]
     ended: list[str] = []
+    sockets: list[Any] = []
     for workflow_id in workflow_ids:
-        if not state.permission_checker.can_share(workflow_id, caller_id):
+        if is_guest_in(workflow_id):
             continue
-        for token in [token for token, invite in invites.items() if invite.get("workflow_id") == workflow_id]:
+        for token in _invites_of(request, workflow_id):
             invites.pop(token, None)
-        for socket in state.presence_manager.sockets_except_user(workflow_id, caller_id):
-            try:
-                await socket.close(code=SESSION_ENDED_CLOSE_CODE, reason="The host ended the session")
-            except Exception:
-                pass
+        # Before the first socket closes: nobody gets in again meanwhile.
+        permissions.end_link_roles(workflow_id)
+        begin_new_session(request, workflow_id)
+        # The host's own windows are not told that the host ended it, whichever sign-in they hold.
+        hosts = {share.user_id for share in state.collab_store.list_shares(workflow_id) if share.role == "owner"}
+        sockets += state.presence_manager.sockets_except_users(workflow_id, {caller_id, *hosts})
         ended.append(workflow_id)
+    await _close_sockets(sockets, SESSION_ENDED_CLOSE_CODE, "The host ended the session")
     return {"ended": ended}
 
 
@@ -487,6 +528,7 @@ async def collab_join_room(
                 user_id=caller_id,
                 role=invite_role,
                 invited_by=str(invite.get("created_by") or "share-link"),
+                by_link=True,
             )
 
     if not permissions.can_read(workflow_id, caller_id):

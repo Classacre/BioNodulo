@@ -7,6 +7,7 @@ import { useSyncExternalStore } from 'react';
 import type { Workflow } from '../../types';
 import { browserStorageKey, LOCAL_BROWSER_STORAGE_SCOPE, type BrowserStorageScope } from '../../utils/browserStorageScope';
 import { foreignContent } from '../runs/foreignContent';
+import { TakenByOthers } from './takenByOthers';
 
 export type DocumentViewport = { x: number; y: number; scale: number };
 
@@ -409,6 +410,8 @@ export class WorkflowDocuments {
   private localSavedAt: number | undefined;
   private sharedId: string | null = null;
   private roomFed = new Set<string>();
+  /** What others in a session took out of the tabs and no save has gone by without yet. */
+  readonly takenByOthers = new TakenByOthers();
   // Per tab, the revision its room's stamp named when the tab last saw it.
   private roomStamps = new Map<string, string>();
   // Draft ids whose row was created, to the row's id, oldest first; read from
@@ -536,6 +539,7 @@ export class WorkflowDocuments {
    */
   noteRoomChange(id: string, before: Workflow, after: Workflow): void {
     this.histories.get(id)?.noteRoomChange(before, after);
+    this.takenByOthers.note(id, before, after);
   }
 
   /** The tab took content from its room: what it holds is no longer only what this editor made of its row. */
@@ -764,6 +768,7 @@ export class WorkflowDocuments {
     for (const id of this.statuses.keys()) {
       if (!openIds.has(id)) this.statuses.delete(id);
     }
+    this.takenByOthers.retain(openIds);
     for (const id of this.roomFed) {
       if (!openIds.has(id)) this.roomFed.delete(id);
     }

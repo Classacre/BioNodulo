@@ -13,12 +13,12 @@ An editor is built for one of them (`COLLAB_TRANSPORT` in `web/src/collab/config
 | Where the room lives | The app's own backend: `bionodulo/collab/`, `/ws/collab` and `/api/collab/*` | The website's Cloudflare Worker (`wss://<host>/editor`) |
 | What a room is | A workflow the host opened a room for (`POST /api/collab/rooms`) | A team's workflow; teammates who open it are in it |
 | How a guest gets in | The invite link, through a quick tunnel the host starts (`POST /api/collab/tunnel`) | A share link the website makes (`POST /api/collab/invites`, redeemed by `POST /api/collab/join`) |
-| How it ends | `POST /api/collab/rooms/end` by the host; the sockets of others close with 4410, and the links stop working | With the workflow; a socket closes with 4001 when its token has expired |
+| How it ends | `POST /api/collab/rooms/end` by the host, see [the end of a session](#the-end-of-a-session-on-the-apps-backend) | With the workflow; a socket closes with 4001 when its token has expired |
 | Identity | A guest token of the host (`/api/auth/token`), kept in memory | The website session; a guest has the session the invitation gave |
 | Room token | The sign-in token, no expiry of its own | 15 minutes, renewed about every 10 by `POST /api/collab/token`; a guest's invitation session lasts one hour |
 | Who is in the room | `GET /api/collab/presence` and the room's awareness | The room's awareness only |
 | Share with a named user | `POST /api/collab/share`, `GET /api/collab/shares/{id}` | Not offered |
-| Versions | Those made in sessions, with the role in the room. The host also sees those of its own editor | Those of the saved workflow, for its team |
+| Versions | Those made in the session that is on, with the role in the room. The host sees all | Those of the saved workflow, for its team |
 | Audit log | `/api/collab/workflows/{id}/audit`, export | Not offered |
 | Starting point for late joiners | `POST /api/collab/workflows/{id}/snapshot`, once, when the link is created, into an empty room | The room's own stored document |
 
@@ -32,6 +32,34 @@ What versions are is on [the editor's page](editor.md#versions-of-a-workflow). T
 **A room has a protocol number** (`ROOM_PROTOCOL` in `config.ts`). The website gives each number a room of its own, so an old
 page never writes into a room it reads differently. To raise it, add the number to the website (`ROOM_PROTOCOLS` in its
 `lib/collab/room.ts`) and deploy that first.
+
+## The end of a session on the app's backend
+
+A guest's sign-in holds for 24 hours, and the tunnel runs until the app is closed. So Stop collaboration has to take everything
+that lets somebody in. For each room it names, `POST /api/collab/rooms/end`
+
+1. drops the invite links;
+2. takes back every role that came from a link, also one the host changed meanwhile. A role given to a person by name
+   (`POST /api/collab/share`, `given_role` in the table of shares) stays, or comes back if a link had raised it;
+3. begins a new session, so nobody but the host sees the versions made until then;
+4. closes every socket of everybody else with 4410. A page keeps its session id when it connects again, so several sockets can have the
+   same one: `PresenceManager` keeps them all, and only its roster shows a session id once.
+
+- **Which rooms:** those that are open in the editor, and every workflow this browser made a link for and has not ended
+  (`web/src/collab/sharedHere.ts`). That list outlives the tab and the page, and the windows of one browser share it: a stop in one ends
+  what the other shares.
+- **Who may end one:** each sign-in of the host has a new id, so the id that opened the room is not asked for. Whoever reaches the app
+  itself may end it, on this computer also when the sign-in has run out. A guest may not, whether through the tunnel or with a guest's token.
+  Without the app's own tunnel (`BIONODULO_PUBLIC_URL`, a reverse proxy) guests hold ordinary tokens. There a guest is who has a role in the
+  room other than the owner's, or had one that the host took away. Such a guest's editor may name a room of the host when it leaves, because it
+  knows the role in the last joined room only. The backend leaves that room alone. A page opened as localhost counts as the host's, so a proxy
+  that rewrites `Host` has to send `X-Forwarded-Host`.
+- **What was not ended:** the answer names the rooms that were. The editor compares those it made a link for, says which workflow is
+  still shared, and offers to try again. Without an answer it names every room it asked about.
+- **After a start of the app** all links are dead, but roles stand in `collab.db`. The first link made for a workflow then begins a
+  session as well: roles from an earlier link go, except those of people who are in the room at that moment.
+
+The share dialog names the places where the workflow holds a typed password, because whoever opens a link gets the whole workflow.
 
 ## The unit in the editor
 

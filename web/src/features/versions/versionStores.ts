@@ -49,7 +49,7 @@ export class VersionRefusedError extends Error {
 /** The versions of a workflow, or why there are none to show. */
 export type VersionsOf =
   | { store: VersionStore; readOnly: boolean }
-  | { store: null; why: 'unsaved' | 'guest' };
+  | { store: null; why: 'unsaved' | 'guest' | 'ended' };
 
 function services(): CommandServices {
   const context = getCommandContext();
@@ -164,7 +164,8 @@ function personName(): string {
 
 /** Hands a state of a workflow to the app's own backend; how long until a replaced one is due again. */
 export function keepOnThisComputer(
-  workflow: WorkflowDocument, state: { kind: 'replaced' | 'before_restore' | 'named'; name?: string; saved_at?: string },
+  workflow: WorkflowDocument,
+  state: { kind: 'replaced' | 'before_restore' | 'named'; name?: string; saved_at?: string; taken_by_others?: boolean },
 ): Promise<{ next_in: number }> {
   return apiPost(OWN, { workflow_id: workflow.id, definition: workflow, saved_by: personName(), ...state });
 }
@@ -231,6 +232,8 @@ export function versionsOf(id: string): VersionsOf {
     return { store: null, why: invite && !invite.member && invite.workflowId === id ? 'guest' : 'unsaved' };
   }
   if (!collabHostOf(id) && !isTunnelGuest()) return { store: ownVersions(id), readOnly: false };
+  // A page that came through the host's tunnel is still there after the session.
+  if (!collabHostOf(id) && store.get(collabSessionAtom).status !== 'active') return { store: null, why: 'ended' };
   const inRoom = store.get(collabRoomIdAtom) === id;
   return { store: sessionVersions(id), readOnly: inRoom && collabRoom.current?.canWrite() === false };
 }
