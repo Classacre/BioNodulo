@@ -229,7 +229,7 @@
   background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
 .collab-sheet-empty { padding: 20px; text-align: center; font-size: 12px; color: var(--muted); }
-.collab-sheet .is-danger, .comments-drawer .is-danger { color: color-mix(in srgb, var(--danger) 80%, var(--text)); }
+.collab-sheet .is-danger, .comments-drawer .is-danger, .share-links .is-danger { color: color-mix(in srgb, var(--danger) 80%, var(--text)); }
 /* Focus in the collaboration surfaces is the accent ring of the rest of the editor. */
 .collab-badge:focus-visible,
 :is(.collab-sheet, .share-dialog, .auth-dialog, .comments-drawer) :is(button, a, select, [tabindex]):focus-visible {
