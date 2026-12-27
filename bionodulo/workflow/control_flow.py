@@ -393,9 +393,11 @@ def control_bodies(
     }
     off = {control_id for control_id in steps if wiring.is_off(control_id)}
     off |= {control_id for control_id in steps if any(control_id in inside[around] for around in off)}
-    # A loop that does not run comes last. A step that a loop beside it reaches as well is then a step of that one,
-    # and the link from the loop that is off leaves its body: it carries nothing, so the step is skipped and says why.
-    owner_of = _owners(loop_bodies, dict(sorted(steps.items(), key=lambda own: own[0] in off.intersection(loop_ids))))
+    # A loop that does not run comes after those that do. A step that a loop beside it reaches as well is then a step of
+    # that one, and the link from the loop that is off leaves its body: it carries nothing, so the step is skipped and
+    # says why. The loops go by id beyond that, so the order of the node list decides nothing between them.
+    first_loops = sorted(loop_ids, key=lambda loop_id: (loop_id in off, loop_id))
+    owner_of = _owners(loop_bodies, {control_id: steps[control_id] for control_id in dict.fromkeys([*first_loops, *steps])})
     # Control nodes that each sit in the other's body have no node that
     # starts them: a run would end "completed" with none of them run.
     circled = nested_in_themselves(owner_of) | wiring.in_each_other_s_reach()
@@ -444,12 +446,12 @@ def _owners(loop_bodies: Mapping[str, set[str]], steps: Mapping[str, set[str]]) 
     its own loop node needs it to start.
 
     Where two control nodes of which neither is inside the other both reach
-    a node by themselves, the first one of *steps* has it: the first in the
-    node list, loops before try/catch nodes. For that shape alone the answer
-    still follows the order of the node list: which of the two should run the
-    step is not decided by the wiring. Two loops are refused where the step
-    would run (:func:`_steps_of_separate_loops`); a loop beside a try/catch
-    node is not.
+    a node by themselves, the first one of *steps* has it: loops come before
+    try/catch nodes. Two loops are refused where the step would run
+    (:func:`_steps_of_separate_loops`); a loop beside a try/catch node is not.
+    Between two try/catch nodes the answer follows the order of the node list,
+    for that shape alone: which of them should run the step is not decided by
+    the wiring.
     """
     owner_of: dict[str, str] = {}
     for control_id, own in steps.items():

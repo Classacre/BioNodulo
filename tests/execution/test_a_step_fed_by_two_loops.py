@@ -10,6 +10,7 @@ are as before.
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ from tests.execution import test_loop_values as values
 from tests.execution.test_loop_ownership import (
     corner_orders,
     orders,
+    plan_signature,
     random_nested_workflow,
     two_loops_and_two_readers,
 )
@@ -317,6 +319,19 @@ async def test_a_step_that_does_not_run_is_not_refused(
         result, _events = await _run(tmp_path / str(number), listed)
         assert result["status"] == "completed"
         assert _calls("call") == []
+
+
+@pytest.mark.parametrize("marks", [{"call": "muted"}, {"call": "bypassed"}, {"samples": "muted"}, {"samples": "muted", "regions": "muted"}])
+def test_what_does_not_run_is_planned_the_same_in_every_order(registry: Registry, marks: dict[str, str]) -> None:
+    workflow = with_steps_behind()
+    # The results of one loop into the other: which of them owns the step decided whether that was a circle.
+    workflow["edges"].append(_edge("regions", "results", "samples", "collect_mode"))
+    for node_id, flag in marks.items():
+        _mark(workflow, node_id, flag)
+    if marks == {"call": "bypassed"}:
+        workflow["edges"] = [edge for edge in workflow["edges"] if edge["from"]["node"] != "call"]
+
+    assert len({plan_signature(listed, registry) for listed in itertools.islice(orders(workflow), 0, None, 23)}) == 1
 
 
 def test_a_loop_beside_a_try_catch_stays_as_it_was(registry: Registry) -> None:
