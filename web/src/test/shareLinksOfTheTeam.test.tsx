@@ -150,10 +150,22 @@ describe('the links of a workflow in the Share dialog', () => {
     refusal.DELETE = () => answer(403, { success: false, error: 'Insufficient permissions' });
     open({ session: shown('a', END) });
     await cancelLink(await rowOf(/Ada/));
-    await waitFor(() => expect(toasts()).toEqual([['error', 'The link was not cancelled and still works. Try again.']]));
+    await waitFor(() => expect(toasts()).toEqual([['error', 'Cancelling the link failed. If it is still in the list, it works: try again.']]));
     expect(rows()).toHaveLength(1);
     expect(within(rows()[0]).getByRole('button', { name: 'Cancel link' })).toBeEnabled();
     expect(screen.getByText(/invite=bni_1/)).toBeInTheDocument();
+  });
+
+  it('shows a link as gone when only the answer to its cancel was lost', async () => {
+    held = [link('a')];
+    refusal.DELETE = () => {
+      held = [];
+      return answer(502, null);
+    };
+    open();
+    await cancelLink(await rowOf(/Ada/));
+    expect(await screen.findByText('No link of this workflow works now.')).toBeInTheDocument();
+    expect(requests.map(([method]) => method)).toEqual(['GET', 'DELETE', 'GET']);
   });
 
   it('takes the cancelled link out of the dialog when it is the one shown, and offers a new one', async () => {

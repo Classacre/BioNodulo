@@ -2303,7 +2303,7 @@ const es = {
       cancelMessage: 'Nadie más podrá entrar con él. Quien entró con él y está ahora en el flujo de trabajo sale en un plazo de 15 minutos. No se puede deshacer, pero puedes crear un enlace nuevo.',
       keep: 'Conservar enlace',
       cancelled: 'Enlace cancelado',
-      cancelFailed: 'El enlace no se canceló y sigue funcionando. Inténtalo de nuevo.',
+      cancelFailed: 'No se pudo cancelar el enlace. Si sigue en la lista, funciona: inténtalo de nuevo.',
     },
     sharedWith: 'Compartido con',
     sharePersonNotHere: 'Alguien que no está en la sesión ({{id}})',

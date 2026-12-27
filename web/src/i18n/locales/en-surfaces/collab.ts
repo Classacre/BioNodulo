@@ -164,7 +164,7 @@ export default addSurfaceStrings({
       cancelMessage: 'Nobody new gets in with it any more. Who came by it and is in the workflow now is put out within 15 minutes. This cannot be undone, but you can make a new link.',
       keep: 'Keep link',
       cancelled: 'Link cancelled',
-      cancelFailed: 'The link was not cancelled and still works. Try again.',
+      cancelFailed: 'Cancelling the link failed. If it is still in the list, it works: try again.',
     },
     sharedWith: 'Shared with',
     sharePersonNotHere: 'Someone not in the session ({{id}})',

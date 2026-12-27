@@ -69,6 +69,8 @@ function LinksOfTheTeam({ workflowId }: { workflowId: string }) {
     } catch (err) {
       logError('collab.shareLinks.cancel', err);
       toast.error(t('collab.links.cancelFailed'));
+      // The answer may have been lost behind a cancel that was made: the list says it.
+      void load();
     } finally {
       setCancelling(null);
     }

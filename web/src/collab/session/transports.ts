@@ -71,8 +71,8 @@ function roleLabel(t: TFunction, role: string): string {
  * The role this person has now in a room they joined on the app's own backend,
  * or at the `host` behind a tunnel it is at. A host can change it at any time.
  *
- * Asked without the invitation: with it the backend would raise a role the
- * host lowered back to the invitation's.
+ * Asked without the invitation: with it the backend raises a role below the
+ * invitation's, and an older one does so also when the host had lowered it.
  */
 export async function askRoomRole(workflowId: string, host: CollabHost | null): Promise<string> {
   const { role } = await apiPost<{ role?: unknown }>('/api/collab/rooms/join', {
