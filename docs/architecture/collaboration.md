@@ -12,9 +12,9 @@ An editor is built for one of them (`COLLAB_TRANSPORT` in `web/src/collab/config
 | --- | --- | --- |
 | Where the room lives | The app's own backend: `bionodulo/collab/`, `/ws/collab` and `/api/collab/*` | The website's Cloudflare Worker (`wss://<host>/editor`) |
 | What a room is | A workflow the host opened a room for (`POST /api/collab/rooms`) | A team's workflow; teammates who open it are in it |
-| How a guest gets in | The invite link, through a quick tunnel the host starts (`POST /api/collab/tunnel`) | A share link the website makes (`POST /api/collab/invites`, redeemed by `POST /api/collab/join`) |
+| How a guest gets in | The invite link, through a quick tunnel the host starts (`POST /api/collab/tunnel`) | A share link the website makes (`POST /api/collab/invites`, redeemed by `POST /api/collab/join`), see [two kinds of link](#two-kinds-of-link) |
 | How it ends | `POST /api/collab/rooms/end` by the host, see [the end of a session](#the-end-of-a-session-on-the-apps-backend) | With the workflow; a socket closes with 4001 when its token has expired |
-| Identity | A guest token of the host (`/api/auth/token`), kept in memory | The website session; a guest has the session the invitation gave |
+| Identity | A guest token of the host (`/api/auth/token`): in the browser that opened the link, in memory in the desktop app | The website session; a guest has the session the invitation gave |
 | Room token | The sign-in token, no expiry of its own | 15 minutes, renewed about every 10 by `POST /api/collab/token`; a guest's invitation session lasts one hour |
 | Who is in the room | `GET /api/collab/presence` and the room's awareness | The room's awareness only |
 | Share with a named user | `POST /api/collab/share`, `GET /api/collab/shares/{id}` | Not offered |
@@ -32,6 +32,20 @@ What versions are is on [the editor's page](editor.md#versions-of-a-workflow). T
 **A room has a protocol number** (`ROOM_PROTOCOL` in `config.ts`). The website gives each number a room of its own, so an old
 page never writes into a room it reads differently. To raise it, add the number to the website (`ROOM_PROTOCOLS` in its
 `lib/collab/room.ts`) and deploy that first.
+
+## Two kinds of link
+
+**A link of the app's own backend** is an entry in the memory of the host's app. It has no end date and is dead when the host presses
+Stop collaboration or closes the app.
+
+**A cloud link** is a row at the website and works without anybody's app.
+
+- It ends 30 days after it was made, or sooner when the request named a shorter time. Links from before that rule have no end.
+- It goes on working when the person who made it leaves the team. So the Share dialog of the hosted editor lists the links that work, with
+  who made each one and whether they are still in the team (`web/src/collab/TeamShareLinks.tsx`). Everybody who may change the workflow can
+  cancel any of them. Only the team asks for that list; a guest does not.
+- After a cancel nobody new gets in. Who is in the room is put out when their room token ends, within 15 minutes.
+- Whoever opens a link that ended or was cancelled gets 404 and reads that the access has ended.
 
 ## The end of a session on the app's backend
 
@@ -163,6 +177,29 @@ everybody. Nothing there needs to know: a team member's tab is judged by its row
 not received counts as not stored.
 
 ## Roles
+
+**The role a host gave stands** (`_standing_roles` in `bionodulo/api/collab_runtime_routes.py`). When the host gives somebody a lower role
+than they had, or lets somebody in again after a removal, that role is the most an invite link gives this person in this workflow, until the
+host gives them another one. It is kept where the removals are, in the memory of the app, so it outlives Stop collaboration and holds for the
+next link too. Everybody else gets the role of the link, also somebody who came by a viewer link or was given a role by name before.
+
+The rule goes by the person's id at the host. A browser keeps that over a reload. The desktop app would get a new one each time a
+`bionodulo://` link is opened, so it remembers the guest sign-in for the address and the workflow while it runs (`keptGuest` in
+`web/src/api/remoteBase.ts`) and only asks the person whether they want to join. It is never stored and never sent to another address.
+A host that answers it with 401 gets a new name instead; a 403 is the host's decision about this person and stays.
+
+**Close codes of the app's room socket:**
+
+| Code | When | What the editor does |
+| --- | --- | --- |
+| 4401 | No valid sign-in | Ends the session with an error |
+| 4403 | Removed, or no role | Ends the session with an error |
+| 4410 | The host ended the session | Ends the session and says so |
+| 4411 | The role changed, by the host or by an editor link that a viewer opened | Connects again by itself and asks for the role |
+| 4429 | Too many edits at once | Connects again by itself |
+
+A socket keeps the rights it was opened with, so a change of role has to close it. An editor that does not know a code connects again; a host
+from before 4411 sends 4403 for both.
 
 The host can change a guest's role at any time. The editor asks for the role at every connection (`askRoomRole`) and keeps it in one
 place, `joined.role`. Read it when it is needed; never keep it in a constant. The room does not count as synced before that answer, 3

@@ -49,8 +49,8 @@ export interface CollabSessionState {
   joined: { workflowId: string; role: string } | null;
   /** The public address guests reach a locally hosted room through. */
   publicBaseUrl: string | null;
-  /** The share link made for a cloud workflow, with the workflow it is for. */
-  cloudLink: { workflowId: string; link: string } | null;
+  /** The share link made for a cloud workflow, with the workflow it is for, its id at the website and when it ends. */
+  cloudLink: { workflowId: string; link: string; id: string; expiresAt?: string } | null;
   /** The last session ended because its host ended it (shown until the next one is asked for). */
   endedByHost?: boolean;
 }

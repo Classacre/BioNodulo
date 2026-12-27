@@ -184,9 +184,9 @@ describe('ShareDialog i18n', () => {
     expect(store.get(collabRequestsAtom)).toEqual([{ type: 'create' }]);
 
     // A link made for another workflow is not this one's.
-    act(() => store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', cloudLink: { workflowId: 'other', link: 'https://cloud.example/other' } }));
+    act(() => store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', cloudLink: { workflowId: 'other', link: 'https://cloud.example/other', id: 'invite' } }));
     expect(screen.getByRole('button', { name: 'Create link' })).toBeInTheDocument();
-    act(() => store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', cloudLink: { workflowId: 'workflow-1', link: 'https://cloud.example/mine' } }));
+    act(() => store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', cloudLink: { workflowId: 'workflow-1', link: 'https://cloud.example/mine', id: 'invite' } }));
     expect(screen.getByText('https://cloud.example/mine')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
     store.set(collabSessionAtom, IDLE_COLLAB_SESSION);
