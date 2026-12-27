@@ -24,6 +24,8 @@ the new version, and its line here and on that page. An installer also holds `ru
 | `apache-2.0.txt` | cloudflared 2026.12.2 | https://raw.githubusercontent.com/cloudflare/cloudflared/2026.12.2/LICENSE |
 | `webview2-com.txt` | webview2-com-sys 0.38.2 | https://raw.githubusercontent.com/wravery/webview2-rs/b74dc5e2b394044bea5191052868ce7a106c202c/LICENSE |
 | `webview2-sdk.txt` | 1.0.3650.58; the text of the page, without the page around it | https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3650.58/License |
+| `fonts/inter.txt` | the Latin subsets of Inter v21, as Google Fonts serves them | https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt |
+| `fonts/jetbrains-mono.txt` | the Latin subsets of JetBrains Mono v24, as Google Fonts serves them | https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/OFL.txt |
 | `python/*.txt` | python-build-standalone 20261215 | https://raw.githubusercontent.com/astral-sh/python-build-standalone/20261215/LICENSE.openssl-3.txt, and the same for each other file |
 
 The texts of packages that bring none themselves. `editor/` holds those of npm packages, `rust/` those of Rust packages:

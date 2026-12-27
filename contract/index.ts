@@ -371,6 +371,14 @@ export interface GpuNode {
   type: string;
 }
 
+/** A node whose program may not be paid for, and why. */
+export interface NonCommercialNode {
+  id: string;
+  type: string;
+  /** Why, as the end of "a program that ..."; the NON_COMMERCIAL of the node's class. */
+  reason: string;
+}
+
 /** What the website knows of the run it asks about. */
 export interface CloudRunValues {
   /** The run's values of the workflow parameters. */
@@ -401,6 +409,8 @@ export interface PreflightFacts {
   gpu_nodes: GpuNode[];
   /** Catalogue definitions that cannot execute. */
   reserved_node_types: string[];
+  /** The nodes whose program may be used for non-commercial research only, so that a paid cloud may not run them; empty from a backend that does not look for them yet. */
+  non_commercial_nodes?: NonCommercialNode[];
   /** The files the workflow names that a cloud machine does not have, unless they are uploaded with the run; absent from a backend that does not look for them yet. */
   cloud_missing_files?: CloudMissingFile[] | null;
 }

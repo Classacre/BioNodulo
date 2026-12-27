@@ -142,6 +142,9 @@ def node_info(
         "citation_urls": list(getattr(node_class, "CITATION_URLS", [])),
         "citation_text": getattr(node_class, "CITATION_TEXT", ""),
     }
+    # Only a step whose program may not be paid for carries this, so the editor can say it before a cloud run.
+    if non_commercial := getattr(node_class, "NON_COMMERCIAL", ""):
+        info["non_commercial"] = str(non_commercial)
     if older := older_inputs_info(node_class):
         info["older_inputs"] = older
     # Where a file stands in a longer text, for the files the editor sends to a cloud run.

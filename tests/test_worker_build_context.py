@@ -150,7 +150,7 @@ def test_the_template_inputs_runs_read_are_admitted() -> None:
         "templates/data/.env.local",
         ".git/HEAD",
         # Source and data the worker does not run.
-        "data/constructs.tsv",
+        "data/egfp_u55762.fasta",
         "web/dist/index.html",
         "web/src/main.tsx",
         "web/node_modules/react/index.js",

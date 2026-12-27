@@ -37,6 +37,13 @@ references, the environment lock, the thumbnail and where the data comes from.
 [node verification guide](testing/node-verification.md) for checks with the real
 tools.
 
+The amplicon step of the CRISPR template starts CRISPResso2, which the General
+Hospital Corporation licenses for non-commercial research or academic purposes
+only. The cloud of BioNodulo is paid for, so it refuses a run that holds such a
+step: the class says why (`NON_COMMERCIAL`), `preflight_facts` reports it and
+the website turns the submission down. On the computer of whoever has that
+license the template runs as before.
+
 ## Changing a template
 
 - After any change, even of one word in a note, draw its picture again:

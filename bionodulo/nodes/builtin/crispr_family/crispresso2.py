@@ -54,6 +54,13 @@ class CRISPRESSO2Node(CrisprCommandNode):
         -1: "unexpected failure",
     }
     EXIT_SEMANTICS = "CRISPResso2 reports typed non-zero failures; only exit code 0 is accepted."
+    # The license of CRISPResso2 grants its use "for non-commercial research or academic purposes only"
+    # (https://raw.githubusercontent.com/pinellolab/CRISPResso2/v2.3.4/LICENSE.txt), so BioNodulo
+    # must not take money for running it: the cloud refuses it, a run on your own computer does not change.
+    NON_COMMERCIAL = (
+        "the General Hospital Corporation licenses for non-commercial research or academic purposes only, "
+        "and the cloud of BioNodulo is paid for"
+    )
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
