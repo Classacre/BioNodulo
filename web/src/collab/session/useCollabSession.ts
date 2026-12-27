@@ -34,6 +34,7 @@ import {
 import { logError } from '../../state/logging';
 import { framesFromLegacyGroups } from '../../features/workflow/legacyGroups';
 import { emptyWorkflow } from '../../features/workflow/openWorkflow';
+import i18n from '../../i18n';
 import { useSettingsReady } from '../../settings/store';
 import type { Workflow } from '../../types';
 import { joinCloudInvite } from '../cloudInvite';
@@ -121,6 +122,28 @@ function dispatch(event: CollabSessionEvent): void {
 /** Keeps the role in the joined room current: the session is the one place that says it. */
 export function noteRoomRole(workflowId: string, role: string): void {
   dispatch({ type: 'roleRead', workflowId, role });
+}
+
+/**
+ * Ends what this person hosts and says how it went: people may be in a session
+ * that could not be ended, so nobody is told that it stopped. `quiet`: only
+ * that is said.
+ */
+function endHosted(via: SessionTransport, shell: SessionShell, quiet = false): void {
+  const { t } = i18n;
+  const say = (open: readonly string[]) => {
+    if (open.length > 0) {
+      toast.error(t('collab.notEndedTitle'), {
+        id: 'collab-not-ended',
+        message: t('collab.notEndedMessage', { count: open.length, names: open.join(', ') }),
+        duration: null,
+        actions: [{ label: t('common.retry'), onClick: () => endHosted(via, shell), dismiss: true }],
+      });
+    } else if (!quiet) toast.info(t('collab.appCollaborationStopped'), { message: t('collab.appOfflineModeRestored') });
+  };
+  const open = via.leave(shell, { endedByHost: false });
+  if (Array.isArray(open)) say(open);
+  else void open.then(say);
 }
 
 export interface CollabSessionApi {
@@ -256,7 +279,7 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
       const opened = await via.join(joinTarget, host, tr);
       if (!opened) giveUp();
       // The session goes to another machine: the rooms this person hosts end, as when they leave.
-      if (opened?.host) via.leave(host, { endedByHost: false });
+      if (opened?.host) endHosted(via, host, true);
       dispatch(opened ? { type: 'opened', ...opened } : { type: 'cancelled' });
     } catch (err) {
       // What another machine's host refuses is its own guest token, which is
@@ -274,9 +297,8 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
     dispatch({ type: 'left', endedByHost });
     setRequestedWorkflowId(null);
     clearCollabLinkParams();
-    via.leave(host, { endedByHost });
     if (endedByHost) toast.info(tr('collab.sessionEndedTitle'), { message: tr('collab.sessionEndedMessage') });
-    else toast.info(tr('collab.appCollaborationStopped'), { message: tr('collab.appOfflineModeRestored') });
+    else endHosted(via, host);
   }, [setRequestedWorkflowId]);
 
   // What the badge, the Share dialog, the settings rows and a desktop link asked for.

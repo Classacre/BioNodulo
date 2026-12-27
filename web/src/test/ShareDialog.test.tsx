@@ -46,6 +46,31 @@ describe('ShareDialog i18n', () => {
     return () => getDefaultStore().set(collabSessionAtom, IDLE_COLLAB_SESSION);
   }
 
+  it('names the places with a typed password before the link is made, and no value', async () => {
+    const { default: ShareDialog } = await import('../collab/ShareDialog');
+    const { setLanguage } = await import('../i18n');
+    const { openWorkflowAtom } = await import('../state/openTab');
+    apiMocks.apiGet.mockResolvedValue({ shares: [] });
+    await setLanguage('en');
+    const step = (id: string, params: Record<string, unknown>) => ({ id, type: 's3_download', position: [0, 0] as [number, number], params, ui: { title: `Fetch ${id}` } });
+    const show = (...nodes: ReturnType<typeof step>[]) => act(() => {
+      getDefaultStore().set(openWorkflowAtom, { id: 'workflow-1', version: '2.0', app: 'bionodulo', name: 'W', description: '', nodes, edges: [], outputs: {} });
+    });
+    show(step('one', { secret_key: 'typed-by-hand' }), step('two', { secret_key: 'credential://mine' }));
+    render(<ShareDialog workflowId="workflow-1" isOpen onClose={() => undefined} />);
+    await screen.findByText('No shares yet');
+
+    const note = screen.getByRole('note');
+    expect(note).toHaveTextContent('This workflow holds a password (Fetch one: ');
+    expect(note).toHaveTextContent('Everyone who opens the link can read it');
+    expect(note).not.toHaveTextContent('typed-by-hand');
+    expect(screen.getByRole('button', { name: 'Create link' })).toBeInTheDocument();
+    // Taken out while the dialog is open.
+    show(step('one', { secret_key: '' }));
+    expect(screen.queryByRole('note')).toBeNull();
+    act(() => getDefaultStore().set(openWorkflowAtom, null));
+  });
+
   it('renders offline room-link copy from the active locale', async () => {
     const { default: ShareDialog } = await import('../collab/ShareDialog');
     const { setLanguage } = await import('../i18n');

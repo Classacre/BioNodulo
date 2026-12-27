@@ -51,9 +51,12 @@ const SUBGRAPH_STRUCTURE: ReadonlySet<string> = new Set(['workflow', 'input_port
  * Where the workflow or the run's parameters hold a password, by the rule that
  * masks them elsewhere (utils/redaction), as "S3 Download: Secret key". Steps
  * that are switched off count: the whole workflow is stored. A subgraph's own
- * workflow may declare parameters too, which an imported one does.
+ * workflow may declare parameters too, which an imported one does. `counts` says
+ * no to a value that is not to be named although the rule masks it.
  */
-export function passwordPlaces(workflow: Workflow, parameters: Values, objectInfo: ObjectInfo): string[] {
+export function passwordPlaces(
+  workflow: Workflow, parameters: Values, objectInfo: ObjectInfo, counts: (value: unknown) => boolean = () => true,
+): string[] {
   const places = new Set<string>();
   const add = (step: string, name: string, spec?: InputSpec) => {
     places.add(i18n.t('cloudRunQuestion.place', { step, field: paramLabel(name, spec) }));
@@ -80,7 +83,7 @@ export function passwordPlaces(workflow: Workflow, parameters: Values, objectInf
         const own = Object.fromEntries(Object.entries(values).filter(([name]) => !inner || !SUBGRAPH_STRUCTURE.has(name)));
         const masked = (redactSecrets({ type: node.type, params: own }) as { params: Values }).params;
         for (const [name, value] of Object.entries(own)) {
-          if (JSON.stringify(masked[name]) === JSON.stringify(value)) continue;
+          if (JSON.stringify(masked[name]) === JSON.stringify(value) || !counts(value)) continue;
           const reference = referencedParameter(value);
           if (reference === null) {
             add(titles.join(' / '), name, meta?.input_types?.required?.[name] ?? meta?.input_types?.optional?.[name]);
@@ -95,7 +98,7 @@ export function passwordPlaces(workflow: Workflow, parameters: Values, objectInf
     }
     for (const parameter of declaredHere) {
       if (!parameter?.name) continue;
-      const held = [given[parameter.name], parameter.value, parameter.default];
+      const held = [given[parameter.name], parameter.value, parameter.default].filter(counts);
       const masked = held.map(value => redactSecrets(value, parameter.name));
       if (JSON.stringify(masked) !== JSON.stringify(held)) add(parameterTitle, parameter.name);
     }
@@ -105,7 +108,7 @@ export function passwordPlaces(workflow: Workflow, parameters: Values, objectInf
 }
 
 /** The first of a list by name, then how many more. */
-function named(texts: readonly string[]): string {
+export function named(texts: readonly string[]): string {
   const files = texts.slice(0, NAMED).join(', ');
   return texts.length > NAMED ? i18n.t('cloudRunQuestion.andMore', { files, count: texts.length - NAMED }) : files;
 }

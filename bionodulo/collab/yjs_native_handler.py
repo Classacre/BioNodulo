@@ -484,15 +484,16 @@ async def yjs_websocket(
             effective_user_id,
             "editor",
             invited_by="open-room-link",
+            by_link=True,
         )
-    read_only = not permissions.can_write(workflow_id, effective_user_id)
-    if not permissions.can_read(workflow_id, effective_user_id):
-        await websocket.accept()
-        await websocket.close(code=4403, reason="Forbidden")
-        return
-
     subprotocols = websocket.scope.get("subprotocols", [])
     await websocket.accept(subprotocol="b-yjs" if "b-yjs" in subprotocols else None)
+    # Nothing is awaited from here until the socket is registered: a host who
+    # ends the session finds it there to close, or has taken the role already.
+    read_only = not permissions.can_write(workflow_id, effective_user_id)
+    if not permissions.can_read(workflow_id, effective_user_id):
+        await websocket.close(code=4403, reason="Forbidden")
+        return
 
     rate_limiter = _rate_limiter_for_websocket(websocket)
     presence_manager = _presence_for_websocket(websocket)

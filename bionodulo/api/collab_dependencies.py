@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -35,7 +36,28 @@ def ensure_open_room_access(request: Request, workflow_id: str, user_id: str, ro
             user_id=user_id,
             role=role,
             invited_by="open-room-link",
+            by_link=True,
         )
+
+
+def _sessions(request: Request) -> dict[str, str]:
+    sessions: dict[str, str] | None = getattr(request.app.state, "collab_sessions", None)
+    if sessions is None:
+        sessions = request.app.state.collab_sessions = {}
+    return sessions
+
+
+def session_of(request: Request, workflow_id: str) -> str:
+    """The session a workflow is in: all its people but the host see only the versions made in this one.
+
+    Kept in memory, as the invites are: a restart of the app ends every session.
+    """
+    return _sessions(request).setdefault(workflow_id, uuid.uuid4().hex)
+
+
+def begin_new_session(request: Request, workflow_id: str) -> None:
+    """What comes from here on is another session than what was before."""
+    _sessions(request).pop(workflow_id, None)
 
 
 def require_workflow_role(

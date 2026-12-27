@@ -8,11 +8,15 @@ import { apiPost } from '../../api/client';
 import type { CollabHost } from '../../api/remoteBase';
 import { toast } from '../../components/ui';
 import { activeModalAtom, openModal } from '../../features/modals/modalRegistry';
+import i18n from '../../i18n';
 import type { CollabSessionState } from '../../state/collabSession';
 import { logError } from '../../state/logging';
+import { openWorkflowNamesAtom } from '../../state/openTab';
 import type { Workflow } from '../../types';
 import { createCloudInvite } from '../cloudInvite';
 import { COLLAB_TRANSPORT } from '../config';
+import { passwordsInOpenWorkflow } from '../passwordsInLink';
+import { noteEnded, noteShared, sharedHere } from '../sharedHere';
 import { buildCloudLandingUrl, buildCollabRoomUrl, CLOUD_HOST, type CollabLinkTarget } from '../shareLinks';
 import { resolveTunnelBase } from '../tunnelBase';
 import '../../i18n/locales/en-surfaces/collab';
@@ -46,9 +50,16 @@ export interface SessionTransport {
   create: (shell: SessionShell, t: TFunction) => Promise<OpenedRoom>;
   /** Joins the room a link names and tells the person. Resolves null when the room cannot be opened. */
   join: (target: CollabLinkTarget, shell: SessionShell, t: TFunction) => Promise<OpenedRoom | null>;
-  /** The person leaves the session, or (`endedByHost`) its host ended it. */
-  leave: (shell: SessionShell, how: { endedByHost: boolean }) => void;
+  /**
+   * The person leaves the session, or (`endedByHost`) its host ended it.
+   * Answers the names of the workflows whose session could not be ended:
+   * people are still in them, or still get in.
+   */
+  leave: (shell: SessionShell, how: { endedByHost: boolean }) => string[] | Promise<string[]>;
 }
+
+/** The ids a room can have (the backend's rule). It refuses a request that names another one whole. */
+const ROOM_ID = /^[a-zA-Z0-9._:-]{1,160}$/;
 
 function roleLabel(t: TFunction, role: string): string {
   const key = `collab.role.${role}`;
@@ -86,6 +97,8 @@ export const localRoomTransport: SessionTransport = {
       role: string;
       public_url?: string | null;
     }>('/api/collab/rooms', { workflow_id: workflow.id, role: 'editor' }, { collabHost: null });
+    // From here on the link lets people in, whatever becomes of the steps below.
+    noteShared(room.workflow_id, workflow.name);
     const tunnelBase = await resolveTunnelBase(room.public_url);
     // What a guest starts from before the room's document reaches them: a
     // starting point for a room that holds nothing yet. A room people worked
@@ -140,13 +153,28 @@ export const localRoomTransport: SessionTransport = {
     };
   },
 
-  leave(shell, { endedByHost }) {
+  async leave(shell, { endedByHost }) {
     // The host ends the session of its rooms: everyone else in them is told,
-    // and their links stop working.
-    const hosted = endedByHost ? [] : shell.hostedRooms();
-    if (hosted.length > 0) {
-      apiPost('/api/collab/rooms/end', { workflow_ids: hosted }, { collabHost: null }).catch((err: unknown) => logError('collab.room.end', err));
+    // and their links stop working. Those are the rooms that are open now and
+    // every workflow a link was made for, also when its tab is closed.
+    if (endedByHost) return [];
+    const shared = sharedHere();
+    const hosted = [...new Set([...shell.hostedRooms(), ...shared.keys()])].filter(id => ROOM_ID.test(id));
+    if (hosted.length === 0) return [];
+    let ended: ReadonlySet<string> = new Set();
+    try {
+      const answer = await apiPost<{ ended?: string[] }>('/api/collab/rooms/end', { workflow_ids: hosted }, { collabHost: null });
+      ended = new Set(answer.ended);
+    } catch (err) {
+      logError('collab.room.end', err);
     }
+    noteEnded(ended);
+    return hosted.filter(id => !ended.has(id)).map(id => {
+      const name = shared.get(id) || getDefaultStore().get(openWorkflowNamesAtom)[id] || '';
+      // The next stop names it again.
+      noteShared(id, name);
+      return name || i18n.t('common.untitled');
+    });
   },
 };
 
@@ -164,6 +192,9 @@ export const cloudInviteTransport: SessionTransport = {
       opened = { ...opened, cloudLink: { workflowId, link } };
       navigator.clipboard?.writeText(link).catch(() => undefined);
       toast.success(t('collab.badgeLinkReady'), { message: t('collab.cloudShareLinkReady') });
+      // The Share dialog says it itself.
+      const passwords = getDefaultStore().get(activeModalAtom)?.id === 'share' ? null : passwordsInOpenWorkflow(workflowId);
+      if (passwords) toast.warning(t('collab.linkPasswordTitle'), { message: passwords, duration: null });
     } catch (err) {
       // The link is an extra: the room still works for the team without one.
       logError('collab.invite.create', err);
@@ -183,7 +214,7 @@ export const cloudInviteTransport: SessionTransport = {
     return {};
   },
 
-  leave() {},
+  leave: () => [],
 };
 
 export const sessionTransport: SessionTransport = COLLAB_TRANSPORT === 'cloud' ? cloudInviteTransport : localRoomTransport;

@@ -115,6 +115,9 @@ is the same wherever they are kept:
 - A save keeps the state it replaces when no version is younger than ten minutes, and in the cloud also
   whenever somebody else saves than the time before. The newest 50 stay. The empty state of a new workflow is not
   kept, nor one of which only the name or description changed.
+- A state from which somebody else in a session took steps or links away is worth a version sooner, because the person's own Undo
+  does not bring those back. The editor says so with the save (`takenByOthers.ts`; `taken_by_others` on this computer, `takenByOthers`
+  in the cloud). This computer keeps the state when no version is younger than a minute. The website does not read the word yet.
 - A version saved with a name stays until it is deleted, at most 100 for a workflow.
 - A restore keeps the present state first, whatever its age. It brings back steps, links, frames and workflow
   parameters. Name, description and comments stay as they are.
@@ -125,9 +128,10 @@ is the same wherever they are kept:
 | Workflow on this computer | The app's backend, `bionodulo/workflow/versions.py`, in `collab.db`; `/api/workflow_versions` | By the editor, which keeps these workflows in the browser: `LocalWorkflowWriter` tells what a write replaced (`keepReplaced.ts`) |
 | Workflow joined at a host | That host, in the same table as its own | By the people in the session, through `/api/collab` |
 
-**The people of a session do not see the versions of the host.** They see what was made in sessions and nothing
-that the host's own editor kept, before the session or during it: an earlier state can hold what the host took out
-before sharing. The two kinds are counted apart, 50 of each. While a session is open, `/api/workflow_versions`
+**The people of a session do not see the versions of the host.** They see what was made in the session they are in, and nothing
+from an earlier one or that the host's own editor kept, before the session or during it: an earlier state can hold what the host
+took out before sharing. Versions made in sessions, those the host's editor kept by the rule, and those it kept because others took
+something away are counted apart, 50 of each. While a session is open, `/api/workflow_versions`
 asks for the host's own sign-in, and the tunnel does not let a guest through to it.
 
 A save never waits for a version and never fails because of one. In the editor everything is in

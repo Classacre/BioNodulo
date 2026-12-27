@@ -61,9 +61,15 @@ def keep_workflow_version(state: State, body: KeepVersionRequest) -> dict[str, A
             version = versions.save_named(store, body.workflow_id, body.definition, body.name, user_name=body.saved_by)
         except versions.TooManyNamedVersions as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+    elif body.kind == "before_restore":
+        version = versions.keep_before_restore(
+            store, body.workflow_id, body.definition, saved_at=body.saved_at, user_name=body.saved_by,
+        )
     else:
-        keep = versions.keep_before_restore if body.kind == "before_restore" else versions.keep_replaced
-        version = keep(store, body.workflow_id, body.definition, saved_at=body.saved_at, user_name=body.saved_by)
+        version = versions.keep_replaced(
+            store, body.workflow_id, body.definition, saved_at=body.saved_at, user_name=body.saved_by,
+            taken_by_others=body.taken_by_others,
+        )
     wait = versions.next_due(store, body.workflow_id, datetime.now(timezone.utc))
     return {"version": _listed(version) if version else None, "next_in": wait.total_seconds()}
 

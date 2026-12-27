@@ -286,6 +286,11 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - The role of a guest is known for the room they joined last only.
 - The app's backend tells a newcomer about others only once they move.
 - Cloud rooms have no sharing with a named user and no audit log.
+- In a workflow of the cloud, steps that somebody else in a session deleted are in a version only when one was due: up to ten minutes of work before the
+  deletion can be lost. The editor says with its save that others took something away, but the website does not act on it yet.
+- A role that an app from before this rule stored counts as one from a link, also when it was given by name: it goes with the next session.
+- After the host's page was loaded again, guests stay in the session and its links go on working, although the page shows no session. The next stop of a
+  session in that browser, or closing the app, ends them.
 - A guest who may edit can use up the 100 named versions of a workflow on the host's computer. The host can delete them.
 - A proposal of the assistant without a record of what it was made from can only replace the workflow as a whole.
 
