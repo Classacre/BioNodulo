@@ -13,7 +13,8 @@
 
 import i18n from '../../i18n';
 import { toast } from '../../state/notifications';
-import type { ObjectInfo, ResolveReport, Workflow } from '../../types';
+import type { NodeMetadata, ObjectInfo, ResolveReport, Workflow, WorkflowNode } from '../../types';
+import { isCheckedNode, nodeTitleOf } from './graphChecks';
 import { GATED_KINDS, recheckGraph, reportReady, type Issue } from './issuesStore';
 
 /** The fixed id of the gate's message, so a second refused press updates it instead of stacking. */
@@ -71,6 +72,61 @@ export async function passesIssueGate(run: GatedRun, objectInfo: ObjectInfo): Pr
   }
   if (run.trigger === 'auto') return false;
   (await import('./gateRefusal')).refuseAtBlockers(blockers, run.workflow, objectInfo);
+  return false;
+}
+
+/** A step of a run whose program may be used for research that is not paid for. */
+export interface NonCommercialStep {
+  /** The node, with the path through subgraphs the editor shows. */
+  nodeId: string;
+  /** What the step is called on the canvas. */
+  title: string;
+  /** Why its program may not be paid for, as the end of "because ...". */
+  reason: string;
+}
+
+/** How deep a subgraph is followed; the engine stops there too. */
+const MAX_SUBGRAPH_DEPTH = 10;
+
+/**
+ * The steps of `workflow` whose program is licensed for research that is not
+ * paid for (`non_commercial` of the catalogue entry), subgraphs included. A
+ * step that does not take part in the run is left out, as it is everywhere
+ * else.
+ */
+export function nonCommercialSteps(workflow: Workflow, objectInfo: ObjectInfo): NonCommercialStep[] {
+  const found: NonCommercialStep[] = [];
+  const visit = (nodes: WorkflowNode[] | undefined, prefix: string, depth: number): void => {
+    for (const node of nodes ?? []) {
+      const meta: NodeMetadata | null = objectInfo[node.type] ?? node.node_info ?? null;
+      if (!isCheckedNode(node, meta)) continue;
+      const inner = node.type === 'subgraph'
+        ? (node.params?.workflow as { nodes?: WorkflowNode[] } | undefined)
+        : undefined;
+      if (inner?.nodes) {
+        if (depth < MAX_SUBGRAPH_DEPTH) visit(inner.nodes, `${prefix}${node.id}/`, depth + 1);
+        continue;
+      }
+      if (meta?.non_commercial) {
+        found.push({ nodeId: `${prefix}${node.id}`, title: nodeTitleOf(node, meta), reason: meta.non_commercial });
+      }
+    }
+  };
+  visit(workflow.nodes, '', 0);
+  return found;
+}
+
+/**
+ * True when the cloud may run this workflow. A step whose program is licensed
+ * for research that is not paid for stops a cloud run here, and one sentence
+ * says which step and why (cloudRunTrouble.ts, loaded with the words); a local
+ * run is not touched, since that licence is the person's own. The website
+ * refuses the same submission, so this only saves the files their journey.
+ */
+export async function passesLicenseGate(run: GatedRun, objectInfo: ObjectInfo): Promise<boolean> {
+  const steps = nonCommercialSteps(run.workflow, objectInfo);
+  if (steps.length === 0) return true;
+  if (run.trigger !== 'auto') (await import('../runs/cloudRunTrouble')).tellNonCommercialSteps(steps);
   return false;
 }
 

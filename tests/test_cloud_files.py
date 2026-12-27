@@ -172,7 +172,13 @@ def test_a_failure_of_the_search_leaves_the_key_out(
 
     facts = preflight_facts({"nodes": [], "edges": []}, builtin_registry, [])
 
-    assert facts == {"execution_node_ids": [], "requires_gpu": False, "gpu_nodes": [], "reserved_node_types": []}
+    assert facts == {
+        "execution_node_ids": [],
+        "requires_gpu": False,
+        "gpu_nodes": [],
+        "reserved_node_types": [],
+        "non_commercial_nodes": [],
+    }
     assert "files a cloud run would lack" in caplog.text
 
 

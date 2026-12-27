@@ -35,7 +35,7 @@ import { specToRunBody } from '../../utils/computeSpec';
 import { isDrawingOnly } from '../../utils/drawingOnly';
 import { promptWorkflowRunParameters } from '../../utils/workflowParameters';
 import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
-import { confirmMissingTools, passesIssueGate, RUN_GATE_TOAST_ID } from '../issues/useRunGate';
+import { confirmMissingTools, passesIssueGate, passesLicenseGate, RUN_GATE_TOAST_ID } from '../issues/useRunGate';
 import { showConsole } from '../layout/layoutActions';
 import { dryRunSummary, runFeedback, type DryRunSummary, type RunNote } from '../runFeedback/runFeedback';
 import { workflowParamsHashes } from '../runFeedback/runResults';
@@ -624,6 +624,9 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
     // from); the runs of a sample sheet and Run on Cloud are checked where
     // they are submitted.
     if ((kind === 'run' || kind === 'selection') && !await passesEngineCheck(request, host)) return started;
+    // A step whose program may be used only for research that is not paid for
+    // never goes to the paid cloud; the website refuses it as well.
+    if (request.mode === 'cloud' && !await passesLicenseGate(request, host.objectInfo)) return started;
     if (press.halted) return started;
     const parameters = request.samples ? {} : await promptParameters(workflow);
     if (parameters === null || press.halted) return started;

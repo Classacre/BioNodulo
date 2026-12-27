@@ -1696,7 +1696,9 @@ def preflight_facts(
     validated order, which leaves out notes and frames). ``gpu_nodes`` are
     those whose class needs a GPU, by the engine's rule: a Dorado basecaller
     set to CPU at the top level does not. ``reserved_node_types`` are the
-    catalogue definitions that cannot execute. ``cloud_missing_files`` are the
+    catalogue definitions that cannot execute. ``non_commercial_nodes`` are
+    those whose program is licensed for non-commercial research only, which a
+    paid cloud may not run (``NON_COMMERCIAL`` of the class). ``cloud_missing_files`` are the
     files the machine would not have, for a run with these *parameters* and
     *uploaded* files (bionodulo.workflow.cloud_files); it is left out when
     looking for them failed, which must not fail the validation.
@@ -1706,6 +1708,7 @@ def preflight_facts(
     from bionodulo.workflow.cloud_files import files_the_cloud_lacks
 
     gpu_nodes: list[dict[str, str]] = []
+    non_commercial: list[dict[str, str]] = []
 
     def visit(level: dict[str, Any], prefix: str, depth: int) -> None:
         graph = WorkflowGraph.read(level, registry)
@@ -1718,6 +1721,11 @@ def preflight_facts(
                 if inner is not None and depth < MAX_SUBGRAPH_DEPTH:
                     visit(inner, f"{prefix}{node_id}/", depth + 1)
                 continue
+            reason = str(getattr(graph.node_class(node_id), "NON_COMMERCIAL", "") or "")
+            if reason:
+                non_commercial.append(
+                    {"id": f"{prefix}{node_id}", "type": graph.node_type(node_id), "reason": reason}
+                )
             if not getattr(graph.node_class(node_id), "REQUIRES_GPU", False):
                 continue
             if explicit_dorado_cpu_mode(node, edges, nested=depth > 0, node_id=node_id):
@@ -1730,6 +1738,7 @@ def preflight_facts(
         "requires_gpu": bool(gpu_nodes),
         "gpu_nodes": gpu_nodes,
         "reserved_node_types": registry_definition_types(workflow),
+        "non_commercial_nodes": non_commercial,
     }
     try:
         facts["cloud_missing_files"] = files_the_cloud_lacks(

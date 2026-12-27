@@ -1670,6 +1670,12 @@ const es = {
     message_one: 'La ejecución se detiene en este paso si inicia una herramienta: {{names}}. Las herramientas de este flujo de trabajo no están instaladas y Aislamiento de entorno está en Siempre.',
     message_other: 'La ejecución se detiene en estos {{count}} pasos si inician una herramienta: {{names}}. Las herramientas de este flujo de trabajo no están instaladas y Aislamiento de entorno está en Siempre.',
   },
+  nonCommercialSteps: {
+    title: 'Este flujo de trabajo no puede ejecutarse en la nube',
+    // El motivo llega del catálogo del programa, en inglés, como el de un paso que solo corre en Linux.
+    message_one: '{{names}} usa un programa que {{reason}}. Ejecuta el flujo de trabajo en este ordenador, donde esa licencia es tuya.',
+    message_other: 'Estos {{count}} pasos usan un programa que {{reason}}: {{names}}. Ejecuta el flujo de trabajo en este ordenador, donde esa licencia es tuya.',
+  },
   cloudFiles: {
     title: 'La nube no tiene estos archivos',
     place: "'{{file}}' en {{step}}, campo {{input}}",

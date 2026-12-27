@@ -62,6 +62,20 @@ class GpuNode(ContractModel):
     type: str
 
 
+class NonCommercialNode(ContractModel):
+    """A node whose program may not be paid for, and why."""
+
+    model_config = example({
+        "id": "editing",
+        "type": "crispresso2",
+        "reason": "Edilytics allows CRISPResso2 for non-commercial research and academic purposes only, and the cloud of BioNodulo is paid for",
+    })
+
+    id: str
+    type: str
+    reason: str = Field(description='Why, as the end of "because ..."; the NON_COMMERCIAL of the node\'s class.')
+
+
 class CloudRunValues(ContractModel):
     """What the website knows of the run it asks about."""
 
@@ -103,6 +117,7 @@ class PreflightFacts(ContractModel):
         "requires_gpu": False,
         "gpu_nodes": [],
         "reserved_node_types": [],
+        "non_commercial_nodes": [],
         "cloud_missing_files": [],
     })
 
@@ -110,6 +125,13 @@ class PreflightFacts(ContractModel):
     requires_gpu: bool
     gpu_nodes: list[GpuNode]
     reserved_node_types: list[str] = Field(description="Catalogue definitions that cannot execute.")
+    non_commercial_nodes: list[NonCommercialNode] = Field(
+        default_factory=list,
+        description=(
+            "The nodes whose program may be used for non-commercial research only, so that a paid cloud may not "
+            "run them; empty from a backend that does not look for them yet."
+        ),
+    )
     cloud_missing_files: list[CloudMissingFile] | None = Field(
         default=None,
         description=(
@@ -225,6 +247,7 @@ class PreflightReport(ContractModel):
             "requires_gpu": False,
             "gpu_nodes": [],
             "reserved_node_types": [],
+            "non_commercial_nodes": [],
             "cloud_missing_files": [],
         },
         "node_errors": {},

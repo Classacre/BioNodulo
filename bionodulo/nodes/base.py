@@ -61,6 +61,12 @@ class BaseNode(abc.ABC):
     REPLACED_BY: ClassVar[str] = ""
     MIGRATIONS: ClassVar[list[dict[str, Any]]] = []
     ENVIRONMENT: ClassVar[dict[str, Any]] = {}
+    # What the licence of the program this step starts forbids being paid for, as the end of "because ...";
+    # empty for a step whose tools may be used for money. A run of such a step on BioNodulo's own paid cloud
+    # would be BioNodulo selling the use of somebody else's program: the website refuses it, and the editor
+    # says so before the run. On the computer of the person who runs it nothing changes: the licence is theirs
+    # to keep (bionodulo/workflow/validation.py, preflight_facts).
+    NON_COMMERCIAL: ClassVar[str] = ""
     # Why the node runs on Linux only, as the end of "because ..."; empty for one that runs wherever its tools do.
     # On a Mac its packages are left out of the workflow's environment and the engine refuses to start it.
     LINUX_ONLY: ClassVar[str] = ""
