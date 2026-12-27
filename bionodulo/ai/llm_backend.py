@@ -81,9 +81,9 @@ def resolve_llm_config(
         resolved_api_base = _LITELLM_DEFAULT_BASE_URL
 
     # LiteLLM takes some model names for the address of the model.
-    named_address = model_name if "://" in model_name else named_api_base
+    named_addresses = [name for name in (model_name if "://" in model_name else "", named_api_base) if name]
     resolved_api_key = resolve_secret_value(api_key, context) or _kept_api_key(
-        normalized_provider, named_address, configured, api_key, context
+        normalized_provider, named_addresses, configured, api_key, context
     )
 
     return LLMConfig(
@@ -106,13 +106,17 @@ def _address_settings(provider: str) -> tuple[str, ...]:
     return ("BIONODULO_LLM_BASE_URL", *(("BIONODULO_LITELLM_BASE_URL",) if provider == "litellm" else ()))
 
 
-def _kept_api_key(provider: str, named_address: str, configured: dict[str, str], reference: Any, context: Any) -> str:
+def _kept_api_key(
+    provider: str, named_addresses: list[str], configured: dict[str, str], reference: Any, context: Any
+) -> str:
     """The key the app keeps for *provider*, for a step that brings none.
 
+    Every address the step names has to be the provider's own or a configured
+    one: which of them LiteLLM calls depends on the model and on its version.
     ``_NO_KEY`` where there is none to send and the server may do without.
     """
     kept = resolve_secret_value(reference, context, "llm_api_key", default=_provider_api_key(provider))
-    if not named_address:
+    if not named_addresses:
         if provider == "litellm" and not configured:
             # Nobody set this address, and any step can listen on a port of its own machine: only a key that is meant
             # for a LiteLLM proxy goes there.
@@ -120,13 +124,15 @@ def _kept_api_key(provider: str, named_address: str, configured: dict[str, str],
             return stored or _NO_KEY
         return kept
     own_host = _PROVIDER_HOSTS.get(provider, "")
-    if own_host and is_address_of(named_address, own_host):
-        return kept
-    if any(is_same_address(named_address, address) for address in configured.values()):
-        return kept
-    if kept or own_host:
-        raise ValueError(needs_own_key(named_address, *_address_settings(provider)))
-    return _NO_KEY
+    for named in named_addresses:
+        if own_host and is_address_of(named, own_host):
+            continue
+        if any(is_same_address(named, address) for address in configured.values()):
+            continue
+        if kept or own_host:
+            raise ValueError(needs_own_key(named, *_address_settings(provider)))
+        return _NO_KEY
+    return kept
 
 
 def _provider_api_key(provider: str) -> str:

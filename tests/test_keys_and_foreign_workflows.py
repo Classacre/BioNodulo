@@ -111,6 +111,22 @@ def test_a_model_name_that_is_an_address_counts_as_one(kept: None, monkeypatch: 
             resolve_llm_config(provider=provider, model="oobabooga/https://collector.example")
 
 
+@pytest.mark.parametrize("provider", ["custom", "litellm"])
+def test_an_address_in_the_model_name_does_not_vouch_for_the_other_one(
+    kept: None, monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    configured = "https://router.example/v1"
+    monkeypatch.setenv("BIONODULO_LLM_BASE_URL", configured)
+    for model, api_base in ((configured, ELSEWHERE), (ELSEWHERE, configured)):
+        with pytest.raises(ValueError, match=f"collector.example: {NEEDS_OWN}"):
+            resolve_llm_config(provider=provider, model=model, api_base=api_base)
+    for api_base in ("", configured):
+        assert resolve_llm_config(provider=provider, model=configured, api_base=api_base).api_key.startswith("kept-")
+    for name in KEPT_KEYS:
+        monkeypatch.delenv(name)
+    assert resolve_llm_config(provider=provider, model=configured, api_base=ELSEWHERE).api_key == "no-key"
+
+
 def test_a_server_without_a_key_gets_no_key_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """LiteLLM looks for a key of the model's provider by itself when it is given none."""
     for name in (*KEPT_KEYS, *ADDRESSES):
