@@ -260,7 +260,7 @@ describe('an emptied required field is marked on the node', () => {
     expect(withDefault.input()).not.toHaveAttribute('aria-invalid');
   });
 
-  it.each(['node', 'inspector'] as const)('does not call a text required whose declared default is empty, in the %s', variant => {
+  it.each(['node', 'inspector'] as const)('does not call a text required that the step says may be empty, in the %s', variant => {
     const field = (spec: InputSpec) => {
       const onCommit = vi.fn();
       const control = (value: string) => <ParamControl variant={variant} pKey="value" spec={spec} value={value} optional={false} onCommit={onCommit} />;
@@ -274,13 +274,13 @@ describe('an emptied required field is marked on the node', () => {
       return input;
     };
     // Value of Filter Rows.
-    const mayBeEmpty = field({ type: 'STRING', default: '' });
+    const mayBeEmpty = field({ type: 'STRING', default: '', may_be_empty: true });
     expect(mayBeEmpty).not.toHaveAttribute('placeholder', 'Required');
     expect(mayBeEmpty).not.toHaveAttribute('aria-required');
     expect(mayBeEmpty).not.toHaveAttribute('aria-invalid');
     cleanup();
-    // Without a default nobody said that it may be empty, and an input file has to be there.
-    for (const spec of [{ type: 'STRING' }, { type: 'STRING', default: '', accept: '.fastq' }] as InputSpec[]) {
+    // An empty default does not say it.
+    for (const spec of [{ type: 'STRING' }, { type: 'STRING', default: '' }, { type: 'STRING', default: '', accept: '.fastq' }] as InputSpec[]) {
       const required = field(spec);
       expect(required).toHaveAttribute('placeholder', 'Required');
       expect(required).toHaveAttribute('aria-required', 'true');
