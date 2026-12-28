@@ -563,7 +563,14 @@
   font-weight: 600;
 }
 /* Pale, but its mark stays readable: the rows are from before the last change. */
-.bio-node-preview[data-stale] > :not(.bio-node-preview-bar) { opacity: 0.6; }
+.bio-node-preview:is([data-stale], [data-unchecked]) > :not(.bio-node-preview-bar) { opacity: 0.6; }
+/* After a reload most previews are compared within a moment and are current:
+   until then the preview is awaited, not marked. */
+.bio-node-preview[data-unchecked] > :not(.bio-node-preview-bar),
+.bio-node-preview[data-unchecked] .bio-node-preview-stale { animation: bio-node-preview-awaited 0.8s; }
+@keyframes bio-node-preview-awaited {
+  from, to { opacity: 0; }
+}
 .bio-node-preview-text {
   max-height: 120px;
   margin: 0;

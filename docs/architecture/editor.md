@@ -164,6 +164,8 @@ works out by itself how a step ended while that record can be read. A log is rea
 **A result is outdated** once the parameters of its step, the links into it, its mute or bypass, or any of these on a step
 before it are not those the run was submitted with (`staleNodes` in `features/runFeedback/runResults.ts`). The step then says so in its
 header and beside its preview. The run carries the fingerprints; for one from before a reload they are made from the workflow in its record.
+A run of selected steps leaves the previews of the others to an earlier run, so the record of every run that a preview comes from is read once
+(`features/runs/previewRecords.ts`). Only the fingerprints are taken from it. Until then, and when the record is gone or cannot be compared, the preview says "not checked".
 The order of the links into one input counts, because a gathering input takes its values in that order. Of the workflow inside a subgraph only what a
 run uses counts, at every level, not where its steps stand, their size, name or colour (`usedParams`).
 

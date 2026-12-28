@@ -36,7 +36,7 @@
   .comment-thread.is-resolved,
   .comment-reply.is-resolved,
   .node-run-result[data-stale="true"],
-  .bio-node-preview[data-stale] > :not(.bio-node-preview-bar),
+  .bio-node-preview:is([data-stale], [data-unchecked]) > :not(.bio-node-preview-bar),
   .inspector-run[data-stale] .inspector-facts,
   .inspector-run[data-stale] .inspector-run-outputs,
   .issues-section[data-kind='run'] .issue-row.is-stale,
