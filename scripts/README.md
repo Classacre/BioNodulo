@@ -35,6 +35,7 @@ whether it stays.
 | `dump_tool_help.py` | Captures the `--help` pages the generators read, from a digest-pinned image | operator | `generate_vcflib_nodes.py` |
 | `solve_env_lock.py` | Solves one workflow environment and publishes its lock to the shared cache | operator | by hand |
 | `solve_macos_locks.py` | Records which platforms each committed environment solves for, in `bionodulo/environments/platform_support.py`; `--check` reports a stale table; `--library` reports which steps and templates a Mac gets its tools for. `--write` takes every committed environment, so it also adds `db446556e9c86920` (ROBUST Designer), which is left out on purpose because its template needs Dorado on Linux: do not commit that entry | operator | by hand |
+| `gen_chart_letters.py` | Draws the letters of the chart pictures, `bionodulo/nodes/builtin/visualization_family/chart_letters.py`, from the font file you name; needed only for another font or more letters | operator | by hand |
 | `relayout_templates.py` | Lays out templates and draws their thumbnails. Naming no template rewrites all of them, hand-made layouts included; `--render-only` redraws a picture without moving a node | operator | tests (thumbnails) |
 
 The captured inputs of the three node generators are retained in

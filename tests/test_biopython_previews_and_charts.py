@@ -7,7 +7,7 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from bionodulo.nodes.builtin import _bitmap_font as font
+from bionodulo.nodes.builtin.visualization_family import bitmap_font as font
 from bionodulo.nodes.builtin.biopython_family.sequence_stats import SequenceStatsNode
 from bionodulo.nodes.builtin.utils import TextPreviewNode
 from bionodulo.nodes.builtin.visualization_family.bar_chart import BarChartNode
@@ -60,10 +60,10 @@ def test_seq_stats_emits_csv_for_charting(tmp_path: Path) -> None:
 def test_bitmap_font_draws_ink_into_buffer() -> None:
     w, h = 60, 12
     pixels = bytearray([255, 255, 255]) * (w * h)
-    font.draw_text(pixels, w, h, 1, 2, "AB1", (0, 0, 0), scale=1)
+    font.draw_text(pixels, w, h, 1, 2, "AB1", (0, 0, 0), 10)
     # At least some pixels must have been painted black.
     assert any(pixels[i] == 0 for i in range(0, len(pixels), 3))
-    assert font.text_width("AB", 1) == 2 * font.char_width(1)
+    assert font.text_width("AB", 10) == font.text_width("A", 10) + font.text_width("B", 10)
 
 
 def test_bar_chart_png_contains_label_ink(tmp_path: Path) -> None:

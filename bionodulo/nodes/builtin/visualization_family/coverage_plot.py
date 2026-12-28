@@ -7,5 +7,5 @@ class CoveragePlotNode(_CoveragePlotContract):
     """Render BAM, CRAM, BigWig, bedGraph, or tabular genomic coverage."""
 
     NODE_ID = "coverage_plot"
-    CACHE_VERSION = "1.0.0-depth"
+    CACHE_VERSION = "1.0.0-depth-names"
     UPSTREAM_SYMBOL = "CoveragePlotNode"
