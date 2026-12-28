@@ -705,6 +705,10 @@ CLASS_NAMED_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
         "tectonic": "0.12.0",
     },
     "hap-py": {"hap.py": "0.3.15", "samtools": "1.18"},
+    # HUMAnN 3.9 takes the version from the last line of `metaphlan --version`.
+    # From 4.1.2 on MetaPhlAn prints a line about its databases after it, and
+    # every HUMAnN run then ends with "Can not call software version".
+    "humann": {"metaphlan": "4.1.1"},
     "hyphy-stasis": {"numpy": "1.26.4", "scipy": "1.13.1"},
 }
 

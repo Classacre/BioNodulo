@@ -1,0 +1,39 @@
+[
+  {
+    "finding": "N1096",
+    "node": "humann",
+    "why": "With --bypass-prescreen HUMAnN adds every file of the ChocoPhlAn folder and never looks at the species of the profile, so the profile and the threshold did nothing.",
+    "source": "https://github.com/biobakery/humann/blob/9c6dfef873837c0ed281e1093718769d1aea98c9/humann/search/prescreen.py",
+    "inputs": {
+      "input": "{tmp}/reads.fastq.gz",
+      "taxonomic_profile": "{tmp}/profile.tsv",
+      "nucleotide_database": "{tmp}/chocophlan",
+      "protein_database": "{tmp}/uniref",
+      "prescreen_threshold": 50.0
+    },
+    "has": [
+      "--taxonomic-profile\n{tmp}/profile.tsv\n",
+      "--prescreen-threshold\n50.0\n"
+    ],
+    "lacks": [
+      "--bypass-prescreen",
+      "--bypass-nucleotide-index",
+      "--bypass-nucleotide-search"
+    ]
+  },
+  {
+    "finding": "N1198",
+    "node": "rapidnj",
+    "why": "The step sent --alignment-type p when nobody chose anything, so DNA was read as protein. RapidNJ finds out the kind itself when the option is left out.",
+    "source": "https://github.com/johnlees/rapidnj/blob/v2.3.2/src/distanceCalculation/dataloaderFasta.hpp",
+    "inputs": {
+      "alignments": "{tmp}/a.fa"
+    },
+    "has": [
+      "rapidnj "
+    ],
+    "lacks": [
+      "--alignment-type"
+    ]
+  }
+]
