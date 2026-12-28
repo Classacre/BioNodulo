@@ -14,7 +14,7 @@ from bionodulo.contract.__main__ import export, main
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACT_DIR = REPO_ROOT / "contract"
-HAND_WRITTEN = {"README.md"}
+HAND_WRITTEN = {"README.md", "LICENSE"}
 
 
 def _files(root: Path) -> dict[str, bytes]:

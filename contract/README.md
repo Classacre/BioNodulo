@@ -37,3 +37,10 @@ differs from what the export writes.
 
 `CONTRACT_VERSION` (in `bionodulo/contract/release.py`) rises only when a field
 changes meaning or disappears; new fields and new models do not raise it.
+
+## License
+
+This folder and `bionodulo/contract/` are under the [MIT License](LICENSE), so that the
+website may hold its copy. The rest of BioNodulo is under the GNU General Public License v3.
+The export writes no license line into its files: the text stands beside them, the website's
+script copies it along, and the hash of the contract does not cover it.
