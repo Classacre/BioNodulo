@@ -69,10 +69,10 @@ describe('export formats', () => {
 
   it('save a copy as the same JSON file the export downloads', async () => {
     const json = await exportSpec('json').generate(fixture, DEFAULT_EXPORT_OPTIONS);
-    expect(downloadWorkflowJson(fixture)).toBe('My QC flow.json');
-    expect(utilsMocks.saveToFile).toHaveBeenCalledExactlyOnceWith(workflowJson(fixture), 'My QC flow.json', 'application/json');
-    expect(json).toEqual({ kind: 'text', text: workflowJson(fixture) });
+    expect(downloadWorkflowJson(fixture)).toEqual({ filename: 'My QC flow.json' });
+    expect(utilsMocks.saveToFile).toHaveBeenCalledExactlyOnceWith(workflowJson(fixture, {}), 'My QC flow.json', 'application/json');
+    expect(json).toEqual({ kind: 'text', text: workflowJson(fixture, {}) });
     // With an empty list of groups, which older desktop builds need in a file.
-    expect(JSON.parse(workflowJson(fixture))).toEqual({ ...fixture, groups: [] });
+    expect(JSON.parse(workflowJson(fixture, {}))).toEqual({ ...fixture, groups: [] });
   });
 });

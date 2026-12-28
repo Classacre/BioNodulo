@@ -11,13 +11,16 @@ from pathlib import Path
 from typing import Any
 
 from .adapter import (
+    MISSING_HEADING,
     ReportingNode,
+    missing_lines,
     node_output_path,
     normalise_file_list,
     path_value,
     read_table_rows,
     section_names,
     theme_tokens,
+    with_gaps,
 )
 
 
@@ -86,6 +89,29 @@ def _input_files(value: Any) -> list[Path | None]:
         if not paths:
             files.append(None)
     return files
+
+
+def named_files(kwargs: dict[str, Any], context: Any) -> tuple[list[Path | None], int, list[str]]:
+    """The files of a report, its pictures first, how many are pictures, and the names the person gave them.
+
+    A name belongs to a place in the list of linked files, also when a file did
+    not arrive. Where one of the links would have brought a list of unknown
+    length, the names for what comes behind it are left out, so that no result
+    gets the name of another.
+    """
+    names = section_names(kwargs.get("section_names", ""))
+    files: list[Path | None] = []
+    pictures = 0
+    for name in ("images", "tables"):
+        values, known = with_gaps(kwargs.get(name, ""), context, name)
+        if known is not None:
+            sure = sum(max(1, len(_input_paths(value))) for value in values[:known])
+            names = names[: len(files) + sure]
+        # The only value of an input did not arrive: it has a place all the same.
+        files.extend([None] if values == [None] else _input_files(values))
+        if name == "images":
+            pictures = len(files)
+    return files, pictures, names
 
 
 def _shorten(text: str) -> str:
@@ -246,19 +272,20 @@ class HTMLReportNode(ReportingNode):
         title = str(kwargs.get("title", "BioNodulo Analysis Report") or "BioNodulo Analysis Report")
         theme = str(kwargs.get("theme", "light") or "light").strip().lower()
         tokens = theme_tokens(theme)
-        images = _input_files(kwargs.get("images", ""))
-        tables = _input_files(kwargs.get("tables", ""))
-        names = section_names(kwargs.get("section_names", ""))
+        files, pictures, names = named_files(kwargs, context)
         max_rows = int(kwargs.get("max_table_rows", 100))
 
         sections = _render_text_sections(str(kwargs.get("text_sections", "") or ""))
-        # A name belongs to a place in the list of linked files, pictures first.
-        for index, path in enumerate([*images, *tables]):
+        missing = missing_lines(context)
+        if missing:
+            items = "".join(f"<li>{html.escape(line)}</li>" for line in missing)
+            sections.insert(0, (MISSING_HEADING, f'<ul class="section-text">{items}</ul>'))
+        for index, path in enumerate(files):
             if path is None:
                 continue
             shown = _shown_path(path, context)
             name = names[index] if index < len(names) else _shorten(path.stem) or shown
-            body = _render_image(path, shown) if index < len(images) else _render_table(path, shown, max_rows)
+            body = _render_image(path, shown) if index < pictures else _render_table(path, shown, max_rows)
             sections.append((name, body))
 
         section_html = "".join(

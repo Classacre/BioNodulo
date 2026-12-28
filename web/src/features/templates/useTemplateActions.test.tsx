@@ -118,7 +118,7 @@ describe('importing a workflow', () => {
   });
 
   it('takes a #share link out of the address at start and opens its workflow once', async () => {
-    window.history.replaceState(null, '', buildShareUrl(templateWorkflow(), '/')!);
+    window.history.replaceState(null, '', (await buildShareUrl(templateWorkflow(), {}, '/'))!.url);
     const props = host();
     const { rerender } = renderHook(() => useTemplateActions(props));
     rerender();

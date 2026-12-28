@@ -79,18 +79,26 @@ Python imports cross the 9P boundary at startup, which is a deliberate trade: a
 slower start, and an app update replaces the code in place. A run never crosses
 the boundary.
 
-**localhost forwarding is not a stable contract.** It breaks after sleep/wake,
-under VPN filter drivers, and historically on ports at or below 3088. So:
+**The backend listens on `127.0.0.1` inside the distribution, and nowhere else.**
+It asks nobody for a password. With WSL's "mirrored" networking the distribution
+has the addresses of the PC, so a backend on every interface, as versions up to
+0.1.1-alpha.10 started it, could be reached by other computers on the network.
+Windows hands its own `127.0.0.1` through to the distribution (localhost
+forwarding), and that is the only way in. It can break after sleep/wake, under
+VPN filter drivers, and historically on ports at or below 3088. So:
 
-- the backend binds `0.0.0.0`, because loopback only would be unreachable from
-  Windows;
 - the port is 8300 or above (`MIN_FORWARDED_PORT`): the app keeps the port of
   the first successful start, 8300 when it is free, as its home port, because
   the editor's storage belongs to the address (see "Port" in the desktop guide);
-- the health check asks `127.0.0.1` **and** the distribution's own address on
-  every pass and takes whichever answers. Giving loopback the whole health
-  budget first would look like a dead backend for minutes whenever forwarding is
-  broken.
+- a start that gets no answer within 180 seconds ends with "The backend did not
+  answer in time", and the page names what helps: Retry, `wsl --shutdown`, a
+  restart of Windows. There is no other address to fall back to;
+- `localhostForwarding=false` in the `.wslconfig` of the person switches the way
+  in off, unless the networking is mirrored. Local execution needs it on.
+
+Whether Windows reaches a backend on loopback is something only a run on Windows
+can show: the first test of `wsl_smoke.rs` (below) does, and it also checks that
+the distribution's own address does not answer.
 
 ## When it is not ready
 
@@ -142,17 +150,17 @@ reinstall; `wsl --unregister BioNodulo` removes them. When upgrading from
 ## What is tested
 
 The pure logic (path translation, argument construction, UTF-16 decoding, the
-list of distributions, URL candidates, readiness) is covered by unit tests in
+list of distributions, readiness) is covered by unit tests in
 `wsl.rs` that run on any platform. In CI the "Desktop shell" job of `ci.yml`
 runs them and the desktop node tests on Linux, and the "Windows" and "macOS"
 jobs run the Rust tests too.
 
 `.github/workflows/windows-wsl-smoke.yml` runs on pushes to `main`, on pull
 requests that touch the app, and weekly. Its job `smoke` runs
-`desktop/src-tauri/tests/wsl_smoke.rs` on a Windows runner: the backend starts
-inside the distribution and answers, localhost forwarding, a second setup, a
-removed virtualenv and the workspace on ext4. That job is `continue-on-error`,
+`desktop/src-tauri/tests/wsl_smoke.rs` on a Windows runner: the backend inside
+the distribution answers on `127.0.0.1` from Windows and on no other address,
+and a second setup, a removed virtualenv and the workspace on ext4 work. That job is `continue-on-error`,
 because GitHub does not support WSL2 on its runners, so a green workflow does
 not show that it passed. No automated job runs the installer or its hook;
 [`desktop/RELEASE_CHECKLIST.md`](../../desktop/RELEASE_CHECKLIST.md) does that
-by hand (checks 25, 28 to 34 and 36).
+by hand (checks 25, 28 to 34, 36 and 49).

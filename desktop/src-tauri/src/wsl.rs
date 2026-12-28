@@ -17,10 +17,12 @@
 //!   round trip per stat). The workspace therefore lives inside the distro and
 //!   is reached from Windows through `\\wsl.localhost`, not the other way
 //!   round.
-//! * **localhost forwarding is not a stable contract.** It breaks after
-//!   sleep/wake, under VPN filter drivers, and historically on low ports. The
-//!   backend binds 0.0.0.0 on a high port and the caller is given both
-//!   candidate URLs to try, loopback first.
+//! * **localhost forwarding is the only way in.** The backend listens on
+//!   loopback inside the distribution, so that no other computer reaches it,
+//!   and Windows hands `127.0.0.1` through. That can break after sleep/wake,
+//!   under VPN filter drivers, and historically on low ports: the port is a
+//!   high one, and the error page of a start that got no answer says what
+//!   brings the forwarding back.
 
 use std::path::{Path, PathBuf};
 
@@ -35,6 +37,14 @@ pub const MIN_FORWARDED_PORT: u16 = 8300;
 /// Enforced at compile time so lowering the constant into the range that is
 /// known not to forward fails the build rather than a user's first run.
 const _: () = assert!(MIN_FORWARDED_PORT > 3088);
+
+/// The address the backend listens on. With "mirrored" networking the
+/// distribution has the addresses of this computer, and the backend asks nobody
+/// for a password, so it must be loopback and nothing else.
+pub const BIND_HOST: &str = "127.0.0.1";
+
+/// What versions up to 0.1.1-alpha.10 bound: every interface.
+const EARLIER_BIND_HOST: &str = "0.0.0.0";
 
 /// Where the distro keeps its own state, inside ext4 rather than on /mnt/c.
 pub const LINUX_HOME: &str = "/opt/bionodulo";
@@ -371,14 +381,16 @@ pub fn backend_argv(
 }
 
 /// A `pkill -f` / `pgrep -f` pattern that matches the command line of the
-/// backend listening on `port`, and no other process.
+/// backend listening on `port`, and no other process. It also matches one that
+/// an earlier version started on every interface: left alone, that one would
+/// stay open to the network beside the new one.
 ///
 /// `[.]` rather than `\.`: no backslash has to survive the Windows argument
 /// quoting on the way through wsl.exe. The port must end the match, or 830
 /// would also match 8300.
-pub fn backend_pattern(bind_host: &str, port: u16) -> String {
-    let host = bind_host.replace('.', "[.]");
-    format!("main[.]py --host {host} --port {port}( |$)")
+pub fn backend_pattern(port: u16) -> String {
+    let hosts = format!("{BIND_HOST}|{EARLIER_BIND_HOST}").replace('.', "[.]");
+    format!("main[.]py --host ({hosts}) --port {port}( |$)")
 }
 
 /// wsl.exe arguments that send `signal` (`TERM`, `KILL`) to the backend
@@ -386,7 +398,7 @@ pub fn backend_pattern(bind_host: &str, port: u16) -> String {
 ///
 /// Killing wsl.exe on Windows does not reliably end the Linux process it
 /// started, so stopping the backend has to happen inside the distribution.
-pub fn signal_backend_args(signal: &str, bind_host: &str, port: u16) -> Vec<String> {
+pub fn signal_backend_args(signal: &str, port: u16) -> Vec<String> {
     vec![
         "--distribution".to_string(),
         DISTRO.to_string(),
@@ -394,7 +406,7 @@ pub fn signal_backend_args(signal: &str, bind_host: &str, port: u16) -> Vec<Stri
         "pkill".to_string(),
         format!("-{signal}"),
         "-f".to_string(),
-        backend_pattern(bind_host, port),
+        backend_pattern(port),
     ]
 }
 
@@ -406,8 +418,8 @@ pub fn signal_backend_args(signal: &str, bind_host: &str, port: u16) -> Vec<Stri
 ///
 /// The text holds no double quote and no backslash: neither survives the
 /// Windows argument quoting on the way through wsl.exe unchanged.
-pub fn kill_tree_script(bind_host: &str, port: u16) -> String {
-    let pattern = backend_pattern(bind_host, port);
+pub fn kill_tree_script(port: u16) -> String {
+    let pattern = backend_pattern(port);
     format!(
         "end_tree() {{ for c in $(pgrep -P $1); do end_tree $c; done; kill -KILL $1 2>/dev/null; }}; \
          for p in $(pgrep -f '{pattern}'); do end_tree $p; done; true"
@@ -418,12 +430,12 @@ pub fn kill_tree_script(bind_host: &str, port: u16) -> String {
 /// earlier run: TERM first, so that it can shut down, then the whole tree
 /// once `wait_fifths` fifths of a second have passed. Prints `ended <port>`
 /// for each backend it found.
-pub fn end_strays_script(bind_host: &str, ports: &[u16], wait_fifths: u32) -> String {
+pub fn end_strays_script(ports: &[u16], wait_fifths: u32) -> String {
     ports
         .iter()
         .map(|&port| {
-            let pattern = backend_pattern(bind_host, port);
-            let kill_tree = kill_tree_script(bind_host, port);
+            let pattern = backend_pattern(port);
+            let kill_tree = kill_tree_script(port);
             format!(
                 "if pgrep -f '{pattern}' > /dev/null; then pkill -TERM -f '{pattern}'; n=0; \
                  while pgrep -f '{pattern}' > /dev/null && [ $n -lt {wait_fifths} ]; \
@@ -432,17 +444,6 @@ pub fn end_strays_script(bind_host: &str, ports: &[u16], wait_fifths: u32) -> St
         })
         .collect::<Vec<_>>()
         .join("; ")
-}
-
-/// The Host names the backend accepts when it runs inside the distribution:
-/// the loopback names, plus the distribution's own address when it is known,
-/// because the shell falls back to that address when loopback forwarding is
-/// broken. Without an address this is the backend's `localhost` shorthand.
-pub fn allowed_hosts(vm_ip: Option<&str>) -> String {
-    match vm_ip {
-        Some(ip) => format!("localhost,127.0.0.1,[::1],{ip}"),
-        None => "localhost".to_string(),
-    }
 }
 
 /// Arguments that import the distribution from a rootfs tarball.
@@ -512,30 +513,6 @@ pub fn decode_wsl_output(bytes: &[u8]) -> String {
         Ok(text) => text,
         Err(_) => String::from_utf8_lossy(bytes).into_owned(),
     }
-}
-
-/// Extract the distribution's IP from `hostname -I`.
-///
-/// Used only as a fallback: loopback forwarding is preferred because the VM
-/// address changes across restarts.
-pub fn parse_vm_ip(output: &str) -> Option<String> {
-    output
-        .split_whitespace()
-        .find(|token| token.contains('.') && token.parse::<std::net::Ipv4Addr>().is_ok())
-        .map(str::to_string)
-}
-
-/// Candidate base URLs for the backend, in the order they should be tried.
-///
-/// Loopback first because it survives VM restarts; the mirrored address second
-/// because loopback forwarding is the part that breaks under VPNs and after
-/// sleep/wake.
-pub fn candidate_urls(port: u16, vm_ip: Option<&str>) -> Vec<String> {
-    let mut urls = vec![format!("http://127.0.0.1:{port}")];
-    if let Some(ip) = vm_ip {
-        urls.push(format!("http://{ip}:{port}"));
-    }
-    urls
 }
 
 /// Path inside the distribution for a workspace directory.
@@ -1195,30 +1172,16 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
         }
     }
 
-    /// Current IP of the distribution, used only if loopback forwarding fails.
-    pub async fn vm_ip() -> Option<String> {
-        let args = exec_args("/", "hostname", &["-I".to_string()]);
-        match run(&args, PROBE_TIMEOUT).await {
-            Ok((true, out)) => parse_vm_ip(&out),
-            _ => None,
-        }
-    }
-
     /// Stop the backend that `child` (the wsl.exe running it) started.
     ///
     /// TERM inside the distribution lets the backend shut down cleanly, and
     /// wsl.exe exits with it. If it is still there after `grace`, end it and
     /// everything it started inside the distribution, and wsl.exe as well.
-    pub async fn stop_backend(
-        child: &mut tokio::process::Child,
-        bind_host: &str,
-        port: u16,
-        grace: Duration,
-    ) {
-        signal_backend("TERM", bind_host, port).await;
+    pub async fn stop_backend(child: &mut tokio::process::Child, port: u16, grace: Duration) {
+        signal_backend("TERM", port).await;
         if tokio::time::timeout(grace, child.wait()).await.is_err() {
             log::warn!("[wsl] backend still running {}s after TERM; killing it", grace.as_secs());
-            if let Err(error) = run(&sh(kill_tree_script(bind_host, port)), SIGNAL_TIMEOUT).await {
+            if let Err(error) = run(&sh(kill_tree_script(port)), SIGNAL_TIMEOUT).await {
                 log::warn!("[wsl] could not kill the backend: {error}");
             }
             let _ = child.start_kill();
@@ -1226,8 +1189,8 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
         }
     }
 
-    async fn signal_backend(signal: &str, bind_host: &str, port: u16) {
-        match run(&signal_backend_args(signal, bind_host, port), SIGNAL_TIMEOUT).await {
+    async fn signal_backend(signal: &str, port: u16) {
+        match run(&signal_backend_args(signal, port), SIGNAL_TIMEOUT).await {
             Ok(_) => {}
             Err(error) => log::warn!("[wsl] could not send {signal} to the backend: {error}"),
         }
@@ -1237,11 +1200,11 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
     /// distribution although no shell runs it: the shell crashed, or wsl.exe
     /// ended while the Linux process went on. Left alone it holds the port,
     /// and the start that follows would find its home taken by itself.
-    pub async fn end_stray_backends(bind_host: &str, ports: &[u16]) {
+    pub async fn end_stray_backends(ports: &[u16]) {
         if ports.is_empty() {
             return;
         }
-        let script = end_strays_script(bind_host, ports, STRAY_WAIT_FIFTHS);
+        let script = end_strays_script(ports, STRAY_WAIT_FIFTHS);
         match run(&sh(script), PROBE_TIMEOUT).await {
             Ok((_, output)) => {
                 for line in output.lines().filter(|line| line.starts_with("ended ")) {
@@ -1681,7 +1644,7 @@ mod tests {
 
     #[test]
     fn the_backend_is_signalled_inside_our_distribution_by_its_own_command_line() {
-        let args = signal_backend_args("TERM", "0.0.0.0", 8300);
+        let args = signal_backend_args("TERM", 8300);
         assert_eq!(
             args,
             [
@@ -1691,10 +1654,10 @@ mod tests {
                 "pkill",
                 "-TERM",
                 "-f",
-                "main[.]py --host 0[.]0[.]0[.]0 --port 8300( |$)",
+                "main[.]py --host (127[.]0[.]0[.]1|0[.]0[.]0[.]0) --port 8300( |$)",
             ]
         );
-        assert_eq!(signal_backend_args("KILL", "0.0.0.0", 8300)[4], "-KILL");
+        assert_eq!(signal_backend_args("KILL", 8300)[4], "-KILL");
         assert!(args.iter().all(|a| !a.contains('\\')), "{args:?}");
     }
 
@@ -1707,19 +1670,30 @@ mod tests {
 
     #[test]
     fn the_pattern_matches_this_backend_and_not_one_on_another_port() {
-        let pattern = backend_pattern("0.0.0.0", 830);
+        let pattern = backend_pattern(830);
         let ours = "/opt/bionodulo/venv/bin/python /mnt/c/Program Files/BioNodulo/bionodulo-backend/main.py \
-                    --host 0.0.0.0 --port 830 --project-root /opt/bionodulo/workspace";
+                    --host 127.0.0.1 --port 830 --project-root /opt/bionodulo/workspace";
         assert!(pattern_matches(&pattern, ours));
-        assert!(pattern_matches(&pattern, "python main.py --host 0.0.0.0 --port 830"));
+        assert!(pattern_matches(&pattern, "python main.py --host 127.0.0.1 --port 830"));
         assert!(!pattern_matches(&pattern, &ours.replace("--port 830", "--port 8300")));
         assert!(!pattern_matches(&pattern, "pkill -TERM -f something else"));
     }
 
+    /// Versions up to 0.1.1-alpha.10 listened on every interface. One that
+    /// lives on after the update has to be found on both stored ports.
     #[test]
-    fn the_distribution_address_is_an_allowed_host_only_when_known() {
-        assert_eq!(allowed_hosts(None), "localhost");
-        assert_eq!(allowed_hosts(Some("172.24.60.3")), "localhost,127.0.0.1,[::1],172.24.60.3");
+    fn a_backend_of_an_earlier_version_on_every_interface_is_ended_too() {
+        let script = end_strays_script(&[8300, 8317], 25);
+        for port in [8300, 8317] {
+            let left_open = format!(
+                "/opt/bionodulo/venv/bin/python /mnt/c/app/main.py --host 0.0.0.0 --port {port} \
+                 --project-root /opt/bionodulo/workspace"
+            );
+            let pattern = backend_pattern(port);
+            assert!(pattern_matches(&pattern, &left_open), "{pattern}");
+            assert!(script.contains(&format!("pkill -TERM -f '{pattern}'")), "{script}");
+        }
+        assert!(!pattern_matches(&backend_pattern(8300), "python main.py --host 10.0.0.1 --port 8300"));
     }
 
     #[test]
@@ -1791,7 +1765,7 @@ mod tests {
         // and the address would be lost.
         let hostname = b"172.24.160.3 \n";
         assert_eq!(hostname.len() % 2, 0);
-        assert_eq!(parse_vm_ip(&decode_wsl_output(hostname)).as_deref(), Some("172.24.160.3"));
+        assert_eq!(decode_wsl_output(hostname), "172.24.160.3 \n");
         assert_eq!(decode_wsl_output("Paquete instalado ✓\n".as_bytes()), "Paquete instalado ✓\n");
     }
 
@@ -1916,12 +1890,12 @@ mod tests {
             system_script(),
             install_script("/mnt/c/O'Brien/My Data"),
             write_stamp_script(&stamp).unwrap(),
-            kill_tree_script("0.0.0.0", 8300),
-            end_strays_script("0.0.0.0", &[8300, 8301], 25),
+            kill_tree_script(8300),
+            end_strays_script(&[8300, 8301], 25),
         ] {
             assert!(!script.contains('"'), "{script}");
         }
-        for script in [kill_tree_script("0.0.0.0", 8300), end_strays_script("0.0.0.0", &[8300], 25)] {
+        for script in [kill_tree_script(8300), end_strays_script(&[8300], 25)] {
             assert!(!script.contains('\\'), "{script}");
         }
     }
@@ -2031,19 +2005,19 @@ mod tests {
 
     #[test]
     fn a_stray_backend_is_asked_to_stop_before_its_tree_is_ended() {
-        let script = end_strays_script("0.0.0.0", &[8300, 8301], 25);
-        let pattern = backend_pattern("0.0.0.0", 8300);
+        let script = end_strays_script(&[8300, 8301], 25);
+        let pattern = backend_pattern(8300);
         let term = script.find(&format!("pkill -TERM -f '{pattern}'")).expect("TERM first");
         let kill = script.find("kill -KILL").expect("then KILL");
         assert!(term < kill, "{script}");
         assert!(script.contains("[ $n -lt 25 ]"), "{script}");
         assert!(script.contains("echo ended 8300") && script.contains("echo ended 8301"), "{script}");
-        assert_eq!(end_strays_script("0.0.0.0", &[], 25), "");
+        assert_eq!(end_strays_script(&[], 25), "");
     }
 
     #[test]
     fn the_tree_is_ended_children_first() {
-        let script = kill_tree_script("0.0.0.0", 8300);
+        let script = kill_tree_script(8300);
         let children = script.find("for c in $(pgrep -P $1); do end_tree $c; done").expect("children");
         let itself = script.find("kill -KILL $1").expect("the process itself");
         assert!(children < itself, "{script}");
@@ -2055,35 +2029,11 @@ mod tests {
         // pgrep -f sees the shell that runs the script, whose command line
         // holds the pattern as text.
         for port in [830, 8300] {
-            let pattern = backend_pattern("0.0.0.0", port);
-            for script in [kill_tree_script("0.0.0.0", port), end_strays_script("0.0.0.0", &[port], 25)] {
+            let pattern = backend_pattern(port);
+            for script in [kill_tree_script(port), end_strays_script(&[port], 25)] {
                 assert!(!pattern_matches(&pattern, &format!("sh -lc {script}")), "{script}");
             }
         }
-    }
-
-    #[test]
-    fn vm_ip_takes_the_first_address() {
-        // `hostname -I` prints every address, IPv6 included.
-        assert_eq!(parse_vm_ip("172.24.60.3 fe80::215:5dff:fe0a:1").as_deref(), Some("172.24.60.3"));
-    }
-
-    #[test]
-    fn vm_ip_is_absent_when_nothing_parses() {
-        assert_eq!(parse_vm_ip(""), None);
-        assert_eq!(parse_vm_ip("fe80::1"), None);
-    }
-
-    #[test]
-    fn loopback_is_tried_before_the_vm_address() {
-        let urls = candidate_urls(8400, Some("172.24.60.3"));
-        assert_eq!(urls[0], "http://127.0.0.1:8400");
-        assert_eq!(urls[1], "http://172.24.60.3:8400");
-    }
-
-    #[test]
-    fn a_missing_vm_address_still_yields_loopback() {
-        assert_eq!(candidate_urls(8400, None), vec!["http://127.0.0.1:8400"]);
     }
 
     #[test]

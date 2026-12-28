@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import functools
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
-from bionodulo.execution.engine.inputs import NO_VALUE, edge_value
+from bionodulo.execution.engine.inputs import NO_VALUE, edge_value, gathered, list_input_ports
 from bionodulo.execution.engine.node_policy import (
     allows_inactive_inputs,
     declared_input_types,
+    made_from_what_arrived,
     node_class_for,
     routes_flow,
 )
@@ -23,7 +24,12 @@ from bionodulo.execution.engine.plan import (
     try_catch_branch_edge_map,
 )
 from bionodulo.execution.events import NODE_BYPASS, NODE_SKIP
-from bionodulo.workflow.control_flow import executes_loop_body, executes_try_catch_branches
+from bionodulo.workflow.control_flow import (
+    executes_loop_body,
+    executes_try_catch_branches,
+    leaves_its_body,
+    runner_in,
+)
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 from bionodulo.workflow.ui_nodes import (
     bypass_assignment,
@@ -271,7 +277,7 @@ def skip_decision(
         return {"status": "muted"}
     body: dict[str, dict[str, Any]] = {}
 
-    def emptied(source: str, port: Any) -> bool:
+    def emptied(source: str, port: Any) -> EmptiedBy | None:
         return emptied_by_mute_or_bypass(
             registry,
             source,
@@ -461,6 +467,13 @@ def judge_body(
     return judged
 
 
+class EmptiedBy(NamedTuple):
+    """The step whose mute or bypass emptied a link, and *how*: ``muted``, ``bypassed``, or ``inside`` for one it runs itself."""
+
+    node_id: str
+    how: str
+
+
 def emptied_by_mute_or_bypass(
     registry: Any,
     source: str,
@@ -474,8 +487,8 @@ def emptied_by_mute_or_bypass(
     seen: frozenset[str],
     withheld: dict[str, list[str]] | None = None,
     owner_of: dict[str, str] | None = None,
-) -> bool:
-    """Whether *port* of *source* carries nothing because of a mute or a bypass.
+) -> EmptiedBy | None:
+    """The mute or bypass because of which *port* of *source* carries nothing, None when that is not the reason.
 
     The other reason is a branch a flow-control node did not take, which
     is ordinary control flow. A muted source is such a cause, and so is a
@@ -492,15 +505,17 @@ def emptied_by_mute_or_bypass(
     while source not in on_the_way:
         node = all_nodes.get(source)
         if node is None:
-            return False
+            return None
         if node_flag(node, "muted"):
-            return True
+            return EmptiedBy(source, "muted")
         if source not in skipped_nodes:
+            left_empty = node_inactive_outputs.get(source, set())
+            if node_flag(node, "bypassed") and (port in left_empty if port is not None else bool(left_empty)):
+                return EmptiedBy(source, "bypassed")
             held_back = (withheld or {}).get(source, ())
             if port in held_back if port is not None else bool(held_back):
-                return True
-            left_empty = node_inactive_outputs.get(source, set())
-            return node_flag(node, "bypassed") and (port in left_empty if port is not None else bool(left_empty))
+                return EmptiedBy(source, "inside")
+            return None
         on_the_way.add(source)
         node_class = node_class_for(registry, node)
         emptied = functools.partial(
@@ -527,12 +542,12 @@ def emptied_by_mute_or_bypass(
                 record = body[reason["source_node"]]
                 if record["status"] != "skipped":
                     # Muted, or bypassed with this output left empty.
-                    return True
+                    return EmptiedBy(reason["source_node"], record["status"])
                 reason = record.get("upstream")
         if reason is None:
-            return False
+            return None
         source, port = reason["source_node"], reason.get("source_output")
-    return False
+    return None
 
 
 def announce_skip(
@@ -576,14 +591,16 @@ def inactive_upstream(
     skipped_nodes: set[str],
     node_inactive_outputs: dict[str, set[str]],
     node_class: Any = None,
-    emptied: Callable[[str, Any], bool] | None = None,
+    emptied: Callable[[str, Any], Any] | None = None,
 ) -> dict[str, str] | None:
     """Return the first upstream branch edge that should prevent execution.
 
-    A node that allows inactive inputs (Merge) runs on the inputs that did
-    arrive, so it is stopped only when every connection it has carries
+    A node that allows inactive inputs (Merge, a report) runs on the inputs
+    that did arrive, so it is stopped only when every connection it has carries
     nothing: with no input at all it would hand on a made-up empty result.
-    Only its data inputs count for that, not a setting with a connection.
+    Only its data inputs count for that, not a setting with a connection. A
+    report whose only links are settings, such as its title, is not stopped by
+    them: it has what is typed into its fields.
     Any node names a connection that a mute or a bypass emptied, when
     *emptied* finds one, whatever the order of its edges: a branch not
     taken beside it is ordinary control flow and would hide that cause.
@@ -603,7 +620,11 @@ def inactive_upstream(
         # connection (a strategy, a count) is nothing to run on: a live one
         # does not keep a Merge without data running.
         settings = _parameter_inputs(node_class)
-        data = [edge for edge in incoming if edge_target_port(edge) not in settings] or incoming
+        data = [edge for edge in incoming if edge_target_port(edge) not in settings]
+        if not data:
+            if made_from_what_arrived(node_class):
+                return None
+            data = incoming
         empty = [edge for edge in carries_nothing if edge in data]
         if len(empty) < len(data):
             return None
@@ -623,6 +644,205 @@ def _parameter_inputs(node_class: Any) -> set[str]:
         for name, spec in (declared.get(section) or {}).items()
         if is_parameter_spec(spec)
     }
+
+
+class MissingResult(NamedTuple):
+    """A link into a report that brought it nothing.
+
+    *place* is how many values stand before it in the list of its *input*,
+    where that gathers one, and *one_place* whether it would have taken exactly
+    one place there: a step that hands on a list may have taken several. *step*
+    is the title of the step the result is missing from and *why* the reason;
+    both are empty when that step ran and gave nothing, or failed. The
+    engine says that by itself, and the report only has to keep the place.
+    """
+
+    input: str
+    place: int
+    one_place: bool
+    step: str
+    why: str
+    node_id: str
+
+    def line(self) -> str:
+        """How the report names it."""
+        return f"{self.step}: {self.why}"
+
+    def note(self) -> str:
+        """How the log of the report and the details of the run name it."""
+        return f"Made without the result of '{self.node_id}' ({self.step}) for input '{self.input}': {self.why}."
+
+
+def missing_results(
+    registry: Any,
+    node_id: str,
+    node: dict[str, Any],
+    incoming: list[dict[str, Any]],
+    node_outputs: dict[str, dict[str, Any]],
+    skipped_nodes: set[str],
+    node_inactive_outputs: dict[str, set[str]],
+    all_nodes: dict[str, dict[str, Any]],
+    edges: list[dict[str, Any]],
+    owner_of: dict[str, str],
+    withheld: dict[str, list[str]],
+    handed_in: dict[str, Any] | None = None,
+) -> list[MissingResult]:
+    """The links into a report that bring nothing, in the order of the links; empty for any other node.
+
+    *handed_in* holds what a port of the subgraph around the node gives it by
+    input; those values stand first in a list. The dry run asks here too.
+    """
+    if not made_from_what_arrived(node_class_for(registry, node)):
+        return []
+    lists = list_input_ports(registry, node)
+    before = {name: len(gathered([value])) for name, value in (handed_in or {}).items() if name in lists}
+    titles = {edge_source(edge): _title(registry, edge_source(edge), all_nodes) for edge in incoming}
+    found: list[MissingResult] = []
+    for edge in incoming:
+        source, name = edge_source(edge), edge_target_port(edge)
+        place = before.get(name, 0)
+        if source in skipped_nodes or edge_source_port(edge) in node_inactive_outputs.get(source, set()):
+            edge = _behind_a_reroute(edge, all_nodes, edges)
+            source = edge_source(edge)
+            why = _why_it_is_missing(
+                registry, edge, skipped_nodes, node_inactive_outputs, all_nodes, edges, owner_of, withheld
+            )
+            title = titles.setdefault(source, _title(registry, source, all_nodes))
+            if list(titles.values()).count(title) > 1:
+                title = f"{title} ({source})"
+        else:
+            value = edge_value(edge, node_outputs)
+            if value is not NO_VALUE:
+                before[name] = place + len(gathered([value]))
+                continue
+            title = why = ""
+        found.append(MissingResult(name, place, _is_one_value(registry, edge, all_nodes), title, why, source))
+        before[name] = place + 1
+    return found
+
+
+def without_typed_stand_ins(inputs: dict[str, Any], missing: list[MissingResult], node_class: Any, linked: set[str]) -> None:
+    """Empty each data input of a report whose links all brought nothing, in *inputs*.
+
+    What is typed into the field below a link is not the result the link stands
+    for. A setting, such as the title, does fall back to its field. *linked*
+    names the inputs that some link filled.
+    """
+    settings = _parameter_inputs(node_class)
+    for result in missing:
+        if result.why and result.input not in settings and result.input not in linked:
+            inputs[result.input] = None
+
+
+def note_missing_in_key(upstream_keys: dict[str, str | None], missing: list[MissingResult]) -> None:
+    """Add to the keys a node's own key is made from what it is told about *missing* results.
+
+    So a report with a gap is not taken for the complete one, nor for one whose
+    gap has another name, reason or place.
+    """
+    for number, result in enumerate(missing):
+        upstream_keys[f"missing {number}->{result.input}"] = f"{result.place} {result.one_place}\n{result.line()}"
+
+
+def _title(registry: Any, node_id: str, all_nodes: dict[str, dict[str, Any]]) -> str:
+    """What the canvas calls a step."""
+    node = all_nodes.get(node_id, {})
+    ui = node.get("ui")
+    title = ui.get("title") if isinstance(ui, dict) else ""
+    return str(title or getattr(node_class_for(registry, node), "DISPLAY_NAME", "") or node.get("type") or node_id)
+
+
+def _behind_a_reroute(
+    edge: dict[str, Any], all_nodes: dict[str, dict[str, Any]], edges: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """The link a chain of reroutes hands on: a person knows the step at its start, not the point in the line."""
+    seen: set[str] = set()
+    while True:
+        source = edge_source(edge)
+        node = all_nodes.get(source, {})
+        into = [other for other in edges if edge_target(other) == source]
+        if node.get("type") != "reroute" or node_flag(node, "muted") or source in seen or len(into) != 1:
+            return edge
+        seen.add(source)
+        edge = into[0]
+
+
+def _is_one_value(registry: Any, edge: dict[str, Any], all_nodes: dict[str, dict[str, Any]]) -> bool:
+    """Whether the output *edge* starts at is declared as a single value of a known type."""
+    node_class = node_class_for(registry, all_nodes.get(edge_source(edge), {}))
+    names = list(getattr(node_class, "RETURN_NAMES", ()) or ())
+    types = list(getattr(node_class, "RETURN_TYPES", ()) or ())
+    port = edge_source_port(edge)
+    declared = types[names.index(port)] if port in names and names.index(port) < len(types) else ""
+    return isinstance(declared, str) and bool(declared) and declared not in ("ANY", "*") and "LIST" not in declared
+
+
+def _why_it_is_missing(
+    registry: Any,
+    edge: dict[str, Any],
+    skipped_nodes: set[str],
+    node_inactive_outputs: dict[str, set[str]],
+    all_nodes: dict[str, dict[str, Any]],
+    edges: list[dict[str, Any]],
+    owner_of: dict[str, str],
+    withheld: dict[str, list[str]],
+) -> str:
+    """Why the link *edge* carries nothing, in the words of the canvas."""
+    source, port = edge_source(edge), edge_source_port(edge)
+    # Every link of the level: in a body, too, the reason can lie outside. What
+    # a body hands back to its control node is no reason why that did not run.
+    into: dict[str, list[dict[str, Any]]] = {}
+    for link in edges:
+        if runner_in({edge_target(link)}, edge_source(link), owner_of) is None:
+            into.setdefault(edge_target(link), []).append(link)
+
+    def named(node_id: str) -> str:
+        return f'"{_title(registry, node_id, all_nodes)}"'
+
+    cause = emptied_by_mute_or_bypass(
+        registry, source, port, into, skipped_nodes, node_inactive_outputs, all_nodes, edges, frozenset(), frozenset(),
+        withheld, owner_of,
+    )
+    if cause is not None and cause.node_id == source:
+        return {
+            "muted": "muted",
+            "bypassed": "bypassed, and it passes nothing on here",
+            "inside": "a step inside it is muted or bypassed",
+        }[cause.how]
+    if cause is not None:
+        how = {
+            "muted": "is muted",
+            "bypassed": "is bypassed and passes nothing on",
+            "inside": "holds a step that is muted or bypassed",
+        }[cause.how]
+        return f"skipped, because {named(cause.node_id)} before it {how}"
+
+    # No mute and no bypass: follow the skips back to the link they began at.
+    began, seen = edge, {source}
+    while edge_source(began) in skipped_nodes:
+        reason = inactive_upstream(
+            edge_source(began), into, skipped_nodes, node_inactive_outputs,
+            node_class_for(registry, all_nodes.get(edge_source(began), {})),
+        )
+        if reason is None or reason["source_node"] in seen:
+            break
+        seen.add(reason["source_node"])
+        began = next(
+            link for link in into[edge_source(began)]
+            if edge_source(link) == reason["source_node"] and edge_source_port(link) == reason["source_output"]
+        )
+    first = edge_source(began)
+    first_class = node_class_for(registry, all_nodes.get(first, {}))
+    if leaves_its_body(began, owner_of) and first not in skipped_nodes:
+        around = owner_of[first]
+        text = f"runs inside {named(around)}, " + (
+            "which is muted" if node_flag(all_nodes.get(around, {}), "muted") else "and can only be read there"
+        )
+    elif executes_loop_body(first_class) or executes_try_catch_branches(first_class):
+        text = "gave no result"
+    else:
+        return "on a branch that was not taken"
+    return f"it {text}" if first == source else f"skipped, because {named(first)} before it {text}"
 
 
 def inactive_output_ports(

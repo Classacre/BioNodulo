@@ -13,7 +13,7 @@ from collections.abc import Callable, Collection, Container, Mapping
 from pathlib import Path
 from typing import Any
 
-from bionodulo.core.credentials import redact_tree
+from bionodulo.core.credentials import REDACTED, redact_tree
 from bionodulo.core.files_read import beside, each_path, is_looked_up, paths_in, text_shapes
 from bionodulo.core.older_inputs import held_values, in_two_words, older_inputs, told, under_todays_names
 from bionodulo.core.paths import WalkStopped, app_file_check, app_file_holder_check
@@ -1042,6 +1042,25 @@ def without_empty_numbers(node_class: Any, values: dict[str, Any]) -> dict[str, 
     return given
 
 
+def masked_parameter(parameter: Any, given: Mapping[str, Any]) -> str | None:
+    """The name of the workflow parameter *parameter* when its value is only ``***``, with the run's values *given*; else None.
+
+    That stands where an export left a password out. No parameter means it, so
+    the name does not matter here.
+    """
+    if not isinstance(parameter, dict):
+        return None
+    name = str(parameter.get("name", "") or "").strip()
+    value = next(
+        (value for value in (given.get(name), parameter.get("value"), parameter.get("default")) if value is not None), None
+    )
+    return name if name and value == REDACTED else None
+
+
+def masked_parameter_text(name: str) -> str:
+    return f"Workflow parameter '{name}' holds *** where a credential belongs. Enter the real value: a run would send the asterisks."
+
+
 def resolve_workflow_parameters(raw_parameters: Any, runtime_values: Any) -> dict[str, Any]:
     """Resolve workflow parameter definitions plus runtime overrides."""
     if raw_parameters in (None, {}):
@@ -1064,6 +1083,8 @@ def resolve_workflow_parameters(raw_parameters: Any, runtime_values: Any) -> dic
         if not name:
             raise ValueError(f"Workflow parameter at index {index} must have a non-empty name")
 
+        if masked_parameter(parameter, runtime_values) is not None:
+            raise ValueError(masked_parameter_text(name))
         if name in runtime_values:
             value = runtime_values[name]
         elif parameter.get("value") is not None:

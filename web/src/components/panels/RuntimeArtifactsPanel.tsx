@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useWorkflowRuntimeArtifacts } from '../../hooks/workflow/useWorkflowRuntimeArtifacts';
+import i18n from '../../i18n';
 import { logError } from '../../state/logging';
 import { openWorkflowIdAtom, openWorkflowNamesAtom } from '../../state/openTab';
 import { resumeCheckpointAtom, type ResumeCheckpoint } from '../../state/runAtoms';
@@ -13,6 +14,7 @@ import type {
   SubmittedWorkflowTriggerRun,
   WorkflowTriggerRecord,
 } from '../../hooks/workflow/useWorkflowRuntimeArtifacts';
+import { confirmDialog } from '../ui';
 import Icon from '../ui/Icon';
 import '../../i18n/locales/en-surfaces/runtimeArtifacts';
 
@@ -178,10 +180,12 @@ function submittedRunTitle(record: SubmittedWorkflowTriggerRun, t: (key: string)
 }
 
 function submittedRunMeta(record: SubmittedWorkflowTriggerRun, t: (key: string) => string): string {
+  const due = valueAsString(record.due_at);
   return [
     valueAsString(record.target_workflow),
     submittedRunStatusLabel(record.status, t),
-    valueAsString(record.due_at),
+    // Of a watched folder it is the list of what happened there, as JSON.
+    due?.startsWith('[') ? undefined : due,
   ].filter(Boolean).join(' · ');
 }
 
@@ -190,6 +194,39 @@ function triggerMeta(record: WorkflowTriggerRecord, t: (key: string) => string):
     triggerTypeLabel(record.trigger_type, t),
     triggerStatusLabel(record.status, t),
   ].filter(Boolean).join(' · ');
+}
+
+type Translate = (key: string, values?: Record<string, unknown>) => string;
+
+/** The workflow a trigger holds, null when it starts none: the backend reads it from the same two places. */
+function startedWorkflow(record: WorkflowTriggerRecord): { name?: unknown; nodes?: unknown } | null {
+  const held = [record.workflow, record.payload?.workflow].find(value => value && typeof value === 'object' && !Array.isArray(value));
+  return (held as { name?: unknown; nodes?: unknown } | undefined) ?? null;
+}
+
+/** What a trigger starts and when, in one line. Its label is not named: whoever wrote the workflow chose that. */
+function triggerEffect(record: WorkflowTriggerRecord, t: Translate): string {
+  const workflow = startedWorkflow(record);
+  if (!workflow) return t('runtimeArtifacts.startsNothing');
+  const starts = t('runtimeArtifacts.starts', {
+    workflow: valueAsString(workflow.name) || t('common.untitled'),
+    count: Array.isArray(workflow.nodes) ? workflow.nodes.length : Object.keys(workflow.nodes ?? {}).length,
+  });
+  const event = valueAsString(record.watch_event);
+  const due = new Date(valueAsString(record.next_run_at_utc) ?? '');
+  const when = record.trigger_type === 'schedule'
+    ? t('runtimeArtifacts.whenScheduled', {
+      schedule: valueAsString(record.cron_expression) ?? '',
+      zone: valueAsString(record.timezone) ?? '',
+      due: Number.isNaN(due.getTime()) ? '?' : due.toLocaleString(i18n.language),
+    })
+    : t(`runtimeArtifacts.whenWatched.${event && ['modify', 'delete', 'move'].includes(event) ? event : 'create'}`, { folder: valueAsString(record.watch_path) ?? '' });
+  return `${starts} ${when}`;
+}
+
+/** Why a due trigger was left alone, in words where there are some. */
+function skipReasonLabel(reason: string, t: Translate): string {
+  return reason === 'not_confirmed' ? t('runtimeArtifacts.skippedNotConfirmed') : reason;
 }
 
 function checkpointResolveInput(checkpoint: CheckpointSummary): ResolveCheckpointInput {
@@ -218,6 +255,8 @@ export default function RuntimeArtifactsPanel({ onClose, onResumeCheckpointSelec
     error,
     refresh,
     evaluateWorkflowTriggers,
+    confirmWorkflowTrigger,
+    removeWorkflowTrigger,
     resolveCheckpoint,
     resolvePauseRequest,
   } = useWorkflowRuntimeArtifacts();
@@ -226,10 +265,12 @@ export default function RuntimeArtifactsPanel({ onClose, onResumeCheckpointSelec
   const [submittingTriggers, setSubmittingTriggers] = useState(false);
   const [resolvingCheckpointKey, setResolvingCheckpointKey] = useState<string | null>(null);
   const [resolvingPauseKey, setResolvingPauseKey] = useState<string | null>(null);
+  const [changingTrigger, setChangingTrigger] = useState<string | null>(null);
 
   const checkpoints = useMemo(() => summarizeCheckpoints(checkpointManifest), [checkpointManifest]);
   const pauseRequestList = pauseRequests?.pause_requests ?? [];
   const triggerList = workflowTriggers?.triggers ?? [];
+  const unreadableTriggers = workflowTriggers?.errors ?? [];
   const submittedRuns = triggerEvaluation?.submitted_runs ?? [];
   const waitingPauseRequests = pauseRequestList.filter(request => pauseStatus(request) === 'waiting');
   const triggerBadges = useMemo(
@@ -281,6 +322,56 @@ export default function RuntimeArtifactsPanel({ onClose, onResumeCheckpointSelec
       setSubmittingTriggers(false);
     }
   };
+
+  const changeTrigger = async (name: string, change: () => Promise<void>, failed: 'confirm' | 'remove') => {
+    setActionError(null);
+    setChangingTrigger(name);
+    try {
+      await change();
+    } catch (err) {
+      logError(`runtimeArtifacts.workflowTriggers.${failed}`, err);
+      setActionError(t(`runtimeArtifacts.errors.${failed}TriggerFailed`, { message: errorDetail(err) }));
+    } finally {
+      setChangingTrigger(null);
+    }
+  };
+
+  const handleConfirmTrigger = async (trigger: WorkflowTriggerRecord, name: string, fingerprint: string) => {
+    const agreed = await confirmDialog({
+      title: t('runtimeArtifacts.confirmTriggerTitle'),
+      message: (
+        <>
+          <p>{triggerEffect(trigger, t)}</p>
+          <p style={{ marginTop: 10 }}>{t('runtimeArtifacts.confirmTriggerMessage')}</p>
+        </>
+      ),
+      confirmLabel: t('runtimeArtifacts.confirmTrigger'),
+      tone: 'warning',
+    });
+    if (agreed) await changeTrigger(name, () => confirmWorkflowTrigger(name, fingerprint), 'confirm');
+  };
+
+  const handleRemoveTrigger = async (name: string) => {
+    const agreed = await confirmDialog({
+      title: t('runtimeArtifacts.removeTriggerTitle'),
+      message: t('runtimeArtifacts.removeTriggerMessage', { name }),
+      confirmLabel: t('runtimeArtifacts.removeTrigger'),
+      tone: 'danger',
+    });
+    if (agreed) await changeTrigger(name, () => removeWorkflowTrigger(name), 'remove');
+  };
+
+  const removeButton = (name: string | undefined) => name && (
+    <button
+      className="btn btn-sm"
+      onClick={() => void handleRemoveTrigger(name)}
+      disabled={changingTrigger === name}
+      aria-label={t('runtimeArtifacts.removeTriggerNamed', { name })}
+      type="button"
+    >
+      {t('runtimeArtifacts.removeTrigger')}
+    </button>
+  );
 
   const handleResolve = async (request: PauseRequestRecord, action: 'approve' | 'reject') => {
     const key = valueAsString(request.pause_file) || valueAsString(request.node_id) || action;
@@ -514,13 +605,16 @@ export default function RuntimeArtifactsPanel({ onClose, onResumeCheckpointSelec
                     <div>
                       <div className="runtime-artifact-title">{submittedRunTitle(run, t)}</div>
                       {meta && <div className="runtime-artifact-meta">{meta}</div>}
-                      {reason && <div className="runtime-artifact-meta">{reason}</div>}
+                      {reason && <div className="runtime-artifact-meta">{skipReasonLabel(reason, t)}</div>}
                     </div>
                   </div>
                 );
               })}
             </div>
           )}
+          {(triggerEvaluation?.errors ?? []).map(({ error: message }, index) => message && (
+            <div className="runtime-artifacts-error" key={`${message}-${index}`}>{message}</div>
+          ))}
           {triggerList.length > 0 && triggerBadges.length > 0 && (
             <div className="runtime-artifacts-evaluation">
               {triggerBadges.map(label => (
@@ -528,21 +622,59 @@ export default function RuntimeArtifactsPanel({ onClose, onResumeCheckpointSelec
               ))}
             </div>
           )}
-          {triggerList.length > 0 ? (
+          {triggerList.length + unreadableTriggers.length > 0 ? (
             <div className="runtime-artifacts-list">
               {triggerList.map((trigger, index) => {
                 const key = valueAsString(trigger.trigger_file) || `${triggerTitle(trigger, t)}-${index}`;
                 const meta = triggerMeta(trigger, t);
+                const name = valueAsString(trigger.name);
+                const fingerprint = valueAsString(trigger.fingerprint);
+                const starts = startedWorkflow(trigger) !== null;
                 return (
-                  <div className="runtime-artifact-row" key={key}>
-                    <Icon name={trigger.trigger_type === 'schedule' ? 'clock' : 'target'} size={14} />
-                    <div>
-                      <div className="runtime-artifact-title">{triggerTitle(trigger, t)}</div>
-                      {meta && <div className="runtime-artifact-meta">{meta}</div>}
+                  <div className="runtime-artifact-row runtime-artifact-row-stacked" key={key}>
+                    <div className="runtime-artifact-main">
+                      <Icon name={trigger.trigger_type === 'schedule' ? 'clock' : 'target'} size={14} />
+                      <div>
+                        <div className="runtime-artifact-title">{triggerTitle(trigger, t)}</div>
+                        {meta && <div className="runtime-artifact-meta">{meta}</div>}
+                        <div className="runtime-artifact-meta">{triggerEffect(trigger, t)}</div>
+                        {starts && (
+                          <div className={`runtime-artifact-meta${trigger.confirmed ? '' : ' runtime-artifact-waits'}`}>
+                            {t(trigger.confirmed ? 'runtimeArtifacts.confirmed' : 'runtimeArtifacts.notConfirmed')}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="runtime-artifact-actions">
+                      {starts && !trigger.confirmed && name && fingerprint && (
+                        <button
+                          className="btn btn-sm"
+                          onClick={() => void handleConfirmTrigger(trigger, name, fingerprint)}
+                          disabled={changingTrigger === name}
+                          aria-label={t('runtimeArtifacts.confirmTriggerNamed', { name })}
+                          type="button"
+                        >
+                          {t('runtimeArtifacts.confirmTrigger')}
+                        </button>
+                      )}
+                      {removeButton(name)}
                     </div>
                   </div>
                 );
               })}
+              {unreadableTriggers.map((unreadable, index) => (
+                <div className="runtime-artifact-row runtime-artifact-row-stacked" key={unreadable.trigger_file || index}>
+                  <div className="runtime-artifact-main">
+                    <Icon name="warning" size={14} />
+                    <div>
+                      <div className="runtime-artifact-title">{unreadable.name || unreadable.trigger_file}</div>
+                      <div className="runtime-artifact-meta">{t('runtimeArtifacts.unreadableTrigger')}</div>
+                      <div className="runtime-artifact-meta">{unreadable.error}</div>
+                    </div>
+                  </div>
+                  <div className="runtime-artifact-actions">{removeButton(unreadable.name)}</div>
+                </div>
+              ))}
             </div>
           ) : (
             <div className="runtime-artifacts-empty">{t('runtimeArtifacts.noWorkflowTriggers')}</div>

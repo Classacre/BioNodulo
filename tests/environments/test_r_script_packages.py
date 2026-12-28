@@ -83,7 +83,7 @@ def _in_a_subgraph(*nodes: dict[str, Any]) -> dict[str, Any]:
     return _workflow({"id": "group", "type": "subgraph", "params": {"workflow": _workflow(*nodes)}})
 
 
-@pytest.mark.parametrize("flags", [{}, {"muted": True}])
+@pytest.mark.parametrize("flags", [{}, {"ui": {"muted": True}}])
 def test_the_check_before_a_cloud_run_refuses_a_wrong_name_at_every_level(
     flags: dict[str, Any], builtin_registry: NodeRegistry
 ) -> None:

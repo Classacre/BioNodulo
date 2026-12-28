@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import i18n from '../i18n';
 import type { PromptDialogOptions } from '../state/dialogs';
 import type { WorkflowParameter } from '../types';
+import { LEFT_OUT } from './paramValidation';
 
 type PromptFunction = (input: PromptDialogOptions) => Promise<string | null>;
 
@@ -35,13 +36,17 @@ function parameterError(parameter: WorkflowParameter, key: ParameterErrorKey): s
 
 export function workflowParameterInitialValue(parameter: WorkflowParameter): string {
   const value = parameterValue(parameter);
-  if (value === undefined || value === null) return '';
+  // *** is no value: an export left the password out, and it is asked for here.
+  if (value === undefined || value === null || value === LEFT_OUT) return '';
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);
 }
 
 export function coerceWorkflowParameterInput(parameter: WorkflowParameter, rawValue: string): unknown {
   const value = rawValue.trim();
+  if (value === LEFT_OUT || (value === '' && parameterValue(parameter) === LEFT_OUT)) {
+    throw new Error(parameterError(parameter, 'parameterRequired'));
+  }
   if (value === '' && !parameter.required) return undefined;
   const type = normalizedType(parameter);
 

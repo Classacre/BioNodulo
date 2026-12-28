@@ -151,7 +151,7 @@ describe('with "On change", a workflow opened from a file', () => {
   });
 
   it('is not run either when it came with a share address', async () => {
-    window.history.replaceState(null, '', buildShareUrl(theirs(), '/')!);
+    window.history.replaceState(null, '', (await buildShareUrl(theirs(), {}, '/'))!.url);
     const editor = mountEditor();
     await tick(2000);
     expect(editor.now().active.name).toBe('Theirs');

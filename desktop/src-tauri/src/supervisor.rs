@@ -11,7 +11,9 @@ use tokio::process::{Child, Command};
 
 use crate::backend_log::BackendLog;
 use crate::discovery::{self, Discovery};
-use crate::failure::{local_execution_failure, ShellError, COMPONENTS_NOT_UPDATED, STOPPED_AFTER_START};
+use crate::failure::{
+    local_execution_failure, ShellError, BACKEND_INSIDE_WSL, COMPONENTS_NOT_UPDATED, STOPPED_AFTER_START,
+};
 use crate::provision::{self, BeforeStart, NativeVenv, Runtime};
 use crate::{paths, port, processes, settings, wsl};
 
@@ -30,11 +32,8 @@ const NATIVE_BASE_PORT: u16 = 8188;
 /// taken: under WSL the Windows side of the port forwarding lets go of a port
 /// a moment after the backend inside the distribution has.
 const PORT_RELEASE_WAIT: Duration = Duration::from_secs(3);
-/// Inside the distribution the backend listens on every interface, so the
-/// shell can fall back to the distribution's own address when loopback
-/// forwarding is broken.
-const WSL_BIND_HOST: &str = "0.0.0.0";
-const NATIVE_BIND_HOST: &str = "127.0.0.1";
+/// Where the backend listens, natively and inside the distribution.
+const BIND_HOST: &str = wsl::BIND_HOST;
 const HEALTH_TIMEOUT_NATIVE: Duration = Duration::from_secs(60);
 /// A cold WSL VM boots, mounts and imports over 9P before the backend listens.
 const HEALTH_TIMEOUT_WSL: Duration = Duration::from_secs(180);
@@ -193,8 +192,6 @@ impl Default for Supervisor {
 struct Launch {
     via_wsl: bool,
     port: u16,
-    /// The WSL distribution's own address, when it could be resolved.
-    vm_ip: Option<String>,
     /// A random name for this start, handed to the backend in its
     /// environment and expected back from `/api/health`: whatever else
     /// answers on the port in the seconds before the backend binds it is not
@@ -203,28 +200,15 @@ struct Launch {
 }
 
 impl Launch {
-    fn new(via_wsl: bool, port: u16, vm_ip: Option<String>) -> Result<Self, String> {
+    fn new(via_wsl: bool, port: u16) -> Result<Self, String> {
         let mut random = [0u8; 16];
         getrandom::fill(&mut random).map_err(|e| format!("Could not name this start of the backend: {e}"))?;
         let launch_id = random.iter().map(|b| format!("{b:02x}")).collect();
-        Ok(Launch { via_wsl, port, vm_ip, launch_id })
-    }
-
-    fn bind_host(&self) -> &'static str {
-        if self.via_wsl {
-            WSL_BIND_HOST
-        } else {
-            NATIVE_BIND_HOST
-        }
+        Ok(Launch { via_wsl, port, launch_id })
     }
 
     fn loopback_url(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
-    }
-
-    /// Where `/api/health` is probed, in order.
-    fn candidate_urls(&self) -> Vec<String> {
-        wsl::candidate_urls(self.port, self.vm_ip.as_deref())
     }
 
     /// The first six are how `processes` and `wsl::backend_pattern` recognise
@@ -233,7 +217,7 @@ impl Launch {
     fn app_args(&self, project_root: &str) -> Vec<String> {
         let mut args: Vec<String> = vec![
             "--host".into(),
-            self.bind_host().into(),
+            BIND_HOST.into(),
             "--port".into(),
             self.port.to_string(),
             "--project-root".into(),
@@ -267,17 +251,15 @@ impl Launch {
         pycache: String,
         cloudflared: Option<String>,
     ) -> Vec<(String, String)> {
-        let allowed_hosts =
-            if self.via_wsl { wsl::allowed_hosts(self.vm_ip.as_deref()) } else { "localhost".to_string() };
         let mut envs: Vec<(String, String)> = vec![
             ("PYTHONPATH".into(), py_path),
             (provision::PYTHON_IN_UTF8.0.into(), provision::PYTHON_IN_UTF8.1.into()),
             ("PYTHONUNBUFFERED".into(), "1".into()),
             ("PYTHONPYCACHEPREFIX".into(), pycache),
             ("VIRTUAL_ENV".into(), venv_dir),
-            ("BIONODULO_HOST".into(), self.bind_host().into()),
+            ("BIONODULO_HOST".into(), BIND_HOST.into()),
             ("BIONODULO_PORT".into(), self.port.to_string()),
-            ("BIONODULO_ALLOWED_HOSTS".into(), allowed_hosts),
+            ("BIONODULO_ALLOWED_HOSTS".into(), "localhost".into()),
             ("BIONODULO_CORS_ORIGINS".into(), format!("{},https://cloud.bionodulo.com", self.loopback_url())),
             ("BIONODULO_CORS_ALLOW_LOOPBACK".into(), "1".into()),
             ("BIONODULO_LAUNCH_ID".into(), self.launch_id.clone()),
@@ -507,11 +489,6 @@ impl Supervisor {
         }
         self.prepare_runtime(app, via_wsl).await?;
 
-        // The backend's Host allowlist has to name the distribution's own
-        // address before it starts, for the fallback when loopback forwarding
-        // is broken, so it is resolved now, beside the port choice.
-        let vm_ip_lookup = via_wsl.then(|| tokio::spawn(wsl::runtime::vm_ip()));
-
         let data_root = paths::data_root(app);
         // Left behind by a shell that did not get to clean up.
         discovery::remove(&discovery::file_in(&data_root));
@@ -523,7 +500,7 @@ impl Supervisor {
             // here rather than asked about as "another program".
             let mut ports: Vec<u16> = [stored.home, stored.away].into_iter().flatten().collect();
             ports.dedup();
-            wsl::runtime::end_stray_backends(WSL_BIND_HOST, &ports).await;
+            wsl::runtime::end_stray_backends(&ports).await;
         }
         let choice = self.settle_port(app, stored, base_port).await?;
         let free = choice.port;
@@ -531,11 +508,7 @@ impl Supervisor {
 
         let starting = if via_wsl { "Starting backend inside WSL2…" } else { "Starting local backend…" };
         self.progress(app, "start_process", starting, false);
-        let vm_ip = match vm_ip_lookup {
-            Some(lookup) => lookup.await.ok().flatten(),
-            None => None,
-        };
-        let launch = Launch::new(via_wsl, free, vm_ip)?;
+        let launch = Launch::new(via_wsl, free)?;
         {
             let mut inner = self.inner.lock().unwrap();
             inner.port = free;
@@ -637,14 +610,11 @@ impl Supervisor {
             }
         });
 
-        let waited = self.wait_for_ready(launch.candidate_urls(), budget, &launch.launch_id).await;
+        let waited = self.wait_for_ready(&launch.loopback_url(), budget, &launch.launch_id).await;
         ticker.abort();
         match waited {
-            Ok(reachable) => {
+            Ok(()) => {
                 self.progress(app, "health_wait", "Backend ready", true);
-                // Adopt whichever address answered: under WSL that may be the
-                // distribution's own IP rather than loopback.
-                self.inner.lock().unwrap().server_url = reachable;
                 let keep = choice.to_store(stored);
                 if keep.home != stored.home {
                     log::info!("[supervisor] port {free} is the home port from now on");
@@ -891,20 +861,11 @@ impl Supervisor {
         format!("\n\n{}", lines.join("\n"))
     }
 
-    /// Probe `/api/health` until the backend of this start answers, returning
-    /// the base URL that did. An answer without `launch_id` is someone else's:
-    /// another program that took the port first must not get the editor's
-    /// window and its commands.
-    ///
-    /// Under WSL the distribution's own address follows loopback, for when
-    /// loopback forwarding is broken (after sleep/wake, under some VPN
-    /// drivers). Every candidate is tried on each pass.
-    async fn wait_for_ready(
-        &self,
-        candidates: Vec<String>,
-        budget: Duration,
-        launch_id: &str,
-    ) -> Result<String, String> {
+    /// Probe `/api/health` below `base` until the backend of this start
+    /// answers. An answer without `launch_id` is someone else's: another
+    /// program that took the port first must not get the editor's window and
+    /// its commands.
+    async fn wait_for_ready(&self, base: &str, budget: Duration, launch_id: &str) -> Result<(), String> {
         let client =
             reqwest::Client::builder().timeout(HEALTH_REQ_TIMEOUT).build().map_err(|e| e.to_string())?;
 
@@ -913,8 +874,9 @@ impl Supervisor {
         loop {
             if start.elapsed() >= budget {
                 // The first sentence is what the error page classifies by.
+                let backend = if self.inner.lock().unwrap().via_wsl { BACKEND_INSIDE_WSL } else { "Backend" };
                 return Err(format!(
-                    "Backend did not become ready within {}s.{}{}",
+                    "{backend} did not become ready within {}s.{}{}",
                     budget.as_secs(),
                     if someone_else_answered { ANSWERED_AS_SOMEONE_ELSE } else { "" },
                     self.recent_output()
@@ -934,14 +896,12 @@ impl Supervisor {
                     }
                 }
             }
-            for base in &candidates {
-                if let Ok(resp) = client.get(format!("{base}/api/health")).send().await {
-                    let named = resp.headers().get(LAUNCH_HEADER).and_then(|v| v.to_str().ok());
-                    if answers_as_this_launch(resp.status(), named, launch_id) {
-                        return Ok(base.clone());
-                    }
-                    someone_else_answered |= resp.status().is_success();
+            if let Ok(resp) = client.get(format!("{base}/api/health")).send().await {
+                let named = resp.headers().get(LAUNCH_HEADER).and_then(|v| v.to_str().ok());
+                if answers_as_this_launch(resp.status(), named, launch_id) {
+                    return Ok(());
                 }
+                someone_else_answered |= resp.status().is_success();
             }
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
@@ -964,7 +924,7 @@ impl Supervisor {
             (inner.via_wsl, inner.port)
         };
         if via_wsl {
-            wsl::runtime::stop_backend(&mut child, WSL_BIND_HOST, port, FORCE_KILL_GRACE).await;
+            wsl::runtime::stop_backend(&mut child, port, FORCE_KILL_GRACE).await;
         } else {
             self.stop_native(&mut child).await;
         }
@@ -1064,7 +1024,7 @@ async fn end_own_native_backends(ports: port::StoredPorts, workspace: PathBuf) {
     }
     let looked = tauri::async_runtime::spawn_blocking(move || {
         for port in suspect {
-            processes::end_left_behind(NATIVE_BIND_HOST, port, &workspace, FORCE_KILL_GRACE);
+            processes::end_left_behind(BIND_HOST, port, &workspace, FORCE_KILL_GRACE);
         }
     });
     if let Err(error) = looked.await {
@@ -1399,7 +1359,7 @@ mod tests {
 
     #[test]
     fn compiled_modules_go_to_a_folder_the_user_can_write() {
-        let native = Launch::new(false, 8188, None).unwrap();
+        let native = Launch::new(false, 8188).unwrap();
         let envs = native.env("/b".into(), "/v".into(), r"C:\Users\a\AppData\Roaming\x\pycache".into(), None);
         assert_eq!(env_value(&envs, "PYTHONPYCACHEPREFIX"), Some(r"C:\Users\a\AppData\Roaming\x\pycache"));
         // Inside the distribution it is on ext4, not on the Windows drive the
@@ -1412,50 +1372,43 @@ mod tests {
     #[test]
     fn the_backend_writes_utf8_in_both_launch_modes() {
         for via_wsl in [false, true] {
-            let launch = Launch::new(via_wsl, 8300, None).unwrap();
+            let launch = Launch::new(via_wsl, 8300).unwrap();
             assert_eq!(env_value(&launch_env(&launch), "PYTHONUTF8"), Some("1"), "via WSL: {via_wsl}");
         }
     }
 
     #[test]
     fn a_backend_without_a_job_object_is_told_to_end_with_the_shell() {
-        let native = Launch::new(false, 8188, None).unwrap().app_args("/w");
+        let native = Launch::new(false, 8188).unwrap().app_args("/w");
         assert_eq!(native.last().is_some_and(|last| last == "--stop-when-stdin-closes"), cfg!(unix));
         assert_eq!(native[4..6], ["--project-root", "/w"]);
         // The other end of its standard input is wsl.exe, not this process.
-        let wsl = Launch::new(true, 8300, None).unwrap().app_args("/w");
+        let wsl = Launch::new(true, 8300).unwrap().app_args("/w");
         assert_eq!(wsl.len(), 6, "{wsl:?}");
     }
 
     #[test]
     fn both_launch_modes_turn_the_host_allowlist_on() {
-        let native = Launch::new(false, 8188, None).unwrap();
+        let native = Launch::new(false, 8188).unwrap();
         let envs = launch_env(&native);
         assert_eq!(env_value(&envs, "BIONODULO_ALLOWED_HOSTS"), Some("localhost"));
         assert_eq!(env_value(&envs, "BIONODULO_HOST"), Some("127.0.0.1"));
         assert_eq!(env_value(&envs, "BIONODULO_PORT"), Some("8188"));
         assert_eq!(native.app_args("/w")[..4], ["--host", "127.0.0.1", "--port", "8188"]);
 
-        let wsl = Launch::new(true, 8300, None).unwrap();
+        let wsl = Launch::new(true, 8300).unwrap();
         let envs = launch_env(&wsl);
         assert_eq!(env_value(&envs, "BIONODULO_ALLOWED_HOSTS"), Some("localhost"));
-        assert_eq!(env_value(&envs, "BIONODULO_HOST"), Some("0.0.0.0"));
-        assert_eq!(wsl.app_args("/w")[..4], ["--host", "0.0.0.0", "--port", "8300"]);
-
-        // The fallback address must pass the allowlist, or the fallback that
-        // exists for broken loopback forwarding would be refused.
-        let wsl = Launch::new(true, 8300, Some("172.24.60.3".into())).unwrap();
-        let envs = launch_env(&wsl);
-        assert_eq!(
-            env_value(&envs, "BIONODULO_ALLOWED_HOSTS"),
-            Some("localhost,127.0.0.1,[::1],172.24.60.3")
-        );
-        assert_eq!(wsl.candidate_urls(), ["http://127.0.0.1:8300", "http://172.24.60.3:8300"]);
+        // With "mirrored" networking every other address of the distribution
+        // is one of this computer, open to the network it is in.
+        assert_eq!(env_value(&envs, "BIONODULO_HOST"), Some("127.0.0.1"));
+        assert_eq!(wsl.app_args("/w")[..4], ["--host", "127.0.0.1", "--port", "8300"]);
+        assert_eq!(wsl.loopback_url(), "http://127.0.0.1:8300");
     }
 
     #[test]
     fn the_environment_keeps_cors_on_the_loopback_origin_and_cloudflared_when_given() {
-        let launch = Launch::new(true, 8300, Some("172.24.60.3".into())).unwrap();
+        let launch = Launch::new(true, 8300).unwrap();
         let envs = launch.env("/b".into(), "/v".into(), "/p".into(), Some("C:\\cf.exe".into()));
         assert_eq!(
             env_value(&envs, "BIONODULO_CORS_ORIGINS"),
@@ -1469,8 +1422,8 @@ mod tests {
     #[test]
     fn each_launch_names_itself_to_its_backend() {
         for via_wsl in [false, true] {
-            let first = Launch::new(via_wsl, 8188, None).unwrap();
-            let second = Launch::new(via_wsl, 8188, None).unwrap();
+            let first = Launch::new(via_wsl, 8188).unwrap();
+            let second = Launch::new(via_wsl, 8188).unwrap();
             for launch in [&first, &second] {
                 assert_eq!(launch.launch_id.len(), 32, "{}", launch.launch_id);
                 assert!(
@@ -1486,7 +1439,7 @@ mod tests {
             assert_ne!(first.launch_id, second.launch_id);
         }
         // Under WSL the environment travels as arguments of wsl.exe.
-        let wsl = Launch::new(true, 8300, None).unwrap();
+        let wsl = Launch::new(true, 8300).unwrap();
         let argv = wsl::backend_argv("/b", "/py", "/main.py", &[], &launch_env(&wsl));
         assert!(argv.contains(&format!("BIONODULO_LAUNCH_ID={}", wsl.launch_id)), "{argv:?}");
     }
@@ -1536,7 +1489,7 @@ mod tests {
     async fn a_squatter_on_the_port_is_not_adopted() {
         let base = answering("");
         let sup = Supervisor::default();
-        let waited = sup.wait_for_ready(vec![base], Duration::from_millis(1500), THIS_LAUNCH).await;
+        let waited = sup.wait_for_ready(&base, Duration::from_millis(1500), THIS_LAUNCH).await;
         let error = waited.unwrap_err();
         assert!(error.contains("did not become ready within"), "{error}");
         assert!(error.contains("Something else answered on this address"), "{error}");
@@ -1549,12 +1502,23 @@ mod tests {
     async fn the_backend_of_this_launch_is_adopted() {
         let base = answering("X-BioNodulo-Launch: a1b2c3d4e5f60718293a4b5c6d7e8f90\r\n");
         let sup = Supervisor::default();
-        let waited = sup.wait_for_ready(vec![base.clone()], Duration::from_secs(5), THIS_LAUNCH).await;
-        assert_eq!(waited, Ok(base));
+        let waited = sup.wait_for_ready(&base, Duration::from_secs(5), THIS_LAUNCH).await;
+        assert_eq!(waited, Ok(()));
 
         let other = answering("X-BioNodulo-Launch: fedcba9876543210fedcba9876543210\r\n");
-        let waited = sup.wait_for_ready(vec![other], Duration::from_millis(1500), THIS_LAUNCH).await;
+        let waited = sup.wait_for_ready(&other, Duration::from_millis(1500), THIS_LAUNCH).await;
         assert!(waited.unwrap_err().contains("did not become ready within"));
+    }
+
+    #[tokio::test]
+    async fn an_engine_under_wsl_that_does_not_answer_is_told_apart_from_a_native_one() {
+        let sup = Supervisor::default();
+        sup.inner.lock().unwrap().via_wsl = true;
+        let nobody = "http://127.0.0.1:1";
+        let error = sup.wait_for_ready(nobody, Duration::from_millis(200), THIS_LAUNCH).await.unwrap_err();
+        let shown = crate::failure::classify_failure(&error, &[]);
+        assert_eq!(shown.kind, crate::failure::FailureKind::Timeout);
+        assert!(shown.detail.contains("wsl --shutdown"), "{}", shown.detail);
     }
 
     #[test]

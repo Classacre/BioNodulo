@@ -56,6 +56,10 @@ export interface ValidatedWorkflowTriggersResponse {
   workflow_trigger_note?: string;
 }
 
+export interface ValidatedWorkflowTriggerConfirmResponse {
+  trigger: RuntimeArtifactRecord & { confirmed: true };
+}
+
 export interface ValidatedWorkflowTriggerEvaluationResponse {
   trigger_dir?: string;
   due_schedule_triggers: RuntimeArtifactRecord[];
@@ -181,6 +185,13 @@ export function validateWorkflowTriggersResponse(value: unknown): ValidatedWorkf
     run_submission_supported: optionalBoolean(obj.run_submission_supported, 'workflow_triggers.run_submission_supported'),
     workflow_trigger_note: optionalString(obj.workflow_trigger_note, 'workflow_triggers.workflow_trigger_note'),
   };
+}
+
+/** The confirmed trigger; an answer that does not say so is no confirmation. */
+export function validateWorkflowTriggerConfirmResponse(value: unknown): ValidatedWorkflowTriggerConfirmResponse {
+  const trigger = requireObject(requireObject(value, 'confirm_workflow_trigger').trigger, 'confirm_workflow_trigger.trigger');
+  if (trigger.confirmed !== true) throw new ApiValidationError('confirm_workflow_trigger.trigger.confirmed', 'true', trigger.confirmed);
+  return { trigger: { ...trigger, confirmed: true } };
 }
 
 export function validateWorkflowTriggerEvaluationResponse(

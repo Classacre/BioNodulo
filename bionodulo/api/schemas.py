@@ -110,6 +110,19 @@ class PauseRequestResolveRequest(BaseModel):
     comment: str = Field("", description="Optional review comment")
 
 
+class WorkflowTriggerConfirmRequest(BaseModel):
+    """Request body for POST /workflow_triggers/confirm."""
+
+    name: str = Field(..., min_length=1, description="The name of the record, as GET /workflow_triggers gives it")
+    fingerprint: str = Field(..., min_length=1, description="The fingerprint of the record the person looked at")
+
+
+class WorkflowTriggerRemoveRequest(BaseModel):
+    """Request body for POST /workflow_triggers/remove."""
+
+    name: str = Field(..., min_length=1, description="The name of the record, as GET /workflow_triggers gives it")
+
+
 class WorkflowTriggerEvaluateRequest(BaseModel):
     """Request body for POST /workflow_triggers/evaluate."""
 

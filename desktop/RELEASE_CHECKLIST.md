@@ -321,6 +321,15 @@ Manager (Details), or `pgrep -fl com.bionodulo.desktop` on macOS and Linux.
     (it leaves its backend running), install this one over it and start it: no
     question about the port, `shell.log` says that a backend left by an earlier
     run was ended, and the editor opens with its drafts.
+49. The Linux engine listens on this computer only. First read the log of the job
+    `smoke` in the newest run of the workflow "Windows desktop smoke" on this
+    commit: it must say that the engine was reached from Windows over
+    `127.0.0.1` and that the test passed. The job may fail without turning the
+    run red. Then, on Windows with local execution on: the editor opens, and in
+    `wsl -d BioNodulo -- ss -ltn` the line with the port from `backend.json`
+    names `127.0.0.1` and not `0.0.0.0` or `*`. Do it once over the previous
+    release: open that one, end `BioNodulo.exe` in Task Manager, install this
+    build and start it; the list still has one line for the port, on `127.0.0.1`.
 
 ## First release after 0.1.1-alpha.10
 

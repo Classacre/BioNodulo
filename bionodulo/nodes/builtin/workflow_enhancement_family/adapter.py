@@ -2948,8 +2948,9 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
     CATEGORY = "workflow"
     DESCRIPTION = (
         "Send an HTTP POST, or register a schedule or a file watch. Nothing starts by itself: a registered "
-        "trigger that is due starts its workflow when due triggers are submitted (Runtime artifacts, Submit due "
-        "triggers) or when an outside scheduler asks BioNodulo to submit them"
+        "trigger waits until you confirm it (Runtime artifacts, Confirm). From then on it starts its workflow, "
+        "each time it is due, when due triggers are submitted (Runtime artifacts, Submit due triggers) or when "
+        "an outside scheduler asks BioNodulo to submit them"
     )
     SEARCH_ALIASES = ["trigger", "webhook", "cron", "schedule", "filewatch", "event", "http"]
     RETURN_TYPES = ("JSON", "BOOLEAN")
@@ -2960,6 +2961,12 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
     SUPPORTED_WATCH_EVENTS = {"create", "modify", "delete", "move"}
     # A replayed result would post nothing and register nothing.
     EXECUTOR_CACHE_POLICY = "always_run"
+    # What a person confirms: the workflow and its values, and when or for which folder it starts.
+    CONFIRMED_FIELDS = (
+        "trigger_type", "target_workflow", "payload", "workflow", "cron_expression", "timezone", "watch_path", "watch_event",
+    )
+    # Held while a record is written, or read to be written again or removed.
+    RECORDS_LOCK = threading.RLock()
     CRON_FIELD_SPECS = {
         "minute": (0, 59),
         "hour": (0, 23),
@@ -2981,7 +2988,7 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
                     "STRING",
                     {
                         "default": "0 2 * * *",
-                        "description": "When the schedule is due; it starts only once due triggers are submitted",
+                        "description": "When the schedule is due; it starts only once it is confirmed and due triggers are submitted",
                     },
                 ),
                 "timezone": ("STRING", {"default": "UTC"}),
@@ -3051,7 +3058,7 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
             if trigger_file:
                 info["schedule_file" if trigger_type == "schedule" else "watch_file"] = trigger_file
                 self._write_trigger_file(context, trigger_type, info)
-                self._announce_trigger(context, trigger_type, trigger_file, payload, replaced=replaced)
+                self._announce_trigger(context, trigger_type, trigger_file, info, replaced=replaced)
         event_payload = {
             "run_id": getattr(context, "run_id", ""),
             "node_id": getattr(context, "node_id", self.NODE_ID),
@@ -3136,7 +3143,7 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
             "durable_scheduler_supported": True,
             "note": (
                 "Schedule registration written with pollable due-run metadata and durable runner support. Nothing "
-                "starts by itself: submit due triggers by hand or from an outside scheduler."
+                "starts by itself: confirm the trigger, and submit due triggers by hand or from an outside scheduler."
             ),
         }
         return (info, True)
@@ -3238,7 +3245,8 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
             "note": (
                 "File-watch registration written with pollable baseline metadata; durable polling runner "
                 "evaluation can submit embedded workflows, while native filesystem watcher execution is not "
-                "implemented yet. Nothing starts by itself: submit due triggers by hand or from an outside scheduler."
+                "implemented yet. Nothing starts by itself: confirm the trigger, and submit due triggers by hand or "
+                "from an outside scheduler."
             ),
         }
         if not exists:
@@ -3264,8 +3272,35 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
         trigger_file.parent.mkdir(parents=True, exist_ok=True)
         if trigger_file.resolve().parent != trigger_file.parent.resolve():
             raise ValueError(f"The trigger record {trigger_file} leads out of {trigger_file.parent} through a link")
-        trigger_file.write_text(json.dumps(info, indent=2, sort_keys=True, default=str), encoding="utf-8")
+        with self.RECORDS_LOCK:
+            record = {**info, "confirmed": self._confirmation_kept(trigger_file, info)}
+            trigger_file.write_text(json.dumps(record, indent=2, sort_keys=True, default=str), encoding="utf-8")
         return str(trigger_file)
+
+    @classmethod
+    def fingerprint(cls, name: str, info: dict[str, Any]) -> str:
+        """What a confirmation of the record *name* stands for: the same as long as it starts the same, at the same times."""
+        shown = {"name": name, **{field: info.get(field) for field in cls.CONFIRMED_FIELDS}}
+        return hashlib.sha256(json.dumps(shown, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+    @classmethod
+    def is_confirmed(cls, name: str, info: dict[str, Any]) -> bool:
+        """Whether a person confirmed the record *name* as *info* has it now."""
+        return info.get("confirmed") == cls.fingerprint(name, info)
+
+    @classmethod
+    def _confirmation_kept(cls, trigger_file: Path, info: dict[str, Any]) -> str:
+        """The confirmation of the record this one replaces, empty unless both start the same.
+
+        Nothing a workflow says goes in here: only a person confirms, and only
+        what they saw.
+        """
+        try:
+            replaced = json.loads(trigger_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        same = isinstance(replaced, dict) and replaced.get("confirmed") == cls.fingerprint(trigger_file.name, info)
+        return str(replaced["confirmed"]) if same else ""
 
     @staticmethod
     def _check_embedded_workflow(context: Any, payload: dict[str, Any]) -> None:
@@ -3292,14 +3327,18 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
             )
 
     def _announce_trigger(
-        self, context: Any, trigger_type: str, trigger_file: str, payload: dict[str, Any], *, replaced: bool,
+        self, context: Any, trigger_type: str, trigger_file: str, info: dict[str, Any], *, replaced: bool,
     ) -> None:
         """Say in the run's log, live and in the step's stored log, that this run left a standing trigger."""
-        workflow = payload.get("workflow")
+        workflow = info["payload"].get("workflow")
         if isinstance(workflow, dict):
             name = str(workflow.get("name") or "without a name")
+            if self._confirmation_kept(Path(trigger_file), info):
+                waits = "it starts the same as the one you confirmed, so it stays confirmed. Once it is due,"
+            else:
+                waits = "it starts nothing until you confirm it (Runtime artifacts, Confirm). After that, once it is due,"
             effect = (
-                f"once it is due, it starts the workflow {name!r} it holds when due triggers are submitted "
+                f"{waits} it starts the workflow {name!r} it holds when due triggers are submitted "
                 "(Runtime artifacts, Submit due triggers)"
             )
         else:

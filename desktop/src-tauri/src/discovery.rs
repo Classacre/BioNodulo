@@ -16,8 +16,8 @@ pub const SCHEMA: u32 = 1;
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Discovery {
     pub schema: u32,
-    /// Always the loopback URL: readers accept only loopback, and under WSL the
-    /// shell itself may be talking to the distribution's own address.
+    /// Always the loopback URL: the backend listens nowhere else, and readers
+    /// accept nothing else.
     pub url: String,
     pub port: u16,
     pub app_version: String,

@@ -92,7 +92,7 @@ A cloud run takes the same steps from 5 on, inside the worker, and its events re
 | `runs/runs.db`, `runs/<run id>/` | History and events; the folders of the steps, `run_metadata.json` |
 | `cache/` | Stored results (`settings.cache_dir`) |
 | `envs/<id>/` | Installed tools |
-| `checkpoints/`, `workflow_triggers/` | Lists of checkpoints; triggers that wait |
+| `checkpoints/`, `workflow_triggers/` | Lists of checkpoints; triggers that wait to be confirmed or due |
 | `.bionodulo/url_cache/` | Downloads |
 | `bionodulo.yaml`, `bionodulo.settings.json` | Configuration of the operator; settings of the person |
 | `collab.db`, `crdt_ystore.db`, `permissions.json`, `audit.db` | Versions and shares, rooms with their comments, roles, audit log |

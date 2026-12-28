@@ -8,9 +8,10 @@ change of the API updates the table in the same commit.
 A row may end with the dependencies that guard the route (a fourth field), so a
 route that loses a guard, or gains one, fails the table too. The app-state and
 run-queue dependencies that only hand the handler its state are left out. A
-guard a handler calls inline (``create_run``, and ``evaluate_workflow_triggers``
-with ``submit_runs``, call ``require_execute_permission`` in their body) does
-not show here and is covered by tests of its own.
+guard a handler calls inline (``create_run``, ``confirm_workflow_trigger``,
+``remove_workflow_trigger``, and ``evaluate_workflow_triggers`` with
+``submit_runs``, call ``require_execute_permission`` in their body) does not
+show here and is covered by tests of its own.
 """
 
 from __future__ import annotations
@@ -119,7 +120,9 @@ POST /api/settings save_settings
 POST /api/workflow/export workflow_export
 POST /api/workflow/import workflow_import
 POST /api/workflow/validate workflow_validate
+POST /api/workflow_triggers/confirm confirm_workflow_trigger
 POST /api/workflow_triggers/evaluate evaluate_workflow_triggers
+POST /api/workflow_triggers/remove remove_workflow_trigger
 POST /api/workflow_versions keep_workflow_version _require_execute
 POST /api/workspace/cloud-directory-archive cloud_directory_archive
 POST /api/workspace/cloud-directory-archive/discard discard_cloud_directory_archive

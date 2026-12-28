@@ -4,6 +4,7 @@ import { alertDialog } from '../../state/dialogs';
 import { toast } from '../../state/notifications';
 import { suggestWorkflowName } from '../../utils/workflowNaming';
 import { isDesktop } from '../../desktop/host';
+import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
 import { buildShareUrl } from '../../utils/workflowShare';
 import type { Command } from '../registry';
 import { SNIPPET_PROVIDER_ID } from '../snippetPaletteProvider';
@@ -85,11 +86,15 @@ export const WORKFLOW_COMMANDS: Command[] = [
     descriptionKey: 'commandPalette.commands.share.copyUrlDescription',
     group: COMMAND_GROUPS.Workflow,
     run: async ctx => {
-      const url = buildShareUrl(ctx.services.getActiveWorkflow());
-      if (!url) {
+      const built = await buildShareUrl(ctx.services.getActiveWorkflow(), ctx.services.nodeCatalog()).catch(error => {
+        notifyCodeLoadFailure(error);
+        return null;
+      });
+      if (!built) {
         toast.error(i18n.t('workflowShare.copyUrlBuildError'));
         return;
       }
+      const { url, leftOut } = built;
       if (url.length > 32_000) {
         toast.warning(i18n.t('workflowShare.copyUrlTooLarge'), { message: i18n.t('workflowShare.copyUrlTooLargeMessage') });
       }
@@ -100,7 +105,7 @@ export const WORKFLOW_COMMANDS: Command[] = [
           maximumFractionDigits: 1,
         }).format(url.length / 1024);
         toast.success(i18n.t('workflowShare.copyUrlCopied'), {
-          message: i18n.t('workflowShare.copyUrlSizeKB', { size }),
+          message: i18n.t(leftOut ? 'workflowShare.copyUrlWithoutPasswords' : 'workflowShare.copyUrlSizeKB', { size }),
         });
       } catch {
         // Some browsers block clipboard writes that do not come from a user
