@@ -28,6 +28,7 @@ from tests.support.step_keys import step_key
 # The library as the editor gets it; the CI compares the file with the step classes.
 CATALOGUE = Path(__file__).parents[1] / "bionodulo" / "nodes" / "node_metadata.json"
 TABLE = "sample,score\ns2,2\n,1\n"
+FASTA = ">a\nMVL\n>b\nMVK\n>c\nMIL\n"
 
 
 class Accepted(NamedTuple):
@@ -103,7 +104,7 @@ GOOD = {
 GOOD_FOR = {
     ("aggregate", "group_columns"): "sample",
     ("aggregate", "agg_column"): "score",
-    ("ebi_clustal_omega", "sequences"): ">a\nMVL\n>b\nMVK\n>c\nMIL\n",
+    ("ebi_clustal_omega", "sequences"): "{fasta}",
     ("ncbi_blast", "query_sequence"): "ACGT",
     ("nim_evo2_generate", "sequence"): "ACGT",
     ("nim_evo2_score", "sequence"): "ACGT",
@@ -140,6 +141,7 @@ def _needed_texts() -> list[tuple[str, str]]:
 def context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.delenv("BIONODULO_EMAIL", raising=False)
     (tmp_path / "table.csv").write_text(TABLE, encoding="utf-8", newline="\n")
+    (tmp_path / "three.fasta").write_text(FASTA, encoding="utf-8", newline="\n")
     return SimpleNamespace(
         node_dir=tmp_path / "step", run_dir=tmp_path, workspace_dir=tmp_path, cache_dir=tmp_path / "cache",
         run_metadata={}, run_id="run", settings=None, log=lambda *_: None,
@@ -155,8 +157,8 @@ def _values(node_id: str, given: dict[str, Any], folder: Path) -> dict[str, Any]
         for name, spec in declared.get(section, {}).items()
         if "default" in _options(spec)
     }
-    table = str(folder / "table.csv")
-    return {**defaults, **{name: table if value == "{table}" else value for name, value in given.items()}}
+    files = {"{table}": str(folder / "table.csv"), "{fasta}": str(folder / "three.fasta")}
+    return {**defaults, **{name: files.get(value, value) for name, value in given.items()}}
 
 
 def _what_it_gave(result: Any) -> str:
