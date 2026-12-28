@@ -1,0 +1,10 @@
+/* The page in a chat, while its frame is too low to use: before the chat has
+   answered the height the app asks for (hostSize.ts), or where it never does.
+   The editor is laid out at that height and the page scrolls. From 400px on the
+   editor fills the frame, as in any window. */
+@media (max-height: 399px) {
+  html[data-mcp-app="true"] { overflow-y: auto; }
+  html[data-mcp-app="true"] :is(body, #root, .app-shell) { min-height: var(--chat-height, 0); }
+  /* 100vw would reach under the scroll bar. */
+  html[data-mcp-app="true"] .app-shell { width: 100%; }
+}

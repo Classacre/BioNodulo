@@ -1,11 +1,12 @@
 import { App } from '@modelcontextprotocol/ext-apps';
 import { decodeToolResult, record, safeHttpsUrl, type OpenContext, type RecordValue, type WorkbenchHost } from './hostUtils';
+import { createHeightRequest } from './hostSize';
 
 export function createWorkbenchHost(): WorkbenchHost {
   const app = new App(
     { name: 'BioNodulo', version: __APP_VERSION__ },
     {},
-    { autoResize: true },
+    { autoResize: false },
   );
   const listeners = new Set<(context: OpenContext) => void>();
   let latest: OpenContext | undefined;
@@ -13,6 +14,7 @@ export function createWorkbenchHost(): WorkbenchHost {
   const theme = (value?: string) => {
     if (value) document.documentElement.classList.toggle('dark', value === 'dark');
   };
+  const requestHeight = createHeightRequest(app);
   // Register before connect: a host can deliver the opening result immediately.
   app.ontoolresult = (result) => {
     if (result.isError) return;
@@ -22,11 +24,15 @@ export function createWorkbenchHost(): WorkbenchHost {
     latest = data as OpenContext;
     for (const listener of listeners) listener(latest);
   };
-  app.onhostcontextchanged = (context) => theme(context.theme);
+  app.onhostcontextchanged = (context) => {
+    theme(context.theme);
+    requestHeight();
+  };
   return {
     connect() {
       connection ??= app.connect(undefined, { timeout: 20_000 }).then(() => {
         theme(app.getHostContext()?.theme);
+        requestHeight();
       });
       return connection;
     },

@@ -7,6 +7,7 @@ import { installMcpRuntime } from './runtime';
 import { getDefaultStore } from 'jotai';
 import { cloudConfigAtom, requestedWorkflowIdAtom } from '../state/appAtoms';
 import { bootDone } from '../state/bootLoader';
+import './hostSize.css';
 
 // Mount the exact cloud application after the host verifies its account. Seed
 // editor mode before any hook runs so no local settings/socket/Clerk bootstrap
