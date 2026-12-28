@@ -55,7 +55,7 @@ describe('checkGraph', () => {
     }, objectInfo);
     expect(linked).toEqual([]);
 
-    // A step may take empty text on purpose, so it stops nothing. Where no default says so, it is a warning.
+    // A step may take empty text on purpose, so it stops nothing. Where the step does not say so, it is a warning.
     const blank = checkGraph({
       nodes: [node('src', 'reader'), node('trim', 'fastp', { adapter: '', mode: '' })],
       edges: [edge('src', 'reads', 'trim', 'reads')],

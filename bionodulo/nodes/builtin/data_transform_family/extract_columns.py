@@ -47,7 +47,7 @@ class ExtractColumnsNode(PythonDataTransformNode):
                 "table": ("FILE", {"description": "CSV or TSV table with a header row"}),
                 "columns": (
                     "STRING",
-                    {"default": "", "description": "Comma-separated columns, '*', or ':N'; ignored when column_indices is set"},
+                    {"default": "", "may_be_empty": True, "description": "Comma-separated columns, '*', or ':N'; ignored when column_indices is set"},
                 ),
             },
             "optional": {

@@ -671,7 +671,7 @@ class _WriteFileContract(UtilityFileFormatNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "content": ("STRING", {"default": "", "multiline": True, "description": "Content to write"}),
+                "content": ("STRING", {"default": "", "may_be_empty": True, "multiline": True, "description": "Content to write"}),
                 "file_path": (
                     "STRING",
                     {

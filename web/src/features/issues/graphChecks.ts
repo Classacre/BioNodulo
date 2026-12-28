@@ -13,8 +13,9 @@
 // such fields on purpose (a filter whose operator needs no value, a model a
 // step treats as "none yet"), and the gate does not refuse what the engine and
 // the step accept. But the field says "Required", and most steps stop at an
-// empty text, so one without a catalogue default is a warning: nobody declared
-// that it may be empty.
+// empty text, so it is a warning, unless the step declares that the text may be
+// empty (`may_be_empty`). An empty default does not say that. Blanks are a
+// text: a separator or a pattern can be a space.
 //
 // A password that an export left out reads *** and is asked for again, also in
 // an optional field: the engine refuses it there as well.
@@ -25,7 +26,7 @@ import { isDrawingOnly } from '../../utils/drawingOnly';
 import { getVisibleInputSpecs } from '../../utils/nodeInputVisibility';
 import { isInlineFileValueSpec, isInteractiveWidgetSpec } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
-import { isBlankValue, LEFT_OUT, requiredParamUnset } from '../../utils/paramValidation';
+import { LEFT_OUT, requiredParamUnset } from '../../utils/paramValidation';
 import { getInnerWorkflow, getSubgraphPorts } from '../../utils/subgraphView';
 import type { Issue } from './issuesStore';
 
@@ -71,9 +72,10 @@ export function requiredInputUnfilled(
   return spec.default === undefined;
 }
 
-/** A required text field that holds nothing, where the catalogue does not say that nothing is a value (see the head of this file). */
+/** A required text field that holds nothing, where neither the step nor one of its choices says that nothing is a value (see the head of this file). */
 function requiredTextEmpty(params: Record<string, unknown>, key: string, spec: InputSpec, linked: boolean): boolean {
-  return !linked && spec.type === 'STRING' && !spec.password && spec.default === undefined && isBlankValue(params[key]);
+  return !linked && spec.type === 'STRING' && !spec.password && !spec.may_be_empty && !spec.options?.includes('')
+    && (params[key] ?? '') === '' && (spec.default ?? '') === '';
 }
 
 /**
@@ -138,12 +140,15 @@ function subgraphPortProblems(
     if (!target) continue;
     const meta = metaOf(target, objectInfo);
     if (!meta || !isCheckedNode(target, meta)) continue;
-    const spec = getVisibleInputSpecs(meta, target.params ?? {}).required[port.innerSlot];
-    if (!spec || !requiredInputUnfilled(target.params ?? {}, port.innerSlot, spec, false, drawnAsPort(meta, port.innerSlot, spec))) continue;
+    const params = target.params ?? {};
+    const spec = getVisibleInputSpecs(meta, params).required[port.innerSlot];
+    if (!spec) continue;
+    const unfilled = requiredInputUnfilled(params, port.innerSlot, spec, false, drawnAsPort(meta, port.innerSlot, spec));
+    if (!unfilled && !requiredTextEmpty(params, port.innerSlot, spec, false)) continue;
     issues.push({
       id: issueId('connection', path, host.id, port.name),
       kind: 'connection',
-      severity: 'blocker',
+      severity: unfilled ? 'blocker' : 'warning',
       nodeId: host.id,
       ...(path.length ? { path: [...path] } : {}),
       input: port.name,

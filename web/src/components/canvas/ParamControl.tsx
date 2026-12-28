@@ -18,9 +18,11 @@
 // not store. A number or JSON text that does not parse stays as typed, with a
 // message under the field, and nothing is committed until it is fixed. An
 // empty required text, path or number field says "Required" as its
-// placeholder (not a text whose declared default is empty), an open required choice says "Choose a value", and once an edit
-// has left one empty it has the red edge of a field in error
-// (requiredParamUnset).
+// placeholder, unless the step declares that the text may be empty
+// (`may_be_empty`), an open required choice says "Choose a value", and once an
+// edit has left one empty it has the red edge of a field in error
+// (requiredParamUnset; blanks are no value but in a typed text, where a space
+// can be a separator or a pattern).
 //
 // What is typed into an input marked `password` (its node says so, or its name
 // does: nodes/node_info.py) is hidden until "Show" is pressed, on the node and
@@ -156,11 +158,12 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
   );
   // An emptied number goes back to the default; emptied text is stored empty.
   const typed = isNumberField && isBlankValue(local) ? undefined : local;
-  // Text with a declared default of "" may stay empty (a filter compares with
-  // nothing); the path of a file may not. Issues has the same rule (graphChecks.ts).
-  const mayBeEmpty = spec.type === 'STRING' && choices.length === 0 && spec.default === '' && !isFileParamSpec(spec);
-  const markRequired = !optional && !mayBeEmpty && isBlankValue(spec.default);
-  const missing = (leftOut && isBlankValue(typed)) || (markRequired && settled && !error && requiredParamUnset({ required: true, linked: false, value: typed, spec }));
+  // The step says which of its texts may stay empty (a filter compares with
+  // nothing), the default does not. Issues has the same rule (graphChecks.ts).
+  const markRequired = !optional && !spec.may_be_empty && isBlankValue(spec.default);
+  const holdsText = spec.type === 'STRING' && !isFileParamSpec(spec) && Boolean(typed);
+  const missing = (leftOut && isBlankValue(typed))
+    || (markRequired && settled && !error && !holdsText && requiredParamUnset({ required: true, linked: false, value: typed, spec }));
   const invalidProps = {
     ...(error || missing ? { 'aria-invalid': true } as const : {}),
     ...(error || hint ? { 'aria-describedby': error ? errorId : hintId } : {}),

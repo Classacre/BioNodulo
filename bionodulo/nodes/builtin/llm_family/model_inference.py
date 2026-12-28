@@ -123,6 +123,7 @@ class ModelInferenceNode(BaseNode):
                     "STRING",
                     {
                         "default": "",
+                        "may_be_empty": True,
                         "description": (
                             "Hugging Face namespace/model ID; required only for the local backend"
                         ),

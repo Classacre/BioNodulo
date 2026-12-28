@@ -248,7 +248,7 @@ class _IfConditionContract(FlowControlNode):
                     ],
                     {"default": "boolean", "description": "Condition evaluation mode"},
                 ),
-                "compare_to": ("STRING", {"default": "", "description": "Comparison value"}),
+                "compare_to": ("STRING", {"default": "", "may_be_empty": True, "description": "Comparison value"}),
             },
             "optional": {
                 "invert": ("BOOLEAN", {"default": False}),
@@ -425,6 +425,7 @@ class _SwitchContract(FlowControlNode):
                     "STRING",
                     {
                         "default": "",
+                        "may_be_empty": True,
                         "multiline": True,
                         "description": "Comma- or newline-separated case values; map in order to output_1..output_N",
                     },
