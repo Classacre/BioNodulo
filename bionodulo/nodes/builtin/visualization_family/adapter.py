@@ -3707,7 +3707,9 @@ def _render_scatter_png(
         color_column=color_column,
         palette=palette,
     )
-    key = list(category_colours.items()) if color_mode == "categorical" and len(category_colours) > 1 else []
+    key = list(category_colours.items()) if color_mode == "categorical" and category_colours else []
+    if len(key) < 2:
+        key = []
     layout = _room_for_value_axis(text, layout, bounds.y_min, bounds.y_max)
     if key:
         layout = _room_for_key(text, layout, [name for name, _ in key])
@@ -5663,8 +5665,8 @@ def _draw_tree_text(
     leaves = _tree_leaves(root)
     if tree_layout == "rectangular":
         for leaf in leaves:
-            x, y = positions[id(leaf)]
-            text.write(x + away, y, leaf.name.strip(), INK, size=tip_size, room=x1 - x - away - 2, if_free=True)
+            tip_x, tip_y = positions[id(leaf)]
+            text.write(tip_x + away, tip_y, leaf.name.strip(), INK, size=tip_size, room=x1 - tip_x - away - 2, if_free=True)
     else:
         _draw_names_around(text, leaves, positions, positions[id(root)], (x0, y0, x1, y1), away, tip_size)
 
@@ -6162,8 +6164,8 @@ def _draw_panel_bars_png(
     names = text.names_below([name for name, _ in items], band, (y1 - y0) * 0.35)
     chart_y1 = y1 - max(30, names.depth)
     max_value = max([value for _, value in items] + [1])
-    centres = []
-    counts = []
+    centres: list[float] = []
+    counts: list[tuple[float, float, str, bool]] = []
     for index, (_, value) in enumerate(items):
         bar_height = 0 if max_value == 0 else int(round((value / max_value) * (chart_y1 - chart_y0)))
         bar_width = max(2, int(round(band * 0.62)))
@@ -7608,8 +7610,8 @@ def _render_bar_png(
     ticks = _tick_values(value_min, value_max)
     if orientation == "horizontal":
         for step in (0, 4, 2, 1, 3):
-            x = _bar_project_x(ticks[step], value_min, value_max, layout)
-            text.write(x, text.below(y1), _format_tick(ticks[step]), anchor="middle", if_free=True)
+            tick_x = _bar_project_x(ticks[step], value_min, value_max, layout)
+            text.write(tick_x, text.below(y1), _format_tick(ticks[step]), anchor="middle", if_free=True)
         for index in range(0, len(categories), max(1, math.ceil(row_size * 1.05 / category_band))):
             text.write(
                 x0 - text.gap,
@@ -7624,15 +7626,15 @@ def _render_bar_png(
         beyond = layout.plot_width * 0.08 / 1.16
         size = max(text.smallest, min(text.size, int(group_band / 1.05)))
         size = text.size_for(numbers, beyond - text.gap, size)
-        for x, y, number, negative in value_labels:
+        for bar_end, middle, number, negative in value_labels:
             side = -text.gap if negative else text.gap
-            text.write(x + side, y, number, size=size, anchor="end" if negative else "start", if_free=True)
+            text.write(bar_end + side, middle, number, size=size, anchor="end" if negative else "start", if_free=True)
         text.left_name(x_label, y0, y1)
         text.write((x0 + x1) / 2, text.below(y1, 1), y_label, anchor="middle", room=layout.plot_width)
     else:
         for value in ticks:
-            y = _bar_project_y(value, value_min, value_max, layout)
-            text.write(x0 - text.gap, y, _format_tick(value), anchor="end")
+            tick_y = _bar_project_y(value, value_min, value_max, layout)
+            text.write(x0 - text.gap, tick_y, _format_tick(value), anchor="end")
         _draw_values_beyond(text, value_labels, group_band, y0 / 2 + text.size, zero_y, y1)
         text.write_names(columns, [x0 + category_band * (index + 0.5) for index in range(len(categories))], y1)
         name_y = y1 + columns.depth + text.line * 0.6
@@ -8174,25 +8176,25 @@ def _render_forest_png(
 
     # Rows closer than a line of text name every second or third study.
     for index in range(0, len(rows), max(1, math.ceil(name_size * 1.05 / row_step))):
-        y = y0 + row_step * (index + 0.5)
+        middle = y0 + row_step * (index + 0.5)
         text.write(
             x0 - text.gap,
-            y,
+            middle,
             rows[index].label,
             INK,
             size=name_size,
             anchor="end",
             room=x0 - 2 * text.gap,
         )
-        text.write(x1 + text.gap, y, weights[index], size=name_size)
+        text.write(x1 + text.gap, middle, weights[index], size=name_size)
     text.title(title, y0 / 2)
     for value, number in (
         (reference, f"{reference:g}"),
         (bounds[0], f"{bounds[0]:.3g}"),
         (bounds[1], f"{bounds[1]:.3g}"),
     ):
-        x = _project_forest_x(value, bounds, layout)
-        text.write(x, text.below(y1), number, anchor="middle", if_free=True)
+        tick_x = _project_forest_x(value, bounds, layout)
+        text.write(tick_x, text.below(y1), number, anchor="middle", if_free=True)
     text.write((x0 + x1) / 2, text.below(y1, 1), x_label, INK, anchor="middle", room=layout.plot_width)
 
     _write_png(path, layout.width, layout.height, pixels)
