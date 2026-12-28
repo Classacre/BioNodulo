@@ -5,7 +5,7 @@ together. APP means this repository, SITE the website's, `bionodulo-website`.
 
 ## 1. What this repository is
 
-BioNodulo is a visual workflow editor and engine for bioinformatics, GPL-3.0. APP holds the
+BioNodulo is a visual workflow editor and engine for bioinformatics, GPL-3.0 (the contract: MIT). APP holds the
 editor, the engine, the node library, the desktop app and the MCP package. SITE holds the
 website, its API, the public documentation, the cloud worker, the service that starts cloud
 machines and the shared sessions of the hosted editor. SITE has an `AGENTS.md` of its own:

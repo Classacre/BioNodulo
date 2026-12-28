@@ -122,6 +122,7 @@ def _template_data_file() -> str:
         # The image passes the work of others on, so it carries their terms.
         "LICENSE",
         "THIRD_PARTY_NOTICES.md",
+        "bionodulo/contract/LICENSE",
         "bionodulo/licenses/tools-iuc.txt",
         "bionodulo/licenses/python/openssl-3.txt",
     ],
