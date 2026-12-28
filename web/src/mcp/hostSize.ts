@@ -29,9 +29,9 @@ export function heightFor(context: McpUiHostContext | undefined): { height: numb
  * after every change of the chat's context.
  *
  * A chat may answer a size with a new context. That answer never leads to
- * another message: a height the chat fixes is said once, at the opening, and a
- * limit only when it calls for a height that is neither the last one asked for
- * nor the one the frame has.
+ * another message: a height the chat fixes is said once at the opening and once
+ * after each return from full size, and a limit only when it calls for a height
+ * that is neither the last one asked for nor the one the frame has.
  */
 export function createHeightRequest(app: Pick<App, 'getHostContext' | 'sendSizeChanged'>): () => void {
   let opened = false;
@@ -45,6 +45,7 @@ export function createHeightRequest(app: Pick<App, 'getHostContext' | 'sendSizeC
 
     if (!wanted) {
       // Back from full size the frame may be small again, so the next height is asked for whatever it is.
+      opened = false;
       asked = undefined;
       return;
     }

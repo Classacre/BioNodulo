@@ -89,6 +89,20 @@ describe('asking the chat for it', () => {
     expect(sizes).toEqual([640, 640]);
     expect(pageHeight()).toBe('640px');
   });
+  // A chat may name only the display mode on the way back; the height it named before then still stands.
+  it('says a height the chat fixed again on the way back from full size', () => {
+    const change = open();
+    change({ containerDimensions: { height: 640 } });
+    change({ displayMode: 'fullscreen' });
+    change({ displayMode: 'inline' });
+    expect(sizes).toEqual([640, 640]);
+  });
+  it('says the height that came with full size on the way back', () => {
+    const change = open();
+    change({ displayMode: 'fullscreen', containerDimensions: { height: 900 } });
+    change({ displayMode: 'inline' });
+    expect(sizes).toEqual([640, 900]);
+  });
   it.each([
     ['a fixed height that is always a little more', (size: number): { height?: number; maxHeight?: number } => ({ height: size + 2 })],
     ['a limit that is always a little less', (size: number): { height?: number; maxHeight?: number } => ({ maxHeight: size - 2 })],

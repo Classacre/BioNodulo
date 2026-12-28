@@ -29,8 +29,9 @@ A chat opens the app in a low frame and grows it to the height the app names in
 `ui/notifications/size-changed`. The editor fills whatever it is given and has no
 height of its own, so the SDK's `autoResize`, which measures the page, is off;
 `hostSize.ts` asks for 640 pixels, or for less when the host names a smaller
-largest height in `containerDimensions`. A fixed height is said once and filled,
-and in full size nothing is asked. A host's answer never starts another message.
+largest height in `containerDimensions`. A fixed height is filled, and said once
+at the opening and once after each return from full size. In full size nothing
+is asked. A host's answer never starts another message.
 While the frame is lower than 400 pixels, `hostSize.css` keeps the page at the
 height asked for and lets it scroll. No window opens by itself at the start; the
 welcome window is under Help.
