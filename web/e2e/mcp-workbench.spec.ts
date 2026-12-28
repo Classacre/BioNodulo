@@ -545,6 +545,7 @@ test.describe('the height in a chat', () => {
     const card = f.app.locator('.empty-canvas-card');
     await expect(card).toBeInViewport({ ratio: 0.95 });
     expect(await card.evaluate(element => element.scrollHeight - element.clientHeight)).toBe(0);
+    await expect(f.app.locator('.react-flow__controls')).toBeHidden();
   });
 
   for (const theme of ['light', 'dark'] as const) {

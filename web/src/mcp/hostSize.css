@@ -8,3 +8,9 @@
   /* 100vw would reach under the scroll bar. */
   html[data-mcp-app="true"] .app-shell { width: 100%; }
 }
+
+/* In a frame this narrow the start card of an empty canvas reaches over the
+   zoom buttons; with nothing on the canvas there is nothing to zoom. */
+@media (max-width: 539px) {
+  html[data-mcp-app="true"] .app-shell:has(.empty-canvas-card) .react-flow__controls { visibility: hidden; }
+}

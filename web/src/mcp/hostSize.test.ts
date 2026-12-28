@@ -90,8 +90,8 @@ describe('asking the chat for it', () => {
     expect(pageHeight()).toBe('640px');
   });
   it.each([
-    ['a fixed height that is always a little more', (height: number) => ({ height: height + 2 })],
-    ['a limit that is always a little less', (height: number) => ({ maxHeight: height - 2 })],
+    ['a fixed height that is always a little more', (size: number): { height?: number; maxHeight?: number } => ({ height: size + 2 })],
+    ['a limit that is always a little less', (size: number): { height?: number; maxHeight?: number } => ({ maxHeight: size - 2 })],
   ])('is not drawn into a loop by a chat that answers with %s', (_, dimensions) => {
     const changes: (() => void)[] = [];
     answer = size => changes.push(() => {
