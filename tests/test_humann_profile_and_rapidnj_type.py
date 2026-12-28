@@ -38,7 +38,7 @@ def sample(tmp_path: Path) -> dict[str, Any]:
         (tmp_path / folder).mkdir()
         (tmp_path / folder / member).write_text("x", encoding="utf-8")
     (tmp_path / "reads.fq").write_text("@r\nACGT\n+\nIIII\n", encoding="utf-8")
-    (tmp_path / "profile.tsv").write_text("#mpa_v30\nk__Bacteria|g__A|s__b\t2\t100\n", encoding="utf-8")
+    (tmp_path / "profile.tsv").write_text("#mpa_v30\nk__Bacteria|g__A|s__b\t2\t100\t\n", encoding="utf-8")
     return {
         "input": str(tmp_path / "reads.fq"),
         "taxonomic_profile": str(tmp_path / "profile.tsv"),
