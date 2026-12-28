@@ -24,7 +24,7 @@ class NoteNode(PythonUtilityNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "text": ("STRING", {"default": "", "multiline": True, "description": "Note text content"}),
+                "text": ("STRING", {"default": "", "may_be_empty": True, "multiline": True, "description": "Note text content"}),
             }
         }
 

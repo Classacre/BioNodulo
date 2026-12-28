@@ -67,6 +67,11 @@ in `bionodulo/execution/engine/inputs.py`).
 - Give a required number or choice a default only when it is right for everybody.
   Without one the editor leaves the field open and the workflow check names it
   (`defaultsFor` in `web/src/utils.ts`).
+- `"may_be_empty": True` says that the step accepts an empty text in a required text
+  field, because it means something, another field stands in for it or a setting makes
+  it unused. Without it an empty field says "Required" and Issues names it before
+  the run, also when the default is `""`. Put the input into `MAY_BE_EMPTY` in
+  `tests/test_texts_that_may_be_empty.py`.
 - An empty number field reaches the step as its default, or not at all when it
   has none and is optional (`without_empty_numbers` in `inputs.py`). Read it with
   `inputs.get(...)`, and leave the option out of the command when it is empty.

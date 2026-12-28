@@ -207,7 +207,7 @@ class KEGGPathwayNode(BaseNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "query": ("STRING", {"default": "", "description": "Pathway ID, gene ID, compound ID, keyword, or ID list"}),
+                "query": ("STRING", {"default": "", "may_be_empty": True, "description": "Pathway ID, gene ID, compound ID, keyword, or ID list"}),
                 "query_type": ("STRING", {"default": "pathway_info", "options": list(QUERY_TYPES)}),
             },
             "optional": {

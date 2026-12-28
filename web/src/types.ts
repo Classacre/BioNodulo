@@ -35,6 +35,8 @@ export interface InputSpec {
   multiline?: boolean;
   /** What is typed is a password or a key and hidden on the screen (components/canvas/SecretField.tsx). */
   password?: boolean;
+  /** The step accepts an empty text in this required field, so the field does not say "Required" and Issues does not name it. */
+  may_be_empty?: boolean;
   /** The input takes the values of several links (utils/inputLinks.ts). */
   multiple?: boolean;
   display?: 'number' | 'slider' | 'default' | 'color';

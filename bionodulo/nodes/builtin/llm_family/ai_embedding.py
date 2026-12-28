@@ -55,7 +55,7 @@ class AIEmbeddingNode(BaseNode):
             "required": {
                 "input_data": (
                     "STRING",
-                    {"default": "", "multiline": True, "description": "FASTA path, text path, or raw text/sequences"},
+                    {"default": "", "may_be_empty": True, "multiline": True, "description": "FASTA path, text path, or raw text/sequences"},
                 ),
                 "embedding_model": (
                     "STRING",

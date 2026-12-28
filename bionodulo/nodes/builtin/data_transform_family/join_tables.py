@@ -59,7 +59,7 @@ class JoinTablesNode(PythonDataTransformNode):
                 "table_b": ("FILE", {"description": "Right CSV/TSV table"}),
                 "join_keys": (
                     "STRING",
-                    {"default": "", "description": "Shared keys; empty joins rows by zero-based position"},
+                    {"default": "", "may_be_empty": True, "description": "Shared keys; empty joins rows by zero-based position"},
                 ),
             },
             "optional": {

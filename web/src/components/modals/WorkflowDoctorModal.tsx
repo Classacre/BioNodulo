@@ -108,7 +108,7 @@ function diagnose(workflow: Workflow, objectInfo: ObjectInfo): Finding[] {
     if (!issue.nodeId || !issue.input) continue;
     findings.push({
       id: `missing-${[...issue.path ?? [], issue.nodeId].join('/')}-${issue.input}`,
-      severity: 'error',
+      severity: issue.severity === 'warning' ? 'warning' : 'error',
       titleKey: 'missingRequiredTitle',
       titleValues: { node: issue.title, input: String(issue.message.values?.input ?? issue.input) },
       detailKey: 'missingRequiredDetail',

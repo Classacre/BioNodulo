@@ -38,7 +38,7 @@ class ReplaceTextNode(PythonDataTransformNode):
             "required": {
                 "file": ("FILE", {"description": "UTF-8 text input"}),
                 "search": ("STRING", {"default": "", "description": "Literal text or regex pattern"}),
-                "replace": ("STRING", {"default": "", "description": "Replacement text"}),
+                "replace": ("STRING", {"default": "", "may_be_empty": True, "description": "Replacement text"}),
             },
             "optional": {
                 "use_regex": ("BOOLEAN", {"default": False}),
