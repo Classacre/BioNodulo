@@ -32,8 +32,5 @@
   "bionodulo.nodes.builtin.proteomics_family": [
     "bionodulo.nodes.builtin.proteomics_family.diann",
     "bionodulo.nodes.builtin.proteomics_family.openms_feature"
-  ],
-  "bionodulo.nodes.builtin.visualization_family": [
-    "bionodulo.nodes.builtin._bitmap_font"
   ]
 }

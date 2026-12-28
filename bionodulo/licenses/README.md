@@ -1,7 +1,7 @@
 # License texts of what BioNodulo contains from others
 
 [Third-party notices](../../THIRD_PARTY_NOTICES.md) says what each text belongs to. The files are unchanged copies, taken
-from the addresses below on 2026-12-27, and keep the line ends they came with. A new version of a component gets its text from
+from the addresses below on 2026-12-27 where no other day is named, and keep the line ends they came with. A new version of a component gets its text from
 the new version, and its line here and on that page. An installer also holds `rust.md`, which its build writes with
 `desktop/scripts/prepare-licenses.mjs`.
 
@@ -26,6 +26,7 @@ the new version, and its line here and on that page. An installer also holds `ru
 | `webview2-sdk.txt` | 1.0.3650.58; the text of the page, without the page around it | https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3650.58/License |
 | `fonts/inter.txt` | the Latin subsets of Inter v21, as Google Fonts serves them | https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt |
 | `fonts/jetbrains-mono.txt` | the Latin subsets of JetBrains Mono v24, as Google Fonts serves them | https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/OFL.txt |
+| `fonts/dejavu.txt` | DejaVu 2.37, taken on 2026-12-28 from the conda-forge package `font-ttf-dejavu-sans-mono` 2.37 (build hc364b38_1), which holds the font and this text | https://anaconda.org/conda-forge/font-ttf-dejavu-sans-mono |
 | `python/*.txt` | python-build-standalone 20261215 | https://raw.githubusercontent.com/astral-sh/python-build-standalone/20261215/LICENSE.openssl-3.txt, and the same for each other file |
 
 The texts of packages that bring none themselves. `editor/` holds those of npm packages, `rust/` those of Rust packages:

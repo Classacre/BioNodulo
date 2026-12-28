@@ -159,6 +159,11 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - The HUMAnN step refuses a species profile in which HUMAnN would take another column for the abundance. It goes by the names of the columns or the shape
   of the lines, and lets a profile through in doubt: a table that joins several samples, for example, of which HUMAnN takes one. When no species of the
   profile is in the nucleotide database, the run ends green with the results of the protein search alone, and the log of the step says so.
+- The PNG of a chart step has Latin, Greek and Cyrillic letters. Another letter is written as its code, `[U+4E2D]`; SVG and HTML show every
+  letter. Where names are too long or too many for the picture, they are shortened with an ellipsis, every second or third one is written, or one
+  that would cover another is left out (the names of points, variants, small chromosomes and support values).
+- In the SVG of a chart step only Bar Chart shortens and turns its names. In the others a long name can reach out of the picture, and the text
+  has the same size in a large picture as in a small one.
 - A `lua:` operation of a vcfanno configuration can still print into the output, loop for ever or use up memory. It cannot reach files or load code.
 - `seqkit bam --exec-before` and `--exec-after` run a command. The assistant counts such a step as code.
 

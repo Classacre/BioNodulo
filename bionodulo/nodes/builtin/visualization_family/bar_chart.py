@@ -8,5 +8,5 @@ class BarChartNode(_BarChartContract):
 
     NODE_ID = "bar_chart"
     VERSION = "1.0.1"
-    CACHE_VERSION = "1.0.1-colours"
+    CACHE_VERSION = "1.0.1-names"
     UPSTREAM_SYMBOL = "BarChartNode"
