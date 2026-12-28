@@ -123,7 +123,7 @@ def test_an_input_behind_a_port_that_nothing_feeds_is_still_missing() -> None:
 
 @pytest.mark.parametrize("flag", ["muted", "bypassed"])
 def test_what_a_port_would_feed_is_not_missing_in_a_subgraph_that_does_not_run(flag: str) -> None:
-    assert _missing(_all_inputs_through_ports("fastqc", ["reads"], linked=True, **{flag: True})) == []
+    assert _missing(_all_inputs_through_ports("fastqc", ["reads"], linked=True, ui={flag: True})) == []
 
 
 def test_a_step_two_subgraphs_deep_gets_its_input_through_both() -> None:

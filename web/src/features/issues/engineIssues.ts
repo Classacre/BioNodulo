@@ -261,6 +261,37 @@ function circleIssue(error: NodeError | GraphError, workflow: Workflow, objectIn
   };
 }
 
+/** A step that the passes of separate loops feed, as the engine words it (meeting_step_text in bionodulo/workflow/control_flow.py). */
+const SEPARATE_LOOPS = /^((?:Subgraph '[^']*': )*)Node '([^']*)' gets values from the passes of the loops ('.*'), which are not inside each other, /;
+
+/**
+ * Such a step, with the loops by their titles, and by their ids too where two
+ * have one title. The row leads to the step, also inside a subgraph. Null for
+ * any other text, and when a node is not there.
+ */
+function separateLoopsIssue(error: NodeError | GraphError, workflow: Workflow, objectInfo: ObjectInfo): EngineIssue | null {
+  const [, hosts, nodeId, named] = SEPARATE_LOOPS.exec(error.message) ?? [];
+  const step = named === undefined ? null : warnedStep(hosts, nodeId, workflow, objectInfo);
+  if (!step) return null;
+  const loops = [...named.matchAll(/'([^']*)'/g)].map(([, id]) => warnedStep(hosts, id, workflow, objectInfo));
+  if (loops.includes(null)) return null;
+  const titles = loops.map(loop => loop!.title);
+  const names = loops.map(loop => (titles.filter(title => title === loop!.title).length > 1 ? `${loop!.title} (${loop!.nodeId})` : loop!.title));
+  return {
+    issue: {
+      id: issueId('connection', step.path, step.nodeId, 'loops'),
+      kind: 'connection',
+      severity: 'blocker',
+      nodeId: step.nodeId,
+      ...(step.path.length ? { path: step.path } : {}),
+      title: step.title,
+      message: { key: 'issues.separateLoops', values: { loops: names.join(', ') } },
+    },
+    foundIn: contentOf(workflow),
+    whole: true,
+  };
+}
+
 /** An error about a step inside a subgraph: the engine reports it on the subgraph and names the step in its text. */
 const INSIDE = /^((?:Subgraph '[^']*': )+)Node '([^']*)'(?: \([^)]*\))?:? ([^]*)$/;
 /** What is left of that text for an input nothing fills. */
@@ -293,7 +324,7 @@ function insideIssue(error: NodeError | GraphError, workflow: Workflow, objectIn
 
 function engineIssue(error: NodeError | GraphError, workflow: Workflow, objectInfo: ObjectInfo, nodeId?: string): EngineIssue {
   const worded = circleIssue(error, workflow, objectInfo, nodeId) ?? addressIssue(error.message, 'blocker', workflow, objectInfo)
-    ?? insideIssue(error, workflow, objectInfo);
+    ?? separateLoopsIssue(error, workflow, objectInfo) ?? insideIssue(error, workflow, objectInfo);
   if (worded) return worded;
   const node = workflow.nodes.find(candidate => candidate.id === nodeId);
   const meta = node ? objectInfo[node.type] ?? node.node_info ?? null : null;

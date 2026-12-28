@@ -77,7 +77,7 @@ def _loop_with_a_subgraph_in_its_body(*, flag: str | None) -> dict[str, Any]:
     port = {"name": "address", "type": "STRING", "innerNodeId": "n", "innerSlot": "bearer_token"}
     loop: dict[str, Any] = {"id": "loop", "type": "foreach", "params": {}}
     if flag is not None:
-        loop[flag] = True
+        loop["ui"] = {flag: True}
     return {
         "nodes": [
             {"id": "items", "type": "string_primitive", "params": {"value": "a,b"}},

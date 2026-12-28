@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.support.triggers import confirmed
+
 
 def test_object_info_api_exposes_advanced_gap_analysis_node_families() -> None:
     from server import create_app
@@ -700,6 +702,7 @@ def test_workflow_triggers_endpoint_reports_malformed_json(
     assert payload["errors"] == [
         {
             "trigger_file": str(malformed),
+            "name": "schedule_broken.json",
             "error": f"workflow trigger file is not valid JSON: {malformed}",
         }
     ]
@@ -855,6 +858,7 @@ def test_workflow_trigger_evaluate_endpoint_advances_due_schedule_after_submissi
         encoding="utf-8",
     )
 
+    confirmed(due_file)
     with TestClient(create_app()) as client:
         queue = fake_run_queue()
         client.app.state.run_queue = queue
@@ -920,6 +924,7 @@ def test_workflow_trigger_submission_redacts_secret_metadata_but_preserves_raw_q
         encoding="utf-8",
     )
 
+    confirmed(due_file)
     with TestClient(create_app()) as client:
         queue = fake_run_queue()
         client.app.state.run_queue = queue

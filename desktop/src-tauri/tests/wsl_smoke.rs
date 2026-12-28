@@ -87,15 +87,38 @@ async fn assert_wsl_is_usable() {
     );
 }
 
-/// Launch the backend through the same argument builder the app uses, bound
-/// to `bind_host` inside the distribution, wait until one of `urls` answers,
-/// and stop it the way the app does. Returns the address that answered.
-async fn launch_and_reach(
-    bind_host: &str,
-    port: u16,
-    vm_ip: Option<&str>,
-    urls: &[String],
-) -> Option<String> {
+/// What one start of the backend showed.
+struct Look {
+    /// Whether it answered on loopback from Windows within the time.
+    reached: bool,
+    /// The local addresses it listened on, in the hexadecimal form of
+    /// `/proc/net/tcp` and `/proc/net/tcp6`.
+    listening_on: Vec<String>,
+    /// The addresses of the distribution itself that took a connection from
+    /// Windows, out of those that were tried.
+    own_addresses: Vec<String>,
+    open_addresses: Vec<String>,
+}
+
+/// The local addresses of the sockets that listen on `port` in what
+/// `/proc/net/tcp` and `/proc/net/tcp6` hold.
+fn listeners_in(table: &str, port: u16) -> Vec<String> {
+    const LISTEN: &str = "0A";
+    let wanted = format!("{port:04X}");
+    table
+        .lines()
+        .filter_map(|line| {
+            let columns: Vec<&str> = line.split_whitespace().collect();
+            let (address, port) = columns.get(1)?.rsplit_once(':')?;
+            (port == wanted && columns.get(3) == Some(&LISTEN)).then(|| address.to_string())
+        })
+        .collect()
+}
+
+/// Launch the backend through the same argument builder the app uses, on the
+/// address the app gives it, wait until it answers on loopback from Windows,
+/// look at who else could reach it, and stop it the way the app does.
+async fn launch_and_look(port: u16) -> Look {
     let root = repo_root();
     let workdir = wsl::to_wsl_path(&root).expect("translate the repository path");
     let script = wsl::to_wsl_path(&root.join("main.py")).expect("translate the entry script");
@@ -105,7 +128,7 @@ async fn launch_and_reach(
         &script,
         &[
             "--host".into(),
-            bind_host.into(),
+            wsl::BIND_HOST.into(),
             "--port".into(),
             port.to_string(),
             "--project-root".into(),
@@ -116,9 +139,9 @@ async fn launch_and_reach(
             ("PYTHONUNBUFFERED".into(), "1".into()),
             ("PYTHONPYCACHEPREFIX".into(), wsl::pycache_path()),
             ("VIRTUAL_ENV".into(), wsl::venv_path()),
-            ("BIONODULO_HOST".into(), bind_host.into()),
+            ("BIONODULO_HOST".into(), wsl::BIND_HOST.into()),
             ("BIONODULO_PORT".into(), port.to_string()),
-            ("BIONODULO_ALLOWED_HOSTS".into(), wsl::allowed_hosts(vm_ip)),
+            ("BIONODULO_ALLOWED_HOSTS".into(), "localhost".into()),
             ("BIONODULO_CORS_ALLOW_LOOPBACK".into(), "1".into()),
         ],
     );
@@ -133,8 +156,8 @@ async fn launch_and_reach(
     let client = reqwest::Client::builder().timeout(Duration::from_secs(3)).build().expect("http client");
 
     let deadline = Instant::now() + Duration::from_secs(180);
-    let mut reached = None;
-    while Instant::now() < deadline && reached.is_none() {
+    let mut reached = false;
+    while Instant::now() < deadline && !reached {
         if let Ok(Some(status)) = child.try_wait() {
             let output = child.wait_with_output().await.expect("collect output");
             panic!(
@@ -143,64 +166,78 @@ async fn launch_and_reach(
                 String::from_utf8_lossy(&output.stderr),
             );
         }
-        for base in urls {
-            if let Ok(response) = client.get(format!("{base}/api/health")).send().await {
-                if response.status().is_success() {
-                    reached = Some(base.clone());
-                    break;
-                }
-            }
+        if let Ok(response) = client.get(format!("http://127.0.0.1:{port}/api/health")).send().await {
+            reached = response.status().is_success();
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
+    let (_, table) = in_distribution("cat /proc/net/tcp /proc/net/tcp6 2>/dev/null").await;
+    let listening_on = listeners_in(&table, port);
+    let (_, addresses) = in_distribution("hostname -I").await;
+    let own_addresses: Vec<String> = addresses
+        .split_whitespace()
+        .filter(|address| address.parse::<std::net::Ipv4Addr>().is_ok())
+        .map(str::to_string)
+        .collect();
+    let mut open_addresses = Vec::new();
+    for address in &own_addresses {
+        let connecting = tokio::net::TcpStream::connect((address.as_str(), port));
+        if matches!(tokio::time::timeout(Duration::from_secs(5), connecting).await, Ok(Ok(_))) {
+            open_addresses.push(address.clone());
+        }
+    }
+
     // Stop it the way the app does. Killing wsl.exe alone can leave the Linux
     // process running, holding the port and the VM.
-    wsl::runtime::stop_backend(&mut child, bind_host, port, Duration::from_secs(10)).await;
+    wsl::runtime::stop_backend(&mut child, port, Duration::from_secs(10)).await;
     let (still_there, leftover) =
-        in_distribution(&format!("pgrep -a -f '{}'", wsl::backend_pattern(bind_host, port))).await;
+        in_distribution(&format!("pgrep -a -f '{}'", wsl::backend_pattern(port))).await;
     assert!(!still_there, "a backend process outlived the stop:\n{leftover}");
-    reached
+    Look { reached, listening_on, own_addresses, open_addresses }
 }
 
+/// This is the run that decides whether the app may listen on loopback alone:
+/// no unit test can say whether Windows hands `127.0.0.1` through to it.
 #[tokio::test]
 #[ignore = "needs a Windows host with WSL2; run with --ignored"]
-async fn the_backend_starts_inside_the_distribution_and_answers() {
+async fn the_backend_answers_on_loopback_from_windows_and_nowhere_else() {
     assert_wsl_is_usable().await;
     set_up().await;
 
-    // The distribution's address is resolved first, as the app does, so the
-    // Host allowlist accepts the fallback URL as well.
     let port = wsl::MIN_FORWARDED_PORT;
-    let vm_ip = wsl::runtime::vm_ip().await;
-    let urls = wsl::candidate_urls(port, vm_ip.as_deref());
+    let look = launch_and_look(port).await;
 
     // Reachable from Windows. This is the assertion that matters: a backend
     // nobody can reach from the host would pass every unit test.
-    let reached = launch_and_reach("0.0.0.0", port, vm_ip.as_deref(), &urls)
-        .await
-        .unwrap_or_else(|| panic!("backend never answered on any of {urls:?}"));
-    eprintln!("[smoke] backend answered on {reached}");
+    assert!(look.reached, "loopback forwarding did not reach the backend on 127.0.0.1:{port}");
+    eprintln!("[smoke] the engine was reached from Windows over 127.0.0.1:{port}");
+
+    // 127.0.0.1 in the byte order of the kernel's table.
+    assert_eq!(look.listening_on, ["0100007F"], "the backend listens on more than loopback");
+    assert!(!look.own_addresses.is_empty(), "the distribution named no address of its own to try");
+    assert!(
+        look.open_addresses.is_empty(),
+        "the backend also answers on the distribution's own address: {:?}",
+        look.open_addresses
+    );
+    eprintln!("[smoke] it does not answer on the distribution's own address {:?}", look.own_addresses);
 
     // The interpreter kept its compiled modules where the app told it to.
     let (compiled, _) = in_distribution(&format!("test -d {}", wsl::pycache_path())).await;
     assert!(compiled, "no bytecode cache at {}", wsl::pycache_path());
 }
 
-/// The app still listens on every interface inside the distribution, so that
-/// it can fall back to the distribution's own address. Whether loopback alone
-/// would do on this Windows build is what closing that listener to the local
-/// network depends on, and only a run can say.
-#[tokio::test]
-#[ignore = "needs a Windows host with WSL2; run with --ignored"]
-async fn a_backend_bound_to_loopback_is_reachable_through_localhost_forwarding() {
-    assert_wsl_is_usable().await;
-    set_up().await;
-
-    let port = wsl::MIN_FORWARDED_PORT + 1;
-    let urls = wsl::candidate_urls(port, None);
-    let reached = launch_and_reach("127.0.0.1", port, None, &urls).await;
-    assert_eq!(reached.as_deref(), Some(urls[0].as_str()), "loopback forwarding did not reach it");
+/// Needs no WSL: the reader of the kernel's table of sockets.
+#[test]
+fn only_listening_sockets_on_the_port_count() {
+    let table = "  sl  local_address rem_address   st tx_queue rx_queue\n\
+                 0: 0100007F:206C 00000000:0000 0A 00000000:00000000\n\
+                 1: 0100007F:206C 0100007F:C350 01 00000000:00000000\n\
+                 2: 00000000:206D 00000000:0000 0A 00000000:00000000\n\
+                 0: 00000000000000000000000000000000:206C 0:0000 0A 00000000:00000000\n";
+    assert_eq!(listeners_in(table, 8300), ["0100007F", "00000000000000000000000000000000"]);
+    assert_eq!(listeners_in(table, 8301), ["00000000"]);
 }
 
 #[tokio::test]

@@ -43,7 +43,7 @@ import {
   choiceText, chosenValue, formatJsonWidgetValue, isColorParam, namesIn, parseJsonWidgetValue, parseNumericWidgetValue, takesLines, toHexColor,
 } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
-import { isBlankValue, requiredParamUnset, severalText, stepNumber, validateNumber, validateSeveral } from '../../utils/paramValidation';
+import { isBlankValue, LEFT_OUT, requiredParamUnset, severalText, stepNumber, validateNumber, validateSeveral } from '../../utils/paramValidation';
 import FileParamControl, { isFileParamSpec, typedPath } from './FileParamControl';
 import { labelOnOwnRow, useParamField } from './paramField';
 import SecretField from './SecretField';
@@ -119,7 +119,9 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
   const label = paramLabel(pKey, spec);
   const errorId = useId();
   const hintId = useId();
-  const external = value ?? spec.default;
+  // Taken out by an export: the field is empty and asks again, dots would look like a password.
+  const leftOut = Boolean(spec.password) && value === LEFT_OUT;
+  const external = leftOut ? '' : value ?? spec.default;
   const choices = !freeText && Array.isArray(spec.options) ? spec.options : [];
   const isNumberField = (spec.type === 'INT' || spec.type === 'FLOAT') && choices.length === 0;
   const severalChoices = choices.length > 0 && gathersLinks(spec);
@@ -158,12 +160,12 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
   // nothing); the path of a file may not. Issues has the same rule (graphChecks.ts).
   const mayBeEmpty = spec.type === 'STRING' && choices.length === 0 && spec.default === '' && !isFileParamSpec(spec);
   const markRequired = !optional && !mayBeEmpty && isBlankValue(spec.default);
-  const missing = markRequired && settled && !error && requiredParamUnset({ required: true, linked: false, value: typed, spec });
+  const missing = (leftOut && isBlankValue(typed)) || (markRequired && settled && !error && requiredParamUnset({ required: true, linked: false, value: typed, spec }));
   const invalidProps = {
     ...(error || missing ? { 'aria-invalid': true } as const : {}),
     ...(error || hint ? { 'aria-describedby': error ? errorId : hintId } : {}),
   };
-  const requiredProps = markRequired ? { 'aria-required': true, placeholder: t('canvas.field.required') } as const : {};
+  const requiredProps = markRequired || leftOut ? { 'aria-required': true, placeholder: t('canvas.field.required') } as const : {};
   // A choice commits at once, so on the node Escape only leaves it.
   const leaveOnEscape = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === 'Escape' && variant === 'node') event.currentTarget.blur();

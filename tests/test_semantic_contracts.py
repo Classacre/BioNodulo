@@ -457,6 +457,22 @@ def test_active_and_muted_nodes_are_checked_as_before() -> None:
         assert [check["status"] for check in result.checks if check["consumer_node"] == "index"] == ["unverified"]
 
 
+@pytest.mark.parametrize("flag", ["muted", "bypassed"])
+def test_a_flag_on_the_node_itself_leaves_the_step_checked(flag: str) -> None:
+    """The engine reads the toggles under ui and meta only, so this step runs and its state counts."""
+    from bionodulo.nodes.registry import NodeRegistry
+
+    registry = NodeRegistry.create_isolated()
+    workflow = _sort_between_align_and_index()
+    active = check_workflow_semantics(workflow, _library(), registry=registry)
+    workflow["nodes"][1][flag] = True
+
+    flagged = check_workflow_semantics(workflow, _library(), registry=registry)
+
+    assert flagged.node_states == active.node_states
+    assert flagged.checks == active.checks
+
+
 def test_bypassed_node_without_known_ports_stays_unknown() -> None:
     """Without the node class nothing says which input reaches which output."""
     result = check_workflow_semantics(_sort_between_align_and_index(bypassed=True), _library())

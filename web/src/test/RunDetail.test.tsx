@@ -217,6 +217,21 @@ describe('RunDetail', () => {
       .toBe('Fastp is muted, so reads carried nothing. Skipped because of it: BWA-MEM, Samtools Sort.');
   });
 
+  it('names what a report was made without, also one inside a subgraph', async () => {
+    const without = "Made without the result of 't3' (Sample 3) for input 'tables': muted.";
+    apiMocks.apiGet.mockResolvedValue({ result: { metadata: {
+      nodes: { trim: { type: 'fastp', status: 'completed' }, align: { type: 'bwa_mem', status: 'completed' } },
+      links_without_a_value: [{ node_id: 'trim', message: without }],
+      subgraph_notes: [
+        { subgraph_path: 'align', host: 'align', node_id: 'report', level: 'warn', message: 'The inner one.', missing: true },
+        { subgraph_path: 'align', host: 'align', node_id: 'x', level: 'info', message: 'Bypassed x' },
+      ],
+    } } });
+    await renderDetail({ ...failedRun, status: 'completed' });
+    const rows = within(screen.getByRole('list', { name: 'Steps that ran without a result' })).getAllByRole('listitem');
+    expect(rows.map(row => row.textContent)).toEqual([`Fastp: ${without}`, 'BWA-MEM: The inner one.']);
+  });
+
   it('asks for nothing for a cloud run and offers Retry when the stored run cannot be read', async () => {
     await renderDetail({ ...failedRun, options: { cloud: true } }, false);
     expect(apiMocks.apiGet).not.toHaveBeenCalled();

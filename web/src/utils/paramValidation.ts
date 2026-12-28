@@ -95,6 +95,9 @@ export function severalText(value: unknown): string {
   return same && !(texts.length === 1 && /[\s,]/.test(lines)) ? lines : JSON.stringify(value);
 }
 
+/** What stands in the place of a password that an export left out (features/workflow/withoutPasswords.ts). */
+export const LEFT_OUT = '***';
+
 /** Whether a value leaves a parameter empty: nothing, or text of blanks only. */
 export function isBlankValue(value: unknown): boolean {
   return value === undefined || value === null || (typeof value === 'string' && value.trim() === '');

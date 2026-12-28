@@ -206,9 +206,17 @@ Some steps write elsewhere on purpose:
   and an entry from inside a subgraph carries `subgraph_path`.
 - **Workflow Trigger** writes `<workspace>/workflow_triggers/<type>_<node id>.json`
   only, refuses a workflow that is not in the editor's form, and says in the log
-  that it left or replaced a trigger. A trigger starts its workflow only when due
-  triggers are submitted (Runtime artifacts, or
-  `POST /api/workflow_triggers/evaluate` with `submit_runs`).
+  that it left or replaced a trigger. A trigger starts nothing until a person has
+  confirmed it (Runtime artifacts, Confirm, or
+  `POST /api/workflow_triggers/confirm`), because a workflow from somebody else can
+  leave one. After that it starts its workflow each time it is due and due triggers
+  are submitted (Submit due triggers, or `POST /api/workflow_triggers/evaluate`
+  with `submit_runs`). `WorkflowTriggerRunner` decides it, so its polling loop
+  follows the same rule. The confirmation is the fingerprint of what the person
+  saw: workflow, payload, label, schedule or watched folder. A run that writes the
+  same trigger again keeps it, one that changes any of these takes it away, and
+  nothing in the inputs of the step can set it. A record can be removed (Remove, or
+  `POST /api/workflow_triggers/remove`), also one that cannot be read.
 
 At its end a run writes its workflow into its pictures and beside its other
 results. It does so only in files whose real place is in its own folder

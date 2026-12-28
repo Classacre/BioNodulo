@@ -1,7 +1,7 @@
 // Which values of a step the editor hides on the screen, and a copy of a
 // workflow with them hidden, for the places that show a workflow as text.
-// Only the shown text is changed: what is stored, copied, downloaded and run
-// keeps the values. Not loaded at the start; the fields themselves read
+// Only the shown text is changed: what is stored and run keeps the values. What
+// leaves the app loses them (features/workflow/withoutPasswords.ts). Not loaded at the start; the fields themselves read
 // `password` of their input (components/canvas/ParamControl.tsx).
 import type { InputSpec, NodeMetadata, ObjectInfo } from '../types';
 import { holdsMembers, isSecretKey, REDACTED, redactSecrets } from './redaction';

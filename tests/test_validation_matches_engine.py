@@ -229,7 +229,8 @@ def test_a_link_into_a_name_of_the_node_s_own_inputs_is_accepted(registry: NodeR
 
 
 @pytest.mark.parametrize(
-    "flag", [{"bypassed": True}, {"muted": True}, {"ui": {"muted": True}}, {"ui": {"bypassed": True}}],
+    "flag",
+    [{"meta": {"bypassed": True}}, {"meta": {"muted": True}}, {"ui": {"muted": True}}, {"ui": {"bypassed": True}}],
 )
 def test_a_link_into_a_muted_or_bypassed_node_raises_nothing_new(registry: NodeRegistry, flag: dict[str, Any]) -> None:
     workflow = {
@@ -504,7 +505,7 @@ _UNCHANGED_SHAPES: dict[str, tuple[dict[str, Any], list[str]]] = {
     "bypass_mute": ({
         "nodes": [
             {"id": "fq", "type": "input_fastq", "params": {"reads": "/data/a.fq"}},
-            {"id": "qc", "type": "fastqc", "params": {}, "bypassed": True},
+            {"id": "qc", "type": "fastqc", "params": {}, "ui": {"bypassed": True}},
             {"id": "qc2", "type": "fastqc", "params": {}, "ui": {"muted": True}},
             {"id": "mq", "type": "multiqc", "params": {}},
         ],

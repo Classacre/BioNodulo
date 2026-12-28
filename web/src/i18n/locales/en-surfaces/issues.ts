@@ -8,6 +8,7 @@ export default addSurfaceStrings({
   issues: {
     engine: '{{text}}',
     cycle: 'Wired in a circle: {{nodes}}. Remove one of the links between them.',
+    separateLoops: "Values from the passes of these loops meet here: {{loops}}. The loops are not inside each other, so no pass has all of the values. Link a value of the outer loop's pass to the inner loop, or link the output Results of one of the loops to this step instead.",
     address: {
       s3Input: '{{input}} holds an address that begins with {{scheme}}, which this step cannot fetch: it fetches http, https and ftp. Use S3 Download in its place.',
       input: '{{input}} holds an address that begins with {{scheme}}, which this step cannot fetch: it fetches http, https and ftp. Choose a file or give an https address.',

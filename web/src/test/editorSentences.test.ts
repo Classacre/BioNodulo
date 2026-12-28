@@ -27,8 +27,8 @@ const SENTENCES: Record<string, Said> = {
     'runsDrawer.older.goneUnknown': { says: [/cloud editor/, /Runs panel/], never: /on the website, under/ },
     // Its button opens the dashboard, which has the way to the cloud editor.
     'cloudRunQuestion.whereFound': { says: [/cloud editor/, /from your cloud account/, /Runs panel/], never: /run in your cloud account/ },
-    // embedWorkflowInPngDataUrl writes the workflow with every value typed into it.
-    'exportModal.formatHelp.image': { says: [/whole workflow/, /Passwords and keys/, /in the file/] },
+    // downloadExport puts the workflow into the picture as withoutPasswords gives it.
+    'exportModal.formatHelp.image': { says: [/whole workflow/, /Passwords and keys are left out/, /asked for them again/], never: /are in the file/ },
   },
   es: {
     'settings.ai.allowCodeToolsDescription': {
@@ -40,7 +40,7 @@ const SENTENCES: Record<string, Said> = {
     'runsDrawer.older.goneCloud': { says: [/editor en la nube/, /panel Ejecuciones/], never: /en el sitio web, en/ },
     'runsDrawer.older.goneUnknown': { says: [/editor en la nube/, /panel Ejecuciones/], never: /en el sitio web, en/ },
     'cloudRunQuestion.whereFound': { says: [/editor en la nube/, /desde tu cuenta en la nube/, /panel Ejecuciones/], never: /ejecución en tu cuenta/ },
-    'exportModal.formatHelp.image': { says: [/flujo completo/, /contraseñas y claves/, /en el archivo/] },
+    'exportModal.formatHelp.image': { says: [/flujo completo/, /contraseñas y claves se omiten/, /se piden otra vez/], never: /están en el archivo/ },
   },
 };
 

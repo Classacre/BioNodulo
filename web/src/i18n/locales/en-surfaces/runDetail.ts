@@ -20,6 +20,7 @@ export default addSurfaceStrings({
     bypassNothingBecause: 'Passed nothing on: {{reason}}',
     bypassEmpty: 'Left empty: {{outputs}}',
     warningsLabel: 'Mute and bypass warnings',
+    missingLabel: 'Steps that ran without a result',
     itsOutputs: 'its outputs',
     warningMuted: '{{node}} is muted, so {{outputs}} carried nothing.',
     warningBypassed: '{{node}} was bypassed and left {{outputs}} empty.',

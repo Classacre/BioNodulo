@@ -71,6 +71,10 @@ pub fn local_execution_failure(state: &WslReadiness) -> String {
     format!("{what}: {}", state.message())
 }
 
+/// How the supervisor calls a backend in the distribution that did not answer
+/// in time. There Windows can also be the reason: it hands the address through.
+pub const BACKEND_INSIDE_WSL: &str = "Backend inside WSL";
+
 /// What the supervisor says when the packages could not be brought up to date
 /// after an app update; the installer's error follows after a colon.
 pub const COMPONENTS_NOT_UPDATED: &str = "BioNodulo's components could not be updated";
@@ -176,7 +180,8 @@ pub fn classify_failure(error_text: &str, log_tail: &[String]) -> ShellError {
     // The shell wrote this text itself, so it names the failure for certain;
     // the lines quoted after it are only the backend's last words.
     if error.contains("did not become ready within") {
-        return make(FailureKind::Timeout, "The backend did not answer in time", TIMEOUT_DETAIL.into(), None);
+        let detail = if error.contains(BACKEND_INSIDE_WSL) { WSL_TIMEOUT_DETAIL } else { TIMEOUT_DETAIL };
+        return make(FailureKind::Timeout, "The backend did not answer in time", detail.into(), None);
     }
     // A backend whose own package is missing dies on the import, so the
     // error is the last thing it printed. A "No module named" line earlier in
@@ -227,6 +232,12 @@ pub fn classify_failure(error_text: &str, log_tail: &[String]) -> ShellError {
 const TIMEOUT_DETAIL: &str = "It was still starting when the time ran out. A first launch, a slow \
     disk or an antivirus scan can cause this: retry. If it keeps happening, copy the diagnostics \
     into a bug report.";
+
+const WSL_TIMEOUT_DETAIL: &str = "Either it was still starting when the time ran out, or Windows did \
+    not pass the connection on to the Linux environment, which happens after sleep and with some VPN \
+    programs. Retry first. If that does not help, restart WSL: run \"wsl --shutdown\" in a terminal \
+    (it also stops any other Linux environment on this PC) and retry, or restart Windows. If it keeps \
+    happening, copy the diagnostics into a bug report.";
 
 /// The text after `prefix` and its colon in the first line of `error` that
 /// holds it.
@@ -534,6 +545,18 @@ mod tests {
         );
         assert_eq!(e.kind, FailureKind::Timeout);
         assert_eq!(e.action, None);
+        assert!(!e.detail.contains("WSL"), "{}", e.detail);
+    }
+
+    #[test]
+    fn a_timeout_under_wsl_names_what_brings_the_connection_back() {
+        let e = classify_failure(
+            "Backend inside WSL did not become ready within 180s.\n\nINFO: Application startup complete.",
+            &tail(&["INFO: Uvicorn running on http://127.0.0.1:8300 (Press CTRL+C to quit)"]),
+        );
+        assert_eq!(e.kind, FailureKind::Timeout);
+        assert!(e.detail.contains("\"wsl --shutdown\""), "{}", e.detail);
+        assert!(e.detail.contains("restart Windows"), "{}", e.detail);
     }
 
     #[test]

@@ -12,9 +12,11 @@ plans a run from its answer and validation checks a workflow against the
 same answer, so the two cannot disagree about which control node runs a
 step, nor about which wiring is a cycle. The answer follows from the wiring
 alone: it is the same for every order of a workflow's node list and edge
-list, with the one exception :func:`_owners` names. It also lists the links by
-which a step reads a result of the loop or try/catch node it runs in, which
-exists only after that node has ended: neither side runs such a workflow.
+list, with the one exception :func:`_owners` names. It also lists what would
+lose a value without a word: the links by which a step reads a result of the
+loop or try/catch node it runs in, which exists only after that node has ended,
+and the steps that the passes of two separate loops feed. Neither side runs such
+a workflow.
 """
 
 from __future__ import annotations
@@ -44,6 +46,13 @@ class OwnResultRead(NamedTuple):
     output: str
 
 
+class MeetingStep(NamedTuple):
+    """The passes of *loops*, sorted by id and none of them inside another, all feed the node *step*."""
+
+    step: str
+    loops: tuple[str, ...]
+
+
 class ControlBodies(NamedTuple):
     """What the loop and try/catch nodes of one workflow level run themselves, and what is left to the outer graph.
 
@@ -67,6 +76,9 @@ class ControlBodies(NamedTuple):
     outputs of a loop other than ``iteration`` exist only after its last
     pass, and those of a try/catch node other than the one that starts the
     branch only after it has ended (:func:`_reads_of_own_results`).
+
+    *meeting_steps* are the steps where the passes of separate loops meet
+    (:func:`_steps_of_separate_loops`).
     """
 
     loop_bodies: dict[str, set[str]]
@@ -77,6 +89,7 @@ class ControlBodies(NamedTuple):
     waits: list[tuple[str, str]]
     circled: set[str]
     own_results: list[OwnResultRead]
+    meeting_steps: list[MeetingStep]
 
     @property
     def try_catch_regions(self) -> dict[str, set[str]]:
@@ -152,6 +165,10 @@ class _Wiring:
 
     def is_loop(self, node_id: str) -> bool:
         return self.body_ports.get(node_id) is LOOP_BODY_PORTS
+
+    def is_off(self, node_id: str) -> bool:
+        """Whether *node_id* is muted or bypassed itself."""
+        return any(node_flag(self.nodes[node_id], flag) for flag in ("muted", "bypassed"))
 
     def walk(self, control_id: str, ports: tuple[str, ...], *, through_nested: bool = True) -> set[str]:
         """The nodes downstream of the body *ports* of a control node.
@@ -370,7 +387,17 @@ def control_bodies(
                 branch: wiring.branch(control_id, branch, _RETURN_PORT[branch]) for branch in TRY_CATCH_PORTS
             }
             steps[control_id] = _together(branches[control_id])
-    owner_of = _owners(loop_bodies, steps)
+    inside = {
+        control_id: reachable({control_id}, {other: own & steps.keys() for other, own in steps.items()}) - {control_id}
+        for control_id in steps
+    }
+    off = {control_id for control_id in steps if wiring.is_off(control_id)}
+    off |= {control_id for control_id in steps if any(control_id in inside[around] for around in off)}
+    # A loop that does not run comes after those that do. A step that a loop beside it reaches as well is then a step of
+    # that one, and the link from the loop that is off leaves its body: it carries nothing, so the step is skipped and
+    # says why. The loops go by id beyond that, so the order of the node list decides nothing between them.
+    first_loops = sorted(loop_ids, key=lambda loop_id: (loop_id in off, loop_id))
+    owner_of = _owners(loop_bodies, {control_id: steps[control_id] for control_id in dict.fromkeys([*first_loops, *steps])})
     # Control nodes that each sit in the other's body have no node that
     # starts them: a run would end "completed" with none of them run.
     circled = nested_in_themselves(owner_of) | wiring.in_each_other_s_reach()
@@ -403,6 +430,7 @@ def control_bodies(
         circled=circled,
         # Two control nodes in each other's body are refused first, and have no body to be inside of.
         own_results=[] if circled else _reads_of_own_results(wiring, branches, owner_of, list_inputs),
+        meeting_steps=[] if circled else _steps_of_separate_loops(wiring, steps, inside, off),
     )
 
 
@@ -418,10 +446,12 @@ def _owners(loop_bodies: Mapping[str, set[str]], steps: Mapping[str, set[str]]) 
     its own loop node needs it to start.
 
     Where two control nodes of which neither is inside the other both reach
-    a node by themselves, the first one of *steps* has it: the first in the
-    node list, loops before try/catch nodes. For that shape alone the answer
-    still follows the order of the node list: which of two such loops should
-    run the step is not decided by the wiring.
+    a node by themselves, the first one of *steps* has it: loops come before
+    try/catch nodes. Two loops are refused where the step would run
+    (:func:`_steps_of_separate_loops`); a loop beside a try/catch node is not.
+    Between two try/catch nodes the answer follows the order of the node list,
+    for that shape alone: which of them should run the step is not decided by
+    the wiring.
     """
     owner_of: dict[str, str] = {}
     for control_id, own in steps.items():
@@ -502,11 +532,7 @@ def _reads_of_own_results(
             filled_from.setdefault((link.target, link.target_port), []).append(link.source)
 
     def runs(node_id: str) -> bool:
-        return not any(
-            node_flag(wiring.nodes[member], flag)
-            for member in (node_id, *_around(node_id, owner_of))
-            for flag in ("muted", "bypassed")
-        )
+        return not any(wiring.is_off(member) for member in (node_id, *_around(node_id, owner_of)))
 
     found: set[OwnResultRead] = set()
     for link in empty:
@@ -549,6 +575,90 @@ def own_result_text(read: OwnResultRead, control: ControlBodies) -> str:
     return (
         f"Node '{reader}' is {place} of '{around}' and reads its output '{output}', which exists only after "
         f"'{around}' has ended: use {instead}, or move '{reader}' behind '{around}'"
+    )
+
+
+def _steps_of_separate_loops(
+    wiring: _Wiring, steps: Mapping[str, set[str]], inside: Mapping[str, set[str]], off: Container[str]
+) -> list[MeetingStep]:
+    """The steps that get values from the passes of two loops of which neither is inside the other.
+
+    Only one of the loops can run such a step, and it would run there without
+    the value of the other. Named is the step where the loops meet, not every
+    step behind it: one that a link from each of them reaches directly or
+    through steps of that loop alone. A bypassed step hands on what it was
+    given, so there the loops meet in the step that reads it.
+
+    A loop in which the step sits by way of a try/catch node counts as well. A
+    loop beside a try/catch node that is in no loop of its own does not.
+    Neither does a loop that does not run, being muted or bypassed itself or by
+    a control node around it, and a step so marked is not listed. *inside* names
+    the control nodes in the body of each control node, at any depth, and *off*
+    those that do not run.
+
+    Read from *steps* and not from the owners, whose choice for just these
+    steps follows the order of the node list.
+    """
+    runners: dict[str, list[str]] = {}
+    for control_id, own in steps.items():
+        for node_id in own:
+            runners.setdefault(node_id, []).append(control_id)
+    if all(len(found) < 2 for found in runners.values()):
+        return []
+
+    running = {control_id for control_id in steps if control_id not in off}
+
+    def loops_that_run(control_ids: Iterable[str]) -> set[str]:
+        """The innermost loops around what *control_ids* run, a loop itself included."""
+        found: set[str] = set()
+        for control_id in running.intersection(control_ids):
+            around = {control_id} if wiring.is_loop(control_id) else {
+                loop_id for loop_id in running if wiring.is_loop(loop_id) and control_id in inside[loop_id]
+            }
+            found |= {loop_id for loop_id in around if not around & inside[loop_id]}
+        return found
+
+    def separate(loop_ids: set[str]) -> set[str]:
+        """Those of *loop_ids* that have another one beside them, neither being inside the other."""
+        return {
+            one
+            for one in loop_ids
+            if any(one != other and one not in inside[other] and other not in inside[one] for other in loop_ids)
+        }
+
+    shared = {node_id: loops for node_id, found in runners.items() if (loops := separate(loops_that_run(found)))}
+    into: dict[str, list[EdgeRef]] = {}
+    for link in wiring.links:
+        if link.target in shared:
+            into.setdefault(link.target, []).append(link)
+
+    def brought_into(node_id: str, seen: frozenset[str] = frozenset()) -> set[str]:
+        """The loops whose passes a link into *node_id* brings a value of, without passing another shared step."""
+        found: set[str] = set()
+        for link in into.get(node_id, ()):
+            source = link.source
+            if source in wiring.body_ports and link.source_port in wiring.body_ports[source]:
+                found |= loops_that_run([source])
+            elif source not in shared:
+                found |= loops_that_run(runners.get(source, ()))
+            elif source not in seen and node_flag(wiring.nodes[source], "bypassed"):
+                found |= brought_into(source, seen | {node_id})
+        return found
+
+    return sorted(
+        MeetingStep(node_id, tuple(sorted(loops)))
+        for node_id, loops in shared.items()
+        if not wiring.is_off(node_id) and separate(brought_into(node_id))
+    )
+
+
+def meeting_step_text(meeting: MeetingStep) -> str:
+    """Why a workflow with *meeting* is refused, and what to do instead."""
+    *others, last = [f"'{loop_id}'" for loop_id in meeting.loops]
+    return (
+        f"Node '{meeting.step}' gets values from the passes of the loops {', '.join(others)} and {last}, which are not "
+        "inside each other, so no pass has all of them: put one loop inside the other by connecting a value of the outer "
+        f"loop's pass to the inner loop, or let '{meeting.step}' read output 'results' of one of the loops instead"
     )
 
 

@@ -25,6 +25,7 @@ from bionodulo.execution.queue import RunQueue, RunRequest, RunStatus
 from bionodulo.execution.run_store import RunStore
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
+from tests.support.triggers import confirmed
 
 
 def _link(source: str, output: str, target: str, input_name: str) -> dict[str, Any]:
@@ -205,7 +206,7 @@ def _schedule_trigger(trigger_dir: Path, name: str, workflow: dict[str, Any]) ->
         "payload": {},
         "workflow": workflow,
     }), encoding="utf-8")
-    return path
+    return confirmed(path)
 
 
 @pytest.mark.asyncio

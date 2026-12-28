@@ -1,0 +1,103 @@
+{
+  "workflow": {
+    "nodes": [
+      {
+        "id": "n_1",
+        "type": "foreach",
+        "position": [
+          0,
+          0
+        ],
+        "params": {
+          "items": "a,b"
+        },
+        "ui": {
+          "title": "Each sample"
+        }
+      },
+      {
+        "id": "n_2",
+        "type": "reroute",
+        "position": [
+          0,
+          0
+        ],
+        "params": {}
+      },
+      {
+        "id": "n_3",
+        "type": "foreach",
+        "position": [
+          0,
+          0
+        ],
+        "params": {
+          "items": "r1,r2"
+        }
+      },
+      {
+        "id": "n_4",
+        "type": "merge",
+        "position": [
+          0,
+          0
+        ],
+        "params": {},
+        "ui": {
+          "title": "Join both"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "n_1-n_2-input",
+        "from": {
+          "node": "n_1",
+          "output": "iteration"
+        },
+        "to": {
+          "node": "n_2",
+          "input": "input"
+        }
+      },
+      {
+        "id": "n_2-n_4-input_1",
+        "from": {
+          "node": "n_2",
+          "output": "output"
+        },
+        "to": {
+          "node": "n_4",
+          "input": "input_1"
+        }
+      },
+      {
+        "id": "n_3-n_4-input_2",
+        "from": {
+          "node": "n_3",
+          "output": "iteration"
+        },
+        "to": {
+          "node": "n_4",
+          "input": "input_2"
+        }
+      }
+    ]
+  },
+  "node_errors": {
+    "n_4": [
+      {
+        "code": "cycle",
+        "message": "Node 'n_4' gets values from the passes of the loops 'n_1' and 'n_3', which are not inside each other, so no pass has all of them: put one loop inside the other by connecting a value of the outer loop's pass to the inner loop, or let 'n_4' read output 'results' of one of the loops instead"
+      }
+    ]
+  },
+  "inside_a_subgraph": {
+    "sub": [
+      {
+        "code": "cycle",
+        "message": "Subgraph 'sub': Node 'n_4' gets values from the passes of the loops 'n_1' and 'n_3', which are not inside each other, so no pass has all of them: put one loop inside the other by connecting a value of the outer loop's pass to the inner loop, or let 'n_4' read output 'results' of one of the loops instead"
+      }
+    ]
+  }
+}

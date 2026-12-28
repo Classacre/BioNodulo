@@ -36,6 +36,10 @@ family share stands in its `adapter.py`. A second step in the same file fails
 - A bypassed step hands on what comes in on its main path
   (`bypass_assignment` in `bionodulo/workflow/ui_nodes.py`). Where that rule
   passes the wrong data on, set `BYPASS = {"output": "input"}`.
+- A step is skipped when a link into it brings nothing. A report that takes several
+  results sets `MADE_FROM_WHAT_ARRIVED = True`: it runs on what came, and has to name
+  what `context.missing_results` lists
+  ([a link that carries nothing](architecture/engine.md#a-link-that-carries-nothing)).
 
 Good steps to copy from: `samtools_family/sort.py`, which builds its arguments,
 and `seqtk_family/subseq.py`, whose tool prints its result.

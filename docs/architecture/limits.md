@@ -7,8 +7,11 @@ plain. When you remove a limit, take its line out; when you find one, write it h
 
 - **Bypass reads declarations, not meaning.** A step whose first required port is not its data path, or whose first output is
   not what the main input turns into, passes the wrong thing on unless its class declares `BYPASS`.
-- A step that two loops side by side both reach goes to the one listed first and gets no value from the other. In rare cases the
-  order of the list also decides whether the workflow is refused.
+- A step that a loop and a Try/Catch side by side both reach goes to the loop and gets no value from the branch; of two
+  Try/Catch nodes side by side it goes to the one listed first. Two loops side by side are refused instead.
+- A report inside a subgraph is made from what is there only when the gap is inside with it. A muted step in front of the subgraph skips
+  the whole subgraph, as it does any step that is no report.
+- A report names no result that is missing because its step failed and the run went on; only the log and the run's details do.
 - A Counter inside a subgraph starts again in every pass, because the state of a loop does not reach into a subgraph.
 - **The check compares the types of a link only where both ends name a kind of data it knows** (`bionodulo/workflow/link_types.py`): an
   annotation in the reads of an aligner is a warning. It says nothing where one end is a plain file, a text or JSON, nor between kinds
@@ -198,12 +201,16 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 **What masking does not reach**
 
 - A tool that prints a password prints it, and a person's own view of a log is not masked.
-- A password typed into a field stays in the stored workflow, in its versions, and in an exported picture or JSON file. The picture draws no value, but the
-  file holds the whole workflow.
+- A password typed into a field stays in the stored workflow, in its versions and in its runs. An exported picture, a JSON file and a share address leave it
+  out ([how](secrets.md#what-leaves-the-app)), but not where neither the catalogue nor a name says that it is one: in a command, a script, a prompt, the body of
+  HTTP Request, a note, or a field with a harmless name. File paths stay in all three. Files that an older version exported keep what they hold.
+- A shared session hands the whole workflow to everybody in it, typed passwords included. The share dialog says so.
+- A value that is no password is asked for again as well when its name says otherwise: a member called `key` in a JSON value, or `db_auth_source` of the Beacon2
+  steps.
+- A password in a parameter that a subgraph brought from an import cannot be typed again in the editor, which has no field for such a parameter.
 - **On the screen** a typed key can still be read in the header and query lists of HTTP Request, in the bulk edit of such lists, in a step whose type is not
   installed here, and in the question for a workflow parameter. Two ordinary inputs are hidden although they hold no secret: `db_auth_source` of the Beacon2
   steps and `secret_key` of Notification.
-- Parameters of a run that hold only `***` are not judged by the engine. `desktop_submit_run` refuses them, except in a dry run.
 
 **A password in a text stays readable** when it has one of these forms. They hold for a shell string and for the text inside one argument.
 

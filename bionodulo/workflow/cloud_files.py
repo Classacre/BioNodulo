@@ -280,7 +280,7 @@ def _mapping(value: Any) -> dict[str, Any]:
 
 
 def _is_off(node: dict[str, Any]) -> bool:
-    return any(bool(node.get(flag)) or node_flag(node, flag) for flag in ("muted", "bypassed"))
+    return node_flag(node, "muted") or node_flag(node, "bypassed")
 
 
 def _steps_sure_to_run(

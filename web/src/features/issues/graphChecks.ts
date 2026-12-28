@@ -15,6 +15,9 @@
 // the step accept. But the field says "Required", and most steps stop at an
 // empty text, so one without a catalogue default is a warning: nobody declared
 // that it may be empty.
+//
+// A password that an export left out reads *** and is asked for again, also in
+// an optional field: the engine refuses it there as well.
 
 import { isFlagOn } from '../../components/canvas/model/nodeFlags';
 import type { InputSpec, NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../../types';
@@ -22,7 +25,7 @@ import { isDrawingOnly } from '../../utils/drawingOnly';
 import { getVisibleInputSpecs } from '../../utils/nodeInputVisibility';
 import { isInlineFileValueSpec, isInteractiveWidgetSpec } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
-import { isBlankValue, requiredParamUnset } from '../../utils/paramValidation';
+import { isBlankValue, LEFT_OUT, requiredParamUnset } from '../../utils/paramValidation';
 import { getInnerWorkflow, getSubgraphPorts } from '../../utils/subgraphView';
 import type { Issue } from './issuesStore';
 
@@ -83,8 +86,22 @@ function nodeProblems(
 ): Issue[] {
   const params = node.params ?? {};
   const issues: Issue[] = [];
-  for (const [key, spec] of Object.entries(getVisibleInputSpecs(meta, params).required)) {
+  const { required, optional } = getVisibleInputSpecs(meta, params);
+  for (const [key, spec] of Object.entries({ ...required, ...optional })) {
     const isLinked = linked.has(`${node.id}:${key}`);
+    if (spec.password && params[key] === LEFT_OUT && !isLinked) {
+      issues.push({
+        id: issueId('value', path, node.id, key),
+        kind: 'value',
+        severity: 'blocker',
+        nodeId: node.id,
+        ...(path.length ? { path: [...path] } : {}),
+        input: key,
+        title: nodeTitleOf(node, meta),
+        message: { key: 'issues.enterAgain', values: { input: paramLabel(key, spec) } },
+      });
+    }
+    if (!(key in required)) continue;
     const unfilled = requiredInputUnfilled(params, key, spec, isLinked, drawnAsPort(meta, key, spec));
     if (!unfilled && !requiredTextEmpty(params, key, spec, isLinked)) continue;
     // A file input with a picker asks for a file; a plain point asks for a link.

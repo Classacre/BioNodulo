@@ -1,21 +1,20 @@
 import '../../styles/ux/export.css';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ObjectInfo, Workflow } from '../../types';
 import {
-  DEFAULT_EXPORT_OPTIONS, downloadExport, EXPORT_SPECS, exportSpec, workflowJson,
+  DEFAULT_EXPORT_OPTIONS, downloadExport, EXPORT_SPECS, exportSpec,
   type ExportFormatId, type ExportOptions, type ReferenceFormat,
 } from '../../features/export/exportSpecs';
 import { useExportPreview } from '../../features/export/useExportPreview';
 import { logError } from '../../state/logging';
-import { hideSecrets } from '../../utils/secretInputs';
 import Dialog from '../ui/Dialog';
 import { Spinner } from '../ui/Spinner';
 import '../../i18n/locales/en-surfaces/exportModal';
 
 interface ExportModalProps {
   workflow: Workflow;
-  /** The node catalogue: the picture names and sizes the nodes as the canvas does. */
+  /** The node catalogue: the picture names and sizes the nodes as the canvas does, and passwords are left out by it. */
   objectInfo?: ObjectInfo;
   /** The workflow was downloaded whole (as JSON, or inside the PNG), so the file can be imported again. */
   onExported?: (workflow: Workflow) => void;
@@ -58,7 +57,7 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
     if (!content || generating) return;
     setDownloadError(null);
     try {
-      downloadExport(spec, content, workflow, options);
+      downloadExport(spec, content, workflow, options, objectInfo ?? {});
       if (spec.wholeWorkflow) onExported?.(workflow);
     } catch (err) {
       logError('exportModal.downloadPng', err);
@@ -67,11 +66,6 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
   };
 
   const text = content?.kind === 'text' ? content.text : null;
-  // The JSON is the one text that holds what was typed into every step; the
-  // conversions take no step with a password or a key.
-  const hiddenText = useMemo(
-    () => (format === 'json' ? workflowJson(hideSecrets(workflow, objectInfo)) : null), [format, workflow, objectInfo]);
-  const shownText = text && (hiddenText ?? text);
   const referencesEmpty = format === 'references' && text === '' && !generating;
   const canDownload = Boolean(content) && !generating && !referencesEmpty;
   // With nothing to show but a refusal or a notice, the panel has no use for its resize grip.
@@ -188,9 +182,8 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
           </div>
         )}
 
-        {shownText && shownText !== text && <p className="export-help">{t('exportModal.secretsHidden')}</p>}
-        {shownText ? (
-          <textarea className="export-text" readOnly value={shownText} aria-label={t('exportModal.contentLabel', { extension })} />
+        {text ? (
+          <textarea className="export-text" readOnly value={text} aria-label={t('exportModal.contentLabel', { extension })} />
         ) : null}
       </div>
     </Dialog>

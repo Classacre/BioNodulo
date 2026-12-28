@@ -415,10 +415,12 @@ def test_muted_and_bypassed_nodes_and_widget_values_satisfy_the_required_check()
     for node in (
         _step("a", ui={"muted": True}),
         _step("a", meta={"bypassed": True}),
-        _step("a", muted=True),
         _step("a", params={"reads": "x.fq"}, widgets={"label": "sample"}),
     ):
         assert validate_workflow({"nodes": [node], "edges": []}, registry).valid, node
+    # The engine runs a step whose flag stands on the node itself, so its check does too.
+    for flag in ("muted", "bypassed"):
+        assert not validate_workflow({"nodes": [_step("a", **{flag: True})], "edges": []}, registry).valid, flag
 
 
 def test_two_ids_of_one_level_that_are_equal_after_case_folding_are_refused() -> None:

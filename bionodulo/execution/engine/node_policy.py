@@ -262,7 +262,12 @@ def routes_flow(node_class: Any) -> bool:
 
 
 def allows_inactive_inputs(node_class: Any) -> bool:
-    return bool(getattr(node_class, "ALLOW_INACTIVE_INPUTS", False))
+    return bool(getattr(node_class, "ALLOW_INACTIVE_INPUTS", False)) or made_from_what_arrived(node_class)
+
+
+def made_from_what_arrived(node_class: Any) -> bool:
+    """Whether the node is a report: it is made from the results that did arrive, and is told which are missing."""
+    return bool(getattr(node_class, "MADE_FROM_WHAT_ARRIVED", False))
 
 
 def upstream_node_ids(node_id: str, upstream_of: dict[str, list[str]]) -> set[str]:

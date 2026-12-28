@@ -43,6 +43,8 @@ class MultiQCNode(CommandNode):
     SEARCH_ALIASES = ["multiqc", "aggregate qc", "report", "summary"]
     RETURN_TYPES = ("MULTIQC_REPORT", "DIRECTORY")
     RETURN_NAMES = ("report", "data_dir")
+    # Runs on the results that did arrive; its page is its own, so the log and the run's details name what is missing.
+    MADE_FROM_WHAT_ARRIVED = True
     REQUIRED_EXECUTABLES = ["multiqc"]
     REQUIRED_CONDA_PACKAGES = ["multiqc"]
     DOCUMENTATION_URL = "https://docs.seqera.io/multiqc/getting_started/running_multiqc/"

@@ -23,6 +23,7 @@ from bionodulo.execution.subprocess_runner import display_command, run_subproces
 
 if TYPE_CHECKING:
     from bionodulo.execution.engine.made_from import FilesRead, FilledIn
+    from bionodulo.execution.engine.mute_bypass import MissingResult
     from bionodulo.execution.known_credentials import TypedCredentials
 
 
@@ -66,6 +67,8 @@ class ExecutionContext:
             the run saves no checkpoint.
         made_from: For a step that saves a checkpoint, what the value it saves
             was made from (:func:`~bionodulo.execution.engine.resume_check.record_of`).
+        missing_results: For a report, the links into it that brought nothing
+            (:func:`~bionodulo.execution.engine.mute_bypass.missing_results`).
         commands_running: How many commands of this node run now, in whatever
             task it started them: a stopped run lets them end before the node.
     """
@@ -94,6 +97,7 @@ class ExecutionContext:
     inside: dict[str, Any] = field(default_factory=dict, repr=False)
     files_read: FilesRead | None = field(default=None, repr=False)
     made_from: Callable[[], dict[str, Any]] | None = field(default=None, repr=False)
+    missing_results: list[MissingResult] = field(default_factory=list, repr=False)
     commands_running: int = field(default=0, repr=False)
 
     # Mutable state set during execution

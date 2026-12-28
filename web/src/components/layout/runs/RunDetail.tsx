@@ -188,6 +188,17 @@ export default function RunDetail({ run, id, names, objectInfo, outputFolder, t,
         </ul>
       )}
 
+      {detail && detail.missing.length > 0 && (
+        <ul className="run-detail-warnings" aria-label={t('runDetail.missingLabel')}>
+          {detail.missing.map(({ nodeId, message }) => (
+            <li key={`${nodeId}\n${message}`} className="run-detail-warning">
+              <Icon name="warning" size={12} />
+              <span>{titleOf(nodeId)}: {message}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {files.length > 0 && (
         <dl className="run-detail-outputs" aria-label={t('runDetail.outputsLabel')}>
           {files.map(({ nodeId, files: left }) => (

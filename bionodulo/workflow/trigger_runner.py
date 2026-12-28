@@ -33,7 +33,11 @@ class WorkflowTriggerRunner:
         self.run_id_factory = run_id_factory or self._default_run_id
 
     async def evaluate(self, *, now: str | datetime | None = None, submit_runs: bool = False) -> dict[str, Any]:
-        """Return due trigger state and optionally submit embedded workflows."""
+        """Return due trigger state and optionally submit embedded workflows.
+
+        A due trigger that nobody has confirmed is listed as skipped and left
+        as it is, so it is still due when somebody confirms it.
+        """
         due_schedule_triggers = WorkflowTriggerNode.due_schedule_triggers(self.trigger_dir, now=now)
         due_file_watch_triggers = WorkflowTriggerNode.due_file_watch_triggers(self.trigger_dir)
         submitted_runs: list[dict[str, Any]] = []
@@ -165,7 +169,12 @@ class WorkflowTriggerRunner:
         due_marker = str(submission.get("due_at") or _trigger_due_marker(trigger))
         if not due_marker:
             raise ValueError("schedule trigger is missing next_run_at_utc")
-        persisted = _read_workflow_trigger_file(Path(trigger_file))
+        with WorkflowTriggerNode.RECORDS_LOCK:
+            WorkflowTriggerRunner._advance_schedule_record(Path(trigger_file), trigger, due_marker)
+
+    @staticmethod
+    def _advance_schedule_record(trigger_file: Path, trigger: dict[str, Any], due_marker: str) -> None:
+        persisted = read_trigger_record(trigger_file)
         if persisted.get("trigger_type") != "schedule":
             return
 
@@ -190,7 +199,7 @@ class WorkflowTriggerRunner:
         persisted["next_run_at_utc"] = next_run_utc.isoformat()
         persisted["seconds_until_next_run"] = int((next_run_utc - datetime.now(timezone.utc)).total_seconds())
         persisted["last_advanced_at"] = datetime.now(timezone.utc).isoformat()
-        Path(trigger_file).write_text(json.dumps(persisted, indent=2, sort_keys=True, default=str), encoding="utf-8")
+        _write_trigger_record(trigger_file, persisted)
 
     @staticmethod
     def _advance_file_watch_baseline(trigger: dict[str, Any]) -> None:
@@ -198,13 +207,17 @@ class WorkflowTriggerRunner:
         if not trigger_file:
             return
         path = Path(str(trigger.get("watch_path", "") or ""))
-        persisted = _read_workflow_trigger_file(Path(trigger_file))
-        persisted["baseline_snapshot"] = WorkflowTriggerNode._file_watch_snapshot(path) if path.exists() else {}
-        persisted["baseline_updated_at"] = datetime.now(timezone.utc).isoformat()
-        Path(trigger_file).write_text(json.dumps(persisted, indent=2, sort_keys=True, default=str), encoding="utf-8")
+        with WorkflowTriggerNode.RECORDS_LOCK:
+            persisted = read_trigger_record(Path(trigger_file))
+            persisted["baseline_snapshot"] = WorkflowTriggerNode._file_watch_snapshot(path) if path.exists() else {}
+            persisted["baseline_updated_at"] = datetime.now(timezone.utc).isoformat()
+            _write_trigger_record(Path(trigger_file), persisted)
 
     async def submit_due_trigger(self, trigger: dict[str, Any]) -> dict[str, Any]:
         """Submit one due trigger to the queue, idempotent for the same due marker.
+
+        One that no person has confirmed as it is now starts nothing: a run may
+        have left it, also one of a workflow that somebody else wrote.
 
         The embedded workflow passes the check of ``POST /api/runs`` first, with
         the engine of the queue. One it refuses is reported as skipped with the
@@ -212,6 +225,14 @@ class WorkflowTriggerRunner:
         """
         trigger_file = str(trigger.get("trigger_file", ""))
         due_marker = _trigger_due_marker(trigger)
+        if not WorkflowTriggerNode.is_confirmed(Path(trigger_file).name, trigger):
+            return {
+                "trigger_file": trigger_file,
+                "target_workflow": str(trigger.get("target_workflow") or ""),
+                "status": "skipped",
+                "reason": "not_confirmed",
+                "due_at": due_marker,
+            }
         if due_marker and trigger.get("last_submitted_due_at") == due_marker:
             return {
                 "trigger_file": trigger_file,
@@ -281,25 +302,65 @@ class WorkflowTriggerRunner:
 
     @staticmethod
     def _persist_submission(trigger_file: Path, due_marker: str, run_id: str) -> None:
-        try:
-            persisted = _read_workflow_trigger_file(trigger_file)
-        except ValueError:
-            return
-        submitted_ids = persisted.get("submitted_run_ids", [])
-        if not isinstance(submitted_ids, list):
-            submitted_ids = []
-        persisted["submitted_run_ids"] = [*submitted_ids, run_id]
-        persisted["last_submitted_due_at"] = due_marker
-        persisted["last_submitted_run_id"] = run_id
-        persisted["last_submitted_at"] = datetime.now(timezone.utc).isoformat()
-        trigger_file.write_text(json.dumps(persisted, indent=2, sort_keys=True, default=str), encoding="utf-8")
+        with WorkflowTriggerNode.RECORDS_LOCK:
+            try:
+                persisted = read_trigger_record(trigger_file)
+            except (OSError, ValueError):  # Removed or damaged since: the run is in the queue all the same.
+                return
+            submitted_ids = persisted.get("submitted_run_ids", [])
+            if not isinstance(submitted_ids, list):
+                submitted_ids = []
+            persisted["submitted_run_ids"] = [*submitted_ids, run_id]
+            persisted["last_submitted_due_at"] = due_marker
+            persisted["last_submitted_run_id"] = run_id
+            persisted["last_submitted_at"] = datetime.now(timezone.utc).isoformat()
+            _write_trigger_record(trigger_file, persisted)
 
     @staticmethod
     def _default_run_id(workflow: dict[str, Any], trigger: dict[str, Any]) -> str:
         return new_run_id(str(workflow.get("name") or trigger.get("target_workflow") or "triggered_workflow"))
 
 
-def _read_workflow_trigger_file(path: Path) -> dict[str, Any]:
+class TriggerChangedError(ValueError):
+    """The record is not the one the person looked at."""
+
+
+def shown_trigger(record: dict[str, Any]) -> dict[str, Any]:
+    """*record* as the panel gets it: without secrets, by its *name*, and whether it is *confirmed* as it is now.
+
+    *fingerprint* goes back with a confirmation, so that it holds for what was shown.
+    """
+    name = Path(str(record.get("trigger_file", ""))).name
+    return {
+        **redact_tree(record),
+        "name": name,
+        "confirmed": WorkflowTriggerNode.is_confirmed(name, record),
+        "fingerprint": WorkflowTriggerNode.fingerprint(name, record),
+    }
+
+
+def confirm_trigger(trigger_file: Path, fingerprint: str) -> dict[str, Any]:
+    """Confirm the record *trigger_file* if it still is the one of *fingerprint*, and return it."""
+    with WorkflowTriggerNode.RECORDS_LOCK:
+        record = read_trigger_record(trigger_file)
+        if fingerprint != WorkflowTriggerNode.fingerprint(trigger_file.name, record):
+            raise TriggerChangedError("A run has changed this trigger since the list was read. Look at it again.")
+        record["confirmed"] = fingerprint
+        _write_trigger_record(trigger_file, record)
+    return record
+
+
+def remove_trigger(trigger_file: Path) -> None:
+    """Delete the one record; the runs it started stay."""
+    with WorkflowTriggerNode.RECORDS_LOCK:
+        trigger_file.unlink()
+
+
+def _write_trigger_record(path: Path, record: dict[str, Any]) -> None:
+    path.write_text(json.dumps(record, indent=2, sort_keys=True, default=str), encoding="utf-8")
+
+
+def read_trigger_record(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
