@@ -407,6 +407,11 @@ def _trees(folder: Path, **settings: Any) -> dict[str, Any]:
     return {"tree_files": "\n".join(str(folder / name) for name in trees), **settings}
 
 
+def _profile(folder: Path, *behind_the_tax_id: str) -> dict[str, Any]:
+    (folder / "profile.tsv").write_text("\t".join(["g__A|s__b", "2|9", *behind_the_tax_id]) + "\n", encoding="utf-8")
+    return {"taxonomic_profile": str(folder / "profile.tsv")}
+
+
 def _table(folder: Path, name: str, content: bytes) -> dict[str, Any]:
     (folder / name).write_bytes(content)
     return {"input": str(folder / name)}
@@ -430,6 +435,11 @@ LOOKS_INTO_FILES: dict[str, list[tuple[Callable[[Path], dict[str, Any]], bool]]]
     "taxonkit_lineage": [
         (lambda folder: _table(folder, "ids.txt", b"9606\n"), False),
         (lambda folder: _table(folder, "ids.gz", gzip.compress(b"9606\n")), True),
+    ],
+    # HUMAnN misreads the second one: its lines end with the abundance.
+    "humann": [
+        (lambda folder: _profile(folder, "65.2", ""), False),
+        (lambda folder: _profile(folder, "65.2"), True),
     ],
     # Not into a file: an empty type used to be sent as protein.
     "rapidnj": [
