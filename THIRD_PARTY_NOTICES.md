@@ -1,6 +1,7 @@
 # Third-party notices
 
-BioNodulo is distributed under the [GNU General Public License v3](LICENSE).
+BioNodulo is distributed under the [GNU General Public License v3](LICENSE), except for
+`contract/` and `bionodulo/contract/`, which are under the [MIT License](contract/LICENSE).
 Components of others keep their own license terms; BioNodulo does not relicense
 them.
 

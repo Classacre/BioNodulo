@@ -173,6 +173,16 @@ export function underTodaysNames<T extends Graph>(
   return { ...graph, nodes, edges };
 }
 
+let catalogue: ObjectInfo = {};
+let known: () => void = () => {};
+/** Settled once the first catalogue has told the older names. */
+export const olderInputsKnown = new Promise<void>(resolve => { known = resolve; });
+
+/** What a run was sent, under the names an open tab holds it by, to compare the two: nobody is told of two values. */
+export function withTodaysNames<T extends Graph>(graph: T): T {
+  return underTodaysNames(graph, catalogue);
+}
+
 /** Takes the older names from the catalogue; `again` brings the workflows that are open already up to date. */
 export function learnOlderInputs(objectInfo: ObjectInfo, again: () => void): void {
   setOlderInputs(workflow => {
@@ -185,4 +195,6 @@ export function learnOlderInputs(objectInfo: ObjectInfo, again: () => void): voi
     return settled;
   });
   again();
+  catalogue = objectInfo;
+  known();
 }

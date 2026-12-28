@@ -349,6 +349,7 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - A drop takes up to 10 files of 20 MB each.
 - A window shows the first 512 KB of a result, and of a table at most 1,000 rows. A PDF and a packed file are not shown in it, and a folder is only named.
 - A result is not called outdated when a workflow parameter was changed after the run, or a file that a step reads.
+- After a reload, a preview says "not checked" when the record of its run is gone or holds a link the editor cannot read. Another run of the step settles it.
 - A pinned step does not make room for the results of the step above it, and a step added from the library or by a drop while others stand lower
   can move down a little to stay clear of them.
 

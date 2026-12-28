@@ -4,7 +4,7 @@
 // chip that opens it. Only the node's LATEST run may supply a preview (see
 // deriveLatestPreviews), so a running or failed rerun cannot be mistaken for
 // evidence produced by an earlier successful run; one from before the last
-// change to the workflow says so.
+// change to the workflow says so, and so does one that cannot be compared with it.
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
@@ -13,6 +13,7 @@ import { nodePreviewsAtom } from '../../state/nodePreviews';
 import { htmlPreviewStateAtom } from '../../state/lightboxAtoms';
 import { useOpenResult } from '../../features/runFeedback/openResult';
 import { classifyOutput, fileName, nodeResultAtomFamily, stalePreviewsAtom } from '../../features/runFeedback/runResults';
+import { uncheckedPreviewsAtom } from '../../features/runs/previewRecords';
 import {
   isHeadPage,
   isRawText,
@@ -23,6 +24,7 @@ import {
 } from '../../utils/nodePreview';
 import Icon from '../ui/Icon';
 import '../../i18n/locales/en-surfaces/canvas';
+import '../../i18n/locales/en-surfaces/runFeedback';
 
 type Start = typeof import('./previewStart');
 
@@ -50,7 +52,7 @@ function usePreviewStart(src: string, kind: 'table' | 'text' | 'page' | null): P
   return start?.src === src ? start : null;
 }
 
-function NodePreviewBody({ preview, stale }: { preview: NodePreviewRef; stale: boolean }) {
+function NodePreviewBody({ preview, stale, unchecked }: { preview: NodePreviewRef; stale: boolean; unchecked: boolean }) {
   const { t } = useTranslation();
   const openResult = useOpenResult();
   const openPage = useSetAtom(htmlPreviewStateAtom);
@@ -76,7 +78,7 @@ function NodePreviewBody({ preview, stale }: { preview: NodePreviewRef; stale: b
   };
 
   return (
-    <div className="bio-node-preview nodrag" data-preview-kind={kind} data-stale={stale || undefined}>
+    <div className="bio-node-preview nodrag" data-preview-kind={kind} data-stale={stale || undefined} data-unchecked={unchecked || undefined}>
       <div className="bio-node-preview-bar">
         <button
           type="button"
@@ -89,6 +91,7 @@ function NodePreviewBody({ preview, stale }: { preview: NodePreviewRef; stale: b
           <span className="bio-node-preview-name" title={preview.path}>{filename}</span>
         </button>
         {stale && <span className="bio-node-preview-stale" title={t('runFeedback.staleTitle')}>{t('runFeedback.staleTag')}</span>}
+        {unchecked && <span className="bio-node-preview-stale" title={t('runFeedback.uncheckedTitle')}>{t('runFeedback.uncheckedTag')}</span>}
         <button
           type="button"
           className="bio-node-preview-open nodrag"
@@ -119,8 +122,9 @@ function NodePreview({ nodeId }: { nodeId: string }) {
     [nodeId],
   ));
   const stale = useAtomValue(useMemo(() => selectAtom(stalePreviewsAtom, nodes => nodes.has(nodeId)), [nodeId]));
+  const unchecked = useAtomValue(useMemo(() => selectAtom(uncheckedPreviewsAtom, nodes => nodes.has(nodeId)), [nodeId]));
   if (!preview) return null;
-  return <NodePreviewBody preview={preview} stale={stale} />;
+  return <NodePreviewBody preview={preview} stale={stale} unchecked={unchecked && !stale} />;
 }
 
 export default memo(NodePreview);

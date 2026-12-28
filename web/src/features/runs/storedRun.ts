@@ -6,12 +6,11 @@
 import { getDefaultStore } from 'jotai';
 import { ApiError, apiGet } from '../../api/client';
 import { canvasRunAtom, capNodeOutputs, getRuns, isActiveRun, isCloudRun, normalizeNodeStatus, normalizeNodeStatuses, setRuns, updateRun } from '../../state/runs';
-import { logError } from '../../state/logging';
-import type { NodeOutputValue, NodeStatus, RunRecord, Workflow } from '../../types';
-import { withReadableLinks } from '../../utils/workflowEdges';
+import { nodePreviewsAtom } from '../../state/nodePreviews';
+import type { NodeOutputValue, NodeStatus, RunRecord } from '../../types';
 import { runFeedback } from '../runFeedback/runFeedback';
-import { workflowLinksHashes, workflowParamsHashes } from '../runFeedback/runResults';
 import { runOutcome, type RunOutcome } from './bindRunEvents';
+import { askedRecords, askForMissingAgain, completePreviewRuns, fingerprints, missingRecords, onlyFingerprints, takeFingerprints } from './previewRecords';
 import { loadRunLog, LOG_TAIL_LINES } from './runLogs';
 
 type Stored = Record<string, unknown>;
@@ -63,27 +62,6 @@ function recordedNodes(data: Stored): { nodes: Map<string, NodeStatus>; outputs:
 }
 
 /**
- * The fingerprints a run submitted before the page was loaded lost: the record
- * holds the workflow it ran, as it was sent, so its links can be in any form
- * the engine reads. Where one of them cannot be read, nothing is said about
- * the links. What the run did is told in any case, also without fingerprints.
- */
-function fingerprints(data: Stored): Pick<RunRecord, 'node_params_hash' | 'node_links_hash'> {
-  const stored = data.workflow as Workflow | null | undefined;
-  if (!Array.isArray(stored?.nodes)) return { node_params_hash: undefined };
-  try {
-    const { workflow, dropped } = withReadableLinks(stored);
-    return {
-      node_params_hash: workflowParamsHashes(workflow),
-      ...(Array.isArray(stored.edges) && dropped === 0 && { node_links_hash: workflowLinksHashes(workflow) }),
-    };
-  } catch (error) {
-    logError('run.fingerprints', error);
-    return { node_params_hash: undefined };
-  }
-}
-
-/**
  * Brings the run's record up to what the engine stored. A step the editor saw
  * running and the record of the ended run leaves out ended with the run; one
  * the record still calls running is finishing in a run that was stopped.
@@ -100,6 +78,7 @@ function applyStoredRun(
     }
   }
   const result = data.result as Stored | null | undefined;
+  onlyFingerprints.delete(runId);
   updateRun(runId, {
     status,
     ...(ended ? { end_time: ended.at } : {}),
@@ -180,9 +159,6 @@ export function readClearedQueue(): void {
   for (const runId of runIds) void readRun(runId, { cleared: true });
 }
 
-// Asked once per run and snapshot: what the engine stored of a run does not change.
-const shown = new Set<string>();
-
 /**
  * The run the canvas shows, when it was submitted before this page was
  * loaded: its outputs, and the parameters it ran with, are only in its
@@ -190,28 +166,39 @@ const shown = new Set<string>();
  */
 async function completeShownRun(): Promise<void> {
   const run = store.get(canvasRunAtom);
-  if (!run || run.options?.cloud === true || run.node_params_hash || shown.has(run.run_id)) return;
+  if (!run || run.options?.cloud === true || askedRecords.get(run.run_id) === 'whole') return;
   const runId = run.run_id;
-  shown.add(runId);
+  if (run.node_params_hash && !onlyFingerprints.has(runId)) return;
+  askedRecords.set(runId, 'whole');
   try {
     const data = await apiGet<Stored | null>(`/api/runs/${encodeURIComponent(runId)}`);
-    // Deleted from the list, or ended, while the answer was on its way: the end reads the record itself.
+    // Deleted from the list while the answer was on its way.
     const now = storedRunOf(runId);
-    if (!data || !now || now.status !== run.status) return;
-    applyStoredRun(runId, data, now.status);
+    if (!data || !now) return;
+    // It started or ended meanwhile, and its end reads the record itself; what it was made with stays true.
+    if (now.status === run.status) applyStoredRun(runId, data, now.status);
+    else {
+      missingRecords.add(runId);
+      await takeFingerprints(runId, data);
+    }
   } catch {
     // The statuses are there; the outputs stay unknown.
+    missingRecords.add(runId);
   }
 }
 
 let watching = false;
 
-/** Completes the run on the canvas now and whenever another one takes its place. */
+/** Completes the run on the canvas, and those its previews come from, now and whenever others take their place. */
 export function completeShownRuns(): void {
-  shown.clear();
-  if (!watching) store.sub(canvasRunAtom, () => { void completeShownRun(); });
+  askForMissingAgain();
+  if (!watching) {
+    store.sub(canvasRunAtom, () => { void completeShownRun(); });
+    store.sub(nodePreviewsAtom, completePreviewRuns);
+  }
   watching = true;
   void completeShownRun();
+  completePreviewRuns();
 }
 
 /** Lets the message of a run the snapshot listed go on from where the run is now. */

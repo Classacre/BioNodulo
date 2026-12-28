@@ -13,5 +13,7 @@ export default addSurfaceStrings({
     openPreview: 'Open preview of {{path}}',
     more_one: '+{{count}} more',
     more_other: '+{{count}} more',
+    uncheckedTag: 'not checked',
+    uncheckedTitle: 'The editor cannot tell whether this was made before your last change. Run again to be sure.',
   },
 });

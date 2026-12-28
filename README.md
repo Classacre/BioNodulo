@@ -124,5 +124,7 @@ repository `bionodulo-website`.
 
 ## License
 
-[GNU General Public License v3](LICENSE). Tools, datasets, models and services of
-others keep their own terms; see [Third-party notices](THIRD_PARTY_NOTICES.md).
+[GNU General Public License v3](LICENSE), except for the two folders of the contract that
+the app shares with the website: `contract/` and `bionodulo/contract/` are under the
+[MIT License](contract/LICENSE). Tools, datasets, models and services of others keep their
+own terms; see [Third-party notices](THIRD_PARTY_NOTICES.md).
