@@ -201,7 +201,8 @@ function tabActions(open: Workflow[]) {
   return { actions: result.current, closeTabs };
 }
 
-const savedMessages = () => getNotificationsSnapshot().filter(({ title }) => title.startsWith(i18n.t('workflowTabs.savedCopy', { name: '' })))
+const savedMessages = () => getNotificationsSnapshot()
+  .filter(({ title }) => typeof title === 'string' && title.startsWith(i18n.t('workflowTabs.savedCopy', { name: '' })))
   .map(({ message }) => message);
 
 describe('what a person is told about the copy', () => {
