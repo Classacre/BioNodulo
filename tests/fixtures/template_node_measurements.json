@@ -596,7 +596,7 @@
   "metagenomics_pipeline.json": {
     "note_metagenomics_pipeline": {
       "width": 260,
-      "height": 406
+      "height": 424
     },
     "reads_001": {
       "width": 220,
