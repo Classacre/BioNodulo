@@ -3121,6 +3121,8 @@ const es = {
     cachedTitle: 'Reutilizado de una ejecución anterior',
     staleTag: 'antiguo',
     staleTitle: 'Hecho antes de su último cambio. Ejecute de nuevo para actualizarlo.',
+    uncheckedTag: 'sin comprobar',
+    uncheckedTitle: 'El editor no puede saber si se hizo antes de su último cambio. Ejecute de nuevo para asegurarse.',
     skippedTag: 'omitido',
     skippedTitle: 'Omitido',
     skippedUpstream: 'No se ejecutó porque {{node}} falló',
