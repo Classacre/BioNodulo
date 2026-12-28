@@ -8,4 +8,7 @@ Schema bundle, TypeScript declarations and one example document per model
 
 Nothing in this package imports the rest of ``bionodulo``, so the cloud worker,
 the desktop bundle and small tools can import it on its own.
+
+This package and the exported files are under the MIT License (``LICENSE`` in
+this folder and in ``contract/``); the rest of BioNodulo is under the GPL-3.0.
 """
