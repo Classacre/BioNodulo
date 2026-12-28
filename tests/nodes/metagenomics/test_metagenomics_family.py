@@ -51,7 +51,7 @@ PINNED = {
         "tag": "v3.9",
         "commit": "9c6dfef873837c0ed281e1093718769d1aea98c9",
         "package": "humann",
-        "extra_packages": ("python",),
+        "extra_packages": ("python", "metaphlan", "setuptools"),
         "executable": "humann",
     },
     KronaTaxonomyNode: {
@@ -135,7 +135,7 @@ def test_source_and_package_contracts_are_exactly_pinned(
     assert node.UPSTREAM_TAG == expected["tag"]
     assert node.GIT_COMMIT == expected["commit"]
     # `extra_packages` covers a node that must pin a transitive dependency its
-    # own conda package under-declares (humann/python -- see PACKAGE_MIN_VERSIONS).
+    # own conda package under-declares (humann -- see the comment in the step).
     assert node.REQUIRED_CONDA_PACKAGES == [
         expected["package"],
         *expected.get("extra_packages", ()),
@@ -381,12 +381,6 @@ def test_humann_argv_requires_upstream_taxonomy_and_both_reference_databases() -
         "1",
         "--taxonomic-profile",
         "profile.tsv",
-        # Against the tool's intent, and only until the humann environment pins
-        # a MetaPhlAn whose `--version` last line HUMAnN can parse: without the
-        # flag every run aborts at startup. The flag makes the required profile
-        # and --prescreen-threshold inert (N1096); the node's own comment says
-        # what has to happen before it goes.
-        "--bypass-prescreen",
         "--nucleotide-database",
         "/db/chocophlan",
         "--protein-database",
