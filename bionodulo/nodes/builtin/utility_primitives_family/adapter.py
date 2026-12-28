@@ -89,7 +89,7 @@ class StringPrimitiveNode(UtilityPrimitiveContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "value": ("STRING", {"default": "", "multiline": True, "description": "String value"}),
+                "value": ("STRING", {"default": "", "may_be_empty": True, "multiline": True, "description": "String value"}),
             },
             "optional": {},
             "hidden": {},

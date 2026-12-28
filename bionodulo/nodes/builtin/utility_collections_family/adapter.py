@@ -231,7 +231,7 @@ class _StringOperationsContract(UtilityCollectionsNode):
                     operations,
                     {"default": "concat", "description": "String operation"},
                 ),
-                "string": ("STRING", {"default": "", "multiline": True, "description": "Primary string"}),
+                "string": ("STRING", {"default": "", "may_be_empty": True, "multiline": True, "description": "Primary string"}),
             },
             "optional": {
                 "string_b": ("STRING", {"default": "", "description": "Text to add for concat; for contains, startswith and endswith the text to look for when their own input is empty"}),
@@ -360,7 +360,7 @@ class _RegexExtractContract(UtilityCollectionsNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "text": ("STRING", {"default": "", "multiline": True, "description": "Text to search"}),
+                "text": ("STRING", {"default": "", "may_be_empty": True, "multiline": True, "description": "Text to search"}),
                 "pattern": ("STRING", {"default": "", "description": "Regular expression pattern"}),
             },
             "optional": {
@@ -409,7 +409,7 @@ class _TextTemplateContract(UtilityCollectionsNode):
             "required": {
                 "template": (
                     "STRING",
-                    {"default": "", "multiline": True, "description": "Template using $name or ${name} placeholders"},
+                    {"default": "", "may_be_empty": True, "multiline": True, "description": "Template using $name or ${name} placeholders"},
                 ),
                 "variables": (
                     "STRING",
@@ -455,7 +455,7 @@ class _ListOperationsContract(UtilityCollectionsNode):
                 ),
                 "items": (
                     "STRING",
-                    {"default": "", "multiline": True, "description": "JSON list, comma text, or newline text"},
+                    {"default": "", "may_be_empty": True, "multiline": True, "description": "JSON list, comma text, or newline text"},
                 ),
             },
             "optional": {

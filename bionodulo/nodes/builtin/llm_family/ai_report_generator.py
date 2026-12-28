@@ -40,6 +40,7 @@ class AIReportGeneratorNode(LiteLLMNode):
                     "STRING",
                     {
                         "default": "",
+                        "may_be_empty": True,
                         "multiline": True,
                         "description": "Analysis results to interpret. Only the first 8000 characters are sent",
                     },

@@ -2024,7 +2024,7 @@ class CacheControlNode(WorkflowEnhancementContract):
         return {
             "required": {
                 "input": ("ANY", {"description": "Data to cache and pass through"}),
-                "cache_key": ("STRING", {"default": "", "description": "Explicit cache key; auto-hash when empty"}),
+                "cache_key": ("STRING", {"default": "", "may_be_empty": True, "description": "Explicit cache key; auto-hash when empty"}),
             },
             "optional": {
                 "ttl_seconds": ("INT", {"default": 0, "min": 0}),

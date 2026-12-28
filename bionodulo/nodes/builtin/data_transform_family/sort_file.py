@@ -54,7 +54,7 @@ class SortFileNode(PythonDataTransformNode):
                 ),
                 "sort_column": (
                     "STRING",
-                    {"default": "", "description": "Column name or zero-based index; comma-separated"},
+                    {"default": "", "may_be_empty": True, "description": "Column name or zero-based index; comma-separated"},
                 ),
             },
             "optional": {

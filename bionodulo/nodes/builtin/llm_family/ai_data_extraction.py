@@ -52,6 +52,7 @@ class AIDataExtractionNode(LiteLLMNode):
                     "STRING",
                     {
                         "default": "",
+                        "may_be_empty": True,
                         "multiline": True,
                         "description": "Unstructured text to extract entities from",
                     },

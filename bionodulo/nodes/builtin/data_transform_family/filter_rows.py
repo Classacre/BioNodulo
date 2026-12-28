@@ -101,7 +101,7 @@ class FilterRowsNode(PythonDataTransformNode):
                 "table": ("FILE", {"description": f"CSV or TSV table with a header row. {COMMENT_LINES}"}),
                 "column": ("STRING", {"description": "Column to test"}),
                 "operator": (list(FILTER_OPERATORS), {"default": "equals"}),
-                "value": ("STRING", {"default": "", "description": "Comparison value"}),
+                "value": ("STRING", {"default": "", "may_be_empty": True, "description": "Comparison value"}),
             },
             "optional": {
                 "delimiter": (list(DELIMITER_MODES), {"default": "auto"}),
