@@ -6,7 +6,7 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from bionodulo.nodes.builtin import _bitmap_font as font
+from bionodulo.nodes.builtin.visualization_family import bitmap_font as font
 
 INK = (17, 24, 39)
 GREY = (51, 65, 85)

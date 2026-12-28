@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Write the letters of the chart pictures: ``bionodulo/nodes/builtin/_chart_letters.py``.
+"""Write the letters of the chart pictures: ``bionodulo/nodes/builtin/visualization_family/chart_letters.py``.
 
 The charts draw their PNG without an imaging library, because the environments that run them have none.
 This script, which needs Pillow, draws each letter once at a large size from DejaVu Sans, and
-``_bitmap_font.py`` makes it as small as a chart needs it.
+``bitmap_font.py`` makes it as small as a chart needs it.
 
 Run it again only for another font or more letters. The font is DejaVu Sans 2.37
 (https://dejavu-fonts.github.io), with the sha256 below; it is not in the repository.
@@ -21,7 +21,8 @@ import zlib
 from pathlib import Path
 
 FONT_SHA256 = "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954"
-OUTPUT = Path(__file__).resolve().parent.parent / "bionodulo" / "nodes" / "builtin" / "_chart_letters.py"
+FAMILY = Path(__file__).resolve().parent.parent / "bionodulo" / "nodes" / "builtin" / "visualization_family"
+OUTPUT = FAMILY / "chart_letters.py"
 EM = 64
 ASCENT = 62
 DESCENT = 16

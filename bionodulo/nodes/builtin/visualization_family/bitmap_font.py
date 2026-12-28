@@ -2,7 +2,7 @@
 
 The chart renderers put their pixels into an RGB ``bytearray`` themselves, because the environments that run
 them (the desktop app, the cloud worker, the hosted editor) have no imaging library. This module writes text
-into such a buffer. It knows the Latin, Greek and Cyrillic letters of ``_chart_letters.py`` and draws them at any
+into such a buffer. It knows the Latin, Greek and Cyrillic letters of ``chart_letters.py`` and draws them at any
 size, with soft edges. A letter it does not know is written as its code, ``[U+4E2D]``, so that two different
 names never look the same.
 
@@ -19,7 +19,7 @@ import zlib
 from functools import lru_cache
 from itertools import accumulate
 
-from bionodulo.nodes.builtin._chart_letters import ASCENT, CAPITAL, DESCENT, EM, LETTERS, PACKED
+from bionodulo.nodes.builtin.visualization_family.chart_letters import ASCENT, CAPITAL, DESCENT, EM, LETTERS, PACKED
 
 #: Text below this size cannot be read.
 SMALLEST = 9

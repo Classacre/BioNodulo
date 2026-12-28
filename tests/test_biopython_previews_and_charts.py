@@ -7,7 +7,7 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from bionodulo.nodes.builtin import _bitmap_font as font
+from bionodulo.nodes.builtin.visualization_family import bitmap_font as font
 from bionodulo.nodes.builtin.biopython_family.sequence_stats import SequenceStatsNode
 from bionodulo.nodes.builtin.utils import TextPreviewNode
 from bionodulo.nodes.builtin.visualization_family.bar_chart import BarChartNode

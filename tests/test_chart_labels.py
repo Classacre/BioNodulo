@@ -14,7 +14,7 @@ from typing import NamedTuple
 import pytest
 
 from bionodulo.execution.engine.inputs import with_defaults
-from bionodulo.nodes.builtin import _bitmap_font as font
+from bionodulo.nodes.builtin.visualization_family import bitmap_font as font
 from tests.support.builtin_registry import builtin_node_class
 
 NAMES = ["Trp53", "γ-Tub", "Crème"]
