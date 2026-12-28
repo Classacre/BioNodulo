@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 
 import pytest
 
 from bionodulo.nodes.builtin.visualization_family.adapter import _read_bar_rows
-from tests.support.templates import assert_graph, assert_output_rules, load_template, param_of
+from tests.support.builtin_registry import builtin_node_class
+from tests.support.templates import assert_graph, assert_output_rules, load_template, nodes_by_id, param_of
 
 NAME = "metagenomics_pipeline"
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 NODES = {
     "humann_reads_001": "input_file",
@@ -100,7 +104,7 @@ def test_each_stage_checks_what_it_was_given_and_made() -> None:
 # HUMAnN's taxonomic profile deliberately does not come from metaphlan_001: HUMAnN
 # 3.9 accepts only a profile made with the MetaPhlAn database v3 or vJun23, and the
 # MetaPhlAn branch here runs the vJan21 toy database (the real vJun23 index is about
-# 20 GB). The wiring table above holds HUMAnN to its own v3-era profile.
+# 20 GB). The wiring table above holds HUMAnN to its own profile, made with v3.
 def test_the_charts_read_the_columns_their_tables_have() -> None:
     workflow = load_template(NAME)
 
@@ -111,6 +115,47 @@ def test_the_charts_read_the_columns_their_tables_have() -> None:
     ):
         assert param_of(workflow, node_id, "x_column") == category, node_id
         assert param_of(workflow, node_id, "y_column") == value, node_id
+
+
+def _species_of_profile(profile: str) -> dict[str, float]:
+    """The abundance of each species, named as in the file names of a ChocoPhlAn database.
+
+    HUMAnN takes the third of four columns, and the tax id when a line ends with the abundance.
+    """
+    lines = profile.splitlines()
+    assert any(line.startswith("#") and "v3" in line for line in lines), "HUMAnN 3.9 refuses this database version"
+    species = {}
+    for line in lines:
+        if line.startswith("#"):
+            continue
+        columns = line.split("\t")
+        assert len(columns) == 4, line
+        ranks = columns[0].split("|")
+        if ranks[-1].startswith("s__"):
+            species[".".join(ranks[-2:])] = float(columns[2])
+    return species
+
+
+# HUMAnN searches only the species of its profile. One that the database lacks is
+# passed over without an error, and the run ends green with no species in its tables.
+# The names of the database files are those in the archive the template downloads.
+def test_humann_finds_every_species_of_its_profile_in_its_database() -> None:
+    sources = json.loads((FIXTURES / "humann_demo_sources.json").read_text(encoding="utf-8"))
+    workflow = load_template(NAME)
+    assert param_of(workflow, "humann_profile_001", "file") == sources["profile"]["url"]
+    assert param_of(workflow, "humann_reads_001", "file") == sources["reads"]["url"]
+    assert param_of(workflow, "humann_nucleotide_db_001", "directory") == sources["nucleotide_database"]["url"]
+
+    profile = (FIXTURES / sources["profile"]["copy"]).read_bytes()
+    assert hashlib.sha256(profile).hexdigest() == sources["profile"]["sha256"]
+
+    species = _species_of_profile(profile.decode("utf-8"))
+    database = {name.split(".centroids.")[0] for name in sources["nucleotide_database"]["files"]}
+    assert set(species) == database
+
+    settings = builtin_node_class("humann").INPUT_TYPES()["optional"]["prescreen_threshold"][1]
+    params = nodes_by_id(workflow)["humann_001"]["params"]
+    assert min(species.values()) >= params.get("prescreen_threshold", settings["default"])
 
 
 def test_bar_parser_skips_only_leading_metaphlan_metadata(tmp_path: Path) -> None:

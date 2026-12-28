@@ -12,7 +12,7 @@
         80
       ],
       "params": {
-        "text": "Metagenomics examples: Kraken2/Bracken classification, MetaPhlAn profiling, HUMAnN functional profiling, and Krona visualization.\n\nThe main read branch uses the pinned nf-core SARS-CoV-2 Illumina test pair and a Kraken viral database. MetaPhlAn uses its small vJan21 TOY database. HUMAnN independently uses its own published demo reads, compatible taxonomic profile, and DEMO ChocoPhlAn/UniRef collections. Krona builds taxonomy from the NCBI taxdump.\n\nThe branches use different demonstration inputs; outputs do not represent a matched taxonomic/functional study. Supply consistent study reads and databases before biological interpretation."
+        "text": "Metagenomics examples: Kraken2/Bracken classification, MetaPhlAn profiling, HUMAnN functional profiling, and Krona visualization.\n\nThe main read branch uses the pinned nf-core SARS-CoV-2 Illumina test pair and a Kraken viral database. MetaPhlAn uses its small vJan21 TOY database. HUMAnN uses its own published demo reads, the species profile MetaPhlAn 3.0 made from them, and the DEMO ChocoPhlAn/UniRef databases. It searches only the species in that profile. Krona builds taxonomy from the NCBI taxdump.\n\nThe branches use different demonstration inputs; outputs do not represent a matched taxonomic/functional study. Supply consistent study reads and databases before biological interpretation."
       },
       "ui": {
         "title": "Notes",
@@ -543,13 +543,16 @@
       "id": "humann_profile_001",
       "type": "input_file",
       "params": {
-        "file": "https://raw.githubusercontent.com/biobakery/humann/9c6dfef873837c0ed281e1093718769d1aea98c9/humann/tests/data/demo_metaphlan_bugs_list.tsv",
+        "file": "https://raw.githubusercontent.com/biobakery/biobakery/0ad2a24bd0d987e017e312432099fb735a9dcf56/test_suite/biobakery_tests/data/humann3/output/demo_fastq/demo_humann_temp/demo_metaphlan_bugs_list.tsv",
         "source": "url"
       },
       "position": [
         80,
         1121
-      ]
+      ],
+      "ui": {
+        "title": "HUMAnN Profile"
+      }
     }
   ],
   "edges": [
