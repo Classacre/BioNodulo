@@ -23,6 +23,19 @@ team/role checks. Browser tokens, cookies and arbitrary URL proxies are absent;
 assets are pinned to the published editor release. Links and fullscreen use the
 host SDK when supported.
 
+## Height in a chat
+
+A chat opens the app in a low frame and grows it to the height the app names in
+`ui/notifications/size-changed`. The editor fills whatever it is given and has no
+height of its own, so the SDK's `autoResize`, which measures the page, is off;
+`hostSize.ts` asks for 640 pixels, or for less when the host names a smaller
+largest height in `containerDimensions`. A fixed height is filled, and said once
+at the opening and once after each return from full size. In full size nothing
+is asked. A host's answer never starts another message.
+While the frame is lower than 400 pixels, `hostSize.css` keeps the page at the
+height asked for and lets it scroll. No window opens by itself at the start; the
+welcome window is under Help.
+
 ## Files, workflows and the host assistant
 
 Workspace shows cloud files. Browser uploads use credential-free HTTPS PUT to a
@@ -73,8 +86,8 @@ node node_modules/vitest/vitest.mjs run
 node node_modules/@playwright/test/cli.js test --config=e2e/mcp-workbench.config.ts --reporter=line
 ```
 
-The browser suite mounts production chunks inside a postMessage MCP host fixture,
-exercises the actual App and verifies that no direct editor/account API requests
+The browser suite mounts production chunks inside a postMessage MCP host fixture
+that starts low and follows the size messages like a chat, exercises the actual App and verifies that no direct editor/account API requests
 or local WebSockets occur. It covers editing, guarded saves, catalog search,
 imports/exports, host assistant, cloud uploads, paid confirmation, run monitoring,
 verified outputs and narrow layouts. Mock host tests do not prove native ChatGPT

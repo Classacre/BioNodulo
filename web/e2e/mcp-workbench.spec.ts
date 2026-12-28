@@ -16,6 +16,20 @@ const userId = '33333333-3333-4333-8333-333333333333';
 const account = { id: userId, name: 'Fixture researcher', email: 'researcher@example.org', team: { id: teamId, name: 'Research team' } };
 type Json = Record<string, any>;
 type CloudCall = { surface: string; path: string; method: string; body?: any; team_id?: string };
+/** How the chat sizes the app's frame: with nothing named it grows to any height the app asks for. */
+type ChatFrame = {
+  /** The chat grows the frame up to this height and says so. */
+  maxHeight?: number;
+  /** The chat gives the frame this height, says so, and follows no size message. */
+  height?: number;
+  /** The chat takes no notice of size messages and says nothing about its height. */
+  deaf?: boolean;
+  /** After every size message the chat tells the app the frame's new height. */
+  answersWithHeight?: boolean;
+  theme?: 'light' | 'dark';
+};
+/** What a chat gives the frame before the app has asked for a height. */
+const FIRST_FRAME = 150;
 
 function initialRow() {
   return {
@@ -31,7 +45,7 @@ function initialRow() {
   };
 }
 
-async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?: boolean; allowForms?: boolean; initialRunId?: string } = {}) {
+async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?: boolean; allowForms?: boolean; initialRunId?: string; chat?: ChatFrame; emptyWorkflow?: boolean } = {}) {
   const calls: { name: string; args: Json }[] = [];
   const requests: CloudCall[] = [];
   const unknown: string[] = [];
@@ -39,6 +53,7 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
   const browserSockets: string[] = [];
   const protocol: { method: string; params: Json }[] = [];
   let row = initialRow();
+  if (options.emptyWorkflow) row.definition = { ...row.definition, nodes: [], edges: [] };
   const priorRows = new Map<string, ReturnType<typeof initialRow>>();
   let revision = 1;
   let rejectNextSave = false;
@@ -139,17 +154,38 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
       .replace(/((?:src|href)=")\.\/assets\//g, `$1${options.assetOrigin}/build/assets/`);
   }
   await page.route('**/__mcp_resource', route => route.fulfill({ contentType: 'text/html', body: resourceHtml }));
-  await page.route('**/__mcp_host', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><body style="margin:0"><iframe title="BioNodulo MCP app" sandbox="allow-scripts allow-same-origin allow-downloads${options.allowForms ? ' allow-forms' : ''}" src="/__mcp_resource" style="border:0;width:100%;height:100vh"></iframe><script>
+  const chat = options.chat ?? {};
+  await page.route('**/__mcp_host', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><body style="margin:0"><iframe title="BioNodulo MCP app" sandbox="allow-scripts allow-same-origin allow-downloads${options.allowForms ? ' allow-forms' : ''}" src="/__mcp_resource" style="display:block;border:0;width:100%;height:${chat.height ?? FIRST_FRAME}px"></iframe><script>
+    // Like a chat: the frame starts small, grows to the height the app asks for (a limit or a fixed height
+    // holds), fills the window in full size and is small again afterwards until the app asks anew.
+    const frame = document.querySelector('iframe');
+    const chat = ${JSON.stringify(chat)};
+    const dimensions = chat.height ? {height:chat.height} : chat.maxHeight ? {maxHeight:chat.maxHeight} : undefined;
+    const contextChanged = params => frame.contentWindow.postMessage({jsonrpc:'2.0',method:'ui/notifications/host-context-changed',params}, '*');
+    let displayMode = 'inline';
+    window.sizeMessages = [];
+    window.contextChanged = contextChanged;
+    window.show = mode => {
+      displayMode = mode;
+      frame.style.height = mode === 'fullscreen' ? '100vh' : (chat.height ?? ${FIRST_FRAME}) + 'px';
+      contextChanged({displayMode:mode,...(dimensions ? {containerDimensions:mode === 'fullscreen' ? {height:innerHeight} : dimensions} : {})});
+    };
     addEventListener('message', async event => {
       const message = event.data;
-      if (!message || message.jsonrpc !== '2.0' || event.source !== document.querySelector('iframe').contentWindow) return;
+      if (!message || message.jsonrpc !== '2.0' || event.source !== frame.contentWindow) return;
       const reply = result => event.source.postMessage({jsonrpc:'2.0',id:message.id,result}, '*');
-      if (message.method === 'ui/initialize') reply({protocolVersion:message.params.protocolVersion,hostInfo:{name:'Playwright MCP host',version:'1.0'},hostCapabilities:{serverTools:{},message:{text:{}},updateModelContext:{structuredContent:{}},openLinks:{}},hostContext:{theme:'light',availableDisplayModes:['inline','fullscreen']}});
+      if (message.method === 'ui/initialize') reply({protocolVersion:message.params.protocolVersion,hostInfo:{name:'Playwright MCP host',version:'1.0'},hostCapabilities:{serverTools:{},message:{text:{}},updateModelContext:{structuredContent:{}},openLinks:{}},hostContext:{theme:chat.theme ?? 'light',displayMode,availableDisplayModes:['inline','fullscreen'],...(dimensions ? {containerDimensions:dimensions} : {})}});
       else if (message.method === 'ui/notifications/initialized') event.source.postMessage({jsonrpc:'2.0',method:'ui/notifications/tool-result',params:{content:[],structuredContent:{workflow_id:'${workflowId}',team_id:'${teamId}',${options.initialRunId ? `run_id:'${options.initialRunId}',` : ''}capabilities:{}}}}, '*');
-      else if (message.method === 'tools/call') {
+      else if (message.method === 'ui/notifications/size-changed') {
+        window.sizeMessages.push(message.params);
+        if (displayMode !== 'inline' || chat.height || chat.deaf || !message.params.height) return;
+        const height = Math.min(message.params.height, chat.maxHeight ?? Infinity);
+        frame.style.height = height + 'px';
+        if (chat.answersWithHeight) contextChanged({containerDimensions:{height}});
+      } else if (message.method === 'tools/call') {
         try { const value = await window.fixtureMcpTool(message.params.name, message.params.arguments); reply({content:[{type:'text',text:JSON.stringify(value)}],structuredContent:value}); }
         catch(error) { reply({isError:true,content:[{type:'text',text:error.message}]}); }
-      } else if (message.id !== undefined) { await window.fixtureTransport(message.method, message.params); reply(message.method === 'ui/request-display-mode' ? {mode:message.params.mode} : {}); }
+      } else if (message.id !== undefined) { await window.fixtureTransport(message.method, message.params); if (message.method === 'ui/request-display-mode') window.show(message.params.mode); reply(message.method === 'ui/request-display-mode' ? {mode:message.params.mode} : {}); }
     });
   </script></body></html>` }));
   await page.goto('/__mcp_host');
@@ -157,7 +193,7 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
   if (options.awaitReady !== false) {
     await expect(app.locator('.app-shell')).toBeVisible();
     await expect(app.locator('.workflow-tabs')).toContainText('Counts workflow');
-    await expect(app.locator('.react-flow__node')).toHaveCount(2);
+    await expect(app.locator('.react-flow__node')).toHaveCount(row.definition.nodes.length);
   }
   return {
     app, calls, requests, unknown, browserApi, browserSockets, protocol, resourceHtml,
@@ -165,6 +201,10 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
     externalEdit: (name: string) => { row = { ...row, name, updatedAt: `2026-10-01T00:00:${String(++revision).padStart(2, '0')}.000Z` }; },
     conflictNextSave: () => { rejectNextSave = true; },
     failNextSubmission: () => { rejectNextSubmit = true; },
+    frameHeight: () => page.locator('iframe').evaluate(frame => frame.getBoundingClientRect().height),
+    sizeMessages: () => page.evaluate(() => (window as any).sizeMessages as { width?: number; height?: number }[]),
+    show: (mode: 'inline' | 'fullscreen') => page.evaluate(value => (window as any).show(value), mode),
+    contextChanged: (context: Json) => page.evaluate(value => (window as any).contextChanged(value), context),
   };
 }
 
@@ -406,4 +446,132 @@ test('MCP host fixture rejects an unknown cloud route with explicit 404', async 
   expect(response).toMatchObject({ status: 404, body: { success: false } });
   expect(f.unknown).toContain('editor GET /api/not-real');
   expect(f.browserApi).toEqual([]);
+});
+
+test.describe('the height in a chat', () => {
+  type Fixture = Awaited<ReturnType<typeof fixture>>;
+  /** The app has settled: what it does by itself after opening has happened. */
+  const settled = async (page: Page, f: Fixture) => {
+    await expect(f.app.locator('#bn-boot')).toHaveCount(0);
+    await page.waitForTimeout(1_000);
+  };
+  const shellHeight = (f: Fixture) => f.app.locator('.app-shell').evaluate(shell => shell.getBoundingClientRect().height);
+  /** What lies on top at nine points of the canvas area and is not part of it. */
+  const overCanvas = (f: Fixture) => f.app.locator('.main-canvas').evaluate(canvas => {
+    const box = canvas.getBoundingClientRect();
+    return [0.1, 0.5, 0.9].flatMap(x => [0.1, 0.5, 0.9].map(y =>
+      canvas.ownerDocument.elementFromPoint(box.left + box.width * x, box.top + box.height * y)))
+      .filter(top => !top || !canvas.contains(top)).map(top => top?.outerHTML.slice(0, 120) ?? 'nothing');
+  });
+
+  test('a chat that follows the size shows the workbench at a usable height after one message', async ({ page }, testInfo) => {
+    const f = await fixture(page);
+    await settled(page, f);
+    await page.screenshot({ path: testInfo.outputPath('first-look.png') });
+    expect(await f.frameHeight()).toBeGreaterThanOrEqual(600);
+    expect(await shellHeight(f)).toBe(await f.frameHeight());
+    expect(await f.sizeMessages()).toEqual([{ width: 1280, height: 640 }]);
+  });
+
+  test('the largest height a chat names is kept', async ({ page }) => {
+    const f = await fixture(page, { chat: { maxHeight: 480 } });
+    await settled(page, f);
+    expect(await f.sizeMessages()).toEqual([{ width: 1280, height: 480 }]);
+    expect(await f.frameHeight()).toBe(480);
+    expect(await shellHeight(f)).toBe(480);
+    // The person makes the chat's window larger: the app asks once for what it can use now.
+    await f.contextChanged({ containerDimensions: { maxHeight: 900 } });
+    await expect.poll(async () => (await f.sizeMessages()).map(size => size.height)).toEqual([480, 640]);
+  });
+
+  test('a fixed height is filled', async ({ page }) => {
+    const f = await fixture(page, { chat: { height: 420 } });
+    await settled(page, f);
+    expect((await f.sizeMessages()).length).toBeLessThanOrEqual(1);
+    expect(await f.frameHeight()).toBe(420);
+    expect(await shellHeight(f)).toBe(420);
+  });
+
+  test('a chat that answers with the new height is not asked again', async ({ page }) => {
+    const f = await fixture(page, { chat: { maxHeight: 500, answersWithHeight: true } });
+    await settled(page, f);
+    expect((await f.sizeMessages()).map(size => size.height)).toEqual([500]);
+  });
+
+  test('in a chat that takes no notice the page keeps its height and scrolls', async ({ page }) => {
+    const f = await fixture(page, { chat: { deaf: true } });
+    await settled(page, f);
+    expect(await f.sizeMessages()).toHaveLength(1);
+    expect(await f.frameHeight()).toBe(FIRST_FRAME);
+    expect(await shellHeight(f)).toBe(640);
+    const reached = await f.app.locator('html').evaluate(html => {
+      html.scrollTop = 10_000;
+      return { bottom: html.scrollTop + html.clientHeight, sideways: html.scrollWidth - html.clientWidth };
+    });
+    expect(reached).toEqual({ bottom: 640, sideways: 0 });
+  });
+
+  test('full size asks for nothing, and the way back asks again', async ({ page }) => {
+    const f = await fixture(page);
+    await settled(page, f);
+    await f.app.locator('.topbar').getByRole('button', { name: 'Open full screen' }).click();
+    await expect.poll(f.frameHeight).toBe(800);
+    await expect.poll(() => shellHeight(f)).toBe(800);
+    await page.waitForTimeout(500);
+    expect(await f.sizeMessages()).toHaveLength(1);
+    await f.show('inline');
+    await expect.poll(f.frameHeight).toBe(640);
+    await expect.poll(() => shellHeight(f)).toBe(640);
+    await page.waitForTimeout(500);
+    expect(await f.sizeMessages()).toHaveLength(2);
+  });
+
+  test('no window opens by itself, and Help still opens the welcome window', async ({ page }) => {
+    const f = await fixture(page);
+    await settled(page, f);
+    await expect(f.app.getByRole('dialog')).toHaveCount(0);
+    expect(await overCanvas(f)).toEqual([]);
+    await f.app.locator('nav.left-rail').getByRole('button', { name: 'Help' }).click();
+    await f.app.getByRole('menuitem', { name: /^Welcome/ }).click();
+    await expect(f.app.getByRole('dialog', { name: 'Welcome to BioNodulo' })).toBeVisible();
+  });
+
+  test('an empty workflow shows its start card whole in a narrow chat', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 430, height: 900 });
+    const f = await fixture(page, { emptyWorkflow: true });
+    await settled(page, f);
+    await page.screenshot({ path: testInfo.outputPath('empty-430.png') });
+    await expect(f.app.getByRole('dialog')).toHaveCount(0);
+    const card = f.app.locator('.empty-canvas-card');
+    await expect(card).toBeInViewport({ ratio: 0.95 });
+    expect(await card.evaluate(element => element.scrollHeight - element.clientHeight)).toBe(0);
+    await expect(f.app.locator('.react-flow__controls')).toBeHidden();
+  });
+
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of [430, 720, 1280]) {
+      test(`everything can be reached at ${width} pixels, ${theme}`, async ({ page }, testInfo) => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: theme });
+        const f = await fixture(page, { chat: { theme } });
+        await settled(page, f);
+        const look = async (name: string) => {
+          await expect(f.app.locator('html')).toHaveClass(theme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
+          await page.screenshot({ path: testInfo.outputPath(`${name}-${width}-${theme}.png`) });
+          await expect(f.app.locator('.topbar').getByRole('button', { name: /^Run workflow/ })).toBeInViewport({ ratio: 0.95 });
+          await expect(f.app.locator('nav.left-rail').getByRole('button', { name: /^Nodes/ })).toBeInViewport({ ratio: 0.95 });
+          expect(await overCanvas(f)).toEqual([]);
+        };
+        await look('inline');
+        await f.app.locator('.topbar').getByRole('button', { name: 'Open full screen' }).click();
+        await expect.poll(f.frameHeight).toBe(900);
+        await page.waitForTimeout(500);
+        await look('full');
+        await f.show('inline');
+        await expect.poll(f.frameHeight).toBe(640);
+        await page.waitForTimeout(500);
+        await look('back');
+      });
+    }
+  }
 });
