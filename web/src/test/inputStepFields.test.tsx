@@ -179,6 +179,26 @@ describe('the field of an input step', () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
+  it('does not take a file where a folder is asked for, and the canvas makes no step of it either', () => {
+    const canvas = vi.fn();
+    const { onCommit } = control('input_directory', 'directory', '');
+    const target = document.querySelector('.bio-file-field')!;
+    document.body.addEventListener('dragover', canvas);
+    expect(fireEvent.dragOver(target, { dataTransfer: drag('reads/a.fq') })).toBe(true);
+    document.body.removeEventListener('dragover', canvas);
+    expect(canvas).not.toHaveBeenCalled();
+    expect(target).not.toHaveClass('is-drop-target');
+    fireEvent.drop(target, { dataTransfer: drag('reads/a.fq') });
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it('takes the row of an uploaded .tar in the cloud editor', () => {
+    getDefaultStore().set(cloudConfigAtom, { editorMode: true } as CloudConfig);
+    const { onCommit } = control('input_directory', 'directory', '');
+    fireEvent.drop(document.querySelector('.bio-file-field')!, { dataTransfer: drag('uploads/team/pod5.tar') });
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith('uploads/team/pod5.tar');
+  });
+
   it('offers the packed folders among the uploads in the cloud editor, which has no folders', async () => {
     getDefaultStore().set(cloudConfigAtom, { editorMode: true } as CloudConfig);
     const upload = (name: string) => ({ key: `uploads/team/${name}`, name, size: 1, updatedAt: '', url: '' });
@@ -225,16 +245,38 @@ describe('several files', () => {
     expect(text).toBeInvalid();
   });
 
-  it('shows a text an older version stored, and Browse and a drop add to it', async () => {
+  it('shows a text an older version stored, and Browse and a drop add its mate', async () => {
     const { onCommit, text } = control('input_fastq', 'reads', 'data/R1.fq');
     expect(text).toHaveValue('data/R1.fq');
-    dropOn('data/R2.fq');
-    expect(onCommit).toHaveBeenLastCalledWith(['data/R1.fq', 'data/R2.fq']);
     fireEvent.click(screen.getByRole('button', { name: 'Browse for Reads' }));
     const picker = await screen.findByRole('dialog', { name: 'Choose a file' });
     fireEvent.click(await within(picker).findByRole('button', { name: 'a.fq' }));
-    expect(onCommit).toHaveBeenLastCalledWith(['data/R1.fq', 'data/R2.fq', 'a.fq']);
-    expect(text).toHaveValue('data/R1.fq\ndata/R2.fq\na.fq');
+    expect(onCommit).toHaveBeenLastCalledWith(['data/R1.fq', 'a.fq']);
+    expect(text).toHaveValue('data/R1.fq\na.fq');
+    // The step takes one file or a pair: a third one begins the next pair.
+    dropOn('data/S1.fq');
+    expect(onCommit).toHaveBeenLastCalledWith(['data/S1.fq']);
+    dropOn('data/S2.fq');
+    expect(onCommit).toHaveBeenLastCalledWith(['data/S1.fq', 'data/S2.fq']);
+  });
+
+  it.each([
+    [['https://x.org/R1.fq.gz', 'https://x.org/R2.fq.gz']],
+    [['https://x.org/single.fq.gz']],
+  ])('puts own reads in the place of the example of a template (%s)', example => {
+    const { onCommit } = control('input_fastq', 'reads', example);
+    dropOn('data/R1.fq');
+    expect(onCommit).toHaveBeenLastCalledWith(['data/R1.fq']);
+    dropOn('data/R2.fq');
+    expect(onCommit).toHaveBeenLastCalledWith(['data/R1.fq', 'data/R2.fq']);
+  });
+
+  it('counts no files where the step takes any number', () => {
+    const onCommit = vi.fn();
+    const spec = { ...specOf('input_fastq', 'reads'), type: 'FILE_LIST' };
+    render(<ParamControl variant="node" pKey="files" spec={spec} value={['a', 'b']} optional={false} onCommit={onCommit} />);
+    dropOn('c');
+    expect(onCommit).toHaveBeenLastCalledWith(['a', 'b', 'c']);
   });
 
   it('adds to what was typed and not yet committed, and never the same file twice', () => {

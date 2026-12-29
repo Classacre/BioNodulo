@@ -1,9 +1,13 @@
 // A parameter that names a file or a folder: the path field, a Browse button
 // that opens the workspace picker, and a drop target for a row dragged from the
-// Workspace panel: a file, or for a folder parameter a folder too. Choosing or
-// dropping a path commits it at once.
+// Workspace panel: a file, or for a folder parameter a folder. The cloud editor
+// has no folders: there the row of an uploaded .tar file stands for one.
+// Choosing or dropping a path commits it at once.
 import { lazy, useState, type DragEvent, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import { getMcpRuntime } from '../../mcp/runtime';
+import { cloudConfigAtom } from '../../state/appAtoms';
 import type { InputSpec } from '../../types';
 import { listIn } from '../../utils/paramValidation';
 import { LazySurface } from '../layout/ErrorBoundary';
@@ -55,8 +59,9 @@ export default function FileParamControl({ spec, label, onPick, children }: File
   const [dropTarget, setDropTarget] = useState(false);
   const [picking, setPicking] = useState(false);
   const directory = spec.directory === true || spec.brings_in === 'folder';
-  const carried = ({ dataTransfer }: DragEvent) => [WORKSPACE_FILE_DRAG, ...(directory ? [WORKSPACE_FOLDER_DRAG] : [])]
-    .find(type => dataTransfer.types.includes(type));
+  const cloud = Boolean(useAtomValue(cloudConfigAtom)?.editorMode || getMcpRuntime());
+  const taken = directory && !cloud ? WORKSPACE_FOLDER_DRAG : WORKSPACE_FILE_DRAG;
+  const carries = ({ dataTransfer }: DragEvent, type: string) => dataTransfer.types.includes(type);
   const close = () => setPicking(false);
   // A key stopped here does not reach the dialog stack either, which would
   // close the picker (or the dialog shown while it loads, or when it cannot be
@@ -66,7 +71,11 @@ export default function FileParamControl({ spec, label, onPick, children }: File
     if (event.key === 'Escape' && !event.repeat && !event.nativeEvent.isComposing) close();
   };
   const accept = (event: DragEvent) => {
-    if (!carried(event)) return;
+    if (!carries(event, taken)) {
+      // A file over the field of a folder: the pointer says no, and the canvas adds no Input File node for it either.
+      if (carries(event, WORKSPACE_FILE_DRAG)) event.stopPropagation();
+      return;
+    }
     // Taken here, so the canvas does not also add an Input File node for it.
     event.preventDefault();
     event.stopPropagation();
@@ -82,8 +91,7 @@ export default function FileParamControl({ spec, label, onPick, children }: File
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget(false);
       }}
       onDrop={event => {
-        const type = carried(event);
-        const path = type && event.dataTransfer.getData(type);
+        const path = carries(event, taken) && event.dataTransfer.getData(taken);
         setDropTarget(false);
         if (!path) return;
         event.preventDefault();
