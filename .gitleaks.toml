@@ -47,6 +47,9 @@ regexes = [
   '''^q05_cell_abundance_w_sf$''',
   '''^bionodulo\.banner\.dismissed\.v1$''',
   '''^mpa_vJun23_CHOCOPhlAnSGB_202403$''',
+  # The name of an argument: SecretSpec(secret_id="api_token", environment_variable=
+  # "API_TOKEN"), in the tests and a plan of July 2026. Only the history holds them.
+  '''^environment_variable=$''',
   # Cache keys, which are content hashes: the one a step without inputs had
   # before the environment became part of it, and an example in a masking test.
   '''^7ecee88bda8da642657964ff73bce56a7d0eb7a2894b6f84c7a060c371fc8324$''',
