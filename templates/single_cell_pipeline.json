@@ -24,7 +24,7 @@
       "type": "input_fasta",
       "position": [
         80,
-        80
+        -17
       ],
       "params": {
         "reference": "https://raw.githubusercontent.com/minoda-lab/universc/7cbd039613b45c64f4b6d8219906aafda28dd5f9/test/cellranger_reference/cellranger-tiny-ref/1.2.0/fasta/genome.fa",
@@ -39,7 +39,7 @@
       "type": "input_gff",
       "position": [
         80,
-        247
+        196
       ],
       "params": {
         "annotation": "https://raw.githubusercontent.com/minoda-lab/universc/7cbd039613b45c64f4b6d8219906aafda28dd5f9/test/cellranger_reference/cellranger-tiny-ref/1.2.0/genes/genes.gtf",
@@ -70,7 +70,7 @@
       "type": "input_fastq",
       "position": [
         80,
-        365
+        370
       ],
       "params": {
         "reads": [
@@ -87,7 +87,7 @@
       "type": "input_fastq",
       "position": [
         80,
-        555
+        606
       ],
       "params": {
         "reads": [

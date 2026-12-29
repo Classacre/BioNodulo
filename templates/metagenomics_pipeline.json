@@ -24,7 +24,7 @@
       "type": "input_fastq",
       "position": [
         80,
-        83
+        -61
       ],
       "params": {
         "sample_name": "sample1",
@@ -52,7 +52,7 @@
       "type": "input_directory",
       "position": [
         80,
-        273
+        193
       ],
       "params": {
         "directory": "https://genome-idx.s3.amazonaws.com/kraken/k2_viral_20240112.tar.gz",
@@ -76,7 +76,7 @@
       "type": "input_directory",
       "position": [
         80,
-        391
+        367
       ],
       "params": {
         "directory": "http://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/mpa_vJan21_TOY_CHOCOPhlAnSGB_202103.tar",
@@ -115,7 +115,7 @@
       "type": "input_file",
       "position": [
         80,
-        509
+        541
       ],
       "params": {
         "file": "https://raw.githubusercontent.com/biobakery/humann/9c6dfef873837c0ed281e1093718769d1aea98c9/examples/demo.fastq.gz",
@@ -130,7 +130,7 @@
       "type": "input_directory",
       "position": [
         80,
-        697
+        729
       ],
       "params": {
         "directory": "http://huttenhower.sph.harvard.edu/humann_data/chocophlan/DEMO_chocophlan.v201901_v31.tar.gz",
@@ -145,7 +145,7 @@
       "type": "input_directory",
       "position": [
         80,
-        815
+        903
       ],
       "params": {
         "directory": "http://huttenhower.sph.harvard.edu/humann_data/uniprot/uniref_annotated/uniref90_DEMO_diamond_v201901b.tar.gz",
@@ -160,7 +160,7 @@
       "type": "input_file",
       "position": [
         80,
-        933
+        1077
       ],
       "params": {
         "file": "https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/taxdump.tar.gz",
@@ -548,7 +548,7 @@
       },
       "position": [
         80,
-        1121
+        1265
       ],
       "ui": {
         "title": "HUMAnN Profile"

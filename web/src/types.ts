@@ -39,6 +39,12 @@ export interface InputSpec {
   may_be_empty?: boolean;
   /** The input takes the values of several links (utils/inputLinks.ts). */
   multiple?: boolean;
+  /**
+   * An input step brings this in from outside the workflow, so the input is a
+   * port and a path field at once. The catalogue says so by the step's
+   * category and the input's type (_brings_in in bionodulo/nodes/node_info.py).
+   */
+  brings_in?: 'file' | 'folder';
   display?: 'number' | 'slider' | 'default' | 'color';
   accept?: string;
   directory?: boolean;

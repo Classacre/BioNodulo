@@ -113,7 +113,7 @@ export function toGraphNode(wn: WorkflowNode, connected: ConnectedPorts, options
   // editors wrote to show those points, is ignored. A linked parameter shows
   // "linked" instead of its field.
   const linked = isReroute ? [] : visibleEntries
-    .filter(([key, spec]) => (isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, key, spec))
+    .filter(([key, spec]) => (isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(spec))
       && connectedIn.has(`${wn.id}:${key}`))
     .map(([key]) => key);
   const linkedParams = linked.length ? linked : NONE_LINKED;
@@ -149,8 +149,8 @@ export function toGraphNode(wn: WorkflowNode, connected: ConnectedPorts, options
     inputs: isReroute ? [{ name: 'input', type: 'ANY', connected: connectedIn.has(`${wn.id}:input`) }]
       : subgraphInputs ? subgraphInputs.map(p => ({
       name: p.name, type: p.type, connected: connectedIn.has(`${wn.id}:${p.name}`), label: subgraphInputLabels?.get(p.name),
-    })) : (meta && !visualOnly) ? visibleEntries.filter(([name, spec]) =>
-      !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, name, spec)
+    })) : (meta && !visualOnly) ? visibleEntries.filter(([, spec]) =>
+      !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(spec)
     ).map(([name, spec]) => ({
       name, type: spec.type || 'STRING', connected: connectedIn.has(`${wn.id}:${name}`), gathers: gathersLinks(spec),
     })) : [],

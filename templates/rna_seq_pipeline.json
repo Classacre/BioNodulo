@@ -24,7 +24,7 @@
       "type": "input_fastq",
       "position": [
         80,
-        390
+        307
       ],
       "params": {
         "sample_name": "sample1",
@@ -52,7 +52,7 @@
       "type": "input_fasta",
       "position": [
         80,
-        580
+        561
       ],
       "params": {
         "reference": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/146/045/GCF_000146045.2_R64/GCF_000146045.2_R64_genomic.fna.gz"
@@ -162,7 +162,7 @@
       "type": "input_gff",
       "position": [
         80,
-        747
+        774
       ],
       "params": {
         "annotation": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/146/045/GCF_000146045.2_R64/GCF_000146045.2_R64_genomic.gff.gz"

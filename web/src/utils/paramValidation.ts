@@ -84,12 +84,13 @@ export function validateSeveral(text: string, spec: Pick<InputSpec, 'type' | 'mi
  * The text a field for several values shows: a list one value on each line, or
  * as JSON where its lines would be read as something else (a value with a line
  * break, or a single one with a space or a comma, which a step may take apart).
+ * Paths always stand on lines: their field reads a line as one path (typedPaths).
  */
-export function severalText(value: unknown): string {
+export function severalText(value: unknown, asPaths = false): string {
   if (!Array.isArray(value)) return value === undefined || value === null ? '' : String(value);
   const texts = value.map(String);
   const lines = texts.join('\n');
-  if (texts.length === 0) return '';
+  if (asPaths || texts.length === 0) return lines;
   const read = validateSeveral(lines, { type: 'STRING' });
   const same = 'value' in read && JSON.stringify([read.value].flat()) === JSON.stringify(texts);
   return same && !(texts.length === 1 && /[\s,]/.test(lines)) ? lines : JSON.stringify(value);

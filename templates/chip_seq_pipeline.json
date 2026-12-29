@@ -24,7 +24,7 @@
       "type": "input_fastq",
       "position": [
         80,
-        164
+        77
       ],
       "params": {
         "sample_name": "treatment",
@@ -52,7 +52,7 @@
       "type": "input_fastq",
       "position": [
         80,
-        354
+        331
       ],
       "params": {
         "sample_name": "control",
@@ -80,7 +80,7 @@
       "type": "input_file",
       "position": [
         80,
-        544
+        585
       ],
       "params": {
         "file": "https://raw.githubusercontent.com/nf-core/test-datasets/dc342f94ec86799d7bd635e7192b1cbb3654b559/reference/genes.bed"
@@ -423,7 +423,7 @@
       "type": "input_fasta",
       "position": [
         80,
-        732
+        773
       ],
       "params": {
         "file": "https://raw.githubusercontent.com/nf-core/test-datasets/dc342f94ec86799d7bd635e7192b1cbb3654b559/reference/genome.fa",

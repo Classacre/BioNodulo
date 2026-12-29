@@ -28,7 +28,7 @@ const objectInfo: ObjectInfo = {
   },
   input_file: {
     id: 'input_file', display_name: 'Input File', category: 'Input',
-    input_types: { required: { file: { type: 'FILE' } }, optional: { source: { type: 'STRING', options: ['auto', 'local'], default: 'auto' } } },
+    input_types: { required: { file: { type: 'FILE', brings_in: 'file' } }, optional: { source: { type: 'STRING', options: ['auto', 'local'], default: 'auto' } } },
     return_names: ['file'], return_types: ['FILE'],
   },
 };

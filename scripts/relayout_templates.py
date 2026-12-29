@@ -138,9 +138,9 @@ def _is_interactive_spec(spec: Any) -> bool:
     return bool(options) or type_name in ("BOOLEAN", "INT", "FLOAT", "JSON", "STRING")
 
 
-def _is_inline_file(meta: dict[str, Any], key: str, spec: Any) -> bool:
-    """Mirror isInlineFileValueSpec: Input File's path is both a port and a field."""
-    return meta.get("id") == "input_file" and key == "file" and _spec_parts(spec)[0] == "FILE"
+def _is_inline_file(spec: Any) -> bool:
+    """Mirror isInlineFileValueSpec: what an input step brings in is both a port and a field."""
+    return bool(_spec_parts(spec)[1].get("brings_in"))
 
 
 def _js_string(value: Any) -> str:
@@ -239,7 +239,7 @@ def _stored_width(node: dict[str, Any]) -> int | None:
     return int(width) if isinstance(width, (int, float)) and not isinstance(width, bool) and width > 0 else None
 
 
-def _field_height(meta: dict[str, Any], key: str, spec: Any, value: Any, text_width: float = NODE_TEXT_BOX_TEXT_W) -> int:
+def _field_height(spec: Any, value: Any, text_width: float = NODE_TEXT_BOX_TEXT_W) -> int:
     type_name, config, _ = _spec_parts(spec)
     if config.get("multiline") or type_name == "JSON":
         shown = value if value is not None else config.get("default")
@@ -247,10 +247,13 @@ def _field_height(meta: dict[str, Any], key: str, spec: Any, value: Any, text_wi
         lines = min(wrapped_line_count(text, text_width), NODE_TEXT_MAX_LINES)
         return NODE_TEXT_FIELD_H + (lines - 1) * NODE_TEXT_LINE_H
     shown = value if value is not None else config.get("default")
-    if config.get("multiple") is True and not config.get("options") and type_name in ("STRING", "INT", "FLOAT") and isinstance(shown, list):
+    is_path = _is_inline_file(spec)
+    row = NODE_FILE_FIELD_H if is_path else NODE_FIELD_ROW_H
+    gathers = config.get("multiple") is True or "LIST" in str(type_name).upper()
+    if gathers and not config.get("options") and (is_path or type_name in ("STRING", "INT", "FLOAT")) and isinstance(shown, list):
         # Several values stand one on each line.
-        return NODE_FIELD_ROW_H + (min(max(len(shown), 1), NODE_TEXT_MAX_LINES) - 1) * NODE_TEXT_LINE_H
-    return NODE_FILE_FIELD_H if _is_inline_file(meta, key, spec) else NODE_FIELD_ROW_H
+        return row + (min(max(len(shown), 1), NODE_TEXT_MAX_LINES) - 1) * NODE_TEXT_LINE_H
+    return row
 
 
 def estimate_node_height(node: dict[str, Any], linked: frozenset[str] = frozenset()) -> int:
@@ -281,7 +284,7 @@ def estimate_node_height(node: dict[str, Any], linked: frozenset[str] = frozense
     visible = {key: spec for key, spec in all_specs.items() if _is_visible(spec, all_specs, params)}
     entries = [
         (key, spec) for key, spec in visible.items()
-        if _is_interactive_spec(spec) or _is_inline_file(meta, key, spec)
+        if _is_interactive_spec(spec) or _is_inline_file(spec)
     ]
     shown, more, advanced = entries, [], []
     if len(entries) > ALWAYS_SHOWN_PARAMS:
@@ -309,12 +312,12 @@ def estimate_node_height(node: dict[str, Any], linked: frozenset[str] = frozense
     # A text box wraps in the room a wider node gives it.
     text_width = NODE_TEXT_BOX_TEXT_W + max(0, (_stored_width(node) or NODE_WIDTH) - NODE_WIDTH)
     fields = sum(
-        NODE_LINKED_ROW_H if key in linked else _field_height(meta, key, spec, params.get(key), text_width)
+        NODE_LINKED_ROW_H if key in linked else _field_height(spec, params.get(key), text_width)
         for key, spec in drawn
     ) + toggles * NODE_FIELD_ROW_H
 
     field_keys = {key for key, _ in entries}
-    inputs = sum(1 for key, spec in visible.items() if key not in field_keys or _is_inline_file(meta, key, spec))
+    inputs = sum(1 for key, spec in visible.items() if key not in field_keys or _is_inline_file(spec))
     ports = max(inputs, len(meta.get("return_types") or [])) * NODE_PIN_H
     # The port rows' padding above them, and the node's border (2 px wide on a subgraph).
     border = 4 if node.get("type") == "subgraph" else 2

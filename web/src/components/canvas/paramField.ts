@@ -101,9 +101,10 @@ export interface ParamFieldOptions {
 
 export function useParamField({ spec, value, external, asText, onNode, onCommit }: ParamFieldOptions) {
   const { t } = useTranslation();
-  const held = asText ? severalText(external) : external;
+  const textOf = (from: unknown) => (asText ? severalText(from, Boolean(spec.brings_in)) : from);
+  const held = textOf(external);
   // As text too: a list that comes again with the same values is no change from outside.
-  const stored = asText ? severalText(value) : value;
+  const stored = textOf(value);
   const [local, setLocal] = useState<unknown>(held);
   const [error, setError] = useState<FieldError | null>(null);
   // An edit has been committed here: from then on an empty required field is

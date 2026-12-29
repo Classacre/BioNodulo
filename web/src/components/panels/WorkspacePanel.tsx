@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 import { formatBytes } from '../../utils/formatBytes';
+import { WORKSPACE_FOLDER_DRAG } from '../canvas/FileParamControl';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { alertDialog } from '../ui';
@@ -321,7 +322,12 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
   };
 
   const handleDragStart = (e: React.DragEvent, file: FileEntry) => {
-    if (file.type === 'directory') return;
+    e.dataTransfer.effectAllowed = 'copy';
+    if (file.type === 'directory') {
+      // Only a folder field of a step takes it. No plain text: any text field would take that.
+      e.dataTransfer.setData(WORKSPACE_FOLDER_DRAG, file.path);
+      return;
+    }
     if (file.name.endsWith('.json')) {
       // Workflow JSON: prefer workflow-import semantics when dropped on canvas.
       e.dataTransfer.setData('application/bionodulo-workflow-path', file.path);
@@ -330,7 +336,6 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     // FASTA, ...) can be dropped onto the canvas to spawn an input_file node.
     e.dataTransfer.setData('application/bionodulo-workspace-file', file.path);
     e.dataTransfer.setData('text/plain', file.path);
-    e.dataTransfer.effectAllowed = 'copy';
   };
 
   const isWorkflowFile = (name: string) => name.endsWith('.json');
@@ -475,7 +480,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
                   onClick={(e) => handleSelect(e, file)}
                   onDoubleClick={() => handleDoubleClick(file)}
                   onContextMenu={(e) => openLocalMenu(e, file)}
-                  draggable={file.type === 'file'}
+                  draggable
                   onDragStart={(e) => handleDragStart(e, file)}
                   title={fileTitle(file)}
                 >

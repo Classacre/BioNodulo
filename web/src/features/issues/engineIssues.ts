@@ -7,6 +7,7 @@
 import { getDefaultStore } from 'jotai';
 import type { GraphError, NodeError, ValidationErrorCode } from '@bionodulo/contract';
 import type { NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../../types';
+import { isInlineFileValueSpec } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
 import { getInnerWorkflow, subgraphPortLabels } from '../../utils/subgraphView';
 import { issueId, nodeTitleOf } from './graphChecks';
@@ -24,6 +25,12 @@ export interface EngineErrors {
 const VALUE_CODES: ReadonlySet<ValidationErrorCode> = new Set([
   'missing_required_value', 'invalid_node_values', 'unknown_parameter', 'invalid_parameter',
 ]);
+
+/** Whether an error asks for a value: by its code, or because the step has a field for the file nothing brings (graphChecks.ts words it so too). */
+function asksForValue(error: NodeError | GraphError, meta: NodeMetadata | null, input: string | undefined): boolean {
+  return VALUE_CODES.has(error.code)
+    || (error.code === 'missing_required_input' && input !== undefined && isInlineFileValueSpec(meta?.input_types?.required?.[input]));
+}
 
 /** The engine names the node at the start of its text; the row names it already, by its title. */
 const NODE_PREFIX = /^Node '[^']*'(?: \([^)]*\))?:? /;
@@ -302,8 +309,8 @@ function insideIssue(error: NodeError | GraphError, workflow: Workflow, objectIn
   const [, hosts, nodeId, text] = INSIDE.exec(error.message) ?? [];
   const step = text === undefined ? null : warnedStep(hosts, nodeId, workflow, objectInfo);
   if (!step) return null;
-  const kind = VALUE_CODES.has(error.code) ? 'value' : 'connection';
   const input = MISSING_INPUT.exec(text)?.[1];
+  const kind = asksForValue(error, step.meta, input) ? 'value' : 'connection';
   return {
     issue: {
       id: input === undefined ? `engine:${[...step.path, step.nodeId].join('/')}:${text}` : issueId(kind, step.path, step.nodeId, input),
@@ -328,8 +335,8 @@ function engineIssue(error: NodeError | GraphError, workflow: Workflow, objectIn
   if (worded) return worded;
   const node = workflow.nodes.find(candidate => candidate.id === nodeId);
   const meta = node ? objectInfo[node.type] ?? node.node_info ?? null : null;
-  const kind = VALUE_CODES.has(error.code) ? 'value' : 'connection';
   const input = 'input' in error && error.input ? error.input : undefined;
+  const kind = asksForValue(error, meta, input) ? 'value' : 'connection';
   const spec = input === undefined ? undefined : meta?.input_types?.required?.[input];
   // The engine also refuses a value that is only the *** of a masked copy: "Set {input}" would not say what is wrong.
   const written = input === undefined ? undefined : node?.params?.[input];

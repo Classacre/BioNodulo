@@ -84,15 +84,15 @@ describe('interactive widget entries', () => {
     const inputFileMeta: NodeMetadata = {
       id: 'input_file', display_name: 'Input File', category: 'Input',
       input_types: {
-        required: { file: { type: 'FILE', description: 'Local path, URL, or accession' } },
+        required: { file: { type: 'FILE', brings_in: 'file', description: 'Local path, URL, or accession' } },
         optional: { source: { type: 'STRING', options: ['auto', 'local'], default: 'auto' } },
       },
       return_types: ['FILE'], return_names: ['file'],
     };
 
     expect(getInteractiveWidgetEntries(inputFileMeta, {}).map(widget => widget.key)).toEqual(['file', 'source']);
-    expect(isInlineFileValueSpec(inputFileMeta, 'file', inputFileMeta.input_types?.required?.file)).toBe(true);
-    expect(isInlineFileValueSpec({ ...inputFileMeta, id: 'consumer' }, 'file', { type: 'FILE' })).toBe(false);
+    expect(isInlineFileValueSpec(inputFileMeta.input_types?.required?.file)).toBe(true);
+    expect(isInlineFileValueSpec({ type: 'FILE' })).toBe(false);
   });
 
 });

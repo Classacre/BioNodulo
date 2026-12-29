@@ -24,7 +24,7 @@
       "type": "input_fastq",
       "position": [
         80,
-        300
+        245
       ],
       "params": {
         "sample_name": "ctrl_rep1",
@@ -52,7 +52,7 @@
       "type": "input_fasta",
       "position": [
         80,
-        490
+        499
       ],
       "params": {
         "reference": "https://ftp.ensembl.org/pub/current_fasta/saccharomyces_cerevisiae/cdna/Saccharomyces_cerevisiae.R64-1-1.cdna.all.fa.gz"

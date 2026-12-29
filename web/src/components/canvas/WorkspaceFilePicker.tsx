@@ -4,7 +4,7 @@
 // back its workspace-relative path. A large folder shows its first few
 // hundred entries and the filter finds the rest. In the cloud editor, which
 // has no local workspace, it lists the uploaded files instead and hands back
-// their key.
+// their key; a folder is there a .tar file, which a run unpacks.
 import '../../styles/ux/node-body.css';
 import '../../i18n/locales/en-surfaces/canvas';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -77,7 +77,7 @@ export default function WorkspaceFilePicker({ directory = false, onPick, onClose
         const { listCloudFiles } = await import('../../api/cloudFileList');
         const listing = await listCloudFiles();
         next = listing.files
-          .filter(isUsableCloudUpload)
+          .filter(file => isUsableCloudUpload(file) && (!directory || /\.tar$/i.test(file.key)))
           .map(file => ({ name: file.name, path: file.key, type: 'file' as const }));
         listCut = listing.truncated;
       } else {
@@ -98,7 +98,7 @@ export default function WorkspaceFilePicker({ directory = false, onPick, onClose
       setFailed(true);
     }
     if (id === request.current) setLoading(false);
-  }, [cloud]);
+  }, [cloud, directory]);
 
   useEffect(() => {
     void load('');
@@ -119,6 +119,8 @@ export default function WorkspaceFilePicker({ directory = false, onPick, onClose
     return needle ? listed.filter(item => item.name.includes(needle)) : listed;
   }, [listed, filter]);
   const drawn = rows.length > PICKER_MAX_ROWS ? rows.slice(0, PICKER_MAX_ROWS) : rows;
+  /** What to choose, and what to do where there is nothing to choose. */
+  const cloudFolders = directory && cloud ? t('canvas.file.cloudFolder') : null;
 
   const footer = (
     <>
@@ -165,7 +167,7 @@ export default function WorkspaceFilePicker({ directory = false, onPick, onClose
       ) : failed ? (
         <div className="file-picker-state" role="alert">{t('canvas.file.listFailed')}</div>
       ) : rows.length === 0 ? (
-        <div className="file-picker-state">{filter ? t('canvas.file.noMatch') : t('canvas.file.empty')}</div>
+        <div className="file-picker-state">{filter ? t('canvas.file.noMatch') : cloudFolders ?? t('canvas.file.empty')}</div>
       ) : (
         <>
           <ul className="file-picker-list" aria-label={t('canvas.file.listLabel')}>
@@ -176,7 +178,7 @@ export default function WorkspaceFilePicker({ directory = false, onPick, onClose
                   <button
                     type="button"
                     className="file-picker-row"
-                    disabled={directory && !isFolder}
+                    disabled={directory && !cloud && !isFolder}
                     onClick={() => (isFolder ? open(entry.path) : onPick(entry.path))}
                   >
                     <Icon name={isFolder ? 'folder' : 'file'} size={14} />
@@ -186,6 +188,7 @@ export default function WorkspaceFilePicker({ directory = false, onPick, onClose
               );
             })}
           </ul>
+          {cloudFolders && <div className="file-picker-state">{cloudFolders}</div>}
           {drawn.length < rows.length && (
             <div className="file-picker-state" role="status">
               {t('canvas.file.firstShown', { shown: drawn.length, count: rows.length })}

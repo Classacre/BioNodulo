@@ -122,7 +122,7 @@ export function nodeBodyRows(node: WorkflowNode, meta: NodeMetadata | null, link
     const visible = getVisibleInputSpecs(meta, params);
     const specs = { ...visible.required, ...visible.optional };
     inputs = portRows(Object.entries(specs)
-      .filter(([key, spec]) => !fieldKeys.has(key) || isInlineFileValueSpec(meta, key, spec))
+      .filter(([key, spec]) => !fieldKeys.has(key) || isInlineFileValueSpec(spec))
       .map(([key, spec]) => [key, paramLabel(key, spec)] as const))
       .map(row => (gathersLinks(specs[row.key]) ? { ...row, gathers: true } : row));
     outputs = portRows(resolveNodeOutputs(meta, params).map(({ name }) => [name, paramLabel(String(name))] as const));
@@ -137,7 +137,7 @@ export function nodeBodyRows(node: WorkflowNode, meta: NodeMetadata | null, link
   const textWidth = NODE_TEXT_BOX_TEXT_W + Math.max(0, drawnWidth(node) - NODE_WIDTH);
   // The value only tells how tall its text box is.
   const addParam = ({ key, spec }: WidgetEntry) => add(
-    key, paramLabel(key, spec), linked.includes(key) ? NODE_LINKED_ROW_H : fieldHeight(meta, key, spec, params[key], textWidth));
+    key, paramLabel(key, spec), linked.includes(key) ? NODE_LINKED_ROW_H : fieldHeight(spec, params[key], textWidth));
   const density = getSetting('bionodulo.canvas.paramDensity') === 'all' ? 'all' : 'compact';
   const layers = partitionParams(meta, params, linked, density, node.ui?.shownParams);
   const { shown, more, advanced } = layers;

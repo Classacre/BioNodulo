@@ -47,12 +47,12 @@ function drawnWidth(node: WorkflowNode): number {
 }
 
 /** `textWidth`: what a text box wraps its text in on this node, which grows with the node. */
-function fieldHeight(meta: NodeMetadata, key: string, spec: InputSpec, value: unknown, textWidth: number): number {
+function fieldHeight(spec: InputSpec, value: unknown, textWidth: number): number {
   if (spec.multiline || spec.type === 'JSON') {
     const lines = wrappedLineCount(formatJsonWidgetValue(value ?? spec.default), textWidth);
     return NODE_TEXT_FIELD_H + (Math.min(lines, NODE_TEXT_MAX_LINES) - 1) * NODE_TEXT_LINE_H;
   }
-  return isInlineFileValueSpec(meta, key, spec) ? NODE_FILE_FIELD_H : NODE_FIELD_ROW_H;
+  return isInlineFileValueSpec(spec) ? NODE_FILE_FIELD_H : NODE_FIELD_ROW_H;
 }
 
 /**
@@ -79,12 +79,12 @@ export function estimateNodeHeight(node: WorkflowNode, meta: NodeMetadata | null
     const textWidth = NODE_TEXT_BOX_TEXT_W + Math.max(0, drawnWidth(node) - NODE_WIDTH);
     // A linked parameter is a label and a "linked" pill, whatever its field would be.
     const fields = drawnParams(layers, expanded).reduce((sum, { key, spec }) =>
-      sum + (linked.includes(key) ? NODE_LINKED_ROW_H : fieldHeight(meta, key, spec, params[key], textWidth)), 0)
+      sum + (linked.includes(key) ? NODE_LINKED_ROW_H : fieldHeight(spec, params[key], textWidth)), 0)
       + toggles * NODE_FIELD_ROW_H;
     const fieldKeys = new Set(getInteractiveWidgetEntries(meta, params).map(entry => entry.key));
     const visible = getVisibleInputSpecs(meta, params);
     const inputs = Object.entries({ ...visible.required, ...visible.optional })
-      .filter(([key, spec]) => !fieldKeys.has(key) || isInlineFileValueSpec(meta, key, spec)).length;
+      .filter(([key, spec]) => !fieldKeys.has(key) || isInlineFileValueSpec(spec)).length;
     const ports = Math.max(inputs, resolveNodeOutputs(meta, params).length) * NODE_PIN_H;
     // The port rows' padding above them, and the node's border (2 px wide on a subgraph).
     const border = node.type === 'subgraph' ? 4 : 2;

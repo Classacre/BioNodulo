@@ -84,7 +84,12 @@ describe('what the rows of a picture leave as it was', () => {
       const more = estimateNodeHeight(node, meta, linked) - before.estimateNodeHeight(node, meta, linked);
       return more ? [[name, node.type, more]] : [];
     }));
-    expect(taller).toEqual([['metabolomics_lcms_pipeline', 'xcms_retention_correction', NODE_TEXT_LINE_H]]);
+    // Two read files of one Input FASTQ, and one tool with a list of numbers.
+    const pairs = ['assembly_pipeline', 'chip_seq_pipeline', 'crispr_editing_pipeline', 'differential_expression', 'fastq_qc_pipeline',
+      'metagenomics_pipeline', 'rna_seq_pipeline', 'variant_calling_pipeline', 'wgs_variant_pipeline'];
+    expect(new Set(taller.map(([, type, more]) => `${type} ${more}`))).toEqual(
+      new Set([`input_fastq ${NODE_TEXT_LINE_H}`, `xcms_retention_correction ${NODE_TEXT_LINE_H}`]));
+    expect([...new Set(taller.map(([name]) => name))].sort()).toEqual([...pairs, 'metabolomics_lcms_pipeline'].sort());
   });
 
   it.each(workflows)('draws the same recent card of %s, with and without the catalogue', (_, workflow) => {

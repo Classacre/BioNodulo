@@ -28,6 +28,7 @@ export default addSurfaceStrings({
       chooseFolder: 'Use this folder',
       up: 'Up one folder',
       cloudUploads: 'Uploaded files',
+      cloudFolder: 'A cloud run takes a folder as a .tar file. Upload one in the Files panel to choose it here.',
       cloudListCut: 'Your team has more files than this list shows ({{count}} shown).',
       filter: 'Filter',
       listLabel: 'Files',

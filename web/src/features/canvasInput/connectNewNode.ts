@@ -37,7 +37,7 @@ export function nodePorts(meta: NodeMetadata | null | undefined, params: Record<
   }
   const visible = getVisibleInputSpecs(meta, params);
   const entries = [...Object.entries(visible.required), ...Object.entries(visible.optional)];
-  const isLink = ([name, spec]: (typeof entries)[number]) => !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, name, spec);
+  const isLink = ([, spec]: (typeof entries)[number]) => !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(spec);
   const links = entries.filter(isLink).map(([name, spec], row) => ({ name, type: spec.type || 'STRING', row }));
   const fields = entries
     .filter(entry => !isLink(entry) && !(Array.isArray(entry[1].options) && entry[1].options.length > 0))

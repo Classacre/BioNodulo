@@ -6,7 +6,7 @@
     },
     "reads_001": {
       "width": 220,
-      "height": 136
+      "height": 200
     },
     "fastp_001": {
       "width": 220,
@@ -34,7 +34,7 @@
     },
     "ref_001": {
       "width": 220,
-      "height": 116
+      "height": 162
     },
     "quast_001": {
       "width": 220,
@@ -104,7 +104,7 @@
     },
     "coding_001": {
       "width": 220,
-      "height": 116
+      "height": 162
     },
     "translate_001": {
       "width": 220,
@@ -146,11 +146,11 @@
     },
     "treat_001": {
       "width": 220,
-      "height": 136
+      "height": 200
     },
     "control_001": {
       "width": 220,
-      "height": 136
+      "height": 200
     },
     "peak_annotation_bed_001": {
       "width": 220,
@@ -242,7 +242,7 @@
     },
     "genome_001": {
       "width": 220,
-      "height": 116
+      "height": 162
     },
     "bt2build_001": {
       "width": 220,
@@ -256,7 +256,7 @@
     },
     "genome_001": {
       "width": 220,
-      "height": 116
+      "height": 162
     },
     "guide_design_001": {
       "width": 220,
@@ -280,15 +280,15 @@
     },
     "amplicon_r1_001": {
       "width": 220,
-      "height": 136
+      "height": 182
     },
     "amplicon_r2_001": {
       "width": 220,
-      "height": 136
+      "height": 182
     },
     "screen_reads_001": {
       "width": 220,
-      "height": 136
+      "height": 200
     },
     "library_001": {
       "width": 220,
@@ -408,11 +408,11 @@
     },
     "reads_001": {
       "width": 220,
-      "height": 136
+      "height": 200
     },
     "tx_001": {
       "width": 220,
-      "height": 116
+      "height": 162
     },
     "salmon_idx_001": {
       "width": 220,
@@ -466,7 +466,7 @@
     },
     "input_fastq_001": {
       "width": 220,
-      "height": 136
+      "height": 200
     },
     "fastqc_001": {
       "width": 220,
@@ -508,19 +508,19 @@
     },
     "pod5_001": {
       "width": 220,
-      "height": 58
+      "height": 114
     },
     "reference_001": {
       "width": 220,
-      "height": 116
+      "height": 162
     },
     "basecaller_model_001": {
       "width": 220,
-      "height": 58
+      "height": 114
     },
     "modified_model_001": {
       "width": 220,
-      "height": 58
+      "height": 114
     },
     "ref_sidecars_001": {
       "width": 220,
@@ -586,7 +586,7 @@
     },
     "xcms_retention_correction_001": {
       "width": 220,
-      "height": 208
+      "height": 226
     },
     "camera_annotation_001": {
       "width": 220,
@@ -600,15 +600,15 @@
     },
     "reads_001": {
       "width": 220,
-      "height": 136
+      "height": 200
     },
     "db_001": {
       "width": 220,
-      "height": 58
+      "height": 114
     },
     "metaphlan_db_001": {
       "width": 220,
-      "height": 58
+      "height": 114
     },
     "metaphlan_build_index_001": {
       "width": 220,
@@ -620,11 +620,11 @@
     },
     "humann_nucleotide_db_001": {
       "width": 220,
-      "height": 58
+      "height": 114
     },
     "humann_protein_db_001": {
       "width": 220,
-      "height": 58
+      "height": 114
     },
     "krona_taxdump_001": {
       "width": 220,
@@ -726,7 +726,7 @@
     },
     "haplotypes_001": {
       "width": 220,
-      "height": 116
+      "height": 162
     },
     "pggb_001": {
       "width": 220,
@@ -836,7 +836,7 @@
     },
     "fasta_001": {
       "width": 220,
-      "height": 116
+      "height": 162
     },
     "sage_search_001": {
       "width": 220,
@@ -912,11 +912,11 @@
     },
     "reads_001": {
       "width": 220,
-      "height": 136
+      "height": 200
     },
     "ref_001": {
       "width": 220,
-      "height": 116
+      "height": 162
     },
     "hisat2_build_001": {
       "width": 220,
@@ -944,7 +944,7 @@
     },
     "annot_001": {
       "width": 220,
-      "height": 58
+      "height": 114
     },
     "counts_001": {
       "width": 220,
@@ -1002,11 +1002,11 @@
     },
     "genome_fasta_001": {
       "width": 220,
-      "height": 116
+      "height": 162
     },
     "genes_gtf_001": {
       "width": 220,
-      "height": 58
+      "height": 114
     },
     "star_index_001": {
       "width": 220,
@@ -1014,11 +1014,11 @@
     },
     "r1_001": {
       "width": 220,
-      "height": 136
+      "height": 182
     },
     "r2_001": {
       "width": 220,
-      "height": 136
+      "height": 182
     },
     "starsolo_001": {
       "width": 220,
@@ -1052,7 +1052,7 @@
     },
     "visium_outs_001": {
       "width": 220,
-      "height": 58
+      "height": 114
     },
     "squidpy_qc_001": {
       "width": 220,
@@ -1100,11 +1100,11 @@
     },
     "reads_001": {
       "width": 220,
-      "height": 136
+      "height": 200
     },
     "ref_001": {
       "width": 220,
-      "height": 116
+      "height": 162
     },
     "ref_sidecars_001": {
       "width": 220,
@@ -1218,19 +1218,19 @@
     },
     "r1_001": {
       "width": 220,
-      "height": 136
+      "height": 182
     },
     "r2_001": {
       "width": 220,
-      "height": 136
+      "height": 182
     },
     "genome_001": {
       "width": 220,
-      "height": 58
+      "height": 114
     },
     "reference_001": {
       "width": 220,
-      "height": 116
+      "height": 162
     },
     "bismark_align_001": {
       "width": 220,
@@ -1280,11 +1280,11 @@
     },
     "reads_001": {
       "width": 220,
-      "height": 136
+      "height": 200
     },
     "ref_001": {
       "width": 220,
-      "height": 116
+      "height": 162
     },
     "ref_sidecars_001": {
       "width": 220,

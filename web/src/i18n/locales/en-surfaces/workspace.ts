@@ -34,7 +34,7 @@ export default addSurfaceStrings({
     selectedCount_one: '{{count}} selected',
     selectedCount_other: '{{count}} items selected',
     emptyDirectory: 'No files in this directory',
-    directoryOpenTitle: 'Double-click to open',
+    directoryOpenTitle: 'Double-click to open, drag onto a folder field to use it',
     workflowFileTitle: 'Double-click to preview, drag to canvas to import',
     inputFileTitle: 'Double-click to preview, drag to canvas to add as input',
     fileLoadError: 'Error loading file: {{status}}',
