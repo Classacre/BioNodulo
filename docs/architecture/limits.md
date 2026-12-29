@@ -100,7 +100,8 @@ Force the step, or run once with the cache off, when one of these hides a change
   workflow has the AWS CLI.
 - **Large files.** A file over 64 MiB, or past 1 GiB for one step, is known by samples, unless it can be edited in the app. An edit between them that keeps the size is not seen.
 - **Large folders.** The same past 1,000 sampled files or 32 MiB. Past 20,000 files only their number counts, and the count stops at 200,000
-  entries.
+  entries. A file over 2 MiB inside a folder input is known by samples too, also after it was edited in the app: a change between the samples
+  that keeps its size is not seen.
 - **Files nobody declared:** one that only a script opens or that a command finds with a wildcard, and an index that a tool made beside an
   input.
 - **The version of a tool.** A package without a pin counts as any version, so another solve is not seen, and a result does not say which
