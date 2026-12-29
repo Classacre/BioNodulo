@@ -102,6 +102,34 @@ describe('the eye after a cloud run', () => {
     for (const heard of [clicked, pressed, held]) expect(heard).not.toHaveBeenCalled();
   });
 
+  it('leaves the shortcuts of the editor alone when the focus is back on the eye', () => {
+    const [step, editor] = [vi.fn(), vi.fn()];
+    const heard = (key: string, held = {}) => {
+      step.mockClear();
+      editor.mockClear();
+      fireEvent.keyDown(document.activeElement!, { key, ...held });
+      return [step.mock.calls.length, editor.mock.calls.length];
+    };
+    cloud(output('one.png'), output('two.png'));
+    render(<div onKeyDown={step}><NodeResultMenu nodeId="a" title="My plot" /></div>);
+    window.addEventListener('keydown', editor);
+    try {
+      fireEvent.click(eye());
+      expect(rows()[0]).toHaveFocus();
+      expect(heard('s', { ctrlKey: true })).toEqual([0, 0]);
+      fireEvent.keyDown(rows()[0], { key: 'Escape' });
+      expect(eye()).toHaveFocus();
+      for (const [key, held] of [
+        ['s', { ctrlKey: true }], ['z', { metaKey: true }], ['Enter', { ctrlKey: true }], ['ArrowDown', { altKey: true }], ['Delete', {}],
+      ] as const) expect(heard(key, held), key).toEqual([1, 1]);
+      expect(screen.queryByRole('menu')).toBeNull();
+      for (const key of ['Enter', ' ', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'ArrowDown']) expect(heard(key), key).toEqual([0, 0]);
+      expect(rows()[0]).toHaveFocus();
+    } finally {
+      window.removeEventListener('keydown', editor);
+    }
+  });
+
   it('speaks Spanish', async () => {
     await setLanguage('es');
     cloud(output('plot.png'));

@@ -108,6 +108,9 @@ function ResultList({ results, label, anchorRef, onClose }: {
 // where its clicks and keys would select the step or move it. They end here.
 const stop = (event: SyntheticEvent) => event.stopPropagation();
 
+/** The keys that select or move a step. The eye keeps these; every other key on it is a shortcut of the editor. */
+const STEP_KEYS = new Set(['Enter', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+
 export default function NodeResultMenu({ nodeId, title }: { nodeId: string; title: string }) {
   const { t } = useTranslation();
   const { results } = useStepResults(nodeId);
@@ -116,8 +119,10 @@ export default function NodeResultMenu({ nodeId, title }: { nodeId: string; titl
   if (results.length === 0) return null;
   const label = t('canvas.resultsOf', { node: title });
   const onKeyDown = (event: KeyboardEvent) => {
+    const onEye = event.target === anchorRef.current;
+    if (onEye && (event.ctrlKey || event.metaKey || event.altKey || !STEP_KEYS.has(event.key))) return;
     event.stopPropagation();
-    if (event.target !== anchorRef.current || event.key !== 'ArrowDown') return;
+    if (!onEye || event.key !== 'ArrowDown') return;
     event.preventDefault();
     setOpen(true);
   };
