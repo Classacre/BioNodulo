@@ -11,6 +11,7 @@ import {
   filesUnder,
   libraryFiles,
   licensesOf,
+  packageOf,
   recordedLibraries,
   sourceOf,
 } from "./appimage-contents.mjs";
@@ -29,7 +30,7 @@ const APPDIR = [
   "usr/lib/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-svg.so",
   "usr/lib/libgtk-3.so.0",
   "usr/lib/bionodulo-backend/bionodulo/nodes/_fast.cpython-312-x86_64-linux-gnu.so",
-  "usr/lib/bionodulo-python/lib/python3.12/lib-dynload/_ssl.cpython-312-x86_64-linux-gnu.so",
+  "usr/lib/BioNodulo/python-embedded/lib/python3.12/lib-dynload/_ssl.cpython-312-x86_64-linux-gnu.so",
   "usr/share/icons/hicolor/128x128/apps/bionodulo.png",
 ];
 
@@ -140,4 +141,25 @@ test("the build runs it: before the bundle and on the AppDir of the finished one
   assert.match(config.build.beforeBundleCommand, /appimage-contents\.mjs/);
   const workflow = readFileSync(path.join(desktop, "..", ".github", "workflows", "desktop-release.yml"), "utf8");
   assert.match(workflow, /appimage-contents\.mjs --appdir/);
+});
+
+test("the package is read from every kind of answer dpkg gives", () => {
+  // Answers of Ubuntu 22.04, the build machine. The first Linux release build
+  // found no owner for any library, because of the architecture in the name.
+  assert.equal(packageOf("libx11-6:amd64: /usr/lib/x86_64-linux-gnu/libX11.so.6\n"), "libx11-6");
+  assert.equal(packageOf("librsvg2-common: /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders/x.so\n"), "librsvg2-common");
+  assert.equal(packageOf("libc6:i386, libc6:amd64: /usr/share/doc/libc6\n"), "libc6");
+  assert.equal(
+    packageOf(
+      "diversion by libgl1 from: /usr/lib/x86_64-linux-gnu/libGL.so.1\n" +
+        "diversion by libgl1 to: /usr/lib/x86_64-linux-gnu/mesa/libGL.so.1\n" +
+        "libgl1:amd64: /usr/lib/x86_64-linux-gnu/libGL.so.1\n"
+    ),
+    "libgl1"
+  );
+  assert.equal(packageOf(""), null);
+});
+
+test("the app's own Python is not taken for a library of the machine", () => {
+  assert.ok(!recordedLibraries().some((name) => name.includes("cpython-")));
 });
