@@ -54,23 +54,26 @@ function quotedEnd(text: string, at: number, delimiter: number): number {
   }
 }
 
+/** Where a cell stands in its row, with the quotes that hold it together if it is `held`. */
+export interface CellPlace { from: number; to: number; held: boolean }
+
+function placesIn(row: string, delimiter: string, quoted: boolean): CellPlace[] {
+  const places: CellPlace[] = [];
+  const code = delimiter.charCodeAt(0);
+  for (let at = 0; ;) {
+    const close = quoted && row.charCodeAt(at) === QUOTE ? quotedEnd(row, at, code) : -1;
+    const next = close >= 0 ? close : row.indexOf(delimiter, at);
+    const to = next < 0 ? row.length : next;
+    places.push({ from: at, to, held: close >= 0 });
+    if (to >= row.length) return places;
+    at = to + 1;
+  }
+}
+
 /** The cells of one row, given without its line end. */
 function splitRow(row: string, delimiter: string, quoted: boolean): string[] {
   if (!quoted || !row.includes('"')) return row.split(delimiter);
-  const cells: string[] = [];
-  const code = delimiter.charCodeAt(0);
-  for (let at = 0; ;) {
-    const close = row.charCodeAt(at) === QUOTE ? quotedEnd(row, at, code) : -1;
-    let end = close;
-    if (close >= 0) cells.push(row.slice(at + 1, close - 1).replace(/""/g, '"'));
-    else {
-      end = row.indexOf(delimiter, at);
-      if (end < 0) end = row.length;
-      cells.push(row.slice(at, end));
-    }
-    if (end >= row.length) return cells;
-    at = end + 1;
-  }
+  return placesIn(row, delimiter, quoted).map(({ from, to, held }) => (held ? row.slice(from + 1, to - 1).replace(/""/g, '"') : row.slice(from, to)));
 }
 
 export function rowText(table: Table, row: number): string {
@@ -79,6 +82,11 @@ export function rowText(table: Table, row: number): string {
 
 export function cellsOf(table: Table, row: number): string[] {
   return splitRow(rowText(table, row), table.delimiter, table.quoted);
+}
+
+/** Where the cells of a row stand in the text of the row. */
+export function cellPlaces(table: Table, row: number): CellPlace[] {
+  return placesIn(rowText(table, row), table.delimiter, table.quoted);
 }
 
 interface Rows { starts: number[]; ends: number[]; widths: number[]; widest: number }
@@ -145,8 +153,11 @@ function namesInComment(line: string | undefined, delimiter: string, quoted: boo
   return isRow ? names : null;
 }
 
-/** `name` decides only how the formats with fixed columns are read. */
-export function readTable(text: string, name = ''): Table {
+/**
+ * `name` decides only how the formats with fixed columns are read. `known`: the
+ * delimiter, where a table that is being edited must not change it by an edit.
+ */
+export function readTable(text: string, name = '', known?: string): Table {
   const format = /\.([^.]+)$/.exec(name)?.[1].toLowerCase() ?? '';
   const tabOnly = TAB_ONLY.has(format);
   const comments: string[] = [];
@@ -161,7 +172,7 @@ export function readTable(text: string, name = ''): Table {
   }
 
   const quoted = !tabOnly;
-  const delimiter = tabOnly ? '\t' : from < text.length ? delimiterOf(text, from) : '\t';
+  const delimiter = tabOnly ? '\t' : known ?? (from < text.length ? delimiterOf(text, from) : '\t');
   const found = findRows(text, from, delimiter, quoted);
   // An empty line is no row, except where a row is a single cell and that one can be empty.
   const single = found.widest <= 1;

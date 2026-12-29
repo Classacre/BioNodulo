@@ -69,6 +69,8 @@ A route on neither list is closed to both. That is the right default for a new o
 - A field that carries a workflow is a `WorkflowPayload`, at most 10,000 nodes. `POST /api/runs`
   carries the workflow itself, saved or not.
 - Importing `server` builds nothing. Do not add work to an import.
+- `PUT /api/workspace/file` is the one route that changes a file of a person. Its refusals stand in `services/workspace_write.py` and each has a test in
+  `tests/api/test_workspace_write.py`: outside the workspace, the app's own files, custom steps, results, and a file that changed since it was opened.
 - `GET /api/health` names version, commit, digest of the catalogue and version of the contract. With
   `BIONODULO_LAUNCH_ID` set, the answer carries it in `X-BioNodulo-Launch`; by that the desktop shell
   knows its own backend.

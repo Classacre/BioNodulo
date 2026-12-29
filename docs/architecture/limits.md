@@ -98,7 +98,7 @@ Force the step, or run once with the cache off, when one of these hides a change
 - **S3 Download** asks for the version of the object (ETag) before a stored file is used, with the AWS CLI on the PATH, else without
   credentials. When nobody answers it downloads again in every run. That is so for a private bucket when only the environment of the
   workflow has the AWS CLI.
-- **Large files.** A file over 64 MiB, or past 1 GiB for one step, is known by samples. An edit between them that keeps the size is not seen.
+- **Large files.** A file over 64 MiB, or past 1 GiB for one step, is known by samples, unless it can be edited in the app. An edit between them that keeps the size is not seen.
 - **Large folders.** The same past 1,000 sampled files or 32 MiB. Past 20,000 files only their number counts, and the count stops at 200,000
   entries.
 - **Files nobody declared:** one that only a script opens or that a command finds with a wildcard, and an index that a tool made beside an
@@ -349,6 +349,9 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - A drop takes up to 10 files of 20 MB each.
 - The window for files reads the first 32 MB of a file, and of a result of a cloud run nothing over 2 MB. A table shows at most 600,000 rows. A JSON file that is
   larger, or has more than 900,000 lines when formatted, is shown as text. A PDF and a packed file are not shown, and a folder is only named.
+- **Editing files.** Only text files with a known ending and up to 5 MB, and no empty file. The names of the columns are changed in the raw text. A change of account or
+  team in another window closes a file of the cloud without a question, and so does the end of the session of the computer. A file replaced on Windows takes the
+  rights of its folder, not rights set on that file alone, and a second name of it (a hard link) keeps the old content.
 - Of the results of a cloud run the website shows pictures, HTML, CSV, TSV, TXT, JSON and Markdown. Any other, VCF and JSON Lines among them, can only be downloaded there.
 - HTML inside a Markdown file is shown as text, and its pictures are never loaded.
 - In a chat (ChatGPT, Claude) a file of the cloud cannot be opened, only downloaded.

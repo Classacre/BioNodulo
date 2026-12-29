@@ -1,0 +1,74 @@
+/* The editor of a text file (features/fileEditor), in the place of the viewer. */
+.file-editor-line { width: 1px; height: 18px; background: var(--border-2); }
+.file-editor-why, .file-editor-copied { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 12px; }
+.file-editor-copied { border-left: 3px solid var(--accent); }
+.file-editor .file-viewer-note[data-refused] { color: var(--text); font-weight: 600; }
+
+.file-table[data-editing] .file-table-cell { cursor: cell; user-select: none; }
+/* The chosen cell shows where the keys go. */
+.file-table[data-editing][aria-activedescendant]:focus-visible { outline: none; }
+.file-table-title { flex: 1; min-width: 0; padding: 5px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-table-name[data-numeric] > .file-table-title { text-align: right; }
+.file-table-name[data-unnamed] > .file-table-title { color: var(--text-2); font-style: italic; font-weight: 400; }
+.file-table-cell[aria-selected='true'] { box-shadow: inset 0 0 0 2px var(--accent); }
+.file-table .file-table-cell:has(> .file-cell-field) { position: relative; overflow: visible; }
+/* As wide as its cell at least; a long value gets more room over the cells beside it. */
+.file-cell-field { position: absolute; top: 0; left: 0; z-index: 1; display: block; min-width: max(100%, 180px); }
+.file-cell-field textarea {
+  display: block;
+  width: 100%;
+  min-height: 25px;
+  max-width: 60vw;
+  box-sizing: border-box;
+  padding: 4px 9px 3px;
+  resize: none;
+  border: 2px solid var(--accent);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  line-height: 16px;
+  field-sizing: content;
+  user-select: text;
+}
+.file-cell-field textarea:focus-visible { outline: none; }
+.file-cell-refused {
+  display: block;
+  width: max-content;
+  max-width: 320px;
+  padding: 5px 9px;
+  border: 1px solid var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--text);
+  font-family: Inter, system-ui, sans-serif;
+  white-space: normal;
+}
+
+.file-field { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.file-field-text, .file-field-line { font-family: var(--font-mono); font-size: 12px; line-height: 19px; letter-spacing: normal; tab-size: 4; box-sizing: border-box; }
+.file-field-text {
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0 16px 0 0;
+  resize: none;
+  border: 0;
+  background: var(--surface);
+  color: var(--text);
+  white-space: pre;
+}
+.file-field-text[data-wrap] { white-space: pre-wrap; overflow-wrap: anywhere; }
+.file-field-text:focus-visible { outline: none; }
+/* Over the field, so that a long line does not run under the numbers. It takes no clicks. */
+.file-field-numbers { position: absolute; top: 0; bottom: 0; left: 0; overflow: hidden; pointer-events: none; }
+.file-field-line { position: relative; min-height: 19px; padding-right: 16px; color: transparent; white-space: pre-wrap; overflow-wrap: anywhere; user-select: none; }
+.file-field-line > span { position: absolute; top: 0; bottom: 0; left: 0; padding-right: 8px; background: var(--surface); color: var(--text-2); text-align: right; box-sizing: border-box; }
+.file-field-line[data-fault] > span { background: var(--warning-soft); box-shadow: inset 3px 0 0 var(--warning); color: var(--text); }
+
+/* The page stands beside the text where there is room for both. */
+.file-viewer-view[data-page] { flex-direction: row; }
+.file-viewer-view[data-page] > .file-page { border-left: 1px solid var(--border); }
+@media (max-width: 860px) {
+  .file-editor .file-viewer-view > .file-page { display: none; }
+}

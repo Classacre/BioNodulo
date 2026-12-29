@@ -21,6 +21,8 @@ export interface HtmlPreviewState {
   own?: {
     /** Takes the text of a file that can be a workflow to the canvas; false when it is none. */
     onImport?: (text: string) => boolean;
+    /** How the engine lets it be saved once it was edited: in its place or only as a copy. Left out where it may not be saved. */
+    saving?: 'here' | 'copy';
   };
 }
 

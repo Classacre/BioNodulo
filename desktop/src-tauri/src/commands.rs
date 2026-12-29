@@ -619,6 +619,28 @@ fn close_question(runs: LocalRuns) -> Option<String> {
     ))
 }
 
+const UNSAVED_FILE_QUESTION: &str = "Discard the changes to the open file?\n\n\
+    You changed a file in BioNodulo and did not save it. When the app closes, these changes are lost.";
+
+/// Whether changes of a file in the editor may be lost: at once when there are
+/// none, otherwise as the person answers. Asked before the editor saves the
+/// rest by itself.
+pub(crate) async fn may_drop_unsaved_file(app: &AppHandle) -> bool {
+    if !crate::main_window::has_unsaved_file(app).await {
+        return true;
+    }
+    show_for_a_question(app);
+    confirm(app, UNSAVED_FILE_QUESTION.into(), "Discard changes", "Keep editing").await
+}
+
+/// Quit reaches a minimized window too, and the question is on it.
+fn show_for_a_question(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(crate::main_window::LABEL) {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 /// How the editor's list of runs names one that a closed app has cut off.
 const STOPPED_LABEL: &str = "Stopped by restart";
 
@@ -641,11 +663,7 @@ pub(crate) async fn may_stop_local_runs(app: &AppHandle) -> bool {
     let Some(question) = close_question(runs) else {
         return true;
     };
-    if let Some(window) = app.get_webview_window(crate::main_window::LABEL) {
-        // Quit reaches a minimized window too, and the question is on it.
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+    show_for_a_question(app);
     confirm(app, question, "Stop and close", "Keep open").await
 }
 
@@ -767,6 +785,10 @@ async fn install_update(app: &AppHandle, update: &tauri_plugin_updater::Update) 
         serde_json::json!({ "downloaded": size, "total": size, "finished": true }),
     );
 
+    // The download takes minutes, in which the person can have begun to edit a file.
+    if !may_drop_unsaved_file(app).await {
+        return Err("The update was not installed, because a file you edit is not saved. Save it and install the update again.".into());
+    }
     // The installer replaces files the backend has open. On Windows the
     // updater also ends this process itself as soon as the installer runs,
     // without the exit handler that stops the backend, and without the page

@@ -182,6 +182,16 @@ The eye in the header of a step (`components/canvas/NodeResultMenu.tsx`) lists w
 The ending of the name decides the form (`viewerKind.ts`): a table, JSON, a Markdown page or text, each also as raw text. A table and JSON are kept as places in the text
 (`table.ts`, `json.ts`), never as parsed values, so a number keeps its digits and a row its quotes, and `useRowWindow.ts` draws only what is in sight.
 `utils/markdown.ts` renders Markdown for the viewer and for the assistant: it escapes the whole text first and loads no picture.
+
+**Editing a file** (`features/fileEditor`) stands in the same two windows, through `EditableFile`, and loads with the first Edit. It works on places too: an edit is
+one replacement in the text as the file has it (`edits.ts`), never the table or the JSON written anew, so encoding, byte order mark, line ends, quotes and all
+other rows stay (`encoding.ts`, `tableEdits.ts`). After each edit of a table the text is read again, and an edit after which another row would read differently is
+refused. A window hands over a target (`targets.ts`): a file of the workspace is saved in its place with `PUT /api/workspace/file`, which gets the content the
+person began with and answers 409 when the file holds another by now; for a file of a run or of the cloud there is only a copy, in `uploads/` or in the uploads of the
+team. What may be written the engine decides (`bionodulo/api/services/workspace_write.py`), and the listing of a folder says it (`saving`). Which files can be edited
+stands in `bionodulo/core/editable_files.py` and `editable.ts`; `tests/fixtures/editable_files.json` holds both together. Whoever closes such a window asks first
+(`useLeave.ts`). The page and the desktop shell know of changes that are not saved by `unsaved.ts`.
+
 A result of a cloud run is read through the website's checked preview. An upload has no such way: the hosted editor reads it from the address in the list
 of files, and in the desktop app the backend does (`POST /api/workspace/cloud-read`), because the storage lets only the website's own pages read.
 

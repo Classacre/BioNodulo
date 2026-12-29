@@ -19,6 +19,7 @@ import {
 } from '../../api/cloudFiles';
 import { cloudTrouble } from '../../features/cloudRuns/accountNotices';
 import { useCloudFilesOwner } from '../../features/cloudRuns/cloudFilesOwner';
+import { onFileSaved } from '../../features/fileEditor/savedFiles';
 import { downloadCloudFile as handOut } from '../../features/cloudRuns/readCloudFile';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { appPath } from '../../utils/appBase';
@@ -60,6 +61,8 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
   const [filesError, setFilesError] = useState('');
   // Hide dotfiles unless the user opts in (bionodulo.showHiddenFiles).
   const visibleFiles = showHidden ? files : files.filter(f => !f.name.startsWith('.'));
+  /** How the files of this folder can be saved after an edit, as the engine says it. */
+  const [saving, setSaving] = useState<'here' | 'copy' | 'no'>('no');
   const [loading, setLoading] = useState(false);
   const [rootPath, setRootPath] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -204,8 +207,10 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
       onImportWorkflow!(workflow);
       return true;
     };
-    openWindow({ src, filename: file.name, path: file.path, own: onImportWorkflow && isWorkflowFile(file.name) ? { onImport: importText } : {} });
-  }, [openLightbox, openWindow, onImportWorkflow]);
+    openWindow({ src, filename: file.name, path: file.path, own: {
+      ...(onImportWorkflow && isWorkflowFile(file.name) && { onImport: importText }), ...(saving !== 'no' && { saving }),
+    } });
+  }, [openLightbox, openWindow, onImportWorkflow, saving]);
 
   const openLocalMenu = useCallback((e: React.MouseEvent, file: FileEntry) => {
     if (file.type !== 'file' || !alive.current) return;
@@ -244,9 +249,10 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     setSelected(new Set());
     lastSelectedRef.current = null;
     try {
-      const data = await apiGet<{ entries?: FileEntry[]; path?: string }>(`/workspace/files?path=${encodeURIComponent(relativePath)}`);
+      const data = await apiGet<{ entries?: FileEntry[]; path?: string; saving?: 'here' | 'copy' | 'no' }>(`/workspace/files?path=${encodeURIComponent(relativePath)}`);
       setFiles((data.entries || []).map(file => ({ ...file, path: workspaceRelativePath(file.path) })));
       setPath(workspaceRelativePath(data.path ?? relativePath));
+      setSaving(data.saving ?? 'no');
     } catch (err) {
       logError('workspace.files.load', err);
       setFiles([]);
@@ -262,6 +268,11 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     loadRoot();
     loadFiles('');
   }, [cloudOnly, loadRoot, loadFiles]);
+
+  // The file window saved a file, perhaps as a new one of this folder.
+  useEffect(() => onFileSaved(where => {
+    if (where === 'cloud') { if (tab === 'cloud') void loadCloudFiles(); } else if (!cloudOnly) void loadFiles(path);
+  }), [tab, cloudOnly, path, loadCloudFiles, loadFiles]);
 
   const handleRefresh = async () => {
     await loadRoot();

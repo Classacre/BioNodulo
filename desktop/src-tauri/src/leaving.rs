@@ -1,6 +1,6 @@
 //! The way out of the app. It is the same from every side, so that no way of
-//! leaving forgets a part of it: ask first when a workflow runs on this
-//! computer, let the editor save, close the windows, stop the backend and
+//! leaving forgets a part of it: ask first when a file is edited and not saved
+//! or a workflow runs on this computer, let the editor save, close the windows, stop the backend and
 //! everything it started, end.
 //!
 //! | who leaves | how it gets here | asks |
@@ -111,14 +111,14 @@ pub fn decided() -> bool {
     LEAVE.decided()
 }
 
-/// The person closes the window or quits: ask if a workflow runs here, then go.
+/// The person closes the window or quits: ask if something would be lost, then go.
 pub fn ask_to_leave(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if !LEAVE.ask() {
             return;
         }
-        if !commands::may_stop_local_runs(&app).await {
+        if !commands::may_drop_unsaved_file(&app).await || !commands::may_stop_local_runs(&app).await {
             LEAVE.stay();
             return;
         }
