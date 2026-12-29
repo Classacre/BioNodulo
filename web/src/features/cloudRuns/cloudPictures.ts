@@ -3,10 +3,9 @@
 // is good in this page only: a few at a time, only those somebody can see, and
 // kept until the step shows another run, another workflow is open or another
 // person or team is signed in. Loaded with the results of a run.
-import { atom, getDefaultStore } from 'jotai';
+import { atom, getDefaultStore, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { useMemo, useSyncExternalStore } from 'react';
-import { useAtomValue } from 'jotai';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { cloudNodeOutputsAtom } from '../../state/cloudPreview';

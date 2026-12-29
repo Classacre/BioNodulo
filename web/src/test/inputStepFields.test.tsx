@@ -271,12 +271,12 @@ describe('several files', () => {
     expect(onCommit).toHaveBeenLastCalledWith(['data/R1.fq', 'data/R2.fq']);
   });
 
-  it('counts no files where the step takes any number', () => {
+  it('only adds where the step takes any number of files', () => {
     const onCommit = vi.fn();
     const spec = { ...specOf('input_fastq', 'reads'), type: 'FILE_LIST' };
-    render(<ParamControl variant="node" pKey="files" spec={spec} value={['a', 'b']} optional={false} onCommit={onCommit} />);
+    render(<ParamControl variant="node" pKey="files" spec={spec} value={['https://x.org/a', 'b']} optional={false} onCommit={onCommit} />);
     dropOn('c');
-    expect(onCommit).toHaveBeenLastCalledWith(['a', 'b', 'c']);
+    expect(onCommit).toHaveBeenLastCalledWith(['https://x.org/a', 'b', 'c']);
   });
 
   it('adds to what was typed and not yet committed, and never the same file twice', () => {

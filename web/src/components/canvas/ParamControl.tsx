@@ -103,18 +103,17 @@ function heldChoices(spec: InputSpec, value: unknown): unknown[] {
   return chosenValue(spec, String(value)) === undefined ? namesIn(String(value)) : [value];
 }
 
-const isAddress = (path: string) => path.includes('://');
-
 /**
- * The files of a field for several once `path` was chosen or dropped. It joins
- * those that are there, but takes the place of the addresses of a template's
- * example, which are no mate of a person's own file. Reads are one file or a
- * pair: with two there, a further one begins anew.
+ * The files of a field for several once `path` was chosen or dropped: it joins
+ * those that are there. Reads are one file or a pair, so there it takes the
+ * place of the addresses of a template's example, which are no mate of a
+ * person's own file, and with two there it begins anew.
  */
 function withPicked(paths: string[], path: string, spec: InputSpec): string[] {
   if (paths.includes(path)) return paths;
-  const own = paths.filter(known => !isAddress(known));
-  return spec.type === 'FASTQ_LIST' && own.length >= 2 ? [path] : [...own, path];
+  if (spec.type !== 'FASTQ_LIST') return [...paths, path];
+  const own = paths.filter(known => !known.includes('://'));
+  return own.length >= 2 ? [path] : [...own, path];
 }
 
 export interface ParamControlProps {
