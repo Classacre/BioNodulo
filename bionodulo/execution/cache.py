@@ -23,6 +23,7 @@ from diskcache import Cache as DiskCache
 from diskcache import Timeout
 
 from bionodulo.core.credentials import redact_tree
+from bionodulo.core.editable_files import MAX_EDITED_BYTES, has_editable_ending
 from bionodulo.core.paths import leads_elsewhere
 from bionodulo.provenance.workflow_embed import SIDECAR_ENDING, embedded_workflow_span
 
@@ -827,6 +828,11 @@ class CacheStore:
                         and known.read_whole + content.size <= WHOLE_FILES_LIMIT
                     ):
                         known.read_whole += content.size
+                        return f"sha256:{_sha256_content(content)}"
+                    # Whoever edits a table in the app expects its step to run
+                    # again, however many files the step reads besides. The
+                    # samples would be most of such a file already.
+                    if _SAMPLES_ARE_ALL < content.size <= MAX_EDITED_BYTES and has_editable_ending(path):
                         return f"sha256:{_sha256_content(content)}"
                     # Sampled content hash: fast for any file size (< 1s for a
                     # 467 GB POD5) and content-addressed, so recovery from a

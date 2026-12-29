@@ -625,3 +625,21 @@ def test_the_files_of_a_step_are_read_whole_up_to_a_limit_together(tmp_path: Pat
 
     assert [listed[name].split(":")[0] for name in ("a[0]", "a[1]", "b")] == ["sha256", "sha256", "sc"]
     assert listed == other_order
+
+
+def test_a_file_that_can_be_edited_in_the_app_is_read_whole_beyond_that_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cache, "WHOLE_FILES_LIMIT", 0)
+    table, reads, large = tmp_path / "t.csv", tmp_path / "r.fq", tmp_path / "large.csv"
+    for path, size in ((table, 5 * MIB), (reads, 5 * MIB), (large, 5 * MIB + 1)):
+        path.write_bytes(b"0" * size)
+    before = {path: fingerprint(path) for path in (table, reads, large)}
+    for path in before:
+        with path.open("r+b") as handle:
+            handle.seek(int(1.5 * MIB))
+            handle.write(b"1")
+
+    assert fingerprint(table) != before[table]
+    # What cannot be edited there keeps the key its stored results have.
+    assert [fingerprint(path) for path in (reads, large)] == [before[reads], before[large]]

@@ -8,6 +8,7 @@ a test that fails only over path separators or line endings is fixed instead
 """
 
 WINDOWS_SKIP_TESTS = {
+    "tests/api/test_workspace_write.py::test_the_rights_of_a_file_stay": "checks POSIX permission bits",
     "tests/catalog/test_ledger.py::test_atomic_write_fsyncs_file_then_parent_directory": "the ledger writer fsyncs the parent folder, which Windows cannot open",
     "tests/catalog/test_ledger.py::test_atomic_write_preserves_existing_mode": "the ledger writer fsyncs the parent folder, which Windows cannot open",
     "tests/catalog/test_ledger.py::test_atomic_write_uses_portable_default_mode": "the ledger writer fsyncs the parent folder, which Windows cannot open",
