@@ -49,7 +49,7 @@
 .file-viewer-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .file-viewer-note { margin: 0; padding: 6px 12px; border-top: 1px solid var(--border); color: var(--text-2); font-size: 12px; }
 .file-viewer-block { position: absolute; left: 0; min-width: 100%; }
-.file-viewer mark { border-radius: 2px; background: var(--highlight); color: inherit; }
+.file-viewer mark { border-radius: 2px; background: var(--highlight); color: var(--text); }
 .file-viewer mark[data-current] { background: var(--accent); color: var(--accent-contrast); }
 
 /* Its own place in the window: what lies above the rows in sight can change its height. */
@@ -112,8 +112,8 @@
 .file-json { padding: 6px 0; box-sizing: border-box; }
 .file-json-line { position: relative; min-height: 19px; padding-right: 16px; line-height: 19px; white-space: pre; color: var(--text-2); }
 .file-json[data-wrap] .file-json-line { white-space: pre-wrap; overflow-wrap: anywhere; }
-.file-json-line[data-chosen] { background: var(--accent-soft-2); }
-.file-json:focus-visible .file-json-line[data-chosen] { box-shadow: inset 2px 0 0 var(--accent); }
+/* A frame and no ground: on a tint the colours of the values fall below 4.5:1 in some themes. */
+.file-json-line[data-chosen] { box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 1px var(--border-2); }
 .file-json-fold { position: absolute; top: 1px; display: inline-flex; padding: 2px; border: 0; border-radius: 3px; background: none; color: var(--text-2); cursor: pointer; }
 .file-json-fold:hover { background: var(--surface-3); color: var(--text); }
 .file-json-name { color: var(--text); }

@@ -74,6 +74,8 @@ const PLACES: Record<string, string> = {
   'the credits of the account': onSurface('<a class="cloud-account-credits" href="#" data-read>12</a>'),
   'Stop, and the count of what stops a run': onSurface('<div class="run-split-button is-running"><button class="btn btn-sm run-split-main is-stop" data-read="hover">Stop<span class="run-blocked-mark" data-read>2</span></button></div>'),
   'the Failed filter of the runs': onSurface('<button class="run-filter is-failed" role="radio" aria-checked="true" data-read>Failed<span class="run-filter-count" data-read>3</span></button>'),
+  'what is wrong with a file, and the line where it is': onSurface('<div class="file-viewer"><p class="file-viewer-fault" data-read>Line 4</p><div class="file-text"><div class="file-text-line" data-fault="true" data-read><span class="file-text-number" data-read>4</span>x</div></div></div>'),
+  'a hit of the search in a file': each(['', 'file-json-string', 'file-json-number', 'file-json-boolean', 'file-json-null'], kind => `<div class="file-viewer"><div class="file-json-line" data-chosen="true"><span class="${kind}" data-read>1<mark data-read>2</mark><mark data-current="true" data-read>3</mark></span></div></div>`),
 };
 
 /** Grounds in a status colour that carry no text, and those that only look like one. */
