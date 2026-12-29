@@ -137,6 +137,9 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - `requirements` in `bionodulo.toml` are recorded and not checked. Those in a `requirements.txt` are.
 - **On a Mac** one tool that does not exist there stops the installation of the whole workflow. Whether that stays is an open choice (D-316). A step
   whose class says that it runs on Linux only (`LINUX_ONLY`) does not stop it.
+- Ubuntu 23.10 and later keep a program without a profile of its own from using user namespaces fully
+  (`kernel.apparmor_restrict_unprivileged_userns`), so the sandbox of the Python Code step fails there with "Operation not permitted". The
+  Linux environment on Windows is not affected: its engine runs as root. The message does not name the reason.
 - The Python Code step does not run on a Mac, because its code runs in a sandbox that only Linux has. The tools of the other steps are installed all
   the same. The person is told before the run, and the step refuses to start.
 - A Sub-Workflow that holds such a step is not looked into before the run, so nobody is told. Its failure ends the outer run: steps beside it that

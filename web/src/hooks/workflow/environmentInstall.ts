@@ -66,7 +66,11 @@ export const LOST_AFTER_NOT_FOUND = 3;
 /** How long polls may fail in a row (the engine down or out of reach) before the install counts as lost. */
 export const LOST_AFTER_SILENCE_MS = 60_000;
 const TOAST_ID = 'environment-install';
+/** The messages that an install was lost or failed. They stay until closed or until the next install: one takes minutes, and its person may look away. */
 const LOST_TOAST_ID = 'environment-install-lost';
+const FAILED_TOAST_ID = 'environment-install-failed';
+/** How much of the engine's reason the message holds; the console has all of it. */
+const MAX_REASON_CHARS = 300;
 const store = getDefaultStore();
 
 type JobEnd = 'completed' | 'failed' | 'lost';
@@ -145,6 +149,8 @@ function watchProgressMessage(): { closed: Promise<void>; release: () => void } 
 
 function startInstall(workflow: Workflow, workflowId: string): InstallJob {
   store.set(environmentInstallAtom, { workflowId, status: null });
+  toast.dismiss(LOST_TOAST_ID);
+  toast.dismiss(FAILED_TOAST_ID);
   let latest: InstallJobStatus | null = null;
   // The progress message while it is shown; closing it hides the progress until someone waits again.
   const progress: { shown: ReturnType<typeof watchProgressMessage> | null } = { shown: null };
@@ -181,13 +187,17 @@ function startInstall(workflow: Workflow, workflowId: string): InstallJob {
     if (end === 'completed') toast.success(translate('issues.install.environmentDone'));
     else if (end === 'lost') {
       toast.error(translate('issues.install.environmentLost'), {
-        id: LOST_TOAST_ID, message: translate('issues.install.environmentLostMessage'), actions: [showLog],
+        id: LOST_TOAST_ID, message: translate('issues.install.environmentLostMessage'), actions: [showLog], duration: null,
       });
     } else {
-      const refused = (latest as InstallJobStatus | null)?.refused_tools ?? [];
+      const status = latest as InstallJobStatus | null;
+      const refused = status?.refused_tools ?? [];
+      const reason = status?.message ? installProgressMessage(status.message, translate).slice(0, MAX_REASON_CHARS) : undefined;
       toast.error(translate('issues.install.environmentFailed'), {
-        message: refused.length > 0 ? refusedToolsAdvice(refused) : undefined,
+        id: FAILED_TOAST_ID,
+        message: refused.length > 0 ? refusedToolsAdvice(refused) : reason,
         actions: [showLog],
+        duration: null,
       });
     }
     return end === 'completed';

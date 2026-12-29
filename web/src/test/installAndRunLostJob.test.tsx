@@ -167,14 +167,27 @@ describe('an install the solver refused on a Mac', () => {
     [[['samtools 1.23.1', 'fastp 0.24.0']],
       'These cannot be installed together on this Mac: samtools 1.23.1, fastp 0.24.0. '
       + 'Run the workflow on the cloud, or put the steps that need them into separate workflows.'],
-    [[], undefined],
-    [undefined, undefined],
-  ])('says in its message which tools were in the way: %j', async (refused, message) => {
+    [[], 'pixi lock failed'],
+    [undefined, 'pixi lock failed'],
+  ])('says in its message which tools were in the way, or else the reason of the engine: %j', async (refused, message) => {
     api.apiGet.mockImplementation(async () => failed(refused));
     const pressed = press(wf('wf-a'), host([MISSING]));
     await vi.advanceTimersByTimeAsync(2_000);
     expect(pressed.state.started).toEqual([]);
     expect(getNotificationsSnapshot().find(note => note.title === 'The tools could not be installed')?.message).toBe(message);
+  });
+
+  it('keeps the message until the next install, however long its person looks away', async () => {
+    api.apiGet.mockImplementation(async () => failed());
+    press(wf('wf-a'), host([MISSING]));
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(toasts()).toContainEqual(['environment-install-failed', 'error', 'The tools could not be installed']);
+
+    api.apiGet.mockImplementation(async () => status('running'));
+    press(wf('wf-a'), host([MISSING]));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(toasts().map(([id]) => id)).not.toContain('environment-install-failed');
+    api.apiGet.mockImplementation(async () => status('completed', 100));
   });
 });
 
