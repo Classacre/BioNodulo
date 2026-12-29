@@ -57,8 +57,13 @@ def _key(store: CacheStore, folder: Path, mode: str = "fast") -> str:
     return store.compute_key(node_type="multiqc", params=values, inputs={}, upstream_keys={}, hash_mode=mode)
 
 
+def _named(settings: Settings, place: Path) -> str:
+    """*place* as the editor names it, from the workspace on."""
+    return place.relative_to(settings.project_root).as_posix()
+
+
 def _edit(settings: Settings, place: Path, data: bytes) -> None:
-    write_edited_file(str(place), data, place.read_bytes(), settings)
+    write_edited_file(_named(settings, place), data, place.read_bytes(), settings)
 
 
 def test_one_byte_changed_in_the_app_changes_the_key_of_the_folder(
@@ -188,7 +193,7 @@ def test_a_file_that_is_gone_is_no_trouble(settings: Settings, store: CacheStore
 def test_a_copy_saved_in_the_app_counts_whole(settings: Settings, store: CacheStore, folder: Path) -> None:
     """Somebody saves a copy, deletes the file it was made from and gives the copy its name."""
     before = _key(store, folder)
-    copy = write_edited_file(str(folder / "large.csv"), _edited(TABLE), None, settings)
+    copy = write_edited_file(_named(settings, folder / "large.csv"), _edited(TABLE), None, settings)
     assert copy.name == "large-2.csv"
     os.replace(copy, folder / "large.csv")
 
