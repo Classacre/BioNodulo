@@ -290,7 +290,7 @@ test.describe('Issues', () => {
     await context.addInitScript(() => localStorage.setItem('bionodulo.panel.widths', JSON.stringify({ issues: 280 })));
     editorHost.api({ '/host_status': HOST_MISSING_PIXI, '/manager/resolve': MISSING_TOOLS });
     const send = socketControl(editorHost);
-    countRuns(editorHost, count => ({ run_id: `r-${count}`, status: 'queued', workflow_name: 'Everything' }));
+    const posted = countRuns(editorHost, count => ({ run_id: `r-${count}`, status: 'queued', workflow_name: 'Everything' }));
     const graph = {
       nodes: [
         ...previewFlow(false).nodes,
@@ -310,12 +310,14 @@ test.describe('Issues', () => {
     await node(page, ids.ops).click();
     await page.getByRole('button', { name: 'Run options' }).click();
     await page.getByRole('menuitem', { name: /Run selected/ }).click();
+    await expect.poll(() => posted.count).toBe(1);
     send([
       { type: 'queue_start', data: { run_id: 'r-1' } },
       { type: 'node_error', data: { run_id: 'r-1', node_id: ids.ops, error: `Execution failed for ${ids.ops}: ${REASON}` } },
       { type: 'queue_finish', data: { run_id: 'r-1', status: 'failed' } },
     ]);
-    await expect(runButton(page)).toHaveText('Run');
+    // Run again, with its number: the button is without one only while a press is under way.
+    await expect(runButton(page)).toHaveText('Run2');
 
     await issuesRail(page).click();
     await expect(issuesPanel(page).locator('.issues-section-title > span:first-child'))
