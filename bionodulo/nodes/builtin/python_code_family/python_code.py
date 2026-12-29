@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -332,12 +331,19 @@ def _timeout_label(timeout_seconds: int) -> str:
     return f"{timeout_seconds} {unit}"
 
 
-def _missing_uidmap_prerequisites() -> list[str]:
-    return [
-        executable
-        for executable in ("newuidmap", "newgidmap")
-        if shutil.which(executable) is None
-    ]
+# Ubuntu 23.10 and later: 1 keeps a program without a profile of its own from
+# setting up the network of its sandbox.
+_NAMESPACE_LIMIT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+
+
+def _sandbox_is_blocked_here(message: str) -> bool:
+    """Whether bubblewrap failed because this Linux does not let it make its sandbox."""
+    if not message.startswith("bwrap:") or "ermission denied" not in message and "not permitted" not in message:
+        return False
+    try:
+        return _NAMESPACE_LIMIT.read_text(encoding="ascii").strip() == "1"
+    except OSError:
+        return False
 
 
 class PythonCodeNode(BaseNode):
@@ -445,11 +451,10 @@ class PythonCodeNode(BaseNode):
             if exc.stderr_path.exists():
                 stderr = exc.stderr_path.read_text(encoding="utf-8", errors="replace").strip()
             message = stderr.splitlines()[-1] if stderr else str(exc)
-            missing_uidmap = _missing_uidmap_prerequisites()
-            if missing_uidmap:
+            if _sandbox_is_blocked_here(message):
                 message = (
-                    f"{message}; missing sandbox prerequisites on PATH: "
-                    f"{', '.join(missing_uidmap)}"
+                    "this Linux blocks the sandbox the code runs in, as Ubuntu does since 23.10. "
+                    f"Run the workflow on the cloud. ({message})"
                 )
             raise RuntimeError(f"Python Code failed: {message}") from exc
 

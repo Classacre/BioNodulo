@@ -94,7 +94,8 @@ class STARAlignNode(STARCommandNode):
             *reads,
         ]
         if reads and reads[0].endswith(".gz"):
-            command.extend(["--readFilesCommand", "zcat"])
+            # Not zcat: the one of macOS opens .Z files only.
+            command.extend(["--readFilesCommand", "gunzip", "-c"])
         elif reads and reads[0].endswith(".bz2"):
             command.extend(["--readFilesCommand", "bzcat"])
         output_prefix = f"{cls.output_dir(inputs)}/"

@@ -219,7 +219,8 @@ class STARsoloCountNode(STARCommandNode):
             f"{root}/",
         ]
         if cdna.endswith(".gz") or barcode.endswith(".gz"):
-            command.extend(["--readFilesCommand", "zcat"])
+            # Not zcat: the one of macOS opens .Z files only.
+            command.extend(["--readFilesCommand", "gunzip", "-c"])
 
         feature = str(inputs.get("solo_features") or "Gene")
         solo = root / "Solo.out" / feature

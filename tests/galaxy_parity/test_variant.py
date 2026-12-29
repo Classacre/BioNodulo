@@ -277,7 +277,8 @@ def test_snippy_renders_paired_and_contigs_commands_outputs_and_validates(tmp_pa
         "snippy --outdir assembly_contigs --cpus ${GALAXY_SLOTS:-1} "
         "--ram $((${GALAXY_MEMORY_MB:-4096}/1024)) --ref ref.gbk --mapqual 30 --mincov 2 "
         "--minfrac 0.75 --minqual 60 --rgid MTB-01 --bwaopt '-x pacbio' --ctgs 'assembly contigs.fasta' && "
-        "sed -i 's/>.*/>assembly_contigs/' assembly_contigs/snps.consensus.fa && "
+        "sed 's/>.*/>assembly_contigs/' assembly_contigs/snps.consensus.fa > assembly_contigs/snps.consensus.renamed.fa && "
+        "mv assembly_contigs/snps.consensus.renamed.fa assembly_contigs/snps.consensus.fa && "
         "cp -r assembly_contigs /work/snippy/out && tar -czf /work/snippy/out.tgz assembly_contigs"
     )
     assert node_class.PLAN_OUTPUTS(

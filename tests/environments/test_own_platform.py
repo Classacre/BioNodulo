@@ -524,6 +524,35 @@ def test_nothing_is_uncertain_on_linux_with_a_lock_or_without_tools(
     assert (report["own_platform"], report["refused_tools"], report["installable"]) == ("", [], True)
 
 
+# Where the tools are ------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("workspace, home, expected", [
+    ("Library/Application Support/com.bionodulo.desktop/workspace", "", ".bionodulo/envs"),
+    (".local/share/com.bionodulo.desktop/workspace", "", ".local/share/com.bionodulo.desktop/workspace/envs"),
+    # A home folder with a space of its own: no place is better than the workspace.
+    ("My Files/workspace", "Jo Smith", "My Files/workspace/envs"),
+])
+def test_the_tools_are_installed_below_a_path_without_a_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workspace: str, home: str, expected: str,
+) -> None:
+    """The start script of R holds its own path without quotes. The app's folder on every Mac has a space in it."""
+    home_folder = tmp_path / home
+    monkeypatch.setattr(store, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(Path, "home", lambda: home_folder)
+    env_id = "0123456789abcdef"
+
+    env_dir = store.get_env_dir(env_id, home_folder / workspace)
+
+    assert env_dir == home_folder / expected / env_id
+    env_dir.mkdir(parents=True)
+    (env_dir / "pixi.toml").write_text("[dependencies]\nr-base = \"4.5.3\"\n", encoding="utf-8")
+    assert [env["id"] for env in store.list_all_envs(home_folder / workspace)] == [env_id]
+    copied, _message, new_id = store.duplicate_env_dir(env_dir, home_folder / workspace)
+    assert copied and new_id is not None
+    assert (home_folder / expected / new_id / "pixi.toml").is_file()
+
+
 # On a Mac -----------------------------------------------------------------------------------------------------------
 
 

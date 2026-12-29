@@ -1,6 +1,7 @@
 """The workspace's environment folders: where they live, their names, listing, copy and delete.
 
-Each environment is ``<workspace>/envs/<id>/`` with its ``pixi.toml``, its
+Each environment is ``<workspace>/envs/<id>/`` (or ``~/.bionodulo/envs/<id>/``,
+see :func:`envs_root`) with its ``pixi.toml``, its
 ``pixi.lock``, the installed prefixes under ``.pixi/envs/`` and a
 ``meta.json`` that holds the display name.
 """
@@ -9,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+import sys
 import threading
 import time
 import uuid
@@ -36,6 +38,24 @@ _LOCKED_VERSIONS: dict[tuple[str, str], tuple[tuple[int, int], dict[str, str]]] 
 _LOCKED_VERSIONS_GUARD = threading.Lock()
 
 
+def envs_root(workspace_dir: str | Path) -> Path:
+    """The folder that holds the environments of a workspace: ``envs`` inside it, unless its path has a space.
+
+    An installed program knows its own path, and the start script of R holds it
+    without quotes: below a path with a space every step that uses R stops. The
+    desktop app keeps its workspace in ``~/Library/Application Support`` on a
+    Mac, so the environments go to ``~/.bionodulo/envs`` there. A link would
+    not do, because pixi writes the path behind it. An environment is named
+    after its packages, so workspaces can share one. Windows is left out:
+    nothing is installed natively there.
+    """
+    inside = Path(workspace_dir) / "envs"
+    if sys.platform == "win32" or " " not in str(inside.absolute()):
+        return inside
+    outside = Path.home() / ".bionodulo" / "envs"
+    return inside if " " in str(outside) else outside
+
+
 def get_env_dir(env_id: str, workspace_dir: str | Path) -> Path:
     """Return the directory for a given environment ID.
 
@@ -43,7 +63,7 @@ def get_env_dir(env_id: str, workspace_dir: str | Path) -> Path:
     result is deliberately not resolved, so a symlinked or junctioned
     ``envs/`` directory keeps working.
     """
-    return Path(workspace_dir) / "envs" / safe_segment(env_id)
+    return envs_root(workspace_dir) / safe_segment(env_id)
 
 
 def _meta_path(env_dir: str | Path) -> Path:
@@ -166,12 +186,12 @@ def list_all_envs(workspace_dir: str | Path) -> list[dict[str, Any]]:
 
     Returns a list of dicts with keys: id, name, path, packages, ready.
     """
-    envs_root = Path(workspace_dir) / "envs"
-    if not envs_root.exists():
+    root = envs_root(workspace_dir)
+    if not root.exists():
         return []
 
     results: list[dict[str, Any]] = []
-    for entry in sorted(envs_root.iterdir(), key=lambda e: e.name):
+    for entry in sorted(root.iterdir(), key=lambda e: e.name):
         if not entry.is_dir():
             continue
         manifest = entry / "pixi.toml"
@@ -232,7 +252,7 @@ def duplicate_env_dir(
         return False, "Environment not found", None
 
     new_id = uuid.uuid4().hex[:16]
-    new_dir = Path(workspace_dir) / "envs" / new_id
+    new_dir = envs_root(workspace_dir) / new_id
     if new_dir.exists():
         return False, "Destination already exists", None
 

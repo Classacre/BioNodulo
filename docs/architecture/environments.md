@@ -10,8 +10,8 @@ tools are in there too.
 | `constants.py`, `tool_versions.py` | The versions of packages and named environments |
 | `custom_steps.py` | The versions that a person's own steps name |
 | `lockfiles.py`, `locks/` | The committed locks and those in the cache |
-| `pixi.py` | The pinned pixi and how it is called |
-| `store.py` | The folders `<workspace>/envs/<id>` |
+| `pixi.py` | The pinned pixi in `~/.bionodulo/pixi` and how it is called; one of another version is used only when that cannot be fetched |
+| `store.py` | The folders `<workspace>/envs/<id>`, or `~/.bionodulo/envs/<id>` when that path has a space (`envs_root`) |
 | `provision.py` | From plan to installed environment; the only way there |
 | `platform_support.py` | Which platforms each committed lock covers (generated) |
 

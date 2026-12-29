@@ -779,7 +779,11 @@ class _SnippyContract(SnippyContractNode):
         snippy_command = _shell_join(cmd).replace(shlex.quote(slots), slots).replace(shlex.quote(memory), memory)
         commands = [ref_stage, snippy_command]
         if "outcon" in cls._selected_outputs(inputs) and inputs.get("rename_cons"):
-            commands.append(f"sed -i 's/>.*/>{dir_name}/' {shlex.quote(f'{dir_name}/snps.consensus.fa')}")
+            # No "sed -i": the sed of macOS takes the next word for a file ending.
+            consensus = shlex.quote(f"{dir_name}/snps.consensus.fa")
+            renamed = shlex.quote(f"{dir_name}/snps.consensus.renamed.fa")
+            commands.append(f"sed 's/>.*/>{dir_name}/' {consensus} > {renamed}")
+            commands.append(f"mv {renamed} {consensus}")
         commands.extend(
             [
                 f"cp -r {shlex.quote(dir_name)} {shlex.quote(f'{_out(inputs)}/out')}",
