@@ -231,7 +231,7 @@ class _Pixi:
         self.solved: list[dict[str, Any]] = []
         self.installed: list[tuple[list[str], bool]] = []
         monkeypatch.setattr(pixi, "host_conda_subdir", lambda: host)
-        monkeypatch.setattr(pixi, "is_pixi_installed", lambda: True)
+        monkeypatch.setattr(pixi, "has_pinned_pixi", lambda: True)
         monkeypatch.setattr(pixi, "run_pixi_lock", self.lock)
         monkeypatch.setattr(pixi, "run_pixi_install", self.install)
 
@@ -538,7 +538,7 @@ def test_this_mac_installs_a_workflow_that_is_no_template_and_runs_it(
     monkeypatch.setenv("BIONODULO_PIXI_ROOT", str(tmp_path / "pixi"))
     # Only the installed environment can have them.
     assert [shutil.which(program) for program in ("seqtk", "seqkit")] == [None, None]
-    if not pixi.is_pixi_installed():
+    if not pixi.has_pinned_pixi():
         assert app.http.post("/api/host_status/install-pixi").json()["success"] is True
     reads = app.workspace / "reads.fastq"
     reads.write_text("@one\nACGTACGT\n+\nIIIIIIII\n@two\nACGT\n+\nIIII\n", encoding="utf-8")

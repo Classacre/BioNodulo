@@ -83,7 +83,7 @@ class _Pixi:
         self.missing = missing if host in MAC_PLATFORMS else ()
         self.solved: list[dict[str, Any]] = []
         monkeypatch.setattr(pixi, "host_conda_subdir", lambda: host)
-        monkeypatch.setattr(pixi, "is_pixi_installed", lambda: True)
+        monkeypatch.setattr(pixi, "has_pinned_pixi", lambda: True)
         monkeypatch.setattr(pixi, "run_pixi_lock", self.lock)
         monkeypatch.setattr(pixi, "run_pixi_install", self.install)
 

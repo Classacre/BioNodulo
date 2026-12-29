@@ -268,13 +268,17 @@ def _step(on_step: StepCallback | None, message: str) -> None:
 async def _fetch_missing_pixi(
     plan: WorkflowEnvironmentPlan, emit: EmitCallback | None, job_id: str, step: StepCallback,
 ) -> str:
-    """Install pixi when this computer has none, as every new one. Why that failed; empty when pixi is there."""
-    if not plan.environment_names or pixi.is_pixi_installed():
+    """Install the pinned pixi when this computer lacks it, as every new one does.
+
+    Returns why nothing can be installed; empty when there is a pixi. One of
+    another version is only used when the pinned one cannot be fetched.
+    """
+    if not plan.environment_names or await asyncio.to_thread(pixi.has_pinned_pixi):
         return ""
     platform, host = platform_to_install(), pixi.host_conda_subdir()
     if host != platform:
         # Nothing is installed natively on Windows: no download for that answer.
-        return pixi.explain_unsupported_platform([platform], host)
+        return "" if pixi.is_pixi_installed() else pixi.explain_unsupported_platform([platform], host)
     step(FETCHING_PIXI)
     said: list[str] = []
 
@@ -283,9 +287,9 @@ async def _fetch_missing_pixi(
         if emit:
             emit("install.log", {**data, "job_id": job_id, "level": level})
 
-    if await asyncio.to_thread(pixi.install_managed_pixi, emit=log):
+    if await asyncio.to_thread(pixi.install_managed_pixi, emit=log) or pixi.is_pixi_installed():
         return ""
-    return f"{(said[-1] if said else 'pixi could not be installed').rstrip('.')}. Check the internet connection and try again."
+    return said[-1] if said else "pixi could not be installed."
 
 
 @dataclass

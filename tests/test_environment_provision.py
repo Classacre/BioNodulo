@@ -53,7 +53,7 @@ class _Pixi:
         self.release = asyncio.Event()
         self.release.set()
         self.creates_prefixes = creates_prefixes
-        monkeypatch.setattr(pixi, "is_pixi_installed", lambda: True)
+        monkeypatch.setattr(pixi, "has_pinned_pixi", lambda: True)
         monkeypatch.setattr(pixi, "run_pixi_lock", self.lock)
         monkeypatch.setattr(pixi, "run_pixi_install", self.install)
 
@@ -286,18 +286,22 @@ async def test_the_job_reports_the_steps_the_editor_translates(
 
 
 async def _install_without_pixi(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, host: str, works: bool = True,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, host: str, works: bool = True, theirs: bool = False,
 ) -> tuple[dict[str, Any], list[str], _Pixi, list[str]]:
-    """The first installation on a computer that never had pixi: the job, the steps it told, what pixi was asked, the downloads."""
+    """The first installation on a computer without the pinned pixi, or with one of another version (*theirs*).
+
+    Returns the job, the steps it told, what pixi was asked, and the downloads.
+    """
     fake = _Pixi(monkeypatch)
     downloads: list[str] = []
 
     def install_pixi(*, emit: Any) -> bool:
         downloads.append(pixi.PIXI_VERSION)
-        emit("info" if works else "error", {"message": "Downloading" if works else "Failed to install pixi: timed out"})
+        emit("info" if works else "error", {"message": "Downloading" if works else "Failed to install pixi: it could not be downloaded."})
         return works
 
-    monkeypatch.setattr(pixi, "is_pixi_installed", lambda: False)
+    monkeypatch.setattr(pixi, "has_pinned_pixi", lambda: False)
+    monkeypatch.setattr(pixi, "is_pixi_installed", lambda: theirs)
     monkeypatch.setattr(pixi, "install_managed_pixi", install_pixi)
     monkeypatch.setattr(pixi, "host_conda_subdir", lambda: host)
     steps: list[str] = []
@@ -333,8 +337,23 @@ async def test_without_internet_the_job_says_that_pixi_could_not_be_fetched(
     job, _steps, fake, _downloads = await _install_without_pixi(tmp_path, monkeypatch, host="linux-64", works=False)
 
     assert job["status"] == "failed"
-    assert job["message"] == "Failed to install pixi: timed out. Check the internet connection and try again."
+    assert job["message"] == "Failed to install pixi: it could not be downloaded."
     assert fake.names() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("works", [True, False])
+async def test_a_pixi_of_another_version_is_used_only_when_the_pinned_one_cannot_be_fetched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, works: bool,
+) -> None:
+    """An older pixi refuses the committed locks, and no press of Run ever got past that."""
+    job, steps, fake, downloads = await _install_without_pixi(
+        tmp_path, monkeypatch, host="linux-64", works=works, theirs=True,
+    )
+
+    assert len(downloads) == 1 and provision.FETCHING_PIXI in steps
+    assert job["status"] == "completed", job
+    assert fake.names() == ["lock", "install"]
 
 
 @pytest.mark.asyncio

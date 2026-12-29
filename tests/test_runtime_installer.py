@@ -376,22 +376,63 @@ def test_half_a_pixi_of_an_earlier_release_is_installed_again(_managed: Path, mo
     assert ri.is_pixi_installed()
 
 
-def test_somebodys_own_pixi_in_the_managed_folder_is_used(_managed: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """pixi's own installer puts it into the same folder, and writes no marker."""
-    asked: list[Path] = []
+@pytest.fixture
+def _theirs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Somebody's own pixi 0.60.0 in the folder of pixi's installer, which alpha.10 filled too; none on PATH, none managed."""
+    monkeypatch.delenv("BIONODULO_PIXI_ROOT", raising=False)
+    monkeypatch.setattr(ri, "_DEFAULT_ROOT", tmp_path / "ours")
+    monkeypatch.setattr(ri, "_SHARED_ROOT", tmp_path / "theirs")
+    monkeypatch.setattr(ri.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(ri, "_start_problem", lambda _pixi, timeout: None)
+    monkeypatch.setattr(ri, "_ask_version", lambda pixi: "0.60.0" if pixi.read_bytes() == b"theirs" else ri.PIXI_VERSION)
+    pixi = tmp_path / "theirs" / ri._PIXI_BIN
+    pixi.parent.mkdir(parents=True)
+    pixi.write_bytes(b"theirs")
+    return pixi
 
-    def answers(pixi: Path, timeout: float) -> None:
-        asked.append(pixi)
 
-    monkeypatch.setattr(ri, "_start_problem", answers)
-    _managed.parent.mkdir(parents=True)
-    _managed.write_bytes(b"theirs")
+def test_a_pixi_of_another_version_is_kept_and_the_pinned_one_goes_beside_it(
+    _theirs: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An older one cannot read the committed locks. It was used all the same, and nothing ever fetched the right one."""
+    assert ri.get_pixi_path() == _theirs and ri.is_pixi_installed()
+    assert not ri.has_pinned_pixi()
 
-    assert ri.get_pixi_path() == _managed
-    assert ri.get_pixi_path() == _managed
-    assert asked == [_managed], "asked once, not at every step"
+    _published(monkeypatch, b"ours")
     assert _install() is True
-    assert _managed.read_bytes() == b"theirs"
+
+    assert ri.get_pixi_path() == ri.managed_pixi_path() != _theirs
+    assert ri.has_pinned_pixi()
+    assert _theirs.read_bytes() == b"theirs"
+
+
+def test_a_pixi_of_the_pinned_version_is_used_wherever_it_is(_theirs: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ri, "_ask_version", lambda _pixi: ri.PIXI_VERSION)
+
+    assert ri.get_pixi_path() == _theirs
+    assert ri.has_pinned_pixi()
+
+
+def test_a_managed_copy_of_an_earlier_release_is_replaced(_managed: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _managed.parent.mkdir(parents=True)
+    _managed.write_bytes(b"earlier")
+    (_managed.parent / "pixi.version").write_text("0.70.0\n", encoding="ascii")
+    monkeypatch.setattr(ri, "_start_problem", lambda _pixi, timeout: None)
+    assert ri.is_pixi_installed() and not ri.has_pinned_pixi()
+
+    _published(monkeypatch, b"whole")
+    assert _install() is True
+
+    assert _managed.read_bytes() == b"whole"
+    assert ri.has_pinned_pixi()
+
+
+def test_the_message_of_a_failed_installation_begins_with_the_cause() -> None:
+    warnings = [f" WARN Encountered ambiguous version specifier `{number}.8`, could be `{number}.8.*`" for number in range(20)]
+    cause = ["Error:   x failed to fetch seqkit-2.10.1.tar.bz2", "  |-> error sending request", "  `-> dns error"]
+
+    assert ri._pixi_failure_excerpt([*warnings, *cause], []).splitlines() == cause
+    assert ri._pixi_failure_excerpt(warnings, []).endswith(warnings[-1])
 
 
 def test_a_pixi_that_does_not_start_fails_the_step_and_can_be_installed_again(

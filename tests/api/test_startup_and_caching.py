@@ -164,7 +164,7 @@ def test_install_pixi_invalidates_the_cached_host_status(
     from bionodulo.environments import pixi
 
     client, computations = host_status_client
-    monkeypatch.setattr(pixi, "is_pixi_installed", lambda: already_installed)
+    monkeypatch.setattr(pixi, "has_pinned_pixi", lambda: already_installed)
     monkeypatch.setattr(pixi, "install_managed_pixi", lambda emit=None: True)
 
     client.get("/api/host_status")
@@ -182,7 +182,7 @@ def test_failed_pixi_install_keeps_the_cached_host_status(
     from bionodulo.environments import pixi
 
     client, computations = host_status_client
-    monkeypatch.setattr(pixi, "is_pixi_installed", lambda: False)
+    monkeypatch.setattr(pixi, "has_pinned_pixi", lambda: False)
     monkeypatch.setattr(pixi, "install_managed_pixi", lambda emit=None: False)
 
     client.get("/api/host_status")

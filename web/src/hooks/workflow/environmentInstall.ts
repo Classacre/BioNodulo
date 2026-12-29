@@ -70,7 +70,7 @@ const TOAST_ID = 'environment-install';
 const LOST_TOAST_ID = 'environment-install-lost';
 const FAILED_TOAST_ID = 'environment-install-failed';
 /** How much of the engine's reason the message holds; the console has all of it. */
-const MAX_REASON_CHARS = 300;
+const MAX_REASON_CHARS = 500;
 const store = getDefaultStore();
 
 type JobEnd = 'completed' | 'failed' | 'lost';
@@ -192,7 +192,8 @@ function startInstall(workflow: Workflow, workflowId: string): InstallJob {
     } else {
       const status = latest as InstallJobStatus | null;
       const refused = status?.refused_tools ?? [];
-      const reason = status?.message ? installProgressMessage(status.message, translate).slice(0, MAX_REASON_CHARS) : undefined;
+      const said = status?.message ? installProgressMessage(status.message, translate) : undefined;
+      const reason = said && said.length > MAX_REASON_CHARS ? `${said.slice(0, MAX_REASON_CHARS)}…` : said;
       toast.error(translate('issues.install.environmentFailed'), {
         id: FAILED_TOAST_ID,
         message: refused.length > 0 ? refusedToolsAdvice(refused) : reason,
