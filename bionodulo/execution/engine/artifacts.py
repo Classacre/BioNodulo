@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 PREVIEWABLE_EXTENSIONS = frozenset({
-    ".html", ".htm", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".json", ".csv", ".tsv",
+    ".html", ".htm", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".json", ".csv", ".tsv",
 })
 
 
@@ -238,13 +238,25 @@ def collect_previews(
     node (FASTA, VCF, GFF, logs, BAM, …) shows something on the canvas.
     """
     if not automatic_previews_enabled(node_class):
-        return list(ctx._previews)
+        return _in_its_pass(ctx, list(ctx._previews))
 
     all_previews = _file_previews(ctx.node_id, result.get("outputs", {})) + ctx._previews
     head_preview = maybe_head_preview(ctx, result, all_previews)
     if head_preview is not None:
         all_previews.append(head_preview)
-    return all_previews
+    return _in_its_pass(ctx, all_previews)
+
+
+def _in_its_pass(ctx: ExecutionContext, previews: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """*previews*, each with the pass of a loop or the branch the step ran in (``scoped_id``), where it ran in one.
+
+    The run lists the previews of all passes in one list, under the same
+    step. The editor shows every picture of one pass, and has to tell them
+    from those of the pass before.
+    """
+    if "@" not in ctx.scoped_id:
+        return previews
+    return [{**preview, "scoped_id": ctx.scoped_id} for preview in previews]
 
 
 def iter_output_paths(outputs: dict[str, Any]) -> Iterator[tuple[str, Path]]:
@@ -322,7 +334,7 @@ def replayed_previews(ctx: ExecutionContext, marker: dict[str, Any], node_class:
         if path not in outputs:
             previews.append(preview)
         ctx.announce_preview(preview)
-    return previews
+    return _in_its_pass(ctx, previews)
 
 
 def automatic_previews_enabled(node_class: type[Any] | None) -> bool:
