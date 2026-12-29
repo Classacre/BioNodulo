@@ -7,6 +7,7 @@ import { useAtomValue, useSetAtom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { useTranslation } from 'react-i18next';
 import { useCloudResults } from '../../features/cloudRuns/cloudPictures';
+import { viewerKind, type ViewerKind } from '../../features/fileViewer/viewerKind';
 import { cloudPreviewScopeAtom } from '../../features/cloudRuns/readCloudOutput';
 import { useOpenResult } from '../../features/runFeedback/openResult';
 import { classifyOutput, fileName, nodeResultAtomFamily, outputText, previewForOutput, samePath } from '../../features/runFeedback/runResults';
@@ -15,7 +16,7 @@ import { nodePreviewsAtom } from '../../state/nodePreviews';
 import { runsAtom } from '../../state/runs';
 import { formatBytes } from '../../utils/formatBytes';
 import { previewKindForPath, samePreview, type NodePreviewRef } from '../../utils/nodePreview';
-import Icon from '../ui/Icon';
+import Icon, { icons } from '../ui/Icon';
 import { Menu, type MenuItem } from '../ui/Menu';
 import '../../i18n/locales/en-surfaces/canvas';
 
@@ -33,10 +34,19 @@ const isPicture = ({ path }: StepResult) => previewKindForPath(path) === 'image'
 /** The engine's page of the first lines of a file, which is a result itself or was one of an earlier step. */
 const isMadeForAnyFile = (path: string) => /[\\/]_head_preview[\\/]/.test(path);
 
+// The sign of JSON, from Lucide like the others. Only this list shows it, so it
+// comes with the list and not at the start.
+icons.braces = ({ size = 16 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1" /><path d="M16 21h1a2 2 0 0 0 2-2v-5a2 2 0 0 1 2-2 2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1" />
+  </svg>
+);
+
+const KIND_ICONS: Record<ViewerKind, string> = { table: 'grid', json: 'braces', jsonLines: 'braces', markdown: 'menu', text: 'file' };
+
 function iconOf(path: string): string {
-  const kind = previewKindForPath(path);
-  if (kind !== 'other') return kind === 'image' ? 'image' : 'grid';
-  return /\.html?$/i.test(path) ? 'layout' : 'file';
+  if (previewKindForPath(path) === 'image') return 'image';
+  return /\.html?$/i.test(path) ? 'layout' : KIND_ICONS[viewerKind(path)];
 }
 
 /** Results of the same name (a loop, a step that writes folders) are told apart by the folder in front of it. */

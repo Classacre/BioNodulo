@@ -347,7 +347,11 @@ foreign file, not one that somebody changed on purpose. Only text files up to 16
 - A Filter Rows step that is pasted on another level keeps the old folder names, so it can match no rows.
 - The editor cannot tell who wrote a file, so a person's own file also pauses the queue modes. The newest 500 marks are kept.
 - A drop takes up to 10 files of 20 MB each.
-- A window shows the first 512 KB of a result, and of a table at most 1,000 rows. A PDF and a packed file are not shown in it, and a folder is only named.
+- The window for files reads the first 32 MB of a file, and of a result of a cloud run nothing over 2 MB. A table shows at most 600,000 rows. A JSON file that is
+  larger, or has more than 900,000 lines when formatted, is shown as text. A PDF and a packed file are not shown, and a folder is only named.
+- Of the results of a cloud run the website shows pictures, HTML, CSV, TSV, TXT, JSON and Markdown. Any other, VCF and JSON Lines among them, can only be downloaded there.
+- HTML inside a Markdown file is shown as text, and its pictures are never loaded.
+- In a chat (ChatGPT, Claude) a file of the cloud cannot be opened, only downloaded.
 - A result is not called outdated when a workflow parameter was changed after the run, or a file that a step reads.
 - After a reload, a preview says "not checked" when the record of its run is gone or holds a link the editor cannot read. Another run of the step settles it.
 - After a reload, the pictures of a cloud run say "not checked" on every step that reads an uploaded file, and on those behind it.

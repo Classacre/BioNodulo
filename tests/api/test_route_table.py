@@ -128,6 +128,7 @@ POST /api/workspace/cloud-directory-archive cloud_directory_archive
 POST /api/workspace/cloud-directory-archive/discard discard_cloud_directory_archive
 POST /api/workspace/cloud-directory-info cloud_directory_info
 POST /api/workspace/cloud-download cloud_download
+POST /api/workspace/cloud-read cloud_read
 POST /api/workspace/cloud-upload cloud_upload
 POST /api/workspace/cloud-upload-directory cloud_upload_directory
 POST /api/workspace/upload upload_file

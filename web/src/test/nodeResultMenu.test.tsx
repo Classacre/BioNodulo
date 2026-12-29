@@ -9,10 +9,11 @@ import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteS
 import BioNode from '../components/canvas/BioNode';
 import NodeResultMenu from '../components/canvas/NodeResultMenu';
 import '../components/canvas/NodeResults';
+import ModalHost from '../features/modals/ModalHost';
 import { setLanguage } from '../i18n';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { cloudNodeOutputsAtom, cloudPreviewSelectionAtom } from '../state/cloudPreview';
-import { htmlPreviewStateAtom, lightboxImagesAtom, lightboxIndexAtom } from '../state/lightboxAtoms';
+import { htmlPreviewStateAtom, lightboxImagesAtom, lightboxIndexAtom, lightboxOpenAtom } from '../state/lightboxAtoms';
 import { canvasRunScopeAtom, setRuns } from '../state/runs';
 import type { RunRecord, Workflow } from '../types';
 
@@ -44,6 +45,7 @@ afterEach(() => {
     store.set(cloudConfigAtom, null);
     store.set(cloudPreviewSelectionAtom, null);
     store.set(htmlPreviewStateAtom, null);
+    store.set(lightboxOpenAtom, false);
     store.set(canvasRunScopeAtom, { workflow: null, editorMode: false, cloudSources: new Map() });
   });
 });
@@ -185,6 +187,37 @@ describe('the eye after a run on this computer', () => {
     fireEvent.click(eye());
     fireEvent.click(rows()[0]);
     expect(store.get(lightboxImagesAtom)[0].src).toBe('/api/previews/here/a?path=%2Fr%2Fa%2Fplot.png');
+  });
+});
+
+describe('a result opened from the eye', () => {
+  const CONTENTS = { 'genes.csv': 'gene,n\n"TP53, wild",12\n', 'stats.json': '{"reads":12345678901234567890}', 'notes.md': '# What was done\n' };
+  const NAMES = Object.keys(CONTENTS) as (keyof typeof CONTENTS)[];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => new Response(CONTENTS[NAMES.find(name => decodeURIComponent(String(input)).endsWith(name))!]));
+  beforeEach(() => { vi.stubGlobal('fetch', fetchMock); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it.each(['this computer', 'the cloud'])('is shown by its kind after a run on %s', async place => {
+    render(<><NodeResultMenu nodeId="a" title="My plot" /><ModalHost /></>);
+    if (place === 'the cloud') cloud(...NAMES.map(name => output(name, CONTENTS[name].length)));
+    else local({ node_outputs: { a: Object.fromEntries(NAMES.map((name, index) => [`o${index}`, `/r/a/${name}`])) } });
+    const open = (name: string) => {
+      fireEvent.click(eye());
+      fireEvent.click(rows().find(row => row.textContent!.startsWith(name))!);
+    };
+    const close = () => {
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    };
+    open('genes.csv');
+    expect(await screen.findByRole('cell', { name: 'TP53, wild' })).toBeInTheDocument();
+    close();
+    open('stats.json');
+    expect(await screen.findByText('12345678901234567890')).toHaveClass('file-json-number');
+    close();
+    open('notes.md');
+    expect(await screen.findByRole('heading', { name: 'What was done' })).toBeInTheDocument();
+    close();
   });
 });
 

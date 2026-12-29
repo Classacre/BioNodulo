@@ -704,3 +704,122 @@ async def test_the_relay_follows_no_redirect_and_sends_no_token(
     assert record is not None and (record["status"], record["error"]) == ("error", "S3 responded 307")
     assert [str(request.url) for request in storage.requests] == [R2_URL]
     assert not {"authorization", "cookie"} & set(storage.requests[0].headers)
+
+
+# --------------------------------------------------------------------------
+# Reading a cloud file to show it
+# --------------------------------------------------------------------------
+
+
+def _cloud_app() -> Any:
+    from fastapi import FastAPI
+
+    from bionodulo.api.routes import cloud_transfer as routes
+
+    app = FastAPI()
+    app.include_router(routes.router, prefix="/api")
+    return app
+
+
+def _read(url: str = BUCKET_URL) -> Any:
+    # The HTTP client of the test must not be the one the storage answers.
+    import httpx
+
+    async def ask() -> Any:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(_cloud_app()), base_url="http://app") as client:
+            return await client.post("/api/workspace/cloud-read", json={"url": url})
+
+    return asyncio.run(ask())
+
+
+def test_a_cloud_file_is_read_without_keeping_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    storage = _Storage(monkeypatch, lambda _request: httpx.Response(200, content=iter([b"gene,count\n", b"TP53,12\n"])))
+
+    answer = _read()
+
+    assert (answer.status_code, answer.content) == (200, b"gene,count\nTP53,12\n")
+    # Whatever is in the file, the browser takes it for no page of the app.
+    assert answer.headers["content-type"] == "application/octet-stream"
+    assert answer.headers["x-content-type-options"] == "nosniff"
+    [request] = storage.requests
+    assert str(request.url) == BUCKET_URL
+    assert request.headers["range"] == f"bytes=0-{cloud_transfer.CLOUD_READ_MAX_BYTES - 1}"
+
+
+@pytest.mark.parametrize("knows_ranges", [True, False])
+def test_only_the_start_of_a_large_cloud_file_is_read(monkeypatch: pytest.MonkeyPatch, knows_ranges: bool) -> None:
+    import httpx
+
+    monkeypatch.setattr(cloud_transfer, "CLOUD_READ_MAX_BYTES", 8)
+    read: list[bytes] = []
+
+    def pieces() -> Any:
+        for piece in (b"012345", b"6789ab", b"cdef"):
+            read.append(piece)
+            yield piece
+
+    _Storage(monkeypatch, lambda _request: (
+        httpx.Response(206, content=iter([b"01234567"]), headers={"Content-Range": "bytes 0-7/16"})
+        if knows_ranges else httpx.Response(200, content=pieces(), headers={"Content-Length": "16"})
+    ))
+
+    answer = _read()
+
+    assert (answer.status_code, answer.content) == (206, b"01234567")
+    assert answer.headers["content-range"] == "bytes 0-7/16"
+    assert b"cdef" not in read
+
+
+@pytest.mark.parametrize("url", [
+    "http://bucket.s3.amazonaws.com/x", "https://127.0.0.1/x", "https://evil.example/s3.amazonaws.com", "file:///etc/passwd",
+])
+def test_only_the_storage_is_read(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
+    storage = _Storage(monkeypatch, b"secret")
+    assert _read(url).status_code == 400
+    assert storage.requests == []
+
+
+def test_no_redirect_is_followed_and_no_address_is_repeated(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    storage = _Storage(monkeypatch, lambda _request: httpx.Response(302, headers={"Location": "http://127.0.0.1/"}))
+    assert _read().status_code == 502
+    assert len(storage.requests) == 1
+
+    def unreachable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(f"no way to {request.url}")
+
+    monkeypatch.undo()
+    _Storage(monkeypatch, unreachable)
+    answer = _read()
+    assert answer.status_code == 502
+    assert "X-Amz-Signature" not in answer.text
+
+
+@pytest.mark.parametrize(("status", "answered"), [(403, 403), (404, 404), (500, 502)])
+def test_what_the_storage_refuses_is_refused(monkeypatch: pytest.MonkeyPatch, status: int, answered: int) -> None:
+    import httpx
+
+    _Storage(monkeypatch, lambda _request: httpx.Response(status, content=b"<Error/>"))
+    assert _read().status_code == answered
+
+
+def test_an_empty_cloud_file_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    _Storage(monkeypatch, lambda _request: httpx.Response(416))
+    answer = _read()
+    assert (answer.status_code, answer.content) == (200, b"")
+
+
+def test_a_page_of_another_site_cannot_have_a_file_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A form or a text/plain body needs no preflight; JSON does.
+    from fastapi.testclient import TestClient
+
+    storage = _Storage(monkeypatch, b"secret")
+    client = TestClient(_cloud_app())
+    answer = client.post("/api/workspace/cloud-read", content=f'{{"url": "{BUCKET_URL}"}}', headers={"Content-Type": "text/plain"})
+    assert answer.status_code == 415
+    assert storage.requests == []

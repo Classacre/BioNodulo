@@ -1,10 +1,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getDefaultStore } from 'jotai';
+import { getDefaultStore, useAtom } from 'jotai';
 import { configureWebsiteApi } from '../api/session';
 import { clearToken, setAuthUser, setToken, type AuthUser } from '../auth/authStorage';
 import { authUserAtom, cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { cloudInviteSessionAtom } from '../auth/inviteSession';
+import HtmlPreviewModal from '../components/modals/HtmlPreviewModal';
+import { cloudPreviewSelectionAtom } from '../state/cloudPreview';
+import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
+import { htmlPreviewStateAtom, lightboxImagesAtom, lightboxOpenAtom } from '../state/lightboxAtoms';
 
 const runtimeMock = vi.hoisted(() => ({ current: undefined as unknown }));
 vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => runtimeMock.current }));
@@ -19,6 +23,12 @@ const loggingMock = vi.hoisted(() => ({
 
 vi.mock('../components/ui', () => dialogMocks);
 vi.mock('../state/logging', () => loggingMock);
+
+/** The window that shows files, as ModalHost mounts it. */
+function OpenedFile() {
+  const [file, setFile] = useAtom(htmlPreviewStateAtom);
+  return file && <HtmlPreviewModal {...file} onClose={() => setFile(null)} />;
+}
 
 describe('WorkspacePanel', () => {
   let fetchSpy: ReturnType<typeof vi.spyOn>;
@@ -51,7 +61,7 @@ describe('WorkspacePanel', () => {
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      if (url.includes('/api/workspace/file')) {
+      if (url.includes('/api/workspace/download')) {
         return new Response('{not valid json', {
           status: 200,
           headers: { 'Content-Type': 'text/plain' },
@@ -67,6 +77,8 @@ describe('WorkspacePanel', () => {
 
   afterEach(() => {
     runtimeMock.current = undefined;
+    getDefaultStore().set(htmlPreviewStateAtom, null);
+    getDefaultStore().set(cloudPreviewSelectionAtom, null);
     getDefaultStore().set(cloudConfigAtom, null);
     getDefaultStore().set(cloudInviteSessionAtom, null);
     Object.defineProperty(window, 'localStorage', {
@@ -137,11 +149,10 @@ describe('WorkspacePanel', () => {
     await setLanguage('es');
 
     render(
-      <WorkspacePanel
-        onClose={() => undefined}
-        onOpenSettings={() => undefined}
-        onImportWorkflow={() => undefined}
-      />,
+      <>
+        <WorkspacePanel onClose={() => undefined} onOpenSettings={() => undefined} onImportWorkflow={() => undefined} />
+        <OpenedFile />
+      </>,
     );
 
     await waitFor(() => expect(screen.getByText('workflow.json')).toBeInTheDocument());
@@ -160,11 +171,11 @@ describe('WorkspacePanel', () => {
     expect(screen.getByText('reads').closest('.workspace-file-row')).toHaveAttribute('title', 'Doble clic para abrir; arrástrala a un campo de carpeta para usarla');
     expect(screen.getByText('workflow.json').closest('.workspace-file-row')).toHaveAttribute(
       'title',
-      'Doble clic para previsualizar; arrastra al lienzo para importar',
+      'Doble clic para abrir; arrastra al lienzo para importar',
     );
     expect(screen.getByText('sample.fastq').closest('.workspace-file-row')).toHaveAttribute(
       'title',
-      'Doble clic para previsualizar; arrastra al lienzo para añadir como entrada',
+      'Doble clic para abrir; arrastra al lienzo para añadir como entrada',
     );
 
     fireEvent.click(screen.getByText('workflow.json'));
@@ -178,8 +189,8 @@ describe('WorkspacePanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Cargar como flujo de trabajo' }));
 
-    await waitFor(() => expect(dialogMocks.alertDialog).toHaveBeenCalledWith('JSON de flujo de trabajo no válido'));
-    expect(dialogMocks.alertDialog).not.toHaveBeenCalledWith('JSON de workflow no valido');
+    expect(getDialogSnapshot().map(dialog => dialog.message)).toEqual(['JSON de flujo de trabajo no válido']);
+    act(() => resolveDialog(getDialogSnapshot()[0].id, true));
   });
 
   it('shows workspace listing failures instead of an empty directory and logs their scopes', async () => {
@@ -277,103 +288,86 @@ describe('WorkspacePanel', () => {
     await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
   });
 
-  it('logs workspace preview failures with a stable scope', async () => {
+  /** The answer of the engine to a file that is opened; everything else as usual. */
+  const answerFile = (answer: () => Promise<Response>) => {
+    const usual = fetchSpy.getMockImplementation()!;
+    fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => (
+      String(input).includes('/api/workspace/download') ? answer() : usual(input, init)));
+  };
+
+  it('opens a file in the window that shows files, which says and logs when it cannot be read', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
-
-    fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('/api/workspace/root')) {
-        return new Response(JSON.stringify({ root: '/analysis' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      if (url.includes('/api/workspace/files')) {
-        return new Response(JSON.stringify({
-          path: '.',
-          entries: [{ name: 'sample.fastq', path: 'sample.fastq', type: 'file', size: 512 }],
-        }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      if (url.includes('/api/workspace/file')) {
-        return new Response('missing', {
-          status: 404,
-          statusText: 'Not Found',
-          headers: { 'Content-Type': 'text/plain' },
-        });
-      }
-      return new Response('{}', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    });
-
-    render(<WorkspacePanel onClose={() => undefined} />);
-
-    await waitFor(() => expect(screen.getByText('sample.fastq')).toBeInTheDocument());
-
-    fireEvent.doubleClick(screen.getByText('sample.fastq'));
-
-    await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('workspace.file.preview', expect.any(Error)));
-    expect(screen.getByDisplayValue('Error loading file: 404')).toBeInTheDocument();
+    answerFile(async () => new Response('broken', { status: 500 }));
+    render(<><WorkspacePanel onClose={() => undefined} /><OpenedFile /></>);
+    fireEvent.doubleClick(await screen.findByText('sample.fastq'));
+    expect(await screen.findByText(/^The file could not be read/)).toBeInTheDocument();
+    expect(loggingMock.logError).toHaveBeenCalledWith('filePreview.read', expect.any(Error));
   });
 
-  it('shows the shared network error text when a preview fails without an HTTP response', async () => {
+  it('says the same without an answer, and in words of its own that a file is gone or not opened', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
-
-    fetchSpy.mockImplementation(async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('/api/workspace/root')) {
-        return new Response(JSON.stringify({ root: '/analysis' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      if (url.includes('/api/workspace/files')) {
-        return new Response(JSON.stringify({
-          path: '.',
-          entries: [{ name: 'sample.fastq', path: 'sample.fastq', type: 'file', size: 512 }],
-        }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      if (url.includes('/api/workspace/file')) {
-        throw new TypeError('Failed to fetch');
-      }
-      return new Response('{}', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    });
-
-    render(<WorkspacePanel onClose={() => undefined} />);
-
-    await waitFor(() => expect(screen.getByText('sample.fastq')).toBeInTheDocument());
-
-    fireEvent.doubleClick(screen.getByText('sample.fastq'));
-
-    await waitFor(() => expect(screen.getByDisplayValue('Network error')).toBeInTheDocument());
+    answerFile(async () => { throw new TypeError('Failed to fetch'); });
+    render(<><WorkspacePanel onClose={() => undefined} /><OpenedFile /></>);
+    const row = await screen.findByText('sample.fastq');
+    const open = () => fireEvent.doubleClick(row);
+    open();
+    expect(await screen.findByText(/^The file could not be read/)).toBeInTheDocument();
+    for (const [status, sentence] of [[404, 'This file is no longer in the workspace.'], [403, /^The app does not open this file/]] as const) {
+      fireEvent.click(screen.getByRole('button', { name: 'Close (Esc)' }));
+      answerFile(async () => Response.json({ detail: 'x' }, { status }));
+      open();
+      expect(await screen.findByText(sentence)).toBeInTheDocument();
+    }
   });
 
-  it('renders file previews through the shared dialog primitive', async () => {
+  it('shows the file by its kind, from a double click and from the menu, and closes with Escape', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
-
-    render(<WorkspacePanel onClose={() => undefined} />);
-
-    await waitFor(() => expect(screen.getByText('sample.fastq')).toBeInTheDocument());
-
-    fireEvent.doubleClick(screen.getByText('sample.fastq'));
-
-    const dialog = await screen.findByRole('dialog', { name: 'sample.fastq' });
-    expect(dialog).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument();
-
+    answerFile(async () => new Response('{"id": 12345678901234567890}'));
+    render(<><WorkspacePanel onClose={() => undefined} /><OpenedFile /></>);
+    fireEvent.contextMenu(await screen.findByText('workflow.json'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open' }));
+    const dialog = await screen.findByRole('dialog', { name: 'workflow.json' });
+    expect(await within(dialog).findByText('12345678901234567890')).toHaveClass('file-json-number');
+    // The engine sends the file for saving: a tab of its own would only save it again.
+    expect(within(dialog).queryByRole('button', { name: 'Open' })).toBeNull();
     fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
 
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'sample.fastq' })).not.toBeInTheDocument());
+  it('takes a workflow from the window to the canvas, and says so when the file is none', async () => {
+    const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+    const importWorkflow = vi.fn();
+    render(<><WorkspacePanel onClose={() => undefined} onImportWorkflow={importWorkflow} /><OpenedFile /></>);
+    answerFile(async () => new Response('{not valid json'));
+    fireEvent.doubleClick(await screen.findByText('workflow.json'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Load as Workflow' }));
+    expect(getDialogSnapshot().map(dialog => dialog.message)).toEqual(['Invalid workflow JSON']);
+    expect(importWorkflow).not.toHaveBeenCalled();
+    act(() => resolveDialog(getDialogSnapshot()[0].id, true));
+    fireEvent.click(screen.getByRole('button', { name: 'Close (Esc)' }));
+    answerFile(async () => new Response('{"nodes": []}'));
+    fireEvent.doubleClick(screen.getByText('workflow.json'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Load as Workflow' }));
+    expect(importWorkflow).toHaveBeenCalledExactlyOnceWith({ nodes: [] });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // A file of another kind is no workflow.
+    fireEvent.doubleClick(screen.getByText('sample.fastq'));
+    await screen.findByText('{"nodes": []}');
+    expect(screen.queryByRole('button', { name: 'Load as Workflow' })).toBeNull();
+  });
+
+  it('opens a picture in the lightbox', async () => {
+    const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+    const usual = fetchSpy.getMockImplementation()!;
+    fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => (String(input).includes('/workspace/files')
+      ? Response.json({ path: '.', entries: [{ name: 'plot 1.png', path: 'out/plot 1.png', type: 'file', size: 5 }] }) : usual(input, init)));
+    render(<WorkspacePanel onClose={() => undefined} />);
+    fireEvent.doubleClick(await screen.findByText('plot 1.png'));
+    const store = getDefaultStore();
+    expect(store.get(lightboxImagesAtom)).toEqual([{ src: '/api/workspace/download?path=out%2Fplot%201.png', alt: 'plot 1.png', filename: 'plot 1.png' }]);
+    expect(store.get(lightboxOpenAtom)).toBe(true);
+    expect(store.get(htmlPreviewStateAtom)).toBeNull();
+    store.set(lightboxOpenAtom, false);
   });
 
   it('shows the workspace root as read-only text and never writes it', async () => {
@@ -414,20 +408,20 @@ describe('WorkspacePanel', () => {
         });
         return new Response(JSON.stringify({ detail: 'Unexpected absolute or malformed path' }), { status: 400 });
       }
-      if (url.pathname.endsWith('/workspace/file')) {
+      if (url.pathname.endsWith('/workspace/download')) {
         previewPath = requestedPath;
         return new Response('fixture reads');
       }
       return json({});
     });
 
-    render(<WorkspacePanel onClose={() => undefined} />);
+    render(<><WorkspacePanel onClose={() => undefined} /><OpenedFile /></>);
     fireEvent.doubleClick(await screen.findByText('reads'));
     fireEvent.doubleClick(await screen.findByText('nested'));
     fireEvent.doubleClick(await screen.findByText('sample.fastq'));
     const dialog = await screen.findByRole('dialog', { name: 'sample.fastq' });
     await waitFor(() => expect(previewPath).toBe('reads/nested/sample.fastq'));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close (Esc)' }));
     const parentButton = screen.getByRole('button', { name: 'Go up' });
     expect(parentButton.querySelector('svg')).toBeInTheDocument();
     fireEvent.click(parentButton);
@@ -558,13 +552,13 @@ describe('WorkspacePanel', () => {
       await openCloudTab();
       const row = (await screen.findByText('reads.fastq')).closest('.workspace-file-row')!;
       expect(row).toHaveAttribute('draggable', 'true');
-      expect(row).toHaveAttribute('title', 'Drag onto the canvas to use as an input file; double-click to download');
+      expect(row).toHaveAttribute('title', 'Drag onto the canvas to use as an input file; double-click to open');
       const setData = vi.fn();
       fireEvent.dragStart(row, { dataTransfer: { setData, effectAllowed: '' } });
       expect(setData).toHaveBeenCalledWith('application/bionodulo-workspace-file', READS.key);
       const output = screen.getByText('report.html').closest('.workspace-file-row')!;
       expect(output).toHaveAttribute('draggable', 'false');
-      expect(output).toHaveAttribute('title', 'Download');
+      expect(output).toHaveAttribute('title', 'Double-click to open');
     });
 
     it('lets it be dragged in the hosted editor', async () => {
@@ -575,7 +569,28 @@ describe('WorkspacePanel', () => {
       render(<WorkspacePanel onClose={() => undefined} />);
       const row = (await screen.findByText('reads.fastq')).closest('.workspace-file-row')!;
       expect(row).toHaveAttribute('draggable', 'true');
-      expect(row).toHaveAttribute('title', 'Drag onto the canvas to use as an input file; double-click to download');
+      expect(row).toHaveAttribute('title', 'Drag onto the canvas to use as an input file; double-click to open');
+    });
+
+    it('opens a cloud file by a double click and from its menu, and still downloads it from there', async () => {
+      show(ada);
+      await openCloudTab();
+      expect(screen.getByText('Double-click a file to open it, right-click to download it.')).toBeInTheDocument();
+      const store = getDefaultStore();
+      const row = await screen.findByText('reads.fastq');
+      fireEvent.doubleClick(row);
+      expect(store.get(cloudPreviewSelectionAtom)).toMatchObject({ file: { key: READS.key }, scope: expect.any(String) });
+      expect(fetchSpy.mock.calls.some((call: unknown[]) => String(call[0]).includes('/workspace/cloud-download'))).toBe(false);
+      act(() => store.set(cloudPreviewSelectionAtom, null));
+      fireEvent.contextMenu(row);
+      expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Open', 'Download']);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Open' }));
+      expect(store.get(cloudPreviewSelectionAtom)).toMatchObject({ file: { key: READS.key } });
+      act(() => store.set(cloudPreviewSelectionAtom, null));
+      fireEvent.contextMenu(row);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Download' }));
+      await waitFor(() => expect(fetchSpy.mock.calls.some((call: unknown[]) => String(call[0]).includes('/workspace/cloud-download'))).toBe(true));
+      expect(store.get(cloudPreviewSelectionAtom)).toBeNull();
     });
 
     describe('in Spanish', () => {
@@ -599,7 +614,13 @@ describe('WorkspacePanel', () => {
         getDefaultStore().set(cloudConfigAtom, { ...desktop(null), editorMode: true });
         fetchSpy.mockResolvedValue(Response.json({ success: true, data: listing }));
         render(<WorkspacePanel onClose={() => undefined} />);
-        fireEvent.doubleClick(await screen.findByText('reads.fastq'));
+        // In a chat a double click downloads; elsewhere it opens the file, and the menu downloads it.
+        const row = await screen.findByText('reads.fastq');
+        if (place === 'the MCP window') fireEvent.doubleClick(row);
+        else {
+          fireEvent.contextMenu(row);
+          fireEvent.click(screen.getByRole('menuitem', { name: 'Descargar' }));
+        }
         expect(await screen.findByText('No hay un enlace de descarga disponible para este archivo.')).toBeInTheDocument();
         expect(openLink).not.toHaveBeenCalled();
       });
@@ -615,7 +636,7 @@ describe('WorkspacePanel', () => {
         expect(late).toHaveTextContent('Verificación pendiente');
         expect(late).toHaveAttribute('title', 'La subida necesita verificación; haz doble clic para reintentar');
         expect(screen.getByText('reads.fastq').closest('.workspace-file-row'))
-          .toHaveAttribute('title', 'Arrastra al lienzo para usarlo como archivo de entrada; doble clic para descargar');
+          .toHaveAttribute('title', 'Arrastra al lienzo para usarlo como archivo de entrada; doble clic para abrir');
         fireEvent.contextMenu(late, { clientX: 1, clientY: 1 });
         expect(screen.getByText('Verificar subida')).toBeInTheDocument();
       });

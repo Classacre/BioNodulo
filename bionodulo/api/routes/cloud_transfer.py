@@ -1,4 +1,4 @@
-"""The browser's relay to cloud storage: uploading workspace files and folders, downloading into the workspace."""
+"""The browser's relay to cloud storage: uploading workspace files and folders, downloading into the workspace, reading one to show it."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 
 from bionodulo.api.deps import State
 from bionodulo.api.routes.workspace import cloud_input_source
@@ -191,6 +191,30 @@ async def cloud_download(request: Request, state: State) -> dict[str, Any]:
 
     transfer = state.cloud_transfers.start_download(name, url, directory / name, downloads_root=downloads_root)
     return {"transfer_id": transfer["transfer_id"], "save_path": transfer["save_path"]}
+
+
+@router.post("/workspace/cloud-read")
+async def cloud_read(request: Request) -> Response:
+    """The start of a cloud file, to show it; nothing is kept on this computer.
+
+    The storage lets a page of the local app put a file but not read one, so
+    the backend reads it from the presigned GET that the list of files gave.
+    The answer is a 206 with the size of the whole when the file goes on.
+    """
+    _require_json_content_type(request)
+    body = await request.json()
+    url = str(body.get("url", "")) if isinstance(body, dict) else ""
+    if not url:
+        raise HTTPException(status_code=400, detail="url is required")
+    service.validate_s3_url(url)
+    data, total = await asyncio.to_thread(service.read_cloud_start, url)
+    # Whatever the file is, it is no page of this origin.
+    headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"}
+    if total > len(data):
+        headers["Content-Range"] = f"bytes 0-{len(data) - 1}/{total}"
+    return Response(
+        data, status_code=206 if total > len(data) else 200, media_type="application/octet-stream", headers=headers,
+    )
 
 
 @router.get("/workspace/cloud-transfer/{tid}")

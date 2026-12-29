@@ -11,7 +11,7 @@ import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteS
 vi.mock('../api/website', () => ({ getCloudOutputPreview: vi.fn(), call: vi.fn() }));
 vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => null }));
 const config = (team: string) => ({ editorMode: true, user: { id: 'user' }, team: { id: team } }) as CloudConfig;
-const selection = (name = 'plot.png', size = 4) => ({ runId: 'run', scope: cloudLogStorageKey('user', 'a')!, output: { key: `a/run/node/${name}`, name, size, sha256: 'a'.repeat(64) } });
+const selection = (name = 'plot.png', size = 4) => ({ runId: 'run', scope: cloudLogStorageKey('user', 'a')!, output: { key: `a/run/node/${name}`, name, size, sha256: 'a'.repeat(64), contentType: 'text/plain' } });
 function mount(name?: string, size?: number) {
   const store = createStore(); store.set(cloudConfigAtom, config('a')); store.set(cloudPreviewSelectionAtom, selection(name, size));
   render(<Provider store={store}><CloudOutputPreviewModal /></Provider>);
@@ -119,7 +119,7 @@ describe('verified cloud output modal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Download' }));
     act(() => store.set(cloudConfigAtom, config('b')));
     act(() => { store.set(cloudConfigAtom, config('a')); store.set(cloudPreviewSelectionAtom, original); });
-    await act(async () => resolve({ outputs: [{ ...original!.output, url: 'https://files.example/fresh' }] }));
+    await act(async () => resolve({ outputs: [{ ...selection('large.html', 3 * 1024 * 1024).output, url: 'https://files.example/fresh' }] }));
     expect(click).not.toHaveBeenCalled();
   });
 });

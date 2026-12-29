@@ -1,6 +1,8 @@
 // The start of a table or a text as a step and the window for results show it.
 // Not needed before a run has left something, so it loads with the first result.
 
+import { cellsOf, readTable } from '../features/fileViewer/table';
+
 export interface TablePreviewData {
   header: string[];
   rows: string[][];
@@ -9,58 +11,12 @@ export interface TablePreviewData {
   truncated: boolean;
 }
 
-/** The delimiter of a table, from its first line. */
-function delimiterOf(line: string): string {
-  if (line.includes('\t')) return '\t';
-  return line.includes(';') && !line.includes(',') ? ';' : ',';
-}
-
-/**
- * The cells of a line, or of several where a quoted cell holds a line break.
- * A quote counts only at the start of a cell, as in the files spreadsheets write.
- */
-function* delimitedRows(text: string, delimiter: string): Generator<string[]> {
-  let row: string[] = [];
-  let at = 0;
-  while (at < text.length) {
-    let cell = '';
-    if (text[at] === '"') {
-      const start = at;
-      let closed = false;
-      for (at += 1; at < text.length; at += 1) {
-        if (text[at] === '"' && text[at += 1] !== '"') { closed = true; break; }
-        cell += text[at];
-      }
-      // A quote that nothing closes is a character like any other.
-      if (!closed) { cell = ''; at = start; }
-    }
-    let end = at;
-    while (end < text.length && text[end] !== delimiter && text[end] !== '\n') end += 1;
-    row.push((cell + text.slice(at, end)).trim());
-    if (text[end] !== delimiter) {
-      if (row.length > 1 || row[0]) yield row;
-      row = [];
-    } else if (end === text.length - 1) row.push('');
-    at = end + 1;
-  }
-  if (row.length > 1 || row[0]) yield row;
-}
-
-/**
- * Parse the first `maxRows` data rows of a tsv/csv file. Delimiter is inferred
- * from the header line (tab wins over comma, a semicolon counts where there is
- * neither).
- */
+/** The first `maxRows` rows of a table, read by the rules of the window that shows the whole file. */
 export function parseDelimitedPreview(text: string, maxRows = 5): TablePreviewData {
-  const first = /[^\r\n]*\S[^\r\n]*/.exec(text)?.[0] ?? '';
-  let header: string[] | null = null;
-  const rows: string[][] = [];
-  let totalRows = 0;
-  for (const row of delimitedRows(text, delimiterOf(first))) {
-    if (!header) header = row;
-    else if ((totalRows += 1) <= maxRows) rows.push(row);
-  }
-  return { header: header ?? [], rows, totalRows, truncated: totalRows > rows.length };
+  const table = readTable(text);
+  const trimmed = (cells: string[]) => cells.map(cell => cell.trim());
+  const rows = Array.from({ length: Math.min(maxRows, table.rows) }, (_, row) => trimmed(cellsOf(table, row)));
+  return { header: trimmed(table.header), rows, totalRows: table.rows, truncated: table.rows > rows.length };
 }
 
 /** What a step shows of a file: the first rows of a table, or the first lines of a text. */
