@@ -559,6 +559,12 @@ npm run prepare:assets
 npm run tauri:build
 ```
 
+On a Mac, for the other kind of Mac: set `BIONODULO_TARGET_ARCH` to `x64` or
+`arm64` for `prepare:assets`, and give `tauri build` the matching `--target`.
+The staged Python, uv and cloudflared are programs for one processor; staging
+refuses one for another than the variable names, or than the machine's own
+without it.
+
 Backend staging uses an explicit runtime file list in
 `scripts/backend-files.mjs`. It includes the built editor, node catalogs,
 environment locks, templates and their datasets. Local workspaces, run results,

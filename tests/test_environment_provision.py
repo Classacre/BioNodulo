@@ -342,6 +342,43 @@ async def test_without_internet_the_job_says_that_pixi_could_not_be_fetched(
 
 
 @pytest.mark.asyncio
+async def test_when_another_pixi_fails_too_the_message_begins_with_the_download_that_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def refuse(_self: _Pixi, _env_dir: Any, **_kwargs: Any) -> tuple[bool, str]:
+        return False, "pixi lock failed: Error: lock file version 7 is newer than supported"
+
+    monkeypatch.setattr(_Pixi, "lock", refuse)
+    job, _steps, _fake, _downloads = await _install_without_pixi(
+        tmp_path, monkeypatch, host="linux-64", works=False, theirs=True,
+    )
+
+    assert job["status"] == "failed"
+    assert job["message"].splitlines() == [
+        "Failed to install pixi: it could not be downloaded.",
+        "pixi lock failed: Error: lock file version 7 is newer than supported",
+    ]
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_a_lock_of_pixi_0_84_to_0_86_is_written_the_way_the_pinned_one_reads_it(tmp_path: Path, newline: str) -> None:
+    """The pinned pixi called it outdated: the tools alpha.10 had installed stopped once it was there."""
+    lines = ["environments:", "  - __unix=0", "  - __unix=0=0", "  - __linux=4.18=0", "  - __unix=0.1", "- depends: __unix"]
+    lock = tmp_path / "pixi.lock"
+    lock.write_bytes(newline.join([*lines, ""]).encode())
+
+    lockfiles.accept_lock_of_newer_pixi(tmp_path)
+
+    lines[1] = "  - __unix=0=0"
+    assert lock.read_bytes() == newline.join([*lines, ""]).encode()
+    written = lock.stat().st_mtime_ns
+    lockfiles.accept_lock_of_newer_pixi(tmp_path)
+    assert lock.stat().st_mtime_ns == written
+    lockfiles.accept_lock_of_newer_pixi(tmp_path / "nothing here")
+    assert [entry.name for entry in tmp_path.iterdir()] == ["pixi.lock"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("works", [True, False])
 async def test_a_pixi_of_another_version_is_used_only_when_the_pinned_one_cannot_be_fetched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, works: bool,

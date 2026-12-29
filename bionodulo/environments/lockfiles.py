@@ -9,6 +9,9 @@ installed from, so a prefix made from another lock is never taken for ready.
 from __future__ import annotations
 
 import hashlib
+import logging
+import os
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -23,7 +26,11 @@ from bionodulo.environments.plan import (
 )
 
 _COMMITTED_LOCKS_ROOT = Path(__file__).with_name("locks")
+logger = logging.getLogger(__name__)
+
 _LOCK_DIGEST_MARKER = ".bionodulo-lock-sha256"
+# The line of pixi.lock for the virtual package of every Unix, without its build.
+_UNIX_WITHOUT_BUILD = re.compile(rb"^( *- __unix=0)(\r?)$", re.MULTILINE)
 
 # Optional second source of locks, consulted only when the repo has no committed
 # bundle. Returns (manifest_text, lock_bytes), or None on a miss.
@@ -171,6 +178,26 @@ def is_environment_manifest_current(
         return manifest_path.read_text(encoding="utf-8") == _manifest_text_for_plan(plan, platform)
     except (OSError, UnicodeError):
         return False
+
+
+def accept_lock_of_newer_pixi(env_dir: str | Path) -> None:
+    """Write one line of the environment's lock the way the pinned pixi reads it.
+
+    pixi 0.84 to 0.86 left the build out of the virtual package ``__unix``. The
+    pinned one takes such a lock for outdated and refuses to run the tools that
+    are installed from it. alpha.10 fetched the newest pixi of the day, so there
+    are such locks; no committed one is.
+    """
+    lock = Path(env_dir) / "pixi.lock"
+    try:
+        text = lock.read_bytes()
+        mended = _UNIX_WITHOUT_BUILD.sub(rb"\1=0\2", text)
+        if mended != text:
+            partial = lock.with_name("pixi.lock.partial")
+            partial.write_bytes(mended)
+            os.replace(partial, lock)
+    except OSError as exc:
+        logger.warning("Could not mend %s: %s", lock, exc)
 
 
 def is_env_ready(

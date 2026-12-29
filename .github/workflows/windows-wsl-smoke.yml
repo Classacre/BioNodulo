@@ -167,7 +167,7 @@ jobs:
           # Prove the venv's python actually launches; this is what exits 103.
           & (Join-Path $venv "Scripts/python.exe") --version
           if ($LASTEXITCODE -ne 0) { throw "venv python failed to start (exit $LASTEXITCODE)" }
-          & $uv pip install -e $backend --index-strategy unsafe-best-match
+          & $uv pip install -e $backend --index-strategy unsafe-best-match --only-binary :all:
 
           $py = Join-Path $venv "Scripts/python.exe"
           $workspace = Join-Path $env:RUNNER_TEMP "workspace"
@@ -285,10 +285,10 @@ jobs:
 
           # The build backend has to be present in the environment itself,
           # because there is no isolated one to put it in.
-          & $uv pip install hatchling editables --index-strategy unsafe-best-match
+          & $uv pip install hatchling editables --index-strategy unsafe-best-match --only-binary :all:
           if ($LASTEXITCODE -ne 0) { throw "seeding the build backend failed" }
 
-          & $uv pip install -e $src --no-build-isolation --index-strategy unsafe-best-match
+          & $uv pip install -e $src --no-build-isolation --index-strategy unsafe-best-match --only-binary :all:
           if ($LASTEXITCODE -ne 0) { throw "the no-build-isolation install failed" }
 
           # Installed is not the same as importable.
@@ -337,7 +337,7 @@ jobs:
             $env:VIRTUAL_ENV = $venv
             Write-Host "=== $($v.name) ==="
             Write-Host "    path: $($v.path)"
-            $out = & $uv pip install -e $v.path --index-strategy unsafe-best-match 2>&1 | Out-String
+            $out = & $uv pip install -e $v.path --index-strategy unsafe-best-match --only-binary :all: 2>&1 | Out-String
             $code = $LASTEXITCODE
             Write-Host $out
             $results += [pscustomobject]@{
@@ -375,7 +375,7 @@ jobs:
             $env:VIRTUAL_ENV = $venv
             Write-Host "=== read-only source tree, $mode install ==="
             if ($mode -eq "editable") {
-              $out = & $uv pip install -e $roBackend --index-strategy unsafe-best-match 2>&1 | Out-String
+              $out = & $uv pip install -e $roBackend --index-strategy unsafe-best-match --only-binary :all: 2>&1 | Out-String
             } else {
               $out = & $uv pip install $roBackend --index-strategy unsafe-best-match 2>&1 | Out-String
             }
@@ -404,7 +404,7 @@ jobs:
           & $uv venv $venv --python $embedded --seed *> $null
           $env:VIRTUAL_ENV = $venv
           Write-Host "=== LongPathsEnabled=0 ==="
-          $out = & $uv pip install -e $src --index-strategy unsafe-best-match 2>&1 | Out-String
+          $out = & $uv pip install -e $src --index-strategy unsafe-best-match --only-binary :all: 2>&1 | Out-String
           $lpCode = $LASTEXITCODE
           Write-Host $out
           $results += [pscustomobject]@{
@@ -440,7 +440,7 @@ jobs:
           Write-Host "=== venv whose base interpreter was removed ==="
           & (Join-Path $venv "Scripts/python.exe") --version
           Write-Host "    venv itself starts: exit $LASTEXITCODE (this is why the old probe passed)"
-          $out = & $uv pip install -e $src --index-strategy unsafe-best-match 2>&1 | Out-String
+          $out = & $uv pip install -e $src --index-strategy unsafe-best-match --only-binary :all: 2>&1 | Out-String
           $staleCode = $LASTEXITCODE
           Write-Host $out
           if ($staleCode -eq 0) {
@@ -451,7 +451,7 @@ jobs:
           # And rebuilding recovers, which is what the app now does.
           Remove-Item -Recurse -Force $venv
           & $uv venv $venv --python $embedded --seed *> $null
-          $out = & $uv pip install -e $src --index-strategy unsafe-best-match 2>&1 | Out-String
+          $out = & $uv pip install -e $src --index-strategy unsafe-best-match --only-binary :all: 2>&1 | Out-String
           $results += [pscustomobject]@{
             Variant = "rebuilt after stale base"
             Exit    = $LASTEXITCODE

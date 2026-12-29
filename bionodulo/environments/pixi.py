@@ -565,6 +565,8 @@ async def _stop_process(proc: asyncio.subprocess.Process | None) -> None:
 
 
 _PIXI_ERROR_RE = re.compile(r"^\s*Error:", re.MULTILINE)
+# Tools that exclude each other: the one at fault can stand 800 characters into pixi's tree.
+_PIXI_ERROR_CHARS = 2000
 
 
 def _pixi_failure_excerpt(stderr_lines: Iterable[str], stdout_lines: Iterable[str]) -> str:
@@ -575,7 +577,7 @@ def _pixi_failure_excerpt(stderr_lines: Iterable[str], stdout_lines: Iterable[st
     # Its warnings come first and can fill the excerpt; the cause begins at "Error:".
     said = "\n".join(lines)
     start = _PIXI_ERROR_RE.search(said)
-    return said[start.start():][:500] if start else said[-500:]
+    return said[start.start():][:_PIXI_ERROR_CHARS] if start else said[-500:]
 
 
 def refused_tools(lines: Sequence[str]) -> list[str]:
@@ -668,8 +670,7 @@ async def _run_pixi(
     worker holds its run token and storage keys in its environment.
 
     *explain* reads the kept lines of a failure and may return one sentence to
-    put in front of pixi's own text; the excerpt quotes the end of the output
-    only, so a cause stated near the top of the tree would be lost to it.
+    put in front of pixi's own text, which begins with a tree of packages.
 
     Returns (success, message).
     """
@@ -738,7 +739,7 @@ async def run_pixi_lock(
     if not (env_dir / "pixi.toml").exists():
         return False, "Manifest not found"
 
-    pixi = get_pixi_path()
+    pixi = await asyncio.to_thread(get_pixi_path)
     if pixi is None:
         return False, "pixi executable not found"
     return await _run_pixi(
@@ -768,7 +769,7 @@ async def run_pixi_install(
     if not manifest.exists():
         return False, "Manifest not found"
 
-    pixi = get_pixi_path()
+    pixi = await asyncio.to_thread(get_pixi_path)
     if pixi is None:
         return False, "pixi executable not found"
 

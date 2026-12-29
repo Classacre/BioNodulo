@@ -193,7 +193,9 @@ function startInstall(workflow: Workflow, workflowId: string): InstallJob {
       const status = latest as InstallJobStatus | null;
       const refused = status?.refused_tools ?? [];
       const said = status?.message ? installProgressMessage(status.message, translate) : undefined;
-      const reason = said && said.length > MAX_REASON_CHARS ? `${said.slice(0, MAX_REASON_CHARS)}…` : said;
+      // The engine begins with what failed and ends with the deepest cause.
+      const half = MAX_REASON_CHARS / 2;
+      const reason = said && said.length > MAX_REASON_CHARS ? `${said.slice(0, half)} … ${said.slice(-half)}` : said;
       toast.error(translate('issues.install.environmentFailed'), {
         id: FAILED_TOAST_ID,
         message: refused.length > 0 ? refusedToolsAdvice(refused) : reason,

@@ -182,6 +182,8 @@ fn a_venv_whose_base_interpreter_is_gone_is_rejected_and_rebuildable() {
             &repo_root().join("desktop").join("assets").join("bionodulo-backend").to_string_lossy(),
             "--index-strategy",
             "unsafe-best-match",
+            "--only-binary",
+            ":all:",
         ],
         &venv,
     );
