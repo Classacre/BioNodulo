@@ -6,20 +6,21 @@
 // could never be read, so the edit that puts it in sets the source to "auto",
 // which reads an address in the same way.
 import type { NodeMetadata } from '../types';
+import { inputSpec } from './inputLinks';
 
-// The addresses the engine downloads (_looks_like_url in nodes/builtin/input_family/adapter.py).
-const ADDRESS = /^\s*(https?|ftp):\/\/\S/i;
-// An accession (NC_045512.2) has no folder in front and no ending with a letter in it.
-const PLACE = /[\\/]|\.\w*[a-z]\w*\s*$/i;
+/** By source, the texts it cannot read: they name a file. */
+const OWN_FILE = new Map([
+  // Anything but the addresses the engine downloads (_looks_like_url in nodes/builtin/input_family/adapter.py).
+  ['url', /^(?!\s*(https?|ftp):\/\/\S)[^]*\S/i],
+  // A place, or a name whose ending has a letter in it. An accession (NC_045512.2) is neither.
+  ['ncbi', /[\\/]|\.\w*[a-z]\w*\s*$/i],
+]);
 
 /** The parameters of a step once the values in `given` are set, in one edit. */
 export function withParams(meta: NodeMetadata | null | undefined, params: Record<string, unknown>, given: Record<string, unknown>): Record<string, unknown> {
   const next = { ...params, ...given };
-  const source = 'source' in given ? '' : String(next.source).trim().toLowerCase();
-  if (source !== 'url' && source !== 'ncbi') return next;
-  const { required, optional } = meta?.input_types ?? {};
-  const isOwn = (text: unknown) => typeof text === 'string' && Boolean(text.trim()) && (source === 'url' ? !ADDRESS.test(text) : PLACE.test(text));
-  if (Object.keys(given).some(key => (required?.[key] ?? optional?.[key])?.brings_in && [given[key]].flat().some(isOwn))
-    && (optional?.source?.options?.includes('auto') ?? true)) next.source = 'auto';
+  const own = OWN_FILE.get(String(next.source).trim().toLowerCase());
+  if (own && !('source' in given) && (inputSpec(meta, 'source')?.options?.includes('auto') ?? true)
+    && Object.keys(given).some(key => inputSpec(meta, key)?.brings_in && [given[key]].flat().some(text => text && own.test(text as string)))) next.source = 'auto';
   return next;
 }

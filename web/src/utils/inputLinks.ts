@@ -12,6 +12,12 @@
 // This file imports types only: utils/subgraphView.ts is built on it.
 import type { InputSpec, NodeMetadata, WorkflowEdge, WorkflowNode } from '../types';
 
+/** What a step says of one of its inputs that a person can see. */
+export function inputSpec(meta: NodeMetadata | null | undefined, input: string): InputSpec | undefined {
+  const types = meta?.input_types;
+  return types?.required?.[input] ?? types?.optional?.[input];
+}
+
 /** The engine's rule (list_input_ports in bionodulo/execution/engine/inputs.py; both read tests/fixtures/gathering_inputs.json). */
 export function gathersLinks(spec: InputSpec | undefined): boolean {
   return spec !== undefined && (spec.multiple === true || String(spec.type ?? '').toUpperCase().includes('LIST'));
@@ -20,7 +26,7 @@ export function gathersLinks(spec: InputSpec | undefined): boolean {
 /** Whether an input of a node keeps several links. A subgraph's port hands on one value; a panel and an unknown type have no `meta`. */
 export function inputGathers(node: WorkflowNode | undefined, meta: NodeMetadata | null | undefined, input: string): boolean {
   if (!node || !meta || node.type === 'subgraph' || node.type === 'reroute') return false;
-  return gathersLinks(meta.input_types?.required?.[input] ?? meta.input_types?.optional?.[input]);
+  return gathersLinks(inputSpec(meta, input));
 }
 
 export const sameInput = (a: WorkflowEdge, b: WorkflowEdge) => a.to.node === b.to.node && a.to.input === b.to.input;

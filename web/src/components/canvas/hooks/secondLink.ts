@@ -4,7 +4,7 @@
 import type { TFunction } from 'i18next';
 import { dismissNotification, toast } from '../../../state/notifications';
 import type { ObjectInfo, WorkflowEdge } from '../../../types';
-import { sameInput, sameLink } from '../../../utils/inputLinks';
+import { inputSpec, sameInput, sameLink } from '../../../utils/inputLinks';
 import { paramLabel } from '../../../utils/paramLabels';
 import { inputPanelEdgeId, isBoundaryEdgeId, viewPrefix } from '../../../utils/subgraphView';
 import { nodeMeta } from '../model/toGraphNode';
@@ -32,8 +32,7 @@ export function noteSecondLink({ refs, emitEdges, objectInfo, onPushHistory, t }
     return;
   }
   const node = refs.nodes.current.find(candidate => candidate.id === made.to.node);
-  const types = node && nodeMeta(node, objectInfo)?.input_types;
-  const input = paramLabel(made.to.input, types?.required?.[made.to.input] ?? types?.optional?.[made.to.input]);
+  const input = paramLabel(made.to.input, node && inputSpec(nodeMeta(node, objectInfo), made.to.input));
   const prefix = viewPrefix(refs.path.current);
   const keepNew = () => {
     const current = refs.edges.current;
