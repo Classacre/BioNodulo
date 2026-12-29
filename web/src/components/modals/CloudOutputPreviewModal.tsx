@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { call, getCloudOutputPreview } from '../../api/website';
+import { call } from '../../api/website';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { cloudPreviewSelectionAtom } from '../../state/cloudPreview';
-import { cloudLogStorageKey } from '../../hooks/cloud/useCloudLogStorage';
+import { cloudPreviewScopeAtom, readCloudOutput } from '../../features/cloudRuns/readCloudOutput';
 import { CLOUD_PREVIEW_MAX_BYTES, cloudHtmlPreviewFallback, cloudPreviewKind, sandboxedCloudHtml } from '../../utils/cloudPreview';
 import { openVerifiedCloudDownload } from '../../utils/cloudOutputDownload';
 import { useOwnershipEpoch } from '../../state/ownership';
@@ -19,7 +19,7 @@ export default function CloudOutputPreviewModal() {
   const config = useAtomValue(cloudConfigAtom);
   const teamId = config?.team?.id;
   const invite = useAtomValue(cloudInviteSessionAtom);
-  const scope = !invite || invite.member ? cloudLogStorageKey(config?.user?.id, config?.team?.id) : null;
+  const scope = useAtomValue(cloudPreviewScopeAtom);
   const [loaded, setLoaded] = useState<{ selection: typeof selection; url?: string; text?: string; error?: string } | null>(null);
   const [downloadError, setDownloadError] = useState<{ selection: typeof selection; message: string } | null>(null);
   const downloadEpoch = useOwnershipEpoch(JSON.stringify([scope, selection?.runId, selection?.output.key]), config?.user?.id ?? null, invite);
@@ -45,9 +45,8 @@ export default function CloudOutputPreviewModal() {
       setLoaded({ selection, error: t('cloudPreview.outputTooLarge') });
       return () => controller.abort();
     }
-    void getCloudOutputPreview(selection.runId, selection.output.key, controller.signal, teamId).then(async blob => {
+    void readCloudOutput(selection.runId, selection.output, controller.signal, teamId).then(async blob => {
       if (cancelled) return;
-      if (blob.size !== selection.output.size) throw new Error(t('cloudPreview.sizeMismatch'));
       if (cloudPreviewKind(selection.output) === 'image') {
         objectUrl = URL.createObjectURL(blob);
         setLoaded({ selection, url: objectUrl });

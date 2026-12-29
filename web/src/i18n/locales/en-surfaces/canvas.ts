@@ -14,6 +14,12 @@ export default addSurfaceStrings({
     previewLoadFailed: 'Could not load preview',
     previewMore: 'There is more: open it to see it',
     previewMoreRows: '+{{count}} more rows',
+    pictureFailed: 'Could not load this picture.',
+    pictureTooLarge: 'Too large to show here ({{size}}).',
+    picturePlace: '{{number}} of {{count}}',
+    pictureEarlier: 'Previous picture',
+    pictureLater: 'Next picture',
+    resultsOf: 'Results of {{node}}',
     nodeLogs: {
       count_one: '{{count}} line',
       count_other: '{{count}} lines',

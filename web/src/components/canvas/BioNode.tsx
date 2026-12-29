@@ -1,6 +1,6 @@
 // Native React Flow custom node for the BioNodulo workflow canvas.
 //
-// A header (title, chips, cloud preview menu, run badge) plus one row per
+// A header (title, chips, the eye that lists its results, run badge) plus one row per
 // input/output port, each carrying a native <Handle> whose id IS the port name —
 // so edges map 1:1 to WorkflowEdge.from.output / to.input. What can be done
 // with a selected node is in the canvas's one selection toolbar; the title is
@@ -23,6 +23,7 @@ import { memo, useContext, useEffect, useRef, type CSSProperties } from 'react';
 import { Handle, Position, NodeResizer, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { atom, useAtom, useAtomValue } from 'jotai';
+import { cloudNodeOutputsAtom } from '../../state/cloudPreview';
 import { canvasRunAtom, nodeStatusAtomFamily } from '../../state/runs';
 import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
 import { NODE_HEADER_H, NODE_PIN_H } from '../../utils/nodeLayout';
@@ -31,7 +32,6 @@ import type { GraphNode } from './canvasModel';
 import { BioNodeActionsContext } from './bioNodeActions';
 import InlineTitle from './InlineTitle';
 import NodeWidgets from './NodeWidgets';
-import CloudNodePreviewMenu from './CloudNodePreviewMenu';
 import NodeDownloadBar from './NodeDownloadBar';
 import { isGeneratedRegistryNodeId } from '../../utils/registryNodes';
 import { sameParamLayers } from '../../utils/paramVisibility';
@@ -156,7 +156,7 @@ function BioNodeComponent({ id, data, selected }: NodeProps) {
         <InlineTitle nodeId={id} title={g.title} className="bio-node-title" canvasTooltip onCommit={title => actions?.setTitle(id, title)} />
         {g.muted && <span className="bio-node-state-chip is-muted">{t('canvas.state.muted')}</span>}
         {g.bypassed && <span className="bio-node-state-chip is-bypassed">{t('canvas.state.bypassed')}</span>}
-        {!g.visualOnly && <CloudNodePreviewMenu nodeId={g.id} />}
+        {!g.visualOnly && <LoadedResultMenu nodeId={g.id} title={g.title} />}
         {g.pinned && (
           <span className="bio-node-flag" role="img" aria-label={t('canvas.state.pinned')} title={t('canvas.state.pinned')}>
             <Icon name="lock" size={11} />
@@ -268,17 +268,29 @@ type ResultsPart = typeof import('./NodeResults');
 
 /** The code that shows results. Every step shares it, and it stays once it is there. */
 const resultsPartAtom = atom<ResultsPart | null>(null);
-const hasRunAtom = atom(get => get(canvasRunAtom) !== null);
+/** A cloud run of before a reload is not painted on the canvas, but its results are there. */
+const hasRunAtom = atom(get => get(canvasRunAtom) !== null || Object.keys(get(cloudNodeOutputsAtom)).length > 0);
 
-/** What the last run left on the step; loaded when the workflow on screen has a run. */
-function LoadedResults(props: { viewId: string; nodeId: string }) {
+/** Loaded when the workflow on screen has a run. */
+function useResultsPart(): ResultsPart | null {
   const hasRun = useAtomValue(hasRunAtom);
   const [part, setPart] = useAtom(resultsPartAtom);
   const wanted = hasRun && !part;
   useEffect(() => {
     if (wanted) void import('./NodeResults').then(setPart, notifyCodeLoadFailure);
   }, [wanted, setPart]);
+  return part;
+}
+
+/** What the last run left on the step. */
+function LoadedResults(props: { viewId: string; nodeId: string }) {
+  const part = useResultsPart();
   return part && <part.default {...props} />;
+}
+
+function LoadedResultMenu(props: { nodeId: string; title: string }) {
+  const part = useResultsPart();
+  return part && <part.NodeResultMenu {...props} />;
 }
 
 /** The linked parameters that are not port rows already, with their types. */

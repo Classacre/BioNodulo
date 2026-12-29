@@ -10,7 +10,7 @@ import { nodePreviewsAtom } from '../../state/nodePreviews';
 import type { NodeOutputValue, NodeStatus, RunRecord } from '../../types';
 import { runFeedback } from '../runFeedback/runFeedback';
 import { runOutcome, type RunOutcome } from './bindRunEvents';
-import { askedRecords, askForMissingAgain, completePreviewRuns, fingerprints, missingRecords, onlyFingerprints, takeFingerprints } from './previewRecords';
+import { askedRecords, askForMissingAgain, completePreviewRuns, fingerprints, missingRecords, onlyFingerprints, picturesByNode, takeFingerprints } from './previewRecords';
 import { loadRunLog, LOG_TAIL_LINES } from './runLogs';
 
 type Stored = Record<string, unknown>;
@@ -41,6 +41,15 @@ function pathsByNode(entries: unknown): Record<string, string> {
     if (entry.node_id && entry.path) paths[entry.node_id] = entry.path;
   }
   return paths;
+}
+
+/** The size of each file the record lists. */
+function sizesByPath(entries: unknown): Record<string, number> {
+  const sizes: Record<string, number> = {};
+  for (const { path, size } of (entries as Array<{ path?: string; size?: number }> | undefined) ?? []) {
+    if (path && typeof size === 'number') sizes[path] = size;
+  }
+  return sizes;
 }
 
 /** The state of every step the record names; its detailed results win over its summary. */
@@ -87,7 +96,9 @@ function applyStoredRun(
     node_outputs: outputs,
     execution_plan: [...new Set([...(Array.isArray(data.execution_plan) ? data.execution_plan as string[] : []), ...nodes.keys()])],
     previews: pathsByNode(result?.previews),
+    pictures: picturesByNode(result?.previews),
     artifacts: pathsByNode(result?.artifacts),
+    file_sizes: sizesByPath(result?.artifacts),
     ...(before?.node_params_hash ? {} : fingerprints(data)),
   });
 }

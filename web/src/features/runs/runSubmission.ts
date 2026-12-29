@@ -402,6 +402,8 @@ function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunR
     run_id: result.run_id, workflow_id: workflow.id, workflow_name: name, execution_plan: executionPlan,
     options: { cloud: true, ...(host.editorMode ? {} : { cloudWorkflowId: cloud.cloud_workflow_id }) },
     cloud_preview_graph: parseCloudPreviewGraph(workflow),
+    node_params_hash: workflowParamsHashes(workflow),
+    node_links_hash: workflowLinksHashes(workflow),
   }), note);
   // Its end is reported from the polled snapshot, as a local run's events report theirs.
   host.cloudRuns.poll(result.run_id, { workflow_id: workflow.id, workflow_name: workflow.name, execution_plan: executionPlan });

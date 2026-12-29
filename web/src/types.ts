@@ -250,14 +250,24 @@ export interface RunRecord {
   node_params_hash?: Record<string, string>;
   /** The links into each node then, and whether it was muted or bypassed. */
   node_links_hash?: Record<string, string>;
+  /**
+   * These come from the copy of the workflow a cloud run left among its results.
+   * The cloud machine put its own file paths into it, so a difference does not
+   * say that the workflow was changed since.
+   */
+  hashes_from_results?: boolean;
   execution_plan: string[];
   /** By step id; a step inside a subgraph by the ids of the subgraphs around it and its own ("sub/plot"). */
   previews: Record<string, string>;
+  /** By the same ids: every picture a step left, of which `previews` names one at most. */
+  pictures?: Record<string, readonly string[]>;
   /** Which step showed each preview an event told of: its id behind the subgraphs, loop passes and branches it runs in. */
   preview_places?: Record<string, string>;
   /** How often a step took its preview back because it was tried again: the next plot has the same path. */
   preview_retries?: Record<string, number>;
   artifacts: Record<string, string>;
+  /** By path, in bytes: the files of an ended run, as its record lists them. */
+  file_sizes?: Record<string, number>;
   start_time?: string;
   end_time?: string;
   options?: Record<string, unknown>;

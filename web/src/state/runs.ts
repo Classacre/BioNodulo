@@ -49,6 +49,7 @@ export function mergeRunRecord(previous: RunRecord | undefined, incoming: Incomi
     execution_plan: plan,
     node_outputs: { ...previous?.node_outputs, ...incoming.node_outputs },
     previews: { ...previous?.previews, ...incoming.previews },
+    ...(incoming.pictures && { pictures: { ...previous?.pictures, ...incoming.pictures } }),
     ...(incoming.preview_places && { preview_places: { ...previous?.preview_places, ...incoming.preview_places } }),
     artifacts: { ...previous?.artifacts, ...incoming.artifacts },
     start_time: incoming.status === 'pending' && previous?.start_time
@@ -132,14 +133,16 @@ export function forgetPreviews(runId: string, place: string): void {
   setRuns(previous => previous.map(run => {
     if (run.run_id !== runId) return run;
     const previews = { ...run.previews };
+    const pictures = { ...run.pictures };
     const retries = { ...run.preview_retries };
     for (const nodeId of Object.keys(previews)) {
       const at = run.preview_places?.[nodeId] ?? nodeId;
       if (at !== place && !at.startsWith(`${place}/`)) continue;
       delete previews[nodeId];
+      delete pictures[nodeId];
       retries[nodeId] = (retries[nodeId] ?? 0) + 1;
     }
-    return { ...run, previews, preview_retries: retries };
+    return { ...run, previews, pictures, preview_retries: retries };
   }));
 }
 

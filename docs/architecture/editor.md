@@ -165,7 +165,7 @@ works out by itself how a step ended while that record can be read. A log is rea
 before it are not those the run was submitted with (`staleNodes` in `features/runFeedback/runResults.ts`). The step then says so in its
 header and beside its preview. The run carries the fingerprints; for one from before a reload they are made from the workflow in its record.
 A run of selected steps leaves the previews of the others to an earlier run, so the record of every run that a preview comes from is read once
-(`features/runs/previewRecords.ts`). Only the fingerprints are taken from it. Until then, and when the record is gone or cannot be compared, the preview says "not checked".
+(`features/runs/previewRecords.ts`). Only the fingerprints and the pictures of each step are taken from it. Until then, and when the record is gone or cannot be compared, the preview says "not checked".
 The order of the links into one input counts, because a gathering input takes its values in that order. Of the workflow inside a subgraph only what a
 run uses counts, at every level, not where its steps stand, their size, name or colour (`usedParams`).
 
@@ -175,6 +175,14 @@ text, from the first 512 KB, and says in a sentence what it cannot show. On a st
 Text Preview and the page the engine makes of any other file it takes them out of that page (`readHeadPage` in `utils/fileHead.ts`);
 `tests/fixtures/head_pages.json` holds both sides together.
 What a step shows of a run (`components/canvas/NodeResults.tsx`) loads with the first run of a workflow on screen, not at the start.
+The eye in the header of a step (`components/canvas/NodeResultMenu.tsx`) lists what its last run left, a picture first, on this computer and in the cloud alike.
+
+**Pictures on a step** come before a table or a report it made, in one frame of a fixed height (`components/canvas/NodePreview.tsx`), so that nothing
+moves when one arrives. A run names one file for each step in `previews` and every picture in `pictures`; a step in a loop has those of its latest
+pass, which the engine names as `scoped_id` in the previews of a run. The pictures of a cloud run are read through the website's checked preview by
+`features/cloudRuns/cloudPictures.ts`: only on steps in sight and not zoomed far out, two at a time, kept while the step shows this run, and only for
+people whose team it is (`cloudPreviewScopeAtom`). They never have a signed address. After a reload their age is worked out from the workflow
+among the results of the run, which holds the file paths of the cloud machine: a difference then reads "not checked", not "outdated".
 
 **Room for results.** A step grows by its results, so the canvas draws the steps that stood below it lower (`components/canvas/model/resultRoom.ts`).
 Only the drawing moves: a run is no edit, and `view.nodes` holds the places on screen while the workflow keeps its own. An edit that moves, adds or removes
