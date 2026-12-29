@@ -51,7 +51,7 @@ export function cloudPreviewKind(output: Pick<RunOutput, 'name'>): CloudPreviewK
   const ext = output.name.split('.').pop()?.toLowerCase();
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext || '')) return 'image';
   if (['html', 'htm'].includes(ext || '')) return 'html';
-  if (['csv', 'tsv', 'tab', 'txt', 'json'].includes(ext || '')) return 'text';
+  if (['csv', 'tsv', 'txt', 'json', 'md'].includes(ext || '')) return 'text';
   return null;
 }
 

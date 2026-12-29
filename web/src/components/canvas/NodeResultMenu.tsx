@@ -7,6 +7,7 @@ import { useAtomValue, useSetAtom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { useTranslation } from 'react-i18next';
 import { useCloudResults } from '../../features/cloudRuns/cloudPictures';
+import { viewerKind, type ViewerKind } from '../../features/fileViewer/viewerKind';
 import { cloudPreviewScopeAtom } from '../../features/cloudRuns/readCloudOutput';
 import { useOpenResult } from '../../features/runFeedback/openResult';
 import { classifyOutput, fileName, nodeResultAtomFamily, outputText, previewForOutput, samePath } from '../../features/runFeedback/runResults';
@@ -33,10 +34,11 @@ const isPicture = ({ path }: StepResult) => previewKindForPath(path) === 'image'
 /** The engine's page of the first lines of a file, which is a result itself or was one of an earlier step. */
 const isMadeForAnyFile = (path: string) => /[\\/]_head_preview[\\/]/.test(path);
 
+const KIND_ICONS: Record<ViewerKind, string> = { table: 'grid', json: 'braces', jsonLines: 'braces', markdown: 'menu', text: 'file' };
+
 function iconOf(path: string): string {
-  const kind = previewKindForPath(path);
-  if (kind !== 'other') return kind === 'image' ? 'image' : 'grid';
-  return /\.html?$/i.test(path) ? 'layout' : 'file';
+  if (previewKindForPath(path) === 'image') return 'image';
+  return /\.html?$/i.test(path) ? 'layout' : KIND_ICONS[viewerKind(path)];
 }
 
 /** Results of the same name (a loop, a step that writes folders) are told apart by the folder in front of it. */
