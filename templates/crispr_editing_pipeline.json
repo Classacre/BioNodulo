@@ -45,7 +45,7 @@
       "type": "input_fasta",
       "position": [
         80,
-        131
+        30
       ],
       "params": {
         "reference": "https://raw.githubusercontent.com/pinellolab/CRISPResso2/2b4430da9d14adb1a2d1205f7cb6c1ba6ce8f5d9/tests/smallGenome/smallGenome.fa"
@@ -200,7 +200,7 @@
       "type": "input_fastq",
       "position": [
         80,
-        298
+        243
       ],
       "params": {
         "reads": [
@@ -226,7 +226,7 @@
       "type": "input_fastq",
       "position": [
         80,
-        488
+        479
       ],
       "params": {
         "reads": [
@@ -252,7 +252,7 @@
       "type": "input_fastq",
       "position": [
         80,
-        678
+        715
       ],
       "params": {
         "reads": [

@@ -45,7 +45,7 @@
       "type": "input_fastq",
       "position": [
         80,
-        80
+        -17
       ],
       "params": {
         "reads": [
@@ -71,7 +71,7 @@
       "type": "input_fastq",
       "position": [
         80,
-        270
+        219
       ],
       "params": {
         "reads": [
@@ -97,7 +97,7 @@
       "type": "input_directory",
       "position": [
         80,
-        460
+        455
       ],
       "params": {
         "directory": "examples/data/epigenomics/bismark_genome"
@@ -120,7 +120,7 @@
       "type": "input_fasta",
       "position": [
         80,
-        578
+        629
       ],
       "params": {
         "reference": "https://raw.githubusercontent.com/nf-core/test-datasets/e7e1fb8940fc14e2336101147a31ce8e0eda6264/reference/genome.fa"

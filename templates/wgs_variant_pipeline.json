@@ -33,7 +33,7 @@
       "type": "input_fastq",
       "position": [
         80,
-        439
+        384
       ],
       "params": {
         "sample_name": "mutant",
@@ -61,7 +61,7 @@
       "type": "input_fasta",
       "position": [
         80,
-        629
+        638
       ],
       "params": {
         "reference": "https://zenodo.org/record/582600/files/wildtype.fna"
@@ -253,7 +253,7 @@
       "type": "input_file",
       "position": [
         80,
-        796
+        851
       ],
       "params": {
         "file": "https://zenodo.org/record/582600/files/wildtype.gff",

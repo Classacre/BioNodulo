@@ -24,7 +24,7 @@
       "type": "input_fastq",
       "position": [
         80,
-        414
+        359
       ],
       "params": {
         "sample_name": "genome1",
@@ -148,7 +148,7 @@
       "type": "input_fasta",
       "position": [
         80,
-        604
+        613
       ],
       "params": {
         "reference": "https://raw.githubusercontent.com/tseemann/shovill/9f0e6c72227309f2c95bc7ce22f804b587e84a0e/test/test.fna"
