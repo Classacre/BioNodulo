@@ -55,8 +55,7 @@
         193
       ],
       "params": {
-        "directory": "https://genome-idx.s3.amazonaws.com/kraken/k2_viral_20240112.tar.gz",
-        "source": "url"
+        "directory": "https://genome-idx.s3.amazonaws.com/kraken/k2_viral_20240112.tar.gz"
       },
       "ui": {
         "title": "Kraken2 DB",
@@ -79,8 +78,7 @@
         367
       ],
       "params": {
-        "directory": "http://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/mpa_vJan21_TOY_CHOCOPhlAnSGB_202103.tar",
-        "source": "url"
+        "directory": "http://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/mpa_vJan21_TOY_CHOCOPhlAnSGB_202103.tar"
       },
       "ui": {
         "title": "MetaPhlAn DB"
@@ -118,8 +116,7 @@
         541
       ],
       "params": {
-        "file": "https://raw.githubusercontent.com/biobakery/humann/9c6dfef873837c0ed281e1093718769d1aea98c9/examples/demo.fastq.gz",
-        "source": "url"
+        "file": "https://raw.githubusercontent.com/biobakery/humann/9c6dfef873837c0ed281e1093718769d1aea98c9/examples/demo.fastq.gz"
       },
       "ui": {
         "title": "HUMAnN Reads"
@@ -133,8 +130,7 @@
         729
       ],
       "params": {
-        "directory": "http://huttenhower.sph.harvard.edu/humann_data/chocophlan/DEMO_chocophlan.v201901_v31.tar.gz",
-        "source": "url"
+        "directory": "http://huttenhower.sph.harvard.edu/humann_data/chocophlan/DEMO_chocophlan.v201901_v31.tar.gz"
       },
       "ui": {
         "title": "ChocoPhlAn DB"
@@ -148,8 +144,7 @@
         903
       ],
       "params": {
-        "directory": "http://huttenhower.sph.harvard.edu/humann_data/uniprot/uniref_annotated/uniref90_DEMO_diamond_v201901b.tar.gz",
-        "source": "url"
+        "directory": "http://huttenhower.sph.harvard.edu/humann_data/uniprot/uniref_annotated/uniref90_DEMO_diamond_v201901b.tar.gz"
       },
       "ui": {
         "title": "UniRef DB"
@@ -163,8 +158,7 @@
         1077
       ],
       "params": {
-        "file": "https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/taxdump.tar.gz",
-        "source": "url"
+        "file": "https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/taxdump.tar.gz"
       },
       "ui": {
         "title": "NCBI taxdump",
@@ -543,8 +537,7 @@
       "id": "humann_profile_001",
       "type": "input_file",
       "params": {
-        "file": "https://raw.githubusercontent.com/biobakery/biobakery/0ad2a24bd0d987e017e312432099fb735a9dcf56/test_suite/biobakery_tests/data/humann3/output/demo_fastq/demo_humann_temp/demo_metaphlan_bugs_list.tsv",
-        "source": "url"
+        "file": "https://raw.githubusercontent.com/biobakery/biobakery/0ad2a24bd0d987e017e312432099fb735a9dcf56/test_suite/biobakery_tests/data/humann3/output/demo_fastq/demo_humann_temp/demo_metaphlan_bugs_list.tsv"
       },
       "position": [
         80,

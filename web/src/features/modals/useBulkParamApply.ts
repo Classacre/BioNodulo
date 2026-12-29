@@ -1,7 +1,9 @@
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { nodeMeta } from '../../components/canvas/model/toGraphNode';
 import { toast } from '../../state/notifications';
-import type { WorkflowNode } from '../../types';
+import type { ObjectInfo, WorkflowNode } from '../../types';
+import { withParams } from '../../utils/ownFile';
 import '../../i18n/locales/en-surfaces/paramBulk';
 
 /** The new value of one parameter for each node that gets one, by node id; undefined leaves it unset there. */
@@ -18,6 +20,7 @@ export interface BulkParamChange {
 export function useBulkParamApply(
   levelNodes: readonly WorkflowNode[],
   nodeIds: readonly string[],
+  objectInfo: ObjectInfo,
   commit: (nodes: WorkflowNode[]) => void,
 ): { nodes: WorkflowNode[]; apply: (changes: BulkParamChange[]) => void } {
   const { t } = useTranslation();
@@ -32,11 +35,8 @@ export function useBulkParamApply(
     const changed = new Set(changes.flatMap(({ values }) => [...values.keys()]).filter(id => selected.has(id)));
     commit(levelNodes.map(node => {
       if (!changed.has(node.id)) return node;
-      const nextParams = { ...node.params };
-      for (const { key, values } of changes) {
-        if (values.has(node.id)) nextParams[key] = values.get(node.id);
-      }
-      return { ...node, params: nextParams };
+      const given = Object.fromEntries(changes.flatMap(({ key, values }) => (values.has(node.id) ? [[key, values.get(node.id)]] : [])));
+      return { ...node, params: withParams(nodeMeta(node, objectInfo), node.params, given) };
     }));
     toast.success(t('paramBulk.appliedTitle'), {
       message: t('paramBulk.appliedMessage', {
@@ -44,7 +44,7 @@ export function useBulkParamApply(
         nodes: t('paramBulk.appliedNodeCount', { count: changed.size }),
       }),
     });
-  }, [commit, levelNodes, nodeIds, t]);
+  }, [commit, levelNodes, nodeIds, objectInfo, t]);
 
   return { nodes, apply };
 }

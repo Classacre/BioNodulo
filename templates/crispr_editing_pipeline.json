@@ -283,8 +283,7 @@
         175
       ],
       "params": {
-        "file": "https://raw.githubusercontent.com/davidliwei/mageck/8ac6eea1d4bdb0d6e12b6124f8ab77254eaf6efe/demo/demo2/library.txt",
-        "source": "url"
+        "file": "https://raw.githubusercontent.com/davidliwei/mageck/8ac6eea1d4bdb0d6e12b6124f8ab77254eaf6efe/demo/demo2/library.txt"
       },
       "ui": {
         "title": "sgRNA Library",

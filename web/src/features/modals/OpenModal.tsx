@@ -61,7 +61,7 @@ function BulkParams({ workflow, objectInfo, args, onClose }: {
     const next = writeLevelBack(workflow.nodes, workflow.edges, level.path, nodes, level.edges);
     return editor('editNodes')(next.nodes, next.edges);
   };
-  const { nodes, apply } = useBulkParamApply(level.nodes, nodeIds, commit);
+  const { nodes, apply } = useBulkParamApply(level.nodes, nodeIds, objectInfo, commit);
   const Modal = MODALS.bulkParams.component;
   return <Modal nodes={nodes} objectInfo={objectInfo} linked={linked} onApply={apply} onClose={onClose} />;
 }

@@ -41,6 +41,12 @@ inputs again keeps its keys.
   listed file. An empty sub-folder has no effect, because a checkpoint in object
   storage cannot hold one. A link to a folder is walked, unless it leads back to a
   folder it lies in.
+- **A file in a folder that was edited in the app** is hashed whole, whatever its
+  place in the list, where the samples do not tell all of it. The route that saves an
+  edit notes the place and the new content in the store of results
+  (`CacheStore.note_edited`), so the edit counts after a restart too, and wherever the
+  file or its folder is moved or copied. Emptying the store keeps the notes. A folder
+  without an edited file keeps the key it had.
 - **What a run adds at its end is left out:** the workflow inside a PNG
   (`embedded_workflow_span`), and `<name>.bionodulo.json` beside `<name>`. So the
   next run still finds a step that read the picture.

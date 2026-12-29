@@ -19,6 +19,7 @@ import type { Box } from '../../../utils/cameraPolicy';
 import { inputGathers } from '../../../utils/inputLinks';
 import { GROUP_DEFAULT_COLOR } from '../../../utils/nodeColor';
 import { NODE_WIDTH } from '../../../utils/nodeLayout';
+import { withParams } from '../../../utils/ownFile';
 import { ADD_PORT_HANDLE, boundaryEdgePort, isIOPanelNodeId, unwirePort, viewPrefix, wirePort, writeViewBack } from '../../../utils/subgraphView';
 import type { CanvasActions, FlowPoint } from '../canvasModel';
 import { portFeedingInput, REFUSAL_TOAST_ID } from '../connectionRules';
@@ -259,7 +260,7 @@ export function useCanvasActions({
         onPushHistory();
       },
       setParam: (id, key, value, history = true) => {
-        updateNode(id, n => ({ ...n, params: { ...(n.params || {}), [key]: value } }));
+        updateNode(id, n => ({ ...n, params: withParams(nodeMeta(n, objectInfo), n.params, { [key]: value }) }));
         if (history) onPushHistory();
       },
       // How far a node is opened is a view of it, not an edit. It is stored
@@ -310,7 +311,7 @@ export function useCanvasActions({
       },
     };
   }, [
-    refs, edits, linkEdits, emitNodes, onPushHistory, setRfNodes, hostRef, selectedIdsRef,
+    refs, edits, linkEdits, objectInfo, emitNodes, onPushHistory, setRfNodes, hostRef, selectedIdsRef,
     openComments, openLogs, enterSubgraphNode, unpackSubgraphNode, convertSelection,
   ]);
 

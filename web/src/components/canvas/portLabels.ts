@@ -11,6 +11,7 @@
 import { useLayoutEffect, type RefObject } from 'react';
 import { getSetting, useSetting } from '../../settings/store';
 import type { NodeMetadata } from '../../types';
+import { inputSpec } from '../../utils/inputLinks';
 import { getVisibleInputSpecs } from '../../utils/nodeInputVisibility';
 import { NODE_WIDTH, isInlineFileValueSpec, isInteractiveWidgetSpec } from '../../utils/nodeLayout';
 import { resolveNodeOutputs } from '../../utils/nodeOutputs';
@@ -28,7 +29,7 @@ const ELLIPSIS = '…';
 /** A port's label: a subgraph's ports are named after the inner ports they lead to. */
 export function portLabel(g: Pick<GraphNode, 'isSubgraph' | 'meta' | 'inputs' | 'outputs'>, name: string, direction: 'in' | 'out'): string {
   if (g.isSubgraph) return (direction === 'in' ? g.inputs : g.outputs).find(port => port.name === name)?.label ?? name;
-  return paramLabel(name, direction === 'in' ? g.meta?.input_types?.required?.[name] ?? g.meta?.input_types?.optional?.[name] : null);
+  return paramLabel(name, direction === 'in' ? inputSpec(g.meta, name) : null);
 }
 
 /**

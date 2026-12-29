@@ -8,11 +8,13 @@ import { Skeleton } from '../ui/Skeleton';
 import { useComputeTerms } from '../../features/cloudRuns/computeRates';
 import { sheetBlockers, sheetSummary, type RefusedCell } from '../../features/issues/sheetGate';
 import { fieldOf, isLinked, linkedInputs, paramKeys, typedErrorText, typedTogether, type BulkField } from '../../features/modals/bulkParams';
+import { nodeMeta } from '../canvas/model/toGraphNode';
 import { cloudConfigAtom, computeSpecAtom } from '../../state/appAtoms';
 import type { ObjectInfo, Workflow, WorkflowNode, WorkflowParameter } from '../../types';
 import { specCreditsPerHour, specLabel } from '../../utils/computeSpec';
 import { gathersLinks } from '../../utils/inputLinks';
 import { choiceText } from '../../utils/nodeLayout';
+import { withParams } from '../../utils/ownFile';
 import { isBlankValue } from '../../utils/paramValidation';
 import { coerceWorkflowParameterInput } from '../../utils/workflowParameters';
 import { logError } from '../../state/logging';
@@ -179,7 +181,7 @@ function runsOf(
     const nodes = workflow.nodes.map(node => {
       const given = (fieldColumns.get(node.id) ?? []).map(column => ({ ...column, text: row[column.index] ?? '' }));
       if (given.length === 0) return node;
-      const params = { ...node.params };
+      const params: Record<string, unknown> = {};
       typedTogether(given).forEach((typed, position) => {
         const { field, text } = given[position];
         if (!('error' in typed)) params[field.key] = typed.value === '' && needsText(field) ? undefined : typed.value;
@@ -190,7 +192,7 @@ function runsOf(
           refuse(given[position], `${field.title}: ${typedErrorText(t, typed.error, field.spec)}`);
         }
       });
-      return { ...node, params };
+      return { ...node, params: withParams(nodeMeta(node, objectInfo), node.params, params) };
     });
     return {
       rowIndex,

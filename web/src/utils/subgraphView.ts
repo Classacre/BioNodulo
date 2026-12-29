@@ -17,7 +17,7 @@
 // edges the canvas shows are DERIVED from the port entries, never stored.
 
 import type { ObjectInfo, WorkflowEdge, WorkflowNode } from '../types';
-import { inLinkOrder } from './inputLinks';
+import { inLinkOrder, inputSpec } from './inputLinks';
 import { paramLabel } from './paramLabels';
 
 export interface SubgraphPortView {
@@ -151,9 +151,7 @@ export function subgraphPortLabels(
     const meta = objectInfo[target.type] ?? target.node_info;
     const within = subgraphPortLabels(target, key, objectInfo).get(port.innerSlot);
     if (within) return { port, label: within, owner: target.ui?.title ?? '' };
-    const spec = key === 'input_ports'
-      ? meta?.input_types?.required?.[port.innerSlot] ?? meta?.input_types?.optional?.[port.innerSlot]
-      : null;
+    const spec = key === 'input_ports' ? inputSpec(meta, port.innerSlot) : null;
     return { port, label: paramLabel(port.innerSlot, spec), owner: target.ui?.title || meta?.display_name || target.type };
   });
   const counts = new Map<string, number>();

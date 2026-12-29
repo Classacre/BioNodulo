@@ -256,8 +256,7 @@
         851
       ],
       "params": {
-        "file": "https://zenodo.org/record/582600/files/wildtype.gff",
-        "source": "url"
+        "file": "https://zenodo.org/record/582600/files/wildtype.gff"
       },
       "ui": {
         "title": "Reference Annotation (GFF3)",
