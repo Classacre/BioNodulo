@@ -53,6 +53,7 @@ class _Pixi:
         self.release = asyncio.Event()
         self.release.set()
         self.creates_prefixes = creates_prefixes
+        monkeypatch.setattr(pixi, "is_pixi_installed", lambda: True)
         monkeypatch.setattr(pixi, "run_pixi_lock", self.lock)
         monkeypatch.setattr(pixi, "run_pixi_install", self.install)
 
@@ -282,6 +283,69 @@ async def test_the_job_reports_the_steps_the_editor_translates(
     ]
     assert job.progress.to_dict()["status"] == "completed"
     assert (tmp_path / "envs" / env_id / "meta.json").exists()
+
+
+async def _install_without_pixi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, host: str, works: bool = True,
+) -> tuple[dict[str, Any], list[str], _Pixi, list[str]]:
+    """The first installation on a computer that never had pixi: the job, the steps it told, what pixi was asked, the downloads."""
+    fake = _Pixi(monkeypatch)
+    downloads: list[str] = []
+
+    def install_pixi(*, emit: Any) -> bool:
+        downloads.append(pixi.PIXI_VERSION)
+        emit("info" if works else "error", {"message": "Downloading" if works else "Failed to install pixi: timed out"})
+        return works
+
+    monkeypatch.setattr(pixi, "is_pixi_installed", lambda: False)
+    monkeypatch.setattr(pixi, "install_managed_pixi", install_pixi)
+    monkeypatch.setattr(pixi, "host_conda_subdir", lambda: host)
+    steps: list[str] = []
+
+    def emit(event: str, data: dict[str, Any]) -> None:
+        if event == "install.progress" and data["status"] == "running":
+            steps.append(data["message"])
+
+    installer = DependencyInstaller()
+    job = await _settled(installer, await installer.install_workflow_env(
+        _workflow("definitely-not-a-real-package-xyz"), _Registry(), tmp_path, emit=emit,
+    ))
+    return job.progress.to_dict(), steps, fake, downloads
+
+
+@pytest.mark.asyncio
+async def test_a_new_computer_gets_pixi_with_its_first_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """"Install and run" failed on every new computer until its person found the button for pixi."""
+    job, steps, fake, downloads = await _install_without_pixi(tmp_path, monkeypatch, host="linux-64")
+
+    assert job["status"] == "completed", job
+    assert len(downloads) == 1
+    assert steps[1:] == [
+        provision.FETCHING_PIXI, provision.GENERATING_MANIFEST, provision.LOCKING_DEPENDENCIES, provision.INSTALLING_PACKAGES,
+    ]
+    assert fake.names() == ["lock", "install"]
+
+
+@pytest.mark.asyncio
+async def test_without_internet_the_job_says_that_pixi_could_not_be_fetched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job, _steps, fake, _downloads = await _install_without_pixi(tmp_path, monkeypatch, host="linux-64", works=False)
+
+    assert job["status"] == "failed"
+    assert job["message"] == "Failed to install pixi: timed out. Check the internet connection and try again."
+    assert fake.names() == []
+
+
+@pytest.mark.asyncio
+async def test_windows_without_its_linux_is_told_so_and_downloads_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job, _steps, fake, downloads = await _install_without_pixi(tmp_path, monkeypatch, host="win-64")
+
+    assert job["status"] == "failed"
+    assert "enable local execution in Settings" in job["message"]
+    assert downloads == [] and fake.names() == []
 
 
 @pytest.mark.asyncio

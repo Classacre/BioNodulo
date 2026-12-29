@@ -317,6 +317,7 @@ async def test_dependency_installer_uses_committed_lock_without_solving(
         (Path(env_dir) / ".pixi/envs/default/bin").mkdir(parents=True)
         return True, "installed"
 
+    monkeypatch.setattr(pixi, "is_pixi_installed", lambda: True)
     monkeypatch.setattr(pixi, "run_pixi_lock", unexpected_lock)
     monkeypatch.setattr(pixi, "run_pixi_install", fake_install)
 
@@ -399,6 +400,7 @@ async def test_dependency_installer_installs_all_named_environments_from_one_loc
             (Path(env_dir) / ".pixi" / "envs" / name / "bin").mkdir(parents=True)
         return True, "installed"
 
+    monkeypatch.setattr(pixi, "is_pixi_installed", lambda: True)
     monkeypatch.setattr(pixi, "run_pixi_lock", unexpected_lock)
     monkeypatch.setattr(pixi, "run_pixi_install", fake_install)
     installer = DependencyInstaller()

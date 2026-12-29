@@ -127,7 +127,9 @@ depend on the platform.
 
 `provision` installs exactly the committed or cached lock. Without one it solves first,
 but only when the caller allows it: the desktop app does, a cloud worker never.
-`DependencyInstaller` runs one installation for each environment at a time.
+`DependencyInstaller` runs one installation for each environment at a time. On a computer without
+pixi, as every new one is, it fetches that first; the check of the computer
+(`manager/diagnostics.py`) therefore never calls it missing.
 
 In the cloud the website asks the editor image for the plan before a run and looks in the
 lock cache (`execution/env_lock_cache.py`). Only when no lock is there, it has one solved

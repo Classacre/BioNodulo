@@ -231,6 +231,7 @@ class _Pixi:
         self.solved: list[dict[str, Any]] = []
         self.installed: list[tuple[list[str], bool]] = []
         monkeypatch.setattr(pixi, "host_conda_subdir", lambda: host)
+        monkeypatch.setattr(pixi, "is_pixi_installed", lambda: True)
         monkeypatch.setattr(pixi, "run_pixi_lock", self.lock)
         monkeypatch.setattr(pixi, "run_pixi_install", self.install)
 

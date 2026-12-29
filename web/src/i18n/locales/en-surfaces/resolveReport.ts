@@ -10,6 +10,7 @@ export default addSurfaceStrings({
       resolvedPackages: 'Resolved {{count}} packages for env {{env}}',
       generatingManifest: 'Generating pixi.toml manifest...',
       lockingDependencies: 'Locking dependencies with pixi (this may take a moment)...',
+      fetchingPixi: 'Fetching pixi, the program that installs the tools...',
       findingRefusedTools: 'Finding out which tools are not available for this Mac...',
       installingPackages: 'Installing packages into environment...',
       environmentReady: 'Environment {{env}} ready with {{count}} packages',

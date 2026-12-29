@@ -28,6 +28,7 @@ import '../../i18n/locales/en-surfaces/resolveReport';
 const INSTALL_PROGRESS_MESSAGE_KEYS: Record<string, string> = {
   'Generating pixi.toml manifest...': 'resolveReport.installMessages.generatingManifest',
   'Locking dependencies with pixi (this may take a moment)...': 'resolveReport.installMessages.lockingDependencies',
+  'Fetching pixi, the program that installs the tools...': 'resolveReport.installMessages.fetchingPixi',
   'Finding out which tools are not available for this Mac...': 'resolveReport.installMessages.findingRefusedTools',
   'Installing packages into environment...': 'resolveReport.installMessages.installingPackages',
   'Installation cancelled': 'resolveReport.installMessages.installationCancelled',

@@ -2502,6 +2502,7 @@ const es = {
       resolvedPackages: 'Resueltos {{count}} paquetes para el entorno {{env}}',
       generatingManifest: 'Generando manifiesto pixi.toml...',
       lockingDependencies: 'Bloqueando dependencias con pixi (puede tardar un momento)...',
+      fetchingPixi: 'Descargando pixi, el programa que instala las herramientas...',
       findingRefusedTools: 'Averiguando qué herramientas no están disponibles para este Mac...',
       installingPackages: 'Instalando paquetes en el entorno...',
       environmentReady: 'Entorno {{env}} listo con {{count}} paquetes',
