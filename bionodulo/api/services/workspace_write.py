@@ -86,6 +86,9 @@ def _refuse(status: int, why: str) -> HTTPException:
 def _place_to_write(path: str, settings: Settings) -> Path:
     """The resolved place of *path*, or the refusal. Nothing it answers tells whether a protected file is there."""
     root = settings.project_root
+    # No file system takes it, and each answers it in its own way.
+    if "\x00" in path:
+        raise _refuse(400, "This is not the name of a file")
     try:
         target = ensure_within(Path(path), root)
     except (OSError, RuntimeError, ValueError) as exc:

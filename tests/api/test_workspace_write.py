@@ -107,7 +107,7 @@ def test_the_bytes_are_written_as_they_came(save: Save, workspace: Path, text: b
 @pytest.mark.parametrize(("path", "status"), [
     ("../outside/a.csv", 400),
     ("data/../../outside/a.csv", 400),
-    ("data/a\x00.csv", 403),
+    ("data/a\x00.csv", 400),
     ("data/a\n.csv", 400),
     ("data", 400),
     (".", 400),
