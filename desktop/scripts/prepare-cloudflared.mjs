@@ -93,21 +93,8 @@ function runCmd(cmd, args, cwd) {
 
 async function extract(archivePath, destDir) {
   await mkdir(destDir, { recursive: true });
-  if (archivePath.endsWith(".zip")) {
-    if (process.platform === "win32") {
-      await runCmd("powershell", [
-        "-NoProfile",
-        "-Command",
-        `Expand-Archive -Force -LiteralPath '${archivePath}' -DestinationPath '${destDir}'`,
-      ]);
-    } else {
-      await runCmd("unzip", ["-o", archivePath, "-d", destDir]);
-    }
-  } else {
-    // Not the bare name: on a Git Bash PATH that is Git's GNU tar, which
-    // reads the drive letter of an archive path as a remote computer.
-    await runCmd(...tarCommand({ archivePath, destDir }));
-  }
+  // Neither PowerShell nor the bare name "tar" on Windows: see tar-command.mjs.
+  await runCmd(...tarCommand({ archivePath, destDir }));
 }
 
 async function findFile(dir, name) {
