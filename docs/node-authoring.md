@@ -59,6 +59,13 @@ Every type counts as a place except the plain ones, `STRING`,
 those that take anything, `ANY`, `*` and `LIST` (`_PLAIN_TYPES` and `_ANY_KIND`
 in `bionodulo/execution/engine/inputs.py`).
 
+In a step of the category `input` nothing stands before the step, so such an input
+is a port and a field at once: a path or an address is typed there, chosen with
+Browse or dropped from the Files panel, and a link wins over it. An input with
+`LIST` in its type takes one path on each line and gets a list. The category and
+the type decide this, also in a custom step (`_brings_in` in
+`bionodulo/nodes/node_info.py`).
+
 **Missing values.**
 
 - A required input without a value stops the step before it starts. Only one of

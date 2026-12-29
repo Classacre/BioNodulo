@@ -21,7 +21,7 @@ const objectInfo: ObjectInfo = {
   reader: { id: 'reader', display_name: 'Reader', category: 'IO', return_types: ['FASTQ'], return_names: ['reads'] },
   input_file: {
     id: 'input_file', display_name: 'Input file', category: 'IO',
-    input_types: { required: { file: { type: 'FILE' } } }, return_types: ['FILE'], return_names: ['file'],
+    input_types: { required: { file: { type: 'FILE', brings_in: 'file' } } }, return_types: ['FILE'], return_names: ['file'],
   },
 };
 

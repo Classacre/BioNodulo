@@ -26,7 +26,7 @@ import { isDrawingOnly } from '../../utils/drawingOnly';
 import { getVisibleInputSpecs } from '../../utils/nodeInputVisibility';
 import { isInlineFileValueSpec, isInteractiveWidgetSpec } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
-import { LEFT_OUT, requiredParamUnset } from '../../utils/paramValidation';
+import { LEFT_OUT, requiredParamUnset, severalText } from '../../utils/paramValidation';
 import { getInnerWorkflow, getSubgraphPorts } from '../../utils/subgraphView';
 import type { Issue } from './issuesStore';
 
@@ -59,15 +59,19 @@ function linkedInputs(edges: readonly WorkflowEdge[]): Set<string> {
 }
 
 /** An input drawn as a connection point; a parameter field otherwise. A file input with a picker is both, and counts as a point. */
-function drawnAsPort(meta: NodeMetadata, key: string, spec: InputSpec): boolean {
-  return !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, key, spec);
+function drawnAsPort(spec: InputSpec): boolean {
+  return !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(spec);
 }
 
 /** Whether a required input would reach its step empty (see the head of this file for the rule). */
 export function requiredInputUnfilled(
   params: Record<string, unknown>, key: string, spec: InputSpec, linked: boolean, port: boolean,
 ): boolean {
-  if (port) return requiredParamUnset({ required: true, linked, value: params[key], spec });
+  if (port) {
+    const value = params[key];
+    // A list without a path in it is no file either.
+    return requiredParamUnset({ required: true, linked, value: Array.isArray(value) ? severalText(value, true) : value, spec });
+  }
   if (linked || (Object.prototype.hasOwnProperty.call(params, key) && params[key] !== undefined)) return false;
   return spec.default === undefined;
 }
@@ -104,10 +108,10 @@ function nodeProblems(
       });
     }
     if (!(key in required)) continue;
-    const unfilled = requiredInputUnfilled(params, key, spec, isLinked, drawnAsPort(meta, key, spec));
+    const unfilled = requiredInputUnfilled(params, key, spec, isLinked, drawnAsPort(spec));
     if (!unfilled && !requiredTextEmpty(params, key, spec, isLinked)) continue;
     // A file input with a picker asks for a file; a plain point asks for a link.
-    const kind = isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, key, spec) ? 'value' : 'connection';
+    const kind = isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(spec) ? 'value' : 'connection';
     const port = kind === 'connection';
     const label = paramLabel(key, spec);
     issues.push({
@@ -143,7 +147,7 @@ function subgraphPortProblems(
     const params = target.params ?? {};
     const spec = getVisibleInputSpecs(meta, params).required[port.innerSlot];
     if (!spec) continue;
-    const unfilled = requiredInputUnfilled(params, port.innerSlot, spec, false, drawnAsPort(meta, port.innerSlot, spec));
+    const unfilled = requiredInputUnfilled(params, port.innerSlot, spec, false, drawnAsPort(spec));
     if (!unfilled && !requiredTextEmpty(params, port.innerSlot, spec, false)) continue;
     issues.push({
       id: issueId('connection', path, host.id, port.name),

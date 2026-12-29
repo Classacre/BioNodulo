@@ -12,8 +12,8 @@ export const NODE_PIN_H = 22;
 // The node body (.bio-widget in styles/canvas.css, styles/ux/node-body.css), as
 // measured at 100 %: a parameter row with its label and a 22 px control, a line
 // taller for each further value of a list; a text box under its label, one line tall and a line more for each further
-// line of its text, up to eight; a file path with Browse under its label; and
-// the padding above and below the fields. A linked parameter is a label and a
+// line of its text, up to eight; a file path with Browse under its label, a line
+// taller for each further file; and the padding above and below the fields. A linked parameter is a label and a
 // "linked" pill on a shorter row.
 export const NODE_FIELD_ROW_H = 24;
 export const NODE_LINKED_ROW_H = 18;
@@ -124,9 +124,9 @@ export function chosenValue(spec: InputSpec, text: string): string | number | un
   return parseNumericWidgetValue(chosen, spec.type) ?? chosen;
 }
 
-/** Whether the field of an input takes several typed values, one on each line (validateSeveral in utils/paramValidation.ts). */
+/** Whether the field of an input takes several values, one on each line (validateSeveral in utils/paramValidation.ts, typedPaths for files). */
 export function takesLines(spec: InputSpec): boolean {
-  return gathersLinks(spec) && !spec.options?.length && ['STRING', 'INT', 'FLOAT'].includes(spec.type);
+  return gathersLinks(spec) && !spec.options?.length && (['STRING', 'INT', 'FLOAT'].includes(spec.type) || Boolean(spec.brings_in));
 }
 
 /** The names a text gives for an input that takes several: what stands between its commas and lines. */
@@ -135,18 +135,14 @@ export function namesIn(text: string): string[] {
 }
 
 /**
- * Input File is a source node: users must be able to type/paste its path even
- * though `file` remains a FILE port so workspace drops and graph links work.
- * Keep this exception narrow; ordinary FILE inputs should be supplied by an
- * upstream node rather than a competing stale text parameter.
+ * The file or folder that an input step brings in is a port and a field at
+ * once: nothing stands before such a step, so its path is typed, chosen or
+ * dropped there, and a link still works and wins. Every other step gets its
+ * files from the step before it, and a field beside the port would only hold a
+ * path the run does not use.
  */
-export function isInlineFileValueSpec(
-  meta: NodeMetadata | null | undefined,
-  key: string,
-  spec: unknown,
-): spec is InputSpec {
-  const input = spec as InputSpec | null | undefined;
-  return meta?.id === 'input_file' && key === 'file' && input?.type === 'FILE';
+export function isInlineFileValueSpec(spec: unknown): spec is InputSpec {
+  return Boolean((spec as InputSpec | null | undefined)?.brings_in);
 }
 
 /**
@@ -175,6 +171,6 @@ export function getInteractiveWidgetEntries(
   const visibleInputs = getVisibleInputSpecs(meta, params);
   return Object.entries({ ...visibleInputs.required, ...visibleInputs.optional })
     .filter((entry): entry is [string, InputSpec] =>
-      isInteractiveWidgetSpec(entry[1]) || isInlineFileValueSpec(meta, entry[0], entry[1]))
+      isInteractiveWidgetSpec(entry[1]) || isInlineFileValueSpec(entry[1]))
     .map(([key, spec]) => ({ key, spec }));
 }

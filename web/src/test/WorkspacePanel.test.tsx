@@ -157,7 +157,7 @@ describe('WorkspacePanel', () => {
     expect(screen.queryByRole('button', { name: 'Predeterminado' })).not.toBeInTheDocument();
     expect(screen.getByTitle('Abrir ajustes')).toBeInTheDocument();
 
-    expect(screen.getByText('reads').closest('.workspace-file-row')).toHaveAttribute('title', 'Doble clic para abrir');
+    expect(screen.getByText('reads').closest('.workspace-file-row')).toHaveAttribute('title', 'Doble clic para abrir; arrástrala a un campo de carpeta para usarla');
     expect(screen.getByText('workflow.json').closest('.workspace-file-row')).toHaveAttribute(
       'title',
       'Doble clic para previsualizar; arrastra al lienzo para importar',

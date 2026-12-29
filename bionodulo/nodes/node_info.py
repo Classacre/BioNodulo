@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any, Type
 
+from bionodulo.contract.preflight import CLOUD_FILE_TYPES, CLOUD_FOLDER_TYPES
 from bionodulo.core.credentials import is_secret_key
 from bionodulo.core.files_read import is_looked_up, text_shapes
 from bionodulo.core.older_inputs import older_inputs_info
@@ -58,6 +59,24 @@ _TYPED_TEXT = frozenset({"STRING", "JSON"})
 _NOT_TYPED_FREELY = ("options", "accept", "directory")
 
 
+def _brings_in(node_class: Type[BaseNode], input_type: str, config: dict[str, Any]) -> str | None:
+    """What an input of an input step brings into the workflow: a "file", a "folder", or None for anything else.
+
+    Nothing stands before a step of the category "input", so the editor gives
+    such an input a field for its path beside its port. Any other step gets its
+    files from the step before it. The types are those a cloud run looks for
+    files under; one that takes a file or a folder counts as a file.
+    """
+    if str(node_class.CATEGORY).strip().lower() != "input" or any(config.get(key) for key in ("options", "forceInput", "link")):
+        return None
+    names = {name.removesuffix("_LIST") for name in input_type.split("|")}
+    if any(name in CLOUD_FILE_TYPES or name.endswith("_FILE") for name in names):
+        return "file"
+    if any(name in CLOUD_FOLDER_TYPES or name.endswith("_DIR") for name in names):
+        return "folder"
+    return None
+
+
 def _is_inline_preview(node_class: Type[BaseNode]) -> bool:
     explicit = getattr(node_class, "INLINE_PREVIEW", None)
     if explicit is not None:
@@ -65,12 +84,13 @@ def _is_inline_preview(node_class: Type[BaseNode]) -> bool:
     return node_class.NODE_ID in INLINE_PREVIEW_IDS
 
 
-def _node_input_spec(node_id: str, name: str, spec: Any) -> tuple[str, dict[str, Any]]:
+def _node_input_spec(node_class: Type[BaseNode], name: str, spec: Any) -> tuple[str, dict[str, Any]]:
     """The frontend spec of the input ``name``, marked ``password`` when the editor must hide what is typed into it.
 
     The node's own ``password`` counts first, also where it is false. Without
     one, a text is hidden when its name holds a secret by the one rule for
-    such names, unless its value is known to be an ordinary one.
+    such names, unless its value is known to be an ordinary one. What an input
+    step brings in is marked ``brings_in``.
     """
     input_type, config = to_frontend_input_spec(spec)
     if (
@@ -78,9 +98,11 @@ def _node_input_spec(node_id: str, name: str, spec: Any) -> tuple[str, dict[str,
         and input_type in _TYPED_TEXT
         and not any(config.get(key) for key in _NOT_TYPED_FREELY)
         and is_secret_key(name)
-        and name not in ORDINARY_VALUES_UNDER_SECRET_NAMES.get(node_id, ())
+        and name not in ORDINARY_VALUES_UNDER_SECRET_NAMES.get(node_class.NODE_ID, ())
     ):
         config["password"] = True
+    if brings_in := _brings_in(node_class, input_type, config):
+        config["brings_in"] = brings_in
     return (input_type, config)
 
 
@@ -103,7 +125,7 @@ def node_info(
     input_types = node_class.INPUT_TYPES()
     node_input: dict[str, Any] = {
         section: {
-            name: _node_input_spec(node_class.NODE_ID, name, spec)
+            name: _node_input_spec(node_class, name, spec)
             for name, spec in input_types.get(section, {}).items()
         }
         for section in ("required", "optional", "hidden")

@@ -95,7 +95,7 @@ export function contentNodeWidth(
 ): number {
   const visible = getVisibleInputSpecs(meta, params);
   const inputs = [...Object.entries(visible.required), ...Object.entries(visible.optional)]
-    .filter(([key, spec]) => !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, key, spec))
+    .filter(([, spec]) => !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(spec))
     .map(([key, spec]) => measure(paramLabel(key, spec)) + PORT_PADDING);
   const outputs = resolveNodeOutputs(meta, params).map(output => measure(paramLabel(output.name)) + PORT_PADDING);
   const both = inputs.length > 0 && outputs.length > 0;
