@@ -11,6 +11,7 @@
 import { useLayoutEffect, type RefObject } from 'react';
 import { getSetting, useSetting } from '../../settings/store';
 import type { NodeMetadata } from '../../types';
+import { inputSpec } from '../../utils/inputLinks';
 import { getVisibleInputSpecs } from '../../utils/nodeInputVisibility';
 import { NODE_WIDTH, isInlineFileValueSpec, isInteractiveWidgetSpec } from '../../utils/nodeLayout';
 import { resolveNodeOutputs } from '../../utils/nodeOutputs';
@@ -28,7 +29,7 @@ const ELLIPSIS = '…';
 /** A port's label: a subgraph's ports are named after the inner ports they lead to. */
 export function portLabel(g: Pick<GraphNode, 'isSubgraph' | 'meta' | 'inputs' | 'outputs'>, name: string, direction: 'in' | 'out'): string {
   if (g.isSubgraph) return (direction === 'in' ? g.inputs : g.outputs).find(port => port.name === name)?.label ?? name;
-  return paramLabel(name, direction === 'in' ? g.meta?.input_types?.required?.[name] ?? g.meta?.input_types?.optional?.[name] : null);
+  return paramLabel(name, direction === 'in' ? inputSpec(g.meta, name) : null);
 }
 
 /**
@@ -95,7 +96,7 @@ export function contentNodeWidth(
 ): number {
   const visible = getVisibleInputSpecs(meta, params);
   const inputs = [...Object.entries(visible.required), ...Object.entries(visible.optional)]
-    .filter(([key, spec]) => !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, key, spec))
+    .filter(([, spec]) => !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(spec))
     .map(([key, spec]) => measure(paramLabel(key, spec)) + PORT_PADDING);
   const outputs = resolveNodeOutputs(meta, params).map(output => measure(paramLabel(output.name)) + PORT_PADDING);
   const both = inputs.length > 0 && outputs.length > 0;

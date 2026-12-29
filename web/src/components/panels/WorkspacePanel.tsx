@@ -1,26 +1,31 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { formatBytes } from '../../utils/formatBytes';
+import { WORKSPACE_FOLDER_DRAG } from '../canvas/FileParamControl';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { alertDialog } from '../ui';
-import Dialog from '../ui/Dialog';
 import ContextMenu, { type MenuItem } from '../ui/ContextMenu';
-import { apiGet, apiGetText, ApiError } from '../../api/client';
+import { apiGet, ApiError } from '../../api/client';
 import { logError } from '../../state/logging';
 import { useSetting } from '../../settings/store';
-import { authUserAtom, cloudAccountReadyAtom, cloudConfigAtom } from '../../state/appAtoms';
-import { cloudInviteSessionAtom } from '../../auth/inviteSession';
+import { cloudAccountReadyAtom, cloudConfigAtom } from '../../state/appAtoms';
+import { cloudPreviewSelectionAtom } from '../../state/cloudPreview';
+import { htmlPreviewStateAtom, openLightboxAtom } from '../../state/lightboxAtoms';
 import type { CloudFile } from '@bionodulo/contract';
 import { listCloudFiles } from '../../api/cloudFileList';
 import {
-  finishUpload, startCloudDownload, StorageUnreachableError, uploadBrowserFileToCloud, uploadWorkspaceFileToCloud,
+  finishUpload, StorageUnreachableError, uploadBrowserFileToCloud, uploadWorkspaceFileToCloud,
 } from '../../api/cloudFiles';
 import { cloudTrouble } from '../../features/cloudRuns/accountNotices';
+import { useCloudFilesOwner } from '../../features/cloudRuns/cloudFilesOwner';
+import { onFileSaved } from '../../features/fileEditor/savedFiles';
+import { downloadCloudFile as handOut } from '../../features/cloudRuns/readCloudFile';
 import { getMcpRuntime } from '../../mcp/runtime';
+import { appPath } from '../../utils/appBase';
+import { previewKindForPath } from '../../utils/nodePreview';
 import { isUsableCloudUpload, workspaceRelativePath } from '../../utils/workspacePaths';
 import '../../i18n/locales/en-surfaces/accountNotices';
-import '../../i18n/locales/en-surfaces/transfers';
 import '../../i18n/locales/en-surfaces/workspace';
 
 interface FileEntry {
@@ -35,36 +40,20 @@ interface WorkspacePanelProps {
   onImportWorkflow?: (wf: any) => void;
 }
 
+const isWorkflowFile = (name: string) => name.endsWith('.json');
+
 const TROUBLE_TEXT = {
   noAnswer: 'accountNotices.noAnswer', refused: 'accountNotices.refused', noTeam: 'accountNotices.noTeam',
 } as const;
 
-const runtimeIdentities = new WeakMap<object, number>();
-let nextRuntimeIdentity = 0;
-function runtimeIdentity(runtime: object | undefined): number | null {
-  if (!runtime) return null;
-  if (!runtimeIdentities.has(runtime)) runtimeIdentities.set(runtime, ++nextRuntimeIdentity);
-  return runtimeIdentities.get(runtime)!;
-}
-
 export default function WorkspacePanel(props: WorkspacePanelProps) {
-  const authUser = useAtomValue(authUserAtom);
-  const config = useAtomValue(cloudConfigAtom);
-  const invite = useAtomValue(cloudInviteSessionAtom);
-  const runtime = getMcpRuntime();
-  const nonMemberInvite = Boolean(invite && !invite.member);
-  const accountReady = useAtomValue(cloudAccountReadyAtom);
-  // In the desktop app only a cloud account has files there, a name for sharing has none.
-  const cloudAllowed = !nonMemberInvite && Boolean(runtime
-    || (config?.editorMode ? authUser || (config.user?.id && config.team?.id) : accountReady));
-  const owner = JSON.stringify([authUser?.id, config?.user?.id, config?.team?.id, runtime?.teamId,
-    runtimeIdentity(runtime), nonMemberInvite, config?.editorMode]);
+  const { owner, allowed } = useCloudFilesOwner();
   // A new owner gets a fresh component before paint. Old async closures retain
   // their unmounted instance's invalidated liveness guard, even after A -> B -> A.
-  return <ScopedWorkspacePanel key={owner} {...props} cloudAllowed={cloudAllowed} />;
+  return <ScopedWorkspacePanel key={owner} {...props} cloudOwner={owner} cloudAllowed={allowed} />;
 }
 
-function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloudAllowed }: WorkspacePanelProps & { cloudAllowed: boolean }) {
+function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloudOwner, cloudAllowed }: WorkspacePanelProps & { cloudOwner: string; cloudAllowed: boolean }) {
   const { t, i18n } = useTranslation();
   const [showHidden] = useSetting('bionodulo.showHiddenFiles');
   const [path, setPath] = useState('');
@@ -72,12 +61,14 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
   const [filesError, setFilesError] = useState('');
   // Hide dotfiles unless the user opts in (bionodulo.showHiddenFiles).
   const visibleFiles = showHidden ? files : files.filter(f => !f.name.startsWith('.'));
+  /** How the files of this folder can be saved after an edit, as the engine says it. */
+  const [saving, setSaving] = useState<'here' | 'copy' | 'no'>('no');
   const [loading, setLoading] = useState(false);
   const [rootPath, setRootPath] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [previewFile, setPreviewFile] = useState<string | null>(null);
-  const [previewContent, setPreviewContent] = useState('');
-  const [previewLoading, setPreviewLoading] = useState(false);
+  const openWindow = useSetAtom(htmlPreviewStateAtom);
+  const openLightbox = useSetAtom(openLightboxAtom);
+  const openCloudWindow = useSetAtom(cloudPreviewSelectionAtom);
   const fileListRef = useRef<HTMLDivElement>(null);
   const lastSelectedRef = useRef<string | null>(null);
 
@@ -87,6 +78,8 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
   const runtime = getMcpRuntime();
   const cloudOnly = Boolean(runtime || cloudConfig?.editorMode);
   const cloudAvailable = cloudOnly || accountReady;
+  // A chat hands this page no bytes of a file, so there a file can only be downloaded.
+  const opensCloudFiles = !runtime;
   const [tab, setTab] = useState<'local' | 'cloud'>(() => cloudOnly ? 'cloud' : 'local');
   const [cloudFiles, setCloudFiles] = useState<CloudFile[]>([]);
   const [cloudLoading, setCloudLoading] = useState(false);
@@ -163,23 +156,17 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
   const downloadCloudFile = useCallback(async (file: CloudFile) => {
     if (!alive.current || !cloudAllowed) return;
     try {
-      if (runtime) {
-        if (!file.url) throw new Error(t('transfers.noDownloadLink'));
-        await runtime.openLink(file.url);
-      } else if (cloudOnly) {
-        if (!file.url) throw new Error(t('transfers.noDownloadLink'));
-        const link = document.createElement('a');
-        link.href = file.url;
-        link.download = file.name;
-        link.rel = 'noopener noreferrer';
-        link.click();
-      } else await startCloudDownload(file);
+      await handOut(file, cloudOnly);
     } catch (err) {
       if (!alive.current) return;
       logError('workspace.cloud.download', err);
       setCloudError(err instanceof Error ? err.message : t('workspace.downloadError'));
     }
-  }, [t, runtime, cloudOnly, cloudAllowed]);
+  }, [t, cloudOnly, cloudAllowed]);
+
+  const openCloudFile = useCallback((file: CloudFile) => {
+    if (alive.current && cloudAllowed) openCloudWindow({ file, scope: cloudOwner });
+  }, [cloudAllowed, cloudOwner, openCloudWindow]);
 
   const verifyPendingUpload = useCallback(async (file: CloudFile) => {
     if (!alive.current || !cloudAllowed) return;
@@ -207,13 +194,32 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     }
   }, [t, tab, loadCloudFiles, cloudAllowed]);
 
+  /** A picture in the lightbox, any other file in the window that shows files. */
+  const openLocalFile = useCallback((file: FileEntry) => {
+    const src = appPath(`/api/workspace/download?path=${encodeURIComponent(file.path)}`);
+    if (previewKindForPath(file.name) === 'image') {
+      openLightbox({ images: [{ src, alt: file.name, filename: file.name }], index: 0 });
+      return;
+    }
+    const importText = (text: string) => {
+      let workflow: unknown;
+      try { workflow = JSON.parse(text); } catch { return false; }
+      onImportWorkflow!(workflow);
+      return true;
+    };
+    openWindow({ src, filename: file.name, path: file.path, own: {
+      ...(onImportWorkflow && isWorkflowFile(file.name) && { onImport: importText }), ...(saving !== 'no' && { saving }),
+    } });
+  }, [openLightbox, openWindow, onImportWorkflow, saving]);
+
   const openLocalMenu = useCallback((e: React.MouseEvent, file: FileEntry) => {
-    if (file.type !== 'file' || !cloudAvailable || !cloudAllowed || !alive.current) return;
+    if (file.type !== 'file' || !alive.current) return;
     e.preventDefault();
     setMenu({ x: e.clientX, y: e.clientY, items: [
-      { key: 'send', label: t('workspace.sendToCloud'), icon: 'export', onClick: () => sendToCloud(file) },
+      { key: 'open', label: t('workspace.open'), icon: 'eye', onClick: () => openLocalFile(file) },
+      ...(cloudAvailable && cloudAllowed ? [{ key: 'send', label: t('workspace.sendToCloud'), icon: 'export', onClick: () => { void sendToCloud(file); } }] : []),
     ] });
-  }, [cloudAvailable, cloudAllowed, t, sendToCloud]);
+  }, [cloudAvailable, cloudAllowed, t, sendToCloud, openLocalFile]);
 
   const openCloudMenu = useCallback((e: React.MouseEvent, file: CloudFile) => {
     if (!alive.current || !cloudAllowed) return;
@@ -221,9 +227,10 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     setMenu({ x: e.clientX, y: e.clientY, items: file.verificationPending ? [
       { key: 'verify', label: t('workspace.verifyUpload'), icon: 'activity', onClick: () => { void verifyPendingUpload(file); } },
     ] : [
+      ...(opensCloudFiles ? [{ key: 'open', label: t('workspace.open'), icon: 'eye', onClick: () => openCloudFile(file) }] : []),
       { key: 'download', label: t('workspace.download'), icon: 'download', onClick: () => { void downloadCloudFile(file); } },
     ] });
-  }, [t, downloadCloudFile, verifyPendingUpload, cloudAllowed]);
+  }, [t, opensCloudFiles, openCloudFile, downloadCloudFile, verifyPendingUpload, cloudAllowed]);
 
   const loadRoot = useCallback(async () => {
     try {
@@ -242,9 +249,10 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     setSelected(new Set());
     lastSelectedRef.current = null;
     try {
-      const data = await apiGet<{ entries?: FileEntry[]; path?: string }>(`/workspace/files?path=${encodeURIComponent(relativePath)}`);
+      const data = await apiGet<{ entries?: FileEntry[]; path?: string; saving?: 'here' | 'copy' | 'no' }>(`/workspace/files?path=${encodeURIComponent(relativePath)}`);
       setFiles((data.entries || []).map(file => ({ ...file, path: workspaceRelativePath(file.path) })));
       setPath(workspaceRelativePath(data.path ?? relativePath));
+      setSaving(data.saving ?? 'no');
     } catch (err) {
       logError('workspace.files.load', err);
       setFiles([]);
@@ -260,6 +268,11 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     loadRoot();
     loadFiles('');
   }, [cloudOnly, loadRoot, loadFiles]);
+
+  // The file window saved a file, perhaps as a new one of this folder.
+  useEffect(() => onFileSaved(where => {
+    if (where === 'cloud') { if (tab === 'cloud') void loadCloudFiles(); } else if (!cloudOnly) void loadFiles(path);
+  }), [tab, cloudOnly, path, loadCloudFiles, loadFiles]);
 
   const handleRefresh = async () => {
     await loadRoot();
@@ -301,27 +314,18 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     lastSelectedRef.current = file.path;
   };
 
-  const handleDoubleClick = async (file: FileEntry) => {
-    if (file.type === 'directory') {
-      loadFiles(file.path);
-      return;
-    }
-    // Preview file
-    setPreviewFile(file.name);
-    setPreviewContent('');
-    setPreviewLoading(true);
-    try {
-      const text = await apiGetText(`/workspace/file?path=${encodeURIComponent(file.path)}`);
-      setPreviewContent(text);
-    } catch (err) {
-      logError('workspace.file.preview', err);
-      setPreviewContent(err instanceof ApiError ? t('workspace.fileLoadError', { status: err.status }) : t('errors.network'));
-    }
-    setPreviewLoading(false);
+  const handleDoubleClick = (file: FileEntry) => {
+    if (file.type === 'directory') void loadFiles(file.path);
+    else openLocalFile(file);
   };
 
   const handleDragStart = (e: React.DragEvent, file: FileEntry) => {
-    if (file.type === 'directory') return;
+    e.dataTransfer.effectAllowed = 'copy';
+    if (file.type === 'directory') {
+      // Only a folder field of a step takes it. No plain text: any text field would take that.
+      e.dataTransfer.setData(WORKSPACE_FOLDER_DRAG, file.path);
+      return;
+    }
     if (file.name.endsWith('.json')) {
       // Workflow JSON: prefer workflow-import semantics when dropped on canvas.
       e.dataTransfer.setData('application/bionodulo-workflow-path', file.path);
@@ -330,10 +334,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     // FASTA, ...) can be dropped onto the canvas to spawn an input_file node.
     e.dataTransfer.setData('application/bionodulo-workspace-file', file.path);
     e.dataTransfer.setData('text/plain', file.path);
-    e.dataTransfer.effectAllowed = 'copy';
   };
-
-  const isWorkflowFile = (name: string) => name.endsWith('.json');
 
   const parentPath = (p: string) => {
     if (p === '') return null;
@@ -372,7 +373,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
         {tab === 'cloud' && cloudAvailable ? (
           <div className="workspace-cloud">
             <div className="workspace-cloud-toolbar">
-              <span className="workspace-cloud-hint">{t('workspace.cloudHint')}</span>
+              <span className="workspace-cloud-hint">{t(opensCloudFiles ? 'workspace.cloudHint' : 'workspace.cloudHintHost')}</span>
               <input ref={uploadInputRef} type="file" multiple style={{ display: 'none' }} aria-label={t('workspace.chooseCloudFiles')} onChange={e => { void uploadSelectedFiles(e.target.files); }} />
               <button className="btn btn-sm" disabled={uploading || !cloudAllowed} onClick={() => uploadInputRef.current?.click()}>{t(uploading ? 'workspace.uploading' : 'workspace.upload')}</button>
               <button className="btn btn-icon btn-sm" onClick={loadCloudFiles} title={t('common.refresh')}><Icon name="activity" size={13} /></button>
@@ -393,7 +394,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
                     key={f.key}
                     className="workspace-file-row"
                     onContextMenu={(e) => openCloudMenu(e, f)}
-                    onDoubleClick={() => { if (f.verificationPending) void verifyPendingUpload(f); else void downloadCloudFile(f); }}
+                    onDoubleClick={() => { if (f.verificationPending) void verifyPendingUpload(f); else if (opensCloudFiles) openCloudFile(f); else void downloadCloudFile(f); }}
                     draggable={isUsableCloudUpload(f)}
                     onDragStart={e => {
                       if (!alive.current || !cloudAllowed || !isUsableCloudUpload(f)) return;
@@ -401,7 +402,9 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
                       e.dataTransfer.setData('text/plain', f.key);
                       e.dataTransfer.effectAllowed = 'copy';
                     }}
-                    title={t(f.verificationPending ? 'workspace.cloudPendingTitle' : isUsableCloudUpload(f) ? 'workspace.cloudInputTitle' : 'workspace.download')}
+                    title={t(f.verificationPending ? 'workspace.cloudPendingTitle'
+                      : isUsableCloudUpload(f) ? (opensCloudFiles ? 'workspace.cloudInputTitle' : 'workspace.cloudInputTitleHost')
+                        : opensCloudFiles ? 'workspace.openTitle' : 'workspace.download')}
                   >
                     <span className="workspace-file-icon">☁️</span>
                     <span className="workspace-file-name">{f.name}</span>
@@ -475,7 +478,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
                   onClick={(e) => handleSelect(e, file)}
                   onDoubleClick={() => handleDoubleClick(file)}
                   onContextMenu={(e) => openLocalMenu(e, file)}
-                  draggable={file.type === 'file'}
+                  draggable
                   onDragStart={(e) => handleDragStart(e, file)}
                   title={fileTitle(file)}
                 >
@@ -503,49 +506,6 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
       </div>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
-
-      {/* Preview modal */}
-      {previewFile && (
-        <Dialog
-          title={previewFile}
-          onClose={() => setPreviewFile(null)}
-          width={700}
-          maxHeight="80vh"
-          hideCloseButton
-          footer={(
-            <>
-              {previewFile.endsWith('.json') && onImportWorkflow && (
-                <button
-                  className="btn btn-primary"
-                  onClick={async () => {
-                    try {
-                      const wf = JSON.parse(previewContent);
-                      onImportWorkflow(wf);
-                      setPreviewFile(null);
-                    } catch {
-                      await alertDialog(t('workspace.invalidWorkflowJson'));
-                    }
-                  }}
-                >
-                  {t('workspace.loadAsWorkflow')}
-                </button>
-              )}
-              <button className="btn" onClick={() => navigator.clipboard.writeText(previewContent)}>{t('common.copy')}</button>
-              <button className="btn" onClick={() => setPreviewFile(null)}>{t('common.close')}</button>
-            </>
-          )}
-        >
-          {previewLoading ? (
-            <div>{t('common.loading')}</div>
-          ) : (
-            <textarea
-              readOnly
-              value={previewContent}
-              style={{ width: '100%', minHeight: 300, fontFamily: 'JetBrains Mono, monospace', fontSize: 11, padding: 12, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface-2)', color: 'var(--text)', resize: 'vertical' }}
-            />
-          )}
-        </Dialog>
-      )}
     </div>
   );
 }

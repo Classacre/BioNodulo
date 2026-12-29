@@ -21,7 +21,14 @@ export function useOpenResult(): OpenResult {
     const path = preview && !head ? preview : file.path;
     const src = previewUrl({ ...file, path });
     const filename = fileName(path);
-    if (previewKindForPath(path) === 'image') openLightbox({ images: [{ src, alt: filename, filename }], index: 0 });
+    if (previewKindForPath(path) === 'image') {
+      // Of several pictures of the step this one, and the others beside it.
+      const paths = file.pictures?.includes(path) ? file.pictures : [path];
+      openLightbox({
+        images: paths.map(one => ({ src: previewUrl({ ...file, path: one }), alt: fileName(one), filename: fileName(one) })),
+        index: paths.indexOf(path),
+      });
+    }
     else openFile({ src, filename, path, ...(head && { page: previewUrl({ ...file, path: head }) }) });
   };
 }

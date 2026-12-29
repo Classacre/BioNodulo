@@ -205,6 +205,7 @@ def _invite(app: Any, workflow_id: str = "wf-room") -> str:
 @pytest.mark.parametrize(("method", "path"), [
     ("GET", "/api/workspace/file?path=notes.txt"),
     ("GET", "/api/workspace/files"),
+    ("PUT", "/api/workspace/file"),
     ("POST", "/api/runs"),
     ("GET", "/api/runs"),
     ("GET", "/api/settings"),

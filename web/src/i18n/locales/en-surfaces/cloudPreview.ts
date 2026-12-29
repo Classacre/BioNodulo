@@ -19,5 +19,11 @@ export default addSurfaceStrings({
     outputUnavailable: 'This verified output is no longer available.',
     outputChanged: 'This output changed. Refresh the run before downloading.',
     downloadUnavailable: 'Download unavailable.',
+    fileLabel: 'Cloud file: {{name}}',
+    fileFailed: 'This file could not be read. Refresh the list in Files and try again, or download it.',
+    fileTooLarge: 'This picture is too large to be shown here. Download it to see it.',
+    notText: 'This file is no text, table or picture, so it cannot be shown here. Download gives you the file.',
+    empty: 'This file is empty.',
+    kindNotShown: 'A result of this kind cannot be shown here. Download it to see it.',
   },
 });

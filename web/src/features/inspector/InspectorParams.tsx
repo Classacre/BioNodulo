@@ -75,7 +75,7 @@ export function inspectorRows(meta: NodeMetadata | null, params: Record<string, 
   const used = new Set(partitionParams(meta, params, linked, 'all').shown.map(entry => entry.key));
   const rows: Row[] = [];
   for (const [key, spec] of entries) {
-    if (!isInteractiveWidgetSpec(spec) && !isInlineFileValueSpec(meta, key, spec)) continue;
+    if (!isInteractiveWidgetSpec(spec) && !isInlineFileValueSpec(spec)) continue;
     const isRequired = Object.prototype.hasOwnProperty.call(required, key);
     rows.push({
       key,

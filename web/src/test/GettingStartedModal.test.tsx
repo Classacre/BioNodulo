@@ -73,7 +73,7 @@ describe('Help > Welcome', () => {
     const dialog = await renderWelcome();
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(localStorage.getItem('bionodulo.releases.cache')).toBeNull();
-    expect(dialog).not.toHaveTextContent(/2\.0|Alpha 1\.|GitHub releases/);
+    expect(dialog).not.toHaveTextContent(/(?<![\d.])2\.0|Alpha 1\.|GitHub releases/);
   });
 
   it('links to the documentation, the release notes and the issue tracker, each said to open in the browser', async () => {

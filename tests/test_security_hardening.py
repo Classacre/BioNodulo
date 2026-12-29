@@ -419,6 +419,10 @@ def test_editor_mode_blocks_code_loading_routes(
             # Each is a route the editor mounts, so the 403 is the lockdown's, not a missing route.
             assert path in served, path
             assert client.post(path, json={}, headers=hdr).status_code == 403, path
+        assert "/api/workspace/file" in served
+        saved = client.put("/api/workspace/file", data={"path": "a.txt"}, files={"file": ("a", b"x")}, headers=hdr)
+        assert saved.status_code == 403
+        assert not (tmp_path / "a.txt").exists()
 
 
 def test_editor_mode_disables_anonymous_token(

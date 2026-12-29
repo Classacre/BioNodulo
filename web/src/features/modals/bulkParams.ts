@@ -10,12 +10,12 @@
 // link, so a value given here would be ignored without a word.
 import type { TFunction } from 'i18next';
 import { nodeMeta } from '../../components/canvas/model/toGraphNode';
-import { isFileParamSpec, typedPath } from '../../components/canvas/FileParamControl';
+import { isFileParamSpec, typedPath, typedPaths } from '../../components/canvas/FileParamControl';
 import { fieldErrorText, type FieldError } from '../../components/canvas/paramField';
 import type { InputSpec, NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../../types';
 import { gathersLinks } from '../../utils/inputLinks';
 import { takesFreeText } from '../../utils/nodeInputVisibility';
-import { choiceText, chosenValue, getInteractiveWidgetEntries, namesIn, parseJsonWidgetValue } from '../../utils/nodeLayout';
+import { choiceText, chosenValue, getInteractiveWidgetEntries, isInlineFileValueSpec, namesIn, parseJsonWidgetValue } from '../../utils/nodeLayout';
 import { isBlankValue, listIn, validateNumber, validateSeveral } from '../../utils/paramValidation';
 import type { LevelGraph } from '../../utils/subgraphView';
 import { nodeTitleOf } from '../issues/graphChecks';
@@ -174,7 +174,7 @@ export function typedValue(field: BulkField, text: string, alongside: Record<str
   if (type === 'JSON') return optional && isBlankValue(text) ? { value: undefined } : jsonValue(text);
   let one = spec && isFileParamSpec(spec) ? typedPath(text) : text;
   if (spec && gathersLinks(spec)) {
-    const several = validateSeveral(text, spec);
+    const several = isInlineFileValueSpec(spec) ? { value: typedPaths(text) } : validateSeveral(text, spec);
     if ('error' in several || typeof several.value !== 'string') return several;
     one = several.value;
   } else if (type === 'INT' || type === 'FLOAT') return validateNumber(text, { ...spec, type });

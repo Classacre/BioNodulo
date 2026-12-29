@@ -606,6 +606,22 @@
   color: var(--accent);
   text-decoration: underline;
 }
+.ai-markdown .md-list .md-list { margin: 2px 0 2px 14px; }
+
+/* What a Markdown text has the same in an answer of the assistant and in the file viewer. */
+ul.md-list { list-style: disc; }
+ol.md-list { list-style: decimal; }
+.md-list > .md-task { list-style: none; }
+.md-task > input { margin: 0 4px 0 -18px; vertical-align: -2px; }
+.md-quote { margin: 6px 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid var(--border-2); color: var(--text-2); }
+.md-rule { margin: 12px 0; border: 0; border-top: 1px solid var(--border-2); }
+.md-table { margin: 6px 0 12px; overflow-x: auto; }
+.md-table table { border-collapse: collapse; }
+.md-table th, .md-table td { padding: 4px 10px; border: 1px solid var(--border-2); text-align: left; vertical-align: top; }
+.md-table th { background: var(--surface-3); font-weight: 600; }
+.md-table .md-right { text-align: right; }
+.md-table .md-center { text-align: center; }
+.md-image { color: var(--text-2); font-style: italic; }
 
 /* Chat bubbles */
 .ai-msg {

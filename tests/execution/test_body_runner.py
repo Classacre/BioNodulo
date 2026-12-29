@@ -336,6 +336,13 @@ async def test_a_body_node_shows_its_previews(tmp_path: Path) -> None:
     # The file it returns, and the plot it registered itself, once per pass.
     assert shown == {"a.tsv", "b.tsv", "a.png", "b.png"}
     assert {Path(data["path"]).name for data in _of(events, "preview", "write")} == {"a.png", "b.png"}
+    # The record says which pass each is of, in the words of the events, so that the pictures of one pass are known.
+    passes = {
+        Path(entry["path"]).name: entry.get("scoped_id") for entry in result["previews"] if entry["node_id"] == "write"
+    }
+    assert passes["a.png"] == passes["a.tsv"] != passes["b.png"] == passes["b.tsv"]
+    told = {Path(data["path"]).name: data["scoped_id"] for data in _of(events, "preview", "write")}
+    assert told == {name: passes[name] for name in told}
 
 
 @pytest.mark.asyncio

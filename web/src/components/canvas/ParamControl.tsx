@@ -6,9 +6,10 @@
 // the same way wherever it is edited.
 //
 // An input that takes several values has a box that takes one on each line and
-// grows with them (validateSeveral says what its text is), or, where it has
-// choices, a select in which a choice is added by picking it and taken away by
-// picking it again. Both say so: under the control in the inspector, and over
+// grows with them (validateSeveral says what its text is; several files are
+// always kept as a list of paths, to which Browse and a drop add), or, where it
+// has choices, a select in which a choice is added by picking it and taken away
+// by picking it again. Both say so: under the control in the inspector, and over
 // the next row while the control has the focus on the node.
 //
 // Typed values (text, numbers, sliders, colours, JSON) are edited as local
@@ -46,7 +47,7 @@ import {
 } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
 import { isBlankValue, LEFT_OUT, requiredParamUnset, severalText, stepNumber, validateNumber, validateSeveral } from '../../utils/paramValidation';
-import FileParamControl, { isFileParamSpec, typedPath } from './FileParamControl';
+import FileParamControl, { isFileParamSpec, typedPath, typedPaths } from './FileParamControl';
 import { labelOnOwnRow, useParamField } from './paramField';
 import SecretField from './SecretField';
 
@@ -102,6 +103,19 @@ function heldChoices(spec: InputSpec, value: unknown): unknown[] {
   return chosenValue(spec, String(value)) === undefined ? namesIn(String(value)) : [value];
 }
 
+/**
+ * The files of a field for several once `path` was chosen or dropped: it joins
+ * those that are there. Reads are one file or a pair, so there it takes the
+ * place of the addresses of a template's example, which are no mate of a
+ * person's own file, and with two there it begins anew.
+ */
+function withPicked(paths: string[], path: string, spec: InputSpec): string[] {
+  if (paths.includes(path)) return paths;
+  if (spec.type !== 'FASTQ_LIST') return [...paths, path];
+  const own = paths.filter(known => !known.includes('://'));
+  return own.length >= 2 ? [path] : [...own, path];
+}
+
 export interface ParamControlProps {
   pKey: string;
   spec: InputSpec;
@@ -128,6 +142,7 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
   const isNumberField = (spec.type === 'INT' || spec.type === 'FLOAT') && choices.length === 0;
   const severalChoices = choices.length > 0 && gathersLinks(spec);
   const lines = takesLines(spec) || (freeText && gathersLinks(spec));
+  const isPath = isFileParamSpec(spec);
   const secret = Boolean(spec.password) && spec.type !== 'BOOLEAN' && choices.length === 0;
   const [secretShown, setSecretShown] = useState(false);
   const {
@@ -161,7 +176,7 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
   // The step says which of its texts may stay empty (a filter compares with
   // nothing), the default does not. Issues has the same rule (graphChecks.ts).
   const markRequired = !optional && !spec.may_be_empty && isBlankValue(spec.default);
-  const holdsText = spec.type === 'STRING' && !isFileParamSpec(spec) && Boolean(typed);
+  const holdsText = spec.type === 'STRING' && !isPath && Boolean(typed);
   const missing = (leftOut && isBlankValue(typed))
     || (markRequired && settled && !error && !holdsText && requiredParamUnset({ required: true, linked: false, value: typed, spec }));
   const invalidProps = {
@@ -238,21 +253,34 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
     );
   }
 
+  // A path field with its Browse button, which on the node stands beside the path.
+  const pathField = (control: ReactNode, several: string | undefined, onPick: (path: string) => void) => field(
+    <FileParamControl spec={spec} label={label} onPick={onPick}>{control}</FileParamControl>,
+    [variant === 'node' ? 'bio-widget-file' : ownRow, several].filter(Boolean).join(' '),
+  );
+  const pick = (path: string, next: unknown) => {
+    setLocal(path);
+    edited.current = true;
+    commit(next);
+  };
+
   if (lines) {
+    const paths = Boolean(spec.brings_in);
+    const read = (text: string) => (paths ? { value: typedPaths(text) } : validateSeveral(text, spec));
     // Checks the text, shows why it is no value, and commits it when it is one.
     const settle = (target: HTMLTextAreaElement) => {
-      const check = validateSeveral(target.value, spec);
+      const check = read(target.value);
       if ('error' in check) return showError(target, check.error);
-      let next = check.value;
+      let next: unknown = check.value;
       // Beside names to choose from, commas separate as well, as in the bulk edit.
       if (freeText && typeof next === 'string') next = isBlankValue(next) ? undefined : namesIn(next);
       else if (next === '' && optional && spec.default !== '') next = undefined;
       showError(target, null);
       // Without the empty lines, which the stored value does not have.
-      setLocal(severalText(next ?? spec.default));
+      setLocal(severalText(next ?? spec.default, paths));
       commit(next);
     };
-    return field(
+    const box = (
       <textarea
         ref={checkedField}
         className={look.control}
@@ -266,16 +294,20 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
         onChange={e => {
           change(e.target.value);
           if (error) {
-            const check = validateSeveral(e.target.value, spec);
+            const check = read(e.target.value);
             showError(e.target, 'error' in check ? check.error : null);
           }
         }}
         onFocus={onFocus}
         onBlur={e => { if (!skipBlur() && edited.current) settle(e.target); }}
         onKeyDown={e => { if (e.key === 'Escape') onEscape(e); }}
-      />,
-      look.lines,
+      />
     );
+    if (!paths) return field(box, look.lines);
+    return pathField(box, look.lines, path => {
+      const all = withPicked(typedPaths(String(local ?? '')) || [], path, spec);
+      pick(all.join('\n'), all);
+    });
   }
 
   if (spec.type === 'INT' || spec.type === 'FLOAT') {
@@ -402,7 +434,7 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
   // Multiline strings need a textarea: text inputs strip line breaks even when
   // the user only focuses the field.
   const textValue = (target: HTMLInputElement | HTMLTextAreaElement) => {
-    const text = isFileParamSpec(spec) ? typedPath(target.value) : target.value;
+    const text = isPath ? typedPath(target.value) : target.value;
     // Shown without its quotes also where the stored path is the same one.
     if (text !== target.value) setLocal(text);
     return optional && spec.default !== '' && text === '' ? undefined : text;
@@ -435,18 +467,5 @@ export default function ParamControl({ pKey, spec, value, optional, freeText = f
       }}
     />
   );
-  if (isFileParamSpec(spec)) {
-    return field(
-      <FileParamControl spec={spec} label={label} onPick={path => {
-        setLocal(path);
-        edited.current = true;
-        commit(path);
-      }}>
-        {input}
-      </FileParamControl>,
-      // On the node the Browse button stands beside the path.
-      variant === 'node' ? 'bio-widget-file' : ownRow,
-    );
-  }
-  return field(input);
+  return isPath ? pathField(input, undefined, path => pick(path, path)) : field(input);
 }

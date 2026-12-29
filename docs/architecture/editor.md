@@ -165,16 +165,42 @@ works out by itself how a step ended while that record can be read. A log is rea
 before it are not those the run was submitted with (`staleNodes` in `features/runFeedback/runResults.ts`). The step then says so in its
 header and beside its preview. The run carries the fingerprints; for one from before a reload they are made from the workflow in its record.
 A run of selected steps leaves the previews of the others to an earlier run, so the record of every run that a preview comes from is read once
-(`features/runs/previewRecords.ts`). Only the fingerprints are taken from it. Until then, and when the record is gone or cannot be compared, the preview says "not checked".
+(`features/runs/previewRecords.ts`). Only the fingerprints and the pictures of each step are taken from it. Until then, and when the record is gone or cannot be compared, the preview says "not checked".
 The order of the links into one input counts, because a gathering input takes its values in that order. Of the workflow inside a subgraph only what a
 run uses counts, at every level, not where its steps stand, their size, name or colour (`usedParams`).
 
 **Results open** through `useOpenResult` (`features/runFeedback/openResult.ts`), on a step, in the inspector and in a run's list of files: a picture
-in the lightbox, anything else in one window (`HtmlPreviewModal`). It shows a report as the page it is, a table as a table and other text as
-text, from the first 512 KB, and says in a sentence what it cannot show. On a step the editor draws the first rows or lines itself. For Table Preview,
+in the lightbox, anything else in one window (`HtmlPreviewModal`). It shows a report as the page it is and any other text in the file viewer,
+from the first 32 MB, and says in a sentence what it cannot show. A file of the workspace opens there too, from the Files panel. On a step the editor draws the first rows or lines itself. For Table Preview,
 Text Preview and the page the engine makes of any other file it takes them out of that page (`readHeadPage` in `utils/fileHead.ts`);
 `tests/fixtures/head_pages.json` holds both sides together.
 What a step shows of a run (`components/canvas/NodeResults.tsx`) loads with the first run of a workflow on screen, not at the start.
+The eye in the header of a step (`components/canvas/NodeResultMenu.tsx`) lists what its last run left, a picture first, on this computer and in the cloud alike.
+
+**The file viewer** (`features/fileViewer`) gets a name and a text and knows nothing of where they come from. It stands in the two windows for files,
+`HtmlPreviewModal` and, for the cloud, `CloudOutputPreviewModal`, which read the file and keep the rules for rights and size; do not add a third window.
+The ending of the name decides the form (`viewerKind.ts`): a table, JSON, a Markdown page or text, each also as raw text. A table and JSON are kept as places in the text
+(`table.ts`, `json.ts`), never as parsed values, so a number keeps its digits and a row its quotes, and `useRowWindow.ts` draws only what is in sight.
+`utils/markdown.ts` renders Markdown for the viewer and for the assistant: it escapes the whole text first and loads no picture.
+
+**Editing a file** (`features/fileEditor`) stands in the same two windows, through `EditableFile`, and loads with the first Edit. It works on places too: an edit is
+one replacement in the text as the file has it (`edits.ts`), never the table or the JSON written anew, so encoding, byte order mark, line ends, quotes and all
+other rows stay (`encoding.ts`, `tableEdits.ts`). After each edit of a table the text is read again, and an edit after which another row would read differently is
+refused. A window hands over a target (`targets.ts`): a file of the workspace is saved in its place with `PUT /api/workspace/file`, which gets the content the
+person began with and answers 409 when the file holds another by now; for a file of a run or of the cloud there is only a copy, in `uploads/` or in the uploads of the
+team. What may be written the engine decides (`bionodulo/api/services/workspace_write.py`), and the listing of a folder says it (`saving`). Which files can be edited
+stands in `bionodulo/core/editable_files.py` and `editable.ts`; `tests/fixtures/editable_files.json` holds both together. Whoever closes such a window asks first
+(`useLeave.ts`). The page and the desktop shell know of changes that are not saved by `unsaved.ts`.
+
+A result of a cloud run is read through the website's checked preview. An upload has no such way: the hosted editor reads it from the address in the list
+of files, and in the desktop app the backend does (`POST /api/workspace/cloud-read`), because the storage lets only the website's own pages read.
+
+**Pictures on a step** come before a table or a report it made, in one frame of a fixed height (`components/canvas/NodePreview.tsx`), so that nothing
+moves when one arrives. A run names one file for each step in `previews` and every picture in `pictures`; a step in a loop has those of its latest
+pass, which the engine names as `scoped_id` in the previews of a run. The pictures of a cloud run are read through the website's checked preview by
+`features/cloudRuns/cloudPictures.ts`: only on steps in sight and not zoomed far out, two at a time, kept while the step shows this run, and only for
+people whose team it is (`cloudPreviewScopeAtom`). They never have a signed address. After a reload their age is worked out from the workflow
+among the results of the run, which holds the file paths of the cloud machine: a difference then reads "not checked", not "outdated".
 
 **Room for results.** A step grows by its results, so the canvas draws the steps that stood below it lower (`components/canvas/model/resultRoom.ts`).
 Only the drawing moves: a run is no edit, and `view.nodes` holds the places on screen while the workflow keeps its own. An edit that moves, adds or removes

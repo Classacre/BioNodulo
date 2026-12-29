@@ -78,6 +78,7 @@ REFUSED = [
     ("GET", "/api/workflow/validate"), ("PUT", "/api/workflow/validate"), ("GET", "/api/registry/nodes/private"),
     ("POST", "/api/registry/nodes"), ("GET", "/api/host_status"), ("GET", "/api/settings"), ("POST", "/api/runs"),
     ("GET", "/api/queue"), ("GET", "/api/workspace/files"), ("GET", "/api/workspace/download"),
+    ("PUT", "/api/workspace/file"),
     ("POST", "/api/collab/rooms"), ("POST", "/api/ai/chat"), ("GET", "/api/i18n"), ("GET", "/api/docs/start"),
     ("GET", "/api/examples/workflows/example.json"), ("POST", "/api/workflow/extract"), ("OPTIONS", "/api/health"),
     ("GET", "/ws"), ("PATCH", "/api/config"), ("GET", "/assets/index-abc123.js"),

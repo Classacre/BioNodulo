@@ -6,7 +6,7 @@ export interface LightboxImage {
   filename: string;
 }
 
-/** A file of a run in the window that shows it: a report, a table, a text. */
+/** A file in the window that shows it: a report, a table, a text. */
 export interface HtmlPreviewState {
   src: string;
   /** What the file is called, also once it is saved. */
@@ -17,6 +17,13 @@ export interface HtmlPreviewState {
   path?: string;
   /** The page the engine made of its start, for a file the app may not read again. */
   page?: string;
+  /** A file of the workspace: a person's own, not one a run left. */
+  own?: {
+    /** Takes the text of a file that can be a workflow to the canvas; false when it is none. */
+    onImport?: (text: string) => boolean;
+    /** How the engine lets it be saved once it was edited: in its place or only as a copy. Left out where it may not be saved. */
+    saving?: 'here' | 'copy';
+  };
 }
 
 export const lightboxOpenAtom = atom(false);

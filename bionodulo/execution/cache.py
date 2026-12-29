@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import os
+import sqlite3
 import stat
+import threading
 import uuid
+import weakref
 import zlib
 from collections.abc import Iterator
 from pathlib import Path
@@ -23,6 +27,7 @@ from diskcache import Cache as DiskCache
 from diskcache import Timeout
 
 from bionodulo.core.credentials import redact_tree
+from bionodulo.core.editable_files import MAX_EDITED_BYTES, has_editable_ending
 from bionodulo.core.paths import leads_elsewhere
 from bionodulo.provenance.workflow_embed import SIDECAR_ENDING, embedded_workflow_span
 
@@ -232,6 +237,45 @@ def fingerprint_now(path: str, before: str, mode: str) -> str | None:
         return None
 
 
+# The stores this process has open. Folders are fingerprinted without a store in
+# many places (a step such as Memoize, the check of a checkpoint), and each of
+# them has to know which files were edited in the app.
+_open_stores: weakref.WeakSet[CacheStore] = weakref.WeakSet()
+_open_stores_lock = threading.Lock()
+
+
+class _Edits:
+    """Which files of a folder were edited in the app (:meth:`CacheStore.note_edited`), as every open store knows it."""
+
+    def __init__(self) -> None:
+        with _open_stores_lock:
+            stores = list(_open_stores)
+        self._stores = [store for store in stores if store.knows_edit(_EDITED)]
+        self._sizes: dict[int, bool] = {}
+        self._folder = ("", "")
+
+    def _known(self, name: str) -> bool:
+        return any(store.knows_edit(name) for store in self._stores)
+
+    def content_of(self, directory: str, name: str, size: int) -> str | None:
+        """The SHA-256 of the file *name* in *directory* if it was edited, or holds what an edit wrote; else None.
+
+        It is read only when it lies where a file was edited or has the size of one.
+        """
+        if not self._stores or size > MAX_EDITED_BYTES or not has_editable_ending(name):
+            return None
+        if self._folder[0] != directory:
+            self._folder = (directory, os.path.realpath(directory))
+        edited = self._known(_edited_place(os.path.join(self._folder[1], name)))
+        if not edited:
+            if size not in self._sizes:
+                self._sizes[size] = self._known(_edited_size(size))
+            if not self._sizes[size]:
+                return None
+        content = _content_hash(os.path.join(directory, name))
+        return content if content is not None and (edited or self._known(_EDITED + content)) else None
+
+
 def _is_directory_input(value: str) -> bool:
     """Return whether *value* is written as a path and names an existing directory.
 
@@ -277,7 +321,11 @@ def _fingerprint_directory(path: str, mode: str) -> str:
     keeps its fingerprint too. An addition, removal, rename or change of size among the
     listed files changes it, and so does a change inside a sampled block of
     a sampled file. In fast mode a change that keeps the size is not seen when
-    it lies outside the sampled blocks or in a file the budgets left out.
+    it lies outside the sampled blocks or in a file the budgets left out,
+    unless it was made in the app: a file that was edited there adds the
+    SHA-256 of all its bytes where nothing else tells them, also past the end
+    of the list (:class:`_Edits`). A folder without such a file keeps the
+    fingerprint it always had.
 
     Only the first ``DIRECTORY_MANIFEST_MAX_ENTRIES`` files of the walk are
     listed. The number of files is always part of the fingerprint; the walk
@@ -289,6 +337,7 @@ def _fingerprint_directory(path: str, mode: str) -> str:
     walked = 0
     sampled_files = 0
     sampled_bytes = 0
+    edits = _Edits()
     # The third part names the real directories the walk is in: the one it
     # began with and the target of every link it followed on the way.
     pending: list[tuple[str, str, tuple[str, ...]]] = [("", path, (os.path.realpath(path),))]
@@ -325,6 +374,11 @@ def _fingerprint_directory(path: str, mode: str) -> str:
                 continue
             counted += 1
             if listed >= DIRECTORY_MANIFEST_MAX_ENTRIES:
+                with contextlib.suppress(OSError):
+                    if has_editable_ending(entry.name) and stat.S_ISREG((status := entry.stat()).st_mode):
+                        edited = edits.content_of(directory, entry.name, status.st_size)
+                        if edited:
+                            digest.update(f"file {name} {edited}\n".encode("utf-8", "surrogateescape"))
                 continue
             listed += 1
             try:
@@ -338,6 +392,7 @@ def _fingerprint_directory(path: str, mode: str) -> str:
                     # here and against the budget, so its head is read also
                     # when the budgets are used up.
                     is_picture = entry.name.lower().endswith(".png")
+                    all_told = mode == "strong"
                     if mode == "strong" or is_picture or fits(size):
                         with open(entry.path, "rb") as handle:
                             content = _Content(handle)
@@ -348,6 +403,9 @@ def _fingerprint_directory(path: str, mode: str) -> str:
                                 sampled_files += 1
                                 sampled_bytes += min(content.size, 3 * _SAMPLE_BLOCK)
                                 line += f" {_sampled_digest(content)}"
+                                all_told = content.size <= _SAMPLES_ARE_ALL
+                    if not all_told and (edited := edits.content_of(directory, entry.name, size)):
+                        line += f" {edited}"
                 elif stat.S_ISDIR(status.st_mode):
                     target = os.path.realpath(entry.path)
                     if not any(_holds_directory(target, directory_above) for directory_above in inside):
@@ -627,6 +685,17 @@ _MADE_AGAIN = "made again:"
 _WHOLE_FILE = "whole file:"
 # Which emptying of the store was the last one (CacheStore.last_cleared).
 _CLEARED = "cleared"
+# What is known of the files edited in the app (CacheStore.note_edited): by itself that there is one, and
+# before a place, a size or a content that one had.
+_EDITED = "edited:"
+
+
+def _edited_place(path: str) -> str:
+    return f"{_EDITED}place:{hashlib.sha256(os.fsencode(os.path.normcase(path))).hexdigest()}"
+
+
+def _edited_size(size: int) -> str:
+    return f"{_EDITED}size:{size}"
 
 
 def _making_of(run_id: str) -> str:
@@ -648,6 +717,8 @@ class CacheStore:
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._metadata = DiskCache(str(self.cache_dir / "metadata"))
+        with _open_stores_lock:
+            _open_stores.add(self)
 
     def compute_key(
         self,
@@ -822,12 +893,15 @@ class CacheStore:
                     content = _Content(handle)
                     if mode == "strong":
                         return f"sha256:{_sha256_content(content)}"
-                    if (
-                        _SAMPLES_ARE_ALL < content.size <= WHOLE_FILE_LIMIT
-                        and known.read_whole + content.size <= WHOLE_FILES_LIMIT
-                    ):
-                        known.read_whole += content.size
-                        return f"sha256:{_sha256_content(content)}"
+                    if _SAMPLES_ARE_ALL < content.size <= WHOLE_FILE_LIMIT:
+                        fits = known.read_whole + content.size <= WHOLE_FILES_LIMIT
+                        if fits:
+                            known.read_whole += content.size
+                        # Whoever edits a table in the app expects its step to run
+                        # again, however many files the step reads besides. The
+                        # samples would be most of such a file already.
+                        if fits or (content.size <= MAX_EDITED_BYTES and has_editable_ending(path)):
+                            return f"sha256:{_sha256_content(content)}"
                     # Sampled content hash: fast for any file size (< 1s for a
                     # 467 GB POD5) and content-addressed, so recovery from a
                     # re-download produces the same fingerprint.
@@ -1010,6 +1084,30 @@ class CacheStore:
         except Timeout:
             return
 
+    def note_edited(self, path: str | Path, data: bytes) -> None:
+        """Keep that a person edited the file at *path* in the app, which then holds *data*.
+
+        A folder is known by samples of its files, and an edit may lie between
+        them. The place is noted, and the content for a file that has another
+        place later: a folder is known by what it holds wherever it lies, so
+        its older result would be found there as well.
+
+        The notes stand among the results they matter for, within the same
+        limit: a full store lets go of what is oldest, and a result from before
+        an edit is older than the note of it.
+        """
+        place = _edited_place(os.path.realpath(path))
+        with self._metadata.transact():
+            for name in (_EDITED, place, _edited_size(len(data)), _EDITED + hashlib.sha256(data).hexdigest()):
+                self._metadata.set(name, True)
+
+    def knows_edit(self, name: str) -> bool:
+        """Whether :meth:`note_edited` kept *name*. A store that cannot be read knows none, and stops no run."""
+        try:
+            return name in self._metadata
+        except (OSError, sqlite3.Error, Timeout):
+            return False
+
     def folders_in_use(self, root: Path) -> frozenset[Path]:
         """The folders below *root* that the outputs of a stored result lead into, with the outputs themselves.
 
@@ -1094,14 +1192,17 @@ class CacheStore:
 
         A checkpoint and a downloaded file are results too, kept elsewhere:
         both note :meth:`last_cleared`, and one from before no longer counts.
+        Which files were edited is no result: the named caches of Memoize are
+        still there, and go by it.
         """
-        results = sum(
-            not str(key).startswith((_MADE_AGAIN, _WHOLE_FILE)) and key != _CLEARED for key in self._metadata.iterkeys()
-        )
         with self._metadata.transact(retry=True):
+            keys = [str(key) for key in self._metadata.iterkeys()]
             self._metadata.clear(retry=True)
             self._metadata.set(_CLEARED, uuid.uuid4().hex, retry=True)
-        return results
+            for key in keys:
+                if key.startswith(_EDITED):
+                    self._metadata.set(key, True, retry=True)
+        return sum(not key.startswith((_MADE_AGAIN, _WHOLE_FILE, _EDITED)) and key != _CLEARED for key in keys)
 
     def last_cleared(self) -> str | None:
         """A name for the last time a person emptied the store, or None when nobody has."""
@@ -1110,6 +1211,8 @@ class CacheStore:
 
     def close(self) -> None:
         """Close the disk-backed metadata store."""
+        with _open_stores_lock:
+            _open_stores.discard(self)
         self._metadata.close()
 
 

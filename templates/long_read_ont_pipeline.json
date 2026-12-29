@@ -48,11 +48,10 @@
       "type": "input_directory",
       "position": [
         80,
-        229
+        122
       ],
       "params": {
-        "directory": "https://raw.githubusercontent.com/nf-core/test-datasets/e89cc625a41689dc9d0abf50289ec90aa9284b19/data/genomics/sarscov2/nanopore/pod5/test.pod5",
-        "source": "url"
+        "directory": "https://raw.githubusercontent.com/nf-core/test-datasets/e89cc625a41689dc9d0abf50289ec90aa9284b19/data/genomics/sarscov2/nanopore/pod5/test.pod5"
       },
       "ui": {
         "title": "POD5 Directory",
@@ -72,11 +71,10 @@
       "type": "input_fasta",
       "position": [
         80,
-        347
+        296
       ],
       "params": {
-        "reference": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/chromosomes/chr22.fa.gz",
-        "source": "url"
+        "reference": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/chromosomes/chr22.fa.gz"
       },
       "ui": {
         "title": "Reference FASTA",
@@ -97,11 +95,10 @@
       "type": "input_directory",
       "position": [
         80,
-        514
+        509
       ],
       "params": {
-        "directory": "https://cdn.oxfordnanoportal.com/software/analysis/dorado/dna_r9.4.1_e8_fast@v3.4.zip",
-        "source": "url"
+        "directory": "https://cdn.oxfordnanoportal.com/software/analysis/dorado/dna_r9.4.1_e8_fast@v3.4.zip"
       },
       "ui": {
         "title": "Dorado Simplex Model",
@@ -121,11 +118,10 @@
       "type": "input_directory",
       "position": [
         80,
-        632
+        683
       ],
       "params": {
-        "directory": "https://cdn.oxfordnanoportal.com/software/analysis/dorado/dna_r9.4.1_e8_fast@v3.4_5mCG@v0.1.zip",
-        "source": "url"
+        "directory": "https://cdn.oxfordnanoportal.com/software/analysis/dorado/dna_r9.4.1_e8_fast@v3.4_5mCG@v0.1.zip"
       },
       "ui": {
         "title": "Dorado Modified-Base Model",

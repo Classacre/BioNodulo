@@ -33,7 +33,7 @@
       "type": "input_fastq",
       "position": [
         80,
-        429
+        374
       ],
       "params": {
         "sample_name": "sample1",
@@ -61,7 +61,7 @@
       "type": "input_fasta",
       "position": [
         80,
-        619
+        628
       ],
       "params": {
         "reference": "https://zenodo.org/record/582600/files/wildtype.fna"
@@ -285,11 +285,10 @@
       "type": "input_file",
       "position": [
         80,
-        786
+        841
       ],
       "params": {
-        "file": "https://zenodo.org/record/582600/files/wildtype.gff",
-        "source": "url"
+        "file": "https://zenodo.org/record/582600/files/wildtype.gff"
       },
       "ui": {
         "title": "Reference Annotation (GFF3)",

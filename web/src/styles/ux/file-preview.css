@@ -1,4 +1,4 @@
-/* The window that shows a file of a run (components/modals/HtmlPreviewModal.tsx). */
+/* The two windows that show a file: components/modals/HtmlPreviewModal.tsx and CloudOutputPreviewModal.tsx. */
 .file-preview {
   position: absolute;
   inset: 40px 40px 60px;
@@ -27,44 +27,10 @@
 }
 /* A report brings its own colours and is written for a white page. */
 .file-preview-page { flex: 1; width: 100%; border: none; background: #ffffff; }
-.file-preview-scroll { flex: 1; min-height: 0; margin: 0; overflow: auto; }
-.file-preview-table {
-  border-collapse: separate;
-  border-spacing: 0;
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-.file-preview-table th,
-.file-preview-table td {
-  max-width: 420px;
-  padding: 4px 10px;
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  overflow-wrap: anywhere;
-  text-align: left;
-  vertical-align: top;
-}
-.file-preview-table th {
-  position: sticky;
-  top: 0;
-  background: var(--surface-2);
-  white-space: nowrap;
-}
-.file-preview-text {
-  padding: 12px 16px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.file-preview-note {
-  margin: 0;
-  padding: 6px 12px;
-  border-top: 1px solid var(--border);
-  color: var(--text-2);
-  font-size: 12px;
-}
+.file-preview-picture { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; }
+.file-preview-picture img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.file-preview-run { color: var(--text-2); font-size: 12px; white-space: nowrap; }
+.file-preview-notice { margin: 0; padding: 6px 12px; border-bottom: 1px solid var(--border); font-size: 12px; }
 .file-preview-sentence {
   flex: 1;
   display: flex;

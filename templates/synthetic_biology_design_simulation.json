@@ -44,8 +44,7 @@
         131
       ],
       "params": {
-        "file": "https://raw.githubusercontent.com/SynBioDex/SBOLTestSuite/0044284331b2f915a6e4b9d50e1cbf3ea2f62dcd/SBOL3/toggle_switch/toggle_switch.rdf",
-        "source": "url"
+        "file": "https://raw.githubusercontent.com/SynBioDex/SBOLTestSuite/0044284331b2f915a6e4b9d50e1cbf3ea2f62dcd/SBOL3/toggle_switch/toggle_switch.rdf"
       },
       "ui": {
         "title": "SBOL Design",
@@ -98,8 +97,7 @@
         319
       ],
       "params": {
-        "file": "https://raw.githubusercontent.com/biomodels/BIOMD0000000012/7de3848305224ace0523c1328ac3423d2c007f68/BIOMD0000000012/BIOMD0000000012.xml",
-        "source": "url"
+        "file": "https://raw.githubusercontent.com/biomodels/BIOMD0000000012/7de3848305224ace0523c1328ac3423d2c007f68/BIOMD0000000012/BIOMD0000000012.xml"
       },
       "ui": {
         "title": "COPASI CPS Model",

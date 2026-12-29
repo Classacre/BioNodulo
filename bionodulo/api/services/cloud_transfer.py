@@ -36,6 +36,11 @@ logger = logging.getLogger(__name__)
 
 _CLOUD_TRANSFER_CHUNK = 1024 * 1024
 CLOUD_MAX_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024
+# How much of a cloud file is read to show it; the editor asks for no more of
+# a file on this computer either (FILE_START_BYTES in fileStart.ts).
+CLOUD_READ_MAX_BYTES = 32 * 1024 * 1024
+# A person waits for it in front of an open window.
+_CLOUD_READ_TIMEOUT = 30.0
 _CLOUD_DIRECTORY_MAX_ENTRIES = 10_000
 _CLOUD_DIRECTORY_MAX_DEPTH = 64
 _CLOUD_DIRECTORY_MAX_PATH_BYTES = 1024
@@ -408,6 +413,37 @@ def _sync_s3_get(info: dict[str, Any], url: str, save_path: Path) -> None:
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
+
+
+def read_cloud_start(url: str) -> tuple[bytes, int]:
+    """The first bytes of the file at *url*, at most ``CLOUD_READ_MAX_BYTES``, and the size of the whole.
+
+    HTTPException when the storage does not hand it out: 404 and 403 as it
+    says them (an address that has run out is a 403), anything else as 502.
+    """
+    import httpx
+
+    data = bytearray()
+    try:
+        with httpx.Client(timeout=_CLOUD_READ_TIMEOUT, follow_redirects=False) as client:
+            with client.stream("GET", url, headers={"Range": f"bytes=0-{CLOUD_READ_MAX_BYTES - 1}"}) as resp:
+                if resp.status_code == 416:  # An empty file has no byte to give a part of.
+                    return b"", 0
+                if resp.status_code not in (200, 206):
+                    status = resp.status_code if resp.status_code in (403, 404) else 502
+                    raise HTTPException(status_code=status, detail=f"The storage answered {resp.status_code}")
+                ranged = resp.headers.get("content-range", "").rpartition("/")[2]
+                named = ranged if resp.status_code == 206 else resp.headers.get("content-length", "")
+                # As it is stored: unpacking on the way could make any number of bytes of a few.
+                for chunk in resp.iter_raw():
+                    data += chunk[: CLOUD_READ_MAX_BYTES - len(data)]
+                    # A storage that knows no ranges sends the whole file.
+                    if len(data) >= CLOUD_READ_MAX_BYTES:
+                        break
+    except httpx.HTTPError as exc:
+        # Not the message: it can hold the address, which is the right to read the file.
+        raise HTTPException(status_code=502, detail="The cloud storage could not be reached") from exc
+    return bytes(data), max(len(data), int(named) if named.isdigit() else 0)
 
 
 class CloudTransferService:

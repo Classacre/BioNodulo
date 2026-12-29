@@ -76,7 +76,7 @@ function canvasRows(item: WorkflowNode, linked: string[], density: 'compact' | '
   const advancedOpen = layers.more.length === 0 ? expanded !== undefined : expanded === 'all';
   return {
     inputs: Object.entries({ ...visible.required, ...visible.optional })
-      .filter(([key, spec]) => !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, key, spec))
+      .filter(([, spec]) => !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(spec))
       .map(([key, spec]) => paramLabel(key, spec)),
     outputs: resolveNodeOutputs(meta, params).map(output => paramLabel(output.name)),
     fields: [

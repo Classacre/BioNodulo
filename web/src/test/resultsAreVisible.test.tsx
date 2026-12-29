@@ -49,32 +49,33 @@ describe('the window that shows a result', () => {
     const table = await screen.findByRole('table');
     expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['gene', 'count']);
     expect(within(table).getAllByRole('row')[1].textContent).toBe(filename.endsWith('.tsv') ? 'TP5312' : 'TP53, wild type12');
-    expect(screen.getByText('2 rows')).toBeInTheDocument();
+    expect(screen.getByText('2 rows, 2 columns')).toBeInTheDocument();
     expect(document.querySelector('iframe')).toBeNull();
     // Only a part is asked for: a result can be larger than the memory of the browser.
     expect(new Headers(fetchMock.mock.lastCall![1]!.headers).get('Range')).toBe(`bytes=0-${FILE_START_BYTES - 1}`);
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
     expect(clicked[0].download).toBe(filename);
   });
 
   it('shows the start of a large table, without the row that breaks off, and says that it goes on', async () => {
     answers('id\n1\n2\n3', { status: 206, headers: { 'Content-Range': 'bytes 0-7/9000' } });
     open('big.tsv');
-    expect(await screen.findByText('The first 2 rows. Save gives the whole file.')).toBeInTheDocument();
+    expect(await screen.findByText('2 rows, 1 column. This is only the start of the file. Download gives the whole file.')).toBeInTheDocument();
     expect(screen.queryByText('3')).toBeNull();
   });
 
   it('stops reading where the server sends the whole of a large file', async () => {
     answers(new Uint8Array(FILE_START_BYTES + 10).fill(97));
     open('big.log');
-    expect(await screen.findByText('The start of the file. Save gives the whole file.')).toBeInTheDocument();
-    expect(document.querySelector('pre')?.textContent).toHaveLength(FILE_START_BYTES);
+    expect(await screen.findByText('This is only the start of the file. Download gives the whole file.')).toBeInTheDocument();
+    // Of a line of many millions of letters only the part in sight is drawn.
+    expect(document.querySelector('.file-text')!.textContent!.length).toBeLessThan(1_000_000);
   });
 
-  it.each(['tp53.fasta', 'small.json'])('shows %s as text', async filename => {
+  it('shows any other text line by line', async () => {
     answers('>seq1\nACGT\n');
-    open(filename);
-    await waitFor(() => expect(document.querySelector('pre')?.textContent).toBe('>seq1\nACGT\n'));
+    open('tp53.fasta');
+    await waitFor(() => expect([...document.querySelectorAll('.file-text-line')].map(line => line.textContent)).toEqual(['>seq1', 'ACGT']));
   });
 
   it.each([
@@ -88,8 +89,8 @@ describe('the window that shows a result', () => {
     answers(body, { status });
     open(filename);
     expect(await screen.findByText(sentence)).toBeInTheDocument();
-    // Save and Open are offered where the engine can hand the file out, its place where it cannot.
-    expect(screen.queryAllByRole('button', { name: 'Save' })).toHaveLength(saved ? 1 : 0);
+    // Download and Open are offered where the engine can hand the file out, its place where it cannot.
+    expect(screen.queryAllByRole('button', { name: 'Download' })).toHaveLength(saved ? 1 : 0);
     expect(screen.queryAllByRole('button', { name: 'Open' })).toHaveLength(saved ? 1 : 0);
     expect(screen.queryAllByRole('button', { name: 'Copy path' })).toHaveLength(saved ? 0 : 1);
   });
@@ -109,10 +110,10 @@ describe('the window that shows a result', () => {
   });
 
   it('reads the texts that spreadsheets on Windows write', () => {
-    expect(decodeText(new Uint8Array([74, 111, 115, 0xe9]), false)).toBe('José');
-    expect(decodeText(new Uint8Array([0xff, 0xfe, 65, 0, 9, 0]), false)).toBe('A\t');
+    expect(decodeText(new Uint8Array([74, 111, 115, 0xe9]), false)?.text).toBe('José');
+    expect(decodeText(new Uint8Array([0xff, 0xfe, 65, 0, 9, 0]), false)?.text).toBe('A\t');
     // A part can break off inside a character; a whole file cannot.
-    expect(decodeText(new Uint8Array([65, 0xc3]), true)).toBe('A');
+    expect(decodeText(new Uint8Array([65, 0xc3]), true)?.text).toBe('A');
     expect(decodeText(new Uint8Array([31, 139, 8, 7]), false)).toBeNull();
   });
 });
@@ -185,7 +186,7 @@ describe('a preview step', () => {
     expect(screen.queryByText(/>seq1/)).toBeNull();
     fireEvent.click(name);
     expect(screen.getByText(/>seq1/)).toBeInTheDocument();
-    // It opens the file itself, which Save then hands out under its name.
+    // It opens the file itself, which Download then hands out under its name.
     fireEvent.click(screen.getByRole('button', { name: 'Open genes.fasta' }));
     expect(store.get(htmlPreviewStateAtom)).toMatchObject({ filename: 'genes.fasta', path: '/runs/two/view/genes.fasta' });
   });

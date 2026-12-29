@@ -39,6 +39,9 @@ const FLUSH_SEND_WAIT: Duration = Duration::from_millis(300);
 const FLUSH_PAGE_SCRIPT: &str = "window.dispatchEvent(new Event('pagehide'));";
 /// Which appearance the person saved in the editor, or null while it starts.
 const EDITOR_THEME_SCRIPT: &str = include_str!("editor_theme.js");
+/// Whether changes of a file that is edited in the file window are not saved
+/// (web/src/features/fileEditor/unsaved.ts). Nothing saves them by itself.
+const UNSAVED_FILE_SCRIPT: &str = "document.documentElement.hasAttribute('data-unsaved-file')";
 /// How often, and how many times, the editor is asked once its page has
 /// loaded. Its start screen is gone, or has given up, after 30 seconds.
 const THEME_ASK_EVERY: Duration = Duration::from_millis(500);
@@ -258,6 +261,19 @@ pub async fn let_editor_save(app: &AppHandle) {
     }
 }
 
+/// Whether the editor holds a changed file that nobody has saved. A page that
+/// does not answer in time counts as none: it must not keep the window open.
+pub async fn has_unsaved_file(app: &AppHandle) -> bool {
+    let Some(window) = app.get_webview_window(LABEL).filter(shows_editor) else {
+        return false;
+    };
+    says_yes(evaluate(&window, UNSAVED_FILE_SCRIPT).await.ok().flatten().as_deref())
+}
+
+fn says_yes(answer: Option<&str>) -> bool {
+    answer == Some("true")
+}
+
 /// The same save when the process may not go on until it is done: Windows ends
 /// the session, and waits only while the app is still handling that message.
 /// No answer can come in the meantime, so the page just gets the time.
@@ -381,6 +397,14 @@ mod tests {
         assert!(build.contains("if editor {\n                        learn_theme(window);"), "{build}");
         assert!(body("fn learn_theme(").contains("follow_system(&window);"));
         assert!(body("async fn let_page_save(").contains("keep_theme("));
+    }
+
+    #[test]
+    fn only_a_page_that_says_so_holds_an_unsaved_file() {
+        assert!(says_yes(Some("true")));
+        for answer in [None, Some("false"), Some("null"), Some(""), Some("\"true\"")] {
+            assert!(!says_yes(answer), "{answer:?}");
+        }
     }
 
     /// Closing goes through the way out, which asks and saves, until that has

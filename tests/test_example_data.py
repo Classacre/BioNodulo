@@ -119,7 +119,7 @@ def test_the_user_agent_reports_the_real_version() -> None:
     from bionodulo import __version__
 
     assert f"BioNodulo/{__version__}" in adapter._HTTP_USER_AGENT
-    assert "2.0" not in adapter._HTTP_USER_AGENT.split()[0]
+    assert not adapter._HTTP_USER_AGENT.startswith("BioNodulo/2.0")
 
 
 @pytest.mark.parametrize("mode", ["plain", "gzip", "archive"])

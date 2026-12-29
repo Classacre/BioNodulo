@@ -336,6 +336,8 @@ TYPED: dict[str, tuple[dict[str, Any], str | None]] = {
     "an input file given as a web address": (
         {"id": "s", "type": "input_file", "params": {"file": "http://169.254.169.254/latest/meta-data"}}, "downloads"),
     "an input file set to read a web address": ({"id": "s", "type": "input_fasta", "params": {"source": "url"}}, "downloads"),
+    "a web address in a list of reads": (
+        {"id": "s", "type": "input_fastq", "params": {"reads": ["data/r1.fq", "https://example.org/r2.fq"]}}, "downloads"),
     "an FTP address in a sample sheet input": (
         {"id": "s", "type": "input_sample_sheet", "params": {"sample_sheet": " ftp://example.org/s.csv"}}, "downloads"),
     "an input file on this computer": ({"id": "s", "type": "input_file", "params": {"file": "data/reads.fq"}}, None),
