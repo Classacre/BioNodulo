@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import codecs
 import contextlib
+import logging
 import os
 import re
+import sqlite3
 import stat
 import threading
 import uuid
@@ -19,11 +21,15 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
+from diskcache import Timeout
 from fastapi import HTTPException
 
 from bionodulo.core.config import Settings
 from bionodulo.core.editable_files import MAX_EDITED_BYTES, has_editable_ending
 from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path
+from bionodulo.execution.cache import CacheStore
+
+logger = logging.getLogger(__name__)
 
 # Where copies of results go; made when it is not there, like the folder of pasted files.
 COPIES_FOLDER = "uploads"
@@ -132,7 +138,22 @@ def _remove(temporary: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _replace(target: Path, data: bytes, opened: bytes) -> None:
+def _note_edit(place: Path, data: bytes, settings: Settings) -> None:
+    """Tell the store of results that *place* holds *data* from a person, so that a step which reads its folder runs again.
+
+    What a person typed is saved also when that cannot be noted.
+    """
+    try:
+        store = CacheStore(settings.cache_dir)
+        try:
+            store.note_edited(place, data)
+        finally:
+            store.close()
+    except (OSError, sqlite3.Error, Timeout) as exc:
+        logger.warning("The edit of %s was not noted. A step that reads its folder may use its older result: %s", place, exc)
+
+
+def _replace(target: Path, data: bytes, opened: bytes, settings: Settings) -> None:
     """Put *data* in the place of a file that still holds *opened*. The rights of the file stay."""
     try:
         info = os.stat(target)
@@ -154,6 +175,8 @@ def _replace(target: Path, data: bytes, opened: bytes) -> None:
             now = handle.read(len(opened) + 1)
         if now != opened:
             raise _refuse(409, f"'{target.name}' changed since it was opened")
+        # Before the file changes: the app may be stopped between the two.
+        _note_edit(target, data, settings)
         os.replace(temporary, target)
     finally:
         _remove(temporary)
@@ -184,6 +207,7 @@ def _write_new(target: Path, data: bytes, settings: Settings) -> Path:
             place = target if number == 1 else target.with_name(f"{target.stem}-{number}{target.suffix}")
             with contextlib.suppress(FileExistsError):
                 _give_name(temporary, place)
+                _note_edit(place, data, settings)
                 return place
     finally:
         _remove(temporary)
@@ -207,7 +231,7 @@ def write_edited_file(path: str, data: bytes, opened: bytes | None, settings: Se
         if opened is None:
             return _write_new(target, data, settings)
         with _one_save_at_a_time:
-            _replace(target, data, opened)
+            _replace(target, data, opened, settings)
         return target
     except PermissionError as exc:
         # On Windows also a file that another program keeps open, as Excel does.
