@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
+
 from .adapter import SamtoolsCommandNode
 
 
@@ -21,6 +23,7 @@ class SamtoolsViewNode(SamtoolsCommandNode):
     DOCUMENTATION_URL = "https://www.htslib.org/doc/samtools-view.html"
     UPSTREAM_MANPAGE = "doc/samtools-view.1"
     UPSTREAM_SOURCE = "sam_view.c"
+    OLDER_INPUTS = {"sam": OlderInput("alignment", ("SAM", {}))}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

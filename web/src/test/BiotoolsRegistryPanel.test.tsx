@@ -56,6 +56,12 @@ describe('bio.tools generated toolbox definitions', () => {
     expect(onAddNode).not.toHaveBeenCalled();
   });
 
+  it('names the contributors of the catalogue and links its licence', async () => {
+    setup();
+    expect((await screen.findByRole('link', { name: 'bio.tools contributors' })).getAttribute('href')).toBe('https://bio.tools');
+    expect(screen.getByRole('link', { name: 'CC BY 4.0' }).getAttribute('href')).toBe('https://creativecommons.org/licenses/by/4.0/');
+  });
+
   it('offers exact linked app nodes separately from reference definitions', async () => {
     const { onAddNode, onAddGeneratedNode } = setup();
     fireEvent.click(await screen.findByRole('button', { name: 'Add FastQC' }));

@@ -62,9 +62,13 @@ def test_peak_detection_stops_before_alignment_and_exports_chrom_peaks(tmp_path:
     assert 'files <- c("/inputs/z-sample.mzML", "/inputs/a-sample.mzML")' in script
     assert "sampleData(raw_data)$bionodulo_input_index <- seq_along(files)" in script
     # centWave aborts with "Spectra are not ordered by retention time" unless
-    # spectra are RT-sorted within each file. Order by dataOrigin FIRST so files
-    # stay contiguous; a bare rtime sort would interleave samples.
-    assert "order(dataOrigin(spectra_set), rtime(spectra_set))" in script
+    # spectra are RT-sorted within each file. Keep the files in the order they
+    # were read, because samples and spectra are linked by position; sorting the
+    # names would hand the peaks of z-sample to a-sample.
+    assert "file_order <- match(dataOrigin(spectra_set), unique(dataOrigin(spectra_set)))" in script
+    assert "spectra_order <- order(file_order, rtime(spectra_set))" in script
+    assert "order(dataOrigin(spectra_set), rtime(spectra_set))" not in script
+    assert "chunkSize = 2" in script
     assert "spectra(raw_data) <- spectra_set[spectra_order]" in script
     assert "xdata <- findChromPeaks(" in script
     assert "peak_table <- as.data.frame(chromPeaks(xdata))" in script
@@ -94,13 +98,16 @@ def test_retention_script_rebinds_raw_files_and_follows_xcms_order(tmp_path: Pat
     assert "sample_storage <- raw_files[sample_identity]" in script
     assert "xdata@spectra$dataStorage <- sample_storage[spectrum_sample]" in script
     assert "unique(xdata@spectra$dataStorage)" not in script
-    assert "adjustRtime(xdata, param = ObiwarpParam(binSize = 1.0), BPPARAM = workers)" in script
+    assert "param = ObiwarpParam(binSize = 1.0)," in script
+    assert "chunkSize = chunk_size," in script
     assert 'input_sample_groups <- c("case", NA_character_)' in script
     assert "sample_groups <- input_sample_groups[sample_identity]" in script
     assert "feature_definitions <- as.data.frame(featureDefinitions(xdata))" in script
     assert "feature_values <- as.data.frame(featureValues(xdata, value = \"into\"))" in script
     assert 'c("mzmed", "mzmin", "mzmax", "rtmed", "rtmin", "rtmax")' in script
-    assert "fillChromPeaks(xdata, param = ChromPeakAreaParam(), BPPARAM = workers)" in script
+    assert (
+        "fillChromPeaks(xdata, param = ChromPeakAreaParam(), chunkSize = chunk_size, BPPARAM = workers)" in script
+    )
     assert script.index("adjustRtime(") < script.index("groupChromPeaks(")
     assert script.index("groupChromPeaks(") < script.index("fillChromPeaks(")
 

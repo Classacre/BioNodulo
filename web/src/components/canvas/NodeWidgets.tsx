@@ -1,236 +1,198 @@
-// Interactive on-node controls (buttons/toggles/sliders/selects/number/text/
-// colour), rendered INSIDE the custom node the native React Flow way: the
-// `nodrag`/`nopan` classes stop the control from dragging the node or panning
-// the canvas, and edits are written straight back to the node's params via the
-// BioNodeActions context. The node auto-sizes to fit these (React Flow measures
-// the DOM), so there's no height math here.
-import { memo, useContext, useEffect, useRef, useState } from 'react';
-import { Handle, Position, useNodeConnections } from '@xyflow/react';
-import type { InputSpec, NodeMetadata } from '../../types';
+// The parameter controls on a node's body, one ParamControl per parameter it
+// shows, rendered INSIDE the custom node the native React Flow way. Edits are
+// written straight back to the node's params via the BioNodeActions context.
+// The node auto-sizes to fit these (React Flow measures the DOM), so there's
+// no height math here.
+//
+// A node shows its parameters in layers (utils/paramVisibility): the required
+// ones and the ones set or linked, then a row "N more" that opens the rest in
+// place, and inside that "Advanced". How far a node is opened is kept on the
+// node (ui.paramsExpanded). The label column is as wide as the longest label
+// of the node, hidden rows included (held in place with no height), so
+// opening or closing a layer moves no column. While a field of the node has
+// the focus, no row
+// changes layer, so a value set back to its default does not take its row
+// away from under the user; the layers settle when the focus leaves the node.
+// Tab and Shift+Tab go round the fields of the node in the order they are
+// drawn; a field they reach out of sight is brought into sight
+// (hooks/useFieldFocusGuard).
+//
+// Every parameter that a link can set has a connection point at the start of
+// its row, shown while the node is hovered, while a link is being drawn or
+// once a link is attached. A parameter fed by a link is always shown, with its
+// label and "linked" instead of a field: the run uses the link's value, so an
+// edit there would be ignored. The stored value is kept and comes back with
+// the field when the link is removed. Zoomed out (ZoomLod) only the linked
+// parameters keep their connection point.
+import '../../styles/ux/ports.css';
+import '../../styles/ux/node-body.css';
 import {
-  formatJsonWidgetValue,
-  getInteractiveWidgetEntries,
-  isColorParam,
-  parseJsonWidgetValue,
-  parseNumericWidgetValue,
-  toHexColor,
-} from '../../utils/nodeLayout';
+  memo, useContext, useEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent,
+} from 'react';
+import { Handle, Position, useUpdateNodeInternals } from '@xyflow/react';
+import { useAtomValue } from 'jotai';
+import { useTranslation } from 'react-i18next';
+import type { InputSpec, NodeMetadata } from '../../types';
+import { gathersLinks } from '../../utils/inputLinks';
+import { takesFreeText } from '../../utils/nodeInputVisibility';
+import { isInteractiveWidgetSpec, type WidgetEntry } from '../../utils/nodeLayout';
+import { paramLabel } from '../../utils/paramLabels';
+import { drawnParams, type ParamLayers, type ParamsExpanded } from '../../utils/paramVisibility';
+import { portColorVars } from '../../utils/typeColors';
+import Icon from '../ui/Icon';
 import { BioNodeActionsContext } from './bioNodeActions';
+import ParamControl from './ParamControl';
+import { labelOnOwnRow, moveFieldFocus } from './paramField';
+import { canvasLowDetailAtom } from './ZoomLod';
 
-// Input dot beside a promoted widget: a native target <Handle> (id = param key)
-// so an edge can drive the widget's value. The widget itself stays rendered —
-// this only exposes a connection point. Fills in when an edge is attached.
-function WidgetHandle({ pKey }: { pKey: string }) {
-  const connections = useNodeConnections({ handleType: 'target', handleId: pKey });
+type Layer = keyof ParamLayers;
+const LAYERS: readonly Layer[] = ['shown', 'more', 'advanced'];
+
+// A parameter's connection point: a native target <Handle> whose id is the
+// parameter key, so an edge into it sets the parameter.
+function WidgetHandle({ pKey, spec, linked }: { pKey: string; spec: InputSpec; linked: boolean }) {
+  const type = spec.type || '';
   return (
     <Handle
       type="target"
       position={Position.Left}
       id={pKey}
-      className={`bio-handle bio-handle-in bio-widget-handle ${connections.length ? 'connected' : ''}`}
+      className={`bio-handle bio-handle-in bio-widget-handle${linked ? ' connected' : ''}`}
+      style={portColorVars(type) as CSSProperties}
+      data-port={`in:${pKey}`}
+      data-type={type}
+      data-gathers={gathersLinks(spec) ? '' : undefined}
     />
   );
 }
 
-interface WidgetRowProps {
-  nodeId: string;
-  pKey: string;
-  spec: InputSpec;
-  value: unknown;
-  optional: boolean;
-  onSet: (id: string, key: string, value: unknown, history?: boolean) => void;
+/** The layer each parameter is in. */
+function layerOf(layers: ParamLayers): Map<string, Layer> {
+  const map = new Map<string, Layer>();
+  for (const layer of LAYERS) for (const { key } of layers[layer]) map.set(key, layer);
+  return map;
 }
 
-// Continuous inputs (text/number/slider/colour) edit LOCAL state so a keystroke
-// or slider drag never rebuilds the whole workflow — the value is committed to
-// the node's params only on blur / pointer-up. Discrete inputs (checkbox/select)
-// commit immediately. This is React Flow's interactive-node pattern (local state
-// + commit) and keeps large graphs responsive.
-function WidgetRow({ nodeId, pKey, spec, value, optional, onSet }: WidgetRowProps) {
-  const label = spec.label || pKey;
-  const external = value ?? spec.default;
-  const [local, setLocal] = useState<unknown>(external);
-  const edited = useRef(false);
-  // Resync when the param changes from outside (undo/redo, collab, reset).
-  useEffect(() => { setLocal(external); edited.current = false; }, [external, value]);
-  const change = (next: unknown) => { setLocal(next); edited.current = true; };
-  const commit = (next: unknown) => {
-    // Focus/blur must not materialize omitted defaults or rewrite stored values.
-    if (!edited.current) return;
-    edited.current = false;
-    onSet(nodeId, pKey, next, true);
-  };
-
-  // Boolean -> toggle checkbox (commit immediately).
-  if (spec.type === 'BOOLEAN') {
-    if (optional && spec.default == null) {
-      return (
-        <label className="bio-widget nodrag nopan" title={spec.tooltip || label}>
-          <span className="bio-widget-label">{label}</span>
-          <select value={external == null ? '' : String(external)}
-            onChange={e => onSet(nodeId, pKey, e.target.value === '' ? undefined : e.target.value === 'true', true)}>
-            <option value="">Use tool default</option>
-            <option value="true">True</option>
-            <option value="false">False</option>
-          </select>
-        </label>
-      );
+/**
+ * The layers as drawn: while `held` (the layers when the focus came into the
+ * node), a parameter stays in the layer it was in; a linked one is always
+ * shown. Each layer keeps the catalogue's order.
+ */
+function heldLayers(
+  layers: ParamLayers, held: Map<string, Layer> | null, linked: readonly string[], meta: NodeMetadata | null,
+): ParamLayers {
+  if (!held) return layers;
+  const result: ParamLayers = { shown: [], more: [], advanced: [] };
+  let moved = false;
+  for (const layer of LAYERS) {
+    for (const entry of layers[layer]) {
+      const target = linked.includes(entry.key) ? 'shown' : held.get(entry.key) ?? layer;
+      moved ||= target !== layer;
+      result[target].push(entry);
     }
-    return (
-      <label className="bio-widget bio-widget-bool nodrag nopan" title={spec.tooltip || label}>
-        <span className="bio-widget-label">{label}</span>
-        <input
-          type="checkbox"
-          checked={Boolean(external)}
-          onChange={(e) => onSet(nodeId, pKey, e.target.checked, true)}
-        />
-      </label>
-    );
   }
-
-  // Enum / options -> select (commit immediately).
-  if (Array.isArray(spec.options) && spec.options.length > 0) {
-    return (
-      <label className="bio-widget nodrag nopan" title={spec.tooltip || label}>
-        <span className="bio-widget-label">{label}</span>
-        <select
-          className="nodrag nopan"
-          value={String(external ?? '')}
-          onChange={(e) => onSet(nodeId, pKey, e.target.value === '' && !spec.options?.includes('') ? undefined : e.target.value, true)}
-        >
-          {!spec.options.includes('') && <option value="">{optional ? 'Use tool default' : 'Choose a value'}</option>}
-          {spec.options.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
-        </select>
-      </label>
-    );
-  }
-
-  // Numeric -> slider (when display:'slider' with bounds) or number input.
-  if (spec.type === 'INT' || spec.type === 'FLOAT') {
-    const step = spec.step ?? (spec.type === 'INT' ? 1 : 0.1);
-    const num = local == null || local === '' ? NaN : Number(local);
-    const shown = Number.isFinite(num) ? num : (spec.min ?? 0);
-    const coerce = (v: string) => parseNumericWidgetValue(v, spec.type);
-    if (spec.display === 'slider' && (!optional || typeof spec.default === 'number') && typeof spec.min === 'number' && typeof spec.max === 'number') {
-      return (
-        <label className="bio-widget bio-widget-slider nodrag nopan" title={spec.tooltip || label}>
-          <span className="bio-widget-label">{label}</span>
-          <input
-            type="range"
-            className="nodrag nopan"
-            min={spec.min}
-            max={spec.max}
-            step={step}
-            value={shown}
-            onChange={(e) => change(coerce(e.target.value))}
-            onPointerUp={(e) => commit(coerce(e.currentTarget.value))}
-            onBlur={(e) => commit(coerce(e.target.value))}
-          />
-          <output className="bio-widget-value">{shown}</output>
-        </label>
-      );
-    }
-    return (
-      <label className="bio-widget nodrag nopan" title={spec.tooltip || label}>
-        <span className="bio-widget-label">{label}</span>
-        <input
-          type="number"
-          className="nodrag nopan"
-          min={spec.min}
-          max={spec.max}
-          step={step}
-          value={Number.isFinite(num) ? num : ''}
-          placeholder={optional ? 'Use tool default' : undefined}
-          onChange={(e) => change(coerce(e.target.value))}
-          onBlur={(e) => commit(coerce(e.target.value))}
-        />
-      </label>
-    );
-  }
-
-  if (spec.type === 'JSON') {
-    const text = formatJsonWidgetValue(local);
-    return (
-      <label className="bio-widget nodrag nopan" title={spec.tooltip || spec.description || label}>
-        <span className="bio-widget-label">{label}</span>
-        <textarea
-          className="nodrag nopan"
-          value={text}
-          onChange={(e) => change(e.target.value)}
-          onBlur={(e) => {
-            if (!edited.current) {
-              e.target.setCustomValidity('');
-              return;
-            }
-            try {
-              commit(optional && !e.target.value.trim() ? undefined : parseJsonWidgetValue(e.target.value));
-              e.target.setCustomValidity('');
-            } catch {
-              e.target.setCustomValidity('Enter valid JSON.');
-              e.target.reportValidity();
-            }
-          }}
-        />
-      </label>
-    );
-  }
-
-  // Colour string -> swatch picker (commit on blur).
-  if (isColorParam(pKey, spec)) {
-    return (
-      <label className="bio-widget bio-widget-color nodrag nopan" title={spec.tooltip || label}>
-        <span className="bio-widget-label">{label}</span>
-        <input
-          type="color"
-          className="nodrag nopan"
-          value={toHexColor(local)}
-          onChange={(e) => change(e.target.value)}
-          onBlur={(e) => commit(e.target.value)}
-        />
-      </label>
-    );
-  }
-
-  // Multiline strings need a textarea: text inputs strip line breaks even when
-  // the user only focuses the field. Both controls commit actual edits on blur.
-  const stringProps = {
-    className: 'nodrag nopan',
-    value: String(local ?? ''),
-    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(e.target.value),
-    onBlur: (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-      commit(optional && spec.default !== '' && e.target.value === '' ? undefined : e.target.value),
-  };
-  return (
-    <label className="bio-widget nodrag nopan" title={spec.tooltip || spec.description || label}>
-      <span className="bio-widget-label">{label}</span>
-      {spec.multiline ? <textarea {...stringProps} rows={3} /> : <input type="text" {...stringProps} />}
-    </label>
-  );
+  if (!moved) return layers;
+  // A row held in a layer it no longer belongs to takes its catalogue place there.
+  const keys = Object.keys({ ...meta?.input_types?.required, ...meta?.input_types?.optional });
+  const order = new Map(keys.map((key, index) => [key, index]));
+  const byOrder = (a: WidgetEntry, b: WidgetEntry) => (order.get(a.key) ?? 0) - (order.get(b.key) ?? 0);
+  for (const layer of LAYERS) result[layer].sort(byOrder);
+  return result;
 }
 
-function NodeWidgetsComponent({ nodeId, meta, params, promoted }: {
+function NodeWidgetsComponent({ nodeId, meta, params, linked, layers, expanded }: {
   nodeId: string;
   meta: NodeMetadata | null;
   params: Record<string, unknown>;
-  // Param keys promoted to input ports — rendered as handles, not widgets.
-  promoted?: readonly string[];
+  /** Parameter keys fed by a link. */
+  linked: readonly string[];
+  layers: ParamLayers;
+  /** How far the hidden parameters are opened (ui.paramsExpanded). */
+  expanded: ParamsExpanded | undefined;
 }) {
+  const { t } = useTranslation();
   const actions = useContext(BioNodeActionsContext);
-  const entries = getInteractiveWidgetEntries(meta, params);
-  if (entries.length === 0 || !actions) return null;
-  const promotedSet = promoted && promoted.length ? new Set(promoted) : null;
-  return (
-    <div className="bio-node-widgets">
-      {entries.map(({ key, spec }) => {
-        const isPromoted = promotedSet?.has(key) ?? false;
-        return (
-          <div className={`bio-widget-wrap ${isPromoted ? 'has-input' : ''}`} key={key}>
-            {isPromoted && <WidgetHandle pKey={key} />}
-            <WidgetRow nodeId={nodeId} pKey={key} spec={spec} value={params[key]}
-              optional={Object.prototype.hasOwnProperty.call(meta?.input_types?.optional || {}, key)} onSet={actions.setParam} />
+  const low = useAtomValue(canvasLowDetailAtom);
+  // The layers as they were when the focus came in. Opening or closing the
+  // node lays it out afresh: a parameter set while it was open is shown
+  // once it is closed, and stays there when it is opened again.
+  const [held, setHeld] = useState<{ expanded: ParamsExpanded | undefined; layers: Map<string, Layer> } | null>(null);
+  const holding = held && held.expanded === expanded ? held.layers : null;
+  const drawn = heldLayers(layers, holding, linked, meta);
+  const moreOpen = expanded !== undefined;
+  // Without "more" parameters the Advanced row is the only one, and opens with it.
+  const advancedOpen = drawn.more.length === 0 ? moreOpen : expanded === 'all';
+  const drawnKeys = drawnParams(drawn, expanded).map(entry => entry.key).join('\n');
+
+  // Rows that come, go or change places without the node changing size move
+  // connection points React Flow would not measure again by itself.
+  const updateNodeInternals = useUpdateNodeInternals();
+  const measuredKeys = useRef(drawnKeys);
+  useEffect(() => {
+    if (measuredKeys.current === drawnKeys) return;
+    measuredKeys.current = drawnKeys;
+    updateNodeInternals(nodeId);
+  }, [drawnKeys, nodeId, updateNodeInternals]);
+
+  if (!actions || (drawn.shown.length + drawn.more.length + drawn.advanced.length) === 0) return null;
+
+  const row = ({ key, spec }: WidgetEntry) => {
+    const isLinked = linked.includes(key);
+    return (
+      <div className={`bio-widget-wrap${isLinked ? ' is-linked' : ''}`} key={key} data-widget={key}>
+        {isInteractiveWidgetSpec(spec) && (!low || isLinked) && <WidgetHandle pKey={key} spec={spec} linked={isLinked} />}
+        {isLinked ? (
+          <div className="bio-widget bio-widget-linked">
+            <span className="bio-widget-label">{paramLabel(key, spec)}</span>
+            <span className="bio-linked-pill">{t('canvas.connection.linked')}</span>
           </div>
-        );
-      })}
+        ) : (
+          <ParamControl variant="node" pKey={key} spec={spec} value={params[key]}
+            optional={Object.prototype.hasOwnProperty.call(meta?.input_types?.optional || {}, key)}
+            freeText={takesFreeText(spec, meta, params)}
+            onCommit={value => actions.setParam(nodeId, key, value, true)} />
+        )}
+      </div>
+    );
+  };
+  const toggle = (id: Layer, open: boolean, text: string, next: ParamsExpanded | undefined) => (
+    <div className="bio-params-toggle-row" key={`toggle-${id}`}>
+      <button type="button" className="bio-params-toggle nodrag nopan" aria-expanded={open}
+        onClick={() => { setHeld(null); actions.setParamsExpanded(nodeId, next); }}>
+        <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} />
+        <span>{text}</span>
+      </button>
+    </div>
+  );
+  const hiddenCount = drawn.more.length + drawn.advanced.length;
+  const hidden = [...(moreOpen ? [] : drawn.more), ...(advancedOpen ? [] : drawn.advanced)]
+    .filter(({ key, spec }) => !labelOnOwnRow(key, spec));
+  const advancedNext = drawn.more.length === 0 ? (advancedOpen ? undefined : 'all') : (advancedOpen ? 'more' : 'all');
+
+  const onFocus = () => {
+    if (!holding) setHeld({ expanded, layers: layerOf(drawn) });
+  };
+  const onBlur = (event: FocusEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHeld(null);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.target instanceof Element && moveFieldFocus(event.target, event.shiftKey ? -1 : 1)) event.preventDefault();
+  };
+
+  return (
+    <div className="bio-node-widgets" onFocus={onFocus} onBlur={onBlur} onKeyDown={onKeyDown}>
+      {drawn.shown.map(row)}
+      {drawn.more.length > 0 && toggle('more', moreOpen, t('canvas.params.more', { count: hiddenCount }), moreOpen ? undefined : 'more')}
+      {moreOpen && drawn.more.map(row)}
+      {drawn.advanced.length > 0 && (drawn.more.length === 0 || moreOpen)
+        && toggle('advanced', advancedOpen, t('canvas.params.advanced', { count: drawn.advanced.length }), advancedNext)}
+      {advancedOpen && drawn.advanced.map(row)}
+      {hidden.map(({ key, spec }) => (
+        <div className="bio-widget-sizer" key={`size-${key}`} aria-hidden="true">
+          <span className="bio-widget-sizer-label">{paramLabel(key, spec)}</span>
+        </div>
+      ))}
     </div>
   );
 }

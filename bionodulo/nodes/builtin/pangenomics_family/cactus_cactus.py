@@ -29,12 +29,14 @@ class CactusGalaxyNode(PangenomicsCommandContract):
     RETURN_TYPES = ("HAL", "GFA")
     RETURN_NAMES = ("out_hal", "out_gfa")
     REQUIRED_EXECUTABLES = ["cactus", "cactus-pangenome"]
-    REQUIRED_CONDA_PACKAGES = ["cactus"]
+    # cactus-pangenome also starts vg, hal2vg, clip-vg (of the hal2vg package), gfaffix and mash.
+    REQUIRED_CONDA_PACKAGES = ["cactus", "vg", "hal2vg", "gfaffix", "mash"]
     DOCUMENTATION_URL = "https://github.com/ComparativeGenomicsToolkit/cactus"
     CITATION_DOIS = ["10.1038/s41586-020-2871-y"]
     CITATION_URLS = ["https://doi.org/10.1038/s41586-020-2871-y"]
     CITATION_TEXT = "Progressive Cactus is a multiple-genome aligner for the thousand-genome era."
     VERSION = "2.7.1+galaxy0"
+    CACHE_VERSION = "2.7.1+galaxy0-plaingfa"
     SHELL = True
 
     MODES = ["interspecies", "intraspecies"]
@@ -79,11 +81,18 @@ class CactusGalaxyNode(PangenomicsCommandContract):
             return "at least one input genome FASTA is required"
         if len(labels) != len(seqs):
             return "labels must match in_seqs length"
-        if any(not re.fullmatch(r"[0-9A-Za-z_]+", label) for label in labels):
-            return "labels may contain only letters, digits, and underscores"
         mode = cls._mode(inputs)
         if mode not in cls.MODES:
             return f"aln_mode_select must be one of: {', '.join(cls.MODES)}"
+        if mode == "intraspecies":
+            for label in labels:
+                if not re.fullmatch(r"[0-9A-Za-z_]+(\.[0-9]+)?", label):
+                    return (
+                        f"label {label!r} may contain only letters, digits, and underscores, "
+                        "and at the end a haplotype number as in HG002.1"
+                    )
+        elif any(not re.fullmatch(r"[0-9A-Za-z_]+", label) for label in labels):
+            return "labels may contain only letters, digits, and underscores"
         if mode == "interspecies" and not str(inputs.get("in_tree", "")).strip():
             return "in_tree is required for interspecies mode"
         if mode == "intraspecies":
@@ -130,6 +139,8 @@ class CactusGalaxyNode(PangenomicsCommandContract):
         cmd = ["mkdir", "-p", out_dir, "&&"]
         if mode == "interspecies":
             cmd.extend(["cat", str(inputs.get("in_tree", "")), ">", seqfile, "&&"])
+            # The tree needs a line of its own; Cactus skips empty lines.
+            cmd.extend(["printf", "\n", ">>", seqfile, "&&"])
         else:
             cmd.extend(["rm", "-f", seqfile, "&&", "touch", seqfile, "&&"])
 
@@ -171,6 +182,12 @@ class CactusGalaxyNode(PangenomicsCommandContract):
                     "alignment",
                     "jobStore",
                     "seqfile.txt",
+                    "&&",
+                    "gzip",
+                    "-dc",
+                    "alignment.gfa.gz",
+                    ">",
+                    "alignment.gfa",
                 ]
             )
         else:
@@ -198,7 +215,7 @@ class CactusGalaxyNode(PangenomicsCommandContract):
         node_out.mkdir(parents=True, exist_ok=True)
         outputs = [node_out / "alignment.full.hal"]
         if cls._mode(inputs) == "intraspecies":
-            outputs.append(node_out / "alignment.gfa.gz")
+            outputs.append(node_out / "alignment.gfa")
         return outputs
 
     @classmethod
@@ -206,7 +223,7 @@ class CactusGalaxyNode(PangenomicsCommandContract):
         return {
             "required": {
                 "in_seqs": ("FASTA_LIST", {"multiple": True, "description": "Input genome FASTA or FASTA.GZ files"}),
-                "labels": ("STRING_LIST", {"multiple": True, "description": "Genome labels matching the input FASTA order"}),
+                "labels": ("STRING_LIST", {"multiple": True, "description": "Genome labels matching the input FASTA order; in intraspecies mode the haplotypes of one sample are HG002.1 and HG002.2"}),
             },
             "optional": {
                 "aln_mode_select": (

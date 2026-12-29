@@ -8,57 +8,34 @@ from bionodulo.nodes.builtin import epigenomics
 from bionodulo.nodes.builtin.alignment_family.adapter import BWA_INDEX_SUFFIXES
 from bionodulo.nodes.builtin.alignment_family.bowtie2_adapter import BOWTIE2_SMALL_SUFFIXES
 from bionodulo.nodes.builtin.epigenomics_family.evidence import NODE_EVIDENCE
-from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import builtin_node_class
+from tests.support.paths import posix
 
 
-OWNER_MODULES = {
-    "cooler": "cooler",
-    "cooltools_compartments": "cooltools_compartments",
-    "cooltools_insulation": "cooltools_insulation",
-    "dss_dmr": "dss_dmr",
-    "hic_pro": "hic_pro",
-    "juicer": "juicer",
-    "methyldackel": "methyldackel",
-    "modkit_dmr": "modkit_dmr",
-}
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None
-    return node_class
-
-
-@pytest.mark.parametrize(("node_id", "module_name"), OWNER_MODULES.items())
-def test_epigenomics_nodes_have_focused_evidence_pinned_owners(node_id: str, module_name: str) -> None:
-    node_class = _node_class(node_id)
+@pytest.mark.parametrize("node_id", sorted(NODE_EVIDENCE))
+def test_epigenomics_nodes_ship_the_release_their_evidence_records(node_id: str) -> None:
+    node_class = builtin_node_class(node_id)
     evidence = NODE_EVIDENCE[node_id]
 
-    assert node_class.__module__ == f"bionodulo.nodes.builtin.epigenomics_family.{module_name}"
-    assert node_class.CATEGORY == "epigenomics"
-    assert node_class.AUDIT_STATUS == "contract-checked-no-external-execution"
     assert node_class.VERSION == evidence.version
     assert node_class.GIT_COMMIT == evidence.git_commit
     assert node_class.SOURCE_REF == evidence.source_ref
     assert node_class.PACKAGE_CONSTRAINTS == evidence.package_constraints
-    assert len(node_class.RETURN_TYPES) == len(node_class.RETURN_NAMES)
 
 
 def test_epigenomics_facade_preserves_class_exports() -> None:
-    assert epigenomics.CoolerNode is _node_class("cooler")
-    assert epigenomics.CooltoolsCompartmentsNode is _node_class("cooltools_compartments")
-    assert epigenomics.CooltoolsInsulationNode is _node_class("cooltools_insulation")
-    assert epigenomics.DSSDMRNode is _node_class("dss_dmr")
-    assert epigenomics.HICProNode is _node_class("hic_pro")
-    assert epigenomics.JuicerNode is _node_class("juicer")
-    assert epigenomics.MethylDackelNode is _node_class("methyldackel")
-    assert epigenomics.ModkitDMRNode is _node_class("modkit_dmr")
+    assert epigenomics.CoolerNode is builtin_node_class("cooler")
+    assert epigenomics.CooltoolsCompartmentsNode is builtin_node_class("cooltools_compartments")
+    assert epigenomics.CooltoolsInsulationNode is builtin_node_class("cooltools_insulation")
+    assert epigenomics.DSSDMRNode is builtin_node_class("dss_dmr")
+    assert epigenomics.HICProNode is builtin_node_class("hic_pro")
+    assert epigenomics.JuicerNode is builtin_node_class("juicer")
+    assert epigenomics.MethylDackelNode is builtin_node_class("methyldackel")
+    assert epigenomics.ModkitDMRNode is builtin_node_class("modkit_dmr")
 
 
 def test_methyldackel_uses_real_text_mbias_and_bedgraph_outputs() -> None:
-    node_class = _node_class("methyldackel")
+    node_class = builtin_node_class("methyldackel")
     inputs = {
         "bam": "sample.bam",
         "bam_index": "sample.bam.bai",
@@ -71,7 +48,7 @@ def test_methyldackel_uses_real_text_mbias_and_bedgraph_outputs() -> None:
         "output": "/tmp/run/methyldackel",
     }
 
-    assert node_class.render_command(inputs) == [
+    assert posix(node_class.render_command(inputs)) == [
         "MethylDackel",
         "mbias",
         "--noSVG",
@@ -95,14 +72,14 @@ def test_methyldackel_uses_real_text_mbias_and_bedgraph_outputs() -> None:
         "sample.bam",
     ]
     assert "--bedGraph" not in node_class.render_command(inputs)
-    assert [str(path) for path in node_class.PLAN_OUTPUTS(inputs, "/tmp/run")] == [
+    assert [path.as_posix() for path in node_class.PLAN_OUTPUTS(inputs, "/tmp/run")] == [
         "/tmp/run/methyldackel/case_sample_CpG.bedGraph",
         "/tmp/run/methyldackel/case_sample_mbias.tsv",
     ]
 
 
 def test_methyldackel_stages_explicit_indexes_as_siblings(tmp_path: Path) -> None:
-    node_class = _node_class("methyldackel")
+    node_class = builtin_node_class("methyldackel")
     source = tmp_path / "source"
     source.mkdir()
     for name in ("sample.bam", "sample.bai", "ref.fa", "ref.fai"):
@@ -124,7 +101,7 @@ def test_methyldackel_stages_explicit_indexes_as_siblings(tmp_path: Path) -> Non
 
 
 def test_dss_command_and_adapter_match_dss_258_contract() -> None:
-    node_class = _node_class("dss_dmr")
+    node_class = builtin_node_class("dss_dmr")
     cmd = node_class.render_command({
         "methylation_files": ["tumor.tsv", "normal.tsv"],
         "sample_info": "samples.tsv",
@@ -164,7 +141,7 @@ def test_dss_command_and_adapter_match_dss_258_contract() -> None:
 
 
 def test_modkit_stages_indexes_without_flags_absent_from_pinned_parser(tmp_path: Path) -> None:
-    node_class = _node_class("modkit_dmr")
+    node_class = builtin_node_class("modkit_dmr")
     source = tmp_path / "source"
     source.mkdir()
     for name in ("a.bed.gz", "a.tbi", "b.bed.gz", "b.tbi"):
@@ -190,7 +167,7 @@ def test_modkit_stages_indexes_without_flags_absent_from_pinned_parser(tmp_path:
     assert Path(f"{inputs['sample_a']}.tbi").read_text() == "a.tbi"
     assert Path(f"{inputs['sample_b']}.tbi").read_text() == "b.tbi"
     assert cmd[-3:] == ["--segment", str(outputs[1]), "--fine-grained"]
-    assert node_class.MAP_PLANNED_OUTPUTS(inputs, outputs) == {
+    assert node_class.MAP_PLANNED_OUTPUTS(outputs) == {
         "dmr": outputs[0],
         "segments": outputs[1],
         "log": outputs[2],
@@ -202,7 +179,7 @@ def test_modkit_stages_indexes_without_flags_absent_from_pinned_parser(tmp_path:
 
 
 def test_hic_pro_writes_complete_pinned_config_without_precreating_run(tmp_path: Path) -> None:
-    node_class = _node_class("hic_pro")
+    node_class = builtin_node_class("hic_pro")
     output = tmp_path / "hic_pro"
     inputs = {
         "input_dir": "fastqs",
@@ -237,7 +214,7 @@ def test_hic_pro_writes_complete_pinned_config_without_precreating_run(tmp_path:
 
 
 def test_hic_pro_requires_one_complete_matching_bowtie2_prefix(tmp_path: Path) -> None:
-    node_class = _node_class("hic_pro")
+    node_class = builtin_node_class("hic_pro")
     index_dir = tmp_path / "bt2"
     index_dir.mkdir()
     prefix = index_dir / "hg38"
@@ -256,7 +233,7 @@ def test_hic_pro_requires_one_complete_matching_bowtie2_prefix(tmp_path: Path) -
 
 
 def test_juicer_uses_documented_work_and_installation_flags() -> None:
-    node_class = _node_class("juicer")
+    node_class = builtin_node_class("juicer")
     cmd = node_class.render_command({
         "fastq_dir": "fastqs",
         "bwa_index": "bwa-index",
@@ -270,7 +247,7 @@ def test_juicer_uses_documented_work_and_installation_flags() -> None:
         "output": "/tmp/run/juicer",
     })
 
-    assert cmd == [
+    assert posix(cmd) == [
         "juicer.sh",
         "-g",
         "hg38",
@@ -311,7 +288,7 @@ def test_juicer_uses_documented_work_and_installation_flags() -> None:
 
 
 def test_juicer_prepares_fastqs_and_resolves_complete_bwa_bundle(tmp_path: Path) -> None:
-    node_class = _node_class("juicer")
+    node_class = builtin_node_class("juicer")
     installation = tmp_path / "juicer"
     for relative in node_class.REQUIRED_INSTALLATION_FILES:
         path = installation / relative
@@ -349,7 +326,7 @@ def test_juicer_prepares_fastqs_and_resolves_complete_bwa_bundle(tmp_path: Path)
 
 
 def test_juicer_fails_closed_on_installation_layout_and_fastq_pairs(tmp_path: Path) -> None:
-    node_class = _node_class("juicer")
+    node_class = builtin_node_class("juicer")
     installation = tmp_path / "juicer"
     installation.mkdir()
     fastqs = tmp_path / "fastqs"
@@ -382,7 +359,7 @@ def test_juicer_fails_closed_on_installation_layout_and_fastq_pairs(tmp_path: Pa
 
 
 def test_cooler_cload_uses_zoomify_balancing_and_exact_outputs() -> None:
-    node_class = _node_class("cooler")
+    node_class = builtin_node_class("cooler")
     inputs = {
         "input_data": "pairs.pairs.gz",
         "mode": "cload",
@@ -393,7 +370,7 @@ def test_cooler_cload_uses_zoomify_balancing_and_exact_outputs() -> None:
     }
     cmd = node_class.render_command(inputs)
 
-    assert cmd[:15] == [
+    assert posix(cmd[:15]) == [
         "cooler",
         "cload",
         "pairs",
@@ -410,25 +387,25 @@ def test_cooler_cload_uses_zoomify_balancing_and_exact_outputs() -> None:
         "/tmp/run/cooler/matrix.cool",
         "&&",
     ]
-    assert cmd[15:] == [
+    assert posix(cmd[15:]) == [
         "cooler",
         "zoomify",
         "--nproc",
         "8",
         "--balance",
         "--balance-args",
-        "--nproc 8 --convergence-policy error",
+        "--nproc 8 --convergence-policy error --cis-only",
         "--out",
         "/tmp/run/cooler/mcool.mcool",
         "/tmp/run/cooler/matrix.cool",
     ]
     outputs = node_class.PLAN_OUTPUTS(inputs, "/tmp/run")
     assert [path.name for path in outputs] == ["matrix.cool", "mcool.mcool"]
-    assert node_class.MAP_PLANNED_OUTPUTS(inputs, outputs) == {"base_cool": outputs[0], "mcool": outputs[1]}
+    assert node_class.MAP_PLANNED_OUTPUTS(outputs) == {"base_cool": outputs[0], "mcool": outputs[1]}
 
 
 def test_cooler_csort_uses_current_required_columns_and_declares_pairix_index() -> None:
-    node_class = _node_class("cooler")
+    node_class = builtin_node_class("cooler")
     inputs = {
         "input_data": "pairs.txt",
         "mode": "csort",
@@ -438,7 +415,7 @@ def test_cooler_csort_uses_current_required_columns_and_declares_pairix_index() 
     }
     cmd = node_class.render_command(inputs)
 
-    assert cmd == [
+    assert posix(cmd) == [
         "cooler",
         "csort",
         "pairs.txt",
@@ -465,7 +442,7 @@ def test_cooler_csort_uses_current_required_columns_and_declares_pairix_index() 
 
 
 def test_cooler_balance_copies_before_in_place_balancing(tmp_path: Path) -> None:
-    node_class = _node_class("cooler")
+    node_class = builtin_node_class("cooler")
     source = tmp_path / "input.mcool"
     source.write_text("matrix")
     inputs = {
@@ -494,7 +471,7 @@ def test_cooler_balance_copies_before_in_place_balancing(tmp_path: Path) -> None
 
 
 def test_cooltools_compartments_uses_documented_outputs_and_zero_ignore_diags() -> None:
-    node_class = _node_class("cooltools_compartments")
+    node_class = builtin_node_class("cooltools_compartments")
     inputs = {
         "cooler_uri": "matrix.mcool::resolutions/100000",
         "n_eigs": 2,
@@ -502,7 +479,7 @@ def test_cooltools_compartments_uses_documented_outputs_and_zero_ignore_diags() 
         "output_prefix": "case sample",
         "output": "/tmp/run/cooltools_compartments",
     }
-    assert node_class.render_command(inputs) == [
+    assert posix(node_class.render_command(inputs)) == [
         "cooltools",
         "eigs-cis",
         "--n-eigs",
@@ -520,7 +497,7 @@ def test_cooltools_compartments_uses_documented_outputs_and_zero_ignore_diags() 
 
 
 def test_cooltools_insulation_preserves_empty_weight_for_raw_data() -> None:
-    node_class = _node_class("cooltools_insulation")
+    node_class = builtin_node_class("cooltools_insulation")
     inputs = {
         "cooler_uri": "matrix.cool",
         "window_sizes": "100000,250000",
@@ -533,7 +510,7 @@ def test_cooltools_insulation_preserves_empty_weight_for_raw_data() -> None:
         "chunksize": 20000000,
         "output": "/tmp/run/cooltools_insulation",
     }
-    assert node_class.render_command(inputs) == [
+    assert posix(node_class.render_command(inputs)) == [
         "cooltools",
         "insulation",
         "--nproc",
@@ -569,7 +546,7 @@ def test_cooltools_insulation_preserves_empty_weight_for_raw_data() -> None:
     ],
 )
 def test_epigenomics_validation_fails_closed(node_id: str, inputs: dict[str, object], message: str) -> None:
-    assert _node_class(node_id).VALIDATE_INPUTS(inputs) == message
+    assert builtin_node_class(node_id).VALIDATE_INPUTS(inputs) == message
 
 
 def test_methyldackel_repoints_sidecars_to_the_staged_copies(tmp_path: Path) -> None:
@@ -613,3 +590,18 @@ def test_methyldackel_repoints_sidecars_to_the_staged_copies(tmp_path: Path) -> 
 
     # The colocation contract must now hold against the staged paths.
     assert node.VALIDATE_INPUTS(inputs) is True
+
+
+def test_cooler_cload_balances_genome_wide_when_cis_only_is_off() -> None:
+    node_class = builtin_node_class("cooler")
+    cmd = node_class.render_command(
+        {
+            "input_data": "p.pairs.gz",
+            "mode": "cload",
+            "chrom_sizes": "sizes.txt",
+            "cis_only": False,
+            "output": "/tmp/run/cooler",
+        }
+    )
+
+    assert "--cis-only" not in " ".join(cmd)

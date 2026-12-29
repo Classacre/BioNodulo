@@ -1,4 +1,3 @@
-import ctypes
 import errno
 import fnmatch
 import hashlib
@@ -13,14 +12,22 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Annotated, Any, BinaryIO, Final, Literal, Self, TypeAlias, cast
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from bionodulo.nodes.contract.artifacts import (
     ArtifactContainer,
     ArtifactId,
     Cardinality,
-    _StrictFrozenModel,
+    StrictFrozenModel,
 )
+
+
+class _CheckedFrozenModel(StrictFrozenModel):
+    # The collector works on files a tool wrote and validates every spec and
+    # collected record it is handed again, so an instance made around the
+    # validators cannot steer it. These models are small, so unlike the rest of
+    # the contract they keep being validated wherever an instance is passed in.
+    model_config = ConfigDict(revalidate_instances="always")
 
 
 MAX_OUTPUT_SPECS: Final = 1_024
@@ -101,7 +108,7 @@ def _validate_relative_path(value: str, *, pattern: bool) -> str:
     return value
 
 
-class ExactCollector(_StrictFrozenModel):
+class ExactCollector(_CheckedFrozenModel):
     kind: Literal["exact"] = "exact"
     relative_path: str
 
@@ -111,7 +118,7 @@ class ExactCollector(_StrictFrozenModel):
         return _validate_relative_path(value, pattern=False)
 
 
-class GlobCollector(_StrictFrozenModel):
+class GlobCollector(_CheckedFrozenModel):
     kind: Literal["glob"] = "glob"
     pattern: str
     minimum: _GlobBound
@@ -131,7 +138,7 @@ class GlobCollector(_StrictFrozenModel):
         return self
 
 
-class StdoutCollector(_StrictFrozenModel):
+class StdoutCollector(_CheckedFrozenModel):
     kind: Literal["stdout"] = "stdout"
     relative_path: str
     maximum_bytes: _StdoutBound = _DEFAULT_STDOUT_BYTES
@@ -142,7 +149,7 @@ class StdoutCollector(_StrictFrozenModel):
         return _validate_relative_path(value, pattern=False)
 
 
-class DirectoryCollector(_StrictFrozenModel):
+class DirectoryCollector(_CheckedFrozenModel):
     kind: Literal["directory"] = "directory"
     relative_path: str
     maximum_entries: _DirectoryBound = _DEFAULT_DIRECTORY_ENTRIES
@@ -159,7 +166,7 @@ NonConditionalOutputCollector = Annotated[
 ]
 
 
-class ConditionalCollector(_StrictFrozenModel):
+class ConditionalCollector(_CheckedFrozenModel):
     kind: Literal["conditional"] = "conditional"
     condition_key: ArtifactId
     expected_value: _ConditionValue
@@ -179,12 +186,12 @@ OutputCollector = Annotated[
 ]
 
 
-class Utf8TextValidator(_StrictFrozenModel):
+class Utf8TextValidator(_CheckedFrozenModel):
     kind: Literal["utf8_text"] = "utf8_text"
     maximum_bytes: _ContentBound = _DEFAULT_CONTENT_BYTES
 
 
-class JsonValidator(_StrictFrozenModel):
+class JsonValidator(_CheckedFrozenModel):
     kind: Literal["json"] = "json"
     maximum_bytes: _ContentBound = _DEFAULT_CONTENT_BYTES
 
@@ -204,7 +211,7 @@ def _collector_container(collector: OutputCollector) -> ArtifactContainer:
     return ArtifactContainer.FILE
 
 
-class OutputSpec(_StrictFrozenModel):
+class OutputSpec(_CheckedFrozenModel):
     port_id: ArtifactId
     artifact_type: ArtifactId
     cardinality: Cardinality = Cardinality.ONE
@@ -243,7 +250,7 @@ class OutputSpec(_StrictFrozenModel):
         return self
 
 
-class ObjectIdentity(_StrictFrozenModel):
+class ObjectIdentity(_CheckedFrozenModel):
     device: _NonnegativeInt
     inode: _NonnegativeInt
     mode: _NonnegativeInt
@@ -252,7 +259,7 @@ class ObjectIdentity(_StrictFrozenModel):
     changed_time_ns: _NonnegativeInt
 
 
-class CollectedTreeEntry(_StrictFrozenModel):
+class CollectedTreeEntry(_CheckedFrozenModel):
     relative_path: str
     container: ArtifactContainer
     identity: ObjectIdentity
@@ -275,7 +282,7 @@ class CollectedTreeEntry(_StrictFrozenModel):
         return self
 
 
-class CollectedArtifact(_StrictFrozenModel):
+class CollectedArtifact(_CheckedFrozenModel):
     relative_path: str
     container: ArtifactContainer
     identity: ObjectIdentity
@@ -320,7 +327,7 @@ class CollectedArtifact(_StrictFrozenModel):
         root_fd = _open_root(root)
         captured: _CapturedObject | None = None
         try:
-            if not _same_root_identity(_identity_from_stat(os.fstat(root_fd)), self.root_identity):
+            if _identity_from_stat(os.fstat(root_fd)) != self.root_identity:
                 raise OutputIdentityError("collected output root changed")
             try:
                 captured = _open_existing_artifact(
@@ -366,7 +373,7 @@ class CollectedArtifact(_StrictFrozenModel):
         opened: BinaryIO | None = None
         primary_error = False
         try:
-            if not _same_root_identity(_identity_from_stat(os.fstat(root_fd)), self.root_identity):
+            if _identity_from_stat(os.fstat(root_fd)) != self.root_identity:
                 raise OutputIdentityError("collected output root changed")
             try:
                 captured = _open_existing_artifact(
@@ -434,7 +441,7 @@ class CollectedArtifact(_StrictFrozenModel):
         return data
 
 
-class CollectedOutput(_StrictFrozenModel):
+class CollectedOutput(_CheckedFrozenModel):
     port_id: ArtifactId
     artifact_type: ArtifactId
     cardinality: Cardinality
@@ -458,7 +465,7 @@ class CollectedOutput(_StrictFrozenModel):
         return self.artifacts[0] if self.artifacts else None
 
 
-class CollectedOutputs(_StrictFrozenModel, Mapping[str, object]):
+class CollectedOutputs(_CheckedFrozenModel, Mapping[str, object]):
     manifest_schema_version: int | None = None
     outputs: tuple[CollectedOutput, ...]
 
@@ -532,6 +539,19 @@ class _OpenedChild:
     mutation_watch: _DirectoryMutationWatch | None
 
 
+# The descriptor-relative capture path below is POSIX-only. Windows carries none of
+# these flags, so name them once per platform instead of reading them off ``os`` at
+# every call: _require_descriptor_primitives still refuses the platform, with the
+# message a caller expects, before any of these values reaches os.open.
+if sys.platform == "win32":
+    _O_CLOEXEC = _O_DIRECTORY = _O_NOFOLLOW = _O_NONBLOCK = 0
+else:
+    _O_CLOEXEC = os.O_CLOEXEC
+    _O_DIRECTORY = os.O_DIRECTORY
+    _O_NOFOLLOW = os.O_NOFOLLOW
+    _O_NONBLOCK = os.O_NONBLOCK
+
+
 def _require_descriptor_primitives() -> None:
     required_flags = ("O_CLOEXEC", "O_DIRECTORY", "O_EXCL", "O_NOFOLLOW", "O_NONBLOCK")
     if any(not hasattr(os, flag) for flag in required_flags):
@@ -553,7 +573,7 @@ def _open_root(root: str | os.PathLike[str]) -> int:
     components = () if root_path == "/" else tuple(root_path.split("/")[1:])
     if any(component in ("", ".", "..") for component in components):
         raise OutputRootError("output root must be an existing absolute non-symlink directory")
-    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
+    flags = os.O_RDONLY | _O_CLOEXEC | _O_DIRECTORY | _O_NOFOLLOW
     try:
         root_fd = os.open("/", flags)
     except OSError as error:
@@ -582,10 +602,6 @@ def _identity_from_stat(value: os.stat_result) -> ObjectIdentity:
         modified_time_ns=value.st_mtime_ns,
         changed_time_ns=value.st_ctime_ns,
     )
-
-
-def _same_root_identity(left: ObjectIdentity, right: ObjectIdentity) -> bool:
-    return left == right
 
 
 def _kind_name(mode: int) -> str:
@@ -630,6 +646,8 @@ def _watch_directory_mutations(fd: int) -> _DirectoryMutationWatch | None:
 
     if not sys.platform.startswith("linux"):
         return None
+    import ctypes
+
     watch_fd = -1
     try:
         library = ctypes.CDLL(None, use_errno=True)
@@ -695,7 +713,7 @@ def _open_parent(
     current_fd = os.dup(root_fd)
     try:
         for index, component in enumerate(components[:-1]):
-            flags = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
+            flags = os.O_RDONLY | _O_CLOEXEC | _O_DIRECTORY | _O_NOFOLLOW
             try:
                 next_fd = os.open(component, flags, dir_fd=current_fd)
             except FileNotFoundError:
@@ -727,7 +745,7 @@ def _open_child(
     port_id: str,
     relative_path: str,
 ) -> _OpenedChild | None:
-    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
+    flags = os.O_RDONLY | _O_CLOEXEC | _O_NOFOLLOW | _O_NONBLOCK
     try:
         child_fd = os.open(name, flags, dir_fd=parent_fd)
     except FileNotFoundError:
@@ -1136,7 +1154,7 @@ def _create_stdout_artifact(
                 collector.relative_path,
                 "platform does not support safe anonymous stdout staging",
             )
-        flags = os.O_RDWR | os.O_CLOEXEC | os.O_TMPFILE
+        flags = os.O_RDWR | _O_CLOEXEC | os.O_TMPFILE
         try:
             artifact_fd = os.open(".", flags, 0o600, dir_fd=parent_fd)
         except OSError as error:
@@ -1171,6 +1189,8 @@ def _create_stdout_artifact(
 
 
 def _link_anonymous_file(source_fd: int, parent_fd: int, name: str) -> None:
+    import ctypes
+
     try:
         library = ctypes.CDLL(None, use_errno=True)
         linkat = library.linkat
@@ -1337,14 +1357,14 @@ def _validate_count(
     count = len(artifacts)
     if spec.cardinality is Cardinality.ONE and count != 1:
         if count == 0 and not isinstance(spec.collector, GlobCollector):
-            path = _collector_relative_path(spec.collector)
+            path = _collector_label(spec.collector)
             raise MissingOutputError(f"output port '{spec.port_id}' path '{path}': missing required output")
         raise _path_error(spec.port_id, _collector_label(spec.collector), "cardinality requires exactly one artifact")
     if spec.cardinality is Cardinality.OPTIONAL_ONE and count > 1:
         raise _path_error(spec.port_id, _collector_label(spec.collector), "cardinality permits at most one artifact")
     if spec.cardinality is Cardinality.NONEMPTY_MANY and count == 0:
         if not isinstance(spec.collector, GlobCollector):
-            path = _collector_relative_path(spec.collector)
+            path = _collector_label(spec.collector)
             raise MissingOutputError(f"output port '{spec.port_id}' path '{path}': missing required output")
         raise _path_error(spec.port_id, _collector_label(spec.collector), "cardinality requires at least one artifact")
 
@@ -1362,10 +1382,6 @@ def _collector_label(collector: OutputCollector) -> str:
     if isinstance(concrete, GlobCollector):
         return concrete.pattern
     return concrete.relative_path
-
-
-def _collector_relative_path(collector: OutputCollector) -> str:
-    return _collector_label(collector)
 
 
 def _path_matches_glob_pattern(relative_path: str, pattern: str) -> bool:

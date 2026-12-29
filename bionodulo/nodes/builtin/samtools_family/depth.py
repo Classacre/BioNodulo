@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.table_columns import UnpacksTablesNode
+
 from .adapter import (
     SamtoolsCommandNode,
     GALAXY_ALIAS,
@@ -17,10 +19,11 @@ from .adapter import (
 )
 
 
-class SamtoolsDepthNode(SamtoolsCommandNode):
+class SamtoolsDepthNode(UnpacksTablesNode, SamtoolsCommandNode):
     """Compute per-position read depth across one or more BAM files."""
 
     NODE_ID = "samtools_depth"
+    PACKED_TABLES = ("input_bed",)
     DISPLAY_NAME = "Samtools Depth"
     REQUIRED_CONDA_PACKAGES = ["samtools"]
     CATEGORY = "samtools"
@@ -34,6 +37,7 @@ class SamtoolsDepthNode(SamtoolsCommandNode):
     CITATION_URLS = SAMTOOLS_CITATION_URLS
     CITATION_TEXT = SAMTOOLS_CITATION_TEXT
     VERSION = "1.23.1"
+    CACHE_VERSION = "1.23.1-columns"
     OUTPUT_FILENAMES = ("depth.tsv",)
     STDOUT_OUTPUT_INDEX = 0
     UPSTREAM_MANPAGE = "doc/samtools-depth.1"
@@ -71,7 +75,9 @@ class SamtoolsDepthNode(SamtoolsCommandNode):
         if inputs.get("header"):
             cmd.append("-H")
         bams = _as_list(inputs.get("input_bams", inputs.get("bam")))
-        indexes = _as_list(inputs.get("bam_indexes"))
+        # samtools loads an index only for a region, and with -X its header names
+        # the columns after the index files.
+        indexes = _as_list(inputs.get("bam_indexes")) if inputs.get("region") else []
         if indexes:
             cmd.append("-X")
         cmd.extend(bams)
@@ -105,7 +111,19 @@ class SamtoolsDepthNode(SamtoolsCommandNode):
                 ),
                 "all": (
                     "STRING",
-                    {"default": "", "options": ["", "-a", "-aa"], "description": "Emit zero-depth positions"},
+                    {
+                        "default": "",
+                        "options": ["", "-a", "-aa"],
+                        "option_labels": {
+                            "": "Only positions with reads",
+                            "-a": "Also positions without reads",
+                            "-aa": "Also sequences without any read",
+                        },
+                        "description": (
+                            "Which positions are written. Take -a or -aa to work out a mean depth: otherwise "
+                            "positions without reads are missing and the mean is too high"
+                        ),
+                    },
                 ),
                 "region": ("STRING", {"default": "", "description": "Manual region such as chr1:100-200"}),
                 "input_bed": ("BED", {"description": "BED regions to restrict depth calculation"}),
@@ -150,7 +168,13 @@ class SamtoolsDepthNode(SamtoolsCommandNode):
                     "BOOLEAN",
                     {"default": False, "description": "Count only one read in overlapping pairs"},
                 ),
-                "header": ("BOOLEAN", {"default": False, "description": "Print a file header"}),
+                "header": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Print a file header. With a region, its columns are named after the index files",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

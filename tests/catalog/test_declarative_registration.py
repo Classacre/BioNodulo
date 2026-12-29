@@ -128,3 +128,57 @@ def test_cli_rejects_ambiguous_yaml_without_writing_catalog(tmp_path, capsys):
     assert error.value.code == 2
     assert "duplicate mapping key" in capsys.readouterr().err
     assert not output.exists()
+
+
+def _legacy_catalog(path, specs, **retired):
+    """A catalog as import_cwl wrote it while node contracts still had the retired fields."""
+
+    entries = []
+    for item in specs:
+        entry = item.model_dump(mode="json")
+        entry.update({"evidence": None, "retained_evidence": None, "maturity": None, "secrets": []})
+        entry.update(retired)
+        entries.append(entry)
+    path.write_text(json.dumps({"schema_version": 1, "specs": entries}))
+    return path
+
+
+def test_registry_loads_a_catalog_written_before_the_retired_fields_were_removed(tmp_path):
+    candidate = spec()
+    path = _legacy_catalog(tmp_path / "catalog.json", [candidate])
+    registry = NodeRegistry.create_isolated()
+
+    assert registry.load_declarative_catalog(path, allow_unverified=True) == 1
+    metadata = registry.object_info()[candidate.identity.machine_id]
+    assert metadata["declarative_runtime"]["contract_digest"] == candidate.contract_digest()
+
+
+def test_registry_refuses_a_catalog_entry_that_sets_a_retired_field(tmp_path):
+    path = _legacy_catalog(
+        tmp_path / "catalog.json",
+        [spec()],
+        secrets=[{"secret_id": "token", "environment_variable": "TOKEN", "required": True}],
+    )
+    registry = NodeRegistry.create_isolated()
+
+    with pytest.raises(ValueError, match="sets 'secrets'"):
+        registry.load_declarative_catalog(path, allow_unverified=True)
+    assert registry.get("descriptor_echo") is None
+
+
+def test_cli_append_rewrites_an_older_catalog_without_the_retired_fields(tmp_path):
+    first = spec("first_import")
+    output = _legacy_catalog(tmp_path / "catalog.json", [first])
+    source = tmp_path / "source.cwl"
+    source.write_text(json.dumps(descriptor()))
+    locked = tmp_path / "environment.json"
+    locked.write_text(environment().model_dump_json())
+
+    assert main([str(source), "--environment", str(locked), "--tool-id", "coreutils", "--tool-version", "9.5",
+                 "--output", str(output), "--node-id", "second_import", "--append"]) == 0
+    entries = json.loads(output.read_bytes())["specs"]
+    assert [entry["identity"]["machine_id"] for entry in entries] == ["first_import", "second_import"]
+    assert all(not {"evidence", "retained_evidence", "maturity", "secrets"} & set(entry) for entry in entries)
+    registry = NodeRegistry.create_isolated()
+    assert registry.load_declarative_catalog(output, allow_unverified=True) == 2
+    assert registry.object_info()["first_import"]["declarative_runtime"]["contract_digest"] == first.contract_digest()

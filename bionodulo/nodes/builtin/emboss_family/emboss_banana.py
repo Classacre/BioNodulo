@@ -9,6 +9,7 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
@@ -22,12 +23,13 @@ class EmbossBananaNode(EmbossBase):
     CATEGORY = "emboss"
     DESCRIPTION = 'Plot bending and curvature data for B-DNA'
     SEARCH_ALIASES = ["emboss", 'banana']
-    RETURN_TYPES = ('FILE',)
-    RETURN_NAMES = ('outfile',)
-    OUTPUT_FILENAMES = ('outfile.out',)
+    RETURN_TYPES = ('FILE', 'FILE', 'DIRECTORY')
+    RETURN_NAMES = ('outfile', 'graph', 'graph_pages')
+    OUTPUT_FILENAMES = ('outfile.out', 'graph.1.png', 'graph_pages')
     REQUIRED_EXECUTABLES = ['banana']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-graph'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/banana.html"
     PATH_INPUTS = ('sequence', 'anglesfile')
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -46,24 +48,39 @@ class EmbossBananaNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "residuesperline": ('INT', {'default': 50, 'description': 'Number of residues to be displayed on each line'}),
+                "residuesperline": ('INT', {'default': 50, 'description': 'Number of residues to be displayed on each line. Changes the plot only'}),
                 'anglesfile': ("FILE", {"description": 'DNA base trimer roll angles data file'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
 
     @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        """The files that must be there. One the settings may leave out, such as a plot, is not."""
+        return [path for path in outputs if path.name not in ('graph.1.png', 'graph_pages')]
+
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put every page the program drew into ``graph_pages``."""
+        folder = next(path for path in outputs if path.name == "graph_pages")
+        for page in folder.parent.glob("graph.*.png"):
+            folder.mkdir(exist_ok=True)
+            (folder / page.name).write_bytes(page.read_bytes())
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['banana']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = 'graph'
         # A stdout-only program has no output qualifier at all; its planned file
         # is filled by the executor's stdout capture instead.
-        declared: list[str] = [] if False else list(['outfile'])
+        declared: list[str] = [] if False else list(['outfile', 'graph'])
         for index, flag in enumerate(declared):
             if flag == graph_flag:
                 command.extend([f"-{flag}", "png", "-goutfile", str(output_dir / flag)])

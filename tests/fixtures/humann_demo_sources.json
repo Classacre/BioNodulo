@@ -1,0 +1,22 @@
+{
+  "profile": {
+    "url": "https://raw.githubusercontent.com/biobakery/biobakery/0ad2a24bd0d987e017e312432099fb735a9dcf56/test_suite/biobakery_tests/data/humann3/output/demo_fastq/demo_humann_temp/demo_metaphlan_bugs_list.tsv",
+    "sha256": "886acd8c65a0969d283813308eb4907422002902a16a3346129db6c10dd70bc1",
+    "copy": "humann_demo_profile.tsv",
+    "license": "MIT (LICENSE.md of biobakery/biobakery)",
+    "made_by": "MetaPhlAn 3.0 with analysis type rel_ab, started by HUMAnN 3.0.0 on demo.fastq.gz, as demo.log beside it says"
+  },
+  "reads": {
+    "url": "https://raw.githubusercontent.com/biobakery/humann/9c6dfef873837c0ed281e1093718769d1aea98c9/examples/demo.fastq.gz",
+    "sha256": "3b83b70654cf15ddfcb614d30803378ddfcaacb9e2471e5ae127b6b11de5e97a",
+    "same_file_in_the_profile_repository": "test_suite/biobakery_tests/data/humann3/input/demo.fastq.gz"
+  },
+  "nucleotide_database": {
+    "url": "http://huttenhower.sph.harvard.edu/humann_data/chocophlan/DEMO_chocophlan.v201901_v31.tar.gz",
+    "sha256": "f56c9d3f1b61564c98e51bbceb8a626f2bf73fa22e76bd07db1bfa880ce2887f",
+    "files": [
+      "g__Bacteroides.s__Bacteroides_dorei.centroids.v201901_v31.ffn.gz",
+      "g__Bacteroides.s__Bacteroides_vulgatus.centroids.v201901_v31.ffn.gz"
+    ]
+  }
+}

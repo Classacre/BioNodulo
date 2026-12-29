@@ -15,7 +15,9 @@ class BEDToolsSpacingNode(BEDToolsStdoutNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("spacing",)
     OUTPUT_FILENAMES = ("spacing.tsv",)
-    DOCUMENTATION_URL = "https://bedtools.readthedocs.io/en/latest/content/tools/spacing.html"
+    DOCUMENTATION_URL = (
+        "https://github.com/arq5x/bedtools2/blob/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/spacingFile/spacingHelp.cpp"
+    )
     UPSTREAM_SOURCE = "src/spacingFile/spacingFile.cpp"
     REQUIRED_PATH_INPUTS = ("input",)
 

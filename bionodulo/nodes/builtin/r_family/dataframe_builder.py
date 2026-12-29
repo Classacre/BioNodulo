@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import io
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +15,8 @@ _PRODUCT_SOURCE_PATH = "bionodulo/nodes/builtin/r_family/dataframe_builder.py"
 
 
 def _csv_values(value: Any) -> list[str]:
-    rows = list(csv.reader([str(value)]))
-    return [item.strip() for item in rows[0]] if rows else []
+    rows = csv.reader(io.StringIO(str(value), newline=""))
+    return [item.strip() for row in rows for item in row]
 
 
 class DataFrameBuilderNode(BaseNode):
@@ -30,6 +31,7 @@ class DataFrameBuilderNode(BaseNode):
     RETURN_NAMES = ("csv",)
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "1.0.0"
+    CACHE_VERSION = "1.0.0-plain-line-ends"
     GIT_URL = "https://github.com/Classacre/BioNodulo.git"
     GIT_COMMIT = _PRODUCT_SOURCE_COMMIT
     PRODUCT_SOURCE_COMMIT = _PRODUCT_SOURCE_COMMIT
@@ -60,13 +62,27 @@ class DataFrameBuilderNode(BaseNode):
         return {
             "required": {
                 "x_column": ("STRING", {"default": "x"}),
-                "x_values": ("STRING", {"default": "1,2,3,4,5", "multiline": True}),
+                "x_values": (
+                    "STRING",
+                    {"default": "1,2,3,4,5", "multiline": True, "description": "Separated by commas or new lines"},
+                ),
                 "y_column": ("STRING", {"default": "y"}),
-                "y_values": ("STRING", {"default": "2,4,6,8,10", "multiline": True}),
+                "y_values": (
+                    "STRING",
+                    {"default": "2,4,6,8,10", "multiline": True, "description": "Separated by commas or new lines"},
+                ),
             },
             "optional": {
                 "group_column": ("STRING", {"default": "", "advanced": True}),
-                "group_values": ("STRING", {"default": "", "multiline": True, "advanced": True}),
+                "group_values": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "multiline": True,
+                        "advanced": True,
+                        "description": "One per row, separated by commas or new lines",
+                    },
+                ),
             },
         }
 
@@ -119,7 +135,7 @@ class DataFrameBuilderNode(BaseNode):
         group_values = _csv_values(kwargs.get("group_values", "") or "") if group_column else []
 
         with output_path.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.writer(handle)
+            writer = csv.writer(handle, lineterminator="\n")
             writer.writerow([x_column, y_column, *([group_column] if group_column else [])])
             for index, (x_value, y_value) in enumerate(zip(x_values, y_values, strict=True)):
                 row = [x_value, y_value]

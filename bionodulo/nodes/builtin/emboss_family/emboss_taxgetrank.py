@@ -31,6 +31,7 @@ class EmbossTaxgetrankNode(EmbossBase):
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/taxgetrank.html"
     PATH_INPUTS = ('taxons',)
     REQUIRED_PATH_INPUTS = ('taxons',)
+    VALUE_LISTS = {'rank': ('kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species', 'tribe', 'varietas', 'species group', 'species subgroup', 'no rank', 'superkingdom', 'superphylum', 'superclass', 'superorder', 'superfamily', 'subkingdom', 'subphylum', 'subclass', 'suborder', 'subfamily', 'subgenus', 'subspecies', 'subtribe', 'infraclass', 'infraorder', 'parvorder')}
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/taxgetrank',
@@ -43,8 +44,8 @@ class EmbossTaxgetrankNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "rank": ('STRING', {'options': ['kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species', 'tribe', 'varietas', 'species group', 'species subgroup', 'no rank', 'superkingdom', 'superphylum', 'superclass', 'superorder', 'superfamily', 'subkingdom', 'subphylum', 'subclass', 'suborder', 'subfamily', 'subgenus', 'subspecies', 'subtribe', 'infraclass', 'infraorder', 'parvorder'], 'default': 'kingdom,phylum,class,order,family,genus,species', 'description': 'Find taxons at rank'}),
-                'taxons': ("FILE", {"description": 'Primary input file'}),
+                "rank": ('STRING', {'default': 'kingdom,phylum,class,order,family,genus,species', 'description': 'Find taxons at rank. Values: kingdom = Kingdom, phylum = Phylum, class = Class, order = Order, family = Family, genus = Genus, species = Species, tribe = Tribe, varietas, species group = Species group, species subgroup = Species subgroup, no rank = None, ...; up to 28, comma separated'}),
+                'taxons': ("FILE", {"description": 'Taxon to read: a query on the taxon database that comes with EMBOSS, such as taxon:9606, or a file of taxon records in NCBI format. A list of queries needs an @ in front of the file name. A record read from a plain file carries no database name, so the taxons around it cannot be looked up.'}),
             },
             "optional": {
                 "hidden": ('BOOLEAN', {'default': False, 'description': 'Show taxons hidden in GenBank'}),
@@ -53,12 +54,26 @@ class EmbossTaxgetrankNode(EmbossBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        for name, choices in cls.VALUE_LISTS.items():
+            given = inputs.get(name)
+            if given in (None, ""):
+                continue
+            for part in str(given).split(","):
+                part = part.strip()
+                if part and part not in choices:
+                    return f"{name}: '{part}' is not one of: " + ", ".join(choices)
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['taxgetrank']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

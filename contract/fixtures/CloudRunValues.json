@@ -1,0 +1,8 @@
+{
+  "parameters": {
+    "sample": "S1"
+  },
+  "uploaded": [
+    "data/reads.fastq.gz"
+  ]
+}

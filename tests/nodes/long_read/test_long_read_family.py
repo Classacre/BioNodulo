@@ -13,6 +13,7 @@ from bionodulo.nodes.builtin.long_read_family import (
     ModkitPileupNode,
     NanoPlotQCNode,
 )
+from tests.support.paths import posix
 
 
 FAMILY = (
@@ -88,7 +89,6 @@ def test_chopper_renders_complete_filter_argv_without_shell_or_fake_gzip() -> No
             "max_length": 50000,
             "headcrop": 5,
             "tailcrop": 7,
-            "threads": 8,
             "contaminant_reference": "lambda.fa",
             "inverse": True,
             "min_gc": 0.0,
@@ -111,7 +111,7 @@ def test_chopper_renders_complete_filter_argv_without_shell_or_fake_gzip() -> No
         "--tailcrop",
         "7",
         "--threads",
-        "8",
+        "1",
         "--contam",
         "lambda.fa",
         "--inverse",
@@ -136,7 +136,7 @@ def test_chopper_uses_upstream_defaults_and_validates_ranges() -> None:
         "--minlength",
         "1",
         "--threads",
-        "4",
+        "1",
         "--input",
         "reads.fastq",
         "--maxgc",
@@ -159,7 +159,7 @@ def test_chopper_rejects_gc_bounds_in_inverse_mode_because_upstream_ignores_them
 
 
 def test_dorado_basecaller_uses_explicit_models_and_native_file_output() -> None:
-    command = DoradoBasecallerNode.render_command(
+    command = posix(DoradoBasecallerNode.render_command(
         {
             "pod5_dir": "/data/pod5",
             "model": "/models/simplex",
@@ -172,7 +172,7 @@ def test_dorado_basecaller_uses_explicit_models_and_native_file_output() -> None
             "recursive": True,
             "output": "/tmp/run/dorado_basecaller",
         }
-    )
+    ))
 
     assert command == [
         "dorado",
@@ -271,7 +271,7 @@ async def test_dorado_basecaller_stabilizes_native_binary_output_without_decodin
 
 
 def test_dorado_demux_classification_argv_forces_bam_and_native_summary() -> None:
-    command = DoradoDemuxNode.render_command(
+    command = posix(DoradoDemuxNode.render_command(
         {
             "reads": "calls.bam",
             "kit_name": "SQK-NBD114-24",
@@ -288,7 +288,7 @@ def test_dorado_demux_classification_argv_forces_bam_and_native_summary() -> Non
             "read_ids": "read_ids.txt",
             "output": "/tmp/run/dorado_demux",
         }
-    )
+    ))
 
     assert command == [
         "dorado",
@@ -323,14 +323,14 @@ def test_dorado_demux_no_classify_and_validation_match_source_xor() -> None:
     assert "selected_barcode" in input_types["required"]
     assert "emit_fastq" not in input_types["optional"]
     assert "emit_fastq" in input_types["hidden"]
-    assert DoradoDemuxNode.render_command(
+    assert posix(DoradoDemuxNode.render_command(
         {
             "reads": "/data/basecalled.bam",
             "no_classify": True,
             "selected_barcode": "SQK-NBD114-24_barcode01",
             "output": "/tmp/run/dorado_demux",
         }
-    ) == [
+    )) == [
         "dorado",
         "demux",
         "--output-dir",
@@ -522,19 +522,20 @@ def test_modkit_requires_exact_bam_and_reference_sidecars() -> None:
     assert ModkitPileupNode.VALIDATE_INPUTS({**base, "combine_strands": True}) == (
         "Inputs 'reference' and 'reference_index' are required for CpG strand handling"
     )
-    assert ModkitPileupNode.VALIDATE_INPUTS({**base, "bam_index": "/data/calls.bai"}) == (
-        "Input 'bam_index' must be the exact colocated index for input 'bam'; expected '/data/calls.sorted.bam.bai'"
+    assert posix(ModkitPileupNode.VALIDATE_INPUTS({**base, "bam_index": "/data/calls.bai"})) == (
+        "Input 'bam_index' must be the exact colocated index for input 'bam'; "
+        f"expected '{Path('/data/calls.sorted.bam.bai').absolute().as_posix()}'"
     )
-    assert ModkitPileupNode.VALIDATE_INPUTS(
+    assert posix(ModkitPileupNode.VALIDATE_INPUTS(
         {
             **base,
             "reference": "/refs/reference.fa",
             "reference_index": "/refs/reference.fai",
             "cpg": True,
         }
-    ) == (
+    )) == (
         "Input 'reference_index' must be the exact colocated index for input 'reference'; "
-        "expected '/refs/reference.fa.fai'"
+        f"expected '{Path('/refs/reference.fa.fai').absolute().as_posix()}'"
     )
 
 
@@ -606,8 +607,8 @@ def test_nanoplot_renders_one_source_with_documented_defaults_and_flags() -> Non
         }
     )
 
-    assert command[:2] == ["python", "-c"]
-    assert command[3:] == [
+    assert command[:3] == ["python", "-u", "-c"]
+    assert command[4:] == [
         "--outdir",
         "/tmp/run/nanoplot",
         "--threads",
@@ -672,3 +673,10 @@ def test_dorado_demux_plans_native_summary_inside_dynamic_output_directory(
         demux_dir / "barcoding_summary.txt",
         demux_dir / "selected_barcode.bam",
     ]
+
+
+def test_nanoplot_says_that_the_length_limits_leave_the_statistics_alone() -> None:
+    optional = NanoPlotQCNode.INPUT_TYPES()["optional"]
+
+    for name in ("max_length", "min_length"):
+        assert "length plots only" in optional[name][1]["description"]

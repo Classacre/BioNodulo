@@ -9,6 +9,8 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
 from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
@@ -30,7 +32,9 @@ class EmbossPatmatmotifsNode(EmbossBase):
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/patmatmotifs.html"
     PATH_INPUTS = ('sequence',)
-    REQUIRED_PATH_INPUTS = ('sequence',)
+    REQUIRED_PATH_INPUTS = ('sequence', 'prosite')
+    DATA_FILES = {'prosite': 'PROSITE'}
+    RUN_IN_NODE_OUTPUT_DIR = True
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/patmatmotifs',
@@ -44,6 +48,7 @@ class EmbossPatmatmotifsNode(EmbossBase):
         return {
             "required": {
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'prosite': ('DIRECTORY', {"description": 'Folder made by EMBOSS prosextract, holding prosite.lines. With full documentation on, the motif files in the same folder are read too'}),
             },
             "optional": {
                 "full": ('BOOLEAN', {'default': False, 'description': 'Provide full documentation for matching patterns'}),
@@ -53,12 +58,30 @@ class EmbossPatmatmotifsNode(EmbossBase):
         }
 
     @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put a prepared data file where the program looks, and make the folder it writes into."""
+        folder = cls.output_dir(inputs)
+        for name, place in cls.DATA_FILES.items():
+            given = inputs.get(name)
+            if given in (None, ""):
+                continue
+            source = Path(str(given))
+            target = folder / place
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if source.is_dir():
+                shutil.copytree(source, target, dirs_exist_ok=True)
+            else:
+                shutil.copy2(source, target)
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['patmatmotifs']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file
@@ -80,6 +103,8 @@ class EmbossPatmatmotifsNode(EmbossBase):
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
                 if name in cls.PATH_INPUTS:
+                    continue
+                if name in ('prosite',):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):

@@ -26,16 +26,28 @@ class BreseqNode(CommandNode):
     ]
     RETURN_TYPES = ("HTML_REPORT", "HTML_REPORT", "TSV", "TSV", "ZIP", "TXT", "TSV", "PHYLIP", "JSON")
     RETURN_NAMES = ("report", "annreport", "output", "genomediff", "zip_output", "log", "tabdelim", "phylipout", "jsonout")
+    OUTPUT_NAME_BY_BASENAME = {
+        "index.html": "report",
+        "annotated_report.html": "annreport",
+        "output.gd": "output",
+        "annotated.gd": "genomediff",
+        "results.tar.gz": "zip_output",
+        "log.txt": "log",
+        "annotated.tsv": "tabdelim",
+        "comparison.phy": "phylipout",
+        "annotated.json": "jsonout",
+    }
     REQUIRED_EXECUTABLES = ["breseq", "gdtools", "tar"]
     DOCUMENTATION_URL = "https://barricklab.org/twiki/bin/view/Lab/ToolsBacterialGenomeResequencing"
     CITATION_DOIS = ["10.1007/978-1-4939-0554-6_12"]
     CITATION_URLS = [f"{DOI_URL}10.1007/978-1-4939-0554-6_12"]
     CITATION_TEXT = "Identification of mutations in laboratory-evolved microbes from next-generation sequencing data using breseq."
     VERSION = "0.35.5"
+    CACHE_VERSION = "0.35.5-report-outputs-by-name"
     SHELL = True
 
     DETECT_OUTPUTS = {
-        "html": "report.html",
+        "html": "report/index.html",
         "gd": "output.gd",
         "zip": "results.tar.gz",
         "log": "log.txt",
@@ -71,7 +83,7 @@ class BreseqNode(CommandNode):
     @classmethod
     def _detect_command(cls, inputs: dict[str, Any], out: str) -> list[str]:
         results_dir = f"{out}/results"
-        cmd = ["breseq", "--num-processors", f"${{GALAXY_SLOTS:-{inputs.get('threads', 4)}}}", "-o", results_dir]
+        cmd = ["breseq", "--num-processors", str(inputs.get("threads", 4)), "-o", results_dir]
         cls._add_references(cmd, inputs)
         cmd.extend(_as_list(inputs.get("fastqs", inputs.get("reads"))))
         if inputs.get("name"):
@@ -89,23 +101,8 @@ class BreseqNode(CommandNode):
         if "gd" in formats:
             cmd.extend(["&&", "cp", f"{results_dir}/output/output.gd", f"{out}/output.gd"])
         if "html" in formats:
-            cmd.extend(
-                [
-                    "&&",
-                    "cp",
-                    f"{results_dir}/output/index.html",
-                    f"{out}/report.html",
-                    "&&",
-                    "mkdir",
-                    "-p",
-                    f"{out}/report_extra_files",
-                    "&&",
-                    "cp",
-                    "-R",
-                    f"{results_dir}/output/.",
-                    f"{out}/report_extra_files",
-                ]
-            )
+            # index.html links to the other files of breseq's output folder by relative path.
+            cmd.extend(["&&", "mkdir", "-p", f"{out}/report", "&&", "cp", "-R", f"{results_dir}/output/.", f"{out}/report"])
         if "zip" in formats:
             cmd.extend(["&&", "tar", "-zcf", f"{out}/results.tar.gz", results_dir])
         if "log" in formats:
@@ -156,7 +153,7 @@ class BreseqNode(CommandNode):
                 "mode": ("STRING", {"default": "detect", "options": ["detect", "annotate", "compare"], "description": "Run breseq variant detection or gdtools annotation/comparison"}),
                 "fastqs": ("FASTQ_LIST", {"description": "FASTQ reads for detect mode"}),
                 "gds": ("TSV_LIST", {"description": "GenomeDiff files for annotate or compare mode"}),
-                "formats": ("STRING_LIST", {"description": "Output formats selected in the Galaxy wrapper"}),
+                "formats": ("STRING_LIST", {"description": "Output formats. Detect mode: gd, html, zip, log. Annotate and compare: html, gd, tsv, phylip, json; phylip needs at least two GenomeDiff files."}),
                 "polymorphism_prediction": (
                     "BOOLEAN",
                     {"default": False, "description": "Detect polymorphic variants rather than consensus mutations"},
@@ -181,6 +178,12 @@ class BreseqNode(CommandNode):
                 return "at least one GenomeDiff input is required for annotate or compare mode"
             if mode == "compare" and len(gds) < 2:
                 return "compare mode requires at least two GenomeDiff inputs"
+            if "phylip" in cls._formats(inputs) and len(gds) < 2:
+                return "formats: phylip needs at least two GenomeDiff files; add a file or leave phylip out"
+        allowed = cls.DETECT_OUTPUTS if mode == "detect" else cls.ANNOTATE_OUTPUTS
+        for output_format in cls._formats(inputs):
+            if output_format not in allowed:
+                return f"formats: '{output_format}' is not a format of {mode} mode; use {', '.join(allowed)}"
         return super().VALIDATE_INPUTS(inputs)
 
 pin_contract(BreseqNode)

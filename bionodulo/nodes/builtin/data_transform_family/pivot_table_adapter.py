@@ -1,12 +1,26 @@
 """Table reshaping utility node."""
 from __future__ import annotations
 
-import csv
+import math
 from collections import OrderedDict, defaultdict
 from pathlib import Path
 from typing import Any
 
-from .adapter import PythonDataTransformNode
+from bionodulo.core.older_inputs import OlderInput
+
+from .adapter import (
+    PythonDataTransformNode,
+    check_unique,
+    format_scalar,
+    mean,
+    median,
+    read_number,
+    read_table,
+    split_fields,
+    total,
+    write_table,
+)
+from .table_rows import table_mark
 
 
 class PivotTableNode(PythonDataTransformNode):
@@ -21,6 +35,15 @@ class PivotTableNode(PythonDataTransformNode):
     RETURN_NAMES = ("reshaped_table",)
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "1.0.0"
+    CACHE_VERSION = "1.0.0-every-digit"
+    OLDER_INPUTS = {
+        "index_columns": OlderInput("index_column", ("STRING", {"default": ""})),
+        "columns_column": OlderInput("names_from", ("STRING", {"default": ""})),
+        "values_column": OlderInput("values_from", ("STRING", {"default": ""})),
+        "id_vars": OlderInput("id_columns", ("STRING", {"default": ""})),
+        "value_vars": OlderInput("value_columns", ("STRING", {"default": ""})),
+        "variable_name": OlderInput("var_name", ("STRING", {"default": "variable"})),
+    }
     PRODUCT_SOURCE_COMMIT = "45518cfd3754b40ae44304bd65bc17d5ee6e2816"
     PRODUCT_SOURCE_PATH = "bionodulo/nodes/builtin/data_transform_family/pivot_table.py"
     PRODUCT_SOURCE_SYMBOL = "PivotTableNode"
@@ -52,23 +75,25 @@ class PivotTableNode(PythonDataTransformNode):
                     {
                         "default": "pivot_wide",
                         "options": ["pivot_wide", "melt_long", "pivot_table_agg"],
+                        "description": "pivot_wide stops where two rows give one cell different values; "
+                        "pivot_table_agg makes one value of them",
                     },
                 ),
             },
             "optional": {
-                "index_column": ("STRING", {"default": "", "description": "Row ID column for pivot operations"}),
-                "index_columns": ("STRING", {"default": "", "description": "Comma-separated row ID columns for pivot operations"}),
+                "index_column": (
+                    "STRING",
+                    {"default": "", "description": "Row ID column for pivot operations, or several with commas between them"},
+                ),
                 "names_from": ("STRING", {"default": "", "description": "Column whose values become wide headers"}),
-                "columns_column": ("STRING", {"default": "", "description": "Column whose values become wide headers"}),
                 "values_from": ("STRING", {"default": "", "description": "Column whose values fill pivot cells"}),
-                "values_column": ("STRING", {"default": "", "description": "Column whose values fill pivot cells"}),
                 "fill_value": ("STRING", {"default": ""}),
                 "id_columns": ("STRING", {"default": "", "description": "Comma-separated columns to preserve when melting"}),
-                "id_vars": ("STRING", {"default": "", "description": "Comma-separated columns to preserve when melting"}),
                 "value_columns": ("STRING", {"default": "", "description": "Comma-separated columns to melt"}),
-                "value_vars": ("STRING", {"default": "", "description": "Comma-separated columns to melt"}),
-                "variable_name": ("STRING", {"default": "variable"}),
-                "var_name": ("STRING", {"default": "", "description": "Name of the long-format variable column"}),
+                "var_name": (
+                    "STRING",
+                    {"default": "", "description": "Name of the long-format variable column; empty names it variable"},
+                ),
                 "value_name": ("STRING", {"default": "value"}),
                 "agg_func": ("STRING", {"default": "sum", "options": ["sum", "mean", "count", "min", "max", "median", "std"]}),
                 "delimiter": ("STRING", {"default": "auto", "options": ["auto", "tsv", "csv"]}),
@@ -81,7 +106,7 @@ class PivotTableNode(PythonDataTransformNode):
         context = kwargs.pop("context", None)
         input_path = Path(str(kwargs["table"]))
         input_delimiter = self._delimiter(str(kwargs.get("delimiter", "auto")), input_path)
-        fieldnames, rows = self._read_table(input_path, input_delimiter)
+        fieldnames, rows = read_table(input_path, input_delimiter, fill=True)
 
         operation = str(kwargs.get("operation", "pivot_wide") or "pivot_wide")
         if operation == "pivot_wide":
@@ -89,9 +114,9 @@ class PivotTableNode(PythonDataTransformNode):
             out_fields, out_rows = self._pivot_wide(
                 fieldnames,
                 rows,
-                self._first_value(kwargs, "index_column", "index_columns"),
-                self._first_value(kwargs, "names_from", "columns_column"),
-                self._first_value(kwargs, "values_from", "values_column"),
+                self._text(kwargs, "index_column"),
+                self._text(kwargs, "names_from"),
+                self._text(kwargs, "values_from"),
                 str(kwargs.get("fill_value", "") or ""),
                 aggregate=False,
             )
@@ -100,9 +125,9 @@ class PivotTableNode(PythonDataTransformNode):
             out_fields, out_rows = self._melt_long(
                 fieldnames,
                 rows,
-                self._first_value(kwargs, "id_columns", "id_vars"),
-                self._first_value(kwargs, "value_columns", "value_vars"),
-                self._first_value(kwargs, "variable_name", "var_name", default="variable"),
+                self._text(kwargs, "id_columns"),
+                self._text(kwargs, "value_columns"),
+                self._text(kwargs, "var_name") or "variable",
                 str(kwargs.get("value_name", "value") or "value"),
             )
         elif operation == "pivot_table_agg":
@@ -110,9 +135,9 @@ class PivotTableNode(PythonDataTransformNode):
             out_fields, out_rows = self._pivot_wide(
                 fieldnames,
                 rows,
-                self._first_value(kwargs, "index_column", "index_columns"),
-                self._first_value(kwargs, "names_from", "columns_column"),
-                self._first_value(kwargs, "values_from", "values_column"),
+                self._text(kwargs, "index_column"),
+                self._text(kwargs, "names_from"),
+                self._text(kwargs, "values_from"),
                 str(kwargs.get("fill_value", "") or ""),
                 aggregate=True,
                 agg_func=str(kwargs.get("agg_func", "sum") or "sum"),
@@ -122,7 +147,7 @@ class PivotTableNode(PythonDataTransformNode):
 
         output_delimiter, extension = self._output_format(str(kwargs.get("output_type", "AUTO") or "AUTO"), input_path)
         out_path = self._output_dir(context) / f"{input_path.stem}.{suffix}{extension}"
-        self._write_table(out_path, out_fields, out_rows, output_delimiter)
+        write_table(out_path, out_fields, out_rows, output_delimiter, mark=table_mark(input_path))
         return (str(out_path),)
 
     @classmethod
@@ -155,33 +180,8 @@ class PivotTableNode(PythonDataTransformNode):
         raise ValueError(f"Unsupported output_type: {value}")
 
     @staticmethod
-    def _split_columns(value: str) -> list[str]:
-        return [item.strip() for item in value.split(",") if item.strip()]
-
-    @staticmethod
-    def _first_value(kwargs: dict[str, Any], *names: str, default: str = "") -> str:
-        for name in names:
-            value = str(kwargs.get(name, "") or "").strip()
-            if value:
-                return value
-        return default
-
-    @staticmethod
-    def _read_table(path: Path, delimiter: str) -> tuple[list[str], list[dict[str, str]]]:
-        with path.open(newline="", encoding="utf-8") as fh:
-            reader = csv.DictReader(fh, delimiter=delimiter)
-            if reader.fieldnames is None:
-                raise ValueError(f"Table has no header row: {path}")
-            return list(reader.fieldnames), [dict(row) for row in reader]
-
-    @staticmethod
-    def _write_table(path: Path, fieldnames: list[str], rows: list[dict[str, Any]], delimiter: str) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w", newline="", encoding="utf-8") as fh:
-            writer = csv.DictWriter(fh, fieldnames=fieldnames, delimiter=delimiter, extrasaction="ignore")
-            writer.writeheader()
-            for row in rows:
-                writer.writerow({name: str(row.get(name, "")) for name in fieldnames})
+    def _text(kwargs: dict[str, Any], name: str) -> str:
+        return str(kwargs.get(name, "") or "").strip()
 
     def _pivot_wide(
         self,
@@ -194,32 +194,37 @@ class PivotTableNode(PythonDataTransformNode):
         aggregate: bool,
         agg_func: str = "sum",
     ) -> tuple[list[str], list[dict[str, Any]]]:
-        index_columns = self._split_columns(index_column)
+        index_columns = list(dict.fromkeys(split_fields(index_column)))
         self._require_columns(fieldnames, [*index_columns, names_from, values_from])
-        wide_columns = list(OrderedDict((row.get(names_from, ""), None) for row in rows if row.get(names_from, "")).keys())
+        wide_columns = list(OrderedDict((row[names_from], None) for row in rows if row[names_from]).keys())
+        taken = [name for name in wide_columns if name in index_columns]
+        if taken:
+            raise ValueError(f"Column {names_from!r} holds the name of an index column: {', '.join(taken)}")
         grouped: OrderedDict[tuple[str, ...], dict[str, Any]] = OrderedDict()
-        aggregate_values: dict[tuple[tuple[str, ...], str], list[float]] = defaultdict(list)
+        aggregate_values: dict[tuple[tuple[str, ...], str], list[str]] = defaultdict(list)
 
         for row in rows:
-            index_value = tuple(row.get(column, "") for column in index_columns)
-            wide_name = row.get(names_from, "")
-            if index_value not in grouped:
-                grouped[index_value] = {
-                    column: row.get(column, "")
-                    for column in index_columns
-                }
+            index_value = tuple(row[column] for column in index_columns)
+            wide_name = row[names_from]
+            value = row[values_from]
+            if not wide_name and value:
+                raise ValueError(f"The value {value!r} has no column to go to: {names_from!r} is empty in its row")
+            cells = grouped.setdefault(index_value, {column: row[column] for column in index_columns})
             if aggregate:
-                aggregate_values[(index_value, wide_name)].append(self._as_number(row.get(values_from, "")))
-            elif wide_name not in grouped[index_value]:
-                grouped[index_value][wide_name] = row.get(values_from, "")
+                aggregate_values[(index_value, wide_name)].append(value)
+            elif cells.setdefault(wide_name, value) != value:
+                raise ValueError(
+                    f"Two values, {cells[wide_name]!r} and {value!r}, for column {wide_name!r} of the row "
+                    f"{', '.join(index_value)!r}: name more index columns, or let Pivot Table make one value of them "
+                    "with the operation pivot_table_agg"
+                )
 
-        if aggregate:
-            for (index_value, wide_name), values in aggregate_values.items():
-                grouped[index_value][wide_name] = self._aggregate(values, agg_func)
+        for (index_value, wide_name), values in aggregate_values.items():
+            grouped[index_value][wide_name] = self._aggregate(values, agg_func)
 
         output_rows = []
-        for row in grouped.values():
-            output_rows.append({column: row.get(column, fill_value) for column in [*index_columns, *wide_columns]})
+        for cells in grouped.values():
+            output_rows.append({column: cells.get(column, fill_value) for column in [*index_columns, *wide_columns]})
         return [*index_columns, *wide_columns], output_rows
 
     def _melt_long(
@@ -231,10 +236,10 @@ class PivotTableNode(PythonDataTransformNode):
         variable_name: str,
         value_name: str,
     ) -> tuple[list[str], list[dict[str, Any]]]:
-        id_columns = self._split_columns(id_columns_value)
+        id_columns = list(dict.fromkeys(split_fields(id_columns_value)))
         if not id_columns:
             raise ValueError("id_columns is required for melt_long")
-        value_columns = self._split_columns(value_columns_value)
+        value_columns = split_fields(value_columns_value)
         if not value_columns:
             value_columns = [name for name in fieldnames if name not in id_columns]
         self._require_columns(fieldnames, [*id_columns, *value_columns])
@@ -251,45 +256,35 @@ class PivotTableNode(PythonDataTransformNode):
         missing = [column for column in columns if not column or column not in fieldnames]
         if missing:
             raise ValueError(f"Column(s) not found in table: {', '.join(repr(column) for column in missing)}")
+        check_unique(fieldnames, columns)
 
-    @staticmethod
-    def _as_number(value: Any) -> float:
-        return float(str(value).strip())
-
-    @staticmethod
-    def _aggregate(values: list[float], agg_func: str) -> str:
+    @classmethod
+    def _aggregate(cls, cells: list[str], agg_func: str) -> str:
+        values = [read_number(cell) for cell in cells]
+        if agg_func == "count":
+            return str(len(values))
+        if any(math.isnan(value) for value in values):
+            return "nan"
+        if agg_func == "min":
+            return cells[values.index(min(values))]
+        if agg_func == "max":
+            return cells[values.index(max(values))]
         if agg_func == "sum":
-            result = sum(values)
+            result = total(values)
         elif agg_func == "mean":
-            result = sum(values) / len(values) if values else 0.0
-        elif agg_func == "count":
-            result = float(len(values))
-        elif agg_func == "min":
-            result = min(values) if values else 0.0
-        elif agg_func == "max":
-            result = max(values) if values else 0.0
+            result = mean(values) if values else 0.0
         elif agg_func == "median":
-            if not values:
-                result = 0.0
-            else:
-                sorted_values = sorted(values)
-                midpoint = len(sorted_values) // 2
-                if len(sorted_values) % 2:
-                    result = sorted_values[midpoint]
-                else:
-                    result = (sorted_values[midpoint - 1] + sorted_values[midpoint]) / 2
+            result = median(values) if values else 0.0
         elif agg_func == "std":
             if len(values) < 2:
                 result = 0.0
             else:
-                mean = sum(values) / len(values)
-                variance = sum((value - mean) ** 2 for value in values) / (len(values) - 1)
+                centre = mean(values)
+                variance = sum((value - centre) ** 2 for value in values) / (len(values) - 1)
                 result = variance ** 0.5
         else:
             raise ValueError(f"Unsupported agg_func: {agg_func}")
-        if result.is_integer():
-            return str(int(result))
-        return str(result)
+        return format_scalar(result)
 
 
 class ReshapeTableNode(PivotTableNode):
@@ -299,6 +294,8 @@ class ReshapeTableNode(PivotTableNode):
     DISPLAY_NAME = "Reshape Table"
     VERSION = "1.0.0"
     PRODUCT_SOURCE_SYMBOL = "ReshapeTableNode"
+    # id_vars and value_vars are the names this step has.
+    OLDER_INPUTS = {}
     UPSTREAM_SOURCE = f"{PivotTableNode.PRODUCT_SOURCE_PATH}:{PRODUCT_SOURCE_SYMBOL}"
     SOURCE_AUTHORITIES = {
         "product_contract": PivotTableNode.SOURCE_URL,
@@ -336,10 +333,12 @@ class ReshapeTableNode(PivotTableNode):
         context = kwargs.pop("context", None)
         input_path = Path(str(kwargs["table"]))
         input_delimiter = self._delimiter(str(kwargs.get("delimiter", "auto")), input_path)
-        fieldnames, rows = self._read_table(input_path, input_delimiter)
+        fieldnames, rows = read_table(input_path, input_delimiter, fill=True)
 
         direction = str(kwargs.get("direction", "long") or "long").lower()
         if direction == "long":
+            if not str(kwargs.get("id_vars", "") or "").strip():
+                raise ValueError("id_vars is required when direction is long")
             suffix = "long"
             out_fields, out_rows = self._melt_long(
                 fieldnames,
@@ -365,5 +364,5 @@ class ReshapeTableNode(PivotTableNode):
 
         output_delimiter, extension = self._output_format(str(kwargs.get("output_type", "AUTO") or "AUTO"), input_path)
         out_path = self._output_dir(context) / f"{input_path.stem}.{suffix}{extension}"
-        self._write_table(out_path, out_fields, out_rows, output_delimiter)
+        write_table(out_path, out_fields, out_rows, output_delimiter, mark=table_mark(input_path))
         return (str(out_path),)

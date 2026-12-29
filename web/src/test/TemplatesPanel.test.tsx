@@ -12,22 +12,6 @@ const localTemplateMocks = vi.hoisted(() => ({
 vi.mock('../state/logging', () => loggingMock);
 vi.mock('../localTemplates', () => localTemplateMocks);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 let templatesPayload: { templates: Record<string, unknown>[] };
 
 const defaultTemplatesPayload = {
@@ -51,13 +35,12 @@ describe('TemplatesPanel i18n', () => {
   let originalLocalStorage: Storage;
 
   beforeEach(() => {
-    storage.clear();
     templatesPayload = {
       templates: defaultTemplatesPayload.templates.map(template => ({ ...template })),
     };
     loggingMock.logError.mockReset();
     localTemplateMocks.listLocalTemplates.mockReset();
-    localTemplateMocks.listLocalTemplates.mockReturnValue([
+    localTemplateMocks.listLocalTemplates.mockResolvedValue([
       {
         id: 'local-fallback',
         name: 'Local fallback',
@@ -71,11 +54,6 @@ describe('TemplatesPanel i18n', () => {
       },
     ]);
     originalLocalStorage = window.localStorage;
-    vi.stubGlobal('localStorage', localStorageStub);
-    Object.defineProperty(window, 'localStorage', {
-      configurable: true,
-      value: localStorageStub,
-    });
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith('/api/workflow_templates')) {
@@ -91,11 +69,7 @@ describe('TemplatesPanel i18n', () => {
     });
   });
 
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
+  afterEach(() => {
     Object.defineProperty(window, 'localStorage', {
       configurable: true,
       value: originalLocalStorage,
@@ -103,7 +77,7 @@ describe('TemplatesPanel i18n', () => {
     fetchSpy.mockRestore();
   });
 
-  it('renders search, sort, save, and card labels from the active locale', async () => {
+  it('renders search, sort, and card labels from the active locale', async () => {
     const { default: TemplatesPanel } = await import('../components/panels/TemplatesPanel');
     const { setLanguage } = await import('../i18n');
 
@@ -113,31 +87,21 @@ describe('TemplatesPanel i18n', () => {
       <TemplatesPanel
         onClose={() => undefined}
         onLoadTemplate={() => undefined}
-        onSaveTemplate={() => undefined}
-        showSaveTemplateAction
       />,
     );
 
     await waitFor(() => expect(screen.getByText('RNA QC')).toBeInTheDocument());
 
     expect(screen.getByRole('dialog', { name: 'Plantillas' })).toBeInTheDocument();
-    expect(screen.getByTitle('Guardar flujo de trabajo como plantilla')).toBeInTheDocument();
-    expect(screen.queryByTitle('Guardar workflow como plantilla')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Guardar$/ }));
-
-    expect(screen.getByPlaceholderText('Nombre de plantilla')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Descripcion')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Categoria')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('etiquetas, separadas por comas')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Guardar plantilla' })).toBeInTheDocument();
+    expect(screen.queryByTitle('Guardar flujo de trabajo como plantilla')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Guardar$/ })).not.toBeInTheDocument();
 
     expect(screen.getByPlaceholderText('Buscar plantillas...')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Buscar plantillas' })).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Ordenar plantillas' })).toHaveDisplayValue('Mejor coincidencia');
     expect(screen.getByText('1 de 1 plantillas')).toBeInTheDocument();
     expect(screen.getByTitle('Cargar RNA QC')).toBeInTheDocument();
-    expect(screen.getByTitle('Ranking de coincidencia de plantilla')).toBeInTheDocument();
+    expect(document.querySelector('.template-rank-badge')).toBeNull();
     expect(screen.getByLabelText('Pasos de vista previa del flujo de trabajo')).toBeInTheDocument();
     expect(screen.queryByLabelText('Pasos de vista previa del workflow')).not.toBeInTheDocument();
     expect(screen.getByText('4 nodos')).toBeInTheDocument();
@@ -147,61 +111,7 @@ describe('TemplatesPanel i18n', () => {
     });
 
     expect(screen.getByText('Clasificado por coincidencia difusa')).toBeInTheDocument();
-    expect(screen.getByText('Ninguna plantilla coincide con tu busqueda.')).toBeInTheDocument();
-  });
-
-  it('returns template library metadata labels from the active locale', async () => {
-    const { default: i18n, setLanguage } = await import('../i18n');
-
-    await setLanguage('es');
-
-    expect(i18n.t('templates.empty')).toBe('Aun no hay plantillas');
-    expect(i18n.t('templates.createFromWorkflow')).toBe('Guardar flujo de trabajo actual como plantilla');
-    expect(i18n.t('templates.publish')).toBe('Publicar plantilla');
-    expect(i18n.t('templates.unpublish')).toBe('Retirar plantilla');
-    expect(i18n.t('templates.public')).toBe('Publica');
-    expect(i18n.t('templates.private')).toBe('Privada');
-    expect(i18n.t('templates.category')).toBe('Categoria');
-    expect(i18n.t('templates.tags')).toBe('Etiquetas');
-    expect(i18n.t('templates.instantiate')).toBe('Instanciar');
-    expect(i18n.t('templates.titleLabel')).toBe('Titulo de plantilla');
-    expect(i18n.t('templates.publishedBy')).toBe('Publicado por');
-    expect(i18n.t('templates.rating')).toBe('Valoracion');
-    expect(i18n.t('templates.ratingCount', { count: 1 })).toBe('1 valoracion');
-    expect(i18n.t('templates.ratingCount', { count: 3 })).toBe('3 valoraciones');
-    expect(i18n.t('templates.bookmark')).toBe('Agregar marcador');
-    expect(i18n.t('templates.unbookmark')).toBe('Quitar marcador');
-    expect(i18n.t('templates.starred')).toBe('Marcada');
-    expect(i18n.t('templates.unstar')).toBe('Quitar estrella');
-  });
-
-  it('keeps saved template category data stable when the UI is localized', async () => {
-    const { default: TemplatesPanel } = await import('../components/panels/TemplatesPanel');
-    const { setLanguage } = await import('../i18n');
-    const onSaveTemplate = vi.fn();
-
-    await setLanguage('es');
-
-    render(
-      <TemplatesPanel
-        onClose={() => undefined}
-        onLoadTemplate={() => undefined}
-        onSaveTemplate={onSaveTemplate}
-        saveTemplateInitialName="QC copy"
-        showSaveTemplateAction
-      />,
-    );
-
-    await waitFor(() => expect(screen.getByText('RNA QC')).toBeInTheDocument());
-
-    fireEvent.click(screen.getByTitle('Guardar flujo de trabajo como plantilla'));
-    expect(screen.getByPlaceholderText('Categoria')).toHaveValue('Personalizado');
-    expect(screen.queryByDisplayValue('Custom')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar plantilla' }));
-
-    await waitFor(() => expect(onSaveTemplate).toHaveBeenCalledWith(expect.objectContaining({
-      category: 'Custom',
-    })));
+    expect(screen.getByText('Ninguna plantilla coincide con tu búsqueda.')).toBeInTheDocument();
   });
 
   it('localizes the uncategorized template fallback without changing category filtering', async () => {
@@ -342,7 +252,7 @@ describe('TemplatesPanel i18n', () => {
     const loadError = new Error('template index unavailable');
 
     await setLanguage('es');
-    localTemplateMocks.listLocalTemplates.mockReturnValueOnce([]);
+    localTemplateMocks.listLocalTemplates.mockResolvedValueOnce([]);
     fetchSpy.mockRejectedValueOnce(loadError);
 
     render(
@@ -378,5 +288,108 @@ describe('TemplatesPanel i18n', () => {
     await waitFor(() => expect(onLoadTemplate).toHaveBeenCalledWith(expect.objectContaining({ id: 'rna-qc' })));
     await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('templates.loadTemplate', loadError));
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('matches a short search on the word, not on a letter off inside long descriptions, and ranks name and tag matches first', async () => {
+    const { default: TemplatesPanel } = await import('../components/panels/TemplatesPanel');
+    const make = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
+      id, name, description: '', category: 'Other', tags: [], tools: [], node_count: 3, filename: `${id}.json`, preview_steps: [], ...extra,
+    });
+    templatesPayload = {
+      templates: [
+        make('crispr', 'CRISPR Editing', { description: 'Guide RNA design and off-target screening for a genome editing campaign' }),
+        make('strings', 'String basics', { description: 'Learn to transform and rank a few strings, then plan a trip across the range of a column' }),
+        make('de', 'Differential Expression', { category: 'Statistics', tags: ['rna-seq'] }),
+        make('rnaseq', 'RNA-Seq Pipeline', { description: 'Reads to counts' }),
+        make('assembly', 'Genome Assembly', { description: 'De novo assembly with a transient network of graph reads and a final scaffold' }),
+      ],
+    };
+    render(<TemplatesPanel onClose={() => undefined} onLoadTemplate={() => undefined} />);
+    await waitFor(() => expect(screen.getByText('RNA-Seq Pipeline')).toBeInTheDocument());
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search templates' }), { target: { value: 'rna' } });
+
+    // The name first, then the tag, then the template that only mentions it; the descriptions that
+    // merely contain letters like "rn" or "na" are not matches at all.
+    const shown = [...document.querySelectorAll('.template-card-open')].map(button => button.textContent);
+    expect(shown).toEqual(['RNA-Seq Pipeline', 'Differential Expression', 'CRISPR Editing']);
+    expect(screen.getByText('3 of 5 templates')).toBeInTheDocument();
+  });
+
+  describe('what each template needs', () => {
+    const catalog = {
+      string_primitive: { id: 'string_primitive', display_name: 'String', category: 'utility', requires_external_tools: [] },
+      fastqc: { id: 'fastqc', display_name: 'FastQC', category: 'qc', requires_external_tools: ['fastqc'] },
+      multiqc: { id: 'multiqc', display_name: 'MultiQC', category: 'qc', requires_external_tools: ['multiqc'] },
+      bp_blast: { id: 'bp_blast', display_name: 'BLAST Search', category: 'alignment', requires_external_tools: [] },
+    };
+
+    beforeEach(() => {
+      templatesPayload = {
+        templates: [
+          { ...defaultTemplatesPayload.templates[0] },
+          {
+            id: 'strings', name: 'String basics', description: 'Built-in string steps', category: 'Utility',
+            tags: ['bp_blast', 'text_tools'], tools: ['string_primitive'], node_count: 2, filename: 'strings.json',
+          },
+        ],
+      };
+    });
+
+    async function renderGallery(objectInfo?: Record<string, unknown>) {
+      const { default: TemplatesPanel } = await import('../components/panels/TemplatesPanel');
+      const { setLanguage } = await import('../i18n');
+      await setLanguage('en');
+      const onLoadTemplate = vi.fn();
+      render(<TemplatesPanel onClose={() => undefined} onLoadTemplate={onLoadTemplate} objectInfo={objectInfo as never} />);
+      await waitFor(() => expect(screen.getByText('String basics')).toBeInTheDocument());
+      return onLoadTemplate;
+    }
+
+    const cardNames = (container: ParentNode) =>
+      [...container.querySelectorAll('.template-card-open')].map(button => button.textContent);
+
+    it('lists the templates that need no tool first, under Start here, and says what the others need', async () => {
+      await renderGallery(catalog);
+      const startHere = screen.getByRole('region', { name: 'Start here' });
+      const needsTools = screen.getByRole('region', { name: 'Needs tools' });
+      expect(cardNames(startHere)).toEqual(['String basics']);
+      expect(cardNames(needsTools)).toEqual(['RNA QC']);
+      expect(startHere.compareDocumentPosition(needsTools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(startHere.querySelector('.template-needs')).toHaveTextContent('Built-in nodes only');
+      expect(needsTools.querySelector('.template-needs')).toHaveTextContent('Needs fastqc, multiqc');
+    });
+
+    it('shows tags by name, not by node id', async () => {
+      await renderGallery(catalog);
+      const tags = [...screen.getByRole('region', { name: 'Start here' }).querySelectorAll('.template-tag:not(.template-tag-muted)')];
+      expect(tags.map(tag => tag.textContent)).toEqual(['BLAST Search', 'text tools']);
+    });
+
+    it('drops the headings for a search or another order, and loads the first card shown on Enter', async () => {
+      const onLoadTemplate = await renderGallery(catalog);
+      fireEvent.change(screen.getByRole('textbox', { name: 'Search templates' }), { target: { value: 'qc' } });
+      expect(screen.queryByRole('region', { name: 'Start here' })).not.toBeInTheDocument();
+      fireEvent.change(screen.getByRole('textbox', { name: 'Search templates' }), { target: { value: '' } });
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Search templates' }), { key: 'Enter' });
+      await waitFor(() => expect(onLoadTemplate).toHaveBeenCalledWith(expect.objectContaining({ id: 'strings' })));
+      fireEvent.change(screen.getByRole('combobox', { name: 'Sort templates' }), { target: { value: 'name' } });
+      expect(screen.queryByRole('region', { name: 'Needs tools' })).not.toBeInTheDocument();
+    });
+
+    it('says nothing about needs until the catalogue has loaded', async () => {
+      await renderGallery();
+      expect(document.querySelector('.template-needs')).toBeNull();
+      expect(screen.queryByRole('region', { name: 'Start here' })).not.toBeInTheDocument();
+    });
+
+    it('makes each card an article whose one button loads it', async () => {
+      const onLoadTemplate = await renderGallery(catalog);
+      const card = screen.getByText('String basics').closest('article')!;
+      expect(card).toHaveClass('template-card');
+      expect(card.querySelectorAll('button, a, input, select')).toHaveLength(1);
+      fireEvent.click(screen.getByRole('button', { name: 'String basics' }));
+      await waitFor(() => expect(onLoadTemplate).toHaveBeenCalledWith(expect.objectContaining({ id: 'strings' })));
+    });
   });
 });

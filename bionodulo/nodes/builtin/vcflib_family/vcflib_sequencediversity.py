@@ -1,4 +1,4 @@
-"""``sequenceDiversity ``: The sequenceDiversity program calculates two popular metrics of  haplotype diver.
+"""``sequenceDiversity ``: The sequenceDiversity program calculates two popular metrics of haplotype divers.
 
 Generated from the tool's own --help output in the pinned sequenceDiversity 1.0.15 image.
 Help page SHA-256: 6b2b9a065448bbe4a2acf40f3b790bebae0eeaef061b3b063087c7774851871b
@@ -15,16 +15,19 @@ from .adapter import VcflibBase
 
 
 class VcflibSequencediversityNode(VcflibBase):
-    """The sequenceDiversity program calculates two popular metrics of  haplotype diversity: pi and"""
+    """The sequenceDiversity program calculates two popular metrics of haplotype diversity: pi and extended haplotype homozygosity (eHH). Pi is calculated us"""
 
     NODE_ID = 'vcflib_sequencediversity'
     DISPLAY_NAME = 'sequenceDiversity'
-    DESCRIPTION = 'The sequenceDiversity program calculates two popular metrics of  haplotype diversity: pi and'
+    DESCRIPTION = 'The sequenceDiversity program calculates two popular metrics of haplotype diversity: pi and extended haplotype homozygosity (eHH). Pi is calculated using the Nei and Li 1979 formulation. Does not work in vcflib 1.0.15.'
     SEARCH_ALIASES = ['sequenceDiversity']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_sequencediversity.out',)
     STDOUT_OUTPUT_INDEX = 0
+    DEPRECATED = True
+    DEPRECATION_MESSAGE = 'sequenceDiversity cannot give a right result: vcflib 1.0.13 to 1.0.15 lose the second haplotype of every sample, so it crashes.'
+    CACHE_VERSION = '1.0.15-refused'
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['sequenceDiversity']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -44,6 +47,10 @@ class VcflibSequencediversityNode(VcflibBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        return cls.DEPRECATION_MESSAGE
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

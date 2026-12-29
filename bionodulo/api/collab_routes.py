@@ -1,12 +1,12 @@
-"""Phase 3 REST API endpoints for BioNodulo collaboration features.
+"""REST API endpoints for BioNodulo collaboration features.
 
 Provides routes for:
-- Comments (CRUD + resolve)
-- Workflow versions (save, list, restore, diff, delete)
-- Audit logging (query, export CSV, summary)
-- Template gallery (list, create, fork, delete)
+- Workflow versions of a shared workflow, for the people in its session: save,
+  list, read, name, restore, delete, and a comparison of two (the editor
+  compares by itself; a guest whose app is older asks here)
+- Audit logging (query, export CSV)
 
-All endpoints (except public template listing) require JWT authentication.
+All endpoints require JWT authentication.
 """
 
 from __future__ import annotations
@@ -20,14 +20,12 @@ from fastapi.responses import PlainTextResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from bionodulo.api.app_state import app_state
-from bionodulo.api.collab_dependencies import require_workflow_role
-from bionodulo.api.schemas import (
-    CreateTemplateRequest,
-    CreateVersionRequest,
-)
+from bionodulo.api.collab_dependencies import require_workflow_role, session_of
+from bionodulo.api.schemas import CreateVersionRequest, RenameVersionRequest
 from bionodulo.collab.audit import AuditLogger
 from bionodulo.collab.auth import validate_token
 from bionodulo.collab.doc_store import extract_flat_snapshot, get_or_create_doc_async, load_doc_from_db_async
+from bionodulo.workflow import versions as workflow_versions
 
 logger = logging.getLogger(__name__)
 
@@ -80,11 +78,6 @@ def _get_audit_logger(request: Request) -> AuditLogger:
     return app_state(request).audit_logger
 
 
-def _get_template_manager(request: Request) -> Any:
-    """Get or create the TemplateManager instance."""
-    return app_state(request).template_manager
-
-
 # ---------------------------------------------------------------------------
 # Router
 # ---------------------------------------------------------------------------
@@ -97,6 +90,27 @@ collab_api_router = APIRouter(prefix="/collab", tags=["collaboration"])
 # ============================================================================
 
 
+def _is_host(request: Request, workflow_id: str, user_id: str) -> bool:
+    return bool(app_state(request).permission_checker.can_share(workflow_id, user_id))
+
+
+def _version_of_session(request: Request, version_id: str, user_id: str, role: str) -> Any:
+    """A version the caller may see, and the role it takes to do so.
+
+    The host sees all. To everybody else there are only those made in this
+    session, and not by the host's own editor: an earlier state can hold what
+    the host took out before sharing the workflow, or before sharing it again.
+    """
+    version = _get_collab_store(request).get_version(version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Version not found")
+    require_workflow_role(request, version.workflow_id, user_id, role)
+    of_this_session = version.in_session and version.session_id == session_of(request, version.workflow_id)
+    if not of_this_session and not _is_host(request, version.workflow_id, user_id):
+        raise HTTPException(status_code=404, detail="Version not found")
+    return version
+
+
 @collab_api_router.post("/workflows/{workflow_id}/versions", status_code=201)
 async def create_version(
     workflow_id: str,
@@ -104,7 +118,7 @@ async def create_version(
     request: Request,
     token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
 ) -> dict[str, Any]:
-    """Save a manual version snapshot."""
+    """Save the shared workflow as it is now, under a name or as the state a restore is about to replace."""
     store = _get_collab_store(request)
     user_id = token_payload.get("sub", "")
     require_workflow_role(request, workflow_id, user_id, "write")
@@ -115,18 +129,17 @@ async def create_version(
 
     snapshot = extract_flat_snapshot(doc)
 
-    version_name = body.name or f"Version {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}"
-
-    from bionodulo.collab.models import WorkflowVersion
-    version = WorkflowVersion(
-        workflow_id=workflow_id,
-        name=version_name,
-        snapshot=snapshot,
-        user_id=user_id,
-        user_name=token_payload.get("name", ""),
-        auto_save=False,
-    )
-    store.add_version(version)
+    person = {
+        "user_id": user_id, "user_name": token_payload.get("name", ""), "session_id": session_of(request, workflow_id),
+    }
+    if body.before_restore:
+        version = workflow_versions.keep_before_restore(store, workflow_id, snapshot, **person)
+    else:
+        version_name = body.name or f"Version {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}"
+        try:
+            version = workflow_versions.save_named(store, workflow_id, snapshot, version_name, **person)
+        except workflow_versions.TooManyNamedVersions as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     await _get_audit_logger(request).log(
         workflow_id=workflow_id,
@@ -135,7 +148,7 @@ async def create_version(
         action="version_save",
         target_type="workflow",
         target_id=workflow_id,
-        payload={"version_id": version.id, "version_name": version_name},
+        payload={"version_id": version.id, "version_name": version.name},
     )
 
     return version.to_dict()
@@ -145,7 +158,7 @@ async def create_version(
 async def list_versions(
     workflow_id: str,
     request: Request,
-    limit: int = 50,
+    limit: int = 2 * workflow_versions.AUTOMATIC_KEPT + workflow_versions.NAMED_KEPT,
     token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
 ) -> dict[str, Any]:
     """List version history."""
@@ -153,8 +166,36 @@ async def list_versions(
     user_id = token_payload.get("sub", "")
     require_workflow_role(request, workflow_id, user_id, "read")
 
-    versions = store.list_versions(workflow_id, limit=limit)
+    of_session = None if _is_host(request, workflow_id, user_id) else session_of(request, workflow_id)
+    versions = store.list_versions(workflow_id, limit=limit, of_session=of_session)
     return {"versions": [v.to_dict() for v in versions], "count": len(versions)}
+
+
+@collab_api_router.get("/versions/{version_id}")
+async def read_version(
+    version_id: str,
+    request: Request,
+    token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
+) -> dict[str, Any]:
+    """One version with the workflow document it holds."""
+    version = _version_of_session(request, version_id, token_payload.get("sub", ""), "read")
+    return {**version.to_dict(), "definition": workflow_versions.document_of(version.snapshot)}
+
+
+@collab_api_router.put("/versions/{version_id}")
+async def rename_version(
+    version_id: str,
+    body: RenameVersionRequest,
+    request: Request,
+    token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
+) -> dict[str, Any]:
+    """Give a version a name, or another one."""
+    version = _version_of_session(request, version_id, token_payload.get("sub", ""), "write")
+    try:
+        renamed: dict[str, Any] = workflow_versions.rename(_get_collab_store(request), version, body.name).to_dict()
+    except workflow_versions.TooManyNamedVersions as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return renamed
 
 
 @collab_api_router.post("/versions/{version_id}/restore")
@@ -164,14 +205,8 @@ async def restore_version(
     token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
 ) -> dict[str, Any]:
     """Restore a version — returns snapshot JSON for the client to load."""
-    store = _get_collab_store(request)
-
-    version = store.get_version(version_id)
-    if version is None:
-        raise HTTPException(status_code=404, detail="Version not found")
-
     user_id = token_payload.get("sub", "")
-    require_workflow_role(request, version.workflow_id, user_id, "write")
+    version = _version_of_session(request, version_id, user_id, "write")
 
     await _get_audit_logger(request).log(
         workflow_id=version.workflow_id,
@@ -199,32 +234,29 @@ async def diff_versions(
     token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
 ) -> dict[str, Any]:
     """Compare two version snapshots."""
-    store = _get_collab_store(request)
-
-    v_a = store.get_version(version_id_a)
-    v_b = store.get_version(version_id_b)
-    if v_a is None:
-        raise HTTPException(status_code=404, detail=f"Version {version_id_a} not found")
-    if v_b is None:
-        raise HTTPException(status_code=404, detail=f"Version {version_id_b} not found")
+    user_id = token_payload.get("sub", "")
+    v_a = _version_of_session(request, version_id_a, user_id, "read")
+    v_b = _version_of_session(request, version_id_b, user_id, "read")
     if v_a.workflow_id != v_b.workflow_id:
         raise HTTPException(status_code=400, detail="Versions belong to different workflows")
-
-    user_id = token_payload.get("sub", "")
-    require_workflow_role(request, v_a.workflow_id, user_id, "read")
 
     snap_a = v_a.snapshot if isinstance(v_a.snapshot, dict) else {}
     snap_b = v_b.snapshot if isinstance(v_b.snapshot, dict) else {}
     return _diff_snapshots(snap_a, snap_b)
 
 
+def _by_id(entries: Any) -> dict[str, Any]:
+    """A room keeps nodes and links by id; the version of a workflow kept on this computer has them as a list."""
+    if isinstance(entries, dict):
+        return entries
+    if not isinstance(entries, list):
+        return {}
+    return {str(entry["id"]): entry for entry in entries if isinstance(entry, dict) and "id" in entry}
+
+
 def _diff_map_ids(snap_a: dict[str, Any], snap_b: dict[str, Any], key: str) -> dict[str, list[str]]:
-    before = snap_a.get(key, {})
-    after = snap_b.get(key, {})
-    if not isinstance(before, dict):
-        before = {}
-    if not isinstance(after, dict):
-        after = {}
+    before = _by_id(snap_a.get(key))
+    after = _by_id(snap_b.get(key))
 
     before_ids = set(before.keys())
     after_ids = set(after.keys())
@@ -238,7 +270,7 @@ def _diff_map_ids(snap_a: dict[str, Any], snap_b: dict[str, Any], key: str) -> d
 
 
 def _diff_snapshots(snap_a: dict[str, Any], snap_b: dict[str, Any]) -> dict[str, Any]:
-    """Return the frontend VersionDiffResult shape."""
+    """What was added, removed and changed between two versions, by id."""
     result: dict[str, Any] = {
         "nodes": _diff_map_ids(snap_a, snap_b, "nodes"),
         "edges": _diff_map_ids(snap_a, snap_b, "edges"),
@@ -261,16 +293,10 @@ async def delete_version(
     token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
 ) -> None:
     """Delete a version."""
-    store = _get_collab_store(request)
-
-    version = store.get_version(version_id)
-    if version is None:
-        raise HTTPException(status_code=404, detail="Version not found")
-
     user_id = token_payload.get("sub", "")
-    require_workflow_role(request, version.workflow_id, user_id, "write")
+    version = _version_of_session(request, version_id, user_id, "write")
 
-    store.delete_version(version_id)
+    _get_collab_store(request).delete_version(version_id)
 
     await _get_audit_logger(request).log(
         workflow_id=version.workflow_id,
@@ -331,132 +357,4 @@ async def export_audit_csv(
         content=csv_data,
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="audit_{workflow_id}.csv"'},
-    )
-
-
-@collab_api_router.get("/workflows/{workflow_id}/audit/summary")
-async def audit_summary(
-    workflow_id: str,
-    request: Request,
-    token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
-) -> dict[str, Any]:
-    """Get audit summary statistics."""
-    caller_id = token_payload.get("sub", "")
-    require_workflow_role(request, workflow_id, caller_id, "read")
-
-    audit_logger = _get_audit_logger(request)
-    return await audit_logger.get_summary(workflow_id)
-
-
-# ============================================================================
-# Templates
-# ============================================================================
-
-
-@collab_api_router.get("/templates")
-async def list_templates(
-    request: Request,
-    search: str | None = None,
-    tags: str | None = None,
-    limit: int = 50,
-) -> dict[str, Any]:
-    """List public templates. No auth required."""
-    manager = _get_template_manager(request)
-    templates = await manager.list_public(search=search, tags=tags, limit=limit)
-    return {"templates": [t.to_dict() for t in templates], "count": len(templates)}
-
-
-@collab_api_router.post("/templates", status_code=201)
-async def create_template(
-    body: CreateTemplateRequest,
-    request: Request,
-    token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
-) -> dict[str, Any]:
-    """Save a workflow as a template."""
-    user_id = token_payload.get("sub", "")
-    require_workflow_role(request, body.workflow_id, user_id, "write")
-
-    manager = _get_template_manager(request)
-    template_id = await manager.create(
-        workflow_id=body.workflow_id,
-        user_id=user_id,
-        title=body.title,
-        description=body.description,
-        tags=body.tags,
-        doc=None,
-        is_public=body.is_public,
-    )
-
-    await _get_audit_logger(request).log(
-        workflow_id=body.workflow_id,
-        user_id=user_id,
-        user_name=token_payload.get("name", ""),
-        action="template_create",
-        target_type="workflow",
-        target_id=body.workflow_id,
-        payload={"template_id": template_id, "title": body.title, "is_public": body.is_public},
-    )
-
-    return {"template_id": template_id, "status": "created"}
-
-
-@collab_api_router.post("/templates/{template_id}/fork", status_code=201)
-async def fork_template(
-    template_id: str,
-    request: Request,
-    token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
-) -> dict[str, Any]:
-    """Fork a template into a new workflow."""
-    manager = _get_template_manager(request)
-
-    user_id = token_payload.get("sub", "")
-    new_workflow_id = await manager.fork(template_id, user_id)
-    if new_workflow_id is None:
-        raise HTTPException(status_code=404, detail="Template not found")
-
-    await _get_audit_logger(request).log(
-        workflow_id=new_workflow_id,
-        user_id=user_id,
-        user_name=token_payload.get("name", ""),
-        action="template_fork",
-        target_type="workflow",
-        target_id=new_workflow_id,
-        payload={"template_id": template_id},
-    )
-
-    return {
-        "workflow_id": new_workflow_id,
-        "template_id": template_id,
-        "status": "forked",
-    }
-
-
-@collab_api_router.delete("/templates/{template_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
-async def delete_template(
-    template_id: str,
-    request: Request,
-    token_payload: dict[str, Any] = Depends(get_token_from_header_or_query),
-) -> None:
-    """Delete a template (only by creator)."""
-    manager = _get_template_manager(request)
-
-    user_id = token_payload.get("sub", "")
-    template = await manager.get(template_id)
-    if template is None:
-        raise HTTPException(status_code=404, detail="Template not found")
-
-    if template.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Only the creator can delete this template")
-
-    success = await manager.delete(template_id, user_id)
-    if not success:
-        raise HTTPException(status_code=500, detail="Failed to delete template")
-
-    await _get_audit_logger(request).log(
-        workflow_id="",
-        user_id=user_id,
-        user_name=token_payload.get("name", ""),
-        action="template_delete",
-        target_type="workflow",
-        target_id=template_id,
     )

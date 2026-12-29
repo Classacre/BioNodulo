@@ -8,6 +8,7 @@ import pytest
 
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 TOOLS_IUC_COMMIT = "8eb66da1f6f16fde92688ee6c500d2bcdc924a47"
@@ -21,9 +22,10 @@ EXPECTED_OUTPUTS = {
     "bandage_info": ("out.tab",),
     "checkm2": ("output/quality_report.tsv", "output/protein_files", "output/diamond_output"),
     "checkm_analyze": (
-        "output/bins/hmmer_analyze",
+        "hmmer_analyze",
         "output/storage/bin_stats.analyze.tsv",
         "output/storage/checkm_hmm_info.pkl.gz",
+        "output/storage/aai_qa",
     ),
     "checkm_lineage_set": ("marker.tsv",),
     "checkm_lineage_wf": ("results.tsv",),
@@ -35,14 +37,14 @@ EXPECTED_OUTPUTS = {
     "checkm_tree": (
         "output/storage/phylo_hmm_info.pkl.gz",
         "output/storage/bin_stats.tree.tsv",
-        "output/bins/hmmer_tree",
+        "hmmer_tree",
         "output/storage/tree/concatenated.fasta",
         "output/storage/tree/concatenated.tre",
     ),
     "checkm_tree_qa": ("output_f1.tsv",),
     "cherri_eval": ("cherri_eval/evaluation/evaluation_results_eval_rri.csv",),
     "cherri_train": ("model.tgz",),
-    "chewbbaca_allelecall": ("output", "output"),
+    "chewbbaca_allelecall": ("output/results_alleles.tsv", "output/logging_info.txt"),
     "chewbbaca_allelecallevaluator": ("output.html",),
     "chewbbaca_createschema": ("output/schema_seed.zip",),
     "chewbbaca_downloadschema": ("schema_seed.zip",),
@@ -64,7 +66,12 @@ EXPECTED_OUTPUTS = {
     "fasta_to_contig2bin": ("contigs2bin.tsv",),
     "gfa_to_fa": ("out.fa",),
     "kleborate": ("kleborate_concise_results.tsv", "kleborate_results.tsv"),
-    "plasmidfinder": ("Hit_in_genome_seq.fsa", "Plasmid_seqs.fsa", "results_tab.tsv", "results.txt"),
+    "plasmidfinder": (
+        "output_dir/Hit_in_genome_seq.fsa",
+        "output_dir/Plasmid_seqs.fsa",
+        "output_dir/results_tab.tsv",
+        "output_dir/results.txt",
+    ),
     "raven": ("out.fasta", "out.gfa"),
     "shovill": ("out/shovill.log", "out/contigs.fa", "out/spades.gfa"),
     "snippy": ("out/snps.vcf", "out/snps.tab", "out.tgz"),
@@ -271,6 +278,7 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
             ]
         },
         "chewbbaca_downloadschema": {"species_id": "1"},
+        "chewbbaca_joinprofiles": {"input1": ["/inputs/run_1.tsv", "/inputs/run_2.tsv"]},
         "chewbbaca_nsstats": {"mode": "species"},
         "chira_extract": {
             "ref_type": "split",
@@ -330,7 +338,7 @@ def test_each_contract_validates_renders_and_plans_declared_outputs(node_id: str
     command = _command_text(node_class.render_command(inputs))
     assert command
     assert any(executable in command for executable in node_class.REQUIRED_EXECUTABLES)
-    assert _planned_relatives(node_class, inputs, tmp_path) == EXPECTED_OUTPUTS[node_id]
+    assert posix(_planned_relatives(node_class, inputs, tmp_path)) == EXPECTED_OUTPUTS[node_id]
 
 
 @pytest.mark.parametrize(
@@ -414,7 +422,7 @@ def test_conditional_inputs_and_bounds_fail_closed(node_id: str, inputs: dict[st
     assert error in str(validation)
 
 
-def test_representative_commands_preserve_documented_argument_order() -> None:
+def test_representative_commands_preserve_documented_argument_order(tmp_path: Path) -> None:
     classes = _node_classes()
 
     assert classes["abricate"].render_command(
@@ -431,9 +439,9 @@ def test_representative_commands_preserve_documented_argument_order() -> None:
         "--mincov=75 --db=card > /work/abricate/report.tsv"
     )
 
-    assert classes["gfa_to_fa"].render_command(
-        {"in_gfa": "graph.gfa", "script_path": "gfa_to_fa.py", "output": "/work/gfa_to_fa"}
-    ) == "cat graph.gfa | python gfa_to_fa.py > /work/gfa_to_fa/out.fa"
+    gfa_command = classes["gfa_to_fa"].render_command({"in_gfa": "graph.gfa", "output": "/work/gfa_to_fa"})
+    assert gfa_command.startswith("cat graph.gfa | python -u -c '")
+    assert gfa_command.endswith(" > /work/gfa_to_fa/out.fa")
 
     raven = classes["raven"].render_command(
         {
@@ -469,7 +477,7 @@ def test_representative_commands_preserve_documented_argument_order() -> None:
         }
     ) == (
         "mkdir -p /work/chira_map && cd /work/chira_map && chira_map.py -b -a clan -i collapsed.fa "
-        "-s2 12 -co 3 -f1 ref1.fa -f2 ref2.fa -p ${GALAXY_SLOTS:-6} -o ./"
+        "-s2 12 -co 3 -h2 100 -f1 ref1.fa -f2 ref2.fa -p ${GALAXY_SLOTS:-6} -o ./"
     )
 
     assert classes["chewbbaca_createschema"].render_command(

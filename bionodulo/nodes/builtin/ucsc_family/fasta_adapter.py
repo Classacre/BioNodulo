@@ -8,8 +8,9 @@ from bionodulo.nodes.builtin.wrapped_beacon_ucsc_family.adapter import (
     KENT_GIT_URL,
     pin_contract,
 )
+from bionodulo.nodes.table_columns import UnpacksTablesNode
 
-class FaSplitNode(CommandNode):
+class FaSplitNode(UnpacksTablesNode):
     """Split a FASTA file into multiple FASTA files."""
 
     LEGACY_NODE_ID = "fasplit"
@@ -35,6 +36,10 @@ class FaSplitNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{UCSC_UTILS_CITATION_DOI}"]
     CITATION_TEXT = UCSC_UTILS_CITATION_TEXT
     VERSION = "482+galaxy0"
+    CACHE_VERSION = "482+galaxy0-pieces"
+    # faSplit unpacks the file, but reckons the size of the parts from its packed size in the modes that take a number of
+    # files. The parts are then very uneven.
+    ONLY_UNPACKED = ("input",)
 
     SPLIT_TYPES = ["sequence", "base", "size", "byname", "about", "gap"]
     MODES_WITH_COUNT = {"sequence", "base", "size", "about", "gap"}
@@ -42,6 +47,10 @@ class FaSplitNode(CommandNode):
     @classmethod
     def _split_type(cls, inputs: dict[str, Any]) -> str:
         return str(inputs.get("split_type", "sequence") or "sequence")
+
+    @classmethod
+    def takes_for_text(cls, name: str, inputs: dict[str, Any]) -> bool:
+        return cls._split_type(inputs) in {"sequence", "base"}
 
     @classmethod
     def _output_dir(cls, inputs: dict[str, Any]) -> str:
@@ -56,7 +65,8 @@ class FaSplitNode(CommandNode):
         value = inputs.get("count")
         if value not in (None, ""):
             return int(value)
-        return 100 if cls._split_type(inputs) == "size" else 10
+        # A number of files, a piece size in bases or bases per file, by mode.
+        return {"size": 100, "gap": 20000, "about": 20000}.get(cls._split_type(inputs), 10)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -83,7 +93,11 @@ class FaSplitNode(CommandNode):
         if split_type in cls.MODES_WITH_COUNT:
             cmd.append(str(cls._count(inputs)))
         cmd.append(f"{out_dir}/")
-        return f"mkdir -p {shlex.quote(out_dir)} && {_shell_join(cmd)}"
+        command = f"mkdir -p {shlex.quote(out_dir)} && {_shell_join(cmd)}"
+        if "-oneFile" in cmd:
+            # faSplit names that one file after the folder alone, which leaves ".fa".
+            command += f" && {_shell_join(['mv', f'{out_dir}/.fa', f'{out_dir}/pieces.fa'])}"
+        return command
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -161,7 +175,9 @@ class FaSplitNode(CommandNode):
                     {
                         "default": "",
                         "min": 1,
-                        "description": "Mode-specific count; defaults to 100 for size and 10 for other counted modes",
+                        "description": "sequence and base: number of files (default 10); size: piece size in bases "
+                        "(default 100); gap: largest piece size in bases (default 20000); about: approximate bases "
+                        "per file (default 20000)",
                     },
                 ),
                 "maxN": (
@@ -170,7 +186,7 @@ class FaSplitNode(CommandNode):
                 ),
                 "oneFile": (
                     "BOOLEAN",
-                    {"default": False, "description": "Write size/gap pieces into one FASTA file"},
+                    {"default": False, "description": "Write size/gap pieces into one FASTA file, pieces.fa"},
                 ),
                 "extra": (
                     "INT",
@@ -182,7 +198,11 @@ class FaSplitNode(CommandNode):
                 ),
                 "minGapSize": (
                     "INT",
-                    {"default": "", "min": 1, "description": "Minimum N run length considered a gap in gap mode"},
+                    {
+                        "default": "",
+                        "min": 1,
+                        "description": "Runs of N longer than this count as gaps in gap mode (tool default 1000)",
+                    },
                 ),
                 "noGapDrops": (
                     "BOOLEAN",
@@ -343,11 +363,18 @@ class FaToVcfNode(CommandNode):
                 ),
                 "maxDiff": (
                     "INT",
-                    {"default": 0, "min": 0, "description": "Exclude sequences with more than this many mismatches"},
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "description": "Exclude sequences with more than this many mismatches (0 = no limit)",
+                    },
                 ),
                 "maskSites": (
                     "VCF",
-                    {"description": "Optional VCF of positions to mask"},
+                    {
+                        "description": "VCF of reference positions to mask; only records with FILTER = mask are used "
+                        "(ProblematicSites format)"
+                    },
                 ),
                 "windowSize": (
                     "INT",

@@ -10,20 +10,12 @@ from typing import Any
 
 import pytest
 
-from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node = registry.get(node_id)
-    assert node is not None
-    return node
+from tests.support.builtin_registry import builtin_node_class
 
 
 def test_interpro_ids_are_focused_and_preserve_ports() -> None:
-    scan = _node("interpro_scan")
-    interpro = _node("interpro")
+    scan = builtin_node_class("interpro_scan")
+    interpro = builtin_node_class("interpro")
     assert scan.__module__ == "bionodulo.nodes.builtin.interpro_family.scan"
     assert interpro.__module__ == "bionodulo.nodes.builtin.interpro_family.interpro"
     assert issubclass(interpro, scan)
@@ -34,7 +26,7 @@ def test_interpro_ids_are_focused_and_preserve_ports() -> None:
 
 @pytest.mark.asyncio
 async def test_interpro_submit_poll_and_native_json_shape(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    node = _node("interpro_scan")
+    node = builtin_node_class("interpro_scan")
     module = importlib.import_module(node.__module__)
     submitted: list[dict[str, Any]] = []
     statuses = ["RUNNING", "FINISHED"]
@@ -99,7 +91,7 @@ async def test_interpro_submit_poll_and_native_json_shape(monkeypatch: pytest.Mo
 
 @pytest.mark.asyncio
 async def test_interpro_fails_closed_without_contact_or_on_failed_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    node = _node("interpro_scan")
+    node = builtin_node_class("interpro_scan")
     with pytest.raises(ValueError, match="valid contact email"):
         await node().run(sequence="MEEPQSDPSV", email="")
 
@@ -119,8 +111,19 @@ async def test_interpro_fails_closed_without_contact_or_on_failed_status(monkeyp
 
 @pytest.mark.asyncio
 async def test_interpro_preserves_zero_for_runtime_bound_validation() -> None:
-    node = _node("interpro_scan")
+    node = builtin_node_class("interpro_scan")
     with pytest.raises(ValueError, match="timeout_minutes"):
         await node().run(sequence="MEEPQSDPSV", email="analyst@example.org", timeout_minutes=0)
     with pytest.raises(ValueError, match="poll_interval_seconds"):
         await node().run(sequence="MEEPQSDPSV", email="analyst@example.org", poll_interval_seconds=0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("node_id", ["interpro_scan", "interpro"])
+@pytest.mark.parametrize("as_file", [False, True])
+async def test_interpro_refuses_more_than_one_protein(node_id: str, as_file: bool, tmp_path: Path) -> None:
+    fasta = ">protein-1\nMEEPQSDPSV\n>protein-2\nMKTAYIAKQR\n"
+    path = tmp_path / "proteins.fasta"
+    path.write_text(fasta, encoding="utf-8")
+    with pytest.raises(ValueError, match="takes one protein sequence"):
+        await builtin_node_class(node_id)().run(sequence=str(path) if as_file else fasta, email="analyst@example.org")

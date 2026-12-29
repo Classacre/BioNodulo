@@ -1,6 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Workflow, WorkflowNode } from '../types';
 import type { SampleSheetRun } from '../components/modals/BatchSampleSheetModal';
@@ -10,22 +9,6 @@ const loggingMock = vi.hoisted(() => ({
 }));
 
 vi.mock('../state/logging', () => loggingMock);
-
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
 
 function node(partial: Partial<WorkflowNode> & Pick<WorkflowNode, 'id' | 'type'>): WorkflowNode {
   return {
@@ -47,7 +30,6 @@ function workflow(partial: Partial<Workflow>): Workflow {
     description: partial.description ?? '',
     nodes: partial.nodes ?? [],
     edges: partial.edges ?? [],
-    groups: partial.groups ?? [],
     outputs: partial.outputs ?? {},
     environment: partial.environment,
     dependencies: partial.dependencies,
@@ -57,23 +39,14 @@ function workflow(partial: Partial<Workflow>): Workflow {
 
 describe('BatchSampleSheetModal i18n', () => {
   beforeEach(() => {
-    storage.clear();
     loggingMock.logError.mockReset();
-    vi.stubGlobal('localStorage', localStorageStub);
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('renders CSV mapping and queue action from the active locale', async () => {
     const { default: BatchSampleSheetModal } = await import('../components/modals/BatchSampleSheetModal');
     const { setLanguage } = await import('../i18n');
     const onClose = vi.fn();
-    const onSubmit = vi.fn<(runs: SampleSheetRun[]) => void>();
+    const onSubmit = vi.fn<(runs: SampleSheetRun[]) => Promise<readonly string[]>>(async runs => runs.map(run => `run-${run.rowIndex}`));
 
     await setLanguage('es');
 
@@ -98,9 +71,9 @@ describe('BatchSampleSheetModal i18n', () => {
     );
 
     expect(screen.getByRole('dialog', { name: 'Lote desde hoja de muestras' })).toBeInTheDocument();
-    expect(screen.getByText('Una ejecucion por fila. Asigna columnas a parametros de nodos; el resto se omite. CSV y TSV funcionan.')).toBeInTheDocument();
+    expect(screen.getByText('Una ejecución por fila. Asigna columnas a parámetros de nodos; el resto se omite. CSV y TSV funcionan.')).toBeInTheDocument();
     expect(screen.getByText('Subir hoja de muestras')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Prefijo del nombre de ejecucion')).toHaveValue('Muestra');
+    expect(screen.getByPlaceholderText('Prefijo del nombre de ejecución')).toHaveValue('Muestra');
 
     fireEvent.change(screen.getByPlaceholderText(/muestra,fastq_in,threads/), {
       target: {
@@ -114,9 +87,9 @@ describe('BatchSampleSheetModal i18n', () => {
     expect(screen.getByText('ctrl_01')).toBeInTheDocument();
     expect(screen.getByText('ctrl_02')).toBeInTheDocument();
     expect(screen.getAllByText('Omitir').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Usar como nombre de ejecucion').length).toBeGreaterThan(0);
-    expect(screen.getAllByRole('option', { name: 'Parametro de flujo de trabajo -> genome' })).toHaveLength(3);
-    expect(screen.queryAllByRole('option', { name: 'Parametro de workflow -> genome' })).toHaveLength(0);
+    expect(screen.getAllByText('Usar como nombre de ejecución').length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('option', { name: 'Parámetro de flujo de trabajo -> genome' })).toHaveLength(3);
+    expect(screen.queryAllByRole('option', { name: 'Parámetro de workflow -> genome' })).toHaveLength(0);
 
     fireEvent.click(screen.getByRole('button', { name: /Encolar 2 ejecuciones/ }));
 
@@ -159,7 +132,7 @@ describe('BatchSampleSheetModal i18n', () => {
         value: 'sample,fastq_in,threads\nctrl_01,/data/c1.fastq.gz,8',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Encolar 1 ejecucion/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Encolar 1 ejecución/ }));
 
     await waitFor(() => expect(screen.getByText('Lote de hoja de muestras fallido')).toBeInTheDocument());
     expect(screen.queryByText('queue unavailable')).not.toBeInTheDocument();
@@ -169,7 +142,7 @@ describe('BatchSampleSheetModal i18n', () => {
   it('maps declared workflow parameter columns to runtime overrides without replacing placeholders', async () => {
     const { default: BatchSampleSheetModal } = await import('../components/modals/BatchSampleSheetModal');
     const onClose = vi.fn();
-    const onSubmit = vi.fn<(runs: SampleSheetRun[]) => void>();
+    const onSubmit = vi.fn<(runs: SampleSheetRun[]) => Promise<readonly string[]>>(async runs => runs.map(run => `run-${run.rowIndex}`));
 
     render(
       <BatchSampleSheetModal
@@ -207,14 +180,70 @@ describe('BatchSampleSheetModal i18n', () => {
     expect(submittedRun.workflow.nodes[0].params.threads).toBe(8);
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
+});
 
-  it('uses the shared Dialog primitive for modal chrome', () => {
-    const source = readFileSync(resolve(__dirname, '../components/modals/BatchSampleSheetModal.tsx'), 'utf8');
+describe('the machine of the rows', () => {
+  const answered = vi.fn();
+  const machineLine = () => screen.queryByText(/credits per hour|créditos por hora/)?.textContent;
 
-    expect(source).toContain("import Dialog from '../ui/Dialog';");
-    expect(source).toContain('<Dialog');
-    expect(source).not.toContain("import { useFocusTrap } from '../../hooks/ui';");
-    expect(source).not.toContain('<div className="modal-overlay"');
-    expect(source).not.toContain('role="dialog"');
+  async function open(language: string, rows: number, editorMode = true) {
+    const { default: BatchSampleSheetModal } = await import('../components/modals/BatchSampleSheetModal');
+    const { setLanguage } = await import('../i18n');
+    const { forgetComputeTerms } = await import('../features/cloudRuns/computeRates');
+    const { cloudConfigAtom, computeSpecAtom } = await import('../state/appAtoms');
+    const store = createStore();
+    forgetComputeTerms();
+    answered.mockReset().mockImplementation(async () => Response.json({}));
+    vi.stubGlobal('fetch', answered);
+    await setLanguage(language);
+    store.set(cloudConfigAtom, {
+      editorMode, user: { id: 'u', name: 'A', email: 'a@example.test' }, team: { id: 't', name: 'A' },
+      accountUrl: null, clerkPublishableKey: null, oauth: null,
+    });
+    store.set(computeSpecAtom, { kind: 'custom', vcpu: 2, ramGb: 16 });
+    render(
+      <Provider store={store}>
+        <BatchSampleSheetModal
+          workflow={workflow({ nodes: [node({ id: 'align', type: 'bwa_align', params: { threads: 4 } })] })}
+          onClose={vi.fn()}
+          onSubmit={vi.fn(async () => [])}
+        />
+      </Provider>,
+    );
+    fireEvent.change(document.querySelector('textarea')!, {
+      target: { value: ['sample,threads', ...Array.from({ length: rows }, (_, index) => `s${index},${index}`)].join('\n') },
+    });
+    return { choose: (vcpu: number, ramGb: number) => act(() => store.set(computeSpecAtom, { kind: 'custom', vcpu, ramGb })) };
+  }
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+  });
+
+  it('says what one run and all of them cost per hour, and follows a change of the machine', async () => {
+    const { choose } = await open('en', 3);
+    expect(machineLine()).toBe('Machine for each run: 2 vCPU / 16 GB, 11 credits per hour. If all 3 run at once: 33 credits per hour.');
+    choose(8, 64);
+    expect(machineLine()).toBe('Machine for each run: 8 vCPU / 64 GB, 45 credits per hour. If all 3 run at once: 135 credits per hour.');
+  });
+
+  it('says it in Spanish', async () => {
+    await open('es', 3);
+    expect(machineLine()).toBe('Máquina para cada ejecución: 2 vCPU / 16 GB, 11 créditos por hora. Si las 3 se ejecutan a la vez: 33 créditos por hora.');
+  });
+
+  it('names one rate for one row, and none before the sheet has rows', async () => {
+    await open('en', 1);
+    expect(machineLine()).toBe('Machine for the run: 2 vCPU / 16 GB, 11 credits per hour.');
+    fireEvent.change(document.querySelector('textarea')!, { target: { value: 'sample,threads' } });
+    expect(machineLine()).toBeUndefined();
+  });
+
+  it('says nothing on the desktop, whose engine runs the sheet, and does not ask the website', async () => {
+    await open('en', 3, false);
+    expect(machineLine()).toBeUndefined();
+    expect(answered).not.toHaveBeenCalled();
   });
 });

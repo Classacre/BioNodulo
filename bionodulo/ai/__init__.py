@@ -1,13 +1,5 @@
-from bionodulo.ai.assistant import (
-    BIONODULO_SYSTEM_PROMPT,
-    ChatResponse,
-    ChatStep,
-    chat_with_tools,
-)
+"""The BioNodulo assistant: chat loop, tools, research and skills.
 
-__all__ = [
-    "BIONODULO_SYSTEM_PROMPT",
-    "ChatResponse",
-    "ChatStep",
-    "chat_with_tools",
-]
+Import the submodule you need; the package itself imports nothing, so a workflow
+node that only needs ``llm_backend`` does not load the whole assistant.
+"""

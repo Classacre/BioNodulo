@@ -11,15 +11,15 @@ skipped in favour of an incomplete cached index.
 """
 from __future__ import annotations
 
+import asyncio
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from bionodulo.nodes.command_node import CommandNode  # noqa: E402
+from bionodulo.nodes.command_node import CommandNode
 
 
 class _OkContext:
@@ -40,6 +40,7 @@ class _OkContext:
 class _SpyCache:
     def __init__(self, staged: Path | None = None) -> None:
         self.published: list[tuple[str, Path]] = []
+        self.discarded: list[str] = []
         self.staged = staged
 
     def cache_enabled(self) -> bool:
@@ -48,8 +49,11 @@ class _SpyCache:
     def stage(self, ref_id: str) -> Path | None:
         return self.staged
 
-    def publish(self, ref_id: str, local_path: Path) -> None:
+    def publish(self, ref_id: str, local_path: Path, **_kwargs: Any) -> None:
         self.published.append((ref_id, Path(local_path)))
+
+    def discard(self, ref_id: str) -> None:
+        self.discarded.append(ref_id)
 
 
 def _install(monkeypatch: pytest.MonkeyPatch, spy: _SpyCache) -> None:
@@ -81,7 +85,7 @@ class _CachedNode(CommandNode):
         return ["true"]
 
     @classmethod
-    def reference_cache_id(cls, inputs: dict[str, Any]) -> str:
+    def reference_cache_id(cls, inputs: dict[str, Any], tool_version: str | None) -> str:
         return "probe-ref-id"
 
 
@@ -147,6 +151,45 @@ async def test_a_node_specific_check_can_veto_the_publish(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("usable", [True, False])
+@pytest.mark.parametrize("hook", ["REQUIRED_OUTPUT_PATHS", "VERIFY_OUTPUTS"])
+async def test_the_app_goes_on_while_a_fresh_result_is_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hook: str, usable: bool
+) -> None:
+    """A check that reads a large index must not hold up everything else.
+
+    It still decides before anything is stored, and a failed one stops the step.
+    """
+    spy = _SpyCache()
+    _install(monkeypatch, spy)
+    loop = asyncio.get_running_loop()
+    seen: list[tuple[bool, int]] = []
+
+    class _SlowCheckNode(_CachedNode):
+        NODE_ID = "slow_check_probe"
+
+    def _slow_check(cls: type[CommandNode], inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        loop_ran = threading.Event()
+        loop.call_soon_threadsafe(loop_ran.set)
+        seen.append((loop_ran.wait(5), len(spy.published)))
+        if not usable:
+            raise FileNotFoundError("index is incomplete")
+        return outputs
+
+    setattr(_SlowCheckNode, hook, classmethod(_slow_check))
+    produced = tmp_path / _SlowCheckNode.NODE_ID / "artifact.txt"
+    run = _SlowCheckNode().run(output_dir=str(tmp_path), context=_OkContext(produce=produced))
+    if usable:
+        await run
+    else:
+        with pytest.raises(FileNotFoundError, match="index is incomplete"):
+            await run
+
+    assert seen == [(True, 0)], "the check held up the event loop, or came after the result was stored"
+    assert [ref for ref, _ in spy.published] == (["probe-ref-id"] if usable else [])
+
+
+@pytest.mark.asyncio
 async def test_an_unusable_cached_entry_is_rebuilt_not_trusted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -159,6 +202,7 @@ async def test_an_unusable_cached_entry_is_rebuilt_not_trusted(
     """
     bad_entry = tmp_path / "staged"
     (bad_entry).mkdir()
+    (bad_entry / "artifact.txt").write_text("incomplete index\n", encoding="utf-8")
     (bad_entry / "leftover.txt").write_text("incomplete index\n", encoding="utf-8")
     spy = _SpyCache(staged=bad_entry)
     _install(monkeypatch, spy)
@@ -170,7 +214,7 @@ async def test_an_unusable_cached_entry_is_rebuilt_not_trusted(
 
         @classmethod
         def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
-            ok = outputs[0].exists()
+            ok = outputs[0].read_text(encoding="utf-8") == "real artifact\n"
             seen.append(ok)
             if not ok:
                 raise FileNotFoundError("staged reference is incomplete")
@@ -184,6 +228,7 @@ async def test_an_unusable_cached_entry_is_rebuilt_not_trusted(
     assert (tmp_path / _PickyNode.NODE_ID / "leftover.txt").exists() is False, (
         "the rejected entry's files must be cleared so they cannot confuse the rebuild"
     )
+    assert spy.discarded == ["probe-ref-id"], "the next step on this machine must not get the same copy again"
     assert [ref for ref, _ in spy.published] == ["probe-ref-id"], (
         "the freshly built, verified reference should replace the poisoned entry"
     )

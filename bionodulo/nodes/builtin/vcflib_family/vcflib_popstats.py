@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import VcflibBase
 
 
@@ -25,6 +27,7 @@ class VcflibPopstatsNode(VcflibBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_popstats.out',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '1.0.15-samples'
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['popStats']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -34,7 +37,7 @@ class VcflibPopstatsNode(VcflibBase):
         return {
             "required": {
                 'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
-                "target": ('STRING', {'description': 'a zero based comma separated list of target individuals corresponding to VCF columns', 'default': ''}),
+                "target": ('STRING', {'description': 'numbers of the target samples, separated by commas. They count the samples of the VCF from 0, so the first one is 0', 'default': ''}),
                 "type": ('STRING', {'description': 'genotype likelihood format; genotype : GL,PL,GP', 'default': ''}),
             },
             "optional": {
@@ -42,6 +45,16 @@ class VcflibPopstatsNode(VcflibBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -68,3 +81,5 @@ class VcflibPopstatsNode(VcflibBase):
                 command.extend([token, str(value)])
         command.extend(['--file', str(inputs.get('input', ""))])
         return command
+
+    SAMPLE_LISTS = ("target",)

@@ -31,13 +31,14 @@ class CampaignConfigBuilderNode(MLDesignNode):
     """Expand target CDS FASTAs x RNG seeds into the campaign pair table."""
 
     NODE_ID = "campaign_config_builder"
+    CACHE_VERSION = "1.0.0-portweights"
     DISPLAY_NAME = "Campaign Config Builder"
     DESCRIPTION = (
         "Builds the design-campaign matrix before a sweep: reads one CDS FASTA per "
         "target (lines like 'target_id<TAB>data/target.fasta', newline or semicolon "
         "separated; repo-relative paths resolve against the working directory) and "
         "emits the full target x seed cross-product as pairs.tsv (pair_id = "
-        "'{target_id}__s{seed}', one uppercase cleaned CDS per row) plus a campaign "
+        "'{target_id}__s{seed}', one uppercase CDS per row with trailing stop codons removed) plus a campaign "
         "config JSON (iterations, batch_size, top_k, evaluator weights, seeds, "
         "targets metadata) and the weights JSON for direct port wiring into "
         "multi_objective_scorer. Loop-friendly JSONL siblings are emitted alongside: "
@@ -58,6 +59,7 @@ class CampaignConfigBuilderNode(MLDesignNode):
         "design of experiments",
         "grid",
     ]
+    FILES_IN_TEXT = {"targets": "name path"}
     RETURN_TYPES = ("TSV", "JSONL", "JSONL", "JSON", "JSON", "JSONL")
     RETURN_NAMES = ("pairs", "pairs_jsonl", "targets_jsonl", "config", "weights", "ablations_jsonl")
 
@@ -217,7 +219,7 @@ class CampaignConfigBuilderNode(MLDesignNode):
         write_jsonl_file(pairs_jsonl_path, jsonl_rows)
         write_jsonl_file(targets_jsonl_path, targets_rows)
         write_json_file(config_path, config)
-        write_json_file(weights_path, weights)
+        write_json_file(weights_path, port_weights)
         write_jsonl_file(
             ablations_path,
             [

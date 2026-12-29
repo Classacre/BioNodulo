@@ -197,7 +197,15 @@ class XCMSRetentionCorrectionNode(MetabolomicsCommandNode):
             sample_storage <- raw_files[sample_identity]
             xdata@spectra$dataStorage <- sample_storage[spectrum_sample]
             workers <- MulticoreParam(workers = {inputs.get('threads', 1)})
-            xdata <- adjustRtime(xdata, param = ObiwarpParam(binSize = {inputs.get('bin_size', 1.0)}), BPPARAM = workers)
+            # adjustRtime and fillChromPeaks work through chunkSize samples at a
+            # time and use at most that many cores.
+            chunk_size <- {max(2, int(inputs.get('threads', 1) or 1))}
+            xdata <- adjustRtime(
+                xdata,
+                param = ObiwarpParam(binSize = {inputs.get('bin_size', 1.0)}),
+                chunkSize = chunk_size,
+                BPPARAM = workers
+            )
             {sample_group_block}
             group_param <- PeakDensityParam(
                 sampleGroups = sample_groups,
@@ -205,7 +213,7 @@ class XCMSRetentionCorrectionNode(MetabolomicsCommandNode):
                 minFraction = {inputs.get('min_fraction', 0.5)}
             )
             xdata <- groupChromPeaks(xdata, param = group_param)
-            xdata <- fillChromPeaks(xdata, param = ChromPeakAreaParam(), BPPARAM = workers)
+            xdata <- fillChromPeaks(xdata, param = ChromPeakAreaParam(), chunkSize = chunk_size, BPPARAM = workers)
             feature_definitions <- as.data.frame(featureDefinitions(xdata))
             feature_values <- as.data.frame(featureValues(xdata, value = "into"))
             if (nrow(feature_definitions) == 0) stop("XCMS correspondence produced no features.")

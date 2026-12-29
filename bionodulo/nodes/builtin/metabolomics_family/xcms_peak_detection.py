@@ -20,6 +20,7 @@ class XCMSPeakDetectionNode(MetabolomicsCommandNode):
     """Detect LC-MS chromatographic peaks with centWave."""
 
     NODE_ID = "xcms_peak_detection"
+    CACHE_VERSION = "4.8.0-fileorder"
     DISPLAY_NAME = "XCMS Peak Detection"
     DESCRIPTION = "Detect LC-MS chromatographic peaks with XCMS 4.8.0 centWave."
     SEARCH_ALIASES = [
@@ -164,11 +165,13 @@ class XCMSPeakDetectionNode(MetabolomicsCommandNode):
             sampleData(raw_data)$bionodulo_input_index <- seq_along(files)
             # centWave requires spectra sorted by retention time WITHIN each
             # file; an mzML that stores them in another order aborts the run with
-            # "Spectra are not ordered by retention time". Order by dataOrigin
-            # first so files stay contiguous — a global rtime sort would
-            # interleave samples and silently corrupt per-sample peak tables.
+            # "Spectra are not ordered by retention time". Keep the files in the
+            # order they were read — the links from samples to spectra go by
+            # position, so sorting the names would hand peaks to another sample —
+            # and a global rtime sort would interleave samples.
             spectra_set <- spectra(raw_data)
-            spectra_order <- order(dataOrigin(spectra_set), rtime(spectra_set))
+            file_order <- match(dataOrigin(spectra_set), unique(dataOrigin(spectra_set)))
+            spectra_order <- order(file_order, rtime(spectra_set))
             if (is.unsorted(spectra_order)) {{
                 spectra(raw_data) <- spectra_set[spectra_order]
             }}
@@ -180,7 +183,14 @@ class XCMSPeakDetectionNode(MetabolomicsCommandNode):
                 noise = {inputs.get('noise', 0.0)}
             )
             workers <- MulticoreParam(workers = {inputs.get('threads', 1)})
-            xdata <- findChromPeaks(raw_data, param = param, BPPARAM = workers)
+            # findChromPeaks works through chunkSize samples at a time and uses at
+            # most that many cores, so the chunk follows the requested threads.
+            xdata <- findChromPeaks(
+                raw_data,
+                param = param,
+                chunkSize = {max(2, int(inputs.get('threads', 1) or 1))},
+                BPPARAM = workers
+            )
             peak_table <- as.data.frame(chromPeaks(xdata))
             if (nrow(peak_table) == 0) stop("XCMS centWave detected no chromatographic peaks.")
             peak_table <- data.frame(chrom_peak_id = rownames(peak_table), peak_table, check.names = FALSE)

@@ -6,6 +6,13 @@ from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
 
+
+def _threads(inputs: dict[str, Any]) -> str:
+    """The thread count, at most the 64 fastspar accepts: a run raises it to the cores of the machine."""
+    threads = str(inputs.get("threads", 1))
+    return "64" if threads.isdigit() and int(threads) > 64 else threads
+
+
 class FastSparNode(CommandNode):
     """Estimate sparse correlations for compositional OTU tables with FastSpar."""
 
@@ -52,7 +59,7 @@ class FastSparNode(CommandNode):
             "--covariance",
             f"{out}/median_covariance.tsv",
             "--threads",
-            f"${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}",
+            f"${{GALAXY_SLOTS:-{_threads(inputs)}}}",
             "--yes",
         ]
         return _shell_join(["mkdir", "-p", out]) + " && " + _shell_join(cmd).replace("'${GALAXY_SLOTS:-", "${GALAXY_SLOTS:-").replace("}'", "}")
@@ -77,7 +84,7 @@ class FastSparNode(CommandNode):
                 ),
                 "threshold": ("FLOAT", {"default": 0.1, "min": 0, "max": 1, "description": "Correlation exclusion threshold"}),
                 "seed": ("INT", {"default": 1, "description": "Random number seed"}),
-                "threads": ("INT", {"default": 1, "min": 1, "max": 128, "display": "slider"}),
+                "threads": ("INT", {"default": 1, "min": 1, "max": 64, "display": "slider"}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -229,11 +236,12 @@ class FastSparPvaluesNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1093/bioinformatics/bty734", f"{DOI_URL}10.1371/journal.pcbi.1002687"]
     CITATION_TEXT = "FastSpar: rapid and scalable correlation estimation for compositional data; Sparse correlations for compositional data."
     VERSION = "1.0.0"
+    CACHE_VERSION = "1.0.0-ports"
     SHELL = True
 
     @classmethod
     def _slots(cls, inputs: dict[str, Any]) -> str:
-        return f"${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}"
+        return f"${{GALAXY_SLOTS:-{_threads(inputs)}}}"
 
     @classmethod
     def _shell(cls, cmd: list[str]) -> str:
@@ -358,6 +366,17 @@ class FastSparPvaluesNode(CommandNode):
         return outputs
 
     @classmethod
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
+        return {path.stem.removeprefix("median_"): path for path in planned_paths}
+
+    async def run(self, **kwargs: Any) -> Any:
+        result = await super().run(**kwargs)
+        if not isinstance(result, tuple):
+            return result
+        mapped = self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in result])
+        return {"outputs": {name: str(path) for name, path in mapped.items()}}
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
@@ -378,7 +397,7 @@ class FastSparPvaluesNode(CommandNode):
                 "threshold": ("FLOAT", {"default": 0.1, "min": 0, "max": 1, "description": "Correlation exclusion threshold"}),
                 "seed": ("INT", {"default": 1, "description": "Random number seed"}),
                 "pseudo": ("BOOLEAN", {"default": False, "description": "Calculate pseudo p-values instead of exact p-values"}),
-                "threads": ("INT", {"default": 1, "min": 1, "max": 128, "display": "slider"}),
+                "threads": ("INT", {"default": 1, "min": 1, "max": 64, "display": "slider"}),
             },
             "hidden": {"output": ("STRING", {})},
         }

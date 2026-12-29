@@ -3,7 +3,6 @@ import type { NodeMetadata } from '../types';
 import {
   formatJsonWidgetValue,
   getInteractiveWidgetEntries,
-  getPromotableParamKeys,
   isInlineFileValueSpec,
   isColorParam,
   parseJsonWidgetValue,
@@ -92,31 +91,10 @@ describe('interactive widget entries', () => {
     };
 
     expect(getInteractiveWidgetEntries(inputFileMeta, {}).map(widget => widget.key)).toEqual(['file', 'source']);
-    expect(getPromotableParamKeys(inputFileMeta, {})).toEqual(['source']);
     expect(isInlineFileValueSpec(inputFileMeta, 'file', inputFileMeta.input_types?.required?.file)).toBe(true);
     expect(isInlineFileValueSpec({ ...inputFileMeta, id: 'consumer' }, 'file', { type: 'FILE' })).toBe(false);
   });
 
-});
-
-describe('promotable param keys', () => {
-  it('lists exactly the widget params (the add-input candidates)', () => {
-    // `input` is an ANY data port (not an interactive widget) → not promotable.
-    expect(getPromotableParamKeys(validatorLikeMeta, {})).toEqual([
-      'expected_format',
-      'thresholds',
-      'min_size_bytes',
-      'max_size_bytes',
-      'required_fields',
-      'min_records',
-      'checksum_expected',
-      'fail_on_error',
-    ]);
-  });
-
-  it('returns nothing for a null meta', () => {
-    expect(getPromotableParamKeys(null, {})).toEqual([]);
-  });
 });
 
 describe('JSON widgets', () => {
@@ -128,7 +106,6 @@ describe('JSON widgets', () => {
 
   it('keeps JSON editable while ordinary FILE inputs remain ports', () => {
     expect(getInteractiveWidgetEntries(validatorLikeMeta, {}).map(widget => widget.key)).toContain('thresholds');
-    expect(getPromotableParamKeys(validatorLikeMeta, {})).toContain('thresholds');
     expect(getInteractiveWidgetEntries({
       id: 'consumer', display_name: 'Consumer', category: 'test',
       input_types: { required: { input: { type: 'FILE' } } },

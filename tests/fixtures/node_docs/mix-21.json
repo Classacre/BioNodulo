@@ -1,0 +1,382 @@
+[
+ {
+  "finding": "N1593",
+  "node": "bandage_image",
+  "why": "Bandage takes node widths from 0.5; the node refused everything under 5.",
+  "source": "https://raw.githubusercontent.com/asl/BandageNG/v2022.09/program/settings.cpp",
+  "inputs": {
+   "input_file": "{tmp}/g.gfa",
+   "height": 1000,
+   "width": 800,
+   "fontsize": 10,
+   "nodewidth": 1
+  },
+  "has": [
+   "--nodewidth 1"
+  ]
+ },
+ {
+  "finding": "N1593",
+  "node": "bandage_image",
+  "why": "Bandage takes node widths up to 1000.",
+  "source": "https://raw.githubusercontent.com/asl/BandageNG/v2022.09/program/settings.cpp",
+  "inputs": {
+   "input_file": "{tmp}/g.gfa",
+   "height": 1000,
+   "width": 800,
+   "fontsize": 10,
+   "nodewidth": 1001
+  },
+  "refuses": "at most 1000"
+ },
+ {
+  "finding": "N1594",
+  "node": "bandage_image",
+  "why": "Bandage takes font sizes from 1.",
+  "source": "https://raw.githubusercontent.com/asl/BandageNG/v2022.09/command_line/commoncommandlinefunctions.cpp",
+  "inputs": {
+   "input_file": "{tmp}/g.gfa",
+   "height": 1000,
+   "width": 800,
+   "fontsize": 3,
+   "nodewidth": 5
+  },
+  "has": [
+   "--fontsize 3"
+  ]
+ },
+ {
+  "finding": "N1594",
+  "node": "bandage_image",
+  "why": "Bandage takes font sizes up to 100.",
+  "source": "https://raw.githubusercontent.com/asl/BandageNG/v2022.09/command_line/commoncommandlinefunctions.cpp",
+  "inputs": {
+   "input_file": "{tmp}/g.gfa",
+   "height": 1000,
+   "width": 800,
+   "fontsize": 101,
+   "nodewidth": 5
+  },
+  "refuses": "at most 100"
+ },
+ {
+  "finding": "N1597",
+  "node": "bandage_info",
+  "why": "The pipe into sed hid a failing Bandage and left an empty table.",
+  "source": "https://raw.githubusercontent.com/asl/BandageNG/v2022.09/command_line/info.cpp",
+  "inputs": {
+   "input_file": "{tmp}/g.gfa"
+  },
+  "has": [
+   "set -o pipefail && ln -sf"
+  ]
+ },
+ {
+  "finding": "N1574",
+  "node": "freyja_aggregate_plot",
+  "why": "freyja aggregate puts file names straight after the folder, so it needs the slash.",
+  "source": "https://raw.githubusercontent.com/andersen-lab/Freyja/275994c0/freyja/_cli.py",
+  "inputs": {
+   "demix_file": [
+    "{tmp}/n1/abundances.tsv",
+    "{tmp}/n2/abundances.tsv"
+   ]
+  },
+  "has": [
+   "freyja aggregate"
+  ],
+  "lacks": [
+   "demix_outputs --output",
+   "demix_outputs' --output"
+  ]
+ },
+ {
+  "finding": "N1575",
+  "node": "freyja_aggregate_plot",
+  "why": "Freyja Demix always writes abundances.tsv; the links overwrote each other.",
+  "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da/tools/freyja/freyja_aggregate_plot.xml",
+  "inputs": {
+   "demix_file": [
+    "{tmp}/n1/abundances.tsv",
+    "{tmp}/n2/abundances.tsv"
+   ]
+  },
+  "has": [
+   "ln -sf {tmp}/n1/abundances.tsv",
+   "demix_outputs/1_abundances.tsv",
+   "ln -sf {tmp}/n2/abundances.tsv",
+   "demix_outputs/2_abundances.tsv"
+  ]
+ },
+ {
+  "finding": "N1577",
+  "node": "freyja_aggregate_plot",
+  "why": "freyja dash needs a metadata file.",
+  "source": "https://raw.githubusercontent.com/andersen-lab/Freyja/275994c0/freyja/_cli.py",
+  "inputs": {
+   "demix_file": [
+    "{tmp}/n1/abundances.tsv",
+    "{tmp}/n2/abundances.tsv"
+   ],
+   "plot_format": "dash"
+  },
+  "refuses": "csv_meta"
+ },
+ {
+  "finding": "N1577",
+  "node": "freyja_aggregate_plot",
+  "why": "A provided table with no report asks for nothing.",
+  "source": "https://raw.githubusercontent.com/andersen-lab/Freyja/275994c0/freyja/_cli.py",
+  "inputs": {
+   "aggregation_mode": "provided",
+   "tsv_aggregated": "{tmp}/all.tsv"
+  },
+  "refuses": "plot_format"
+ },
+ {
+  "finding": "N1582",
+  "node": "freyja_boot",
+  "why": "Freyja 2.0.1 ships barcodes for SARS-CoV-2 only.",
+  "source": "https://raw.githubusercontent.com/andersen-lab/Freyja/275994c0/freyja/utils.py",
+  "inputs": {
+   "variants_file": "{tmp}/variants.tsv",
+   "depth_file": "{tmp}/depths.tsv",
+   "eps": 0.001,
+   "nb": 100,
+   "pathogen": "MPXV"
+  },
+  "refuses": "barcodes_source"
+ },
+ {
+  "finding": "N1582",
+  "node": "freyja_boot",
+  "why": "Another pathogen works with a barcode file of one's own.",
+  "source": "https://raw.githubusercontent.com/andersen-lab/Freyja/275994c0/freyja/utils.py",
+  "inputs": {
+   "variants_file": "{tmp}/variants.tsv",
+   "depth_file": "{tmp}/depths.tsv",
+   "eps": 0.001,
+   "nb": 100,
+   "pathogen": "MPXV",
+   "barcodes_source": "custom",
+   "usher_barcodes": "{tmp}/mpox.csv"
+  },
+  "has": [
+   "--pathogen MPXV",
+   "--barcodes",
+   "freyja_boot/usher_barcodes.csv"
+  ]
+ },
+ {
+  "finding": "N1579",
+  "node": "freyja_demix",
+  "why": "freyja demix 2.0.1 has no --wgisaid option.",
+  "source": "https://raw.githubusercontent.com/andersen-lab/Freyja/275994c0/freyja/_cli.py",
+  "inputs": {
+   "variants_in": "{tmp}/variants.tsv",
+   "depth_file": "{tmp}/depths.tsv",
+   "eps": 0.001,
+   "wgisaid": true
+  },
+  "refuses": "wgisaid"
+ },
+ {
+  "finding": "N1580",
+  "node": "freyja_demix",
+  "why": "The sample column held the folder of the run before the name.",
+  "source": "https://raw.githubusercontent.com/andersen-lab/Freyja/275994c0/freyja/sample_deconv.py",
+  "inputs": {
+   "variants_in": "{tmp}/variants.tsv",
+   "depth_file": "{tmp}/depths.tsv",
+   "eps": 0.001
+  },
+  "has": [
+   "sed '1s//t.*//tvariants.tsv/'"
+  ],
+  "lacks": [
+   "sed s/variants.tsv/"
+  ]
+ },
+ {
+  "finding": "N1580",
+  "node": "freyja_demix",
+  "why": "A chosen sample name replaces the whole column header.",
+  "source": "https://raw.githubusercontent.com/andersen-lab/Freyja/275994c0/freyja/sample_deconv.py",
+  "inputs": {
+   "variants_in": "{tmp}/variants.tsv",
+   "depth_file": "{tmp}/depths.tsv",
+   "eps": 0.001,
+   "sample_name_source": "manual",
+   "sample_name": "Site A"
+  },
+  "has": [
+   "sed '1s//t.*//tSite A/'"
+  ]
+ },
+ {
+  "finding": "N1611",
+  "node": "ivar_consensus",
+  "why": "A failing mpileup left a consensus of the part read so far.",
+  "source": "https://raw.githubusercontent.com/andersen-lab/ivar/e666e4c1663ba37a34b9d209b7bd5aea58299121/src/ivar.cpp",
+  "inputs": {
+   "input_bam": "{tmp}/a.bam"
+  },
+  "has": [
+   "set -o pipefail && samtools mpileup"
+  ]
+ },
+ {
+  "finding": "N1612",
+  "node": "ivar_variants",
+  "why": "A failing mpileup left a cut-off variant table.",
+  "source": "https://raw.githubusercontent.com/andersen-lab/ivar/e666e4c1663ba37a34b9d209b7bd5aea58299121/src/call_variants.cpp",
+  "inputs": {
+   "input_bam": "{tmp}/a.bam",
+   "ref": "{tmp}/r.fa"
+  },
+  "has": [
+   "set -o pipefail && samtools mpileup"
+  ]
+ },
+ {
+  "finding": "N1610",
+  "node": "ivar_filtervariants",
+  "why": "iVar 1.4.4 filtervariants skips tables with the POS_AA column that iVar variants writes.",
+  "source": "https://raw.githubusercontent.com/andersen-lab/ivar/e666e4c1663ba37a34b9d209b7bd5aea58299121/src/get_common_variants.cpp",
+  "inputs": {
+   "inputs": [
+    "{tmp}/a/variants.tsv",
+    "{tmp}/b/variants.tsv"
+   ]
+  },
+  "has": [
+   "cut -f1-19 {tmp}/a/variants.tsv >",
+   "ivar_filtervariants/1_variants.tsv",
+   "cut -f1-19 {tmp}/b/variants.tsv >",
+   "ivar_filtervariants/2_variants.tsv",
+   "ivar filtervariants -t 1.0 -p filtered 1_variants.tsv 2_variants.tsv"
+  ]
+ },
+ {
+  "finding": "N1571",
+  "node": "ivar_variants",
+  "why": "The VCF converter was called by a name that no package installs.",
+  "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da/tools/ivar/ivar_variants.xml",
+  "inputs": {
+   "input_bam": "{tmp}/a.bam",
+   "ref": "{tmp}/r.fa",
+   "output_format": "vcf"
+  },
+  "has": [
+   "&& python ",
+   "bionodulo/nodes/scripts/ivar_variants_to_vcf.py"
+  ],
+  "lacks": [
+   "&& ivar_variants_to_vcf.py"
+  ]
+ },
+ {
+  "finding": "N1584",
+  "node": "lofreq_call",
+  "why": "call-parallel stops without the .fai of the reference and the index of the BAM.",
+  "source": "https://raw.githubusercontent.com/CSB5/lofreq/8fe42b04/src/scripts/lofreq2_call_pparallel.py",
+  "inputs": {
+   "reads": "{tmp}/data/sample.bam",
+   "reference": "{tmp}/data/genome.fasta",
+   "def_alt_bq": 0
+  },
+  "has": [
+   "ln -sf {tmp}/data/genome.fasta",
+   "ln -sf {tmp}/data/sample.bam",
+   "samtools faidx",
+   "samtools index",
+   "lofreq_call/ref.fa",
+   "lofreq_call/reads.bam"
+  ],
+  "lacks": [
+   "--ref {tmp}/data/genome.fasta"
+  ]
+ },
+ {
+  "finding": "N1585",
+  "node": "lofreq_call",
+  "why": "lofreq stops when min-bq is above min-alt-bq.",
+  "source": "https://raw.githubusercontent.com/CSB5/lofreq/8fe42b04/src/lofreq/lofreq_call.c",
+  "inputs": {
+   "reads": "{tmp}/data/sample.bam",
+   "reference": "{tmp}/data/genome.fasta",
+   "def_alt_bq": 0,
+   "min_bq": 20
+  },
+  "has": [
+   "--min-bq 20 --min-alt-bq 20"
+  ]
+ },
+ {
+  "finding": "N1585",
+  "node": "lofreq_call",
+  "why": "A higher min-alt-bq stays as chosen.",
+  "source": "https://raw.githubusercontent.com/CSB5/lofreq/8fe42b04/src/lofreq/lofreq_call.c",
+  "inputs": {
+   "reads": "{tmp}/data/sample.bam",
+   "reference": "{tmp}/data/genome.fasta",
+   "def_alt_bq": 0,
+   "min_bq": 20,
+   "min_alt_bq": 30
+  },
+  "has": [
+   "--min-bq 20 --min-alt-bq 30"
+  ]
+ },
+ {
+  "finding": "N1586",
+  "node": "lofreq_call",
+  "why": "With a fixed bonf and no default filter the .vcf holds gzip data.",
+  "source": "https://raw.githubusercontent.com/CSB5/lofreq/8fe42b04/src/scripts/lofreq2_call_pparallel.py",
+  "inputs": {
+   "reads": "{tmp}/data/sample.bam",
+   "reference": "{tmp}/data/genome.fasta",
+   "def_alt_bq": 0,
+   "bonf": "1000",
+   "no_default_filter": true
+  },
+  "has": [
+   "&& mv ",
+   "gzip -df",
+   "lofreq_call/variants.vcf.gz"
+  ]
+ },
+ {
+  "finding": "N1586",
+  "node": "lofreq_call",
+  "why": "With the dynamic bonf the file is text already.",
+  "source": "https://raw.githubusercontent.com/CSB5/lofreq/8fe42b04/src/scripts/lofreq2_call_pparallel.py",
+  "inputs": {
+   "reads": "{tmp}/data/sample.bam",
+   "reference": "{tmp}/data/genome.fasta",
+   "def_alt_bq": 0,
+   "no_default_filter": true
+  },
+  "lacks": [
+   "gzip"
+  ]
+ },
+ {
+  "finding": "N1588",
+  "node": "lofreq_call",
+  "why": "LoFreq 2.1.5 fails on a third file of known variants.",
+  "source": "https://raw.githubusercontent.com/CSB5/lofreq/8fe42b04/src/lofreq/lofreq_call.c",
+  "inputs": {
+   "reads": "{tmp}/data/sample.bam",
+   "reference": "{tmp}/data/genome.fasta",
+   "def_alt_bq": 0,
+   "src_qual": true,
+   "ign_vcf": [
+    "{tmp}/1.vcf",
+    "{tmp}/2.vcf",
+    "{tmp}/3.vcf"
+   ]
+  },
+  "refuses": "ign_vcf"
+ }
+]

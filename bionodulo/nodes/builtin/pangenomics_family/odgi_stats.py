@@ -8,6 +8,7 @@ from typing import Any
 from .odgi_adapter import (
     ODGICommandNode,
     bash_pipeline,
+    readable_odgi_or_gfa,
     stats_argv,
     stats_json_pipeline,
     validate_input_file,
@@ -42,7 +43,8 @@ class ODGIStatsNode(ODGICommandNode):
                     "FILE",
                     {
                         "description": (
-                            "Readable native ODGI graph (preferred) or GFAv1 graph; ODGI converts GFAv1 on the fly"
+                            "Readable native ODGI graph (preferred) or GFAv1 graph; ODGI converts GFAv1 on the fly. "
+                            "A file packed with gzip is unpacked first"
                         )
                     },
                 ),
@@ -78,13 +80,11 @@ class ODGIStatsNode(ODGICommandNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
-        output = Path(str(inputs.get("output", inputs.get("output_dir", ".")))) / "stats.json"
+        output = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
+        graph = readable_odgi_or_gfa(inputs.get("gfa_graph", ""), output)
         return bash_pipeline(
             [
-                stats_json_pipeline(
-                    str(inputs.get("gfa_graph", "")),
-                    output,
-                    int(inputs.get("threads", 1)),
-                )
+                *graph.script_start,
+                stats_json_pipeline(graph.path, output / "stats.json", int(inputs.get("threads", 1))),
             ]
         )

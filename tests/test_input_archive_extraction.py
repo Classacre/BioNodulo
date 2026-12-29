@@ -129,8 +129,8 @@ def test_partial_extraction_is_never_promoted(tmp_path: Path, monkeypatch: pytes
 
     monkeypatch.setattr(adapter, "_extract_archive", _boom)
     monkeypatch.setattr(
-        adapter.urllib.request,
-        "urlopen",
+        adapter,
+        "_urlopen",
         lambda *args, **kwargs: io.BytesIO(b"payload"),
     )
 

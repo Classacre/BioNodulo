@@ -2,18 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { resolveAccountUrl } from '../utils/accountUrl';
 
 /**
- * Every deep link in the account menu is built from this, and it was always
- * empty.
- *
- * `accountUrl` came from `BIONODULO_ACCOUNT_URL`, which is set in no
- * environment -- not the editor Lambda, not the desktop backend, nowhere. So
- * `cloudConfig.accountUrl` was null everywhere and every control gated on it
- * rendered nothing: Billing, API keys, Cloud files, and the link fallbacks for
- * Sessions & security / Manage team / Edit profile. Confirmed against the
- * deployed editor: `/api/config` returns `accountUrl: null`.
- *
- * A destination that depends on an environment variable nobody sets is not a
- * destination, so this derives one.
+ * Every deep link in the account menu is built from this. The hosted editor
+ * and an app opened under another name get `accountUrl: null` from
+ * `/api/config`, and controls that waited for an address showed nothing there:
+ * Billing, Cloud files, Sessions & security, Manage team, Edit profile. So
+ * without a configured address one is derived.
  */
 describe('resolving the account site', () => {
   it('uses the configured value when there is one', () => {

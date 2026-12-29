@@ -18,16 +18,16 @@ import { useWorkflow } from '../hooks/workflow/useWorkflow';
 function original(): Workflow {
   return { id: 'saved-a', name: 'Owned baseline fixture', app: 'bionodulo', version: '2.0',
     nodes: [{ id: 'text', type: 'string_format', position: [0, 0], params: { template: 'A' } }],
-    edges: [], groups: [], parameters: [], outputs: {} };
+    edges: [], parameters: [], outputs: {} };
 }
 
 const writeContext = { expectedUserId: 'user-a', expectedTeamId: 'team-a' };
 
 function setup() {
   const store = createStore();
-  store.set(cloudConfigAtom, { cloudMode: false, editorMode: true,
+  store.set(cloudConfigAtom, { editorMode: true,
     user: { id: 'user-a', name: 'A', email: 'a@example.test' },
-    team: { id: 'team-a', name: 'A' }, plan: null, credits: null, accountUrl: null,
+    team: { id: 'team-a', name: 'A' }, accountUrl: null,
     clerkPublishableKey: null, oauth: null });
   function Wrapper({ children }: { children: ReactNode }) { return <Provider store={store}>{children}</Provider>; }
   const hook = renderHook(() => {
@@ -37,7 +37,7 @@ function setup() {
       getViewport: () => ({ x: 0, y: 0, scale: 1 }),
       // App restores viewport separately; it is not persisted as graph content.
       apply: patch => workflow.updateWorkflow(workflow.activeIndex, {
-        nodes: patch.nodes, edges: patch.edges, groups: patch.groups, parameters: patch.parameters,
+        nodes: patch.nodes, edges: patch.edges, parameters: patch.parameters,
       }) });
     const edit = (text: string) => {
       const nodes = workflow.activeWorkflow.nodes.map(node => ({ ...node, params: { ...node.params, template: text } }));

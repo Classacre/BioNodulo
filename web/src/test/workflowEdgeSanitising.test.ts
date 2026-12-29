@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Workflow } from '../types';
+import { usableEdges, withEdgeIds, withReadableLinks } from '../utils/workflowEdges';
 
 /**
  * A malformed edge must cost that edge, not the editor.
@@ -10,21 +11,7 @@ import type { Workflow } from '../types';
  * the editor and leaving a blank page. That is how a workflow generated from a
  * paper white-screened the app, and adding a tab re-rendered straight back
  * into it.
- *
- * The sanitiser is re-implemented here rather than imported because
- * useWorkflow pulls in the whole editor runtime; this pins the contract the
- * canvas depends on.
  */
-function usableEdges(wf: Partial<Workflow>): NonNullable<Workflow['edges']> {
-  if (!Array.isArray(wf.edges)) return [];
-  const nodeIds = new Set((Array.isArray(wf.nodes) ? wf.nodes : []).map(n => n?.id));
-  return wf.edges.filter(edge => {
-    const from = edge?.from;
-    const to = edge?.to;
-    if (!from || !to || typeof from.node !== 'string' || typeof to.node !== 'string') return false;
-    return nodeIds.has(from.node) && nodeIds.has(to.node);
-  });
-}
 
 const nodes = [
   { id: 'a', type: 'fastqc', position: [0, 0] as [number, number], params: {} },
@@ -78,29 +65,84 @@ describe('workflow edge sanitising', () => {
   });
 });
 
+/** The engine reads a link in several spellings (edge_ref in workflow/graph.py); a workflow being opened keeps them all. */
+describe('the forms of a link the engine reads', () => {
+  const read = (edge: unknown) => withReadableLinks({ name: 'w', nodes, edges: [edge] } as unknown as Workflow);
+
+  it.each<[string, Record<string, unknown>]>([
+    ['source and target', { source: 'a', source_output: 'reads', target: 'b', target_input: 'in' }],
+    ['from_node and to_node', { from_node: 'a', from_output: 'reads', to_node: 'b', to_input: 'in' }],
+    ['source_node and target_node', { source_node: 'a', output: 'reads', target_node: 'b', input: 'in' }],
+    ['camel case', { fromNode: 'a', fromOutput: 'reads', toNode: 'b', toInput: 'in' }],
+    ['ports named as ports', { source: 'a', source_port: 'reads', target: 'b', target_port: 'in' }],
+    ['plain ids under from and to', { from: 'a', output: 'reads', to: 'b', input: 'in' }],
+    ['a flat start and a nested end', { source: 'a', source_output: 'reads', to: { node: 'b', input: 'in' } }],
+    ['a nested start and a flat end', { from: { node: 'a', output: 'reads' }, target: 'b', target_input: 'in' }],
+    ['nested nodes and flat ports', { from: { node: 'a' }, output: 'reads', to: { node: 'b' }, input: 'in' }],
+    ['a flat start beside another nested one, which the engine reads second', {
+      source: 'a', source_output: 'reads', from: { node: 'b', output: 'other' }, target: 'b', target_input: 'in',
+    }],
+    ['empty names beside the ones that count', { source: '', from_node: 'a', from_output: null, output: 'reads', target: 'b', to_input: 'in' }],
+  ])('%s', (_form, edge) => {
+    const link = { from: { node: 'a', output: 'reads' }, to: { node: 'b', input: 'in' } };
+    const { workflow, dropped } = read({ id: 'e1', ...edge });
+
+    expect(dropped).toBe(0);
+    expect(workflow.edges).toEqual([{ id: 'e1', ...link }]);
+    expect(read(edge).workflow.edges).toEqual([link]);
+    expect(read({ id: 7, ...edge }).workflow.edges).toEqual([link]);
+  });
+
+  it('a number is a name too, zero included', () => {
+    const inside = { nodes: [{ id: 0, type: 'debug' }, { id: 1, type: 'debug' }], edges: [{ source: 0, output: 0, target: 1, input: 'in' }] };
+    const { workflow, dropped } = withReadableLinks({
+      name: 'w', nodes: [{ id: 's', type: 'subgraph', params: { workflow: inside } }], edges: [],
+    } as unknown as Workflow);
+
+    expect(dropped).toBe(0);
+    expect((workflow.nodes[0].params.workflow as Workflow).edges).toEqual([{ from: { node: '0', output: '0' }, to: { node: '1', input: 'in' } }]);
+  });
+
+  it.each<[string, unknown]>([
+    ['without its output', { source: 'a', target: 'b', target_input: 'in' }],
+    ['without its input', { source: 'a', source_output: 'reads', target: 'b' }],
+    ['without an end', { source: 'a', source_output: 'reads', target_input: 'in' }],
+    ['to a node that is not there', { source: 'a', source_output: 'reads', target: 'gone', target_input: 'in' }],
+    ['with node and port in one name, which the engine takes for an id', { source: 'a.reads', target: 'b.in' }],
+    ['that is no object', 'a-b'],
+  ])('leaves out and counts one %s', (_what, edge) => {
+    const { workflow, dropped } = read(edge);
+    expect(dropped).toBe(1);
+    expect(workflow.edges).toEqual([]);
+  });
+
+  it('leaves a link in the form of the editor alone', () => {
+    const workflow = { name: 'w', nodes, edges: [
+      { id: 'e1', order: 1, from: { node: 'a', output: 'reads' }, to: { node: 'b', input: 'in' } },
+    ] } as unknown as Workflow;
+    expect(withReadableLinks(workflow).workflow).toBe(workflow);
+  });
+
+  // The other ends such a link names are dropped, so that what the editor
+  // saves names its ends once: src/test/linkShapeConflict.test.ts holds the
+  // reading itself against the engine's.
+  it('keeps the form of the editor and drops the other ends a link names beside it', () => {
+    const workflow = { name: 'w', nodes, edges: [
+      { id: 'e1', from: { node: 'a', output: 'reads' }, to: { node: 'b', input: 'in' }, source: 'b', target: 'a' },
+    ] } as unknown as Workflow;
+    expect(withReadableLinks(workflow).workflow.edges).toEqual([
+      { id: 'e1', from: { node: 'a', output: 'reads' }, to: { node: 'b', input: 'in' } },
+    ]);
+  });
+});
+
 /**
  * An edge without an id rendered fine locally, but `workflowToDoc` keys the
  * Yjs collab doc by edge id and silently skipped id-less edges -- so a
  * template loaded inside a collab session lost its preview links and the run
  * failed validation with "missing required input 'file'". The normaliser
- * assigns an id at the state boundary instead. Re-implemented here (like the
- * sanitiser above) to pin the contract without importing the editor runtime.
+ * assigns an id at the state boundary instead.
  */
-function withEdgeIds(edges: NonNullable<Workflow['edges']>): NonNullable<Workflow['edges']> {
-  const taken = new Set(edges.map(e => e.id).filter(Boolean));
-  let seq = 0;
-  return edges.map(edge => {
-    if (edge.id) return edge;
-    let id = '';
-    do {
-      seq += 1;
-      id = `e_auto_${seq}`;
-    } while (taken.has(id));
-    taken.add(id);
-    return { ...edge, id };
-  });
-}
-
 describe('workflow edge id assignment', () => {
   it('assigns an id to an edge that lacks one', () => {
     const edges = [

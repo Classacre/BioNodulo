@@ -17,6 +17,7 @@ class BEDToolsFisherNode(BEDToolsStdoutNode):
     OUTPUT_FILENAMES = ("fisher.txt",)
     DOCUMENTATION_URL = "https://bedtools.readthedocs.io/en/latest/content/tools/fisher.html"
     UPSTREAM_SOURCE = "src/fisher/fisher.cpp"
+    CACHE_VERSION = "2.31.1-eitherfraction"
     REQUIRED_PATH_INPUTS = ("inputA", "inputB", "genome")
 
     @classmethod

@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 import codecs
-import csv
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import date, datetime, timezone
 import hashlib
 import json
 import math
 from pathlib import Path
+import re
 from typing import Any
 
 from bionodulo.nodes.base import BaseNode
+from bionodulo.nodes.builtin.data_transform_family.adapter import RepeatedNameError, unique_pairs
+from bionodulo.nodes.builtin.data_transform_family.table_rows import BYTE_ORDER_MARK, read_rows, take_mark
 
 
 BIO_NODULO_BASELINE_COMMIT = "a32a426c03ce4c925bf7dcdbd2cf08fbdedd55e9"
@@ -144,16 +147,59 @@ def _validate_encoding(value: Any) -> str:
     return encoding
 
 
+# The encodings Write File writes in. Each either cannot encode an arbitrary
+# byte sequence (ascii, utf-8) or starts the file with a byte-order mark
+# (utf-8-sig, utf-16), so a workflow's text never becomes a file of chosen bytes.
+_WRITE_ENCODINGS = frozenset({"ascii", "utf-8", "utf-8-sig", "utf-16"})
+_DRIVE_OR_ROOT_RE = re.compile(r"^(?:[A-Za-z]:|[\\/])")
+
+
+def _write_destination(file_path: Any, folder: Path) -> Path:
+    """Where Write File writes ``file_path``: a relative path inside its own step folder ``folder``.
+
+    Refused, naming the input: an absolute path or one with a drive letter
+    (in either system's spelling), a ``..`` part, an empty name, a name whose
+    last part starts with a dot, and a path that a link leads out of the folder.
+    """
+    text = str(file_path or "")
+    parts = [part for part in re.split(r"[\\/]", text) if part not in ("", ".")]
+    if _DRIVE_OR_ROOT_RE.match(text):
+        problem = "it is absolute or names a drive; give a path relative to the step's folder"
+    elif ".." in parts:
+        problem = "it has a '..' part"
+    elif not parts or not parts[-1].strip() or text.endswith(("/", "\\")):
+        problem = "it names no file"
+    elif parts[-1].startswith("."):
+        problem = "the file name starts with a dot"
+    else:
+        target = folder.joinpath(*parts)
+        if target.resolve().is_relative_to(folder.resolve()):
+            return target
+        problem = "a link in it leads out of the step's folder"
+    raise ValueError(
+        f"Input 'file_path' {text!r} is refused: {problem}. Write File writes only inside its step's folder"
+    )
+
+
 def _read_text_or_literal(value: Any, *, label: str) -> str:
     text = str(value or "")
     if not text:
         raise ValueError(f"{label} is required")
     path = Path(text)
-    if path.exists():
+    try:
+        found = path.exists()
+    except OSError:
+        # Long inline text is no file name: Linux raises here instead of answering no.
+        found = False
+    if found:
         if not path.is_file():
             raise ValueError(f"{label} path is not a file: {text}")
-        return path.read_text(encoding="utf-8")
-    return text
+        text = path.read_text(encoding="utf-8")
+    return text.removeprefix(BYTE_ORDER_MARK)
+
+
+def _load_json(text: str) -> Any:
+    return json.loads(text, object_pairs_hook=unique_pairs)
 
 
 def _parse_scalar(value: str) -> Any:
@@ -183,13 +229,15 @@ def _parse_structured_or_scalar(value: str) -> Any:
         return _parse_scalar(value)
 
     try:
-        return json.loads(stripped)
+        return _load_json(stripped)
     except json.JSONDecodeError:
         pass
 
     if stripped[0] in {"[", "{"} or "\n" in stripped:
         try:
             return _load_yaml(stripped)
+        except RepeatedNameError:
+            raise
         except ValueError:
             pass
 
@@ -274,13 +322,44 @@ def _value_to_string(value: Any, *, as_yaml: bool = False) -> str:
     return str(value)
 
 
+def _date_to_text(value: Any) -> str:
+    # YAML reads an unquoted date as a date, which JSON has no type for.
+    if isinstance(value, date):
+        return value.isoformat()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
 def _load_yaml(text: str) -> Any:
     try:
         import yaml  # type: ignore[import-untyped]
     except ImportError as exc:
         raise RuntimeError(f"YAML operations require PyYAML {PYYAML_VERSION}") from exc
+
+    class UniqueNames(yaml.SafeLoader):  # type: ignore[misc]
+        """Refuses a name that is there twice, of which PyYAML keeps the last without a word.
+
+        It looks at the names as they are written: later the ones that a merge
+        (<<) brings in stand among them, and those may be there twice.
+        """
+
+        def compose_mapping_node(self, anchor: Any) -> Any:
+            node = super().compose_mapping_node(anchor)
+            seen = set()
+            for key, _value in node.value:
+                if not isinstance(key, yaml.ScalarNode) or key.tag == "tag:yaml.org,2002:merge":
+                    continue
+                if (key.tag, key.value) in seen:
+                    raise RepeatedNameError(
+                        f"Line {key.start_mark.line + 1} of the YAML has the name {key.value!r} for the second time, "
+                        "and only one of the two could be kept: rename one"
+                    )
+                seen.add((key.tag, key.value))
+            return node
+
     try:
-        return yaml.safe_load(text)
+        return yaml.load(text, Loader=UniqueNames)
+    except RepeatedNameError:
+        raise
     except Exception as exc:  # pragma: no cover - exact exception type depends on PyYAML.
         raise ValueError(f"Invalid YAML: {exc}") from exc
 
@@ -332,15 +411,17 @@ def _nested_row(row: dict[str, str], separator: str) -> dict[str, Any]:
 
     nested: dict[str, Any] = {}
     for key, value in row.items():
-        parts = [part for part in key.split(separator) if part]
-        if not parts:
-            continue
+        parts = [part for part in key.split(separator) if part] or [key]
         current = nested
         for part in parts[:-1]:
             existing = current.setdefault(part, {})
             if not isinstance(existing, dict):
                 raise ValueError(f"Cannot nest CSV column under scalar key: {key}")
             current = existing
+        if parts[-1] in current:
+            raise ValueError(
+                f"Column {key!r} has the same place in the JSON as another column: rename it or change nest_separator"
+            )
         current[parts[-1]] = value
     return nested
 
@@ -432,6 +513,7 @@ class _PathOperationsContract(UtilityFileFormatNode):
     RETURN_TYPES = ("STRING", "BOOLEAN")
     RETURN_NAMES = ("result", "exists")
     REQUIRES_EXTERNAL_TOOLS = False
+    FILES_ONLY_NAMED = ("path", "path_b")
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -536,6 +618,7 @@ class _ReadFileContract(UtilityFileFormatNode):
     SEARCH_ALIASES = ["read file", "load text", "file content", "text file", "open file"]
     RETURN_TYPES = ("STRING", "STRING", "INT")
     RETURN_NAMES = ("content", "lines", "line_count")
+    CACHE_VERSION = "1.0.0-without-mark"
     REQUIRES_EXTERNAL_TOOLS = False
 
     @classmethod
@@ -560,7 +643,7 @@ class _ReadFileContract(UtilityFileFormatNode):
         if not path.is_file():
             raise ValueError(f"file_path is not a file: {file_path}")
 
-        content = path.read_text(encoding=encoding)
+        content = path.read_text(encoding=encoding).removeprefix(BYTE_ORDER_MARK)
         split_lines = content.splitlines()
         display_lines = list(split_lines)
         while display_lines and display_lines[-1] == "":
@@ -581,36 +664,51 @@ class _WriteFileContract(UtilityFileFormatNode):
     SEARCH_ALIASES = ["write file", "save text", "file output", "write json", "export text"]
     RETURN_TYPES = ("STRING", "INT")
     RETURN_NAMES = ("file_path", "bytes_written")
+    CACHE_VERSION = "1.0.0-unique-names"
     REQUIRES_EXTERNAL_TOOLS = False
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "content": ("STRING", {"default": "", "multiline": True, "description": "Content to write"}),
-                "file_path": ("STRING", {"default": "", "description": "Destination file path"}),
+                "content": ("STRING", {"default": "", "may_be_empty": True, "multiline": True, "description": "Content to write"}),
+                "file_path": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "Where to write: a relative path inside the step's own folder "
+                            "(not absolute, no '..', file name not starting with a dot)"
+                        ),
+                    },
+                ),
             },
             "optional": {
                 "format": ("STRING", {"default": "text", "options": ["text", "json"]}),
-                "encoding": ("STRING", {"default": "utf-8", "description": "Text encoding"}),
+                "encoding": (
+                    "STRING",
+                    {"default": "utf-8", "description": "Text encoding: utf-8, utf-8-sig, utf-16 or ascii"},
+                ),
             },
             "hidden": {},
         }
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        del output_dir
-        file_path = str(inputs.get("file_path", "") or "")
-        if not file_path:
-            raise ValueError("file_path is required")
-        return [Path(file_path)]
+        return [_write_destination(inputs.get("file_path"), Path(output_dir) / cls.NODE_ID)]
 
     async def run(self, **kwargs: Any) -> tuple[str, int]:
         self.require_valid_inputs(kwargs, skip_choices=frozenset({"format"}))
-        file_path = str(kwargs.get("file_path", "") or "")
-        if not file_path:
-            raise ValueError("file_path is required")
+        step_folder = getattr(kwargs.get("context"), "node_dir", None)
+        if step_folder is None:
+            raise ValueError("Write File writes only inside its step's folder, and it was started without one")
+        path = _write_destination(kwargs.get("file_path"), Path(step_folder) / self.NODE_ID)
         encoding = _validate_encoding(kwargs.get("encoding", "utf-8"))
+        if codecs.lookup(encoding).name not in _WRITE_ENCODINGS:
+            raise ValueError(
+                f"Input 'encoding' must be one of {', '.join(sorted(_WRITE_ENCODINGS))}, not {encoding!r}: "
+                "Write File writes text, not arbitrary bytes"
+            )
         output_format = str(kwargs.get("format", "text") or "text").lower()
         content = str(kwargs.get("content", ""))
 
@@ -618,13 +716,12 @@ class _WriteFileContract(UtilityFileFormatNode):
             output = content
         elif output_format == "json":
             try:
-                output = json.dumps(json.loads(content), indent=2, sort_keys=True) + "\n"
+                output = json.dumps(_load_json(content), indent=2, sort_keys=True) + "\n"
             except json.JSONDecodeError as exc:
                 raise ValueError(f"Invalid JSON content: {exc}") from exc
         else:
             raise ValueError(f"Unsupported write format: {output_format}")
 
-        path = Path(file_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(output, encoding=encoding, newline="\n")
         return (str(path), len(output.encode(encoding)))
@@ -640,6 +737,7 @@ class _JSONOperationsContract(UtilityFileFormatNode):
     SEARCH_ALIASES = ["json", "parse json", "json field", "json extract", "json set", "json validate"]
     RETURN_TYPES = ("STRING", "STRING", "BOOLEAN")
     RETURN_NAMES = ("result_json", "value", "valid")
+    CACHE_VERSION = "1.0.0-unique-names"
     REQUIRES_EXTERNAL_TOOLS = False
 
     @classmethod
@@ -667,7 +765,8 @@ class _JSONOperationsContract(UtilityFileFormatNode):
         indent = int(kwargs.get("indent", 2))
 
         try:
-            data = json.loads(json_text)
+            # The text of a valid file is handed on as it is, so a repeated name loses nothing there.
+            data = json.loads(json_text) if operation == "validate" else _load_json(json_text)
         except json.JSONDecodeError as exc:
             if operation == "validate":
                 return ("", f"Invalid JSON: {exc}", False)
@@ -698,7 +797,7 @@ class _JSONOperationsContract(UtilityFileFormatNode):
                 raise ValueError("key is required for set operation")
             raw_value = str(kwargs.get("value", ""))
             try:
-                parsed_value = json.loads(raw_value)
+                parsed_value = _load_json(raw_value)
             except json.JSONDecodeError:
                 parsed_value = raw_value
             return (json.dumps(_set_path(data, key, parsed_value), sort_keys=True), raw_value, True)
@@ -725,6 +824,7 @@ class _YMLOperationsContract(UtilityFileFormatNode):
     SEARCH_ALIASES = ["yaml", "yml", "parse yaml", "yaml field", "config", "yaml extract"]
     RETURN_TYPES = ("STRING", "STRING", "BOOLEAN")
     RETURN_NAMES = ("result_yaml", "value", "valid")
+    CACHE_VERSION = "1.0.0-unique-names"
     REQUIRES_EXTERNAL_TOOLS = False
 
     @classmethod
@@ -768,7 +868,7 @@ class _YMLOperationsContract(UtilityFileFormatNode):
         if operation in {"parse", "pretty", "pretty_print", "stringify"}:
             return (_dump_yaml(data), "", True)
         if operation == "to_json":
-            return (json.dumps(data, sort_keys=True), "", True)
+            return (json.dumps(data, sort_keys=True, default=_date_to_text), "", True)
         if operation == "keys":
             if not isinstance(data, dict):
                 raise ValueError("keys operation requires a YAML mapping")
@@ -803,6 +903,7 @@ class _CSVToJSONContract(UtilityFileFormatNode):
     SEARCH_ALIASES = ["csv", "tsv", "json", "csv to json", "table to json", "convert csv"]
     RETURN_TYPES = ("JSON", "STRING", "INT")
     RETURN_NAMES = ("json_file", "preview_json", "record_count")
+    CACHE_VERSION = "1.0.0-every-column"
     REQUIRES_EXTERNAL_TOOLS = False
 
     @classmethod
@@ -847,16 +948,28 @@ class _CSVToJSONContract(UtilityFileFormatNode):
         pretty = _bool_input(kwargs.get("pretty", True), default=True)
 
         with path.open("r", encoding="utf-8", newline="") as handle:
-            reader = csv.DictReader(handle, delimiter=delimiter)
-            if not reader.fieldnames:
+            take_mark(handle)
+            table = read_rows(handle, delimiter)
+            header = next(table, None)
+            if header is None or not header.cells:
                 raise ValueError("csv_file must include a header row")
+            columns = header.cells
+            twice = next((name for name, count in Counter(columns).items() if count > 1), None)
+            if twice is not None:
+                raise RepeatedNameError(
+                    f"csv_file has two columns named {twice!r}, and a JSON object keeps only one of them: rename one"
+                    if twice
+                    else "csv_file has two columns without a name, and a JSON object keeps only one of them: name them"
+                )
 
             rows: list[dict[str, Any]] = []
             keyed_rows: dict[str, dict[str, Any]] = {}
-            for raw_row in reader:
-                if None in raw_row:
+            for cells, _text, _number in table:
+                if not cells:
+                    continue
+                if len(cells) > len(columns):
                     raise ValueError("CSV row contains more fields than the header")
-                row = {str(column): "" if value is None else value for column, value in raw_row.items()}
+                row = dict(zip(columns, [*cells, *[""] * (len(columns) - len(cells))], strict=True))
                 if key_column and key_column not in row:
                     raise ValueError(f"key_column not found in CSV header: {key_column}")
                 converted = _nested_row(row, nest_separator)
@@ -885,7 +998,7 @@ class _CSVToJSONContract(UtilityFileFormatNode):
         output_path = self.PLAN_OUTPUTS(kwargs, output_root)[0]
         output_path.parent.mkdir(parents=True, exist_ok=True)
         json_kwargs: dict[str, Any] = {"indent": 2} if pretty else {"separators": (",", ":")}
-        output_path.write_text(json.dumps(data, **json_kwargs) + "\n", encoding="utf-8")
+        output_path.write_text(json.dumps(data, **json_kwargs) + "\n", encoding="utf-8", newline="\n")
         preview_json = json.dumps(preview, **json_kwargs)
 
         return (str(output_path), preview_json, record_count)

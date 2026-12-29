@@ -3,10 +3,32 @@
 from __future__ import annotations
 
 import csv
+import shutil
 from pathlib import Path
 from typing import Any
 
 from .adapter import ProteomicsCommandNode, path_list, path_value, require_file, stage_file, validate_int
+
+TOOLS_FOLDER_KEY = "fragpipe-config.tools-folder="
+
+
+def _installed_tools_folder(context: Any) -> str:
+    """The ``share`` folder of the installation FragPipe runs from, when the MSFragger package lies in it.
+
+    Bioconda installs MSFragger, IonQuant and diaTracer there and FragPipe does not look there by itself.
+    """
+    if getattr(context, "env_prefix", None):
+        manifest = getattr(getattr(context, "workflow_env", None), "manifest_path", None)
+        if manifest is None:
+            return ""
+        prefix = Path(manifest).parent / ".pixi" / "envs" / "default"
+    else:
+        program = shutil.which("fragpipe")
+        if program is None:
+            return ""
+        prefix = Path(program).parent.parent
+    share = prefix / "share"
+    return str(share) if any(share.glob("msfragger-*")) else ""
 
 
 class FragPipeWorkflowNode(ProteomicsCommandNode):
@@ -25,7 +47,7 @@ class FragPipeWorkflowNode(ProteomicsCommandNode):
     VERSION = "24.0"
     GIT_URL = "https://github.com/Nesvilab/FragPipe.git"
     GIT_COMMIT = "c2f256cb6a6a28a89a8b4d4da2e0e8eaee1ef3a5"
-    DOCUMENTATION_URL = "https://fragpipe.nesvilab.org/docs/tutorial_fragpipe_headless.html"
+    DOCUMENTATION_URL = "https://fragpipe.nesvilab.org/docs/tutorial_headless.html"
     UPSTREAM_SOURCE = "FragPipe 24.0 release start scripts and headless CLI documentation"
     WRAPPER_AUTHORITY = (
         "Bioconda fragpipe 24.0 recipe and license wrapper at "
@@ -144,10 +166,18 @@ class FragPipeWorkflowNode(ProteomicsCommandNode):
                 break
         if not replaced:
             workflow_lines.append(database_line)
+        # A tools folder the workflow file names and this computer has stays in charge.
+        named = [line[len(TOOLS_FOLDER_KEY):].strip() for line in workflow_lines if line.startswith(TOOLS_FOLDER_KEY)]
+        if named and named[-1] and Path(named[-1]).is_dir():
+            inputs["_fragpipe_tools"] = ""
         prepared_workflow = node_dir / "fragpipe.workflow"
         prepared_workflow.write_text("\n".join(workflow_lines) + "\n", encoding="utf-8")
         inputs["_fragpipe_manifest"] = str(prepared_manifest)
         inputs["_fragpipe_workflow"] = str(prepared_workflow)
+
+    async def run(self, **kwargs: Any) -> Any:
+        kwargs["_fragpipe_tools"] = _installed_tools_folder(kwargs.get("context"))
+        return await super().run(**kwargs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -161,6 +191,8 @@ class FragPipeWorkflowNode(ProteomicsCommandNode):
             str(inputs["ionquant_key"]),
             "--headless",
         ]
+        if inputs.get("_fragpipe_tools"):
+            command.extend(["--config-tools-folder", str(inputs["_fragpipe_tools"])])
         if inputs.get("threads") is not None:
             command.extend(["--threads", str(inputs["threads"])])
         if inputs.get("memory_gb") is not None:

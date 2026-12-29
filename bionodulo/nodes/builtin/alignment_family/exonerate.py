@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
 
@@ -26,8 +28,14 @@ class ExonerateNode(CommandNode):
     ]
     RETURN_TYPES = ("GFF", "GFF3", "TXT")
     RETURN_NAMES = ("output_gff", "output_gff3", "output_ali")
+    OUTPUT_NAME_BY_BASENAME = {
+        "output.gff": "output_gff",
+        "output.gff3": "output_gff3",
+        "output.txt": "output_ali",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["exonerate", "python"]
-    DOCUMENTATION_URL = "https://www.ebi.ac.uk/about/vertebrate-genomics/software/exonerate"
+    DOCUMENTATION_URL = "https://manpages.debian.org/bookworm/exonerate/exonerate.1.en.html"
     CITATION_DOIS = ["10.1186/1471-2105-6-31"]
     CITATION_URLS = [f"{DOI_URL}10.1186/1471-2105-6-31"]
     CITATION_TEXT = "Exonerate: a generic tool for sequence comparison."
@@ -49,6 +57,11 @@ class ExonerateNode(CommandNode):
     @classmethod
     def _outformat(cls, inputs: dict[str, Any]) -> str:
         return str(inputs.get("outformat", "targetgff") or "targetgff")
+
+    @classmethod
+    def _converter_given(cls, inputs: dict[str, Any]) -> bool:
+        """Whether a person named the GFF3 converter; the declared bare name means nobody did."""
+        return str(inputs.get("gff3_converter") or "").strip() not in ("", "exonerategff_to_gff3.py")
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -86,9 +99,18 @@ class ExonerateNode(CommandNode):
         else:
             cmd.extend(["--showalignment", "no", "--showvulgar", "no", "--showtargetgff", "yes", "--showquerygff", "no"])
         cmd.extend([">", f"{out}/output.gff"])
-        converter = str(inputs.get("gff3_converter", "exonerategff_to_gff3.py") or "exonerategff_to_gff3.py")
-        convert_cmd = ["python", converter, f"{out}/output.gff", ">", f"{out}/output.gff3"]
         shell_cmd = _shell_join(cmd).replace("'${GALAXY_SLOTS:-", "${GALAXY_SLOTS:-").replace("}'", "}")
+        if not cls._converter_given(inputs):
+            return shell_cmd
+        converter = helper_script(
+            cls.NODE_ID,
+            "exonerategff_to_gff3.py",
+            given=inputs.get("gff3_converter"),
+            input_name="gff3_converter",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
+        convert_cmd = ["python", str(converter), f"{out}/output.gff", ">", f"{out}/output.gff3"]
         return f"{shell_cmd} && {_shell_join(convert_cmd)}"
 
     @classmethod
@@ -97,6 +119,8 @@ class ExonerateNode(CommandNode):
         out.mkdir(parents=True, exist_ok=True)
         if cls._outformat(inputs) == "alignment":
             return [out / "output.txt"]
+        if not cls._converter_given(inputs):
+            return [out / "output.gff"]
         return [out / "output.gff", out / "output.gff3"]
 
     @classmethod
@@ -119,7 +143,10 @@ class ExonerateNode(CommandNode):
                     "FILE",
                     {
                         "default": "exonerategff_to_gff3.py",
-                        "description": "Galaxy helper script that converts Exonerate GFF to GFF3",
+                        "description": (
+                            "Path of the Galaxy script that converts Exonerate GFF to GFF3. "
+                            "Without it only output_gff is written and output_gff3 stays empty"
+                        ),
                     },
                 ),
             },

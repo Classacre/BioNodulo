@@ -274,7 +274,7 @@
         418
       ],
       "params": {
-        "expr": "QUAL>30 && INFO/DP>10"
+        "include": "QUAL>30 && INFO/DP>10"
       },
       "ui": {
         "title": "bcftools filter"

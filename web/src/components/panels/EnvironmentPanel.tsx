@@ -1,9 +1,11 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
+import { Menu } from '../ui/Menu';
 import { confirmDialog } from '../ui';
 import { ApiError, apiDelete, apiGet, apiPost } from '../../api/client';
 import { logError } from '../../state/logging';
+import '../../i18n/locales/en-surfaces/environment';
 
 interface PackageInfo {
   name: string;
@@ -22,7 +24,6 @@ interface EnvInfo {
 
 interface EnvironmentPanelProps {
   onClose: () => void;
-  currentWorkflow?: Record<string, any>;
 }
 
 function shortId(id: string) {
@@ -55,7 +56,18 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
-  const menuRef = useRef<HTMLDivElement>(null);
+  // The options button of the environment whose menu is open.
+  const menuAnchorRef = useRef<HTMLButtonElement | null>(null);
+  // The options button a rename was started from, and whether the focus goes
+  // back to it once the field is gone: the field took the focus with it, and
+  // the next Escape has to reach the panel.
+  const renameOriginRef = useRef<HTMLButtonElement | null>(null);
+  const refocusOriginRef = useRef(false);
+  useLayoutEffect(() => {
+    if (renamingId !== null || !refocusOriginRef.current) return;
+    refocusOriginRef.current = false;
+    if (renameOriginRef.current?.isConnected) renameOriginRef.current.focus();
+  }, [renamingId]);
 
   const fetchEnvs = useCallback(async () => {
     setLoading(true);
@@ -72,17 +84,6 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
   useEffect(() => {
     fetchEnvs();
   }, [fetchEnvs]);
-
-  // Close menu on outside click
-  useEffect(() => {
-    function onClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpenId(null);
-      }
-    }
-    document.addEventListener('mousedown', onClick);
-    return () => document.removeEventListener('mousedown', onClick);
-  }, []);
 
   const handleRename = async (id: string) => {
     if (!renameValue.trim()) {
@@ -137,29 +138,8 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
     }
   };
 
-  const handleRemovePackage = async (env: EnvInfo, pkg: PackageInfo) => {
-    const ok = await confirmDialog({
-      title: t('environment.removePackageTitle'),
-      message: t('environment.removePackageMessage', { packageName: pkg.name, environmentName: env.name }),
-      confirmLabel: t('environment.removePackageConfirm'),
-      tone: 'warning',
-    });
-    if (!ok) return;
-    try {
-      const data = await apiPost<{ message?: string }>(
-        `/manager/environments/${encodeURIComponent(env.id)}/packages/${encodeURIComponent(pkg.name)}/remove`,
-      );
-      setMessage(data.message || t('environment.removedPackage', { name: pkg.name }));
-      setMessageTone('ok');
-      fetchEnvs();
-    } catch (err) {
-      logError('environment.package.remove', err);
-      setMessage(apiErrorMessage(err, t('environment.removeFailed'), t('errors.network')));
-      setMessageTone('err');
-    }
-  };
-
   const startRename = (env: EnvInfo) => {
+    renameOriginRef.current = menuAnchorRef.current;
     setRenamingId(env.id);
     setRenameValue(env.name);
     setMenuOpenId(null);
@@ -168,7 +148,7 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
   return (
     <div className="rail-panel">
       <div className="rail-panel-header">
-        <span>{t('environment.managerTitle')}</span>
+        <span>{t('panels.environment')}</span>
         <button className="btn btn-icon" onClick={onClose} title={t('common.close')} aria-label={t('common.close')}><Icon name="close" size={14} /></button>
       </div>
 
@@ -206,7 +186,10 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
                     value={renameValue}
                     onChange={e => setRenameValue(e.target.value)}
                     onBlur={() => handleRename(env.id)}
-                    onKeyDown={e => { if (e.key === 'Enter') handleRename(env.id); if (e.key === 'Escape') setRenamingId(null); }}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') { refocusOriginRef.current = true; handleRename(env.id); }
+                      if (e.key === 'Escape') { e.preventDefault(); refocusOriginRef.current = true; setRenamingId(null); }
+                    }}
                   />
                 ) : (
                   <>
@@ -247,42 +230,32 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
               </button>
 
               {/* Burger menu */}
-              <div style={{ display: 'flex', alignItems: 'center', position: 'relative', flexShrink: 0 }} ref={menuOpenId === env.id ? menuRef : undefined}>
-                <button
-                  className="btn btn-icon btn-sm"
-                  style={{ padding: 4 }}
-                  onClick={() => setMenuOpenId(menuOpenId === env.id ? null : env.id)}
-                  title={t('common.options')}
-                >
-                  <Icon name="menu" size={14} />
-                </button>
-
-                {menuOpenId === env.id && (
-                  <div className="dropdown-menu" style={{ right: 0, top: '100%', marginTop: 4, minWidth: 140, zIndex: 10 }}>
-                    <div
-                      className="dropdown-item"
-                      style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap', fontSize: 12 }}
-                      onClick={() => startRename(env)}
-                    >
-                      <Icon name="edit" size={12} /> {t('environment.renameAction')}
-                    </div>
-                    <div
-                      className="dropdown-item"
-                      style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap', fontSize: 12 }}
-                      onClick={() => handleDuplicate(env)}
-                    >
-                      <Icon name="copy" size={12} /> {t('common.duplicate')}
-                    </div>
-                    <div
-                      className="dropdown-item"
-                      style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap', fontSize: 12, color: 'var(--danger)' }}
-                      onClick={() => handleDelete(env)}
-                    >
-                      <Icon name="trash" size={12} /> {t('common.delete')}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <button
+                className="btn btn-icon btn-sm"
+                style={{ padding: 4, flexShrink: 0 }}
+                onClick={event => {
+                  menuAnchorRef.current = event.currentTarget;
+                  setMenuOpenId(menuOpenId === env.id ? null : env.id);
+                }}
+                title={t('common.options')}
+                aria-haspopup="menu"
+                aria-expanded={menuOpenId === env.id}
+              >
+                <Icon name="menu" size={14} />
+              </button>
+              {menuOpenId === env.id && (
+                <Menu
+                  anchorRef={menuAnchorRef}
+                  align="end"
+                  label={t('common.options')}
+                  onClose={() => setMenuOpenId(null)}
+                  items={[
+                    { key: 'rename', icon: 'edit', label: t('environment.renameAction'), onClick: () => startRename(env) },
+                    { key: 'duplicate', icon: 'copy', label: t('common.duplicate'), onClick: () => { void handleDuplicate(env); } },
+                    { key: 'delete', icon: 'trash', label: t('common.delete'), danger: true, onClick: () => { void handleDelete(env); } },
+                  ]}
+                />
+              )}
             </div>
 
             {/* Expanded packages */}
@@ -303,20 +276,9 @@ export default function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
                         border: '1px solid var(--border)',
                         color: 'var(--text)',
                         fontFamily: 'monospace',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
                       }}
                     >
-                      <span>{pkg.name} <span style={{ color: 'var(--muted)' }}>{pkg.version}</span></span>
-                      <button
-                        className="btn btn-icon btn-sm btn-ghost"
-                        style={{ padding: 0, width: 14, height: 14, color: 'var(--danger)', lineHeight: 1 }}
-                        onClick={() => handleRemovePackage(env, pkg)}
-                        title={t('environment.removePackageTitleFor', { name: pkg.name })}
-                      >
-                        <Icon name="close" size={10} />
-                      </button>
+                      {pkg.name} <span style={{ color: 'var(--muted)' }}>{pkg.version}</span>
                     </span>
                   ))}
                 </div>

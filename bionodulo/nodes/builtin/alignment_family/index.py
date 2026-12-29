@@ -26,6 +26,8 @@ class BWAIndexNode(BwaCommandNode):
     RETURN_TYPES = ("INDEX_DIR",)
     RETURN_NAMES = ("indexed_reference",)
     UPSTREAM_SOURCE = "bwtindex.c"
+    TOOL_VERSION_COMMAND = ("bwa",)
+    TOOL_VERSION_PATTERN = r"^Version: (\S+)"
     SOURCE_PATHS = ("bwa.1", "bwtindex.c", "bwa.c", "bntseq.c")
     SOURCE_URLS = bwa_source_urls(*SOURCE_PATHS)
     ALGORITHMS = ("auto", "is", "bwtsw", "rb2")
@@ -93,14 +95,12 @@ class BWAIndexNode(BwaCommandNode):
             find_index_prefix(outputs[0])
 
     @classmethod
-    def reference_cache_id(cls, inputs: dict[str, Any]) -> Optional[str]:
+    def reference_cache_id(cls, inputs: dict[str, Any], tool_version: Optional[str]) -> Optional[str]:
         from bionodulo.execution import reference_cache as _rc
 
         return _rc.compute_ref_id(
             "bwa",
-            [
-                _rc.file_identity(inputs.get("reference", "")),
-                f"bwa-{cls.VERSION}",
-                str(inputs.get("algorithm", "auto")),
-            ],
+            files=[inputs.get("reference")],
+            tool_version=tool_version,
+            settings={"algorithm": inputs.get("algorithm", "auto")},
         )

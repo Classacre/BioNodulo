@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from bionodulo.api.auth_dependencies import get_current_user
+from bionodulo.api.collab_runtime_routes import _temporary_invites
+from bionodulo.api.gates import is_tunnel_request
 from bionodulo.api.rate_limits import limiter
 from bionodulo.api.schemas import AuthMeResponse, AuthTokenRequest, AuthTokenResponse
-from bionodulo.collab.auth import create_token, generate_user_id
+from bionodulo.collab.auth import COLLAB_GUEST_SCOPE, create_token, generate_user_id
+from bionodulo.core.config import env_flag
 
 auth_router = APIRouter()
 
@@ -24,10 +26,7 @@ def _anonymous_token_allowed(request: Request) -> bool:
     Safe-by-default: DENY when running in editor/cloud mode, unless an operator
     explicitly opts in with BIONODULO_ALLOW_ANONYMOUS_COLLAB=1.
     """
-    opt_in = os.environ.get(
-        "BIONODULO_ALLOW_ANONYMOUS_COLLAB", ""
-    ).strip().lower() in ("1", "true", "yes", "on")
-    if opt_in:
+    if env_flag("BIONODULO_ALLOW_ANONYMOUS_COLLAB"):
         return True
     cloud_settings = getattr(request.app.state, "cloud_settings", None)
     editor_mode = bool(getattr(cloud_settings, "editor_mode", False))
@@ -48,12 +47,20 @@ async def auth_create_token(request: Request, body: AuthTokenRequest) -> dict[st
                 "self-host deployment."
             ),
         )
+    scope: str | None = None
+    if is_tunnel_request(request):
+        # Through the collaboration tunnel only a guest holding a live room
+        # invite gets a token, and that token can never start a run.
+        if not body.invite_token or body.invite_token not in _temporary_invites(request):
+            raise HTTPException(status_code=403, detail="A valid collaboration invite is required")
+        scope = COLLAB_GUEST_SCOPE
     user_id = generate_user_id()
     token = create_token(
         user_id=user_id,
         name=body.name,
         role="editor",
         expiry_hours=24,
+        scope=scope,
     )
     return {
         "token": token,

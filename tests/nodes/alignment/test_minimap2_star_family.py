@@ -9,10 +9,15 @@ import pytest
 
 from bionodulo.nodes.builtin.alignment_family.minimap2_align import Minimap2AlignNode
 from bionodulo.nodes.builtin.alignment_family.minimap2_index import Minimap2IndexNode
-from bionodulo.nodes.builtin.alignment_family.star_adapter import STAR_INDEX_MARKERS
+from bionodulo.nodes.builtin.alignment_family.star_adapter import (
+    STAR_ANNOTATED_GENOME_FILES,
+    STAR_INDEX_MARKERS,
+    STAR_JUNCTION_LIST,
+)
 from bionodulo.nodes.builtin.alignment_family.star_align import STARAlignNode
 from bionodulo.nodes.builtin.alignment_family.star_index import STARIndexNode
 from scripts.gen_node_index import build_index
+from tests.support.paths import posix
 
 
 def _star_index(path: Path) -> Path:
@@ -40,7 +45,7 @@ def test_minimap2_index_models_the_native_mmi_file(tmp_path: Path) -> None:
     inputs = {"reference": "reference.fa", "preset": "map-ont", "output": "/work/minimap2_index"}
     assert Minimap2IndexNode.VALIDATE_INPUTS(inputs) is True
     assert Minimap2IndexNode.RETURN_TYPES == ("FILE",)
-    assert Minimap2IndexNode.render_command(inputs) == [
+    assert posix(Minimap2IndexNode.render_command(inputs)) == [
         "minimap2",
         "-x",
         "map-ont",
@@ -115,7 +120,7 @@ def test_star_index_renders_into_the_planned_directory(tmp_path: Path) -> None:
         "output": "/work/star_index",
     }
     assert STARIndexNode.VALIDATE_INPUTS(inputs) is True
-    assert STARIndexNode.render_command(inputs) == [
+    assert posix(STARIndexNode.render_command(inputs)) == [
         "STAR",
         "--runMode",
         "genomeGenerate",
@@ -147,7 +152,8 @@ async def test_star_index_fake_execution_requires_complete_bundle(tmp_path: Path
 
         async def run_command(self, command: list[str], **kwargs: Any) -> dict[str, Any]:
             index_dir = Path(command[command.index("--genomeDir") + 1])
-            _star_index(index_dir)
+            for name in (*STAR_ANNOTATED_GENOME_FILES, STAR_JUNCTION_LIST):
+                (index_dir / name).write_text(name, encoding="ascii")
             return {"returncode": 0, "stdout": "", "stderr": ""}
 
     result = await STARIndexNode().run(reference=reference, gtf=gtf, threads=1, context=Context())
@@ -165,7 +171,7 @@ def test_star_align_renders_paired_compressed_reads_and_actual_bam_name(tmp_path
         "output": "/work/star_align",
     }
     assert STARAlignNode.VALIDATE_INPUTS(inputs) is True
-    assert STARAlignNode.render_command(inputs) == [
+    assert posix(STARAlignNode.render_command(inputs)) == posix([
         "STAR",
         "--genomeDir",
         str(index_dir),
@@ -185,9 +191,10 @@ def test_star_align_renders_paired_compressed_reads_and_actual_bam_name(tmp_path
         "Basic",
         "--chimSegmentMin",
         "12",
-    ]
+    ])
     assert STARAlignNode.PLAN_OUTPUTS(inputs, tmp_path) == [
-        tmp_path / "star_align" / "Aligned.sortedByCoord.out.bam"
+        tmp_path / "star_align" / "Aligned.sortedByCoord.out.bam",
+        tmp_path / "star_align" / "Chimeric.out.junction",
     ]
 
 
@@ -236,3 +243,11 @@ def test_minimap2_and_star_contracts_fail_closed(
     message: str,
 ) -> None:
     assert message in str(node_class.VALIDATE_INPUTS(inputs))
+
+
+def test_star_align_returns_chimeric_junctions_only_when_chimeras_are_sought(tmp_path: Path) -> None:
+    assert STARAlignNode.RETURN_NAMES == ("alignment", "chimeric_junctions")
+    assert [path.name for path in STARAlignNode.PLAN_OUTPUTS({"chim_segment_min": 0}, tmp_path)] == [
+        "Aligned.sortedByCoord.out.bam"
+    ]
+    assert STARAlignNode.PLAN_OUTPUTS({"chim_segment_min": 12}, tmp_path)[1].name == "Chimeric.out.junction"

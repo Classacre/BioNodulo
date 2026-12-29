@@ -11,6 +11,8 @@ _OPTIONAL_NUMBERS = {
     "ere",
     "eset",
     "maxinsertlen",
+    "pextend",
+    "popen",
     "w_beta",
     "w_length",
 }
@@ -21,6 +23,7 @@ class HMMERHmmbuildNode(HMMERContractNode):
 
     NODE_ID = "hmmer_hmmbuild"
     VERSION = HMMER_VERSION
+    CACHE_VERSION = "3.4-alphabet"
     DISPLAY_NAME = "HMMER hmmbuild"
     CATEGORY = "annotation"
     DESCRIPTION = "Build profile HMMs from multiple sequence alignments."
@@ -44,7 +47,11 @@ class HMMERHmmbuildNode(HMMERContractNode):
                 "hmmname": ("STRING", {"default": ""}),
                 "input_format_select": (
                     "STRING",
-                    {"default": "--amino", "options": ["--amino", "--dna", "--rna"]},
+                    {
+                        "default": "",
+                        "options": ["", "--amino", "--dna", "--rna"],
+                        "description": "Alphabet of the alignment; empty lets hmmbuild detect it",
+                    },
                 ),
                 "model_construction": (
                     "STRING",
@@ -128,9 +135,10 @@ class HMMERHmmbuildNode(HMMERContractNode):
                 "popen": (
                     "FLOAT",
                     {
-                        "default": 0.02,
+                        "default": "",
                         "min": 0,
                         "max": 0.5,
+                        "description": "Gap-open probability; empty uses 0.02 for protein, 0.03125 for DNA or RNA",
                         "advanced": True,
                         "displayOptions": {"show": {"single_sequence_scoring": ["singlemx"]}},
                     },
@@ -138,9 +146,10 @@ class HMMERHmmbuildNode(HMMERContractNode):
                 "pextend": (
                     "FLOAT",
                     {
-                        "default": 0.4,
+                        "default": "",
                         "min": 0,
                         "max": 1,
+                        "description": "Gap-extension probability; empty uses 0.4 for protein, 0.75 for DNA or RNA",
                         "advanced": True,
                         "displayOptions": {"show": {"single_sequence_scoring": ["singlemx"]}},
                     },
@@ -183,9 +192,9 @@ class HMMERHmmbuildNode(HMMERContractNode):
         if float(inputs.get("esigma", 45.0)) <= 0:
             return "Input 'esigma' must be greater than 0"
         if str(inputs.get("single_sequence_scoring", "false")) == "singlemx":
-            if not 0 <= float(inputs.get("popen", 0.02)) < 0.5:
+            if inputs.get("popen") not in (None, "") and not 0 <= float(inputs["popen"]) < 0.5:
                 return "Input 'popen' must be at least 0 and less than 0.5"
-            if not 0 <= float(inputs.get("pextend", 0.4)) < 1:
+            if inputs.get("pextend") not in (None, "") and not 0 <= float(inputs["pextend"]) < 1:
                 return "Input 'pextend' must be at least 0 and less than 1"
         if not 0 < float(inputs.get("eft", 0.04)) < 1:
             return "Input 'eft' must be greater than 0 and less than 1"
@@ -196,7 +205,8 @@ class HMMERHmmbuildNode(HMMERContractNode):
         cls.require_valid_inputs(inputs)
         command = ["hmmbuild"]
         add_value(command, "-n", inputs.get("hmmname"))
-        command.append(str(inputs.get("input_format_select", "--amino")))
+        if inputs.get("input_format_select"):
+            command.append(str(inputs["input_format_select"]))
         construction = str(inputs.get("model_construction", "fast"))
         command.append(f"--{construction}")
         if construction == "fast":
@@ -224,8 +234,8 @@ class HMMERHmmbuildNode(HMMERContractNode):
             command.append(prior)
         if str(inputs.get("single_sequence_scoring", "false")) == "singlemx":
             command.append("--singlemx")
-            add_value(command, "--popen", inputs.get("popen", 0.02))
-            add_value(command, "--pextend", inputs.get("pextend", 0.4))
+            add_value(command, "--popen", inputs.get("popen"))
+            add_value(command, "--pextend", inputs.get("pextend"))
 
         for name, flag, default in (
             ("eml", "--EmL", 200),

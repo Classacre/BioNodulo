@@ -24,6 +24,7 @@ class EmbossRevseqNode(EmbossBase):
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/revseq.html"
     UPSTREAM_MANPAGE = "doc/manuals/emboss_doc/revseq.html"
     UPSTREAM_SOURCE = "emboss/emboss/revseq.c"
+    KEYED_WHEN_CHANGED = frozenset({"tag"})
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": "https://bio.tools/revseq",
@@ -62,6 +63,16 @@ class EmbossRevseqNode(EmbossBase):
                     "BOOLEAN",
                     {"default": True, "description": "Complement each base (EMBOSS default: yes)"},
                 ),
+                "tag": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "description": (
+                            "Add 'Reversed:' to the description of a sequence that is both reversed and "
+                            "complemented (EMBOSS default: yes)"
+                        ),
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -75,10 +86,12 @@ class EmbossRevseqNode(EmbossBase):
             "-outseq",
             str(cls.outseq_path(inputs)),
         ]
-        # revseq's own defaults are reverse=yes and complement=yes, so only the
-        # negating qualifiers need to be rendered.
+        # revseq's own defaults are reverse=yes, complement=yes and tag=yes, so
+        # only the negating qualifiers need to be rendered.
         if inputs.get("reverse") is False:
             command.append("-noreverse")
         if inputs.get("complement") is False:
             command.append("-nocomplement")
+        if inputs.get("tag") is False:
+            command.append("-notag")
         return command

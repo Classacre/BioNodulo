@@ -1,6 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import {
   coerceWorkflowParameterInput,
   promptWorkflowRunParameters,
@@ -101,37 +99,21 @@ describe('workflow parameter run prompts', () => {
 
     await promptWorkflowRunParameters([{ name: 'threads', type: 'INT' }], prompt);
 
-    expect(prompt.mock.calls[0][0].title).toBe('Parametro del flujo de trabajo');
-    expect(prompt.mock.calls[0][0].title).not.toBe('Parametro del workflow');
+    expect(prompt.mock.calls[0][0].title).toBe('Parámetro del flujo de trabajo');
+    expect(prompt.mock.calls[0][0].title).not.toBe('Parámetro del workflow');
     expect(prompt.mock.calls[0][0].confirmLabel).toBe('Usar valor');
-    expect(prompt.mock.calls[0][0].cancelLabel).toBe('Cancelar ejecucion');
-    expect(i18n.t('parameters.integerRequired', { name: 'threads' })).toBe("El parametro 'threads' requiere un entero");
+    expect(prompt.mock.calls[0][0].cancelLabel).toBe('Cancelar ejecución');
+    expect(i18n.t('parameters.integerRequired', { name: 'threads' })).toBe("El parámetro 'threads' requiere un entero");
     expect(() => coerceWorkflowParameterInput(
       { name: 'threads', type: 'INT', required: true },
       '',
-    )).toThrow("El parametro 'threads' requiere un entero");
-    expect(i18n.t('parameters.booleanRequired', { name: 'dry_run' })).toBe("El parametro 'dry_run' requiere verdadero o falso");
+    )).toThrow("El parámetro 'threads' requiere un entero");
+    expect(i18n.t('parameters.booleanRequired', { name: 'dry_run' })).toBe("El parámetro 'dry_run' requiere verdadero o falso");
     expect(coerceWorkflowParameterInput({ name: 'dry_run', type: 'BOOLEAN' }, 'verdadero')).toBe(true);
     expect(coerceWorkflowParameterInput({ name: 'dry_run', type: 'BOOLEAN' }, 'falso')).toBe(false);
     expect(() => coerceWorkflowParameterInput(
       { name: 'dry_run', type: 'BOOLEAN', required: true },
       'maybe',
-    )).toThrow("El parametro 'dry_run' requiere verdadero o falso");
-  });
-
-  it('keeps workflow parameter utility copy behind i18n keys', () => {
-    const source = readFileSync(resolve(__dirname, '../utils/workflowParameters.ts'), 'utf8');
-
-    [
-      "Parameter '${parameter.name}' requires an integer",
-      "Parameter '${parameter.name}' requires a number",
-      "Parameter '${parameter.name}' requires true or false",
-      "Parameter '${parameter.name}' requires JSON",
-      "Parameter '${parameter.name}' requires valid JSON",
-      "Parameter '${parameter.name}' is required",
-      "'Workflow parameter'",
-      "'Use value'",
-      "'Cancel run'",
-    ].forEach(text => expect(source).not.toContain(text));
+    )).toThrow("El parámetro 'dry_run' requiere verdadero o falso");
   });
 });

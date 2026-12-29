@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import xml.etree.ElementTree as ET
@@ -80,14 +81,24 @@ async def _request(endpoint: str, params: dict[str, Any], *, retries: int, timeo
         except httpx.HTTPStatusError as exc:
             last_error = exc
             status = exc.response.status_code
-            if status < 500 or attempt >= retries - 1:
+            if (status < 500 and status != 429) or attempt >= retries - 1:
                 body = exc.response.text[:500]
                 raise RuntimeError(f"NCBI literature search failed with HTTP {status}: {body}") from exc
+            if status == 429:
+                await asyncio.sleep(_rate_limit_wait(exc.response, attempt))
         except httpx.HTTPError as exc:
             last_error = exc
             if attempt >= retries - 1:
                 raise RuntimeError(f"NCBI literature search request failed: {exc}") from exc
     raise RuntimeError(f"NCBI literature search request failed: {last_error}")
+
+
+def _rate_limit_wait(response: httpx.Response, attempt: int) -> float:
+    try:
+        wait = max(0.0, float(response.headers.get("Retry-After", "")))
+    except ValueError:
+        wait = float(attempt + 1)
+    return min(wait, NCBI_REQUEST_TIMEOUT_S)
 
 
 class AILiteratureSearchNode(LiteLLMNode):
@@ -102,6 +113,9 @@ class AILiteratureSearchNode(LiteLLMNode):
     RETURN_NAMES = ("papers_json", "summary_text")
     REQUIRES_EXTERNAL_TOOLS = False
     REQUIRED_CONDA_PACKAGES = ["litellm"]
+    # A one-sided year range used to be dropped and the search ran unfiltered; that stored
+    # paper list must not be replayed now that the range is refused.
+    CACHE_VERSION = "1.87.1-yearrange"
     EXPERIMENTAL = True
     AUDIT_STATUS = "contract-checked-no-provider-execution"
     CITATION_URLS = [
@@ -137,7 +151,10 @@ class AILiteratureSearchNode(LiteLLMNode):
                     },
                 ),
                 "max_results": ("INT", {"default": 10, "min": 1, "max": 100}),
-                "year_range": ("STRING", {"default": "", "description": "Year filter such as 2020:2026"}),
+                "year_range": (
+                    "STRING",
+                    {"default": "", "description": "Year filter such as 2020:2026. Both years are needed; empty means no filter"},
+                ),
                 "search_depth": ("STRING", {"default": "standard", "options": ["quick", "standard", "deep"]}),
                 "include_abstracts": ("BOOLEAN", {"default": True}),
                 "ncbi_api_key": ("STRING", {"default": "", "advanced": True, "password": True}),
@@ -170,6 +187,10 @@ class AILiteratureSearchNode(LiteLLMNode):
         )
         max_results = max(1, min(int(kwargs.get("max_results", 10) or 10), 100))
         year_range = str(kwargs.get("year_range", "") or "").strip()
+        if year_range and not all(_parse_year_range(year_range)):
+            raise ValueError(
+                f"year_range {year_range!r} needs both years, for example 2020:2026: PubMed takes a date range only with both ends"
+            )
         search_depth = validate_choice(
             kwargs.get("search_depth", "standard"),
             "search_depth",

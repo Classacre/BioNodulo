@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .adapter import (
+    ANTHROPIC_DEFAULT_MODEL,
     LiteLLMNode,
     _llm_config_from_kwargs,
     _node_output_dir,
@@ -51,7 +52,7 @@ class AIImageAnalysisNode(LiteLLMNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "input_image": ("IMAGE", {"description": "Image file to analyze"}),
+                "input_image": ("IMAGE", {"description": "Image file to analyze: PNG, JPEG, GIF or WebP (not TIFF, BMP or SVG)"}),
                 "analysis_task": (
                     "STRING",
                     {
@@ -101,7 +102,10 @@ class AIImageAnalysisNode(LiteLLMNode):
         if not image_path.exists():
             raise FileNotFoundError(f"AI image input not found: {image_path}")
         if image_path.suffix.lower() not in _IMAGE_MIME_BY_SUFFIX:
-            raise ValueError(f"Unsupported image format: {image_path.suffix or '<none>'}")
+            raise ValueError(
+                f"Unsupported image format: {image_path.suffix or '<none>'}. The providers take PNG, JPEG, GIF or WebP; "
+                "convert the image first"
+            )
 
         mime_type = _image_mime_type(image_path)
         image_bytes = image_path.read_bytes()
@@ -174,7 +178,7 @@ _IMAGE_ANALYSIS_PROMPTS = {
 
 
 _VISION_MODEL_BY_PROVIDER = {
-    "anthropic": "claude-3-5-sonnet-20241022",
+    "anthropic": ANTHROPIC_DEFAULT_MODEL,
     "openai": "gpt-4o",
     "openrouter": "openai/gpt-4o",
     "litellm": "gpt-4o",
@@ -188,10 +192,6 @@ _IMAGE_MIME_BY_SUFFIX = {
     ".jpeg": "image/jpeg",
     ".gif": "image/gif",
     ".webp": "image/webp",
-    ".tif": "image/tiff",
-    ".tiff": "image/tiff",
-    ".bmp": "image/bmp",
-    ".svg": "image/svg+xml",
 }
 
 

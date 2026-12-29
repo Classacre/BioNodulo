@@ -134,9 +134,9 @@ class ImmuneMotifScannerNode(CodonDesignNode):
     RETURN_TYPES = ("JSON", "TSV", "TSV", "JSON")
     RETURN_NAMES = ("summary", "positions", "per_record", "per_record_json")
     OUTPUT_FILENAMES = ("immune_motifs.json", "immune_motifs.tsv", "per_record.tsv", "per_record.json")
-    CITATION_DOIS = ["10.1016/j.immuni.2005.06.015", "10.1126/science.1093620"]
+    CITATION_DOIS = ["10.1016/j.immuni.2005.06.008", "10.1126/science.1093620"]
     CITATION_URLS = [
-        "https://doi.org/10.1016/j.immuni.2005.06.015",
+        "https://doi.org/10.1016/j.immuni.2005.06.008",
         "https://doi.org/10.1126/science.1093620",
     ]
     CITATION_TEXT = (
@@ -157,10 +157,10 @@ class ImmuneMotifScannerNode(CodonDesignNode):
                 "u_run_threshold": ("INT", {"default": 4, "min": 1, "max": 50, "description": "Minimum U-run length reported"}),
                 "au_rich_weights": (
                     "STRING",
-                    {"default": DEFAULT_AU_WEIGHTS, "description": "Weighted AU-rich 4-mers as MOTIF:WEIGHT pairs"},
+                    {"default": DEFAULT_AU_WEIGHTS, "description": "Weighted AU-rich 4-mers as MOTIF:WEIGHT pairs; copies that overlap are counted once"},
                 ),
-                "tlr7_8_motifs": ("STRING", {"default": DEFAULT_TLR7_8_MOTIFS, "description": "TLR7/8-agonist GU/U-rich motifs"}),
-                "tlr9_cpg_motifs": ("STRING", {"default": DEFAULT_TLR9_CPG_MOTIFS, "description": "TLR9 CpG motifs"}),
+                "tlr7_8_motifs": ("STRING", {"default": DEFAULT_TLR7_8_MOTIFS, "description": "TLR7/8-agonist GU/U-rich motifs; copies that overlap are counted once"}),
+                "tlr9_cpg_motifs": ("STRING", {"default": DEFAULT_TLR9_CPG_MOTIFS, "description": "TLR9 CpG motifs; copies that overlap are counted once"}),
             },
             "hidden": {},
         }

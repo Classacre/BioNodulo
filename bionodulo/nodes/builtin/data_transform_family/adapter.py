@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-import csv
 import json
 import math
 import os
 import re
-from collections.abc import Iterable, Mapping
+from collections import Counter
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
 
 from bionodulo.nodes.base import BaseNode
+
+from .table_rows import Row, WholeTable, cell_texts, read_rows, read_whole_table, row_text, take_mark
 
 
 PYTHON_VERSION = "3.12.13"
@@ -22,6 +25,11 @@ PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
 TABLE_FORMATS = ("csv", "tsv", "json", "jsonl")
 DELIMITER_MODES = ("auto", "csv", "tsv")
 OUTPUT_TYPES = ("AUTO", "CSV", "TSV")
+COMMENT_LINES = (
+    "Lines of comment above the table, which begin with #, stay there. A header that begins with # and a blank, over "
+    "rows with another number of columns, is taken for a comment too: take the blank out"
+)
+_WHOLE_NUMBER = re.compile(r"[+-]?[0-9]+")
 
 
 class PythonDataTransformNode(BaseNode):
@@ -123,30 +131,68 @@ def output_delimiter_and_extension(output_type: Any, *input_paths: str | Path) -
     return (",", ".csv") if all_csv else ("\t", ".tsv")
 
 
-def read_table(path: str | Path, delimiter: str) -> tuple[list[str], list[dict[str, str]]]:
+def check_header(fieldnames: Sequence[str], path: Path) -> None:
+    if not fieldnames or any(not name for name in fieldnames):
+        raise ValueError(f"Table header contains an empty column name: {path}")
+    check_unique(fieldnames, fieldnames)
+
+
+def check_unique(fieldnames: Sequence[str], columns: Iterable[str]) -> None:
+    """Raise when the header has one of *columns* twice, since a name then does not tell which of them is meant."""
+    counts = Counter(fieldnames)
+    duplicates = sorted({name for name in columns if counts[name] > 1})
+    if duplicates:
+        raise ValueError(f"Table header contains duplicate column(s): {', '.join(duplicates)}")
+
+
+def data_rows(rows: Iterable[Row], width: int, *, fill: bool = False) -> Iterator[Row]:
+    """The rows below a header of *width* cells, up to a provenance footer.
+
+    With *fill* a row may lack cells at its end, which are empty then, and may
+    have empty ones too many.
+    """
+    for row in rows:
+        cells = row.cells
+        if not cells:
+            continue
+        if cells[0].lstrip().startswith("<!--"):
+            break  # provenance footer: everything from the marker on is metadata
+        if len(cells) != width and not (fill and not any(cells[width:])):
+            raise ValueError(f"Table row {row.number} has {len(cells)} fields; expected {width}")
+        yield row
+
+
+def read_table(path: str | Path, delimiter: str, *, fill: bool = False) -> tuple[list[str], list[dict[str, str]]]:
+    """The header and the rows of a table, each cell with the text it has in the file (see table_rows.Cell).
+
+    With *fill* the header may have an empty or a repeated name, for a step
+    that checks the columns it uses with check_unique, and see data_rows.
+    """
     input_path = Path(path)
     with input_path.open(newline="", encoding="utf-8") as handle:
-        reader = csv.reader(handle, delimiter=delimiter)
-        try:
-            fieldnames = next(reader)
-        except StopIteration as exc:
-            raise ValueError(f"Table is empty: {input_path}") from exc
-        if not fieldnames or any(not name for name in fieldnames):
-            raise ValueError(f"Table header contains an empty column name: {input_path}")
-        duplicates = sorted({name for name in fieldnames if fieldnames.count(name) > 1})
-        if duplicates:
-            raise ValueError(f"Table header contains duplicate column(s): {', '.join(duplicates)}")
+        take_mark(handle)
+        rows = read_rows(handle, delimiter)
+        header = next(rows, None)
+        if header is None:
+            raise ValueError(f"Table is empty: {input_path}")
+        fieldnames = cell_texts(header, delimiter)
+        if not fill:
+            check_header(fieldnames, input_path)
+        records = []
+        for row in data_rows(rows, len(fieldnames), fill=fill):
+            cells = cell_texts(row, delimiter)
+            cells = [*cells, *[""] * (len(fieldnames) - len(cells))]
+            records.append(dict(zip(fieldnames, cells, strict=False)))
+    return fieldnames, records
 
-        rows: list[dict[str, str]] = []
-        for line_number, values in enumerate(reader, start=2):
-            if not values:
-                continue
-            if values[0].lstrip().startswith("<!--"):
-                break  # provenance footer: everything from the marker on is metadata
-            if len(values) != len(fieldnames):
-                raise ValueError(f"Table row {line_number} has {len(values)} fields; expected {len(fieldnames)}")
-            rows.append(dict(zip(fieldnames, values, strict=True)))
-    return fieldnames, rows
+
+def read_checked_table(path: Path, delimiter: str) -> WholeTable:
+    """A table to hand on rows of, with the checks of read_table."""
+    table = read_whole_table(path, delimiter)
+    if table.header is None:
+        raise ValueError(f"Table is empty: {path}")
+    check_header(table.header.cells, path)
+    return replace(table, rows=list(data_rows(table.rows, len(table.header.cells))))
 
 
 def write_table(
@@ -154,23 +200,22 @@ def write_table(
     fieldnames: list[str],
     rows: Iterable[Mapping[str, Any]],
     delimiter: str,
+    *,
+    mark: str = "",
 ) -> None:
+    """Write a table of new rows. A cell that came from a table with the same *delimiter* keeps the text it had there.
+
+    *mark* is the byte order mark of the table the rows come from (table_mark).
+    """
     if not fieldnames:
         raise ValueError("Output table must contain at least one column")
     if len(fieldnames) != len(set(fieldnames)):
         raise ValueError("Output table column names must be unique")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=fieldnames,
-            delimiter=delimiter,
-            extrasaction="ignore",
-            lineterminator="\n",
-        )
-        writer.writeheader()
+        handle.write(mark + row_text(fieldnames, delimiter))
         for row in rows:
-            writer.writerow({name: format_scalar(row.get(name, "")) for name in fieldnames})
+            handle.write(row_text([_new_cell(row.get(name, "")) for name in fieldnames], delimiter))
 
 
 def append_table_footer(path: Path, notes: Iterable[str]) -> None:
@@ -183,7 +228,7 @@ def append_table_footer(path: Path, notes: Iterable[str]) -> None:
     notes_list = [note for note in notes if note]
     if not notes_list:
         return
-    with path.open("a", encoding="utf-8") as handle:
+    with path.open("a", newline="\n", encoding="utf-8") as handle:
         for note in notes_list:
             handle.write(f"<!-- {note} -->\n")
 
@@ -206,21 +251,98 @@ def parse_rename_map(value: Any) -> dict[str, str]:
     return mapping
 
 
+class NumberAsWritten(float):
+    """A number from JSON that goes into a table as it is written there: 1.10 is not made 1.1."""
+
+    text: str
+
+    def __new__(cls, text: str) -> NumberAsWritten:
+        number = super().__new__(cls, text)
+        number.text = text
+        return number
+
+
+class RepeatedNameError(ValueError):
+    """An object or a table has a name twice, and what is made of it has room for one of the two."""
+
+
+def unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """The object of these *pairs*, for json, which would keep the last value of a repeated name without a word."""
+    made = dict(pairs)
+    if len(made) != len(pairs):
+        twice = next(name for name, count in Counter(name for name, _value in pairs).items() if count > 1)
+        raise RepeatedNameError(
+            f"An object in the JSON has the name {twice!r} twice, and only one of the two could be kept: rename one"
+        )
+    return made
+
+
+def _json_text(value: Any) -> str:
+    """*value* as JSON, each number as it was written there."""
+    if isinstance(value, NumberAsWritten):
+        return value.text
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{_json_text(name)}: {_json_text(item)}" for name, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(map(_json_text, value)) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _new_cell(value: Any) -> str:
+    """The text of a cell for *value*, which can come from JSON: true, a list and an object stay JSON."""
+    return _json_text(value) if isinstance(value, (bool, list, dict)) else format_scalar(value)
+
+
 def format_scalar(value: Any) -> str:
     if value is None:
         return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, NumberAsWritten):
+        return value.text
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return str(value)
 
 
+def read_number(value: Any) -> float:
+    """The number *value* is the text of, as an int where it is a whole one: a float keeps only about 16 digits."""
+    text = str(value).strip()
+    if text.isascii() and text.isdigit() and len(text) < 300:  # Most numbers, and the quickest way to read them.
+        return int(text)
+    if "_" in text:  # Python reads 1_2 as 12.
+        raise ValueError(f"could not convert string to float: {text!r}")
+    number = float(text)
+    return int(text) if _WHOLE_NUMBER.fullmatch(text) and math.isfinite(number) else number
+
+
 def as_number(value: Any) -> float:
+    """The finite number *value* is the text of; see read_number."""
     if isinstance(value, bool):
         raise ValueError("Boolean values are not numeric table values")
-    number = float(str(value).strip())
+    number = read_number(value)
     if not math.isfinite(number):
         raise ValueError(f"Numeric value must be finite: {value!r}")
     return number
+
+
+def total(numbers: Sequence[float]) -> float:
+    """Their sum, with every digit where all of them are whole."""
+    return sum(numbers) if all(isinstance(number, int) for number in numbers) else sum(map(float, numbers))
+
+
+def mean(numbers: Sequence[float]) -> float:
+    """Their mean, with every digit where all of them are whole and it is whole too."""
+    added = total(numbers)
+    if isinstance(added, int) and added % len(numbers) == 0:
+        return added // len(numbers)
+    return added / len(numbers)
+
+
+def median(numbers: Sequence[float]) -> float:
+    """The number in the middle, or the mean of the two that stand there."""
+    ordered = sorted(numbers)
+    return mean(ordered[(len(ordered) - 1) // 2 : len(ordered) // 2 + 1])
 
 
 def normalize_table_format(value: Any, path: str | Path | None = None) -> str:
@@ -255,6 +377,12 @@ def fieldnames_from_records(records: list[dict[str, Any]]) -> list[str]:
     return fieldnames
 
 
+def load_json(text: str) -> Any:
+    return json.loads(
+        text, parse_float=NumberAsWritten, parse_constant=NumberAsWritten, object_pairs_hook=unique_pairs
+    )
+
+
 def read_records(path: str | Path, input_format: str) -> tuple[list[str], list[dict[str, Any]]]:
     if input_format in {"csv", "tsv"}:
         fieldnames, rows = read_table(path, "," if input_format == "csv" else "\t")
@@ -262,20 +390,22 @@ def read_records(path: str | Path, input_format: str) -> tuple[list[str], list[d
 
     if input_format == "jsonl":
         records = []
-        for line_number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), start=1):
+        for line_number, line in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), start=1):
             text = line.strip()
             if not text:
                 continue
             try:
-                item = json.loads(text)
+                item = load_json(text)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"JSONL line {line_number} is not valid JSON: {exc}") from exc
+            except ValueError as exc:
+                raise ValueError(f"JSONL line {line_number}: {exc}") from exc
             if not isinstance(item, dict):
                 raise ValueError(f"JSONL line {line_number} must be a JSON object")
             records.append(dict(item))
         return fieldnames_from_records(records), records
 
-    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    payload = load_json(Path(path).read_text(encoding="utf-8-sig"))
     if isinstance(payload, dict) and isinstance(payload.get("rows"), list):
         payload = payload["rows"]
     elif isinstance(payload, dict):
@@ -291,20 +421,23 @@ def write_records(
     output_format: str,
     fieldnames: list[str],
     records: list[dict[str, Any]],
+    *,
+    mark: str = "",
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if output_format == "json":
-        path.write_text(json.dumps(records, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+        path.write_text(json.dumps(records, indent=2, ensure_ascii=True) + "\n", encoding="utf-8", newline="\n")
         return
     if output_format == "jsonl":
         path.write_text(
             "".join(json.dumps(record, ensure_ascii=True) + "\n" for record in records),
             encoding="utf-8",
+            newline="\n",
         )
         return
     if not fieldnames:
         raise ValueError("Cannot write headerless CSV/TSV from records with no fields")
-    write_table(path, fieldnames, records, "," if output_format == "csv" else "\t")
+    write_table(path, fieldnames, records, "," if output_format == "csv" else "\t", mark=mark)
 
 
 def safe_output_stem(value: Any, *, fallback: str) -> str:
@@ -322,7 +455,8 @@ def fasta_header(value: Any) -> str:
 
 
 def fasta_sequence(value: Any) -> str:
-    return re.sub(r"\s+", "", str(value or "")).upper()
+    """The letters of *value* without blanks. Small ones stay small: they mark the repeats of a genome."""
+    return re.sub(r"\s+", "", str(value or ""))
 
 
 def wrap_sequence(sequence: str, line_width: int) -> list[str]:

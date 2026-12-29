@@ -10,6 +10,5 @@ export function duplicateWorkflow(wf: Workflow, id: string, name: string): Workf
     cloudRequestId: undefined,
     nodes: wf.nodes.map(node => ({ ...node })),
     edges: wf.edges.map(edge => ({ ...edge, from: { ...edge.from }, to: { ...edge.to } })),
-    groups: wf.groups?.map(group => ({ ...group })),
   };
 }

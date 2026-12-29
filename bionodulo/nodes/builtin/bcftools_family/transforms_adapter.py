@@ -6,10 +6,11 @@ import re
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
+from bionodulo.nodes.builtin._choice_names import REGION_OVERLAPS
 from .adapter import (
     BCFTOOLS_GIT_COMMIT,
     COMMON_FILTER_INPUTS,
-    BCFtoolsCommandNode,
     CoreBCFtoolsCommandNode,
     CoreFixedVcfOutputNode,
     add_common_filters,
@@ -17,7 +18,6 @@ from .adapter import (
     add_flag,
     add_value,
     as_list,
-    path_value,
     require_path,
     require_paths,
     uses_regions,
@@ -41,6 +41,10 @@ class BCFtoolsFilterNode(CoreFixedVcfOutputNode):
     OUTPUT_FILENAME = "filtered.vcf.gz"
     DOCUMENTATION_URL = "https://www.htslib.org/doc/1.24/bcftools.html#filter"
     UPSTREAM_SOURCE = "vcffilter.c"
+    OLDER_INPUTS = {
+        "expr": OlderInput("include", ("STRING", {"default": ""})),
+        "vcf": OlderInput("input_file", ("VCF", {"default": ""})),
+    }
     SOURCE_REVISION = BCFTOOLS_GIT_COMMIT
     SOURCE_URL = f"https://github.com/samtools/bcftools/blob/{BCFTOOLS_GIT_COMMIT}/vcffilter.c"
     SOURCE_PATHS = ("vcffilter.c", "doc/bcftools.txt")
@@ -59,16 +63,41 @@ class BCFtoolsFilterNode(CoreFixedVcfOutputNode):
             {
                 "soft_filter": ("STRING", {"default": "", "description": "FILTER label, or + to append"}),
                 "mode": ("STRING", {"default": "", "options": ["", "+", "x", "+x"]}),
-                "set_gts": ("STRING", {"default": "", "options": ["", ".", "0"]}),
+                "set_gts": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", ".", "0"],
+                        "option_labels": {
+                            "": "Genotypes stay as they are",
+                            ".": "Missing, ./.",
+                            "0": "Reference, 0/0",
+                        },
+                        "description": (
+                            "What becomes of the genotype of a sample that fails the filter. Take . when a failed "
+                            "genotype is not known; 0 states that the sample has the reference, which changes allele "
+                            "frequencies"
+                        ),
+                    },
+                ),
                 "snp_gap": ("STRING", {"default": ""}),
                 "indel_gap": ("INT", {"default": None, "min": 0}),
                 "mask": ("STRING", {"default": ""}),
                 "mask_file": ("FILE", {"default": ""}),
                 "mask_negate": ("BOOLEAN", {"default": False}),
-                "mask_overlap": ("STRING", {"default": "", "options": ["", "0", "1", "2"]}),
+                "mask_overlap": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", "0", "1", "2"],
+                        "option_labels": {"": "As 1 (default of BCFtools)", **REGION_OVERLAPS},
+                        "description": (
+                            "Which records count as inside the mask, and so are filtered. Leave it empty to filter "
+                            "also a deletion that begins before the masked region"
+                        ),
+                    },
+                ),
                 "threads": ("INT", {"default": 4, "min": 0}),
-                "expr": ("STRING", {"default": "", "advanced": True, "description": "Compatibility alias for include"}),
-                "vcf": ("VCF", {"default": "", "advanced": True, "description": "Compatibility alias for input_file"}),
             }
         )
         return {
@@ -76,14 +105,6 @@ class BCFtoolsFilterNode(CoreFixedVcfOutputNode):
             "optional": optional,
             "hidden": {"output": ("STRING", {})},
         }
-
-    @classmethod
-    def _input(cls, inputs: dict[str, Any]) -> str:
-        return path_value(inputs, "input_file", "vcf")
-
-    @classmethod
-    def _include(cls, inputs: dict[str, Any]) -> Any:
-        return inputs.get("include") or inputs.get("expr")
 
     @classmethod
     def _validate_snp_gap(cls, value: Any) -> bool | str:
@@ -102,16 +123,13 @@ class BCFtoolsFilterNode(CoreFixedVcfOutputNode):
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        normalized = dict(inputs)
-        normalized.setdefault("input_file", cls._input(inputs))
-        normalized["include"] = cls._include(inputs)
-        validation = BCFtoolsCommandNode.VALIDATE_INPUTS.__func__(cls, normalized)
+        validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        validation = require_path(normalized, "input_file")
+        validation = require_path(inputs, "input_file")
         if validation is not True:
             return validation
-        validation = validate_exclusive(normalized, "include", "exclude")
+        validation = validate_exclusive(inputs, "include", "exclude")
         if validation is not True:
             return validation
         if inputs.get("mask") and inputs.get("mask_file"):
@@ -140,8 +158,7 @@ class BCFtoolsFilterNode(CoreFixedVcfOutputNode):
         if validation is not True:
             return validation
         if uses_regions(inputs):
-            normalized["input_file"] = cls._input(inputs)
-            validation = validate_data_index(normalized)
+            validation = validate_data_index(inputs)
             if validation is not True:
                 return validation
         return True
@@ -152,7 +169,7 @@ class BCFtoolsFilterNode(CoreFixedVcfOutputNode):
         if validation is not True:
             raise ValueError(str(validation))
         command = ["bcftools", "filter"]
-        add_value(command, "--include", cls._include(inputs))
+        add_value(command, "--include", inputs.get("include"))
         add_value(command, "--exclude", inputs.get("exclude"))
         add_value(command, "--soft-filter", inputs.get("soft_filter"))
         add_value(command, "--mode", inputs.get("mode"))
@@ -178,7 +195,7 @@ class BCFtoolsFilterNode(CoreFixedVcfOutputNode):
         if threads:
             command.extend(["--threads", str(threads)])
         add_fixed_vcf_output(command, cls, inputs)
-        command.append(cls._input(inputs))
+        command.append(str(inputs["input_file"]))
         return command
 
 
@@ -195,26 +212,83 @@ class BCFtoolsNormNode(CoreFixedVcfOutputNode):
     UPSTREAM_SOURCE = "vcfnorm.c"
     RM_DUP = ("", "snps", "indels", "both", "all", "exact")
     MULTIALLELICS = ("", "-snps", "-indels", "-both", "-any", "+snps", "+indels", "+both", "+any")
+    OLDER_MULTIALLELICS = {"split": "-both", "join": "+both", "-": "-both", "+": "+both"}
+    OLDER_INPUTS = {
+        "vcf": OlderInput("input_file", ("VCF", {"default": ""})),
+        "multiallelic_mode": OlderInput("multiallelics", ("STRING", {"default": ""}), words=OLDER_MULTIALLELICS),
+        "deduplicate": OlderInput("rm_dup", ("STRING", {"default": ""}), words={"none": ""}),
+    }
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         optional = dict(COMMON_FILTER_INPUTS)
         optional.update(
             {
+                "include": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "Normalize only the records that match; the others stay in the output unchanged "
+                            "(use filter or view to remove records)"
+                        ),
+                    },
+                ),
+                "exclude": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "Do not normalize the records that match; they stay in the output unchanged "
+                            "(use filter or view to remove records)"
+                        ),
+                    },
+                ),
                 "reference": ("FASTA", {"default": "", "description": "Reference used for left alignment"}),
                 "reference_index": ("FASTA_INDEX", {"default": "", "description": "Exact <reference>.fai"}),
-                "check_ref": ("STRING", {"default": "", "options": ["", "e", "w", "x", "s", "wx", "ws"]}),
+                "check_ref": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", "e", "w", "x", "s", "wx", "ws"],
+                        "option_labels": {
+                            "": "As e (default of BCFtools)",
+                            "e": "Stop with an error",
+                            "w": "Warn only",
+                            "x": "Leave the record out",
+                            "s": "Set the allele from the reference",
+                            "wx": "Warn, leave the record out",
+                            "ws": "Warn, set the allele from the reference",
+                        },
+                        "description": (
+                            "What to do when the REF allele is not the base of the reference. Many such records mean "
+                            "that the file belongs to another genome build. s does not repair strand errors"
+                        ),
+                    },
+                ),
                 "atomize": ("BOOLEAN", {"default": False}),
                 "atom_overlaps": ("STRING", {"default": "", "options": ["", ".", "*"]}),
                 "rm_dup": ("STRING", {"default": "", "options": list(cls.RM_DUP)}),
                 "multiallelics": ("STRING", {"default": "", "options": list(cls.MULTIALLELICS)}),
-                "multi_overlaps": ("STRING", {"default": "", "options": ["", "0", "."]}),
+                "multi_overlaps": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", "0", "."],
+                        "option_labels": {
+                            "": "As 0 (default of BCFtools)",
+                            "0": "Reference allele",
+                            ".": "Missing allele",
+                        },
+                        "description": (
+                            "What stands for the other allele when a site with several alternative alleles is split. "
+                            "Take . when the next step must not count that allele as the reference"
+                        ),
+                    },
+                ),
                 "sort": ("STRING", {"default": "pos", "options": ["pos", "lex"]}),
                 "strict_filter": ("BOOLEAN", {"default": False}),
                 "threads": ("INT", {"default": 4, "min": 0}),
-                "vcf": ("VCF", {"default": "", "advanced": True}),
-                "multiallelic_mode": ("STRING", {"default": "", "advanced": True}),
-                "deduplicate": ("STRING", {"default": "", "advanced": True}),
             }
         )
         return {
@@ -224,27 +298,21 @@ class BCFtoolsNormNode(CoreFixedVcfOutputNode):
         }
 
     @classmethod
-    def _input(cls, inputs: dict[str, Any]) -> str:
-        return path_value(inputs, "input_file", "vcf")
-
-    @classmethod
     def _multiallelics(cls, inputs: dict[str, Any]) -> str:
-        value = str(inputs.get("multiallelics") or inputs.get("multiallelic_mode") or "")
-        return {"split": "-both", "join": "+both", "-": "-both", "+": "+both"}.get(value, value)
+        value = str(inputs.get("multiallelics") or "")
+        return cls.OLDER_MULTIALLELICS.get(value, value)
 
     @classmethod
     def _rm_dup(cls, inputs: dict[str, Any]) -> str:
-        value = str(inputs.get("rm_dup") or inputs.get("deduplicate") or "")
+        value = str(inputs.get("rm_dup") or "")
         return "" if value == "none" else value
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        normalized = dict(inputs)
-        normalized.setdefault("input_file", cls._input(inputs))
-        validation = BCFtoolsCommandNode.VALIDATE_INPUTS.__func__(cls, normalized)
+        validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        validation = require_path(normalized, "input_file")
+        validation = require_path(inputs, "input_file")
         if validation is not True:
             return validation
         multiallelics = cls._multiallelics(inputs)
@@ -272,8 +340,7 @@ class BCFtoolsNormNode(CoreFixedVcfOutputNode):
         elif inputs.get("reference_index"):
             return "reference_index requires reference"
         if uses_regions(inputs):
-            normalized["input_file"] = cls._input(inputs)
-            validation = validate_data_index(normalized)
+            validation = validate_data_index(inputs)
             if validation is not True:
                 return validation
         return True
@@ -298,7 +365,7 @@ class BCFtoolsNormNode(CoreFixedVcfOutputNode):
         if threads:
             command.extend(["--threads", str(threads)])
         add_fixed_vcf_output(command, cls, inputs)
-        command.append(cls._input(inputs))
+        command.append(str(inputs["input_file"]))
         return command
 
 
@@ -436,6 +503,13 @@ class BCFtoolsConcatNode(CoreFixedVcfOutputNode):
             return "ligate_force and ligate_warn require ligate"
         if naive and (ligate or inputs.get("allow_overlaps")):
             return "naive mode cannot be combined with ligation or overlap processing"
+        if naive:
+            for name in as_list(inputs.get("input_files")):
+                if name.lower().endswith((".vcf", ".bcf", ".bcf.gz")):
+                    return (
+                        f"{name} cannot be used in naive mode: it copies compressed blocks into a VCF.gz "
+                        "output, so give .vcf.gz inputs or turn naive and naive_force off"
+                    )
         if inputs.get("allow_overlaps") and ligate:
             return "allow_overlaps and ligate modes are mutually exclusive"
         if inputs.get("ligate_force") and inputs.get("ligate_warn"):
@@ -561,7 +635,7 @@ class BCFtoolsIsecNode(CoreFixedVcfOutputNode):
 
     LEGACY_NODE_ID = "bcftools_isec"
     DISPLAY_NAME = "BCFtools Isec"
-    DESCRIPTION = "Create a selected compressed-VCF intersection, union, or complement"
+    DESCRIPTION = "Write the records of one VCF that are shared with, or missing from, the other VCFs"
     SEARCH_ALIASES = ["BioNodulo builtin", "bcftools", "isec", "VCF intersection", "VCF complement"]
     RETURN_NAMES = ("isec_vcf",)
     OUTPUT_FILENAME = "isec.vcf.gz"
@@ -576,9 +650,25 @@ class BCFtoolsIsecNode(CoreFixedVcfOutputNode):
                 "input_indexes": ("VCF_INDEX", {"multiple": True, "description": "One colocated index per VCF"}),
             },
             "optional": {
-                "nfiles": ("STRING", {"default": "", "description": "[+-=]N or ~BITMAP selection"}),
+                "nfiles": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": "[+-=]N or ~BITMAP: in how many or which inputs a site must be; default all",
+                    },
+                ),
                 "complement": ("BOOLEAN", {"default": False}),
-                "write": ("INT", {"default": 1, "min": 1}),
+                "write": (
+                    "INT",
+                    {
+                        "default": 1,
+                        "min": 1,
+                        "description": (
+                            "Number of the input whose records are written; records it does not have are not "
+                            "in the output"
+                        ),
+                    },
+                ),
                 "collapse": (
                     "STRING",
                     {"default": "none", "options": ["snps", "indels", "both", "all", "some", "none", "id"]},
@@ -617,6 +707,8 @@ class BCFtoolsIsecNode(CoreFixedVcfOutputNode):
             return "write must select exactly one existing input file"
         if inputs.get("complement") and inputs.get("nfiles"):
             return "complement and nfiles are mutually exclusive"
+        if inputs.get("complement") and write != 1:
+            return f"complement cannot be combined with write {write}: bcftools isec can then only write input 1"
         return True
 
     @classmethod

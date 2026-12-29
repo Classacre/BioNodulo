@@ -13,6 +13,7 @@ from .legacy import _MUSCLEContract
 @source_pinned("muscle")
 class MUSCLENode(_MUSCLEContract):
     NODE_ID = "muscle"
+    CACHE_VERSION = "5.3-refineiters"
     REQUIRED_PATH_INPUTS = ("sequences",)
 
     @classmethod
@@ -23,9 +24,9 @@ class MUSCLENode(_MUSCLEContract):
         if validation is not True:
             return validation
         if inputs.get("diags"):
-            return "Input 'diags' is not supported by the pinned MUSCLE 5.3 help contract"
+            return "Input 'diags' is not supported by MUSCLE 5.3; turn it off"
         if inputs.get("stable"):
-            return "Input 'stable' is not supported by the pinned MUSCLE 5.3 help contract"
+            return "Input 'stable' is not supported by MUSCLE 5.3; turn it off"
         return True
 
     @classmethod

@@ -1,11 +1,13 @@
 // Inline node output previews — pure helpers.
 //
-// After a run completes, RunRecord.previews maps nodeId -> file path for nodes
-// that produced a previewable artifact. The canvas renders that preview inside
+// RunRecord.previews maps nodeId -> file path for nodes that produced a
+// previewable artifact; a step inside a subgraph stands there behind the
+// subgraph's id ("sub/plot") and so never on a canvas node. The canvas renders that preview inside
 // the node body: images render inline, delimited tables render as a mini-table,
 // everything else shows a chip that opens the existing HTML preview modal.
 
 import type { RunRecord } from '../types';
+import { appPath } from './appBase';
 
 export type NodePreviewKind = 'image' | 'table' | 'other';
 
@@ -26,6 +28,23 @@ export interface NodePreviewRef {
   runId: string;
   nodeId: string;
   path: string;
+  /** How often the step took its preview back in this run, once it did. */
+  retry?: number;
+}
+
+/**
+ * Where the engine serves a preview, by the step's own id. A step that is tried again writes its
+ * plot to the same path, and the browser keeps showing what it has once read
+ * from an address: the address of each attempt is another one.
+ */
+export function previewUrl({ runId, nodeId, path, retry }: NodePreviewRef): string {
+  return appPath(`/api/previews/${runId}/${nodeId.split('/').pop()}?path=${encodeURIComponent(path)}${retry ? `&retry=${retry}` : ''}`);
+}
+
+/** Whether two previews are the same file of the same attempt. */
+export function samePreview(a: NodePreviewRef | undefined, b: NodePreviewRef | undefined): boolean {
+  return a === b || (!!a && !!b
+    && a.runId === b.runId && a.nodeId === b.nodeId && a.path === b.path && a.retry === b.retry);
 }
 
 function runTime(run: RunRecord): number {
@@ -55,36 +74,22 @@ export function deriveLatestPreviews(runs: RunRecord[]): Record<string, NodePrev
       if (seen.has(nodeId)) continue;
       seen.add(nodeId);
       const path = previews[nodeId];
-      if (path) out[nodeId] = { runId: run.run_id, nodeId, path };
+      const retry = run.preview_retries?.[nodeId];
+      if (path) out[nodeId] = { runId: run.run_id, nodeId, path, ...(retry && { retry }) };
     }
   }
   return out;
 }
 
-export interface TablePreviewData {
-  header: string[];
-  rows: string[][];
-  /** Total data rows in the file (excluding the header). */
-  totalRows: number;
-  truncated: boolean;
+// The pages the engine writes around the start of a file: Table Preview, Text
+// Preview, and the one it makes for any other file (execution/head_preview.py).
+const HEAD_PAGES = new Set(['table.html', 'text.html', 'head_preview.html']);
+
+export function isHeadPage(path: string): boolean {
+  return HEAD_PAGES.has(path.split(/[\\/]/).pop() ?? '');
 }
 
-/**
- * Parse the first `maxRows` data rows of a tsv/csv file. Delimiter is inferred
- * from the header line (tab wins over comma). Intentionally simple — no quoted
- * field support; run artifacts are engine-written and flat.
- */
-export function parseDelimitedPreview(text: string, maxRows = 5): TablePreviewData {
-  const lines = text.split(/\r?\n/).filter(line => line.trim().length > 0);
-  if (lines.length === 0) return { header: [], rows: [], totalRows: 0, truncated: false };
-  const delimiter = lines[0].includes('\t') ? '\t' : ',';
-  const header = lines[0].split(delimiter).map(cell => cell.trim());
-  const dataLines = lines.slice(1);
-  const rows = dataLines.slice(0, maxRows).map(line => line.split(delimiter).map(cell => cell.trim()));
-  return {
-    header,
-    rows,
-    totalRows: dataLines.length,
-    truncated: dataLines.length > rows.length,
-  };
+/** Whether a preview is the start of a raw text that no step asked to show: the engine's page of any file, a JSON file. */
+export function isRawText(path: string): boolean {
+  return /(^|[\\/])head_preview\.html$|\.(json|txt|log)$/i.test(path);
 }

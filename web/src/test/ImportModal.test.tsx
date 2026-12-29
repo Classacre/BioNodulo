@@ -1,7 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Workflow } from '../types';
 
 const apiMocks = {
@@ -40,22 +38,6 @@ vi.mock('../components/ui', () => dialogMocks);
 vi.mock('../state/logging', () => loggingMock);
 vi.mock('../utils/pngMetadata', () => pngMetadataMocks);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 function workflowJson(name: string): string {
   return JSON.stringify({
     version: '2.0',
@@ -64,28 +46,18 @@ function workflowJson(name: string): string {
     description: '',
     nodes: [],
     edges: [],
-    groups: [],
     outputs: {},
   });
 }
 
 describe('ImportModal i18n', () => {
   beforeEach(() => {
-    storage.clear();
     apiMocks.apiPost.mockReset();
     dialogMocks.alertDialog.mockReset();
     dialogMocks.toast.show.mockReset();
     loggingMock.logError.mockReset();
     pngMetadataMocks.extractWorkflowFromPng.mockReset();
     pngMetadataMocks.extractWorkflowFromPng.mockReturnValue(undefined);
-    vi.stubGlobal('localStorage', localStorageStub);
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('renders import chrome from the active locale and imports JSON workflows', async () => {
@@ -102,8 +74,8 @@ describe('ImportModal i18n', () => {
     expect(screen.getByText('Importar flujo de trabajo')).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Importar workflow' })).not.toBeInTheDocument();
     expect(screen.queryByText('Importar workflow')).not.toBeInTheDocument();
-    expect(screen.getByText(/Pega codigo de flujo de trabajo arriba/)).toBeInTheDocument();
-    expect(screen.queryByText(/Pega codigo de workflow arriba/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Pega código de flujo de trabajo arriba/)).toBeInTheDocument();
+    expect(screen.queryByText(/Pega código de workflow arriba/)).not.toBeInTheDocument();
     expect(screen.queryByText(/metadatos de workflow incrustados/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancelar' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Importar' })).toBeDisabled();
@@ -135,8 +107,7 @@ describe('ImportModal i18n', () => {
 
   it.each([
     [{ nodes: [{ id: 'same', type: 'tool' }, { id: 'same', type: 'tool' }], edges: [] }, 'duplicate node IDs'],
-    [{ nodes: [{ id: 'a', type: 'tool' }], edges: [{ source: 'a', target: 'a' }] }, 'foreign edge shape'],
-    [{ nodes: [{ id: 'a', type: 'tool' }], edges: [{ from: { node: 'a' }, to: { node: 'missing' } }] }, 'dangling edge'],
+    [{ nodes: [{ id: 'a', type: 'tool' }] }, 'no list of links'],
   ])('rejects %s (%s) before import', async (graph) => {
     const { default: ImportModal } = await import('../components/modals/ImportModal');
     const onImport = vi.fn();
@@ -147,6 +118,20 @@ describe('ImportModal i18n', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() => expect(dialogMocks.alertDialog).toHaveBeenCalledWith('Could not parse the workflow.'));
     expect(onImport).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [[{ source: 'a', source_output: 'o', target: 'b', target_input: 'i' }], 'a flat link'],
+    [[{ from: { node: 'a', output: 'o' }, to: { node: 'missing', input: 'i' } }], 'a dangling link'],
+  ])('hands over a workflow with %s (%s), whose links are read when it opens', async edges => {
+    const { default: ImportModal } = await import('../components/modals/ImportModal');
+    const onImport = vi.fn();
+    render(<ImportModal onImport={onImport} onClose={() => undefined} />);
+    const graph = { nodes: [{ id: 'a', type: 'tool' }, { id: 'b', type: 'tool' }], edges };
+    fireEvent.change(screen.getByRole('textbox', { name: 'Workflow source' }), { target: { value: JSON.stringify(graph) } });
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    await waitFor(() => expect(onImport).toHaveBeenCalledWith(graph));
+    expect(dialogMocks.alertDialog).not.toHaveBeenCalled();
   });
 
   it('renders import format labels and placeholders from the active locale', async () => {
@@ -189,7 +174,6 @@ describe('ImportModal i18n', () => {
       description: '',
       nodes: [],
       edges: [],
-      groups: [],
       outputs: {},
     } as Workflow;
     apiMocks.apiPost.mockResolvedValueOnce({ workflow: importedWorkflow });
@@ -236,8 +220,8 @@ describe('ImportModal i18n', () => {
     const { default: ImportModal } = await import('../components/modals/ImportModal');
     apiMocks.apiPost.mockResolvedValueOnce({ workflow: JSON.parse(workflowJson('From file')) });
     const onImport = vi.fn();
-    const { container } = render(<ImportModal onImport={onImport} onClose={() => undefined} />);
-    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    render(<ImportModal onImport={onImport} onClose={() => undefined} />);
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     const source = 'rule fastqc:\n    shell: "fastqc reads.fastq"';
     fireEvent.change(input, { target: { files: [new File([source], 'Snakefile.smk')] } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Snakemake' })).toHaveAttribute('aria-pressed', 'true'));
@@ -254,8 +238,8 @@ describe('ImportModal i18n', () => {
     const bundle = JSON.stringify({ 'workflow.cwl': 'class: Workflow', 'tools/step.cwl': 'class: CommandLineTool' });
     apiMocks.apiPost.mockResolvedValueOnce({ workflow: JSON.parse(workflowJson('CWL restored')) });
     const onImport = vi.fn();
-    const { container } = render(<ImportModal onImport={onImport} onClose={() => undefined} />);
-    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    render(<ImportModal onImport={onImport} onClose={() => undefined} />);
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File([bundle], 'Export example.cwl-bundle.json')] } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'CWL' })).toHaveAttribute('aria-pressed', 'true'));
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Workflow source' })).toHaveValue(bundle));
@@ -264,6 +248,55 @@ describe('ImportModal i18n', () => {
       source: 'cwl', content: bundle,
     }));
     expect(onImport).toHaveBeenCalledWith(expect.objectContaining({ name: 'CWL restored' }));
+  });
+
+  it('opens with the format and text of a dropped file, which can still be changed', async () => {
+    const { default: ImportModal } = await import('../components/modals/ImportModal');
+    apiMocks.apiPost.mockResolvedValueOnce({ workflow: JSON.parse(workflowJson('From a drop')) });
+    const onImport = vi.fn();
+    render(<ImportModal onImport={onImport} onClose={() => undefined} draft={{ format: 'nextflow', source: 'process align {}' }} />);
+    expect(screen.getByRole('button', { name: 'Nextflow' })).toHaveAttribute('aria-pressed', 'true');
+    const text = screen.getByRole('textbox', { name: 'Workflow source' });
+    expect(text).toHaveValue('process align {}');
+    // Nothing is sent before Import is pressed.
+    expect(apiMocks.apiPost).not.toHaveBeenCalled();
+    fireEvent.change(text, { target: { value: 'process sort {}' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    await waitFor(() => expect(onImport).toHaveBeenCalledWith(expect.objectContaining({ name: 'From a drop' })));
+    expect(apiMocks.apiPost).toHaveBeenCalledWith('/workflow/import', { source: 'nextflow', content: 'process sort {}' });
+  });
+
+  it('takes the text of a file dropped while it is open, and keeps what is typed after that', async () => {
+    const { default: ImportModal } = await import('../components/modals/ImportModal');
+    const props = { onImport: () => true, onClose: () => undefined };
+    const { rerender } = render(<ImportModal {...props} />);
+    const text = screen.getByRole('textbox', { name: 'Workflow source' });
+    fireEvent.change(text, { target: { value: '{}' } });
+    const draft = { format: 'snakemake' as const, source: 'rule all:' };
+    rerender(<ImportModal {...props} draft={draft} />);
+    expect(text).toHaveValue('rule all:');
+    expect(screen.getByRole('button', { name: 'Snakemake' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.change(text, { target: { value: 'rule sort:' } });
+    rerender(<ImportModal {...props} draft={draft} />);
+    expect(text).toHaveValue('rule sort:');
+  });
+
+  it('logs a text file that cannot be read and keeps what it shows', async () => {
+    const { default: ImportModal } = await import('../components/modals/ImportModal');
+    const failure = new DOMException('gone', 'NotFoundError');
+    const read = vi.spyOn(FileReader.prototype, 'readAsText').mockImplementation(function (this: FileReader) {
+      Object.defineProperty(this, 'error', { value: failure });
+      queueMicrotask(() => this.onerror?.(new ProgressEvent('error') as ProgressEvent<FileReader>));
+    });
+    try {
+      render(<ImportModal onImport={() => undefined} onClose={() => undefined} draft={{ format: 'json', source: 'kept' }} />);
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+      fireEvent.change(input, { target: { files: [new File(['x'], 'gone.json')] } });
+      await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('importModal.textRead', failure));
+      expect(screen.getByRole('textbox', { name: 'Workflow source' })).toHaveValue('kept');
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it('shows converter rejection details without falling back to JSON import', async () => {
@@ -300,11 +333,11 @@ describe('ImportModal i18n', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Importar' }));
 
     await waitFor(() => expect(dialogMocks.alertDialog).toHaveBeenCalledWith(
-      'No se pudo analizar el flujo de trabajo. Asegurate de que el formato sea correcto.',
+      'No se pudo analizar el flujo de trabajo. Asegúrate de que el formato sea correcto.',
     ));
     expect(loggingMock.logError).toHaveBeenCalledWith('importModal.backendImport', converterError);
     expect(dialogMocks.alertDialog).not.toHaveBeenCalledWith(
-      'No se pudo analizar el workflow. Asegurate de que el formato sea correcto.',
+      'No se pudo analizar el workflow. Asegúrate de que el formato sea correcto.',
     );
   });
 
@@ -314,18 +347,18 @@ describe('ImportModal i18n', () => {
 
     await setLanguage('es');
 
-    const { container } = render(<ImportModal onImport={() => undefined} onClose={() => undefined} />);
-    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    render(<ImportModal onImport={() => undefined} onClose={() => undefined} />);
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File([new Uint8Array([0, 1, 2, 3])], 'thumbnail.png', { type: 'image/png' });
 
     fireEvent.change(fileInput, { target: { files: [file] } });
 
     await waitFor(() => expect(dialogMocks.alertDialog).toHaveBeenCalledWith({
-      title: 'No se encontro ningun flujo de trabajo',
-      message: 'Este PNG no contiene un fragmento tEXt de flujo de trabajo de BioNodulo. Exporta con la opcion "PNG / JSON" para generar uno.',
+      title: 'No se encontró ningún flujo de trabajo',
+      message: 'Esta imagen no lleva ningún flujo de trabajo de BioNodulo. Exporta el flujo como Imagen para obtener una que lo lleve; un programa que vuelva a guardar la imagen puede quitarlo.',
     }));
     expect(dialogMocks.alertDialog).not.toHaveBeenCalledWith(expect.objectContaining({
-      title: 'No se encontro ningun workflow',
+      title: 'No se encontró ningún workflow',
     }));
     expect(loggingMock.logError).not.toHaveBeenCalled();
   });
@@ -337,8 +370,8 @@ describe('ImportModal i18n', () => {
       throw extractionError;
     });
 
-    const { container } = render(<ImportModal onImport={() => undefined} onClose={() => undefined} />);
-    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    render(<ImportModal onImport={() => undefined} onClose={() => undefined} />);
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File([new Uint8Array([0, 1, 2, 3])], 'workflow.png', { type: 'image/png' });
 
     fireEvent.change(fileInput, { target: { files: [file] } });
@@ -360,8 +393,8 @@ describe('ImportModal i18n', () => {
 
     await setLanguage('es');
 
-    const { container } = render(<ImportModal onImport={() => undefined} onClose={() => undefined} />);
-    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    render(<ImportModal onImport={() => undefined} onClose={() => undefined} />);
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File([new Uint8Array([0, 1, 2, 3])], 'workflow.png', { type: 'image/png' });
 
     fireEvent.change(fileInput, { target: { files: [file] } });
@@ -374,14 +407,5 @@ describe('ImportModal i18n', () => {
       message: 'bad png metadata',
     }));
     expect(loggingMock.logError).toHaveBeenCalledWith('importModal.pngRead', extractionError);
-  });
-
-  it('uses the shared Dialog primitive for modal chrome', () => {
-    const source = readFileSync(resolve(__dirname, '../components/modals/ImportModal.tsx'), 'utf8');
-
-    expect(source).toContain("import Dialog from '../ui/Dialog';");
-    expect(source).not.toContain("import { useFocusTrap } from '../../hooks/ui';");
-    expect(source).not.toContain('<div className="modal-overlay"');
-    expect(source).not.toContain('role="dialog"');
   });
 });

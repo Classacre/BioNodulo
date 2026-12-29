@@ -1,17 +1,16 @@
-"""Example data download manager for workflow templates.
+"""Public sources of the example data that workflow templates read.
 
-Maps every file the templates expect under ``examples/data/`` to a REAL public
-source URL (nothing is committed to the repo). The input node materialises these
-on demand — downloading the URL (and decompressing when ``gunzip`` is set) — so a
-fresh clone fetches its example data from the internet instead of carrying it.
+Maps every file the templates expect under ``examples/data/`` to a public
+source URL; none of the data is committed to the repo. The input node fetches
+an entry the first time a run needs it (decompressing when ``gunzip`` is set),
+so a fresh clone downloads only the example data it actually uses.
 
 Directory inputs (e.g. a 10x ``visium_outs/`` or an ONT ``pod5/`` folder) are
 expressed as several entries whose ``filename`` includes the sub-path; the
 resolver materialises every entry under the referenced directory.
 
-Every entry is a real public URL — no synthetic data. (The spatial count/
-coordinate CSVs are derived at run time from the real Visium ``.h5`` by the
-``scanpy_spatial`` node, not generated here.)
+The spatial count and coordinate CSVs are not listed: the ``scanpy_spatial``
+node derives them at run time from the Visium ``.h5``.
 """
 
 from __future__ import annotations
@@ -22,14 +21,16 @@ import os
 import shutil
 import tempfile
 import threading
-import urllib.error
 import urllib.request
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Mapping
-from typing import Any, Callable
+
+from bionodulo.core.downloads import BrokenDownload, in_short, pieces
 
 logger = logging.getLogger(__name__)
+
 _DOWNLOAD_PROMOTION_LOCK = threading.Lock()
 
 
@@ -39,9 +40,8 @@ class DataFile:
 
     category: str
     filename: str
-    url: str | None = None
+    url: str
     gunzip: bool = False
-    generator: Callable[[Path], None] | None = None
     description: str = ""
     #: Member path to extract when ``url`` points at a tar archive. Some
     #: reference data is only distributed inside a package tarball (R/
@@ -55,78 +55,8 @@ class DataFile:
 
 
 # ---------------------------------------------------------------------------
-# Download orchestration
+# Download
 # ---------------------------------------------------------------------------
-
-def download_example_data(
-    project_root: Path,
-    emit: Callable[[str, str], None] | None = None,
-) -> dict[str, Any]:
-    """Download all example data files from public sources.
-
-    Returns a summary dict with downloaded, skipped, failed file lists.
-    """
-    data_root = project_root / "examples" / "data"
-    data_root.mkdir(parents=True, exist_ok=True)
-
-    downloaded: list[str] = []
-    skipped: list[str] = []
-    failed: list[str] = []
-    total = len(EXAMPLE_DATA_MANIFEST)
-
-    def _emit(msg: str, level: str = "info") -> None:
-        logger.info("[%s] %s", level, msg)
-        if emit:
-            emit(msg, level)
-
-    for idx, spec in enumerate(EXAMPLE_DATA_MANIFEST, start=1):
-        category_dir = data_root / spec.category
-        category_dir.mkdir(parents=True, exist_ok=True)
-        dest = category_dir / spec.filename
-        dest.parent.mkdir(parents=True, exist_ok=True)  # support nested filenames
-
-        _emit(f"[{idx}/{total}] {spec.category}/{spec.filename} — {spec.description}", "info")
-
-        if dest.exists():
-            skipped.append(str(dest.relative_to(project_root)))
-            _emit("  skipped (already exists)", "info")
-            continue
-
-        try:
-            if spec.url:
-                _download_url(
-                    spec.url,
-                    dest,
-                    gunzip=spec.gunzip,
-                    archive_member=spec.archive_member,
-                    rename_columns=spec.rename_columns,
-                )
-                downloaded.append(str(dest.relative_to(project_root)))
-                _emit("  downloaded OK", "success")
-            elif spec.generator is not None:
-                spec.generator(dest)
-                downloaded.append(str(dest.relative_to(project_root)))
-                _emit("  generated OK", "success")
-            else:
-                failed.append(str(dest.relative_to(project_root)))
-                _emit("  failed: no URL or generator", "error")
-        except Exception as exc:
-            failed.append(str(dest.relative_to(project_root)))
-            _emit(f"  failed: {exc}", "error")
-
-    summary = {
-        "total": total,
-        "downloaded": downloaded,
-        "skipped": skipped,
-        "failed": failed,
-        "success": len(failed) == 0,
-    }
-    _emit(
-        f"Example data complete: {len(downloaded)} downloaded, {len(skipped)} skipped, {len(failed)} failed",
-        "success" if len(failed) == 0 else "warn",
-    )
-    return summary
-
 
 def _extract_member(archive: Path, member: str, dest: Path) -> None:
     """Copy one member out of a tar archive to *dest*.
@@ -171,6 +101,21 @@ def _download_url(
     archive_member: str | None = None,
     rename_columns: Mapping[str, str] | None = None,
 ) -> None:
+    """Fetch one example to *dest*, a second time when the first download breaks off."""
+    try:
+        _download_once(url, dest, gunzip, archive_member, rename_columns)
+    except BrokenDownload as exc:
+        logger.warning("Downloads %s a second time, because the first try failed: %s", dest.name, in_short(exc))
+        _download_once(url, dest, gunzip, archive_member, rename_columns)
+
+
+def _download_once(
+    url: str,
+    dest: Path,
+    gunzip: bool,
+    archive_member: str | None,
+    rename_columns: Mapping[str, str] | None,
+) -> None:
     """Download and transform one example before atomically publishing it.
 
     Concurrent workers use separate temporary files. A failed transfer,
@@ -191,18 +136,22 @@ def _download_url(
     converted: Path | None = None
     try:
         with urllib.request.urlopen(req, timeout=300) as response, downloaded.open("wb") as fh:
-            shutil.copyfileobj(response, fh)
+            for piece in pieces(response, url):
+                fh.write(piece)
 
         candidate = downloaded
         if archive_member or gunzip:
             descriptor, name = tempfile.mkstemp(prefix=f".{dest.name}.decoded-", suffix=".part", dir=dest.parent)
             os.close(descriptor)
             converted = Path(name)
-            if archive_member:
-                _extract_member(downloaded, archive_member, converted)
-            else:
-                with gzip.open(downloaded, "rb") as gz_fh, converted.open("wb") as out_fh:
-                    shutil.copyfileobj(gz_fh, out_fh)
+            try:
+                if archive_member:
+                    _extract_member(downloaded, archive_member, converted)
+                else:
+                    with gzip.open(downloaded, "rb") as gz_fh, converted.open("wb") as out_fh:
+                        shutil.copyfileobj(gz_fh, out_fh)
+            except (EOFError, zlib.error) as exc:
+                raise BrokenDownload(f"The download of {dest.name} is not complete, or damaged: {exc}") from exc
             candidate = converted
         if rename_columns:
             _apply_header_renames(candidate, rename_columns)
@@ -240,6 +189,7 @@ _TINYREF_PATH = "minoda-lab/universc/7cbd039613b45c64f4b6d8219906aafda28dd5f9/te
 _TINYREF_RAW = f"https://raw.githubusercontent.com/{_TINYREF_PATH}"
 _TINYREF_LFS = f"https://media.githubusercontent.com/media/{_TINYREF_PATH}"
 _VISIUM = f"{_NFCORE}/spatialvi/testdata/human-brain-cancer-11-mm-capture-area-ffpe-2-standard_v2_ffpe_cytassist/outs"
+_PERSIST = "https://raw.githubusercontent.com/barnalab/persist/232f4f67c726abc1dbf6cc10cef00c784c0f8d22/analysis"
 
 EXAMPLE_DATA_MANIFEST: list[DataFile] = [
     # fastq_qc — OpenGene fastp testdata
@@ -397,6 +347,13 @@ EXAMPLE_DATA_MANIFEST: list[DataFile] = [
     DataFile("spatial_transcriptomics", "visium_outs/spatial/tissue_positions.csv", f"{_VISIUM}/spatial/tissue_positions.csv", description="Visium tissue positions"),
     DataFile("spatial_transcriptomics", "visium_outs/spatial/tissue_hires_image.png", f"{_VISIUM}/spatial/tissue_hires_image.png", description="Visium hires image"),
     DataFile("spatial_transcriptomics", "visium_outs/spatial/tissue_lowres_image.png", f"{_VISIUM}/spatial/tissue_lowres_image.png", description="Visium lowres image"),
+
+    # mrna_design — the PERSIST construct panel and sample sheet. They are
+    # fetched from the authors' repository, pinned to the commit
+    # templates/data/accession_manifest.tsv records, because that repository
+    # names no license that would allow the app to pass the files on.
+    DataFile("mrna_design", "constructs.tsv", f"{_PERSIST}/constructs.tsv", description="PERSIST construct panel, 233 rows (GSE173083)"),
+    DataFile("mrna_design", "samples.csv", f"{_PERSIST}/samples.csv", description="PERSIST sample sheet, 96 rows (GSE173083)"),
 
     # synthetic_biology — Cello (UCF/options/netlist) + COPASI + BioModels toggle switch
     DataFile("synthetic_biology", "Eco1C1G1T1.UCF.json", "https://raw.githubusercontent.com/CIDARLAB/Cello-UCF/develop/files/v2/ucf/Eco/Eco1C1G1T1.UCF.json", description="Cello E. coli UCF"),

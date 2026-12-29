@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from bionodulo.nodes.builtin.bcftools_family.filter_vcf import FilterVCFNode
-from bionodulo.nodes.registry import _to_frontend_input_spec
+from bionodulo.nodes.node_info import to_frontend_input_spec
 
 
 def test_filter_vcf_is_pinned_and_returns_an_indexed_vcf_pair() -> None:
@@ -24,7 +24,7 @@ def test_filter_vcf_is_pinned_and_returns_an_indexed_vcf_pair() -> None:
     )
     assert FilterVCFNode.SHELL is False
 
-    socket_type, _ = _to_frontend_input_spec(FilterVCFNode.INPUT_TYPES()["required"]["vcf"])
+    socket_type, _ = to_frontend_input_spec(FilterVCFNode.INPUT_TYPES()["required"]["vcf"])
     assert socket_type == "VCF|VCF_GZ|BCF"
 
 

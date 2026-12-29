@@ -1,4 +1,4 @@
-"""``vcfflatten ``: Removes multi-allelic sites by picking the most common alternate.  Requires.
+"""``vcfflatten ``: Removes multi-allelic sites by picking the most common alternate.  Requires alle.
 
 Generated from the tool's own --help output in the pinned vcfflatten 1.0.15 image.
 Help page SHA-256: ba6408a9bf64160adac18833f6b9078a09c7309d7df6de7854fe397454d5ad64
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfflattenNode(VcflibBase):
-    """Removes multi-allelic sites by picking the most common alternate.  Requires"""
+    """Removes multi-allelic sites by picking the most common alternate.  Requires allele frequency specification 'AF' and use of 'G' and 'A' to specify the """
 
     NODE_ID = 'vcflib_vcfflatten'
     DISPLAY_NAME = 'vcfflatten'
-    DESCRIPTION = 'Removes multi-allelic sites by picking the most common alternate.  Requires'
+    DESCRIPTION = "Removes multi-allelic sites by picking the most common alternate.  Requires allele frequency specification 'AF' and use of 'G' and 'A' to specify the fields which vary according to the Allele or Genotype. VCF file may be specified on the command line or piped as stdin."
     SEARCH_ALIASES = ['vcfflatten']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

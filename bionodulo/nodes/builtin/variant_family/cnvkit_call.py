@@ -72,7 +72,10 @@ class CNVkitCallNode(CNVkitCommandNode):
                 ),
                 "ploidy": ("INT", {"default": 2, "min": 1}),
                 "purity": ("FLOAT", {"default": None, "min": 0.0, "max": 1.0}),
-                "drop_low_coverage": ("BOOLEAN", {"default": False}),
+                "drop_low_coverage": (
+                    "BOOLEAN",
+                    {"default": False, "description": "Leave out very low coverage bins when center recenters; no effect otherwise"},
+                ),
                 "sample_sex": ("STRING", {"default": "", "options": ["", "male", "female"]}),
                 "male_reference": ("BOOLEAN", {"default": False}),
                 "vcf": (

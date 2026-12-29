@@ -40,6 +40,9 @@ export async function captureCanvasThumbnail(
   return toPng(target, {
     backgroundColor: background,
     pixelRatio: options.pixelRatio ?? 1,
+    // The page's web fonts come from another origin, whose style sheet the
+    // browser does not let a script read: embedding them only logs errors.
+    skipFonts: true,
     // The viewport is CSS-transformed (translate+scale); html-to-image honours
     // it, but we cap the filter so foreign/overlay-only nodes don't error out.
     filter: (node) => !(node instanceof HTMLElement && node.dataset.thumbnailExclude === 'true'),

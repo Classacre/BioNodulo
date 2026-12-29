@@ -6,8 +6,25 @@ import os
 from pathlib import Path
 from typing import Any, ClassVar, Mapping
 
+from bionodulo.core.paths import new_script_folder
 from bionodulo.nodes.command_node import CommandNode
 
+
+# Cell Ranger 9.0.1 asks for these files of a reference before it counts
+# (check_refdata in lib/python/cellranger/preflight.py), and for one of the two annotations.
+CELL_RANGER_REFERENCE_FILES = (
+    "reference.json",
+    "fasta/genome.fa",
+    "star/chrLength.txt",
+    "star/chrNameLength.txt",
+    "star/chrName.txt",
+    "star/chrStart.txt",
+    "star/Genome",
+    "star/genomeParameters.txt",
+    "star/SA",
+    "star/SAindex",
+)
+CELL_RANGER_ANNOTATION_FILES = ("genes/genes.gtf", "genes/genes.gtf.gz")
 
 SCANPY_COMMIT = "b8c7d1083c518f9a57e325f0e6574f9cd41afa21"
 SQUIDPY_COMMIT = "e36a6f833c7eccdce62a89c668f90dc12164ae6d"
@@ -68,6 +85,11 @@ class PythonScriptNode(CommandNode):
 
     REQUIRED_EXECUTABLES = ["python"]
     SHELL = False
+    # Python puts the folder of the script it starts first on the module path.
+    # The script lies in a folder of its own (_prepare_script), so the step
+    # folder, where another step can leave a module, is not that folder;
+    # PYTHONSAFEPATH=1 (Python 3.11 and later) keeps it off the path as well.
+    ENV_VARS = {"PYTHONSAFEPATH": "1"}
     RUN_IN_NODE_OUTPUT_DIR = True
     CONDA_PACKAGE_CONSTRAINTS: ClassVar[Mapping[str, str]] = {}
     REQUIRED_PATH_INPUTS: ClassVar[tuple[str, ...]] = ()
@@ -105,8 +127,13 @@ class PythonScriptNode(CommandNode):
         validation = cls.VALIDATE_INPUTS(inputs)
         if validation is not True:
             raise ValueError(str(validation))
-        script_path = outputs[0].parent / cls.SCRIPT_FILENAME
-        script_path.parent.mkdir(parents=True, exist_ok=True)
+        node_dir = outputs[0].parent
+        node_dir.mkdir(parents=True, exist_ok=True)
+        # A folder made for this script, which holds nothing else: before Python
+        # 3.11 PYTHONSAFEPATH is ignored and the script's own folder comes first
+        # on the module path, so that folder may not be the step folder.
+        folder = new_script_folder(node_dir, cls.SCRIPT_FILENAME)
+        script_path = folder / cls.SCRIPT_FILENAME
         script_path.write_text(cls.build_script(inputs, outputs), encoding="utf-8")
         inputs["_script_path"] = str(script_path)
         return script_path

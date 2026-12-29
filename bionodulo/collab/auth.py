@@ -2,7 +2,9 @@
 
 Provides token creation, validation, and WebSocket query-parameter
 extraction. The secret key is read lazily from ``BIONODULO_JWT_SECRET`` or
-from a workspace-local secret file.
+from a per-workspace secret file in the BioNodulo state directory
+(``BIONODULO_STATE_DIR``, default ``~/.bionodulo``), never from inside the
+workspace, whose files the API and the assistant can read.
 
 Token payload
 -------------
@@ -11,6 +13,7 @@ Token payload
 - ``role``: one of ``owner``, ``editor``, ``viewer``, ``commenter``
 - ``iat``: issued-at Unix timestamp
 - ``exp``: expiration Unix timestamp
+- ``scope``: optional; ``collab`` marks a guest token issued for an invite
 
 Usage
 -----
@@ -23,11 +26,13 @@ Usage
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import secrets
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 import jwt
@@ -38,64 +43,108 @@ logger = logging.getLogger(__name__)
 JWT_ALGORITHM = "HS256"
 JWT_AUDIENCE = "bionodulo:auth"
 DEFAULT_EXPIRY_HOURS = 24
+#: ``scope`` claim of a token minted for a guest who joined through an invite.
+COLLAB_GUEST_SCOPE = "collab"
 OIDC_ISSUER = os.environ.get("BIONODULO_OIDC_ISSUER", "").rstrip("/")
 OIDC_AUDIENCE = os.environ.get("BIONODULO_OIDC_AUDIENCE", JWT_AUDIENCE)
 OIDC_JWKS_URL = os.environ.get("BIONODULO_OIDC_JWKS_URL", "")
 _OIDC_JWKS_CLIENT: jwt.PyJWKClient | None = None
 _JWT_SECRET_CACHE: str | None = None
-JWT_SECRET = ""
+_LEGACY_WORKSPACE_SECRET_NAME = ".bionodulo_jwt_secret"
+
+
+def _state_dir() -> Path:
+    """Per-user directory for machine-local state that must stay out of workspaces."""
+    configured = os.environ.get("BIONODULO_STATE_DIR", "").strip()
+    return Path(configured) if configured else Path.home() / ".bionodulo"
+
+
+def _jwt_secret_path(workspace_root: Path) -> Path:
+    # normcase: the same Windows workspace may be spelled with a different case.
+    key = os.path.normcase(str(workspace_root))
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    return _state_dir() / f"jwt-{digest}.secret"
+
+
+def _read_secret(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
+    except OSError as exc:
+        logger.warning("Could not read JWT secret file %s: %s", path, exc)
+        return ""
+
+
+def _write_secret(path: Path, value: str) -> str:
+    """Create *path* with mode 0600 and return the secret it holds.
+
+    When another process created the file first, its value wins so every
+    server on the workspace signs with the same key. An existing empty file
+    (an interrupted earlier write) is replaced.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        existing = _read_secret(path)
+        if existing:
+            return existing
+        fd = os.open(str(path), os.O_WRONLY | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(value + "\n")
+    return value
 
 
 def _jwt_secret() -> str:
-    """Resolve the local JWT secret lazily and keep it stable per workspace."""
-    global _JWT_SECRET_CACHE, JWT_SECRET
+    """Resolve the local JWT secret lazily and keep it stable per workspace.
+
+    Order: ``BIONODULO_JWT_SECRET``; else the workspace's file in the state
+    directory. Older versions kept the secret at
+    ``<workspace>/.bionodulo_jwt_secret``, where the workspace file API could
+    read it, so that value is never adopted: the file is deleted and a fresh
+    secret replaces it, which signs everyone out once. If the state directory
+    is not writable the secret lives in memory only and tokens do not survive
+    a restart.
+    """
+    global _JWT_SECRET_CACHE
     if _JWT_SECRET_CACHE:
         return _JWT_SECRET_CACHE
 
     env_secret = os.environ.get("BIONODULO_JWT_SECRET", "").strip()
     if env_secret:
         _JWT_SECRET_CACHE = env_secret
-        JWT_SECRET = env_secret
         return env_secret
 
     from bionodulo.core.workspace import resolve_workspace_root
 
-    secret_path = resolve_workspace_root() / ".bionodulo_jwt_secret"
+    workspace_root = resolve_workspace_root()
+    secret_path = _jwt_secret_path(workspace_root)
+    legacy_path = workspace_root / _LEGACY_WORKSPACE_SECRET_NAME
+    secret = _read_secret(secret_path)
+    if not secret:
+        secret = secrets.token_hex(32)
+        try:
+            secret = _write_secret(secret_path, secret)
+            logger.info("Stored the workspace JWT secret at %s", secret_path)
+        except OSError as exc:
+            logger.warning(
+                "BIONODULO_JWT_SECRET is not set and %s is not writable (%s). "
+                "Collaboration tokens will not survive a server restart.",
+                secret_path.parent,
+                exc,
+            )
     try:
-        existing = secret_path.read_text(encoding="utf-8").strip()
-        if existing:
-            _JWT_SECRET_CACHE = existing
-            JWT_SECRET = existing
-            return existing
+        legacy_path.unlink()
     except FileNotFoundError:
         pass
     except OSError as exc:
-        logger.warning("Could not read workspace JWT secret file: %s", exc)
-
-    generated = secrets.token_hex(32)
-    try:
-        secret_path.parent.mkdir(parents=True, exist_ok=True)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-        fd = os.open(str(secret_path), flags, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(generated)
-            fh.write("\n")
-    except FileExistsError:
-        existing = secret_path.read_text(encoding="utf-8").strip()
-        if existing:
-            generated = existing
-    except OSError as exc:
-        logger.warning(
-            "BIONODULO_JWT_SECRET not set and workspace secret could not be persisted: %s. "
-            "Tokens will not survive server restarts.",
-            exc,
-        )
+        logger.warning("Could not remove the old workspace JWT secret %s: %s", legacy_path, exc)
     else:
-        logger.info("Created workspace-local JWT secret at %s", secret_path)
+        logger.info("Removed the old workspace JWT secret; collaboration sign-ins from before need repeating")
 
-    _JWT_SECRET_CACHE = generated
-    JWT_SECRET = generated
-    return generated
+    _JWT_SECRET_CACHE = secret
+    return secret
 
 
 def _oidc_jwks_client() -> jwt.PyJWKClient | None:
@@ -173,6 +222,7 @@ def create_token(
     name: str,
     role: str = "editor",
     expiry_hours: int = DEFAULT_EXPIRY_HOURS,
+    scope: str | None = None,
 ) -> str:
     """Create a signed JWT for a user.
 
@@ -181,6 +231,7 @@ def create_token(
         name: Human-readable display name.
         role: Permission role — ``owner`` | ``editor`` | ``viewer`` | ``commenter``.
         expiry_hours: Token lifetime in hours.
+        scope: Optional ``scope`` claim that narrows what the token may do.
 
     Returns:
         A compact-serialised JWT string.
@@ -193,6 +244,8 @@ def create_token(
         "iat": now,
         "aud": JWT_AUDIENCE,
     }
+    if scope:
+        payload["scope"] = scope
     return generate_jwt(
         payload,
         _jwt_secret(),

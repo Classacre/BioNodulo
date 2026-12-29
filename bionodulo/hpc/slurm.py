@@ -196,35 +196,3 @@ class SLURMBackend(HPCBackend):
             "OUT_OF_MEMORY": "FAILED", "OOM": "FAILED",
         }
         return state_map.get(state.upper(), "UNKNOWN")
-
-    def generate_slurm_script(
-        self,
-        commands: list[str],
-        job_name: str = "bionodulo_job",
-        output_dir: str | Path = ".",
-        walltime: str | None = None,
-        cpus: int | None = None,
-        memory_mb: int | None = None,
-        queue: str | None = None,
-        email: str | None = None,
-        env_setup: list[str] | None = None,
-        modules: list[str] | None = None,
-        nodes: int | None = None,
-        account: str | None = None,
-    ) -> str:
-        """Generate a SLURM batch job script."""
-        return self.generate_job_script(
-            commands=commands,
-            job_name=job_name,
-            output_dir=output_dir,
-            walltime=walltime or self.default_walltime,
-            cpus=cpus or self.default_cpus,
-            memory_mb=memory_mb or self.default_memory_mb,
-            queue=queue or self.partition,
-            email=email,
-            env_setup=env_setup,
-            modules=modules,
-            scheduler="slurm",
-            nodes=nodes,
-            account=account or self.account,
-        )

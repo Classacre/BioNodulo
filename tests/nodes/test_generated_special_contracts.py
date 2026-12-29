@@ -20,7 +20,7 @@ from bionodulo.nodes.builtin.unikmer_family.unikmer_grep import UnikmerGrepNode
          ["--outdir", "runs/seqfu_lanes", "lanes"]),
         (SeqkitPairNode, {"read1": "r1.fq", "read2": "r2.fq"},
          ["--out-dir", "runs/seqkit_pair", "--read1", "r1.fq", "--read2", "r2.fq"]),
-        (SeqkitSplitNode, {"sequence": "reads.fq"},
+        (SeqkitSplitNode, {"sequence": "reads.fq", "by_size": 10},
          ["--out-dir", "runs/seqkit_split", "reads.fq"]),
         (UnikmerGrepNode, {"input": "reads.unik", "query": "ACG"},
          ["--out-dir", "runs/unikmer_grep", "--out-prefix",

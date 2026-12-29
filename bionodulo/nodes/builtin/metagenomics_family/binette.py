@@ -46,8 +46,10 @@ class BinetteNode(CommandNode):
         input_dir = f"{out}/input"
         output_dir = f"{out}/output"
         cmd = ["mkdir", "-p", input_dir, output_dir]
+        linked_tables: list[str] = []
         for index, table in enumerate(_as_list(inputs.get("contig2bin_tables", inputs.get("bins")))):
-            cmd.extend(["&&", "ln", "-s", table, f"{input_dir}/bin_table_{index}.tsv"])
+            linked_tables.append(f"{input_dir}/bin_table_{index}.tsv")
+            cmd.extend(["&&", "ln", "-s", table, linked_tables[-1]])
         cmd.extend(["&&", "ln", "-s", str(inputs.get("contigs", "")), f"{out}/input_contigs.fasta"])
         if str(inputs.get("database_type", "cached")) == "his":
             cmd.extend(["&&", "ln", "-s", str(inputs.get("checkm2_db", "")), f"{out}/input_database.dmnd"])
@@ -58,7 +60,7 @@ class BinetteNode(CommandNode):
                 "&&",
                 "binette",
                 "-b",
-                f"{input_dir}/*.tsv",
+                *linked_tables,
                 "-c",
                 f"{out}/input_contigs.fasta",
             ]
@@ -70,11 +72,11 @@ class BinetteNode(CommandNode):
                 "--min_completeness",
                 str(inputs.get("min_completeness", 40)),
                 "-t",
-                f"${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}",
+                str(inputs.get("threads", 1)),
                 "-o",
                 f"{output_dir}/",
                 "-w",
-                str(inputs.get("contamination_weight", 2)),
+                str(inputs.get("contamination_weight", 2.0)),
                 "--checkm2_db",
                 cls._checkm2_db(inputs, out),
             ]
@@ -114,8 +116,8 @@ class BinetteNode(CommandNode):
                     {"default": 40, "min": 0, "max": 100, "description": "Minimum completeness threshold for final bins"},
                 ),
                 "contamination_weight": (
-                    "INT",
-                    {"default": 2, "description": "Weight applied to contamination in the bin selection score"},
+                    "FLOAT",
+                    {"default": 2.0, "description": "Weight applied to contamination in the bin selection score"},
                 ),
                 "database_type": (
                     "STRING",

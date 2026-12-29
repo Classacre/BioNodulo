@@ -21,10 +21,12 @@ SEQUENCE_ALPHABET = frozenset("ACGTUN")
 STAGING_FILENAME = "input.fasta"
 
 _ENERGY_LINE_RE = re.compile(r"^([\.\(\)\[\]{}&]+)\s*\(\s*(-?\d+(?:\.\d+)?)\s*(?:=\s*(-?\d+(?:\.\d+)?)\s*\+\s*(-?\d+(?:\.\d+)?)\s*)?\)\s*$")
+# RNAfold -p into a file or pipe: "<pairing string> [energy]" and "<centroid> {energy d=distance}".
+_PAIRING_LINE_RE = re.compile(r"^[\.,|(){}&]+\s+\[\s*(-?\d+(?:\.\d+)?)\s*\]$")
+_CENTROID_LINE_RE = re.compile(r"^([\.\(\)\[\]{}&]+)\s+\{\s*(-?\d+(?:\.\d+)?)\s+d=(\d+(?:\.\d+)?)\s*\}$")
 _ENSEMBLE_STATS_RE = re.compile(
-    r"frequency of mfe structure in ensemble\s+([0-9.]+);\s*ensemble diversity\s+([0-9.]+)"
+    r"frequency of mfe structure in ensemble\s+([0-9.]+(?:[eE][+-]?\d+)?);\s*ensemble diversity\s+([0-9.]+)"
 )
-_ENSEMBLE_FREE_ENERGY_RE = re.compile(r"free energy of ensemble\s*=?\s*(-?\d+(?:\.\d+)?)")
 
 
 def validate_int(
@@ -142,22 +144,24 @@ def parse_fold_stdout(stdout: str, *, partition: bool) -> list[dict[str, Any]]:
             current["frequency_of_mfe"] = float(stats.group(1))
             current["ensemble_diversity"] = float(stats.group(2))
             continue
+        if current is not None and "sequence" in current:
+            pairing = _PAIRING_LINE_RE.match(line.strip())
+            if pairing:
+                current["ensemble_free_energy"] = float(pairing.group(1))
+                continue
+            centroid = _CENTROID_LINE_RE.match(line.strip())
+            if centroid:
+                current["centroid"] = {
+                    "structure": centroid.group(1),
+                    "energy": float(centroid.group(2)),
+                    "distance": float(centroid.group(3)),
+                }
+                continue
         match = _ENERGY_LINE_RE.match(line.strip())
         if match and current is not None:
-            structure = match.group(1)
             if "sequence" not in current:
                 continue
-            entry = {
-                "structure": structure,
-                "energy": float(match.group(2)),
-            }
-            if match.group(3) is not None:
-                entry["energy_centroid"] = float(match.group(3))
-                entry["energy_correction"] = float(match.group(4))
-            if "mfe" not in current:
-                current["mfe"] = entry
-            else:
-                current["centroid"] = entry
+            current.setdefault("mfe", {"structure": match.group(1), "energy": float(match.group(2))})
             continue
         if current is not None and "sequence" not in current:
             candidate = normalize_sequence(line)
@@ -173,15 +177,6 @@ def parse_fold_stdout(stdout: str, *, partition: bool) -> list[dict[str, Any]]:
     return records
 
 
-def ensemble_free_energy(*texts: str) -> float | None:
-    """Extract the ensemble free energy from stdout/stderr text when present."""
-    for text in texts:
-        match = _ENSEMBLE_FREE_ENERGY_RE.search(text)
-        if match:
-            return float(match.group(1))
-    return None
-
-
 def parse_lunp(path: Path) -> list[dict[str, Any]]:
     """Parse one RNAplfold ``*_lunp`` unpaired-probability file."""
     rows: list[dict[str, Any]] = []
@@ -191,18 +186,19 @@ def parse_lunp(path: Path) -> list[dict[str, Any]]:
             continue
         fields = stripped.split()
         try:
-            numbers = [float(field) for field in fields]
+            position = int(fields[0])
+            # NA: the region would reach back past the start of the sequence.
+            probabilities = [None if field == "NA" else float(field) for field in fields[1:]]
         except ValueError:
             continue
-        if len(numbers) < 2:
+        if not probabilities or probabilities[0] is None:
             continue
-        position = int(numbers[0])
-        probabilities = numbers[1:]
+        known = [value for value in probabilities if value is not None]
         rows.append(
             {
                 "position": position,
                 "p_unpaired": probabilities[0],
-                "mean_p_unpaired": sum(probabilities) / len(probabilities),
+                "mean_p_unpaired": sum(known) / len(known),
             }
         )
     if not rows:

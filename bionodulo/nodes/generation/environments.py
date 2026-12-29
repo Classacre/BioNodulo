@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Final
 
+from bionodulo.nodes._fsutil import sha256_file as _sha256_file
 from bionodulo.nodes.contract.environments import (
     CondaLockedArtifact,
     ExecutionPlatform,
@@ -53,14 +54,6 @@ class CondaPrefixReceipt:
 
 def _sha256_bytes(payload: bytes) -> str:
     return "sha256:" + hashlib.sha256(payload).hexdigest()
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return "sha256:" + digest.hexdigest()
 
 
 def _canonical_bytes(value: object) -> bytes:

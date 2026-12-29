@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
@@ -12,6 +14,7 @@ class ChartsNode(CommandNode):
     NODE_ID = "charts"
     DISPLAY_NAME = "Charts"
     REQUIRED_CONDA_PACKAGES = ["r-getopt", "r-matrix"]
+    ENVIRONMENT = {"type": "pixi", "name": "charts"}
     CATEGORY = "visualization"
     DESCRIPTION = "Generate tabular chart data from tabular inputs with Galaxy Charts R modules."
     SEARCH_ALIASES = [
@@ -38,16 +41,40 @@ class ChartsNode(CommandNode):
     MODULES = ["boxplot", "heatmap", "histogram", "histogramdiscrete"]
 
     @classmethod
+    def _column_keys(cls, inputs: dict[str, Any]) -> list[str]:
+        """The names charts.r finds in ``columns``: the entries of the form key: column."""
+        keys: dict[str, None] = {}
+        for entry in re.sub(r"\s", "", str(inputs.get("columns", "") or "")).split(","):
+            pair = entry.split(":")
+            if pair[-1] == "":
+                pair.pop()
+            if len(pair) == 2:
+                keys[pair[0]] = None
+        return list(keys)
+
+    @classmethod
     def _module(cls, inputs: dict[str, Any]) -> str:
         return str(inputs.get("module", "boxplot") or "boxplot")
 
     @classmethod
     def _script(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("charts_script", "charts.r") or "charts.r")
+        script = helper_script(
+            cls.NODE_ID,
+            "charts.r",
+            given=inputs.get("charts_script"),
+            input_name="charts_script",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
+        return str(script)
 
     @classmethod
     def _workdir(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("charts_workdir", "./") or "./")
+        """The folder charts.r reads its modules from, ending in a slash as charts.r joins it to the name."""
+        folder = str(inputs.get("charts_workdir", "") or "")
+        if folder in {"", "./"}:
+            folder = Path(cls._script(inputs)).parent.as_posix()
+        return folder if folder.endswith("/") else f"{folder}/"
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any]) -> str:
@@ -86,6 +113,15 @@ class ChartsNode(CommandNode):
             return "input is required"
         if cls._module(inputs) not in cls.MODULES:
             return f"module must be one of: {', '.join(cls.MODULES)}"
+        keys = cls._column_keys(inputs)
+        columns = str(inputs.get("columns", "") or "")
+        if not keys:
+            return f"columns '{columns}' names no column: write pairs such as key1: 2, key2: 3"
+        if cls._module(inputs) == "heatmap" and len(keys) % 3:
+            return (
+                f"columns '{columns}' names {len(keys)} columns: heatmap takes them in groups of three "
+                "(row labels, column labels, values)"
+            )
         return True
 
     @classmethod
@@ -98,14 +134,33 @@ class ChartsNode(CommandNode):
                 "module": ("STRING", {"default": "boxplot", "options": cls.MODULES}),
                 "columns": (
                     "STRING",
-                    {"default": "", "description": "Column mapping string, such as key1: 2, key2: 3"},
+                    {
+                        "default": "",
+                        "description": (
+                            "Columns to use, such as key1: 2, key2: 3 (counting from 1). Heatmap takes them in "
+                            "groups of three: row labels, column labels, values"
+                        ),
+                    },
                 ),
                 "settings": (
                     "STRING",
-                    {"default": "", "description": "Options string, such as key1: value, key2: value"},
+                    {
+                        "default": "",
+                        "description": (
+                            "No effect on the chart: none of the four modules reads it; it is only copied into "
+                            "the header of the result"
+                        ),
+                    },
                 ),
                 "charts_script": ("FILE", {"default": "charts.r", "advanced": True}),
-                "charts_workdir": ("STRING", {"default": "./", "advanced": True}),
+                "charts_workdir": (
+                    "STRING",
+                    {
+                        "default": "./",
+                        "advanced": True,
+                        "description": "Folder of the R modules; ./ means the folder of charts.r",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

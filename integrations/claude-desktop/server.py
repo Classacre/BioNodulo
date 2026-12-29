@@ -1,10 +1,14 @@
-"""Launch the existing BioNodulo MCP implementation in desktop-only mode."""
+"""Launch the existing BioNodulo MCP implementation in desktop-only mode.
+
+The desktop backend's address is not fixed: the server finds the running
+desktop app through the discovery file it writes, unless the user set
+BIONODULO_DESKTOP_URL.
+"""
 
 import os
 
 os.environ["BIONODULO_CLOUD"] = "0"
 os.environ["BIONODULO_DESKTOP"] = "1"
-os.environ["BIONODULO_DESKTOP_URL"] = "http://127.0.0.1:8765"
 
 from bionodulo_mcp.server import main  # noqa: E402
 

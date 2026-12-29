@@ -1,26 +1,21 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import builtin_node_class
+from tests.support.paths import posix
 
 
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
-
-
-def test_file_format_utility_nodes_are_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_file_format_utility_nodes_are_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     expected = {
         "file_info": ("File Info", "utils", ["STRING", "INT", "FLOAT", "BOOLEAN"], ["info_json", "size_bytes", "size_mb", "exists"]),
@@ -54,10 +49,8 @@ def test_file_format_utility_nodes_are_registered_for_frontend_discovery() -> No
     }
 
 
-def test_json_and_yaml_operation_metadata_exposes_planned_aliases() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_json_and_yaml_operation_metadata_exposes_planned_aliases(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     json_operations = set(info["json_operations"]["input"]["required"]["operation"][1]["options"])
     yaml_operations = set(info["yaml_operations"]["input"]["required"]["operation"][1]["options"])
@@ -71,7 +64,7 @@ async def test_file_info_reports_metadata_for_existing_and_missing_paths(tmp_pat
     sample = tmp_path / "sample.fastq"
     sample.write_text("@r1\nACGT\n+\n!!!!\n", encoding="utf-8")
 
-    info_json, size_bytes, size_mb, exists = await _node_class("file_info")().run(
+    info_json, size_bytes, size_mb, exists = await builtin_node_class("file_info")().run(
         file=str(sample),
         checksum_algo="sha256",
     )
@@ -94,7 +87,7 @@ async def test_file_info_reports_metadata_for_existing_and_missing_paths(tmp_pat
     assert isinstance(info["modified_time"], str)
     assert info["modified_time"]
 
-    missing_json, missing_size, missing_mb, missing_exists = await _node_class("file_info")().run(file=str(tmp_path / "missing.txt"))
+    missing_json, missing_size, missing_mb, missing_exists = await builtin_node_class("file_info")().run(file=str(tmp_path / "missing.txt"))
     missing_info = json.loads(missing_json)
 
     assert missing_exists is False
@@ -110,7 +103,7 @@ async def test_path_operations_manipulate_paths_and_report_existence(tmp_path: P
     sample = tmp_path / "reads" / "sample.fastq.gz"
     sample.parent.mkdir()
     sample.write_text("ACGT\n", encoding="utf-8")
-    node = _node_class("path_operations")()
+    node = builtin_node_class("path_operations")()
 
     assert await node.run(operation="basename", path=str(sample)) == ("sample.fastq.gz", True)
     assert await node.run(operation="dirname", path=str(sample)) == (str(sample.parent), True)
@@ -129,9 +122,9 @@ async def test_path_operations_support_documented_relative_type_and_rewrite_mode
     sample = tmp_path / "reads" / "sample.fastq.gz"
     sample.parent.mkdir()
     sample.write_text("ACGT\n", encoding="utf-8")
-    node = _node_class("path_operations")()
+    node = builtin_node_class("path_operations")()
 
-    assert await node.run(operation="relative", path=str(sample), path_b=str(tmp_path)) == ("reads/sample.fastq.gz", True)
+    assert posix(await node.run(operation="relative", path=str(sample), path_b=str(tmp_path))) == ("reads/sample.fastq.gz", True)
     assert await node.run(operation="is_file", path=str(sample)) == (str(sample), True)
     assert await node.run(operation="is_dir", path=str(sample.parent)) == (str(sample.parent), True)
     assert await node.run(operation="with_suffix", path=str(sample), suffix=".bam") == (
@@ -149,7 +142,7 @@ async def test_read_file_returns_content_lines_and_line_count(tmp_path: Path) ->
     sample = tmp_path / "notes.txt"
     sample.write_text("alpha\nbeta\n\n", encoding="utf-8")
 
-    content, lines, line_count = await _node_class("read_file")().run(file_path=str(sample), encoding="utf-8")
+    content, lines, line_count = await builtin_node_class("read_file")().run(file_path=str(sample), encoding="utf-8")
 
     assert content == "alpha\nbeta\n\n"
     assert lines == "alpha\nbeta\n"
@@ -158,26 +151,29 @@ async def test_read_file_returns_content_lines_and_line_count(tmp_path: Path) ->
 
 @pytest.mark.asyncio
 async def test_write_file_writes_text_and_formatted_json(tmp_path: Path) -> None:
-    node = _node_class("write_file")()
-    text_path = tmp_path / "out" / "notes.txt"
+    node = builtin_node_class("write_file")()
+    context = SimpleNamespace(node_dir=tmp_path)
+    text_path = tmp_path / "write_file" / "out" / "notes.txt"
 
     written_path, bytes_written = await node.run(
         content="alpha\nbeta\n",
-        file_path=str(text_path),
+        file_path="out/notes.txt",
         format="text",
         encoding="utf-8",
+        context=context,
     )
 
     assert written_path == str(text_path)
     assert text_path.read_text(encoding="utf-8") == "alpha\nbeta\n"
     assert bytes_written == len("alpha\nbeta\n".encode("utf-8"))
 
-    json_path = tmp_path / "payload.json"
+    json_path = tmp_path / "write_file" / "payload.json"
     written_path, bytes_written = await node.run(
         content='{"enabled":true,"sample":"S1"}',
-        file_path=str(json_path),
+        file_path="payload.json",
         format="json",
         encoding="utf-8",
+        context=context,
     )
 
     assert written_path == str(json_path)
@@ -187,7 +183,7 @@ async def test_write_file_writes_text_and_formatted_json(tmp_path: Path) -> None
 
 @pytest.mark.asyncio
 async def test_json_operations_support_string_and_file_inputs(tmp_path: Path) -> None:
-    node = _node_class("json_operations")()
+    node = builtin_node_class("json_operations")()
     payload = {"samples": [{"id": "S1", "reads": 12}], "enabled": True}
     json_text = json.dumps(payload)
     json_file = tmp_path / "payload.json"
@@ -224,7 +220,7 @@ async def test_json_operations_support_string_and_file_inputs(tmp_path: Path) ->
 
 @pytest.mark.asyncio
 async def test_yaml_operations_support_flat_yaml_and_json_conversion(tmp_path: Path) -> None:
-    node = _node_class("yaml_operations")()
+    node = builtin_node_class("yaml_operations")()
     yaml_text = "sample: S1\nreads: 12\nenabled: true\n"
     yaml_file = tmp_path / "payload.yaml"
     yaml_file.write_text(yaml_text, encoding="utf-8")
@@ -256,7 +252,7 @@ async def test_yaml_operations_support_flat_yaml_and_json_conversion(tmp_path: P
 
 @pytest.mark.asyncio
 async def test_yaml_operations_set_preserves_structured_values() -> None:
-    node = _node_class("yaml_operations")()
+    node = builtin_node_class("yaml_operations")()
 
     result_yaml, value, valid = await node.run(
         operation="set",
@@ -277,7 +273,7 @@ async def test_csv_to_json_writes_array_output_and_preview(tmp_path: Path) -> No
     table = tmp_path / "samples.csv"
     table.write_text("sample,depth,status\nS1,12,pass\nS2,8,warn\n", encoding="utf-8")
 
-    json_path, preview_json, record_count = await _node_class("csv_to_json")().run(
+    json_path, preview_json, record_count = await builtin_node_class("csv_to_json")().run(
         csv_file=str(table),
         delimiter="auto",
         pretty=True,
@@ -299,7 +295,7 @@ async def test_csv_to_json_supports_named_pipe_delimiter(tmp_path: Path) -> None
     table = tmp_path / "samples.psv"
     table.write_text("sample|depth|status\nS1|12|pass\nS2|8|warn\n", encoding="utf-8")
 
-    json_path, preview_json, record_count = await _node_class("csv_to_json")().run(
+    json_path, preview_json, record_count = await builtin_node_class("csv_to_json")().run(
         csv_file=str(table),
         delimiter="pipe",
         context=type("Context", (), {"node_dir": tmp_path})(),
@@ -323,7 +319,7 @@ async def test_csv_to_json_supports_keyed_object_and_nested_keys(tmp_path: Path)
         encoding="utf-8",
     )
 
-    json_path, preview_json, record_count = await _node_class("csv_to_json")().run(
+    json_path, preview_json, record_count = await builtin_node_class("csv_to_json")().run(
         csv_file=str(table),
         delimiter="auto",
         key_column="sample",
@@ -347,4 +343,122 @@ async def test_csv_to_json_rejects_duplicate_key_values(tmp_path: Path) -> None:
     table.write_text("sample,depth\nS1,12\nS1,8\n", encoding="utf-8")
 
     with pytest.raises(ValueError, match="Duplicate key_column value"):
-        await _node_class("csv_to_json")().run(csv_file=str(table), key_column="sample")
+        await builtin_node_class("csv_to_json")().run(csv_file=str(table), key_column="sample")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("node_id", "name", "text"),
+    [
+        ("json_operations", "json_input", '{"sequence": "' + "A" * 300 + '"}'),
+        ("yaml_operations", "yaml_input", "sequence: " + "A" * 300),
+    ],
+)
+async def test_long_inline_text_is_read_as_text_not_as_a_file_name(
+    monkeypatch: pytest.MonkeyPatch, node_id: str, name: str, text: str
+) -> None:
+    # Linux answers a file name of more than 255 bytes with an error, not with "no such file".
+    exists = Path.exists
+
+    def linux_exists(path: Path, *args: object, **kwargs: object) -> bool:
+        if any(len(part.encode()) > 255 for part in path.parts):
+            raise OSError(errno.ENAMETOOLONG, "File name too long")
+        return exists(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "exists", linux_exists)
+
+    result = await builtin_node_class(node_id)().run(operation="validate", **{name: text})
+
+    assert result == (text, "", True)
+
+
+@pytest.mark.asyncio
+async def test_yaml_to_json_writes_unquoted_dates_as_text() -> None:
+    node = builtin_node_class("yaml_operations")()
+
+    result = await node.run(operation="to_json", yaml_input="run_date: 2024-01-01\nstarted: 2024-01-01 10:30:00\n")
+
+    assert json.loads(result[0]) == {"run_date": "2024-01-01", "started": "2024-01-01T10:30:00"}
+
+
+async def _csv_to_json(folder: Path, content: str, **settings: Any) -> Any:
+    table = folder / "t.csv"
+    table.write_bytes(content.encode())
+    written = (await builtin_node_class("csv_to_json")().run(csv_file=str(table), context=SimpleNamespace(node_dir=folder), **settings))[0]
+    raw = Path(written).read_bytes()
+    assert b"\r" not in raw
+    return json.loads(raw)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("content", "settings", "message"),
+    [
+        ("id,cell,cell\nx,1,2\n", {}, "csv_file has two columns named 'cell'"),
+        (",id,\n1,x,2\n", {}, "csv_file has two columns without a name"),
+        ("id,m.depth,m..depth\nx,1,2\n", {"nest_separator": "."}, "Column 'm..depth' has the same place in the JSON as another"),
+        ("id,m.depth,m\nx,1,2\n", {"nest_separator": "."}, "Column 'm' has the same place in the JSON as another"),
+        ('id,cell\nx,"a\ny,b\n', {}, "Table row 2 has a cell that begins with a quote and is not closed"),
+    ],
+)
+async def test_csv_to_json_stops_where_it_would_lose_a_column_or_a_row(
+    tmp_path: Path, content: str, settings: dict[str, str], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        await _csv_to_json(tmp_path, content, **settings)
+
+
+@pytest.mark.asyncio
+async def test_csv_to_json_reads_past_a_byte_order_mark(tmp_path: Path) -> None:
+    content = "\ufeffid,cell\r\nx,1\r\n"
+
+    assert await _csv_to_json(tmp_path, content) == [{"id": "x", "cell": "1"}]
+    assert await _csv_to_json(tmp_path, content, key_column="id") == {"x": {"id": "x", "cell": "1"}}
+
+
+@pytest.mark.asyncio
+async def test_csv_to_json_keeps_the_column_without_a_name(tmp_path: Path) -> None:
+    # R and pandas write the names of the rows into such a column.
+    assert await _csv_to_json(tmp_path, ",a.b\nr1,1\n") == [{"": "r1", "a.b": "1"}]
+    assert await _csv_to_json(tmp_path, ",a.b\nr1,1\n", nest_separator=".") == [{"": "r1", "a": {"b": "1"}}]
+
+
+@pytest.mark.asyncio
+async def test_a_name_that_json_or_yaml_has_twice_is_named(tmp_path: Path) -> None:
+    json_text, yaml_text = '{"a": {"b": 1, "b": 2}}', "a: 1\nc: 3\na: 2\n"
+    json_step, yaml_step = builtin_node_class("json_operations")(), builtin_node_class("yaml_operations")()
+
+    for operation in ("parse", "keys"):
+        with pytest.raises(ValueError, match="has the name 'b' twice"):
+            await json_step.run(operation=operation, json_input=json_text)
+        with pytest.raises(ValueError, match="Line 3 of the YAML has the name 'a' for the second time"):
+            await yaml_step.run(operation=operation, yaml_input=yaml_text)
+    with pytest.raises(ValueError, match="has the name 'b' twice"):
+        await builtin_node_class("write_file")().run(
+            content=json_text, file_path="a.json", format="json", context=SimpleNamespace(node_dir=tmp_path)
+        )
+    with pytest.raises(ValueError, match="has the name 'b' twice"):
+        await yaml_step.run(operation="set", yaml_input="a: 1\n", key="a", value='{"b": 1, "b": 2}')
+    # Such a JSON text is valid, and validate hands it on as it is. YAML asks for unique names.
+    assert await json_step.run(operation="validate", json_input=json_text) == (json_text, "", True)
+    _text, problem, valid = await yaml_step.run(operation="validate", yaml_input=yaml_text)
+    assert not valid and "'a' for the second time" in problem
+
+
+@pytest.mark.asyncio
+async def test_a_name_that_a_yaml_merge_brings_in_may_be_there_already() -> None:
+    text = "base: &base {depth: 1, kind: x}\nrun:\n  <<: *base\n  depth: 2\n"
+
+    result = await builtin_node_class("yaml_operations")().run(operation="to_json", yaml_input=text)
+
+    assert json.loads(result[0])["run"] == {"depth": 2, "kind": "x"}
+
+
+@pytest.mark.asyncio
+async def test_a_byte_order_mark_is_no_part_of_a_text(tmp_path: Path) -> None:
+    given = tmp_path / "given"
+    given.write_text('{"a": 1}\n', encoding="utf-8-sig")
+
+    assert (await builtin_node_class("read_file")().run(file_path=str(given), encoding="utf-8"))[0] == '{"a": 1}\n'
+    assert (await builtin_node_class("json_operations")().run(operation="keys", json_input=str(given)))[1] == "a"
+    assert (await builtin_node_class("yaml_operations")().run(operation="keys", yaml_input=str(given)))[1] == "a"

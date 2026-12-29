@@ -36,7 +36,13 @@ class RAxMLNGNode(_RAxMLNGContract):
         if validation is not True:
             return validation
         if inputs.get("tree_search", True) is False:
-            return "RAxML-NG --evaluate requires a --tree input not exposed by this stable node"
+            if not path_value(inputs.get("tree")):
+                return "RAxML-NG --evaluate (tree_search off) requires a --tree input: set the input 'tree'"
+            if int(inputs.get("bootstrap_replicates", 100) or 0):
+                return (
+                    "tree_search is off (evaluate only), which cannot make bootstrap trees: "
+                    "set bootstrap_replicates to 0"
+                )
         return True
 
     @classmethod
@@ -47,10 +53,11 @@ class RAxMLNGNode(_RAxMLNGContract):
             return [
                 Path(f"{prefix}.raxml.bestTree"),
                 Path(f"{prefix}.raxml.bootstraps"),
+                Path(f"{prefix}.raxml.support"),
             ]
         outputs = [Path(f"{prefix}.raxml.bestTree")]
         if inputs.get("bootstrap_replicates", 100):
-            outputs.append(Path(f"{prefix}.raxml.bootstraps"))
+            outputs.extend([Path(f"{prefix}.raxml.bootstraps"), Path(f"{prefix}.raxml.support")])
         return outputs
 
     @classmethod
@@ -74,10 +81,14 @@ class RAxMLNGNode(_RAxMLNGContract):
         if inputs.get("seed") not in (None, ""):
             command.extend(["--seed", str(inputs["seed"])])
         bootstrap_replicates = int(inputs.get("bootstrap_replicates", 100))
-        if bootstrap_replicates:
+        if inputs.get("tree_search", True) is False:
+            command.append("--evaluate")
+        elif bootstrap_replicates:
             command.extend(["--all", "--bs-trees", str(bootstrap_replicates)])
         else:
             command.append("--search")
+        if path_value(inputs.get("tree")):
+            command.extend(["--tree", str(inputs["tree"])])
         if inputs.get("outgroup"):
             command.extend(["--outgroup", str(inputs["outgroup"])])
         return command

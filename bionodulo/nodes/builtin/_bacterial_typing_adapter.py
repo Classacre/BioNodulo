@@ -38,7 +38,9 @@ class _KleborateContract(KleborateContractNode):
 
     LEGACY_NODE_ID = "kleborate"
     DISPLAY_NAME = "Kleborate"
-    REQUIRED_CONDA_PACKAGES = ["kleborate", "kaptive"]
+    # Kleborate imports pkg_resources when it starts (kleborate/__main__.py),
+    # and its Bioconda package does not ask for setuptools, which has it.
+    REQUIRED_CONDA_PACKAGES = ["kleborate", "kaptive", "setuptools"]
     CATEGORY = "typing"
     DESCRIPTION = "Screen Klebsiella genome assemblies for species, MLST, virulence, resistance, and K/O loci."
     SEARCH_ALIASES = [
@@ -317,7 +319,12 @@ class _PlasmidFinderContract(PlasmidFinderContractNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        return [out / cls.OUTPUT_FILES[selection] for selection in cls._selected_outputs(inputs)]
+        # plasmidfinder.py writes into its -o folder; only the log is written beside it.
+        results = out / "output_dir"
+        return [
+            (out if selection == "logfile" else results) / cls.OUTPUT_FILES[selection]
+            for selection in cls._selected_outputs(inputs)
+        ]
 
     @classmethod
     def _fraction_range(cls, inputs: dict[str, Any], name: str, default: float) -> bool | str:
@@ -454,7 +461,7 @@ class _StaramrSearchContract(StaramrContractNode):
         "staphylococcus_aureus",
     ]
     EXCLUDE_GENE_OPTIONS = ["default", "custom", "none"]
-    PLASMIDFINDER_TYPES = ["include_all", "gram_positive", "enterobacteriaceae"]
+    PLASMIDFINDER_TYPES = ["include_all", "gram_positive", "enterobacteriales"]
     OUTPUT_SELECTIONS = [
         "mlst_table",
         "summary_table",
@@ -521,13 +528,28 @@ class _StaramrSearchContract(StaramrContractNode):
         return labels
 
     @classmethod
+    def _plasmidfinder_type(cls, inputs: dict[str, Any]) -> str:
+        value = str(inputs.get("plasmidfinder_type", "include_all") or "include_all")
+        # staramr's older name for the same database; its command line refuses it.
+        return "enterobacteriales" if value == "enterobacteriaceae" else value
+
+    @classmethod
     def _linked_genomes(cls, inputs: dict[str, Any]) -> list[tuple[str, str]]:
         genomes = cls._genomes(inputs)
         labels = cls._labels(inputs, genomes)
-        return [
-            (genome, f"{_safe_element_identifier(label)}.fasta")
-            for genome, label in zip(genomes, labels)
-        ]
+        stems = [_safe_element_identifier(label) for label in labels]
+        # staramr reports by file name, so a number must not make the name of another genome.
+        wanted = {f"{stem}.fasta" for stem in stems}
+        linked: list[tuple[str, str]] = []
+        used: set[str] = set()
+        for genome, stem in zip(genomes, stems):
+            name, number = f"{stem}.fasta", 0
+            while name in used or (number and name in wanted):
+                number += 1
+                name = f"{stem}_{number}.fasta"
+            used.add(name)
+            linked.append((genome, name))
+        return linked
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -544,7 +566,7 @@ class _StaramrSearchContract(StaramrContractNode):
             "-d",
             str(inputs.get("database", "")),
             "--nprocs",
-            "${GALAXY_SLOTS:-1}",
+            str(inputs.get("threads", 1)),
             "--genome-size-lower-bound",
             cls._integer_value(inputs, "genome_size_lower_bound"),
             "--genome-size-upper-bound",
@@ -590,7 +612,7 @@ class _StaramrSearchContract(StaramrContractNode):
             cmd.append("--no-exclude-genes")
         if inputs.get("complex_mutations_file"):
             cmd.extend(["--complex-mutations-file", str(inputs.get("complex_mutations_file"))])
-        plasmidfinder_type = str(inputs.get("plasmidfinder_type", "include_all") or "include_all")
+        plasmidfinder_type = cls._plasmidfinder_type(inputs)
         if plasmidfinder_type != "include_all":
             cmd.extend(["--plasmidfinder-database-type", plasmidfinder_type])
 
@@ -616,7 +638,7 @@ class _StaramrSearchContract(StaramrContractNode):
         if pointfinder_organism != "disabled":
             cmd.extend(["--output-pointfinder", f"{out}/pointfinder.tsv", "--pointfinder-organism", pointfinder_organism])
         cmd.extend(linked_name for _, linked_name in linked_genomes)
-        commands.append(_shell_join(cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}"))
+        commands.append(_shell_join(cmd))
         return " && ".join(commands)
 
     @classmethod
@@ -665,7 +687,7 @@ class _StaramrSearchContract(StaramrContractNode):
         pointfinder_organism = str(inputs.get("pointfinder_organism", "disabled") or "disabled")
         if pointfinder_organism not in cls.POINTFINDER_ORGANISMS:
             return f"pointfinder_organism must be one of: {', '.join(cls.POINTFINDER_ORGANISMS)}"
-        plasmidfinder_type = str(inputs.get("plasmidfinder_type", "include_all") or "include_all")
+        plasmidfinder_type = cls._plasmidfinder_type(inputs)
         if plasmidfinder_type not in cls.PLASMIDFINDER_TYPES:
             return f"plasmidfinder_type must be one of: {', '.join(cls.PLASMIDFINDER_TYPES)}"
         exclude_genes_condition = str(inputs.get("exclude_genes_condition", "default") or "default")
@@ -774,8 +796,15 @@ class _StaramrSearchContract(StaramrContractNode):
                     {
                         "default": [],
                         "multiple": True,
-                        "description": "Optional labels matching genomes; used for Galaxy-style sanitized symlink names",
+                        "description": (
+                            "Optional labels matching genomes; used for Galaxy-style sanitized symlink names. "
+                            "A repeated name gets a number that no other genome has, for example sample_1"
+                        ),
                     },
+                ),
+                "threads": (
+                    "INT",
+                    {"default": 1, "min": 1, "max": 128, "description": "Number of threads (CPU cores) starAMR may use"},
                 ),
             },
             "hidden": {"output": ("STRING", {})},

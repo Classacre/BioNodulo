@@ -51,9 +51,10 @@ class _CentrifugeContract(CentrifugeContractNode):
         "metagenomic classification",
         "taxonomic classification",
         "read-based metagenomics",
-        "SRA accession",
         "FM index",
     ]
+    # An index is named by its folder or by what its files begin with.
+    FILES_BESIDE = {"db": (".1.cf", ".2.cf", ".3.cf", ".4.cf")}
     RETURN_TYPES = ("TSV", "SAM", "TSV")
     RETURN_NAMES = ("tabular_output", "sam_output", "report")
     REQUIRED_EXECUTABLES = ["centrifuge"]
@@ -62,6 +63,7 @@ class _CentrifugeContract(CentrifugeContractNode):
     CITATION_URLS = [f"{DOI_URL}10.1101/gr.210641.116"]
     CITATION_TEXT = "Centrifuge: rapid and sensitive classification of metagenomic sequences."
     VERSION = "1.0.4_beta"
+    CACHE_VERSION = "1.0.4_beta-samcolumns"
     SHELL = True
 
     _DEFAULT_TAB_COLUMNS = "readID,seqID,taxID,score,2ndBestScore,hitLength,queryLength,numMatches"
@@ -74,6 +76,30 @@ class _CentrifugeContract(CentrifugeContractNode):
         "hitLength",
         "queryLength",
         "numMatches",
+        "taxName",
+        "taxRank",
+        "taxLevel",
+        "readSeq",
+        "readQual",
+        "readSeq1",
+        "readSeq2",
+        "readQual1",
+        "readQual2",
+        "SEQ1",
+        "SEQ2",
+        "QUAL1",
+        "QUAL2",
+        "QNAME",
+        "FLAG",
+        "RNAME",
+        "POS",
+        "MAPQ",
+        "CIGAR",
+        "RNEXT",
+        "PNEXT",
+        "TLEN",
+        "SEQ",
+        "QUAL",
     }
 
     @classmethod
@@ -112,12 +138,30 @@ class _CentrifugeContract(CentrifugeContractNode):
     def _output_filename(cls, inputs: dict[str, Any]) -> str:
         return "centrifuge_output.sam" if str(inputs.get("out_fmt", "tab")) == "sam" else "centrifuge_output.tsv"
 
+    @staticmethod
+    def _folder_indexes(db: str) -> list[str] | None:
+        """The index names inside ``db``; None when ``db`` is to be passed as it is."""
+        if Path(f"{db}.1.cf").is_file() or not Path(db).is_dir():
+            return None
+        return sorted(path.name.removesuffix(".1.cf") for path in Path(db).glob("*.1.cf"))
+
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        if not str(inputs.get("db", "")).strip():
+        db = str(inputs.get("db", "")).strip()
+        if not db:
             return "Centrifuge database is required"
-        if not _as_list(inputs.get("unpaired_reads")) and not cls._paired_values(inputs) and not str(inputs.get("sra", "")).strip():
-            return "At least one unpaired read, paired read collection, or SRA accession is required"
+        indexes = cls._folder_indexes(db)
+        if indexes is not None and not indexes:
+            return f"db: the folder {db} holds no Centrifuge index (*.1.cf files), so give the folder or filename prefix of one"
+        if indexes is not None and len(indexes) > 1:
+            return f"db: the folder {db} holds several indexes ({', '.join(indexes)}), so give the filename prefix of one"
+        if str(inputs.get("sra", "") or "").strip():
+            return (
+                "sra cannot be used because the packaged Centrifuge is built without SRA access: "
+                "download the runs with SRA Download and connect the read files"
+            )
+        if not _as_list(inputs.get("unpaired_reads")) and not cls._paired_values(inputs):
+            return "At least one unpaired read or paired read collection is required"
         if inputs.get("norc", False) and inputs.get("nofw", False):
             return "Centrifuge cannot disable both forward and reverse-complement mapping"
         try:
@@ -126,6 +170,14 @@ class _CentrifugeContract(CentrifugeContractNode):
             return "Minimum hit length must be an integer"
         if min_hitlen < 16:
             return "Minimum hit length must be at least 16"
+        min_totallen = inputs.get("min_totallen")
+        if min_totallen is not None and str(min_totallen) != "":
+            try:
+                total = int(min_totallen)
+            except (TypeError, ValueError):
+                return "Minimum summed hit length must be an integer"
+            if total < 50:
+                return f"min_totallen {total} is below what the tool accepts: use 50 or more, or leave it empty"
 
         columns = str(inputs.get("tab_fmt_cols", cls._DEFAULT_TAB_COLUMNS))
         for column in columns.split(","):
@@ -135,15 +187,11 @@ class _CentrifugeContract(CentrifugeContractNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        cmd = [
-            "centrifuge",
-            "--out-fmt",
-            str(inputs.get("out_fmt", "tab")),
-            "--tab-fmt-cols",
-            str(inputs.get("tab_fmt_cols", cls._DEFAULT_TAB_COLUMNS)),
-            "--threads",
-            str(inputs.get("threads", 1)),
-        ]
+        cmd = ["centrifuge", "--out-fmt", str(inputs.get("out_fmt", "tab"))]
+        # A column list given after --out-fmt sam would replace the SAM columns.
+        if str(inputs.get("out_fmt", "tab")) != "sam":
+            cmd.extend(["--tab-fmt-cols", str(inputs.get("tab_fmt_cols", cls._DEFAULT_TAB_COLUMNS))])
+        cmd.extend(["--threads", str(inputs.get("threads", 1))])
 
         for key, flag in (
             ("skip", "--skip"),
@@ -167,13 +215,16 @@ class _CentrifugeContract(CentrifugeContractNode):
         _add_if_value(cmd, "--min-totallen", inputs.get("min_totallen"))
         _add_if_value(cmd, "--host-taxids", inputs.get("host_taxids"))
         _add_if_value(cmd, "--exclude-taxids", inputs.get("exclude_taxids"))
-        cmd.extend(["-x", str(inputs.get("db", ""))])
+        db = str(inputs.get("db", ""))
+        indexes = cls._folder_indexes(db)
+        if indexes:
+            db = db.rstrip("/\\") + "/" + indexes[0]
+        cmd.extend(["-x", db])
 
         for read_path in _as_list(inputs.get("unpaired_reads")):
             cmd.extend(["-U", read_path])
         for forward, reverse in cls._paired_values(inputs):
             cmd.extend(["-1", forward, "-2", reverse])
-        _add_if_value(cmd, "--sra-acc", inputs.get("sra"))
 
         cmd.extend(
             [
@@ -214,7 +265,13 @@ class _CentrifugeContract(CentrifugeContractNode):
                 ),
                 "sra": (
                     "STRING",
-                    {"default": "", "description": "Comma-separated SRA accessions, e.g. SRR353653,SRR353654"},
+                    {
+                        "default": "",
+                        "description": (
+                            "Has no effect: the packaged Centrifuge is built without SRA access, so a value is refused; "
+                            "use SRA Download for the reads"
+                        ),
+                    },
                 ),
                 "out_fmt": (
                     "STRING",
@@ -254,7 +311,7 @@ class _CentrifugeContract(CentrifugeContractNode):
                 ),
                 "min_totallen": (
                     "INT",
-                    {"default": "", "min": 0, "description": "Minimum summed length of partial hits per read"},
+                    {"default": "", "min": 50, "description": "Minimum summed length of partial hits per read, 50 or more"},
                 ),
                 "host_taxids": (
                     "STRING",
@@ -273,6 +330,7 @@ class _KrakenContract(KrakenContractNode):
     """Assign taxonomy to reads with classic Kraken."""
 
     LEGACY_NODE_ID = "kraken"
+    CACHE_VERSION = "1.1.1-reads"
     DISPLAY_NAME = "Kraken"
     REQUIRED_CONDA_PACKAGES = ["kraken"]
     CATEGORY = "metagenomics"
@@ -303,23 +361,23 @@ class _KrakenContract(KrakenContractNode):
 
     @classmethod
     def _input_format(cls, inputs: dict[str, Any]) -> str:
+        """The format to announce, or "" when neither the setting nor a file name says it."""
         input_format = str(inputs.get("input_format", "")).lower()
         if input_format in {"fasta", "fastq"}:
             return input_format
+        return next((named for named in map(cls._named_format, cls._read_inputs(inputs)) if named), "")
 
-        paths = [
-            str(inputs.get("input_sequences", "")),
-            str(inputs.get("forward_input", "")),
-            str(inputs.get("reverse_input", "")),
-        ]
-        raw_pair = inputs.get("input_pair")
-        if isinstance(raw_pair, dict):
-            paths.extend([str(raw_pair.get("forward", "")), str(raw_pair.get("reverse", ""))])
-        elif isinstance(raw_pair, (list, tuple)):
-            paths.extend(str(value) for value in raw_pair)
-        if any(Path(path).suffix.lower() in {".fa", ".fasta", ".fna"} for path in paths if path):
-            return "fasta"
-        return "fastq"
+    @staticmethod
+    def _compression(path: str) -> str:
+        return {".gz": "gzip", ".bz2": "bzip2"}.get(Path(path).suffix.lower(), "")
+
+    @classmethod
+    def _named_format(cls, path: str) -> str:
+        name = Path(path)
+        suffix = Path(name.stem).suffix if cls._compression(path) else name.suffix
+        return {".fa": "fasta", ".fasta": "fasta", ".fna": "fasta", ".fq": "fastq", ".fastq": "fastq"}.get(
+            suffix.lower(), ""
+        )
 
     @classmethod
     def _paired_collection(cls, inputs: dict[str, Any]) -> tuple[str, str]:
@@ -343,10 +401,6 @@ class _KrakenContract(KrakenContractNode):
         return [str(inputs.get("input_sequences", ""))]
 
     @classmethod
-    def _split_suffix(cls, inputs: dict[str, Any]) -> str:
-        return "fasta" if cls._input_format(inputs) == "fasta" else "fastq"
-
-    @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("db", "")).strip():
             return "Kraken database is required"
@@ -362,6 +416,24 @@ class _KrakenContract(KrakenContractNode):
                 return "Paired collection input is required"
         elif not str(inputs.get("input_sequences", "")).strip():
             return "Single-end input sequences are required"
+
+        reads = cls._read_inputs(inputs)
+        input_format = cls._input_format(inputs)
+        for path in reads:
+            if cls._compression(path) != cls._compression(reads[0]):
+                return f"{reads[0]} and {path} are not compressed in the same way: Kraken reads both files alike"
+        named_formats = [cls._named_format(path) for path in reads]
+        if {"fasta", "fastq"} <= set(named_formats):
+            return (
+                f"{reads[0]} is named as {named_formats[0].upper()} and {reads[1]} as {named_formats[1].upper()}: "
+                "both files of a pair must have the same format"
+            )
+        for path, named in zip(reads, named_formats, strict=True):
+            if named not in {"", input_format}:
+                return (
+                    f"input_format is {input_format}, but {path} is named as {named.upper()}: "
+                    f"set input_format to {named} or auto"
+                )
 
         if str(inputs.get("quick", "no")) == "yes":
             try:
@@ -387,20 +459,25 @@ class _KrakenContract(KrakenContractNode):
             cmd.append("--only-classified-output")
         if str(inputs.get("quick", "no")) == "yes":
             cmd.extend(["--quick", "--min-hits", str(inputs.get("min_hits", 1))])
-        cmd.append("--fastq-input" if input_format == "fastq" else "--fasta-input")
-        cmd.extend(read for read in cls._read_inputs(inputs) if read)
+        reads = [read for read in cls._read_inputs(inputs) if read]
+        if input_format:
+            cmd.append(f"--{input_format}-input")
+            # With a format given, kraken no longer looks for compression itself.
+            compression = cls._compression(reads[0]) if reads else ""
+            if compression:
+                cmd.append(f"--{compression}-compressed")
+        cmd.extend(reads)
         if input_type in {"paired", "paired_collection"}:
             cmd.append("--paired")
             if inputs.get("check_names", False):
                 cmd.append("--check-names")
         if inputs.get("split_reads", False):
-            suffix = cls._split_suffix(inputs)
             cmd.extend(
                 [
                     "--classified-out",
-                    f"{_out(inputs)}/classified_reads.{suffix}",
+                    f"{_out(inputs)}/classified_reads.fasta",
                     "--unclassified-out",
-                    f"{_out(inputs)}/unclassified_reads.{suffix}",
+                    f"{_out(inputs)}/unclassified_reads.fasta",
                 ]
             )
         _add_shell_redirect(cmd, cls._output_path(inputs))
@@ -412,8 +489,7 @@ class _KrakenContract(KrakenContractNode):
         out.mkdir(parents=True, exist_ok=True)
         outputs = [out / "classification.kraken"]
         if inputs.get("split_reads", False):
-            suffix = cls._split_suffix(inputs)
-            outputs.extend([out / f"classified_reads.{suffix}", out / f"unclassified_reads.{suffix}"])
+            outputs.extend([out / "classified_reads.fasta", out / "unclassified_reads.fasta"])
         return outputs
 
     @classmethod
@@ -464,11 +540,21 @@ class _KrakenContract(KrakenContractNode):
                 ),
                 "input_format": (
                     "STRING",
-                    {"default": "fastq", "options": ["fastq", "fasta"], "description": "Input read format"},
+                    {
+                        "default": "auto",
+                        "options": ["auto", "fastq", "fasta"],
+                        "description": "Input read format; auto goes by the file name, then by the content",
+                    },
                 ),
                 "split_reads": (
                     "BOOLEAN",
-                    {"default": False, "description": "Write classified and unclassified read outputs"},
+                    {
+                        "default": False,
+                        "description": (
+                            "Write classified and unclassified reads as FASTA without qualities, also for FASTQ "
+                            "input; a pair becomes one record, its mates joined by an N"
+                        ),
+                    },
                 ),
                 "quick": (
                     "STRING",

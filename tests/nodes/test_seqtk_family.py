@@ -225,10 +225,9 @@ def test_seqtk_optional_flags_follow_native_order() -> None:
             "in_fa2": "b.fa",
             "q": 20,
             "i": True,
-            "r": True,
             "h": True,
         }
-    ) == ["seqtk", "mergefa", "-q", "20", "-i", "-r", "-h", "a.fa", "b.fa"]
+    ) == ["seqtk", "mergefa", "-q", "20", "-i", "-h", "a.fa", "b.fa"]
     assert SeqTKSampleNode.render_command({"in_file": "reads.fq", "subsample_size": 0.1, "two_pass": True, "s": 7}) == [
         "seqtk",
         "sample",
@@ -239,8 +238,17 @@ def test_seqtk_optional_flags_follow_native_order() -> None:
         "0.1",
     ]
     assert SeqTKSubseqNode.render_command(
-        {"in_file": "reads.fa", "regions": "regions.bed", "t": True, "l": 60, "s": True}
-    ) == ["seqtk", "subseq", "-t", "-l", "60", "-s", "reads.fa", "regions.bed"]
+        {"in_file": "reads.fa", "regions": "regions.bed", "t": True, "l": 60}
+    ) == ["seqtk", "subseq", "-t", "-l", "60", "reads.fa", "regions.bed"]
+    assert SeqTKSubseqNode.render_command({"in_file": "reads.fa", "regions": "regions.bed", "s": True}) == [
+        "seqtk",
+        "subseq",
+        "-l",
+        "0",
+        "-s",
+        "reads.fa",
+        "regions.bed",
+    ]
     assert SeqTKTrimFQNode.render_command({"in_file": "reads.fq", "l": 25, "q": 0.01, "b": 5, "e": 10, "L": 80}) == [
         "seqtk",
         "trimfq",
@@ -262,7 +270,7 @@ def test_seqtk_seq_exposes_v14_flags_without_legacy_direction_selector() -> None
     inputs = {
         "in_file": "reads.fq",
         "q": 20,
-        "X": 70,
+        "X": 40,
         "n": "N",
         "l": 60,
         "Q": 64,
@@ -288,7 +296,7 @@ def test_seqtk_seq_exposes_v14_flags_without_legacy_direction_selector() -> None
         "-q",
         "20",
         "-X",
-        "70",
+        "104",
         "-n",
         "N",
         "-l",
@@ -324,7 +332,7 @@ def test_seqtk_seq_exposes_v14_flags_without_legacy_direction_selector() -> None
     (
         ({"in_file": "reads.fa", "c": True}, ["-c", "reads.fa"]),
         ({"in_file": "reads.fa", "x": True}, ["-x", "reads.fa"]),
-        ({"in_file": "reads.fa", "x1": True, "x2": True}, ["-1", "-2", "reads.fa"]),
+        ({"in_file": "reads.fa", "x2": True}, ["-2", "reads.fa"]),
     ),
 )
 def test_seqtk_seq_preserves_source_accepted_flag_combinations(

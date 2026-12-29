@@ -1,7 +1,9 @@
-import type { CloudRunOutput, RunRecord, Workflow } from '../types';
+import i18n from '../i18n';
+import type { RunOutput } from '@bionodulo/contract';
+import type { RunRecord, Workflow } from '../types';
 
 export const CLOUD_PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
-export type CloudPreviewOutput = Omit<CloudRunOutput, 'url'>;
+export type CloudPreviewOutput = Omit<RunOutput, 'url'>;
 export type CloudPreviewKind = 'image' | 'html' | 'text';
 
 export function parseCloudPreviewGraph(value: unknown): RunRecord['cloud_preview_graph'] | undefined {
@@ -33,7 +35,7 @@ export function latestCloudRunForWorkflow(runs: RunRecord[], workflowId?: string
 }
 
 /** Recognize both the worker's automatic ROCrate and an explicit ROCrate node. */
-export function cloudExecutedGraphOutput(outputs: CloudRunOutput[], teamId: string, runId: string, observedNodeIds: Iterable<string>): CloudRunOutput | undefined {
+export function cloudExecutedGraphOutput(outputs: RunOutput[], teamId: string, runId: string, observedNodeIds: Iterable<string>): RunOutput | undefined {
   const prefix = `${teamId}/${runId}/`;
   const observed = new Set(observedNodeIds);
   return outputs.find(output => output.name === 'bionodulo-workflow.json' && output.size <= CLOUD_PREVIEW_MAX_BYTES
@@ -45,7 +47,7 @@ export function cloudExecutedGraphOutput(outputs: CloudRunOutput[], teamId: stri
     });
 }
 
-export function cloudPreviewKind(output: Pick<CloudRunOutput, 'name'>): CloudPreviewKind | null {
+export function cloudPreviewKind(output: Pick<RunOutput, 'name'>): CloudPreviewKind | null {
   const ext = output.name.split('.').pop()?.toLowerCase();
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext || '')) return 'image';
   if (['html', 'htm'].includes(ext || '')) return 'html';
@@ -53,7 +55,7 @@ export function cloudPreviewKind(output: Pick<CloudRunOutput, 'name'>): CloudPre
   return null;
 }
 
-export function withoutCloudDownloadUrl(output: CloudRunOutput): CloudPreviewOutput {
+export function withoutCloudDownloadUrl(output: RunOutput): CloudPreviewOutput {
   const { url: _url, ...metadata } = output;
   return metadata;
 }
@@ -117,7 +119,7 @@ export function sandboxedCloudHtml(html: string): string {
  * This is a presentation fallback, not a sanitizer or permission to run scripts.
  */
 export function cloudHtmlPreviewFallback(html: string): string | null {
-  if (html.length > CLOUD_PREVIEW_MAX_BYTES) return 'This report exceeds the preview limit. Download the complete file to view it.';
+  if (html.length > CLOUD_PREVIEW_MAX_BYTES) return i18n.t('cloudPreview.reportTooLarge');
   const template = document.createElement('template');
   template.innerHTML = html;
   const content = template.content;
@@ -129,7 +131,7 @@ export function cloudHtmlPreviewFallback(html: string): string | null {
     || scripts.some(script => /plotly/i.test(script.getAttribute('src') || '') || /\bPlotly\.(?:newPlot|react|plot)\s*\(/.test(script.textContent || ''));
   content.querySelectorAll('script,style,link,meta,title,template,[hidden],[aria-hidden="true"]').forEach(element => element.remove());
   const staticGraphic = Boolean(content.querySelector('svg > :not(title):not(desc):not(metadata), img[src^="data:"], img[src^="blob:"]'));
-  if (plotly && !staticGraphic) return 'This interactive report needs JavaScript and cannot be displayed in the protected preview. Download the complete report to view its charts.';
-  if (scripts.length && !content.textContent?.trim() && !staticGraphic) return 'This report has no static content to preview. Download the complete report to view its interactive features.';
+  if (plotly && !staticGraphic) return i18n.t('cloudPreview.reportNeedsScripts');
+  if (scripts.length && !content.textContent?.trim() && !staticGraphic) return i18n.t('cloudPreview.reportNoStaticContent');
   return null;
 }

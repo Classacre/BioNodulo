@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
+
 from .gatk_adapter import (
     GATKCommandNode,
-    resolve_single_path_alias,
+    path_values,
     validate_gatk_variant_index,
     validate_optional_variant_index,
     validate_reference_bundle,
@@ -20,6 +22,7 @@ class GatkGenotypeGVCFsNode(GATKCommandNode):
     DISPLAY_NAME = "GATK GenotypeGVCFs"
     DESCRIPTION = "Joint-genotype one HaplotypeCaller or CombineGVCFs GVCF"
     SEARCH_ALIASES = ["gatk", "genotypegvcfs", "joint genotyping", "gvcf"]
+    OLDER_INPUTS = {"gvcfs": OlderInput("gvcf", (("VCF", "VCF_GZ"), {"default": None, "multiple": True}))}
     RETURN_TYPES = ("VCF_GZ", "VCF_INDEX")
     RETURN_NAMES = ("vcf", "vcf_index")
     OUTPUT_FILENAMES = ("genotyped.vcf.gz", "genotyped.vcf.gz.tbi")
@@ -53,15 +56,6 @@ class GatkGenotypeGVCFsNode(GATKCommandNode):
                 ),
             },
             "optional": {
-                "gvcfs": (
-                    ("VCF", "VCF_GZ"),
-                    {
-                        "default": None,
-                        "multiple": True,
-                        "description": "Legacy alias for gvcf; must resolve to exactly one path",
-                        "advanced": True,
-                    },
-                ),
                 "intervals": (
                     "STRING",
                     {"default": "", "description": "GATK interval string or file", "advanced": True},
@@ -83,18 +77,19 @@ class GatkGenotypeGVCFsNode(GATKCommandNode):
         }
 
     @classmethod
-    def _resolved_gvcf(cls, inputs: dict[str, Any]) -> str | None:
-        return resolve_single_path_alias(
-            inputs,
-            canonical_key="gvcf",
-            alias_key="gvcfs",
-            split_alias_commas=True,
-        )
+    def _gvcf(cls, inputs: dict[str, Any]) -> str | None:
+        """The GVCF: a link may bring a list, and GenotypeGVCFs takes one file."""
+        paths = path_values(inputs.get("gvcf"), key="gvcf")
+        if isinstance(paths, str):
+            raise ValueError(paths)
+        if len(paths) > 1:
+            raise ValueError("Input 'gvcf' accepts exactly one path")
+        return paths[0] if paths else None
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         try:
-            gvcf = cls._resolved_gvcf(inputs)
+            gvcf = cls._gvcf(inputs)
         except ValueError as exc:
             return str(exc)
         normalized = dict(inputs)
@@ -130,7 +125,7 @@ class GatkGenotypeGVCFsNode(GATKCommandNode):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = cls.checked_command(inputs, "GenotypeGVCFs")
-        gvcf = cls._resolved_gvcf(inputs)
+        gvcf = cls._gvcf(inputs)
         if gvcf is None:
             raise ValueError("Required input 'gvcf' is missing")
         command.extend(

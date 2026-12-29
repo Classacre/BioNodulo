@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.graph_files import readable_graph
+
 from .common import _non_negative_int, _path_value, _positive_int
 from .evidence import PangenomicsCommandContract
 
@@ -31,6 +33,7 @@ class PangenomeSVNode(PangenomicsCommandContract):
         "variation in the reference."
     )
     VERSION = "1.62.0"
+    CACHE_VERSION = "1.63.1-balanced"
     SHELL = True
 
     @classmethod
@@ -62,11 +65,18 @@ class PangenomeSVNode(PangenomicsCommandContract):
         threads = int(inputs.get("threads", 8) or 8)
         min_sv_length = int(inputs.get("min_sv_length", 0) or 0)
 
+        # vg convert takes a packed file for one in its own format and stops.
+        graph = readable_graph(inputs.get("graph_gfa", ""), out_dir)
         cmd: list[str] = [
+            *graph.shell_start,
+            "set",
+            "-o",
+            "pipefail",
+            "&&",
             "vg",
             "convert",
             "-x",
-            str(inputs.get("graph_gfa", "")),
+            graph.path,
             ">",
             str(xg_index),
             "&&",
@@ -86,7 +96,8 @@ class PangenomeSVNode(PangenomicsCommandContract):
                 "bcftools",
                 "view",
                 "-i",
-                f"ABS(ILEN)>={min_sv_length} || ABS(strlen(ALT)-strlen(REF))>={min_sv_length}",
+                f"ABS(ILEN)>={min_sv_length} || ABS(strlen(ALT)-strlen(REF))>={min_sv_length} "
+                f"|| (strlen(REF)>={min_sv_length} && strlen(ALT)>={min_sv_length})",
             ])
         cmd.extend(["|", "bgzip"])
         cmd.extend(["--threads", str(threads)])
@@ -114,12 +125,19 @@ class PangenomeSVNode(PangenomicsCommandContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "graph_gfa": ("GFA", {"description": "Input pangenome graph in GFA format"}),
+                "graph_gfa": ("GFA", {"description": "Input pangenome graph in GFA format; one packed with gzip is unpacked first"}),
                 "ref_path": ("STRING", {"description": "Reference path prefix passed to vg deconstruct -P"}),
             },
             "optional": {
                 "threads": ("INT", {"default": 8, "min": 1, "max": 64, "display": "slider"}),
-                "min_sv_length": ("INT", {"default": 50, "min": 0, "description": "Minimum variant length to keep"}),
+                "min_sv_length": (
+                    "INT",
+                    {
+                        "default": 50,
+                        "min": 0,
+                        "description": "Keep a variant that adds, removes or replaces at least this many bases (an inversion too); 0 keeps all",
+                    },
+                ),
             },
             "hidden": {
                 "output": ("STRING", {}),

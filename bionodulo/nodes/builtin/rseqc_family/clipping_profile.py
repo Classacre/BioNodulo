@@ -32,7 +32,17 @@ class RSeQCClippingProfileNode(RSeQCCommandNode):
         return {
             "required": {
                 "input": (("BAM", "SAM"), {"description": "SAM or BAM alignment file"}),
-                "layout": ("STRING", {"options": list(cls.LAYOUTS), "description": "SE or PE"}),
+                "layout": (
+                    "STRING",
+                    {
+                        "options": list(cls.LAYOUTS),
+                        "option_labels": {"SE": "Single-end reads", "PE": "Paired-end reads"},
+                        "description": (
+                            "How the library was sequenced. With PE, read 1 and read 2 get a profile of their own; "
+                            "the sequencing order, or samtools flagstat, says whether the reads are pairs"
+                        ),
+                    },
+                ),
             },
             "optional": {
                 "mapq": ("INT", {"default": 30, "min": 0, "max": 255}),

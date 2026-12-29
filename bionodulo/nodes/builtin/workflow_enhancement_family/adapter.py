@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import csv
 import difflib
 import gzip
@@ -14,15 +15,34 @@ import platform
 import re
 import smtplib
 import sys
+import threading
 import time
+import zlib
 from datetime import datetime, timedelta, timezone as dt_timezone
 from email.message import EmailMessage
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from bionodulo.ai.tools import _shape_problems
+from bionodulo.core.credentials import REDACTED, redact_error_text, redact_tree
+from bionodulo.core.known_values import KnownValues
+from bionodulo.core.netguard import assert_safe_host_async, safe_request_event_hook
+from bionodulo.core.paths import TEMPLATES_DIR, file_name_problem, plain_name_problem, printable_name
+from bionodulo.execution.engine.inputs import bind_workflow_parameters
+from bionodulo.execution.engine.made_from import FilledIn
+from bionodulo.execution.engine.node_policy import continues_on_fail
+from bionodulo.execution.engine.plan import workflow_nodes
+from bionodulo.execution.engine.scheduler import run_within
+from bionodulo.execution.engine.subgraph import emit_from_own_run, keep_inner_notes, path_inside, steps_filled_in
+from bionodulo.execution.errors import NodeCancelledError, NodeTimeoutError
+from bionodulo.execution.known_credentials import TypedCredentials
 from bionodulo.execution.pause_state import PauseStateStore
+from bionodulo.nodes._fsutil import atomic_write_bytes
 from bionodulo.nodes.base import BaseNode
+from bionodulo.provenance.workflow_embed import SIDECAR_ENDING
+from bionodulo.workflow.ui_nodes import node_flag
 
 
 BIONODULO_SOURCE_COMMIT = "a32a426c03ce4c925bf7dcdbd2cf08fbdedd55e9"
@@ -57,9 +77,40 @@ def _ctx_log(context: Any, level: str, message: str) -> None:
         context.log(level, message)
 
 
+async def _post_json_to_a_reachable_address(url: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+    """POST *payload* as JSON to *url*, an address a workflow names.
+
+    Such an address may lie inside the person's network or be a cloud machine's
+    metadata address, so the address guard checks every request the client sends
+    before it connects (a lab allows its own network with
+    BIONODULO_ALLOW_PRIVATE_EGRESS=1; loopback and link-local stay refused).
+    Redirects are not followed: a reply that points elsewhere is a failed delivery.
+    """
+    import httpx
+
+    async with httpx.AsyncClient(
+        timeout=timeout, follow_redirects=False, event_hooks={"request": [safe_request_event_hook()]},
+    ) as client:
+        response = await client.post(url, json=payload, headers={"Content-Type": "application/json"})
+    return {"status_code": response.status_code, "body": response.text}
+
+
 def _ctx_emit(context: Any, event: str, payload: dict[str, Any]) -> None:
     if context is not None and hasattr(context, "emit"):
         context.emit(event, payload)
+
+
+def _shown_error(exc: Exception, context: Any, *secrets: str) -> str:
+    """The text of *exc* without *secrets*, which it can quote, and without the credentials the run knows."""
+    text = str(exc)
+    # What stands behind the server in a secret address is the secret of it, and a program may write the rest otherwise.
+    behind = [found.group(1) for secret in secrets if (found := re.fullmatch(r"[^/]*//[^/]+(/\S+)", secret.strip()))]
+    parts = [part for secret in (*secrets, *behind) if (part := secret.strip())]
+    for part in parts:
+        text = text.replace(part, REDACTED)
+    text = KnownValues(parts).hide(text)
+    hide = getattr(context, "hide_credentials", redact_error_text)
+    return str(hide(text))
 
 
 def _node_output_dir(node: BaseNode, context: Any) -> Path:
@@ -68,8 +119,99 @@ def _node_output_dir(node: BaseNode, context: Any) -> Path:
     return base
 
 
+def _runs_folder(context: Any) -> Path | None:
+    workspace_dir = getattr(context, "workspace_dir", None)
+    return Path(workspace_dir) / "runs" if workspace_dir else None
+
+
 def _json_text(value: dict[str, Any]) -> str:
     return json.dumps(value, sort_keys=True, default=str)
+
+
+_CHECKPOINT_MANIFEST_LOCK = threading.Lock()
+
+# How long a file that is open elsewhere is tried again, and how often.
+_REPLACE_PATIENCE_SECONDS = 5.0
+_REPLACE_RETRY_SECONDS = 0.02
+
+# How long a step waits for its review request to be readable again.
+_UNREADABLE_REQUEST_SECONDS = 10.0
+
+
+def _replace_shared_file(path: Path, data: bytes) -> None:
+    """Replace *path* with *data* as a whole, so that a reader never sees half of it.
+
+    Windows refuses to replace a file while another reader has it open, which
+    the run queue and the checkpoint API do for a moment.
+    """
+    give_up_at = time.monotonic() + _REPLACE_PATIENCE_SECONDS
+    while True:
+        try:
+            atomic_write_bytes(path, data)
+            return
+        except PermissionError:
+            if time.monotonic() >= give_up_at:
+                raise
+            time.sleep(_REPLACE_RETRY_SECONDS)
+
+
+def _app_cache_folder(context: Any) -> Path:
+    """BioNodulo's own cache folder: where the executor keeps its result cache."""
+    store = getattr(getattr(context, "executor", None), "cache", None)
+    folder = getattr(store, "cache_dir", None)
+    if folder:
+        return Path(folder)
+    workspace_dir = getattr(context, "workspace_dir", None) if context is not None else None
+    return Path(workspace_dir) / "cache" if workspace_dir else Path("cache")
+
+
+def _cache_name_refusal(inputs: dict[str, Any]) -> str | None:
+    """Why cache_dir cannot name a cache, or None.
+
+    A cache store keeps its values pickled (diskcache), and reading a value
+    unpickles it: a store opened in a folder someone else filled runs their
+    code. So cache_dir only names a cache inside BioNodulo's own cache folder.
+    """
+    name = str(inputs.get("cache_dir", "") or "").strip()
+    if not name:
+        return None
+    problem = file_name_problem(name)
+    if problem is None:
+        return None
+    return (
+        f"Input 'cache_dir' names a cache inside BioNodulo's own cache folder and must be a plain name such as "
+        f"'project_cache', not a path: {printable_name(name)!r} {problem}"
+    )
+
+
+_DEFAULT_SMTP_PORT = 587
+
+
+def _operator_smtp_port() -> int:
+    """The port of the mail server the operator set: BIONODULO_SMTP_PORT, else the submission port."""
+    return int(os.environ.get("BIONODULO_SMTP_PORT", "") or _DEFAULT_SMTP_PORT)
+
+
+def _named_cache_folder(context: Any, name: str) -> Path:
+    return _app_cache_folder(context) / "named" / name
+
+
+_CACHE_DIR_DESCRIPTION = "Name of a cache inside BioNodulo's cache folder (a plain name, not a path)"
+
+
+def _file_contents(data: Any) -> dict[str, str]:
+    """Fingerprints of the files and folders *data* names, so that a key follows their contents."""
+    from bionodulo.execution.cache import CacheStore
+
+    return CacheStore.fingerprint_inputs({"input": data})
+
+
+def _a_step_failed(context: Any) -> bool:
+    """Whether this run is known to hold a failure: a failed step so far, or this is a catch branch."""
+    steps = (getattr(context, "run_metadata", None) or {}).get("nodes", {})
+    if any(step.get("status") == "failed" for step in steps.values()):
+        return True
+    return (getattr(context, "scope_tags", None) or {}).get("branch") == "catch"
 
 
 class TimerNode(WorkflowEnhancementContract):
@@ -78,11 +220,18 @@ class TimerNode(WorkflowEnhancementContract):
     LEGACY_NODE_ID = "timer"
     DISPLAY_NAME = "Timer"
     CATEGORY = "workflow"
-    DESCRIPTION = "Measure execution time and emit timestamp metadata for workflow profiling"
+    DESCRIPTION = (
+        "Record the time at which this step is reached and pass the data on. To measure how long part of a "
+        "workflow takes, put a Timer before it and one after it, and link the first one's start_time into the "
+        "second one's start_time input"
+    )
     SEARCH_ALIASES = ["timer", "time", "duration", "benchmark", "profile", "elapsed"]
     RETURN_TYPES = ("ANY", "FLOAT", "JSON", "JSON")
     RETURN_NAMES = ("passthrough", "elapsed_seconds", "start_time", "end_time")
     REQUIRES_EXTERNAL_TOOLS = False
+    # A time replayed from an earlier run is not the time of this one.
+    EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"passthrough": "input"}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -93,11 +242,34 @@ class TimerNode(WorkflowEnhancementContract):
             "optional": {
                 "label": ("STRING", {"default": "", "description": "Timer label"}),
                 "log_level": (["debug", "info", "warning"], {"default": "info"}),
+                "start_time": (
+                    "JSON",
+                    {
+                        "default": "",
+                        "description": (
+                            "start_time of an earlier Timer: elapsed_seconds is then the time since that moment. "
+                            "Without it this Timer records one moment and elapsed_seconds is about 0"
+                        ),
+                    },
+                ),
             },
             "hidden": {
                 "context": ("CONTEXT", {}),
             },
         }
+
+    @staticmethod
+    def _earlier_start(value: Any) -> float | None:
+        """The moment an earlier Timer's start_time names, or None when none is linked."""
+        if value in (None, "", {}):
+            return None
+        try:
+            record = json.loads(value) if isinstance(value, str) else value
+            return float(record["timestamp"])
+        except (ValueError, TypeError, KeyError) as exc:
+            raise ValueError(
+                f"Input 'start_time' must be the start_time output of a Timer, not {str(value)[:200]!r}"
+            ) from exc
 
     async def run(self, **kwargs: Any) -> tuple[Any, float, str, str]:
         context = kwargs.pop("context", None)
@@ -105,7 +277,8 @@ class TimerNode(WorkflowEnhancementContract):
         label = str(kwargs.get("label", "") or getattr(context, "node_id", self.NODE_ID))
         log_level = str(kwargs.get("log_level", "info") or "info")
 
-        start = time.time()
+        earlier = self._earlier_start(kwargs.get("start_time"))
+        start = time.time() if earlier is None else earlier
         started_monotonic = time.monotonic()
         start_info = {
             "timestamp": start,
@@ -120,7 +293,7 @@ class TimerNode(WorkflowEnhancementContract):
             "timestamp": end,
             "iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(end)),
         }
-        elapsed = max(0.0, time.monotonic() - started_monotonic)
+        elapsed = max(0.0, time.monotonic() - started_monotonic if earlier is None else end - earlier)
 
         if context is not None and hasattr(context, "run_metadata"):
             timers = context.run_metadata.setdefault("timers", [])
@@ -160,6 +333,13 @@ class ResourceMonitorNode(WorkflowEnhancementContract):
         "git_commit": PSUTIL_SOURCE_COMMIT,
         "source_url": f"https://github.com/giampaolo/psutil/tree/release-{PSUTIL_VERSION}",
     }
+    # The machine is different on every run, so a gate passed once says nothing.
+    EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"passthrough": "input"}
+    # A load measured without a stretch of time is the average since an
+    # arbitrary earlier call (psutil: the first such value means nothing).
+    CPU_SAMPLE_SECONDS = 0.5
+    DEFAULT_CHECK_INTERVAL_SECONDS = 5
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -169,11 +349,30 @@ class ResourceMonitorNode(WorkflowEnhancementContract):
             },
             "optional": {
                 "min_free_memory_gb": ("FLOAT", {"default": 4.0, "min": 0.0}),
-                "min_free_disk_gb": ("FLOAT", {"default": 10.0, "min": 0.0}),
+                "min_free_disk_gb": (
+                    "FLOAT",
+                    {"default": 10.0, "min": 0.0, "description": "Free space on the disk that holds the workspace"},
+                ),
                 "max_cpu_percent": ("FLOAT", {"default": 95.0, "min": 0.0, "max": 100.0}),
                 "fail_on_insufficient": ("BOOLEAN", {"default": False}),
-                "check_interval_seconds": ("INT", {"default": 0, "min": 0}),
-                "max_wait_seconds": ("INT", {"default": 0, "min": 0}),
+                "check_interval_seconds": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "description": (
+                            "Seconds between checks while waiting up to max_wait_seconds; 0 checks every 5 seconds"
+                        ),
+                    },
+                ),
+                "max_wait_seconds": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "description": "Longest time to wait for the resources to become free; 0 checks once",
+                    },
+                ),
             },
             "hidden": {
                 "context": ("CONTEXT", {}),
@@ -190,15 +389,18 @@ class ResourceMonitorNode(WorkflowEnhancementContract):
         check_interval = max(0, int(kwargs.get("check_interval_seconds", 0) or 0))
         max_wait = max(0, int(kwargs.get("max_wait_seconds", 0) or 0))
 
+        workspace_dir = getattr(context, "workspace_dir", None)
+        where = {"workspace": Path(workspace_dir)} if workspace_dir else {}
+
         started = time.monotonic()
-        stats = self._get_resource_stats()
+        stats = await asyncio.to_thread(self._get_resource_stats, **where)
         resources_ok = self._check_resources(stats, min_mem, min_disk, max_cpu)
-        while not resources_ok and check_interval > 0 and max_wait > 0 and (time.monotonic() - started) < max_wait:
+        while not resources_ok and (time.monotonic() - started) < max_wait:
             cancel_event = getattr(context, "cancel_event", None)
             if cancel_event is not None and cancel_event.is_set():
                 break
-            await asyncio.sleep(min(check_interval, max_wait))
-            stats = self._get_resource_stats()
+            await asyncio.sleep(min(check_interval or self.DEFAULT_CHECK_INTERVAL_SECONDS, max_wait))
+            stats = await asyncio.to_thread(self._get_resource_stats, **where)
             resources_ok = self._check_resources(stats, min_mem, min_disk, max_cpu)
 
         stats = {
@@ -236,7 +438,7 @@ class ResourceMonitorNode(WorkflowEnhancementContract):
 
         return (data, resources_ok, _json_text(stats))
 
-    def _get_resource_stats(self) -> dict[str, Any]:
+    def _get_resource_stats(self, workspace: Path | None = None) -> dict[str, Any]:
         try:
             import psutil
         except ImportError as exc:
@@ -245,7 +447,9 @@ class ResourceMonitorNode(WorkflowEnhancementContract):
             ) from exc
 
         mem = psutil.virtual_memory()
-        disk = psutil.disk_usage("/")
+        # A workspace that is not made yet lies on the disk of the folder above it.
+        folders = (workspace, *workspace.parents) if workspace is not None else ()
+        disk = psutil.disk_usage(str(next((folder for folder in folders if folder.is_dir()), "/")))
         return {
             "free_memory_gb": round(mem.available / (1024**3), 3),
             "total_memory_gb": round(mem.total / (1024**3), 3),
@@ -253,7 +457,7 @@ class ResourceMonitorNode(WorkflowEnhancementContract):
             "free_disk_gb": round(disk.free / (1024**3), 3),
             "total_disk_gb": round(disk.total / (1024**3), 3),
             "disk_percent": disk.percent,
-            "cpu_percent": psutil.cpu_percent(interval=0.0),
+            "cpu_percent": psutil.cpu_percent(interval=self.CPU_SAMPLE_SECONDS),
             "cpu_count": psutil.cpu_count(),
         }
 
@@ -274,15 +478,32 @@ class DataValidatorNode(WorkflowEnhancementContract):
     CATEGORY = "workflow"
     DESCRIPTION = "Validate data quality, file format, required fields, record counts, and checksums"
     SEARCH_ALIASES = ["validate", "validator", "qc", "check", "verify", "sanity", "format"]
+    FILES_IN_TEXT = {"input": "path"}
     RETURN_TYPES = ("ANY", "BOOLEAN", "JSON", "FILE", "FASTQ")
     RETURN_NAMES = ("passthrough", "passed", "validation_report", "report_file", "validated_fastq")
     REQUIRES_EXTERNAL_TOOLS = False
+    FORMAT_BY_ENDING = {
+        ".fasta": "fasta", ".fa": "fasta", ".fna": "fasta", ".faa": "fasta", ".fas": "fasta", ".ffn": "fasta",
+        ".fastq": "fastq", ".fq": "fastq",
+        ".vcf": "vcf", ".bam": "bam", ".csv": "csv", ".tsv": "tsv", ".json": "json",
+        ".yaml": "yaml", ".yml": "yaml",
+    }
+    # Formats in which a list of texts may be the data itself, not a list of files.
+    DATA_FORMATS = frozenset({"json", "yaml"})
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "input": ("ANY", {"description": "File path or data value to validate"}),
+                "input": (
+                    "ANY",
+                    {
+                        "description": (
+                            "File path or data value to validate. Takes one link: to check several files, join them "
+                            "with a Merge node first. Every file of a list is opened, and one bad file fails the check"
+                        ),
+                    },
+                ),
             },
             "optional": {
                 "expected_format": (
@@ -291,8 +512,24 @@ class DataValidatorNode(WorkflowEnhancementContract):
                 ),
                 "min_size_bytes": ("INT", {"default": 0, "min": 0}),
                 "max_size_bytes": ("INT", {"default": 0, "min": 0}),
-                "required_fields": ("STRING", {"default": "", "description": "Comma-separated required fields"}),
-                "min_records": ("INT", {"default": 0, "min": 0}),
+                "required_fields": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": "Comma-separated required fields; csv, tsv, json and yaml only",
+                    },
+                ),
+                "min_records": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "description": (
+                            "Smallest number of records the file must hold: sequences, variants, table rows or "
+                            "lines of text. Formats without records, such as bam and directory, cannot be checked"
+                        ),
+                    },
+                ),
                 "checksum_expected": ("STRING", {"default": "", "description": "Expected SHA-256 checksum"}),
                 "fail_on_error": ("BOOLEAN", {"default": True}),
             },
@@ -320,12 +557,13 @@ class DataValidatorNode(WorkflowEnhancementContract):
             "errors": [],
         }
         passed = True
+        files = self._listed_files(data, expected_format)
         if data == []:
             report["errors"].append("No input data provided")
             passed = False
-        elif self._is_path_list(data, expected_format):
+        elif files is not None:
             passed = self._validate_path_list(
-                [Path(str(item)) for item in data],
+                files,
                 expected_format,
                 report,
                 min_size,
@@ -333,14 +571,15 @@ class DataValidatorNode(WorkflowEnhancementContract):
                 required_fields,
             )
             if passed and min_records > 0:
-                records = self._record_count(report)
-                if records < min_records:
-                    report["errors"].append(f"Too few records: {records} (min: {min_records})")
-                    passed = False
+                passed = self._check_min_records(report, min_records, expected_format)
             if passed and checksum_expected:
                 report["errors"].append("Checksum validation is not supported for multiple inputs")
                 passed = False
         else:
+            if self._is_list_of_texts(data):
+                as_data = "No entry of the list is the name of a file: the list itself was checked, as data"
+                report["warnings"].append(as_data)
+                _ctx_log(context, "warning", as_data)
             path = self._materialize_input(data, context)
             if path is None:
                 report["errors"].append("No input data provided")
@@ -350,10 +589,7 @@ class DataValidatorNode(WorkflowEnhancementContract):
                 if passed and checksum_expected:
                     passed = self._verify_checksum(path, checksum_expected, report)
                 if passed and min_records > 0:
-                    records = self._record_count(report)
-                    if records < min_records:
-                        report["errors"].append(f"Too few records: {records} (min: {min_records})")
-                        passed = False
+                    passed = self._check_min_records(report, min_records, expected_format)
                 if passed and required_fields:
                     passed = self._check_required_fields(path, expected_format, required_fields, report)
 
@@ -381,20 +617,77 @@ class DataValidatorNode(WorkflowEnhancementContract):
 
         return (data, passed, _json_text(report), report_file, validated_fastq)
 
-    @staticmethod
-    def _is_path_list(data: Any, expected_format: str) -> bool:
-        path_formats = {"auto", "fasta", "fastq", "vcf", "bam", "csv", "tsv", "text", "directory"}
-        return (
-            expected_format in path_formats
-            and isinstance(data, (list, tuple))
-            and bool(data)
-            and all(isinstance(item, (str, Path)) for item in data)
-        )
+    @classmethod
+    def IS_CHANGED(cls, inputs: dict[str, Any]) -> Any:
+        """Something to tell a key by only for a list whose files older results passed without opening them."""
+        data = inputs.get("input")
+        expected_format = str(inputs.get("expected_format", "auto") or "auto").lower()
+        if cls._listed_files(data, expected_format) is None:
+            return None
+        always_opened = expected_format not in cls.DATA_FORMATS and cls._is_list_of_texts(data)
+        return None if always_opened else "every file opened"
 
     @staticmethod
-    def _record_count(report: dict[str, Any]) -> int:
+    def _is_list_of_texts(data: Any) -> bool:
+        return isinstance(data, (list, tuple)) and bool(data) and all(isinstance(item, (str, Path)) for item in data)
+
+    @classmethod
+    def _listed_files(cls, data: Any, expected_format: str) -> list[Any] | None:
+        """The entries of a list, also one of lists, that holds files; None for anything else, which is checked as data.
+
+        A list of texts holds files. In the formats of DATA_FORMATS it may be
+        the data itself, and so may a list with other values among the texts:
+        there one of the texts has to be a file, or be named like one.
+        """
+        if not isinstance(data, (list, tuple)):
+            return None
+        entries: list[Any] = []
+        pending = list(reversed(data))
+        while pending:
+            entry = pending.pop()
+            if isinstance(entry, (list, tuple)):
+                pending.extend(reversed(entry))
+            else:
+                entries.append(entry)
+        if cls._is_list_of_texts(entries) and expected_format not in cls.DATA_FORMATS:
+            return entries
+        named = any(cls._is_named_like_a_file(str(entry)) for entry in entries if isinstance(entry, (str, Path)))
+        return entries if named else None
+
+    @classmethod
+    def _is_named_like_a_file(cls, text: str) -> bool:
+        return (
+            PurePosixPath(text).is_absolute()
+            or PureWindowsPath(text).is_absolute()
+            or cls._ending(Path(text)) in cls.FORMAT_BY_ENDING
+            or os.path.isfile(text)
+        )
+
+    @classmethod
+    def _check_min_records(cls, report: dict[str, Any], min_records: int, expected_format: str) -> bool:
+        records = cls._record_count(report)
+        if records is None:
+            checks = report["checks"]
+            found = [entry["checks"].get("detected_format", expected_format) for entry in checks.get("files", ())]
+            fmt = ", ".join(sorted(set(found))) or checks.get("detected_format", expected_format)
+            report["errors"].append(f"min_records cannot be checked for {fmt}: it has no record count")
+            return False
+        if records < min_records:
+            report["errors"].append(f"Too few records: {records} (min: {min_records})")
+            return False
+        return True
+
+    @classmethod
+    def _record_count(cls, report: dict[str, Any]) -> int | None:
+        """The number of records the format counts, of all files together for a list, or None when it counts none."""
         checks = report.get("checks", {})
-        return int(checks.get("record_count", checks.get("row_count", checks.get("variant_count", 0))) or 0)
+        if "files" in checks:
+            counted = [count for entry in checks["files"] if (count := cls._record_count(entry)) is not None]
+            return sum(counted) if counted else None
+        for key in ("record_count", "row_count", "variant_count", "line_count"):
+            if key in checks:
+                return int(checks[key] or 0)
+        return None
 
     def _materialize_input(self, data: Any, context: Any) -> Path | None:
         if data is None:
@@ -412,7 +705,7 @@ class DataValidatorNode(WorkflowEnhancementContract):
 
     def _validate_path_list(
         self,
-        paths: list[Path],
+        entries: list[Any],
         expected_format: str,
         report: dict[str, Any],
         min_size: int,
@@ -422,16 +715,20 @@ class DataValidatorNode(WorkflowEnhancementContract):
         file_reports: list[dict[str, Any]] = []
         passed = True
         total_size = 0
-        total_records = 0
 
-        for index, path in enumerate(paths, start=1):
+        for index, entry in enumerate(entries, start=1):
+            path = Path(str(entry))
             file_report: dict[str, Any] = {
                 "input": str(path),
                 "checks": {},
                 "warnings": [],
                 "errors": [],
             }
-            file_passed = self._validate_path(path, expected_format, file_report, min_size, max_size)
+            if isinstance(entry, (str, Path)):
+                file_passed = self._validate_path(path, expected_format, file_report, min_size, max_size)
+            else:
+                file_report["errors"].append("This entry of the list is not a file")
+                file_passed = False
             if file_passed and required_fields:
                 file_passed = self._check_required_fields(path, expected_format, required_fields, file_report)
 
@@ -442,13 +739,12 @@ class DataValidatorNode(WorkflowEnhancementContract):
             report["warnings"].extend(f"Input {index} ({path}): {warning}" for warning in file_report["warnings"])
 
             total_size += int(file_report["checks"].get("file_size_bytes", 0) or 0)
-            total_records += self._record_count(file_report)
             file_reports.append(file_report)
 
-        report["checks"]["file_count"] = len(paths)
+        report["checks"]["file_count"] = len(entries)
         report["checks"]["total_size_bytes"] = total_size
-        report["checks"]["record_count"] = total_records
         report["checks"]["files"] = file_reports
+        report["checks"]["record_count"] = self._record_count(report) or 0
         return passed
 
     def _validate_path(
@@ -491,30 +787,26 @@ class DataValidatorNode(WorkflowEnhancementContract):
             "yaml": self._validate_yaml,
             "text": self._validate_text,
         }.get(fmt, self._validate_text)
-        return validator(path, report)
+        try:
+            return validator(path, report)
+        except (EOFError, OSError, RecursionError, zlib.error) as exc:
+            # A packed file that was cut off or damaged, or data nested too deep to read.
+            report["errors"].append(f"The file cannot be read: {exc}")
+            return False
 
-    @staticmethod
-    def _detect_format(path: Path, expected_format: str) -> str:
+    @classmethod
+    def _detect_format(cls, path: Path, expected_format: str) -> str:
         if expected_format != "auto":
             return expected_format
+        return cls.FORMAT_BY_ENDING.get(cls._ending(path), "text")
+
+    @staticmethod
+    def _ending(path: Path) -> str:
+        """The last ending of the name, the one under it for a packed file."""
         suffixes = [suffix.lower() for suffix in path.suffixes]
-        if ".fasta" in suffixes or ".fa" in suffixes or ".fna" in suffixes:
-            return "fasta"
-        if ".fastq" in suffixes or ".fq" in suffixes:
-            return "fastq"
-        if ".vcf" in suffixes:
-            return "vcf"
-        if ".bam" in suffixes:
-            return "bam"
-        if ".csv" in suffixes:
-            return "csv"
-        if ".tsv" in suffixes:
-            return "tsv"
-        if ".json" in suffixes:
-            return "json"
-        if ".yaml" in suffixes or ".yml" in suffixes:
-            return "yaml"
-        return "text"
+        if suffixes and suffixes[-1] in {".gz", ".bgz"}:
+            suffixes.pop()
+        return suffixes[-1] if suffixes else ""
 
     def _validate_directory(
         self,
@@ -555,10 +847,12 @@ class DataValidatorNode(WorkflowEnhancementContract):
         return True
 
     @staticmethod
-    def _open_text(path: Path) -> Any:
-        if path.suffix.lower() == ".gz":
-            return gzip.open(path, "rt", encoding="utf-8", errors="replace")
-        return path.open("r", encoding="utf-8", errors="replace")
+    def _open_text(path: Path, newline: str | None = None) -> Any:
+        # A .bgz file is gzip too, and the format is derived from the suffix
+        # under it, so it has to be unpacked like a .gz one.
+        if path.suffix.lower() in {".gz", ".bgz"}:
+            return gzip.open(path, "rt", encoding="utf-8", errors="replace", newline=newline)
+        return path.open("r", encoding="utf-8", errors="replace", newline=newline)
 
     @classmethod
     def _read_text_lines(cls, path: Path) -> list[str]:
@@ -569,11 +863,19 @@ class DataValidatorNode(WorkflowEnhancementContract):
         records = 0
         saw_sequence = False
         try:
-            for line in self._read_text_lines(path):
+            for number, line in enumerate(self._read_text_lines(path), start=1):
+                if number == 1:
+                    line = line.removeprefix("\ufeff")
                 if line.startswith(">"):
+                    if records and not saw_sequence:
+                        report["errors"].append(f"FASTA: record {records} has no sequence")
+                        return False
                     records += 1
                     saw_sequence = False
-                elif line.strip():
+                elif line.strip() and not line.startswith(";"):
+                    if not records:
+                        report["errors"].append(f"FASTA: line {number} comes before the first '>' header")
+                        return False
                     saw_sequence = True
             if records == 0 or not saw_sequence:
                 report["errors"].append("FASTA: missing header or sequence")
@@ -628,13 +930,21 @@ class DataValidatorNode(WorkflowEnhancementContract):
     def _validate_vcf(self, path: Path, report: dict[str, Any]) -> bool:
         header_lines = 0
         variant_count = 0
+        first_line = ""
+        column_header = False
         for line in self._read_text_lines(path):
+            if not first_line and line.strip():
+                first_line = line
             if line.startswith("#"):
                 header_lines += 1
+                column_header = column_header or line.startswith("#CHROM")
             elif line.strip():
                 variant_count += 1
-        if header_lines == 0:
-            report["errors"].append("VCF: no header lines found")
+        if not first_line.startswith("##fileformat=VCF"):
+            report["errors"].append("VCF: the file must start with a ##fileformat=VCFv4.x line")
+            return False
+        if not column_header:
+            report["errors"].append("VCF: the #CHROM column header line is missing")
             return False
         report["checks"]["header_lines"] = header_lines
         report["checks"]["variant_count"] = variant_count
@@ -647,9 +957,19 @@ class DataValidatorNode(WorkflowEnhancementContract):
         if magic == b"BAM\1":
             report["checks"]["bam_container"] = "uncompressed"
         elif magic.startswith(b"\x1f\x8b"):
+            try:
+                with gzip.open(path, "rb") as handle:
+                    inner = handle.read(4)
+            except OSError as exc:
+                report["errors"].append(f"BAM validation error: {exc}")
+                return False
+            if inner != b"BAM\1":
+                report["errors"].append("BAM: the compressed file does not start with a BAM header")
+                return False
             report["checks"]["bam_container"] = "bgzf_or_gzip"
         else:
-            report["warnings"].append("BAM: file does not start with recognized BAM or BGZF magic; cannot deeply validate here")
+            report["errors"].append("BAM: file does not start with BAM or BGZF magic")
+            return False
         report["checks"]["format_valid"] = True
         return True
 
@@ -661,9 +981,9 @@ class DataValidatorNode(WorkflowEnhancementContract):
 
     def _validate_delimited(self, path: Path, report: dict[str, Any], *, delimiter: str, label: str) -> bool:
         try:
-            with path.open(newline="", encoding="utf-8", errors="replace") as handle:
+            with self._open_text(path, newline="") as handle:
                 rows = list(csv.reader(handle, delimiter=delimiter))
-        except csv.Error as exc:
+        except (csv.Error, OSError) as exc:
             report["errors"].append(f"{label}: {exc}")
             return False
         if not rows:
@@ -676,8 +996,9 @@ class DataValidatorNode(WorkflowEnhancementContract):
 
     def _validate_json(self, path: Path, report: dict[str, Any]) -> bool:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
+            with self._open_text(path) as handle:
+                data = json.loads(handle.read())
+        except (json.JSONDecodeError, OSError) as exc:
             report["errors"].append(f"JSON validation error: {exc}")
             return False
         if isinstance(data, list):
@@ -690,7 +1011,8 @@ class DataValidatorNode(WorkflowEnhancementContract):
     def _validate_yaml(self, path: Path, report: dict[str, Any]) -> bool:
         import yaml
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            with self._open_text(path) as handle:
+                data = yaml.safe_load(handle.read())
         except Exception as exc:
             report["errors"].append(f"YAML validation error: {exc}")
             return False
@@ -727,18 +1049,27 @@ class DataValidatorNode(WorkflowEnhancementContract):
         fields: set[str] = set()
         if fmt in {"csv", "tsv"}:
             delimiter = "\t" if fmt == "tsv" else ","
-            with path.open(newline="", encoding="utf-8", errors="replace") as handle:
+            with self._open_text(path, newline="") as handle:
                 rows = csv.reader(handle, delimiter=delimiter)
                 fields = set(next(rows, []))
-        elif fmt == "json":
-            data = json.loads(path.read_text(encoding="utf-8"))
+        elif fmt in {"json", "yaml"}:
+            with self._open_text(path) as handle:
+                text = handle.read()
+            if fmt == "json":
+                data = json.loads(text)
+            else:
+                import yaml
+
+                data = yaml.safe_load(text)
             if isinstance(data, dict):
                 fields = set(data.keys())
             elif isinstance(data, list) and data and isinstance(data[0], dict):
                 fields = set(data[0].keys())
         else:
-            report["warnings"].append(f"Required fields are not supported for {fmt}")
-            return True
+            report["errors"].append(
+                f"Required fields can only be checked for csv, tsv, json and yaml, not for {fmt}"
+            )
+            return False
 
         missing = [field for field in required_fields if field not in fields]
         if missing:
@@ -754,11 +1085,31 @@ class ProvenanceNode(WorkflowEnhancementContract):
     LEGACY_NODE_ID = "provenance"
     DISPLAY_NAME = "Provenance"
     CATEGORY = "workflow"
-    DESCRIPTION = "Capture provenance metadata for reproducibility, including tool versions, parameters, inputs, and environment"
+    DESCRIPTION = (
+        "Write a record of the data passed through, the time and the machine, with the tool name, version and "
+        "command you type in. It does not collect the versions or settings of other steps"
+    )
     SEARCH_ALIASES = ["provenance", "metadata", "reproducibility", "audit", "trace", "lineage", "cwl"]
     RETURN_TYPES = ("ANY", "JSON", "FILE")
     RETURN_NAMES = ("passthrough", "provenance_record", "provenance_file")
     REQUIRES_EXTERNAL_TOOLS = False
+    # A record replayed from an earlier run names that run, its time and its machine.
+    EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"passthrough": "input"}
+    # PROV terms by name; what PROV has no term for is BioNodulo's own.
+    W3C_CONTEXT: dict[str, Any] = {
+        "@version": 1.1,
+        "@vocab": "http://www.w3.org/ns/prov#",
+        "xsd": "http://www.w3.org/2001/XMLSchema#",
+        "startedAtTime": {"@id": "http://www.w3.org/ns/prov#startedAtTime", "@type": "xsd:dateTime"},
+        "endedAtTime": {"@id": "http://www.w3.org/ns/prov#endedAtTime", "@type": "xsd:dateTime"},
+        "value": {"@id": "http://www.w3.org/ns/prov#value", "@type": "@json"},
+        "name": "http://www.w3.org/2000/01/rdf-schema#label",
+        "version": "urn:bionodulo:term:version",
+        "parameters": {"@id": "urn:bionodulo:term:parameters", "@type": "@json"},
+        "custom_metadata": {"@id": "urn:bionodulo:term:customMetadata", "@type": "@json"},
+        "system": {"@id": "urn:bionodulo:term:system", "@type": "@json"},
+    }
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -767,13 +1118,25 @@ class ProvenanceNode(WorkflowEnhancementContract):
                 "input": ("ANY", {"description": "Data or artifact reference to pass through and record"}),
             },
             "optional": {
-                "tool_name": ("STRING", {"default": "", "description": "Tool or workflow step name"}),
+                "tool_name": (
+                    "STRING",
+                    {"default": "", "description": "Tool or workflow step name; recorded as unknown when empty"},
+                ),
                 "tool_version": ("STRING", {"default": "", "description": "Tool version"}),
                 "tool_command": ("STRING", {"default": "", "multiline": True, "description": "Command or invocation"}),
                 "description": ("STRING", {"default": "", "multiline": True, "description": "Human-readable provenance note"}),
                 "custom_metadata": ("JSON", {"default": "{}", "multiline": True}),
                 "include_system_info": ("BOOLEAN", {"default": True}),
-                "standard": (["w3c", "cwlprov", "native"], {"default": "w3c"}),
+                "standard": (
+                    ["w3c", "cwlprov", "native"],
+                    {
+                        "default": "w3c",
+                        "description": (
+                            "Shape of the JSON record: w3c uses W3C PROV terms; cwlprov and native are BioNodulo's "
+                            "own shapes (cwlprov is not a CWLProv research object)"
+                        ),
+                    },
+                ),
                 "timestamp": (
                     "STRING",
                     {
@@ -816,6 +1179,8 @@ class ProvenanceNode(WorkflowEnhancementContract):
             record = self._build_native_record(data, params, context, custom, system_info)
         else:
             raise ValueError(f"Unsupported provenance standard: {standard}")
+        if system_info and standard != "native":
+            record["system"] = system_info
 
         provenance_file = ""
         if context is not None:
@@ -840,7 +1205,7 @@ class ProvenanceNode(WorkflowEnhancementContract):
         merged = dict(context_params) if isinstance(context_params, dict) else {}
         merged.update(
             {
-                "tool_name": str(kwargs.get("tool_name", "") or getattr(context, "node_type", "") or ""),
+                "tool_name": str(kwargs.get("tool_name", "") or ""),
                 "tool_version": str(kwargs.get("tool_version", "") or ""),
                 "tool_command": str(kwargs.get("tool_command", "") or ""),
                 "description": str(kwargs.get("description", "") or ""),
@@ -900,14 +1265,14 @@ class ProvenanceNode(WorkflowEnhancementContract):
         node_id = getattr(context, "node_id", self.NODE_ID)
         tool_name = params.get("tool_name") or "unknown"
         return {
-            "@context": "https://www.w3.org/ns/prov.jsonld",
+            "@context": self.W3C_CONTEXT,
             "@type": "Activity",
             "@id": f"urn:bionodulo:activity:{node_id}",
             "startedAtTime": params.get("_timestamp"),
             "endedAtTime": params.get("_timestamp"),
             "wasAssociatedWith": {
                 "@type": "Agent",
-                "@id": f"urn:bionodulo:agent:{tool_name}",
+                "@id": f"urn:bionodulo:agent:{quote(tool_name, safe='')}",
                 "name": tool_name,
                 "version": params.get("tool_version", ""),
             },
@@ -989,9 +1354,11 @@ class CompareResultsNode(WorkflowEnhancementContract):
     CATEGORY = "workflow"
     DESCRIPTION = "Compare outputs from two branches. Diff, checksum, or statistical comparison. Generate comparison report."
     SEARCH_ALIASES = ["compare", "diff", "checksum", "validate", "benchmark", "test"]
+    FILES_IN_TEXT = {"result_a": "path", "result_b": "path"}
     RETURN_TYPES = ("JSON", "BOOLEAN", "FILE")
     RETURN_NAMES = ("comparison_report", "match", "diff_file")
     REQUIRES_EXTERNAL_TOOLS = False
+    CACHE_VERSION = "1.0.0-content"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1001,10 +1368,25 @@ class CompareResultsNode(WorkflowEnhancementContract):
                 "result_b": ("ANY", {}),
             },
             "optional": {
-                "comparison_method": (["checksum", "diff", "exact", "size", "statistical"], {"default": "checksum"}),
+                "comparison_method": (
+                    ["checksum", "diff", "exact", "size", "statistical"],
+                    {
+                        "default": "checksum",
+                        "description": (
+                            "checksum, diff, exact and size read the contents of files and folders. statistical "
+                            "compares numbers, lists of numbers or named numbers, also as JSON text or a JSON file"
+                        ),
+                    },
+                ),
                 "tolerance": ("FLOAT", {"default": 0.0, "min": 0.0}),
                 "output_format": (["json", "html", "txt"], {"default": "json"}),
-                "ignore_patterns": ("STRING", {"default": ""}),
+                "ignore_patterns": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": "Comma-separated patterns of lines to leave out; used by diff only",
+                    },
+                ),
             },
             "hidden": {
                 "context": ("CONTEXT", {}),
@@ -1020,13 +1402,17 @@ class CompareResultsNode(WorkflowEnhancementContract):
         output_format = str(kwargs.get("output_format", "json") or "json").lower()
         ignore_patterns = self._parse_ignore_patterns(kwargs.get("ignore_patterns", ""))
 
+        for name, value in (("result_a", result_a), ("result_b", result_b)):
+            self._check_paths_exist(name, value)
+
         report: dict[str, Any] = {
             "comparison_method": method,
             "result_a_type": type(result_a).__name__,
             "result_b_type": type(result_b).__name__,
             "tolerance": tolerance,
-            "ignored_patterns": ignore_patterns,
         }
+        if method == "diff":
+            report["ignored_patterns"] = ignore_patterns
         diff_content = ""
 
         if method == "checksum":
@@ -1035,7 +1421,7 @@ class CompareResultsNode(WorkflowEnhancementContract):
             match = checksum_a == checksum_b
             report.update({"checksum_a": checksum_a, "checksum_b": checksum_b, "match": match})
         elif method == "exact":
-            match = result_a == result_b
+            match = self._content(result_a) == self._content(result_b)
             report["match"] = match
         elif method == "diff":
             diff_content = self._diff_results(result_a, result_b, ignore_patterns)
@@ -1072,9 +1458,29 @@ class CompareResultsNode(WorkflowEnhancementContract):
         path = self._existing_path(value)
         if path is not None:
             return path.read_bytes()
+        value = self._content(value)
         if isinstance(value, (dict, list, tuple)):
             return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
         return str(value).encode("utf-8")
+
+    @staticmethod
+    def _content(value: Any) -> Any:
+        """*value* with every file and folder it names replaced by a SHA-256 of what is in it."""
+        from bionodulo.execution.cache import CacheStore
+
+        return CacheStore.normalize_paths({"result": value}, "strong")["result"]
+
+    @classmethod
+    def _check_paths_exist(cls, name: str, value: Any) -> None:
+        """Refuse a full path that names nothing: comparing it as text would say nothing about the files."""
+        if isinstance(value, dict):
+            value = list(value.values())
+        if isinstance(value, (list, tuple)):
+            for item in value:
+                cls._check_paths_exist(name, item)
+        elif isinstance(value, str) and len(value) < 4096 and "\n" not in value and os.path.isabs(value):
+            if not os.path.exists(value):
+                raise ValueError(f"Input '{name}' names a file or folder that does not exist: {value}")
 
     @staticmethod
     def _existing_path(value: Any) -> Path | None:
@@ -1085,6 +1491,23 @@ class CompareResultsNode(WorkflowEnhancementContract):
             return path if path.exists() and path.is_file() else None
         except OSError:
             return None
+
+    @staticmethod
+    def _folder_files(value: Any) -> list[tuple[str, Path]] | None:
+        """The files of the folder *value* names, by their place in it, or None when it names no folder."""
+        if not isinstance(value, str) or CompareResultsNode._content(value) == value:
+            return None
+        root = Path(value)
+        if not root.is_dir():
+            return None
+        return sorted(
+            (path.relative_to(root).as_posix(), path)
+            for path in root.rglob("*")
+            # A run writes its workflow beside each result; that file is not part of the result.
+            if path.is_file() and not (
+                path.name.endswith(SIDECAR_ENDING) and path.with_name(path.name.removesuffix(SIDECAR_ENDING)).exists()
+            )
+        )
 
     def _diff_results(self, result_a: Any, result_b: Any, ignore_patterns: list[str]) -> str:
         lines_a = self._lines_for_diff(result_a)
@@ -1104,6 +1527,21 @@ class CompareResultsNode(WorkflowEnhancementContract):
                 return path.read_text(encoding="utf-8").splitlines()
             except UnicodeDecodeError:
                 return [path.read_bytes().hex()]
+        files = CompareResultsNode._folder_files(value)
+        if files is not None:
+            return [
+                line
+                for name, file in files
+                for line in (f"== {name} ==", *CompareResultsNode._lines_for_diff(str(file)))
+            ]
+        if isinstance(value, (list, tuple)) and CompareResultsNode._content(value) != value:
+            return [
+                line
+                for number, item in enumerate(value, start=1)
+                for line in (f"== item {number} ==", *CompareResultsNode._lines_for_diff(item))
+            ]
+        if isinstance(value, dict):
+            value = CompareResultsNode._content(value)
         if isinstance(value, (dict, list, tuple)):
             return json.dumps(value, indent=2, sort_keys=True, default=str).splitlines()
         return str(value).splitlines()
@@ -1112,11 +1550,26 @@ class CompareResultsNode(WorkflowEnhancementContract):
         path = self._existing_path(value)
         if path is not None:
             return path.stat().st_size
+        files = self._folder_files(value)
+        if files is not None:
+            return sum(file.stat().st_size for _name, file in files)
+        if isinstance(value, (dict, list, tuple)) and self._content(value) != value:
+            return sum(self._size_of(item) for item in (value.values() if isinstance(value, dict) else value))
         return len(self._canonical_bytes(value))
 
     def _statistical_compare(self, result_a: Any, result_b: Any, tolerance: float, report: dict[str, Any]) -> bool:
-        values_a = self._numeric_values(result_a)
-        values_b = self._numeric_values(result_b)
+        values_a = self._numeric_values("result_a", result_a)
+        values_b = self._numeric_values("result_b", result_b)
+        if isinstance(values_a, dict) or isinstance(values_b, dict):
+            keys_a = set(values_a) if isinstance(values_a, dict) else set()
+            keys_b = set(values_b) if isinstance(values_b, dict) else set()
+            if not (isinstance(values_a, dict) and isinstance(values_b, dict)) or keys_a != keys_b:
+                only_a, only_b = sorted(keys_a - keys_b), sorted(keys_b - keys_a)
+                mismatch = f"names only in result_a: {only_a}; only in result_b: {only_b}"
+                report.update({"match": False, "shape_mismatch": mismatch})
+                return False
+            names = sorted(keys_a)
+            values_a, values_b = [values_a[name] for name in names], [values_b[name] for name in names]
         if len(values_a) != len(values_b):
             report.update({"match": False, "shape_mismatch": f"{len(values_a)} vs {len(values_b)}"})
             return False
@@ -1137,13 +1590,28 @@ class CompareResultsNode(WorkflowEnhancementContract):
         )
         return match
 
-    @staticmethod
-    def _numeric_values(value: Any) -> list[float]:
-        if isinstance(value, dict):
-            value = list(value.values())
-        if isinstance(value, (list, tuple)):
-            return [float(item) for item in value]
-        return [float(value)]
+    @classmethod
+    def _numeric_values(cls, name: str, value: Any) -> list[float] | dict[str, float]:
+        """The numbers of one side: a list, or named numbers. A string is JSON text, a number or a file of either."""
+        shown = str(value)[:200]
+        try:
+            if isinstance(value, (str, Path)):
+                path = cls._existing_path(value)
+                text = path.read_text(encoding="utf-8") if path is not None else str(value)
+                try:
+                    value = json.loads(text)
+                except json.JSONDecodeError:
+                    value = float(text)
+            if isinstance(value, dict):
+                return {str(key): float(item) for key, item in value.items()}
+            if isinstance(value, (list, tuple)):
+                return [float(item) for item in value]
+            return [float(value)]
+        except (ValueError, TypeError) as exc:
+            raise ValueError(
+                f"Input '{name}' holds no numbers to compare statistically (a number, a list of numbers or "
+                f"named numbers): {shown!r}"
+            ) from exc
 
     def _write_artifact(self, context: Any, output_format: str, report: dict[str, Any], diff_content: str) -> str:
         if context is None:
@@ -1157,11 +1625,12 @@ class CompareResultsNode(WorkflowEnhancementContract):
             path = output_dir / "comparison_report.txt"
             path.write_text(self._format_text_report(report, diff_content), encoding="utf-8")
             return str(path)
+        path = output_dir / "comparison_report.json"
+        path.write_text(_json_text(report), encoding="utf-8")
         if diff_content:
             path = output_dir / "diff.txt"
             path.write_text(diff_content, encoding="utf-8")
-            return str(path)
-        return ""
+        return str(path)
 
     @staticmethod
     def _format_text_report(report: dict[str, Any], diff_content: str) -> str:
@@ -1193,12 +1662,17 @@ class CheckpointNode(WorkflowEnhancementContract):
     LEGACY_NODE_ID = "checkpoint"
     DISPLAY_NAME = "Checkpoint"
     CATEGORY = "workflow"
-    DESCRIPTION = "Save workflow state snapshot. Persist intermediate results for resumable workflows."
+    DESCRIPTION = (
+        "Save the value at this point so that a run can be resumed from here. A file is saved as its path, not "
+        "as a copy, so it must still be there when you resume"
+    )
     SEARCH_ALIASES = ["checkpoint", "snapshot", "save", "resume", "persist", "state"]
     RETURN_TYPES = ("ANY", "FILE", "JSON")
     RETURN_NAMES = ("passthrough", "checkpoint_file", "checkpoint_info")
     REQUIRES_EXTERNAL_TOOLS = False
     EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"passthrough": "input"}
+    SAVES_CHECKPOINT = True
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1223,6 +1697,11 @@ class CheckpointNode(WorkflowEnhancementContract):
         compress = bool(kwargs.get("compression", True))
         checkpoint_name = self._checkpoint_name(kwargs.get("checkpoint_name", ""), context)
         checkpoint_dir = self._checkpoint_dir(context)
+        # The snapshot stays with the step that wrote it: in a folder shared by
+        # every run, another workflow's checkpoint of the same name would
+        # replace it, and resuming this run would read that workflow's data.
+        snapshot_dir = _node_output_dir(self, context) / "checkpoints" if context is not None else checkpoint_dir
+        snapshot_dir.mkdir(parents=True, exist_ok=True)
 
         timestamp = time.time()
         payload: dict[str, Any] = {
@@ -1234,9 +1713,14 @@ class CheckpointNode(WorkflowEnhancementContract):
         }
         if include_metadata and context is not None:
             payload["run_metadata"] = self._context_metadata(context)
+        made_from = getattr(context, "made_from", None)
+        if made_from is not None:
+            # Kept with the metadata left out too: without it nobody can tell
+            # later whether this value is still the right one.
+            payload["made_from"] = made_from()
 
         suffix = ".json.gz" if compress else ".json"
-        checkpoint_path = (checkpoint_dir / f"{checkpoint_name}{suffix}").resolve()
+        checkpoint_path = (snapshot_dir / f"{checkpoint_name}{suffix}").resolve()
         json_bytes = json.dumps(payload, indent=2, sort_keys=True, default=str).encode("utf-8")
         if compress:
             checkpoint_path.write_bytes(gzip.compress(json_bytes))
@@ -1302,12 +1786,13 @@ class CheckpointNode(WorkflowEnhancementContract):
         }
         workflow_metadata = getattr(context, "run_metadata", None)
         if isinstance(workflow_metadata, dict) and workflow_metadata:
-            metadata["workflow"] = json.loads(json.dumps(workflow_metadata, sort_keys=True, default=str))
+            typed = getattr(context, "typed", None)
+            shown = redact_tree(workflow_metadata) if typed is None else typed.without_them(workflow_metadata)
+            metadata["workflow"] = json.loads(json.dumps(shown, sort_keys=True, default=str))
         return metadata
 
     def _update_checkpoint_manifest(self, checkpoint_dir: Path, checkpoint_info: dict[str, Any], context: Any) -> Path:
         manifest_path = checkpoint_dir / "checkpoint_manifest.json"
-        manifest = self._read_checkpoint_manifest(manifest_path)
         entry = {
             "checkpoint_name": checkpoint_info["checkpoint_name"],
             "checkpoint_path": checkpoint_info["checkpoint_path"],
@@ -1319,16 +1804,48 @@ class CheckpointNode(WorkflowEnhancementContract):
             "node_id": getattr(context, "node_id", self.NODE_ID),
             "node_type": getattr(context, "node_type", ""),
         }
+        run_metadata = getattr(context, "run_metadata", None)
+        subgraph_path = str(run_metadata.get("subgraph_path") or "") if isinstance(run_metadata, dict) else ""
+        if subgraph_path:
+            entry["subgraph_path"] = subgraph_path
         for key in ("resume_manifest_supported", "resume_supported", "note"):
             if key in checkpoint_info:
                 entry[key] = checkpoint_info[key]
-        manifest["updated_at"] = checkpoint_info["timestamp"]
-        manifest["updated_at_iso"] = checkpoint_info["timestamp_iso"]
-        manifest.setdefault("checkpoints", {})[entry["checkpoint_path"]] = entry
-        manifest.setdefault("latest_by_name", {})[entry["checkpoint_name"]] = entry
-        manifest.setdefault("latest_by_run_node", {})[self._run_node_key(entry["run_id"], entry["node_id"])] = entry
-        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True, default=str), encoding="utf-8")
+        # Branches of a run finish side by side in threads of their own, and
+        # every run of the workspace shares this file.
+        with _CHECKPOINT_MANIFEST_LOCK:
+            manifest = self._read_checkpoint_manifest(manifest_path)
+            manifest["updated_at"] = checkpoint_info["timestamp"]
+            manifest["updated_at_iso"] = checkpoint_info["timestamp_iso"]
+            manifest.setdefault("checkpoints", {})[entry["checkpoint_path"]] = entry
+            self._record_latest(manifest.setdefault("latest_by_name", {}), entry["checkpoint_name"], entry)
+            self._record_latest(
+                manifest.setdefault("latest_by_run_node", {}),
+                self._run_node_key(entry["run_id"], entry["node_id"]),
+                entry,
+            )
+            _replace_shared_file(
+                manifest_path, json.dumps(manifest, indent=2, sort_keys=True, default=str).encode("utf-8")
+            )
         return manifest_path
+
+    @staticmethod
+    def _record_latest(latest: dict[str, Any], key: str, entry: dict[str, Any]) -> None:
+        """Make *entry* the latest one under *key*, unless it would hide an outer step's.
+
+        A step inside a subgraph may have the id or the checkpoint name of a
+        step outside it. A retry resumes from the outer one, so within a run an
+        inner entry never takes its place.
+        """
+        held = latest.get(key)
+        if (
+            entry.get("subgraph_path")
+            and isinstance(held, dict)
+            and held.get("run_id") == entry["run_id"]
+            and not held.get("subgraph_path")
+        ):
+            return
+        latest[key] = entry
 
     @staticmethod
     def _read_checkpoint_manifest(manifest_path: Path) -> dict[str, Any]:
@@ -1375,12 +1892,16 @@ class MemoizeNode(WorkflowEnhancementContract):
     LEGACY_NODE_ID = "memoize"
     DISPLAY_NAME = "Memoize"
     CATEGORY = "workflow"
-    DESCRIPTION = "Function memoization for expensive operations. Hash inputs, cache results, auto-invalidate on parameter changes."
+    DESCRIPTION = (
+        "Compute a hash of the input (contents of files included) and the salt, and record whether it was seen "
+        "before. It saves no work: the steps before it have already run and no step is skipped"
+    )
     SEARCH_ALIASES = ["memoize", "memo", "hash", "fingerprint", "dedup"]
     RETURN_TYPES = ("ANY", "STRING", "JSON")
     RETURN_NAMES = ("output", "hash", "memo_info")
     REQUIRES_EXTERNAL_TOOLS = False
     EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"output": "input"}
     SUPPORTED_ALGORITHMS = {"sha256", "md5", "blake2b"}
 
     @classmethod
@@ -1392,12 +1913,19 @@ class MemoizeNode(WorkflowEnhancementContract):
             "optional": {
                 "salt": ("STRING", {"default": "", "description": "Extra salt for hash, such as tool version or database version"}),
                 "hash_algorithm": (["sha256", "md5", "blake2b"], {"default": "sha256"}),
-                "cache_dir": ("STRING", {"default": "", "description": "Custom cache directory"}),
+                "cache_dir": ("STRING", {"default": "", "description": _CACHE_DIR_DESCRIPTION}),
             },
             "hidden": {
                 "context": ("CONTEXT", {}),
             },
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        return _cache_name_refusal(inputs) or True
 
     async def run(self, **kwargs: Any) -> tuple[Any, str, str]:
         context = kwargs.pop("context", None)
@@ -1406,12 +1934,15 @@ class MemoizeNode(WorkflowEnhancementContract):
         algorithm = str(kwargs.get("hash_algorithm", "sha256") or "sha256").lower()
         if algorithm not in self.SUPPORTED_ALGORITHMS:
             raise ValueError(f"Unsupported hash algorithm: {algorithm}")
+        refusal = _cache_name_refusal(kwargs)
+        if refusal is not None:
+            raise ValueError(refusal)
 
-        input_hash = self._compute_hash(data, salt, algorithm)
+        input_hash = await asyncio.to_thread(self._compute_hash, data, salt, algorithm)
         cache_key = f"memoize_{input_hash[:24]}"
         cache_dir = self._cache_dir(kwargs.get("cache_dir", ""), context)
 
-        from bionodulo.execution.cache import CacheStore
+        from bionodulo.execution.cache import CacheStore, files_of_result
 
         cache = CacheStore(cache_dir)
         try:
@@ -1425,14 +1956,15 @@ class MemoizeNode(WorkflowEnhancementContract):
             }
 
             cached_output = data
-            if cache.is_hit(cache_key):
-                marker = cache.read_marker(cache_key) or {}
-                outputs = marker.get("outputs", {}) if isinstance(marker, dict) else {}
+            marker, _why_not = await cache.find(cache_key)
+            if marker is not None:
+                outputs = marker.get("outputs", {})
                 cached_output = outputs.get("data", data)
                 memo_info.update({"status": "hit", "cached_at": marker.get("cached_at"), "cache_marker_found": True})
                 _ctx_log(context, "info", f"Memoize hit: hash={input_hash[:16]}...")
             else:
-                cache.write_marker(cache_key, outputs={"data": data, "hash": input_hash})
+                files = await asyncio.to_thread(files_of_result, {"data": data}, _runs_folder(context))
+                cache.write_marker(cache_key, outputs={"data": data, "hash": input_hash}, files=files)
                 memo_info.update({"status": "miss", "cached_at": None})
                 _ctx_log(context, "info", f"Memoize miss: stored hash={input_hash[:16]}...")
         finally:
@@ -1445,6 +1977,9 @@ class MemoizeNode(WorkflowEnhancementContract):
             "input": data,
             "salt": salt,
         }
+        contents = _file_contents(data)
+        if contents:
+            payload["contents"] = contents
         serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
         hasher = hashlib.new(algorithm)
         hasher.update(serialized.encode("utf-8"))
@@ -1453,13 +1988,15 @@ class MemoizeNode(WorkflowEnhancementContract):
     @staticmethod
     def _cache_dir(value: Any, context: Any) -> Path:
         custom = str(value or "").strip()
-        if custom:
-            base = Path(custom)
-        else:
-            workspace_dir = getattr(context, "workspace_dir", None) if context is not None else None
-            base = Path(workspace_dir) / "cache" if workspace_dir else Path("cache")
+        base = _named_cache_folder(context, custom) if custom else _app_cache_folder(context)
         base.mkdir(parents=True, exist_ok=True)
         return base
+
+
+# Steps that run other steps: those of a loop or Try/Catch are in the same
+# workflow, those of the others in a workflow with a record of its own.
+_BODY_STEPS = frozenset({"foreach", "while_loop", "parallel_for", "try_catch"})
+_INNER_WORKFLOW_STEPS = frozenset({"subgraph", "sub_workflow"})
 
 
 class CacheControlNode(WorkflowEnhancementContract):
@@ -1468,35 +2005,60 @@ class CacheControlNode(WorkflowEnhancementContract):
     LEGACY_NODE_ID = "cache_control"
     DISPLAY_NAME = "Cache Control"
     CATEGORY = "workflow"
-    DESCRIPTION = "Explicit cache control. Check cache first, execute downstream only on cache miss. Supports TTL and invalidation rules."
+    DESCRIPTION = (
+        "Skip the steps after this one when the same key was stored before by a run that finished without a "
+        "failed step; otherwise pass the data on and store the key. A run to a chosen step does not count, nor "
+        "one with a failure that a Try/Catch or a loop handled, or may have handled inside another loop or "
+        "Try/Catch. Supports a time limit and invalidation rules"
+    )
     SEARCH_ALIASES = ["cache", "ttl", "invalidate", "store", "memo", "skip"]
     RETURN_TYPES = ("ANY", "BOOLEAN", "JSON")
     RETURN_NAMES = ("output", "cache_hit", "cache_info")
     REQUIRES_EXTERNAL_TOOLS = False
     ROUTES_FLOW = True
     EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"output": "input"}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
                 "input": ("ANY", {"description": "Data to cache and pass through"}),
-                "cache_key": ("STRING", {"default": "", "description": "Explicit cache key; auto-hash when empty"}),
+                "cache_key": ("STRING", {"default": "", "may_be_empty": True, "description": "Explicit cache key; auto-hash when empty"}),
             },
             "optional": {
                 "ttl_seconds": ("INT", {"default": 0, "min": 0}),
                 "invalidate_on_change": ("STRING", {"default": ""}),
                 "force_refresh": ("BOOLEAN", {"default": False}),
-                "cache_scope": (["run", "global", "user"], {"default": "run"}),
-                "cache_dir": ("STRING", {"default": "", "description": "Custom cache directory"}),
+                "cache_scope": (
+                    ["run", "global", "user"],
+                    {
+                        "default": "run",
+                        "description": (
+                            "'run' keeps a key for this run only; 'global' for later runs too. 'user' works like "
+                            "'global': BioNodulo keeps no entries per person"
+                        ),
+                    },
+                ),
+                "cache_dir": ("STRING", {"default": "", "description": _CACHE_DIR_DESCRIPTION}),
             },
             "hidden": {
                 "context": ("CONTEXT", {}),
             },
         }
 
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        return _cache_name_refusal(inputs) or True
+
     async def run(self, **kwargs: Any) -> tuple[Any, bool, str]:
         context = kwargs.pop("context", None)
+        refusal = _cache_name_refusal(kwargs)
+        if refusal is not None:
+            raise ValueError(refusal)
         data = kwargs.get("input")
         explicit_key = str(kwargs.get("cache_key", "") or "")
         ttl_seconds = max(0, int(kwargs.get("ttl_seconds", 0) or 0))
@@ -1505,19 +2067,36 @@ class CacheControlNode(WorkflowEnhancementContract):
         cache_scope = str(kwargs.get("cache_scope", "run") or "run").lower()
         cache_dir = self._cache_dir(kwargs.get("cache_dir", ""), context, cache_scope)
         invalidation_fingerprint = self._fingerprint(invalidate_on_change)
-        cache_key = self._cache_key(data, explicit_key, cache_scope, invalidation_fingerprint)
+        cache_key = await asyncio.to_thread(
+            self._cache_key, data, explicit_key, cache_scope, invalidation_fingerprint
+        )
+        stored_here = f"{cache_dir}|{cache_key}"
+        this_run = getattr(context, "run_metadata", None)
+        in_a_try = self._in_a_try_catch(context)
         now = time.time()
 
-        from bionodulo.execution.cache import CacheStore
+        from bionodulo.execution.cache import CacheStore, files_of_result
 
         cache = CacheStore(cache_dir)
         try:
-            marker = cache.read_marker(cache_key) if cache.is_hit(cache_key) else None
+            marker, _why_not = await cache.find(cache_key)
             outputs = marker.get("outputs", {}) if isinstance(marker, dict) else {}
             stored_at = outputs.get("stored_at")
             age_seconds = round(now - float(stored_at), 3) if stored_at is not None else None
             expired = ttl_seconds > 0 and age_seconds is not None and age_seconds > ttl_seconds
-            cache_hit = bool(marker and not force_refresh and not expired)
+            # The key is stored before the steps after this one have run. From an
+            # earlier run it counts only once that run is known to have got through.
+            # In a Try/Catch the attempt that stored it may be the one that failed.
+            confirmed = bool(marker) and (
+                (
+                    isinstance(this_run, dict)
+                    and not in_a_try
+                    and stored_here in this_run.get("cache_control_keys", [])
+                    and not self._shows_a_failure(this_run)
+                )
+                or self._run_got_through(context, str(((marker or {}).get("params") or {}).get("run_id", "")))
+            )
+            cache_hit = bool(confirmed and not force_refresh and not expired)
 
             cache_info = {
                 "cache_key": cache_key,
@@ -1559,13 +2138,17 @@ class CacheControlNode(WorkflowEnhancementContract):
                     "invalidation_fingerprint": invalidation_fingerprint,
                 },
                 params={
+                    "run_id": str(getattr(context, "run_id", "") or ""),
                     "cache_scope": cache_scope,
                     "ttl_seconds": ttl_seconds,
                     "invalidate_on_change": invalidate_on_change,
                     "force_refresh": force_refresh,
                 },
                 inputs={"input": data},
+                files=await asyncio.to_thread(files_of_result, {"data": data}, _runs_folder(context)),
             )
+            if isinstance(this_run, dict) and not in_a_try:
+                this_run.setdefault("cache_control_keys", []).append(stored_here)
             cache_info.update({"status": status, "stored_at": now})
             _ctx_log(context, "info", f"Cache Control {status}: {cache_key}")
             return {
@@ -1582,7 +2165,11 @@ class CacheControlNode(WorkflowEnhancementContract):
     def _cache_key(self, data: Any, explicit_key: str, cache_scope: str, invalidation_fingerprint: str) -> str:
         raw_key = explicit_key.strip()
         if not raw_key:
-            raw_key = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest()[:24]
+            hashed = json.dumps(data, sort_keys=True, separators=(",", ":"), default=str)
+            contents = _file_contents(data)
+            if contents:
+                hashed += json.dumps(contents, sort_keys=True)
+            raw_key = hashlib.sha256(hashed.encode("utf-8")).hexdigest()[:24]
         safe_key = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_key).strip("._") or "auto"
         payload = json.dumps(
             {
@@ -1597,6 +2184,73 @@ class CacheControlNode(WorkflowEnhancementContract):
         return f"cache_control_{safe_key}_{digest}"
 
     @staticmethod
+    def _in_a_try_catch(context: Any) -> bool:
+        """Whether this step runs in a Try/Catch branch, also through a loop inside that branch."""
+        tags = getattr(context, "scope_tags", None) or {}
+        return "try_catch_parent" in tags or bool(re.search(r"@(try-\d+|catch)/", str(tags.get("scoped_id", ""))))
+
+    @staticmethod
+    def _shows_a_failure(record: dict[str, Any]) -> bool:
+        """Whether a run's record names a failed step, or a Try/Catch or loop that handled a failure."""
+        for step in (record.get("nodes") or {}).values():
+            said = step.get("output_summary") or {}
+            if step.get("status") == "failed" or said.get("succeeded") is False or said.get("all_succeeded") is False:
+                return True
+        return bool(record.get("failed_nodes"))
+
+    @classmethod
+    def _run_got_through(cls, context: Any, run_id: str) -> bool:
+        """Whether the record of run *run_id* says it ran everything and no step failed."""
+        workspace_dir = getattr(context, "workspace_dir", None)
+        if not workspace_dir or not run_id or plain_name_problem(run_id) is not None:
+            return False
+        runs = Path(workspace_dir) / "runs"
+        try:
+            record = json.loads((runs / run_id / "run_metadata.json").read_text("utf-8"))
+            return not record.get("target_nodes") and cls._record_got_through(record, runs, run_id, runs / run_id)
+        except (OSError, ValueError, AttributeError, TypeError):
+            return False
+
+    @classmethod
+    def _record_got_through(cls, record: dict[str, Any], runs: Path, run_id: str, folder: Path) -> bool:
+        """Whether *record*, kept in *folder*, and those of the workflows inside it say that no step failed."""
+        if record.get("status") != "completed" or cls._shows_a_failure(record):
+            return False
+        steps = record.get("nodes") or {}
+        kinds = {step_id: cls._kind(step) for step_id, step in steps.items()}
+        for step_id, kind in kinds.items():
+            if steps[step_id].get("status") != "completed" or kind not in _INNER_WORKFLOW_STEPS:
+                continue
+            inner_id, inner = run_id, folder / step_id
+            if kind != "subgraph":
+                # A Sub-Workflow step says itself which run it made: tried again, or in a loop, it is one of several.
+                own_folder = str(steps[step_id].get("folder") or step_id)
+                if plain_name_problem(own_folder) is not None:
+                    return False
+                made = json.loads((folder / own_folder / "sub_workflow_metadata.json").read_text("utf-8"))
+                inner_id = str(made.get("executor_metadata", {}).get("run_id") or "")
+                if plain_name_problem(inner_id) is not None:
+                    return False
+                inner = runs / inner_id
+            inner_record = json.loads((inner / "run_metadata.json").read_text("utf-8"))
+            if not cls._record_got_through(inner_record, runs, inner_id, inner):
+                return False
+        if _BODY_STEPS.isdisjoint(kinds.values()):
+            return True
+        # The record leaves out the steps in the body of a loop or Try/Catch. One
+        # that may have hidden a failure there makes the run one that does not count.
+        workflow = json.loads((folder / "ro-crate" / "workflow" / "bionodulo-workflow.json").read_text("utf-8"))
+        return not any(
+            continues_on_fail(node) or cls._kind(node) in _BODY_STEPS | _INNER_WORKFLOW_STEPS
+            for node in workflow_nodes(workflow)
+            if node.get("id") not in steps and not node_flag(node, "muted") and not node_flag(node, "bypassed")
+        )
+
+    @staticmethod
+    def _kind(step: dict[str, Any]) -> str:
+        return str(step.get("type", "")).rsplit("/", 1)[-1]
+
+    @staticmethod
     def _fingerprint(value: str) -> str:
         if not value:
             return ""
@@ -1605,15 +2259,12 @@ class CacheControlNode(WorkflowEnhancementContract):
     @staticmethod
     def _cache_dir(value: Any, context: Any, cache_scope: str) -> Path:
         custom = str(value or "").strip()
-        if custom:
-            base = Path(custom)
-        else:
-            workspace_dir = getattr(context, "workspace_dir", None) if context is not None else None
-            root = Path(workspace_dir) / "cache" if workspace_dir else Path("cache")
-            base = root / "control" / cache_scope
-            if cache_scope == "run":
-                run_id = str(getattr(context, "run_id", "") or "unknown_run")
-                base = base / re.sub(r"[^A-Za-z0-9_.-]+", "_", run_id).strip("._")
+        base = _named_cache_folder(context, custom) if custom else _app_cache_folder(context) / "control" / cache_scope
+        if cache_scope == "run":
+            run_id = str(getattr(context, "run_id", "") or "unknown_run")
+            if custom:
+                base = base / "run"
+            base = base / re.sub(r"[^A-Za-z0-9_.-]+", "_", run_id).strip("._")
         base.mkdir(parents=True, exist_ok=True)
         return base
 
@@ -1624,30 +2275,57 @@ class NotificationNode(WorkflowEnhancementContract):
     LEGACY_NODE_ID = "notification"
     DISPLAY_NAME = "Notification"
     CATEGORY = "workflow"
-    DESCRIPTION = "Send notifications on workflow events. Supports webhook, Slack, Discord. Trigger: on complete, on error, or always."
+    DESCRIPTION = (
+        "Send a message by webhook, Slack, Discord or email whenever this step is reached. To send only after a "
+        "failure, put it in the catch branch of a Try/Catch node"
+    )
     SEARCH_ALIASES = ["notify", "alert", "slack", "discord", "webhook", "email", "message"]
     RETURN_TYPES = ("BOOLEAN", "JSON")
     RETURN_NAMES = ("success", "delivery_info")
     REQUIRES_EXTERNAL_TOOLS = False
     SUPPORTED_CHANNELS = {"webhook", "slack", "discord", "email", "log", "noop"}
     SUPPORTED_TRIGGERS = {"on_complete", "on_error", "always"}
+    # A message replayed from the cache is a message nobody receives.
+    EXECUTOR_CACHE_POLICY = "always_run"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "trigger": (["on_complete", "on_error", "always"], {"default": "always"}),
+                "trigger": (
+                    ["on_complete", "on_error", "always"],
+                    {
+                        "default": "always",
+                        "description": (
+                            "Does not hold the message back: it is sent whenever this step is reached, which the "
+                            "step cannot choose by how the run ends. The choice is only written into the message's "
+                            "details. To order this step after others, link an output into one of its text inputs"
+                        ),
+                    },
+                ),
                 "channel": (["webhook", "slack", "discord", "email", "log", "noop"], {"default": "webhook"}),
             },
             "optional": {
                 "webhook_url": ("STRING", {"default": ""}),
                 "message": ("STRING", {"default": "Workflow notification", "multiline": True}),
-                "include_results": ("BOOLEAN", {"default": False}),
+                "include_results": (
+                    "BOOLEAN",
+                    {"default": False, "description": "Add what is recorded about the run so far to the message"},
+                ),
                 "secret_key": ("STRING", {"default": "", "description": "Secret key that resolves to a webhook URL"}),
                 "timeout_seconds": ("FLOAT", {"default": 10.0, "min": 0.1}),
                 "smtp_host": ("STRING", {"default": "", "description": "SMTP host for email notifications"}),
                 "smtp_port": ("INT", {"default": 587, "min": 1, "max": 65535}),
-                "smtp_username": ("STRING", {"default": ""}),
+                "smtp_username": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "Login for smtp_host. The login set up for BioNodulo's own mail server is used only "
+                            "when smtp_host is empty"
+                        ),
+                    },
+                ),
                 "smtp_password": ("STRING", {"default": "", "password": True}),
                 "smtp_from": ("STRING", {"default": ""}),
                 "smtp_to": ("STRING", {"default": "", "description": "Comma-separated email recipients"}),
@@ -1678,11 +2356,17 @@ class NotificationNode(WorkflowEnhancementContract):
             "run_id": getattr(context, "run_id", "unknown"),
             "node_id": getattr(context, "node_id", self.NODE_ID),
             "trigger": trigger,
-            "status": getattr(context, "status", ""),
+            # A run that is still going cannot be called successful.
+            "status": "failed" if _a_step_failed(context) else "",
         }
         payload = self._build_payload(channel, message, run_info)
         if include_results and context is not None:
-            payload["run_metadata"] = getattr(context, "run_metadata", {})
+            # The run's details leave this machine on every channel, so they are
+            # masked here, once, and not per channel: what the run knows as a
+            # credential first, then what a name gives away.
+            details = getattr(context, "run_metadata", {})
+            typed = getattr(context, "typed", None)
+            payload["run_metadata"] = redact_tree(details if typed is None else typed.without_them(details))
 
         delivery_info: dict[str, Any] = {
             "channel": channel,
@@ -1718,10 +2402,19 @@ class NotificationNode(WorkflowEnhancementContract):
                 _ctx_log(context, "warning", "Notification [email] skipped: no SMTP host or recipients configured")
                 return (False, _json_text(delivery_info))
             try:
+                # A mail server the workflow names gets the address guard; one the
+                # operator set in BIONODULO_SMTP_HOST (a relay on this machine, say)
+                # is the operator's choice, and so is its port.
+                port_refusal = self._smtp_port(kwargs)[1]
+                if port_refusal is not None:
+                    raise ValueError(port_refusal)
+                if str(kwargs.get("smtp_host", "") or "").strip():
+                    await assert_safe_host_async(settings["host"], settings["port"])
                 email_result = await self._send_email(settings, payload, timeout)
             except Exception as exc:
-                delivery_info.update({"status": "failed", "error": str(exc)})
-                _ctx_log(context, "error", f"Notification [email] failed: {exc}")
+                error = _shown_error(exc, context, settings["password"])
+                delivery_info.update({"status": "failed", "error": error})
+                _ctx_log(context, "error", f"Notification [email] failed: {error}")
                 return (False, _json_text(delivery_info))
             recipients = [str(item) for item in email_result.get("recipients", settings["to_addresses"])]
             delivery_info.update(
@@ -1743,8 +2436,9 @@ class NotificationNode(WorkflowEnhancementContract):
         try:
             response = await self._post_json(webhook_url, payload, timeout)
         except Exception as exc:
-            delivery_info.update({"status": "failed", "error": str(exc)})
-            _ctx_log(context, "error", f"Notification [{channel}] failed: {exc}")
+            error = _shown_error(exc, context, webhook_url)
+            delivery_info.update({"status": "failed", "error": error})
+            _ctx_log(context, "error", f"Notification [{channel}] failed: {error}")
             return (False, _json_text(delivery_info))
 
         status_code = int(response.get("status_code", 0) or 0)
@@ -1769,7 +2463,7 @@ class NotificationNode(WorkflowEnhancementContract):
                 ],
             }
         if channel == "discord":
-            color = 0x22C55E if run_info.get("status") == "completed" else 0xEF4444
+            color = 0xEF4444 if run_info.get("status") == "failed" else 0x6B7280
             return {
                 "content": message,
                 "embeds": [
@@ -1800,14 +2494,37 @@ class NotificationNode(WorkflowEnhancementContract):
         return json.loads(json.dumps(payload, default=str))
 
     @staticmethod
-    def _resolve_email_settings(inputs: dict[str, Any]) -> dict[str, Any]:
-        host = str(inputs.get("smtp_host", "") or os.environ.get("BIONODULO_SMTP_HOST", "")).strip()
-        port = int(inputs.get("smtp_port", 0) or os.environ.get("BIONODULO_SMTP_PORT", "587") or 587)
-        username = str(inputs.get("smtp_username", "") or os.environ.get("BIONODULO_SMTP_USERNAME", "")).strip()
-        password = str(inputs.get("smtp_password", "") or os.environ.get("BIONODULO_SMTP_PASSWORD", ""))
-        from_address = str(inputs.get("smtp_from", "") or os.environ.get("BIONODULO_SMTP_FROM", "")).strip()
+    def _smtp_port(inputs: dict[str, Any]) -> tuple[int, str | None]:
+        """The port of the mail server, and why the workflow's smtp_port may not be used (or None)."""
+        named_port = int(inputs.get("smtp_port", 0) or 0)
+        if str(inputs.get("smtp_host", "") or "").strip() or not os.environ.get("BIONODULO_SMTP_HOST", "").strip():
+            return named_port or _operator_smtp_port(), None
+        # The operator's mail server is not checked by the address guard, so a
+        # workflow may not point it at another port of that machine (and read the
+        # banner of whatever listens there in the error text): its port is the
+        # operator's too. The input's default stands for "not chosen".
+        operator_port = _operator_smtp_port()
+        if named_port in (0, _DEFAULT_SMTP_PORT, operator_port):
+            return operator_port, None
+        return operator_port, (
+            f"smtp_port {named_port} cannot be used with the mail server set in BIONODULO_SMTP_HOST; that server "
+            f"is reached on port {operator_port} (BIONODULO_SMTP_PORT). Leave smtp_port at {_DEFAULT_SMTP_PORT}, "
+            "or name your own server in smtp_host"
+        )
+
+    @classmethod
+    def _resolve_email_settings(cls, inputs: dict[str, Any]) -> dict[str, Any]:
+        named_host = str(inputs.get("smtp_host", "") or "").strip()
+        host = named_host or os.environ.get("BIONODULO_SMTP_HOST", "").strip()
+        port = cls._smtp_port(inputs)[0]
+        # The operator's login and sender belong to the operator's mail server:
+        # they are never handed to a server a workflow names.
+        operator = {} if named_host else os.environ
+        username = str(inputs.get("smtp_username", "") or operator.get("BIONODULO_SMTP_USERNAME", "")).strip()
+        password = str(inputs.get("smtp_password", "") or operator.get("BIONODULO_SMTP_PASSWORD", ""))
+        from_address = str(inputs.get("smtp_from", "") or operator.get("BIONODULO_SMTP_FROM", "")).strip()
         to_text = str(inputs.get("smtp_to", "") or os.environ.get("BIONODULO_SMTP_TO", "")).strip()
-        use_tls_raw = inputs.get("smtp_use_tls", os.environ.get("BIONODULO_SMTP_USE_TLS", "true"))
+        use_tls_raw = operator.get("BIONODULO_SMTP_USE_TLS") or inputs.get("smtp_use_tls", True)
         if isinstance(use_tls_raw, str):
             use_tls = use_tls_raw.strip().lower() not in {"0", "false", "no", "off"}
         else:
@@ -1839,18 +2556,18 @@ class NotificationNode(WorkflowEnhancementContract):
         message["Subject"] = f"BioNodulo notification: {payload.get('run_id', 'workflow')}"
         message["From"] = from_address
         message["To"] = ", ".join(recipients)
-        message.set_content(
-            "\n".join(
-                [
-                    str(payload.get("message", "Workflow notification")),
-                    "",
-                    f"Run ID: {payload.get('run_id', '')}",
-                    f"Node ID: {payload.get('node_id', '')}",
-                    f"Trigger: {payload.get('trigger', '')}",
-                    f"Status: {payload.get('status', '')}",
-                ]
-            )
-        )
+        lines = [
+            str(payload.get("message", "Workflow notification")),
+            "",
+            f"Run ID: {payload.get('run_id', '')}",
+            f"Node ID: {payload.get('node_id', '')}",
+            f"Trigger: {payload.get('trigger', '')}",
+        ]
+        if payload.get("status"):
+            lines.append(f"Status: {payload['status']}")
+        if "run_metadata" in payload:
+            lines += ["", "Run details:", json.dumps(payload["run_metadata"], indent=2, default=str)]
+        message.set_content("\n".join(lines))
 
         with smtplib.SMTP(str(settings["host"]), int(settings["port"]), timeout=timeout) as smtp:
             if settings.get("use_tls"):
@@ -1865,11 +2582,7 @@ class NotificationNode(WorkflowEnhancementContract):
         return {"message_id": message.get("Message-ID", ""), "recipients": recipients}
 
     async def _post_json(self, url: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
-        import httpx
-
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(url, json=payload, headers={"Content-Type": "application/json"})
-        return {"status_code": response.status_code, "body": response.text}
+        return await _post_json_to_a_reachable_address(url, payload, timeout)
 
 
 class RetryNode(WorkflowEnhancementContract):
@@ -1884,6 +2597,7 @@ class RetryNode(WorkflowEnhancementContract):
     RETURN_NAMES = ("passthrough", "retry_log")
     REQUIRES_EXTERNAL_TOOLS = False
     EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"passthrough": "input"}
     RETRY_ON_OPTIONS = {"all", "timeout", "memory", "exit_code"}
 
     @classmethod
@@ -1993,13 +2707,20 @@ class RetryNode(WorkflowEnhancementContract):
         return delays
 
 
+_RECORDED_ONLY = "Only written into the summary and log; changes nothing in the files that are written"
+_NOTHING_TO_WAIT_FOR = "Has no effect: nothing is submitted, so there is nothing to wait for"
+
+
 class BatchSubmitterNode(WorkflowEnhancementContract):
     """Create or queue one workflow run for each parameter set."""
 
     LEGACY_NODE_ID = "batch_submitter"
     DISPLAY_NAME = "Batch Submitter"
     CATEGORY = "workflow"
-    DESCRIPTION = "Submit array jobs to batch systems. Monitor completion and collect results. Extends HPC integration."
+    DESCRIPTION = (
+        "Write one copy of a workflow for each set of values, with {{name}} replaced by the value. Nothing is "
+        "submitted, waited for or collected: run the written files yourself"
+    )
     SEARCH_ALIASES = ["batch", "array", "slurm", "hpc", "submit", "queue", "cluster", "parallel"]
     RETURN_TYPES = ("JSON", "JSON", "FILE")
     RETURN_NAMES = ("job_ids", "status_summary", "batch_log")
@@ -2013,13 +2734,13 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
                 "param_matrix": ("JSON", {}),
             },
             "optional": {
-                "scheduler": ("STRING", {"default": "slurm"}),
-                "array_size": ("INT", {"default": 0, "min": 0}),
-                "poll_interval_seconds": ("INT", {"default": 60, "min": 5}),
-                "max_wait_seconds": ("INT", {"default": 86400, "min": 0}),
-                "partition": ("STRING", {"default": ""}),
-                "memory_per_job": ("STRING", {"default": "8G"}),
-                "walltime": ("STRING", {"default": "04:00:00"}),
+                "scheduler": ("STRING", {"default": "slurm", "description": _RECORDED_ONLY}),
+                "array_size": ("INT", {"default": 0, "min": 0, "description": _RECORDED_ONLY}),
+                "poll_interval_seconds": ("INT", {"default": 60, "min": 5, "description": _NOTHING_TO_WAIT_FOR}),
+                "max_wait_seconds": ("INT", {"default": 86400, "min": 0, "description": _NOTHING_TO_WAIT_FOR}),
+                "partition": ("STRING", {"default": "", "description": _RECORDED_ONLY}),
+                "memory_per_job": ("STRING", {"default": "8G", "description": _RECORDED_ONLY}),
+                "walltime": ("STRING", {"default": "04:00:00", "description": _RECORDED_ONLY}),
             },
             "hidden": {
                 "context": ("CONTEXT", {}),
@@ -2037,21 +2758,13 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
         workflow_template = self._parse_workflow_template(kwargs.get("workflow_template", "{}"))
         param_sets = self._parse_param_matrix(kwargs.get("param_matrix", []))
         output_dir = _node_output_dir(self, context)
-        queue = getattr(context, "queue", None) if context is not None else None
         hpc_backend = getattr(context, "hpc_backend", None) if context is not None else None
-        queue_submission_supported = queue is not None and hasattr(queue, "submit")
-        hpc_submission_supported = (
-            not queue_submission_supported
-            and hpc_backend is not None
-            and hasattr(hpc_backend, "submit_workflow")
-        )
+        hpc_submission_supported = hpc_backend is not None and hasattr(hpc_backend, "submit_workflow")
 
         jobs: list[dict[str, Any]] = []
         for index, params in enumerate(param_sets):
             workflow = self._fill_template(workflow_template, params)
-            if queue_submission_supported:
-                job = await self._submit_to_queue(queue, workflow, params, index, scheduler, context)
-            elif hpc_submission_supported:
+            if hpc_submission_supported:
                 job = await self._submit_to_hpc_backend(
                     hpc_backend,
                     workflow,
@@ -2063,6 +2776,9 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
                 )
             else:
                 job = self._write_planned_workflow(output_dir, workflow, params, index, context)
+            # The log is a result, which everybody in the team can read. The workflow of the job has the values in place.
+            typed = TypedCredentials(workflow, {"parameters": params}, getattr(context, "registry", None), output_dir, "")
+            job["params"] = typed.without_them({"inputs": params})["inputs"]
             jobs.append(job)
 
         summary = self._summary(
@@ -2072,7 +2788,6 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
             partition=partition,
             memory_per_job=memory_per_job,
             walltime=walltime,
-            queue_submission_supported=queue_submission_supported,
             hpc_submission_supported=hpc_submission_supported,
         )
         log_path = output_dir / "batch_submitter_log.json"
@@ -2091,7 +2806,7 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
         }
         _ctx_emit(context, "batch_submitted", event_payload)
 
-        action = "queued" if queue_submission_supported else "submitted" if hpc_submission_supported else "planned"
+        action = "submitted" if hpc_submission_supported else "planned"
         _ctx_log(context, "info", f"Batch Submitter {action} {summary['total']} jobs via {scheduler}")
         return (json.dumps(jobs, sort_keys=True, default=str), _json_text(summary), str(log_path))
 
@@ -2123,40 +2838,6 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
                 raise ValueError(f"param_matrix entry {index} must be a JSON object")
             param_sets.append(item)
         return param_sets
-
-    async def _submit_to_queue(
-        self,
-        queue: Any,
-        workflow: dict[str, Any],
-        params: dict[str, Any],
-        index: int,
-        scheduler: str,
-        context: Any,
-    ) -> dict[str, Any]:
-        metadata = {
-            "source": self.NODE_ID,
-            "parent_run_id": getattr(context, "run_id", ""),
-            "parent_node_id": getattr(context, "node_id", self.NODE_ID),
-            "batch_index": index,
-            "scheduler": scheduler,
-            "params": params,
-        }
-        try:
-            job_id = await queue.submit(workflow=workflow, metadata=metadata)
-        except Exception as exc:
-            return {
-                "index": index,
-                "job_id": None,
-                "status": "failed",
-                "error": str(exc),
-                "params": params,
-            }
-        return {
-            "index": index,
-            "job_id": str(job_id),
-            "status": "queued",
-            "params": params,
-        }
 
     async def _submit_to_hpc_backend(
         self,
@@ -2240,7 +2921,6 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
         partition: str,
         memory_per_job: str,
         walltime: str,
-        queue_submission_supported: bool,
         hpc_submission_supported: bool = False,
     ) -> dict[str, Any]:
         return {
@@ -2255,7 +2935,7 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
             "partition": partition,
             "memory_per_job": memory_per_job,
             "walltime": walltime,
-            "queue_submission_supported": queue_submission_supported,
+            "queue_submission_supported": False,
             "hpc_submission_supported": hpc_submission_supported,
         }
 
@@ -2266,13 +2946,27 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
     LEGACY_NODE_ID = "workflow_trigger"
     DISPLAY_NAME = "Workflow Trigger"
     CATEGORY = "workflow"
-    DESCRIPTION = "Trigger workflows via webhook, schedule, or file watch. HTTP POST, cron-like scheduling, or filesystem events."
+    DESCRIPTION = (
+        "Send an HTTP POST, or register a schedule or a file watch. Nothing starts by itself: a registered "
+        "trigger waits until you confirm it (Runtime artifacts, Confirm). From then on it starts its workflow, "
+        "each time it is due, when due triggers are submitted (Runtime artifacts, Submit due triggers) or when "
+        "an outside scheduler asks BioNodulo to submit them"
+    )
     SEARCH_ALIASES = ["trigger", "webhook", "cron", "schedule", "filewatch", "event", "http"]
     RETURN_TYPES = ("JSON", "BOOLEAN")
     RETURN_NAMES = ("trigger_info", "triggered")
     REQUIRES_EXTERNAL_TOOLS = False
+    FILES_ONLY_NAMED = ("watch_path",)
     SUPPORTED_TRIGGER_TYPES = {"webhook", "schedule", "file_watch"}
     SUPPORTED_WATCH_EVENTS = {"create", "modify", "delete", "move"}
+    # A replayed result would post nothing and register nothing.
+    EXECUTOR_CACHE_POLICY = "always_run"
+    # What a person confirms: the workflow and its values, and when or for which folder it starts.
+    CONFIRMED_FIELDS = (
+        "trigger_type", "target_workflow", "payload", "workflow", "cron_expression", "timezone", "watch_path", "watch_event",
+    )
+    # Held while a record is written, or read to be written again or removed.
+    RECORDS_LOCK = threading.RLock()
     CRON_FIELD_SPECS = {
         "minute": (0, 59),
         "hour": (0, 23),
@@ -2290,11 +2984,26 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
             "optional": {
                 "webhook_url": ("STRING", {"default": ""}),
                 "payload": ("JSON", {"default": "{}"}),
-                "cron_expression": ("STRING", {"default": "0 2 * * *"}),
+                "cron_expression": (
+                    "STRING",
+                    {
+                        "default": "0 2 * * *",
+                        "description": "When the schedule is due; it starts only once it is confirmed and due triggers are submitted",
+                    },
+                ),
                 "timezone": ("STRING", {"default": "UTC"}),
                 "watch_path": ("STRING", {"default": ""}),
                 "watch_event": (["create", "modify", "delete", "move"], {"default": "create"}),
-                "target_workflow": ("STRING", {"default": ""}),
+                "target_workflow": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "A label for the record and the run. It starts nothing: put the workflow to start into "
+                            "payload as 'workflow'"
+                        ),
+                    },
+                ),
                 "timeout_seconds": ("FLOAT", {"default": 30.0, "min": 0.1}),
             },
             "hidden": {
@@ -2318,6 +3027,7 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
                 webhook_url=str(kwargs.get("webhook_url", "") or ""),
                 payload=payload,
                 timeout=timeout,
+                context=context,
             )
         elif trigger_type == "schedule":
             info, triggered = self._record_schedule(
@@ -2341,11 +3051,14 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
             }
         )
         trigger_file = ""
-        if trigger_type in {"schedule", "file_watch"} and triggered:
+        if trigger_type in {"schedule", "file_watch"} and triggered and context is not None:
+            self._check_embedded_workflow(context, payload)
+            replaced = self._trigger_path(context, trigger_type).exists()
             trigger_file = self._write_trigger_file(context, trigger_type, info)
             if trigger_file:
                 info["schedule_file" if trigger_type == "schedule" else "watch_file"] = trigger_file
                 self._write_trigger_file(context, trigger_type, info)
+                self._announce_trigger(context, trigger_type, trigger_file, info, replaced=replaced)
         event_payload = {
             "run_id": getattr(context, "run_id", ""),
             "node_id": getattr(context, "node_id", self.NODE_ID),
@@ -2371,7 +3084,9 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
             raise ValueError("payload must be a JSON object")
         return value
 
-    async def _trigger_webhook(self, webhook_url: str, payload: dict[str, Any], timeout: float) -> tuple[dict[str, Any], bool]:
+    async def _trigger_webhook(
+        self, webhook_url: str, payload: dict[str, Any], timeout: float, context: Any = None
+    ) -> tuple[dict[str, Any], bool]:
         if not webhook_url:
             return (
                 {
@@ -2388,7 +3103,7 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
             return (
                 {
                     "status": "failed",
-                    "error": str(exc),
+                    "error": _shown_error(exc, context, webhook_url),
                     "webhook_url_configured": True,
                 },
                 False,
@@ -2426,7 +3141,10 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
             "seconds_until_next_run": int((next_run_utc - now.astimezone(dt_timezone.utc)).total_seconds()),
             "scheduler_runner_contract_supported": True,
             "durable_scheduler_supported": True,
-            "note": "Schedule registration written with pollable due-run metadata and durable runner support.",
+            "note": (
+                "Schedule registration written with pollable due-run metadata and durable runner support. Nothing "
+                "starts by itself: confirm the trigger, and submit due triggers by hand or from an outside scheduler."
+            ),
         }
         return (info, True)
 
@@ -2526,7 +3244,9 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
             "durable_trigger_runner_supported": exists,
             "note": (
                 "File-watch registration written with pollable baseline metadata; durable polling runner "
-                "evaluation can submit embedded workflows, while native filesystem watcher execution is not implemented yet."
+                "evaluation can submit embedded workflows, while native filesystem watcher execution is not "
+                "implemented yet. Nothing starts by itself: confirm the trigger, and submit due triggers by hand or "
+                "from an outside scheduler."
             ),
         }
         if not exists:
@@ -2534,17 +3254,107 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
             return (info, False)
         return (info, True)
 
-    def _write_trigger_file(self, context: Any, trigger_type: str, info: dict[str, Any]) -> str:
-        if context is None:
-            return ""
+    def _trigger_path(self, context: Any, trigger_type: str) -> Path:
+        """Where this step's trigger record lives: <workspace>/workflow_triggers/<type>_<node id>.json, nowhere else."""
         workspace_dir = getattr(context, "workspace_dir", None)
         base = Path(workspace_dir) if workspace_dir else _node_output_dir(self, context)
         trigger_dir = base / "workflow_triggers"
-        trigger_dir.mkdir(parents=True, exist_ok=True)
-        node_id = getattr(context, "node_id", self.NODE_ID)
-        trigger_file = trigger_dir / f"{trigger_type}_{node_id}.json"
-        trigger_file.write_text(json.dumps(info, indent=2, sort_keys=True, default=str), encoding="utf-8")
+        name = f"{trigger_type}_{getattr(context, 'node_id', self.NODE_ID)}"
+        problem = plain_name_problem(name)
+        if problem is not None:
+            raise ValueError(f"The trigger record name {printable_name(name)!r} is not a plain name: {problem}")
+        return trigger_dir / f"{name}.json"
+
+    def _write_trigger_file(self, context: Any, trigger_type: str, info: dict[str, Any]) -> str:
+        if context is None:
+            return ""
+        trigger_file = self._trigger_path(context, trigger_type)
+        trigger_file.parent.mkdir(parents=True, exist_ok=True)
+        if trigger_file.resolve().parent != trigger_file.parent.resolve():
+            raise ValueError(f"The trigger record {trigger_file} leads out of {trigger_file.parent} through a link")
+        with self.RECORDS_LOCK:
+            record = {**info, "confirmed": self._confirmation_kept(trigger_file, info)}
+            trigger_file.write_text(json.dumps(record, indent=2, sort_keys=True, default=str), encoding="utf-8")
         return str(trigger_file)
+
+    @classmethod
+    def fingerprint(cls, name: str, info: dict[str, Any]) -> str:
+        """What a confirmation of the record *name* stands for: the same as long as it starts the same, at the same times."""
+        shown = {"name": name, **{field: info.get(field) for field in cls.CONFIRMED_FIELDS}}
+        return hashlib.sha256(json.dumps(shown, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+    @classmethod
+    def is_confirmed(cls, name: str, info: dict[str, Any]) -> bool:
+        """Whether a person confirmed the record *name* as *info* has it now."""
+        return info.get("confirmed") == cls.fingerprint(name, info)
+
+    @classmethod
+    def _confirmation_kept(cls, trigger_file: Path, info: dict[str, Any]) -> str:
+        """The confirmation of the record this one replaces, empty unless both start the same.
+
+        Nothing a workflow says goes in here: only a person confirms, and only
+        what they saw.
+        """
+        try:
+            replaced = json.loads(trigger_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        same = isinstance(replaced, dict) and replaced.get("confirmed") == cls.fingerprint(trigger_file.name, info)
+        return str(replaced["confirmed"]) if same else ""
+
+    @staticmethod
+    def _check_embedded_workflow(context: Any, payload: dict[str, Any]) -> None:
+        """Refuse a workflow for the record that is not stored in exactly the form the editor writes.
+
+        The trigger runner later submits ``payload.workflow`` as it stands, so
+        it is held to the assistant's check of the editor's form: what a person
+        sees in the editor is what runs.
+        """
+        workflow = payload.get("workflow")
+        if not isinstance(workflow, dict):
+            return
+        registry = getattr(context, "registry", None) or getattr(getattr(context, "executor", None), "registry", None)
+        if registry is None:
+            raise ValueError(
+                "payload.workflow cannot be checked here (no node registry); the trigger was not installed"
+            )
+        problems = _shape_problems(workflow, registry)
+        if problems:
+            shown = "; ".join(problems[:3]) + (f"; and {len(problems) - 3} more" if len(problems) > 3 else "")
+            raise ValueError(
+                "payload.workflow is not stored the way the editor writes a workflow, so the trigger was not "
+                f"installed: {shown}"
+            )
+
+    def _announce_trigger(
+        self, context: Any, trigger_type: str, trigger_file: str, info: dict[str, Any], *, replaced: bool,
+    ) -> None:
+        """Say in the run's log, live and in the step's stored log, that this run left a standing trigger."""
+        workflow = info["payload"].get("workflow")
+        if isinstance(workflow, dict):
+            name = str(workflow.get("name") or "without a name")
+            if self._confirmation_kept(Path(trigger_file), info):
+                waits = "it starts the same as the one you confirmed, so it stays confirmed. Once it is due,"
+            else:
+                waits = "it starts nothing until you confirm it (Runtime artifacts, Confirm). After that, once it is due,"
+            effect = (
+                f"{waits} it starts the workflow {name!r} it holds when due triggers are submitted "
+                "(Runtime artifacts, Submit due triggers)"
+            )
+        else:
+            effect = "it holds no workflow to start"
+        kind = "schedule" if trigger_type == "schedule" else "file-watch"
+        message = (
+            f"This run {'replaced' if replaced else 'installed'} the {kind} trigger "
+            f"{Path(trigger_file).stem!r} ({trigger_file}); {effect}."
+        )
+        _ctx_log(context, "warn", message)
+        node_dir = getattr(context, "node_dir", None)
+        if node_dir:
+            folder = Path(node_dir)
+            folder.mkdir(parents=True, exist_ok=True)
+            with (folder / "stdout.log").open("a", encoding="utf-8", newline="\n") as log:
+                log.write(message + "\n")
 
     @classmethod
     def due_schedule_triggers(cls, trigger_dir: str | Path, now: str | datetime | None = None) -> list[dict[str, Any]]:
@@ -2693,11 +3503,7 @@ class WorkflowTriggerNode(WorkflowEnhancementContract):
         return parsed.astimezone(dt_timezone.utc)
 
     async def _post_json(self, url: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
-        import httpx
-
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(url, json=payload, headers={"Content-Type": "application/json"})
-        return {"status_code": response.status_code, "body": response.text}
+        return await _post_json_to_a_reachable_address(url, payload, timeout)
 
 
 class PauseResumeNode(WorkflowEnhancementContract):
@@ -2712,6 +3518,7 @@ class PauseResumeNode(WorkflowEnhancementContract):
     RETURN_NAMES = ("output", "approved", "pause_info")
     REQUIRES_EXTERNAL_TOOLS = False
     EXECUTOR_CACHE_POLICY = "always_run"
+    PASSES_ON = {"output": "input"}
     DEFAULT_ACTIONS = {"wait", "approve", "reject"}
 
     @classmethod
@@ -2722,8 +3529,23 @@ class PauseResumeNode(WorkflowEnhancementContract):
             },
             "optional": {
                 "message": ("STRING", {"default": "Please review the intermediate results.", "multiline": True}),
-                "timeout_seconds": ("INT", {"default": 0, "min": 0}),
-                "default_action": (["wait", "approve", "reject"], {"default": "wait"}),
+                "timeout_seconds": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "description": (
+                            "How long to wait for a reviewer before default_action is applied; 0 waits without limit"
+                        ),
+                    },
+                ),
+                "default_action": (
+                    ["wait", "approve", "reject"],
+                    {
+                        "default": "wait",
+                        "description": "What happens when the time is up; 'wait' goes on waiting for a reviewer",
+                    },
+                ),
                 "show_preview": ("BOOLEAN", {"default": True}),
                 "reviewers": ("STRING", {"default": ""}),
             },
@@ -2744,7 +3566,7 @@ class PauseResumeNode(WorkflowEnhancementContract):
         if default_action not in self.DEFAULT_ACTIONS:
             raise ValueError(f"Unsupported default_action: {default_action}")
 
-        status, approved = self._decision(timeout_seconds, default_action)
+        status, approved = "waiting", False
         pause_info: dict[str, Any] = {
             "run_id": getattr(context, "run_id", ""),
             "node_id": getattr(context, "node_id", self.NODE_ID),
@@ -2784,7 +3606,7 @@ class PauseResumeNode(WorkflowEnhancementContract):
             },
         )
         if status == "waiting" and pause_file:
-            pause_info = await self._wait_for_decision(Path(pause_file), context)
+            pause_info = await self._wait_for_decision(Path(pause_file), context, timeout_seconds, default_action)
             status = str(pause_info.get("status", status))
             approved = bool(pause_info.get("approved", False))
         _ctx_log(context, "info" if approved else "warning", f"Pause / Resume requested: {status}")
@@ -2797,14 +3619,6 @@ class PauseResumeNode(WorkflowEnhancementContract):
         if isinstance(value, list):
             return [str(item).strip() for item in value if str(item).strip()]
         return [item.strip() for item in str(value or "").split(",") if item.strip()]
-
-    @staticmethod
-    def _decision(timeout_seconds: int, default_action: str) -> tuple[str, bool]:
-        if timeout_seconds > 0 and default_action == "approve":
-            return ("timeout_approved", True)
-        if timeout_seconds > 0 and default_action == "reject":
-            return ("timeout_rejected", False)
-        return ("waiting", True)
 
     def _preview(self, data: Any) -> dict[str, Any]:
         if isinstance(data, (str, Path)):
@@ -2846,9 +3660,14 @@ class PauseResumeNode(WorkflowEnhancementContract):
         store = self.pause_store(context)
         return str(store.save(pause_info))
 
-    async def _wait_for_decision(self, pause_file: Path, context: Any) -> dict[str, Any]:
+    async def _wait_for_decision(
+        self, pause_file: Path, context: Any, timeout_seconds: int = 0, default_action: str = "wait"
+    ) -> dict[str, Any]:
         store = PauseStateStore(pause_file.parent)
         cancel_event = getattr(context, "cancel_event", None)
+        limited = timeout_seconds > 0 and default_action != "wait"
+        give_up_at = time.monotonic() + timeout_seconds
+        last_read = time.monotonic()
         while True:
             if cancel_event is not None and cancel_event.is_set():
                 try:
@@ -2865,12 +3684,27 @@ class PauseResumeNode(WorkflowEnhancementContract):
                     }
             try:
                 pause_info = store.load(pause_file)
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                # It may be replaced at this moment. Once it is gone no decision can come any more.
+                if time.monotonic() - last_read > _UNREADABLE_REQUEST_SECONDS:
+                    raise RuntimeError(f"The review request can no longer be read, so nobody can decide on it: {exc}") from exc
                 await asyncio.sleep(0.1)
                 continue
+            last_read = time.monotonic()
             status = str(pause_info.get("status", "") or "").lower()
             if status in {"approved", "rejected", "cancelled"}:
                 pause_info.setdefault("pause_file", str(pause_file))
+                return pause_info
+            if limited and time.monotonic() >= give_up_at:
+                approved = default_action == "approve"
+                pause_info.update(
+                    {
+                        "status": "timeout_approved" if approved else "timeout_rejected",
+                        "approved": approved,
+                        "resolved_at": time.time(),
+                    }
+                )
+                store.save(pause_info)
                 return pause_info
             await asyncio.sleep(0.1)
 
@@ -2914,18 +3748,38 @@ class SubWorkflowNode(WorkflowEnhancementContract):
     RETURN_NAMES = ("outputs", "run_metadata")
     REQUIRES_EXTERNAL_TOOLS = False
     EXECUTOR_CACHE_POLICY = "always_run"
+    STARTS_A_RUN = True
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "workflow_path": ("STRING", {"description": "Path to workflow JSON file or template name"}),
+                "workflow_path": (
+                    "STRING",
+                    {
+                        "description": (
+                            "Path to a workflow JSON file, or the name of a saved workflow or bundled template"
+                        ),
+                    },
+                ),
             },
             "optional": {
-                "inputs": ("JSON", {"default": "{}", "description": "JSON dict of inputs"}),
+                "inputs": (
+                    "JSON",
+                    {
+                        "default": "{}",
+                        "description": (
+                            "Values by name: they set the workflow's parameters and replace {{name}} in its text. "
+                            "A name the workflow does not use has no effect"
+                        ),
+                    },
+                ),
                 "target_nodes": ("STRING", {"default": "", "description": "Comma-separated output node IDs"}),
                 "timeout_seconds": ("INT", {"default": 3600, "min": 1}),
-                "inherit_secrets": ("BOOLEAN", {"default": True}),
+                "inherit_secrets": (
+                    "BOOLEAN",
+                    {"default": True, "description": "Off: the sub-workflow gets none of the app's API secrets"},
+                ),
             },
             "hidden": {
                 "context": ("CONTEXT", {}),
@@ -2942,7 +3796,9 @@ class SubWorkflowNode(WorkflowEnhancementContract):
 
         workflow_path = self._resolve_workflow_path(workflow_ref, context)
         workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
-        prepared_workflow = BatchSubmitterNode._fill_template(workflow, inputs)
+        # The engine's binding keeps a number a number; the plain replacement
+        # covers names with spaces and the like, which the engine does not read.
+        prepared_workflow = BatchSubmitterNode._fill_template(bind_workflow_parameters(workflow, inputs), inputs)
         node_dir = _node_output_dir(self, context)
         prepared_file = node_dir / "sub_workflow_prepared.json"
         prepared_file.write_text(json.dumps(prepared_workflow, indent=2, sort_keys=True, default=str), encoding="utf-8")
@@ -2970,13 +3826,18 @@ class SubWorkflowNode(WorkflowEnhancementContract):
                 "inputs": inputs,
                 "target_nodes": target_nodes,
             }
+            typed = TypedCredentials(prepared_workflow, {"parameters": inputs}, None, node_dir, sub_run_id)
+            metadata = typed.without_them(metadata)
+            outputs["inputs"] = metadata["inputs"]
             metadata_file = self._write_metadata(node_dir, metadata)
             _ctx_emit(context, "sub_workflow_planned", metadata)
             _ctx_log(context, "info", f"Sub-workflow planned: {metadata['workflow_name']}")
             return (json.dumps(outputs, sort_keys=True, default=str), metadata_file)
 
-        options: dict[str, Any] = {"target_nodes": target_nodes}
-        if inherit_secrets and context is not None and hasattr(context, "api_secrets"):
+        options: dict[str, Any] = {"target_nodes": target_nodes, "parameters": inputs}
+        if not inherit_secrets:
+            executor = self._without_secrets(executor)
+        elif context is not None and hasattr(context, "api_secrets"):
             options["api_secrets"] = getattr(context, "api_secrets")
 
         _ctx_emit(
@@ -2990,37 +3851,89 @@ class SubWorkflowNode(WorkflowEnhancementContract):
                 "target_nodes": target_nodes,
             },
         )
-        try:
-            result = await asyncio.wait_for(
-                executor.execute(
-                    run_id=sub_run_id,
-                    workflow=prepared_workflow,
-                    options=options,
-                    cancel_event=getattr(context, "cancel_event", None),
-                    emit=getattr(context, "emit", None),
-                ),
-                timeout=timeout_seconds,
+        files_read = getattr(context, "files_read", None)
+        if files_read is not None:
+            await asyncio.to_thread(files_read.note_value, str(workflow_path), "strong", context.node_id)
+        filled_in = FilledIn(
+            context.key_into("inputs") if hasattr(context, "key_into") else None,
+            steps_filled_in(workflow, prepared_workflow),
+        )
+        name = prepared_workflow.get("name", workflow_path.stem)
+        result = await run_within(
+            timeout_seconds,
+            getattr(context, "cancel_event", None),
+            lambda own_cancel_event: executor.execute(
+                run_id=sub_run_id,
+                workflow=prepared_workflow,
+                force=bool(getattr(context, "force", False)),
+                options=options,
+                cancel_event=own_cancel_event,
+                emit=emit_from_own_run(context),
+                _started_by=context,
+                _filled_in=filled_in,
+            ),
+        )
+        if result is None:
+            raise NodeTimeoutError(
+                timeout_seconds,
+                f"Sub-workflow '{name}' timed out: it was not finished after {timeout_seconds} seconds and was "
+                "stopped. Give this step a higher timeout_seconds to let it run longer.",
             )
-        except asyncio.TimeoutError as exc:
-            raise TimeoutError(f"Sub-workflow timed out after {timeout_seconds}s") from exc
 
+        # The stored log of the run around it shows the lines of the inner steps on this one, as on a subgraph.
+        inner_metadata = result.get("metadata", {})
+        keep_inner_notes(
+            context.run_metadata, inner_metadata, path_inside(context), context.node_id, from_own_run=True
+        )
         outputs = result.get("outputs", {})
         metadata = {
             "status": result.get("status", "unknown"),
             "executor_available": True,
             "execution_supported": True,
-            "sub_run_id": sub_run_id,
+            # The executor gives a run of the same id a new one: this names the run that was made.
+            "sub_run_id": result.get("run_id") or sub_run_id,
             "workflow_path": str(workflow_path),
-            "workflow_name": prepared_workflow.get("name", workflow_path.stem),
+            "workflow_name": name,
             "prepared_workflow_file": str(prepared_file),
             "inputs": inputs,
             "target_nodes": target_nodes,
-            "executor_metadata": result.get("metadata", {}),
+            "executor_metadata": inner_metadata,
         }
+        if result.get("error"):
+            metadata["error"] = result["error"]
+        # The file is a result, which everybody in the team can read, and a password may be among the inputs.
+        # The prepared workflow keeps it: the application reads there which values to hide.
+        typed = TypedCredentials(
+            prepared_workflow, options, getattr(executor, "registry", None),
+            Path(getattr(context, "workspace_dir", node_dir)) / "runs", metadata["sub_run_id"],
+            around=getattr(context, "typed", None),
+        )
+        metadata = await asyncio.to_thread(typed.without_them, metadata)
         metadata_file = self._write_metadata(node_dir, metadata)
         _ctx_emit(context, "sub_workflow_completed", metadata)
         _ctx_log(context, "info", f"Sub-workflow completed: {metadata['status']}")
+        if metadata["status"] == "cancelled":
+            raise NodeCancelledError(f"Sub-workflow '{metadata['workflow_name']}' was cancelled")
+        if metadata["status"] != "completed":
+            failures = "; ".join(
+                f"{node_id}: {step.get('error', 'failed')}"
+                for node_id, step in result.get("node_results", {}).items()
+                if step.get("status") == "failed"
+            )
+            detail = str(result.get("error") or failures or metadata["status"])
+            raise RuntimeError(f"Sub-workflow '{metadata['workflow_name']}' did not complete: {detail[:500]}")
         return (json.dumps(outputs, sort_keys=True, default=str), metadata_file)
+
+    @staticmethod
+    def _without_secrets(executor: Any) -> Any:
+        """The executor with the API secrets of its settings left out, for one inner run."""
+        settings = getattr(executor, "settings", None)
+        if settings is None:
+            return executor
+        bare_settings, bare_executor = copy.copy(settings), copy.copy(executor)
+        bare_settings.api_secrets = {}
+        bare_executor.settings = bare_settings
+        return bare_executor
 
     @staticmethod
     def _parse_inputs(value: Any) -> dict[str, Any]:
@@ -3053,8 +3966,11 @@ class SubWorkflowNode(WorkflowEnhancementContract):
             candidates.append(workspace / "workflows" / workflow_ref)
             if not workflow_ref.endswith(".json"):
                 candidates.append(workspace / "workflows" / f"{workflow_ref}.json")
+        if plain_name_problem(workflow_ref) is None:
+            name = workflow_ref if workflow_ref.endswith(".json") else f"{workflow_ref}.json"
+            candidates.append(TEMPLATES_DIR / name)
         for candidate in candidates:
-            if candidate.exists():
+            if candidate.is_file():
                 return candidate
         raise FileNotFoundError(f"Sub-workflow not found: {workflow_ref}")
 

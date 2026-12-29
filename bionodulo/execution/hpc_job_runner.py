@@ -7,8 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from bionodulo.execution.executor import WorkflowExecutor
-from bionodulo.nodes.registry import NodeRegistry
+from bionodulo.execution.headless import build_executor
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -25,13 +24,10 @@ async def _execute(args: argparse.Namespace) -> dict[str, Any]:
     if not isinstance(workflow, dict):
         raise ValueError("HPC workflow payload must be a JSON object")
     workspace = Path(args.workspace)
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    executor = WorkflowExecutor(
-        workspace_dir=workspace,
-        cache_dir=workspace / "cache",
-        registry=registry,
-    )
+    # The cache stays in the job's workspace, where the job writes everything
+    # else. The settings may name another project root (BIONODULO_PROJECT_ROOT
+    # in the job's environment), which would otherwise take the cache with it.
+    executor = build_executor(workspace, cache_dir=workspace / "cache")
     try:
         return await executor.execute(run_id=str(args.run_id), workflow=workflow)
     finally:

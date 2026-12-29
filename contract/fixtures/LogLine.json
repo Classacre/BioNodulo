@@ -1,0 +1,6 @@
+{
+  "level": "INFO",
+  "message": "Started analysis of reads.fastq.gz",
+  "node_id": "fastqc",
+  "ts": "2026-11-20T09:15:01.002Z"
+}

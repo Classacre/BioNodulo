@@ -50,23 +50,20 @@ export function DoiUploadOverlay({
           margin: 16,
           padding: 28,
           borderRadius: 12,
-          background: 'var(--panel, #fff)',
-          color: 'var(--fg, #0f172a)',
+          background: 'var(--surface)',
+          color: 'var(--text)',
           boxShadow: '0 20px 60px rgba(0,0,0,0.35)',
           textAlign: 'center',
         }}
       >
         <h2 style={{ margin: '0 0 8px', fontSize: 20, fontWeight: 700 }}>
-          {t('doiFlow.uploadTitle', { defaultValue: 'We need the PDF for this one' })}
+          {t('doiFlow.uploadTitle')}
         </h2>
         <p style={{ margin: '0 0 4px', fontSize: 14, color: 'var(--muted, #64748b)' }}>
           {request.paperTitle}
         </p>
         <p style={{ margin: '0 0 20px', fontSize: 14, color: 'var(--muted, #64748b)' }}>
-          {t('doiFlow.uploadBody', {
-            defaultValue:
-              "This paper's full text isn't openly accessible. Drop the PDF here and the AI will build the workflow from it.",
-          })}
+          {t('doiFlow.uploadBody')}
         </p>
         <button
           type="button"
@@ -76,15 +73,20 @@ export function DoiUploadOverlay({
             width: '100%',
             padding: '28px 16px',
             borderRadius: 10,
-            border: `2px dashed ${dragOver ? 'var(--primary, #6366f1)' : 'var(--border, #cbd5e1)'}`,
-            background: dragOver ? 'var(--primary-soft, rgba(99,102,241,0.08))' : 'transparent',
-            color: 'var(--fg, #0f172a)',
+            border: `2px dashed ${dragOver ? 'var(--accent)' : 'var(--border)'}`,
+            background: dragOver ? 'var(--accent-soft)' : 'transparent',
+            color: 'var(--text)',
             fontSize: 14,
             cursor: 'pointer',
           }}
         >
-          {t('doiFlow.uploadDropzone', { defaultValue: 'Drop the PDF here, or click to browse' })}
+          {t('doiFlow.uploadDropzone')}
         </button>
+        {request.refusal && (
+          <p role="alert" style={{ margin: '12px 0 0', fontSize: 14, color: 'var(--danger)' }}>
+            {request.refusal}
+          </p>
+        )}
         <input
           ref={inputRef}
           type="file"
@@ -105,7 +107,7 @@ export function DoiUploadOverlay({
             textDecoration: 'underline',
           }}
         >
-          {t('doiFlow.uploadCancel', { defaultValue: 'Cancel' })}
+          {t('doiFlow.uploadCancel')}
         </button>
       </div>
     </div>

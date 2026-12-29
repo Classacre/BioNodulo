@@ -49,6 +49,30 @@ _BAYESIAN_DEFAULTS: dict[str, Any] = {
     "qual_calibration_file": None,
 }
 
+# Settings a config preset leaves alone, with their options: they can be changed on top of it.
+_PRESET_OPEN_OPTIONS = {
+    "cutoff": "-C",
+    "use_mq": "--no-use-MQ",
+    "adjust_mq": "--no-adj-MQ",
+    "nm_halo": "--NM-halo",
+    "high_mq": "--high-MQ",
+    "p_het": "--P-het",
+    "p_indel": "--P-indel",
+}
+# The hiseq preset leaves these alone as well.
+_HISEQ_OPEN_OPTIONS = {
+    "low_mq": "--low-MQ",
+    "scale_mq": "--scale-MQ",
+    "het_scale": "--het-scale",
+    "homopoly_fix": "-p",
+    "homopoly_score": "--homopoly-score",
+}
+
+
+def _preset_options(config: str) -> dict[str, str]:
+    return {**_PRESET_OPEN_OPTIONS, **(_HISEQ_OPEN_OPTIONS if config == "hiseq" else {})}
+
+
 _MQ_SUBSETTING_DEFAULTS: dict[str, Any] = {
     key: _BAYESIAN_DEFAULTS[key]
     for key in ("adjust_mq", "nm_halo", "low_mq", "high_mq", "scale_mq", "homopoly_fix", "homopoly_score")
@@ -170,6 +194,11 @@ class SamtoolsConsensusNode(SamtoolsCommandNode):
         config = str(inputs.get("config", "manual") or "manual")
         if config != "manual":
             cmd.extend(["--config", config])
+            options = _preset_options(config)
+            for key in _changed_settings(inputs, {key: _BAYESIAN_DEFAULTS[key] for key in options}):
+                cmd.append(options[key])
+                if not isinstance(_BAYESIAN_DEFAULTS[key], bool):
+                    cmd.append(str(inputs[key]))
             return
 
         cmd.extend(["-C", str(inputs.get("cutoff", 10))])
@@ -292,7 +321,11 @@ class SamtoolsConsensusNode(SamtoolsCommandNode):
             if config != "manual":
                 manual_changes = _changed_settings(
                     inputs,
-                    {key: value for key, value in _BAYESIAN_DEFAULTS.items() if key != "config"},
+                    {
+                        key: value
+                        for key, value in _BAYESIAN_DEFAULTS.items()
+                        if key != "config" and key not in _preset_options(config)
+                    },
                 )
                 if manual_changes:
                     return (

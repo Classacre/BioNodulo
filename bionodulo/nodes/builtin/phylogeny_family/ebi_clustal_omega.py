@@ -12,8 +12,10 @@ from xml.etree import ElementTree as ET
 
 import httpx
 
-from bionodulo.nodes.base import BaseNode
+from bionodulo.nodes.base import BaseNode, path_probe_is_file
 from bionodulo.nodes.builtin.api.http import APICache, APIHttpClient, TokenBucketRateLimiter
+from bionodulo.nodes.packed_files import packing_of
+from bionodulo.nodes.table_columns import not_read
 
 from .evidence import source_pinned
 from .legacy import _count_fasta_records, _html_to_text, _safe_filename
@@ -41,6 +43,11 @@ EBI_CLUSTALO_OUTPUT_FORMATS = (
     "vienna",
 )
 EBI_CLUSTALO_MAX_ITERATIONS = 5
+# "limited to a maximum of 4000 sequences or to a 4MB file (whichever is smaller)":
+# https://ebi-biows.gitdocs.ebi.ac.uk/documentation/faqs/clustal/
+# It does not say which MB, so the larger one counts and the service judges what lies between.
+EBI_CLUSTALO_MAX_SEQUENCES = 4000
+EBI_CLUSTALO_MAX_BYTES = 4 * 1024 * 1024
 EBI_CLUSTALO_ALIGNMENT_EXTENSIONS = {
     "fa": ".fasta",
     "clustal": ".aln",
@@ -57,6 +64,56 @@ EBI_CLUSTALO_FAILED_STATUSES = {"FAILURE", "ERROR", "NOT_FOUND", "CANCELLED"}
 MAX_RETRIES = 3
 RETRY_DELAY_S = 1.0
 REQUEST_TIMEOUT_S = 60.0
+
+
+def _refuse_too_large(size: int, name: str) -> None:
+    if size > EBI_CLUSTALO_MAX_BYTES:
+        raise ValueError(f"EBI Clustal Omega takes at most 4 MB, and {name} is larger. Align it with the step Clustal Omega")
+
+
+def _text_of_file(value: str) -> tuple[str, str]:
+    """The text of the FASTA file *value* names, and the name of the file."""
+    path = Path(value).expanduser()
+    # A single line of residues is no path either, and it can be long.
+    name = path.name[:200] or value
+    if not path_probe_is_file(value):
+        raise ValueError(f"EBI Clustal Omega found no file {name}. Give it a FASTA file")
+    try:
+        packing = packing_of(path)
+        if packing is not None:
+            raise ValueError(not_read(path, packing, "EBI Clustal Omega"))
+        _refuse_too_large(path.stat().st_size, name)
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{name} is not a text file in UTF-8. EBI Clustal Omega needs a FASTA file") from exc
+    except OSError as exc:
+        raise ValueError(f"{name} cannot be read: {exc.strerror or exc}") from exc
+    if "\0" in text:  # UTF-16 without a mark, or a binary file.
+        raise ValueError(f"{name} is not a text file in UTF-8. EBI Clustal Omega needs a FASTA file")
+    if not text.strip():
+        raise ValueError(f"{name} is empty. EBI Clustal Omega needs a FASTA file")
+    return text, name
+
+
+def _sequences_to_send(value: Any) -> str:
+    """The FASTA text to align, from the file the input names or typed into it, within what the service takes."""
+    text = str(value or "")
+    if not text.strip():
+        raise ValueError("EBI Clustal Omega needs a FASTA file with three or more sequences")
+    if text.lstrip().startswith(">") or len(text.strip().splitlines()) > 1:
+        name = "the text"
+        _refuse_too_large(len(text.encode("utf-8")), name)
+    else:
+        text, name = _text_of_file(text.strip())
+    count = _count_fasta_records(text)
+    if count < 3:
+        raise ValueError(f"EBI Clustal Omega requires at least three FASTA records, but {name} holds {count}")
+    if count > EBI_CLUSTALO_MAX_SEQUENCES:
+        raise ValueError(
+            f"EBI Clustal Omega takes at most {EBI_CLUSTALO_MAX_SEQUENCES:,} sequences, and {name} holds {count:,}. "
+            "Align them with the step Clustal Omega"
+        )
+    return text
 
 
 async def _ebi_clustalo_post_text(
@@ -152,8 +209,9 @@ def _ebi_clustalo_alignment_result_type(output_format: str, result_types: list[s
         "stockholm": "aln-stockholm",
         "vienna": "aln-vienna",
     }[output_format]
-    if preferred in result_types:
-        return preferred
+    for listed in (preferred, output_format):
+        if listed in result_types:
+            return listed
     for result_type in result_types:
         if result_type.startswith("aln-"):
             return result_type
@@ -226,9 +284,7 @@ class EBIClustalOmegaNode(BaseNode):
 
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         context = kwargs.pop("context", None)
-        sequences = str(kwargs.get("sequences", "") or "")
-        if _count_fasta_records(sequences) < 3:
-            raise ValueError("EBI Clustal Omega requires at least three FASTA records")
+        sequences = await asyncio.to_thread(_sequences_to_send, kwargs.get("sequences"))
         email = str(kwargs.get("email", "") or "").strip()
         if not email:
             raise ValueError("EBI Clustal Omega requires an email address")
@@ -282,10 +338,12 @@ class EBIClustalOmegaNode(BaseNode):
         alignment_path.write_text(
             alignment_text if alignment_text.endswith("\n") else alignment_text + "\n",
             encoding="utf-8",
+            newline="\n",
         )
         tree_path.write_text(
             tree_text if tree_text.endswith("\n") else tree_text + "\n",
             encoding="utf-8",
+            newline="\n",
         )
         metadata = {
             "alignment": str(alignment_path),
@@ -300,6 +358,7 @@ class EBIClustalOmegaNode(BaseNode):
         metadata_path.write_text(
             json.dumps(metadata, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
+            newline="\n",
         )
         return {
             "outputs": {

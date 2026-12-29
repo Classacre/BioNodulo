@@ -2,8 +2,9 @@
 
 Hosted biology NIMs live under ``https://health.api.nvidia.com/v1/biology`` and
 take plain JSON with untokenized sequences; self-hosted NIM containers serve
-the same paths at ``http://localhost:8000/v1/biology`` (set ``base_url`` or
-``BIONODULO_NIM_BASE_URL``). Like the LiteLLM lane, these are model endpoints,
+their routes under ``http://localhost:8000/biology`` (set ``base_url`` or
+``BIONODULO_NIM_BASE_URL``), with the model segment of the Evo 2 routes named
+``evo2`` instead of ``evo2-40b``. Like the LiteLLM lane, these are model endpoints,
 so the adapter talks to them with a direct ``httpx.AsyncClient`` and no netguard
 hop; a localhost NIM container must stay reachable.
 """
@@ -17,16 +18,19 @@ import os
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
 from bionodulo.core.credentials import REDACTED, resolve_secret_value
+from bionodulo.core.key_addresses import is_address_of, is_same_address, needs_own_key
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.builtin.api.http import TokenBucketRateLimiter
 
 
 NIM_DEFAULT_BASE_URL = "https://health.api.nvidia.com/v1/biology"
 NIM_DEFAULT_STATUS_URL = "https://health.api.nvidia.com/v1/status"
+_NVIDIA_API_HOST = "api.nvidia.com"
 NIM_USER_AGENT = "BioNodulo/2.0 (workflow node; NVIDIA NIM)"
 NIM_REQUEST_TIMEOUT_S = 300.0
 NIM_MAX_RETRIES = 3
@@ -56,8 +60,20 @@ class NimInferenceNode(BaseNode):
     EXPERIMENTAL = True
 
 
-def resolve_api_key(explicit: Any, context: Any) -> str:
-    """Resolve node param -> context secret -> env, or fail closed."""
+def resolve_api_key(explicit: Any, context: Any, *named_addresses: Any) -> str:
+    """Resolve node param -> context secret -> env, or fail closed.
+
+    *named_addresses* are those the step itself names. A key that is stored
+    or set in the environment is NVIDIA's or that of the configured
+    container, and goes to no other server.
+    """
+    own = resolve_secret_value(explicit, context)
+    if own:
+        return own
+    for named in named_addresses:
+        address = str(named or "").strip()
+        if address and not _may_get_kept_key(address):
+            raise NimError(needs_own_key(address, NIM_BASE_URL_ENV_VAR))
     resolved = resolve_secret_value(
         explicit,
         context,
@@ -72,9 +88,20 @@ def resolve_api_key(explicit: Any, context: Any) -> str:
     return resolved
 
 
+def _may_get_kept_key(address: str) -> bool:
+    configured = (os.environ.get(name, "") for name in (NIM_BASE_URL_ENV_VAR, NIM_STATUS_URL_ENV_VAR))
+    return is_address_of(address, _NVIDIA_API_HOST) or any(is_same_address(address, one) for one in configured if one)
+
+
 def resolve_base_url(explicit: Any) -> str:
     base = str(explicit or "").strip() or os.environ.get(NIM_BASE_URL_ENV_VAR, "") or NIM_DEFAULT_BASE_URL
     return base.rstrip("/")
+
+
+def is_hosted_base_url(base_url: str) -> bool:
+    """Whether ``base_url`` is NVIDIA's hosted API, whose routes name the model size (``evo2-40b``)."""
+    host = (urlparse(base_url).hostname or "").lower()
+    return host == _NVIDIA_API_HOST or host.endswith(f".{_NVIDIA_API_HOST}")
 
 
 def resolve_status_url(explicit: Any, base_url: str) -> str:
@@ -409,6 +436,7 @@ __all__ = [
     "fixture_embedding",
     "fixture_seed_hex",
     "fixture_sequence",
+    "is_hosted_base_url",
     "load_npz_bytes",
     "mean_pool",
     "node_output_dir",

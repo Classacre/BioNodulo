@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from bionodulo.converter import cwl_node_runner
 from bionodulo.converter.cwl_converter import export_to_cwl
 from bionodulo.converter.galaxy_converter import export_to_galaxy
 from bionodulo.converter.nextflow_converter import export_to_nextflow, import_from_nextflow
@@ -292,17 +293,17 @@ def test_export_workflow_rejects_unavailable_converter_instead_of_placeholder(
 
 
 def test_snakemake_export_rejects_unsupported_node_types_instead_of_placeholder_commands() -> None:
-    with pytest.raises(ValueError, match="Cannot export unsupported node type 'custom_python' to SnakeMake"):
+    with pytest.raises(ValueError, match=r"\ACannot export to Snakemake: unsupported node type for 'qc' \(custom_python\)\. "):
         export_to_snakemake(_workflow("custom_python"))
 
 
 def test_nextflow_export_rejects_unsupported_node_types_instead_of_placeholder_commands() -> None:
-    with pytest.raises(ValueError, match="Cannot export unsupported node type 'custom_python' to NextFlow"):
+    with pytest.raises(ValueError, match=r"\ACannot export to Nextflow: unsupported node type for 'qc' \(custom_python\)\. "):
         export_to_nextflow(_workflow("custom_python"))
 
 
 def test_cwl_export_rejects_unsupported_node_types_instead_of_placeholder_commands() -> None:
-    with pytest.raises(ValueError, match="Cannot export unsupported node type 'custom_python' to CWL"):
+    with pytest.raises(ValueError, match=r"\ACannot export to CWL: unsupported node type for 'qc' \(custom_python\)\. "):
         export_to_cwl(_workflow("custom_python"))
 
 
@@ -432,6 +433,38 @@ def test_cwl_export_supports_core_table_transform_nodes_with_builtin_runner(
             "outputBinding": {"glob": f"{output_name}_output"},
         }
     }
+
+
+def test_cwl_step_runs_on_the_default_of_an_emptied_number(tmp_path: Path) -> None:
+    table = tmp_path / "counts.tsv"
+    table.write_text("gene\ts1\ts2\ng1\t1\t3\ng2\t7\t0\n", encoding="utf-8")
+
+    def normalized(pseudocount: str) -> str:
+        out = tmp_path / f"out{pseudocount}"
+        out.mkdir()
+        given = {"table": str(table), "method": "log2", "id_columns": "gene", "pseudocount": pseudocount}
+        arguments = [part for name, value in given.items() for part in ("--input", name, value)]
+        assert cwl_node_runner.main(["--node-type", "normalize_data", "--output-dir", str(out), *arguments]) == 0
+        return (out / "normalized_table_output").read_text(encoding="utf-8")
+
+    assert normalized("") == normalized("1.0")
+    assert normalized("4") != normalized("1")
+
+
+def test_cwl_step_goes_without_an_emptied_number_that_has_no_default() -> None:
+    class Counts:
+        @classmethod
+        def INPUT_TYPES(cls) -> dict:
+            return {
+                "required": {"size": ("INT", {"default": 5}), "share": ("FLOAT", {})},
+                "optional": {"depth": ("INT", {"default": ""}), "ratio": ("FLOAT", {}), "label": ("STRING", {"default": ""})},
+            }
+
+    given = {"size": "", "share": "0.5", "depth": "", "ratio": "", "label": ""}
+    assert cwl_node_runner._coerce_inputs(Counts, given) == {"size": 5, "share": 0.5, "label": ""}
+    # A number the step needs is still refused.
+    with pytest.raises(ValueError, match="could not convert"):
+        cwl_node_runner._coerce_inputs(Counts, {**given, "share": ""})
 
 
 def test_cwl_exported_extract_columns_command_executes(tmp_path: Path) -> None:
@@ -644,7 +677,7 @@ def test_cwl_node_runner_rejects_unmapped_builtin_nodes(tmp_path: Path) -> None:
 
 
 def test_galaxy_export_rejects_unsupported_node_types_instead_of_placeholder_tools() -> None:
-    with pytest.raises(ValueError, match="Cannot export unsupported node type 'custom_python' to Galaxy"):
+    with pytest.raises(ValueError, match=r"\ACannot export to Galaxy: unsupported node type for 'qc' \(custom_python\)\. "):
         export_to_galaxy(_workflow("custom_python"))
 
 
@@ -669,7 +702,7 @@ def test_nextflow_export_preserves_frontend_shaped_edges() -> None:
 
 
 def test_cwl_export_preserves_frontend_shaped_edges() -> None:
-    with pytest.raises(ValueError, match="unsupported node type 'fastqc'"):
+    with pytest.raises(ValueError, match=r"unsupported node type for '[^']+' \(fastqc\)"):
         export_to_cwl(_frontend_connected_workflow())
 
 
@@ -683,6 +716,28 @@ def test_galaxy_export_preserves_frontend_shaped_edges() -> None:
             "output_name": "report_dir",
         }
     }
+
+
+def test_galaxy_export_carries_a_link_into_a_string_parameter() -> None:
+    """The editor marks a linked parameter by its link alone (no ui.promotedInputs)."""
+    from bionodulo.nodes.registry import NodeRegistry
+
+    workflow = {
+        "nodes": [
+            {"id": "qc", "type": "fastqc", "params": {}},
+            {"id": "summary", "type": "multiqc", "params": {"title": "stored"}},
+        ],
+        "edges": [
+            {"id": "e1", "from": {"node": "qc", "output": "report_dir"}, "to": {"node": "summary", "input": "reports"}},
+            {"id": "e2", "from": {"node": "qc", "output": "report_dir"}, "to": {"node": "summary", "input": "title"}},
+        ],
+    }
+
+    exported = json.loads(export_to_galaxy(workflow, catalogue=NodeRegistry.create_isolated().object_info()))
+    summary_step = next(step for step in exported["steps"].values() if step["label"] == "summary")
+
+    assert summary_step["input_connections"]["title"] == {"id": 1, "output_name": "report_dir"}
+    assert summary_step["inputs"] == []
 
 
 def test_snakemake_export_derives_outputs_from_frontend_node_info() -> None:
@@ -706,7 +761,7 @@ def test_nextflow_export_derives_outputs_from_frontend_node_info() -> None:
 
 
 def test_cwl_export_derives_outputs_from_frontend_node_info() -> None:
-    with pytest.raises(ValueError, match="unsupported node type 'fastqc'"):
+    with pytest.raises(ValueError, match=r"unsupported node type for '[^']+' \(fastqc\)"):
         export_to_cwl(_frontend_node_info_output_workflow())
 
 

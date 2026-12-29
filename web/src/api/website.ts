@@ -1,115 +1,172 @@
-// Website (cloud platform) API client — used ONLY in shared-editor mode.
-//
-// In the cloud, workflows are persisted in the website's team-scoped database
-// and runs execute on cloud dispatch workers. The static editor SPA is served same-origin
-// with the website (cloud.bionodulo.com), so these calls go to the website
-// root API with the Clerk session cookie (credentials: 'include') — no bearer
-// token plumbing. Base is configurable for cross-origin builds.
-import type { CloudRunContext, Workflow } from '../types';
+// Website (cloud platform) API client: workflows the team saved, cloud runs,
+// files and the account. The shapes of every request and answer are the
+// contract's (contract/index.ts); where a request goes and how it says who
+// sends it is decided by api/session.ts.
+import type {
+  ApiEnvelope,
+  CloudMissingFile,
+  CollabToken,
+  Credits,
+  Me,
+  PresignResponse,
+  RunCancelled,
+  RunCompute,
+  RunEvent,
+  RunEventPage,
+  RunInputs,
+  RunSnapshot,
+  RunSubmit,
+  RunSubmitted,
+  RunSummary,
+  Workflow as WorkflowDocument,
+  WorkflowCreate,
+  WorkflowRow,
+  WorkflowSaved,
+  WorkflowSummary,
+  WorkflowWrite,
+} from '@bionodulo/contract';
+import type { Workflow } from '../types';
+import { cloudAccount, pauseAccountRenewal, renewAccountToken } from '../auth/authStorage';
+import { ROOM_PROTOCOL } from '../collab/config';
+import i18n from '../i18n';
+import { framesFromLegacyGroups } from '../features/workflow/legacyGroups';
 import { parseCloudRunContext } from '../utils/cloudRunStatus';
-import { getToken } from '../collab/authStorage';
 import { getMcpRuntime } from '../mcp/runtime';
-
-const WEBSITE_API_BASE = (import.meta.env.VITE_WEBSITE_API_BASE || '/api').replace(/\/+$/, '');
-
-// The cloud editor is same-origin with the website → cookie auth, base '/api'.
-// The LOCALLY-run app is a different origin: it points at the absolute cloud API
-// base (set via configureWebsiteApi from the cloud account URL) and authenticates
-// with a Clerk bearer token instead of the session cookie.
-let absoluteBase: string | null = null;
-export function configureWebsiteApi(baseUrl: string | null): void {
-  absoluteBase = baseUrl ? baseUrl.replace(/\/+$/, '') : null;
-}
-function isCrossOrigin(): boolean {
-  return Boolean(absoluteBase);
-}
-function apiBase(): string {
-  return absoluteBase || WEBSITE_API_BASE;
-}
-/** Headers + credentials for a website call: bearer cross-origin, cookie same-origin. */
-function websiteInit(init: RequestInit = {}): RequestInit {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...((init.headers as Record<string, string>) || {}),
-  };
-  if (isCrossOrigin()) {
-    const token = getToken();
-    if (token && !headers.Authorization) headers.Authorization = `Bearer ${token}`;
-  }
-  return {
-    ...init,
-    headers,
-    credentials: isCrossOrigin() ? 'omit' : 'include',
-  };
-}
-
-interface ApiEnvelope<T> {
-  success: boolean;
-  data?: T;
-  error?: string;
-}
+import { sendWithAuthRetry } from './client';
+import { getCloudSession, websiteApiBase } from './session';
 
 export const CLOUD_RUN_SUBMISSION_TIMEOUT_MS = 180_000;
 export class CloudRunSubmissionError extends Error {
-  constructor(message: string, readonly outcomeUnknown: boolean) {
+  /**
+   * `workflowId`: the cloud workflow the request submitted, where a run it started would be listed.
+   * `status`: the HTTP status of a refusal (409 when the workflow is not at the revision the run named).
+   * `missingFiles`: the files the cloud machine does not have, when the run was refused for them.
+   */
+  constructor(
+    message: string, readonly outcomeUnknown: boolean, readonly workflowId?: string, readonly status?: number,
+    readonly missingFiles?: readonly CloudMissingFile[],
+  ) {
     super(message);
     this.name = 'CloudRunSubmissionError';
   }
 }
 
+/** The website started the run, and by the time its answer came the editor was in another account or team. */
+export class FormerAccountRunError extends Error {}
+
+/** The request was not sent, or its 401 is no refusal: the token has to be renewed, and the sign-in provider does not answer. */
+export class RenewalUnreachableError extends TypeError {}
+
 /** Bound run admission only. Aborting a response never proves no run exists. */
-async function submitRunRequest(init: RequestInit): Promise<{ runId?: string; dashboardUrl?: string } & Record<string, unknown>> {
+async function submitRunRequest(workflowId: string, body: RunSubmit): Promise<RunSubmitted> {
   const controller = new AbortController();
   let deadline: ReturnType<typeof setTimeout> | undefined;
   const request = (async () => {
-    const response = await websiteRequest('/runs', { ...init, signal: controller.signal });
-    const body = await response.json().catch(() => null) as ApiEnvelope<Record<string, unknown>> | null;
-    if (!response.ok || !body?.success) {
-      throw new CloudRunSubmissionError(body?.error || `Cloud run submission failed (${response.status})`, response.status >= 500 || response.ok);
+    const response = await websiteRequest('/runs', { method: 'POST', body: JSON.stringify(body), signal: controller.signal });
+    const answer = await response.json().catch(() => null) as ApiEnvelope<RunSubmitted> | null;
+    if (!response.ok || !answer?.success) {
+      const missing = (answer?.details as { missing_files?: CloudMissingFile[] } | null | undefined)?.missing_files;
+      throw new CloudRunSubmissionError(
+        answer?.error || `Cloud run submission failed (${response.status})`, response.status >= 500 || response.ok, workflowId,
+        response.status, Array.isArray(missing) ? missing : undefined,
+      );
     }
-    if (!body.data || typeof body.data.runId !== 'string' || !body.data.runId) {
-      throw new CloudRunSubmissionError('The cloud service returned an incomplete submission response.', true);
+    if (!answer.data || typeof answer.data.runId !== 'string' || !answer.data.runId) {
+      throw new CloudRunSubmissionError('The cloud service returned an incomplete submission response.', true, workflowId);
     }
-    return body.data;
+    return answer.data;
   })();
   try {
     // The race also bounds an MCP host call whose transport cannot be aborted.
     // Promise.race observes late rejection; neither late response can resubmit.
     return await Promise.race([request, new Promise<never>((_, reject) => {
       deadline = setTimeout(() => {
-        reject(new CloudRunSubmissionError('The cloud run submission response timed out after 180 seconds.', true));
+        reject(new CloudRunSubmissionError('The cloud run submission response timed out after 180 seconds.', true, workflowId));
         controller.abort();
       }, CLOUD_RUN_SUBMISSION_TIMEOUT_MS);
     })]);
   } catch (error) {
-    if (error instanceof CloudRunSubmissionError) throw error;
-    throw new CloudRunSubmissionError(error instanceof Error ? error.message : String(error), true);
+    // Without a sign-in the website started nothing.
+    if (error instanceof CloudRunSubmissionError || error instanceof RenewalUnreachableError) throw error;
+    throw new CloudRunSubmissionError(error instanceof Error ? error.message : String(error), true, workflowId);
   } finally {
     clearTimeout(deadline);
   }
 }
 
-export interface WorkflowRow {
-  id: string;
-  name: string;
-  description: string | null;
-  definition: { nodes?: unknown[]; edges?: unknown[] } & Record<string, unknown>;
-  updatedAt?: string;
+/** A website API failure that keeps the HTTP status (for example 404 for a deleted row). */
+export class WebsiteApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = 'WebsiteApiError';
+  }
 }
 
+/** A request to a route that answers in the envelope; resolves to its `data`. */
 export async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await websiteRequest(path, init);
   const body = (await res.json().catch(() => null)) as ApiEnvelope<T> | null;
   if (!res.ok || !body?.success) {
-    throw new Error(body?.error || `Website API ${path} failed (${res.status})`);
+    throw new WebsiteApiError(body?.error || `Website API ${path} failed (${res.status})`, res.status);
   }
   return body.data as T;
 }
 
-/** The same cloud APIs, through the host bridge when embedded. */
-async function websiteRequest(path: string, init: RequestInit = {}): Promise<Response> {
-  const mcp = getMcpRuntime();
-  return mcp ? mcp.request('website', path, init) : fetch(`${apiBase()}${path}`, websiteInit(init));
+/**
+ * A request to the website, sent the way api/session.ts decides; the answer as
+ * it came. In the desktop app only a cloud account asks: for anybody else the
+ * answer is the website's 401, given here without a request.
+ */
+export async function websiteRequest(path: string, init: RequestInit = {}): Promise<Response> {
+  const session = getCloudSession();
+  const host = session.kind === 'none' ? getMcpRuntime() : undefined;
+  if (host) return host.request('website', path, init);
+  const bearer = session.kind === 'bearer';
+  let credential = await session.authHeader();
+  const send = () => fetch(`${websiteApiBase()}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...credential,
+      ...(init.headers as Record<string, string> | undefined),
+    },
+    credentials: bearer ? 'omit' : 'include',
+    // A redirect would carry the token on to wherever it leads.
+    ...(bearer ? { redirect: 'error' as const } : {}),
+  });
+  if (!bearer) return send();
+
+  if (!credential.Authorization) {
+    // The token's own time is over, or nobody is signed in.
+    if (await renewAccountToken() === 'unreachable') throw new RenewalUnreachableError(i18n.t('errors.network'));
+    credential = await session.authHeader();
+    if (!credential.Authorization) {
+      return new Response(JSON.stringify({ success: false, error: i18n.t('console.actions.cloudSignInRequired') }), { status: 401 });
+    }
+  }
+  const account = cloudAccount()?.id;
+  let resent = false;
+  let unreachable = false;
+  const response = await sendWithAuthRetry(send, false, async () => {
+    const refused = credential.Authorization;
+    let next = await session.authHeader();
+    // Another request, or another window, may have renewed it since.
+    const same = next.Authorization === refused;
+    // Without one it ran out on the way, which is no refusal of a good token.
+    if (same || !next.Authorization) {
+      const renewal = await renewAccountToken(same);
+      if (renewal === 'renewed') next = await session.authHeader();
+      unreachable = renewal === 'unreachable';
+    }
+    // Nothing newer to try, or somebody else is signed in by now: not theirs to send.
+    if (!next.Authorization || next.Authorization === refused || cloudAccount()?.id !== account) return null;
+    credential = next;
+    resent = true;
+    return next.Authorization;
+  });
+  if (unreachable) throw new RenewalUnreachableError(i18n.t('errors.network'));
+  if (resent && response.status === 401) pauseAccountRenewal();
+  return response;
 }
 
 /** Raw bytes from the authenticated, bounded, checksum-verifying preview proxy. */
@@ -127,16 +184,9 @@ export async function getCloudOutputPreview(runId: string, key: string, signal: 
   return content;
 }
 
-export interface CloudWorkflowSummary {
-  id: string;
-  name: string;
-  description: string | null;
-  updatedAt?: string;
-}
-
 /** List the team's saved workflows (no definitions). */
-export function listCloudWorkflows(): Promise<CloudWorkflowSummary[]> {
-  return call<CloudWorkflowSummary[]>('/workflows');
+export function listCloudWorkflows(): Promise<WorkflowSummary[]> {
+  return call<WorkflowSummary[]>('/workflows');
 }
 
 /** Fetch a workflow row (with its definition) and map it to the editor shape. */
@@ -153,174 +203,131 @@ export interface CloudWriteContext {
   expectedTeamId: string;
 }
 
-export async function createCloudWorkflow(name: string, options?: Partial<CloudWriteContext> & {
-  clientRequestId?: string;
-  workflow?: Workflow;
-}): Promise<Workflow> {
-  const row = await call<WorkflowRow>('/workflows', {
-    method: 'POST',
-    body: JSON.stringify(options ? {
-      name,
-      clientRequestId: options.clientRequestId,
-      expectedUserId: options.expectedUserId,
-      expectedTeamId: options.expectedTeamId,
-      ...(options.workflow ? {
-        ...(options.workflow.description?.trim() ? { description: options.workflow.description } : {}),
-        definition: workflowDefinition(options.workflow),
-      } : {}),
-    } : { name }),
-  });
-  return rowToWorkflow(row);
+/** The account and team a cloud write must still be for, or null when either is unknown. */
+export function cloudWriteContext(userId: string | null | undefined, teamId: string | null | undefined): CloudWriteContext | null {
+  return userId && teamId ? { expectedUserId: userId, expectedTeamId: teamId } : null;
 }
 
-export function workflowDefinition(wf: Workflow) {
+type CreateCloudWorkflowOptions = Partial<CloudWriteContext> & {
+  clientRequestId?: string;
+  workflow?: Workflow;
+};
+
+export async function createCloudWorkflow(name: string, options?: CreateCloudWorkflowOptions): Promise<Workflow> {
+  return rowToWorkflow(await createCloudWorkflowRow(name, options));
+}
+
+/** The created row itself, revision included. A replayed `clientRequestId` returns the row as it is now. */
+export function createCloudWorkflowRow(name: string, options?: CreateCloudWorkflowOptions): Promise<WorkflowRow> {
+  const body: WorkflowCreate = options ? {
+    name,
+    clientRequestId: options.clientRequestId,
+    expectedUserId: options.expectedUserId,
+    expectedTeamId: options.expectedTeamId,
+    ...(options.workflow ? {
+      ...(options.workflow.description?.trim() ? { description: options.workflow.description } : {}),
+      definition: workflowDefinition(options.workflow),
+    } : {}),
+  } : { name };
+  return call<WorkflowRow>('/workflows', { method: 'POST', body: JSON.stringify(body) });
+}
+
+/** The document the website stores for a tab: everything but the fields it keeps in columns and the tab's own markers. */
+export function workflowDefinition(wf: Workflow): WorkflowDocument {
   const {
     id: _id, name: _name, description: _description,
     cloudPending: _cloudPending, cloudRequestId: _cloudRequestId,
+    // Frames are nodes. A list an older editor kept beside them would be read as more frames.
+    groups: _groups,
     ...native
-  } = wf;
+  } = wf as Workflow & { groups?: unknown };
   return {
     ...native,
-    nodes: wf.nodes ?? [], edges: wf.edges ?? [], groups: wf.groups ?? [],
+    nodes: wf.nodes ?? [], edges: wf.edges ?? [],
     outputs: wf.outputs ?? {}, environment: wf.environment,
     dependencies: wf.dependencies, parameters: wf.parameters ?? [],
     comments: wf.comments ?? [], version: wf.version, app: wf.app,
   };
 }
 
-/** Persist the editor workflow's name/description/definition to its row. */
-export function saveCloudWorkflow(wf: Workflow, context?: CloudWriteContext): Promise<WorkflowRow> {
-  const { id, name, description } = wf;
-  return call<WorkflowRow>(`/workflows/${id}`, {
-    method: 'PUT',
-    body: JSON.stringify({
-      name: name || 'Untitled',
-      description: description || null,
-      definition: workflowDefinition(wf),
-      ...context,
-    }),
-  });
-}
-
-export type CloudRunInputKind = 'file' | 'directory';
-
-export interface CloudRunInputArtifact {
-  uploadKey: string;
-  kind: CloudRunInputKind;
-}
-
 /**
- * The compute portion of a /api/runs body: a named preset, an arbitrary custom
- * CPU/RAM spec, or the GPU preset with custom worker sizing (customVcpu /
- * customMemoryGb) — the server maps `resourceProfile: 'gpu'` onto the A10
- * worker and sizes it from the custom dims.
+ * Persist the editor workflow's name/description/definition to its row. With
+ * `expectedUpdatedAt` the website refuses (409) to overwrite a row that changed
+ * since that revision.
  */
-export interface RunComputeBody {
-  resourceProfile?: string;
-  compute?: { vcpu: number; ramGb: number };
-  customVcpu?: number;
-  customMemoryGb?: number;
-  gpuCount?: number;
-}
-
-/** Canonical uploaded-artifact manifest accepted by the website run API. */
-export interface CloudRunInputs {
-  artifacts?: Record<string, CloudRunInputArtifact>;
-  /** Rolling-deploy compatibility for older saved/editor payloads. */
-  files?: Record<string, string>;
+export function saveCloudWorkflow(
+  wf: Workflow, context?: CloudWriteContext & Pick<WorkflowWrite, 'expectedUpdatedAt' | 'takenByOthers'>,
+): Promise<WorkflowSaved> {
+  const { id, name, description } = wf;
+  const body: WorkflowWrite = {
+    name: name || 'Untitled',
+    description: description || null,
+    definition: workflowDefinition(wf),
+    ...context,
+  };
+  return call<WorkflowSaved>(`/workflows/${id}`, { method: 'PUT', body: JSON.stringify(body) });
 }
 
 /**
  * Submit a run to the cloud Batch runner for an already-persisted workflow.
  * `compute` carries either a named preset (resourceProfile) or an arbitrary
- * custom CPU/RAM spec; the server validates it against the team's plan.
+ * custom CPU/RAM spec; the server validates it against the team's plan. With
+ * `expectedWorkflowUpdatedAt` the website refuses (409) to run a workflow that
+ * is not at that revision.
  */
 export function submitCloudRun(
   workflowId: string,
-  compute?: RunComputeBody,
-  inputs?: CloudRunInputs,
+  compute?: RunCompute,
+  inputs?: RunInputs,
   parameters?: Record<string, unknown>,
-): Promise<{ runId?: string; dashboardUrl?: string } & Record<string, unknown>> {
-  return submitRunRequest({
-    method: 'POST',
-    body: JSON.stringify({
-      workflowId,
-      ...(compute ?? {}),
-      ...(inputs ? { inputs } : {}),
-      ...(parameters ? { parameters } : {}),
-    }),
-  });
-}
-
-/** Submit a run as a share-link GUEST: the editor invite is the bearer and
- *  the run bills to the owning (inviting) team. Same-origin cookie auth would
- *  be meaningless for an anonymous guest, so Authorization is explicit. */
-export function submitCloudGuestRun(
-  runToken: string,
-  guestName: string,
-  workflowId: string,
-  compute?: RunComputeBody,
-  inputs?: CloudRunInputs,
-  parameters?: Record<string, unknown>,
-): Promise<{ runId?: string; dashboardUrl?: string } & Record<string, unknown>> {
-  return submitRunRequest({
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${runToken}`,
-      'x-bionodulo-guest-name': guestName.slice(0, 60),
-    },
-    body: JSON.stringify({
-      workflowId,
-      ...(compute ?? {}),
-      ...(inputs ? { inputs } : {}),
-      ...(parameters ? { parameters } : {}),
-    }),
+  expectedWorkflowUpdatedAt?: string,
+): Promise<RunSubmitted> {
+  return submitRunRequest(workflowId, {
+    workflowId,
+    ...(expectedWorkflowUpdatedAt ? { expectedWorkflowUpdatedAt } : {}),
+    ...(compute ?? {}),
+    ...(inputs ? { inputs } : {}),
+    ...(parameters ? { parameters } : {}),
   });
 }
 
 /** Cancel a website-managed cloud run. Local queue runs use the host API. */
-export function cancelCloudRun(runId: string): Promise<{ runId: string; status: string }> {
-  return call(`/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' });
-}
-
-export interface CloudRunSnapshot {
-  id: string;
-  workflowId?: string | null;
-  workflowContext?: CloudRunContext | null;
-  status: string;
-  logs: string;
-  errorMessage: string | null;
-  outputLocation: string | null;
-  durationMs: number | null;
-  creditsUsed: number | null;
-  createdAt: string | null;
-  completedAt: string | null;
-}
-
-export interface CloudRunSummary {
-  id: string;
-  workflowId: string | null;
-  workflowName: string | null;
-  status: string;
-  createdAt: string | null;
-  startedAt: string | null;
-  completedAt: string | null;
-  durationMs: number | null;
-  creditsUsed: number | null;
+export function cancelCloudRun(runId: string): Promise<RunCancelled> {
+  return call<RunCancelled>(`/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' });
 }
 
 export const CLOUD_RUN_SNAPSHOT_TIMEOUT_MS = 20_000;
 
 /** A monitoring failure does not establish the outcome of the actual run. */
 export class CloudRunPollingError extends Error {
-  constructor(readonly kind: 'timeout' | 'http' | 'invalid-response' | 'network' | 'aborted', readonly status?: number) {
+  constructor(
+    readonly kind: 'timeout' | 'http' | 'invalid-response' | 'network' | 'aborted',
+    readonly status?: number,
+    /** How long a 429, or a 503, asks the caller to wait, when it says. */
+    readonly retryAfterMs?: number,
+  ) {
     super(kind === 'http' ? `Cloud status check failed (${status}).` : `Cloud status check ${kind}.`);
     this.name = 'CloudRunPollingError';
   }
 }
 
-/** Bound only active-run monitoring, including body parsing and non-abortable hosts. */
-export async function getCloudRunForPolling(runId: string, signal: AbortSignal): Promise<CloudRunSnapshot> {
+/** The wait a Retry-After header asks for, in seconds or as a date; undefined when it says nothing usable. */
+export function retryAfterMs(header: string | null, now: number = Date.now()): number | undefined {
+  if (!header) return undefined;
+  const value = header.trim();
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
+}
+
+const RUN_STATUSES: ReadonlySet<string> = new Set(['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted']);
+
+/**
+ * One read of active-run monitoring, bounded including body parsing and
+ * non-abortable hosts. `read` turns the answer's JSON into the result, or null
+ * when it is not an answer to this question.
+ */
+async function pollingRequest<T>(path: string, signal: AbortSignal, read: (value: unknown) => T | null): Promise<T> {
   if (signal.aborted) throw new CloudRunPollingError('aborted');
   const controller = new AbortController();
   let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -332,16 +339,16 @@ export async function getCloudRunForPolling(runId: string, signal: AbortSignal):
   };
   signal.addEventListener('abort', onAbort, { once: true });
   const request = (async () => {
-    const response = await websiteRequest(`/runs/${encodeURIComponent(runId)}`, { signal: controller.signal });
-    if (!response.ok) throw new CloudRunPollingError('http', response.status);
+    const response = await websiteRequest(path, { signal: controller.signal });
+    if (!response.ok) {
+      throw new CloudRunPollingError('http', response.status,
+        response.status === 429 || response.status === 503 ? retryAfterMs(response.headers.get('Retry-After')) : undefined);
+    }
     let value: unknown;
     try { value = await response.json(); } catch { throw new CloudRunPollingError('invalid-response'); }
-    const snapshot = value as CloudRunSnapshot | null;
-    if (!snapshot || typeof snapshot !== 'object' || snapshot.id !== runId || typeof snapshot.logs !== 'string'
-      || !['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted'].includes(snapshot.status)) {
-      throw new CloudRunPollingError('invalid-response');
-    }
-    return { ...snapshot, workflowContext: parseCloudRunContext(snapshot.workflowContext) };
+    const result = read(value);
+    if (result === null) throw new CloudRunPollingError('invalid-response');
+    return result;
   })();
   try {
     // Promise.race observes late rejection/settlement without adopting old data.
@@ -360,58 +367,57 @@ export async function getCloudRunForPolling(runId: string, signal: AbortSignal):
   }
 }
 
+/**
+ * The state of a run. With a number for `logs` the website answers only the
+ * log text after that offset (or the whole log with `logsReset`); an older
+ * website ignores it and leaves `logsLength` out: its answer is the whole log
+ * every time. With 'none' it answers no log text.
+ */
+export function getCloudRunForPolling(runId: string, signal: AbortSignal, logs?: number | 'none'): Promise<RunSnapshot> {
+  const query = logs === undefined ? '' : logs === 'none' ? '?logs=none' : `?logsFrom=${logs}`;
+  return pollingRequest(`/runs/${encodeURIComponent(runId)}${query}`, signal, value => {
+    const snapshot = value as RunSnapshot | null;
+    if (!snapshot || typeof snapshot !== 'object' || snapshot.id !== runId
+      || (typeof snapshot.logs !== 'string' && logs !== 'none') || !RUN_STATUSES.has(snapshot.status)
+      || (snapshot.logsLength !== undefined && !(Number.isSafeInteger(snapshot.logsLength) && snapshot.logsLength >= 0))) return null;
+    return { ...snapshot, logsReset: snapshot.logsReset === true || null, workflowContext: parseCloudRunContext(snapshot.workflowContext) };
+  });
+}
+
+function isRunEvent(value: unknown): value is RunEvent {
+  const event = value as Partial<RunEvent> | null;
+  return typeof event === 'object' && event !== null && Number.isSafeInteger(event.seq)
+    && typeof event.type === 'string' && typeof event.createdAt === 'string';
+}
+
+/** One page of a run's event log: at most `limit` events after `afterSeq`, in seq order. */
+export function getRunEventPage(runId: string, afterSeq: number, limit: number, signal: AbortSignal): Promise<RunEventPage> {
+  return pollingRequest(`/runs/${encodeURIComponent(runId)}/events?after_seq=${afterSeq}&limit=${limit}`, signal, value => {
+    const page = (value as ApiEnvelope<RunEventPage> | null)?.data;
+    return Array.isArray(page?.events) && page.events.every(isRunEvent) ? page : null;
+  });
+}
+
 /** Bounded, team-scoped metadata for restoring the editor's cloud run drawer. */
-export async function listCloudRunSummaries(): Promise<CloudRunSummary[]> {
-  const summaries = await call<CloudRunSummary[]>('/runs?view=summary');
+export async function listCloudRunSummaries(): Promise<RunSummary[]> {
+  const summaries = await call<RunSummary[]>('/runs?view=summary');
   if (!Array.isArray(summaries)) throw new Error('Could not restore cloud run history');
   return summaries.filter(run => typeof run?.id === 'string' && typeof run.status === 'string').slice(0, 50);
 }
 
-/**
- * Poll a single run's snapshot (status + accumulated logs). Returns null on a
- * transient error so the poller can keep trying. The endpoint returns a plain
- * object (not the {success,data} envelope), so it bypasses `call`.
- */
-export async function getCloudRun(runId: string): Promise<CloudRunSnapshot | null> {
-  try {
-    const res = await websiteRequest(`/runs/${runId}`);
-    if (!res.ok) return null;
-    const snapshot = await res.json() as CloudRunSnapshot;
-    if (!snapshot || typeof snapshot.status !== 'string') return null;
-    return { ...snapshot, workflowContext: parseCloudRunContext(snapshot.workflowContext) };
-  } catch {
-    return null;
-  }
-}
-
-export interface CloudUser {
-  id: string;
-  clerkUserId?: string;
-  name: string | null;
-  email: string | null;
-  team: { id: string; name: string; clerkOrgId?: string | null };
-}
-
 /** Current signed-in user identity (cloud editor / local app). */
-export function getCurrentUser(signal?: AbortSignal): Promise<CloudUser> {
-  return call<CloudUser>('/me', signal ? { signal } : {});
-}
-
-export interface CollabClientToken {
-  room: string;
-  token: string;
-  host: string;
-  expiresAt: number;
+export function getCurrentUser(signal?: AbortSignal): Promise<Me> {
+  return call<Me>('/me', signal ? { signal } : {});
 }
 
 /**
  * Mint a per-room collaboration token for the cloud editor's Yjs WebSocket.
  * Throws if the user's team doesn't own the workflow (the website enforces it).
  */
-export function getCollabClientToken(workflowId: string): Promise<CollabClientToken> {
-  return call<CollabClientToken>('/collab/token', {
+export function getCollabClientToken(workflowId: string): Promise<CollabToken> {
+  return call<CollabToken>('/collab/token', {
     method: 'POST',
-    body: JSON.stringify({ workflowId }),
+    body: JSON.stringify({ workflowId, protocol: ROOM_PROTOCOL }),
   });
 }
 
@@ -426,23 +432,16 @@ export function inviteCollaborator(
   });
 }
 
-export interface CloudCredits {
-  remaining: number;
-  monthlyCredits: number;
-  usedCredits: number;
-  plan: string;
-}
-
 /**
  * Fetch the team's credit balance for the cloud editor badge. Returns null on
  * any error (signed-out, no org, network) so the badge degrades gracefully.
- * The endpoint returns a plain object, not the {success,data} envelope.
+ * The route answers its object bare, not in the envelope.
  */
-export async function getCloudCredits(): Promise<CloudCredits | null> {
+export async function getCloudCredits(): Promise<Credits | null> {
   try {
     const res = await websiteRequest('/billing/credits');
     if (!res.ok) return null;
-    const j = await res.json();
+    const j = await res.json() as Partial<Credits> | null;
     if (typeof j?.remaining !== 'number') return null;
     return {
       remaining: j.remaining,
@@ -455,40 +454,34 @@ export async function getCloudCredits(): Promise<CloudCredits | null> {
   }
 }
 
-export interface CloudFile {
-  key: string;
-  name: string;
-  size: number;
-  updatedAt: string;
-  /** Short-lived presigned GET url for download. */
-  url: string;
-}
-
-/** List the team's uploaded cloud files (with presigned download urls). */
-export function listCloudFiles(): Promise<CloudFile[]> {
-  return call<CloudFile[]>('/files');
-}
-
 /** Ask the cloud for a presigned S3 PUT url to upload a file under the team. */
-export function presignCloudUpload(
-  filename: string,
-  contentType: string,
-  size: number,
-): Promise<{ url: string; key: string; method: string }> {
-  return call<{ url: string; key: string; method: string }>('/files/presign', {
+export function presignCloudUpload(filename: string, contentType: string, size: number): Promise<PresignResponse> {
+  return call<PresignResponse>('/files/presign', {
     method: 'POST',
     body: JSON.stringify({ filename, contentType, size }),
   });
 }
 
-export function rowToWorkflow(row: WorkflowRow): Workflow {
-  const def = row.definition || {};
+// The revision of the row each mapped workflow came from. A workflow is plain
+// content that is saved and exported as it is, so its revision travels beside
+// it instead of in it.
+const rowRevisions = new WeakMap<Workflow, string>();
+
+/** The revision of the cloud row this workflow was read from, for the next save of it to name. */
+export function cloudWorkflowRevision(wf: Workflow): string | undefined {
+  return rowRevisions.get(wf);
+}
+
+/** A row as the website answers it; a row rebuilt from a save key has no revision. */
+export function rowToWorkflow(row: Omit<WorkflowRow, 'updatedAt'> & { updatedAt?: string }): Workflow {
+  const def: Partial<WorkflowDocument> = row.definition || {};
   const {
     id: _id, name: _name, description: _description,
     cloudPending: _cloudPending, cloudRequestId: _cloudRequestId,
     ...native
   } = def;
-  return {
+  // A row an older editor saved may list its frames as groups: read, they are frame nodes.
+  const workflow = framesFromLegacyGroups<Workflow>({
     ...native,
     id: row.id,
     version: (def.version as string) || '2.0',
@@ -497,11 +490,12 @@ export function rowToWorkflow(row: WorkflowRow): Workflow {
     description: row.description || '',
     nodes: (def.nodes as Workflow['nodes']) ?? [],
     edges: (def.edges as Workflow['edges']) ?? [],
-    groups: (def.groups as Workflow['groups']) ?? [],
     outputs: (def.outputs as Workflow['outputs']) ?? {},
     environment: def.environment as Workflow['environment'],
     dependencies: def.dependencies as Workflow['dependencies'],
     parameters: (def.parameters as Workflow['parameters']) ?? [],
     comments: (def.comments as Workflow['comments']) ?? [],
-  };
+  });
+  if (row.updatedAt) rowRevisions.set(workflow, row.updatedAt);
+  return workflow;
 }

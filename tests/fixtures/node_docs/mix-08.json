@@ -1,0 +1,1161 @@
+[
+  {
+    "finding": "N1047",
+    "node": "checkm_tree",
+    "inputs": {
+      "bins": [
+        "{tmp}/binA.fasta",
+        "{tmp}/binB.fasta"
+      ],
+      "extra_outputs": [
+        "genes_faa"
+      ]
+    },
+    "has": [
+      "-name hmmer.tree.txt",
+      "{tmp}/run/checkm_tree/hmmer_tree",
+      "-name genes.faa",
+      "{tmp}/run/checkm_tree/genes_faa"
+    ],
+    "why": "The hits and the genes were returned as empty folders that the node made itself; CheckM writes them per bin.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/defaultValues.py"
+  },
+  {
+    "finding": "N1048",
+    "node": "checkm_analyze",
+    "inputs": {
+      "marker_file": "{tmp}/m.ms",
+      "bins": [
+        "{tmp}/binA.fasta",
+        "{tmp}/binB.fasta"
+      ],
+      "ali": true,
+      "extra_outputs": [
+        "hmmer_analyze_ali"
+      ]
+    },
+    "has": [
+      "-name hmmer.analyze.txt",
+      "{tmp}/run/checkm_analyze/hmmer_analyze",
+      "-name hmmer.analyze.ali.txt",
+      "{tmp}/run/checkm_analyze/hmmer_analyze_ali"
+    ],
+    "why": "The marker hits were returned as an empty folder.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/defaultValues.py"
+  },
+  {
+    "finding": "N1049",
+    "node": "checkm_lineage_wf",
+    "inputs": {
+      "bins": [
+        "{tmp}/binA.fasta",
+        "{tmp}/binB.fasta"
+      ],
+      "nt": true,
+      "extra_outputs": [
+        "hmmer_tree",
+        "genes_fna",
+        "genes_gff",
+        "hmmer_analyze"
+      ]
+    },
+    "has": [
+      "-name hmmer.tree.txt",
+      "-name genes.fna",
+      "-name genes.gff",
+      "-name hmmer.analyze.txt",
+      "{tmp}/run/checkm_lineage_wf/genes_fna"
+    ],
+    "why": "The extra outputs with one file per bin were empty folders.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/defaultValues.py"
+  },
+  {
+    "finding": "N1049",
+    "node": "checkm_taxonomy_wf",
+    "inputs": {
+      "rank": "domain",
+      "taxon": "Bacteria",
+      "bins": [
+        "{tmp}/binA.fasta",
+        "{tmp}/binB.fasta"
+      ],
+      "extra_outputs": [
+        "hmmer_analyze"
+      ]
+    },
+    "has": [
+      "-name hmmer.analyze.txt",
+      "{tmp}/run/checkm_taxonomy_wf/hmmer_analyze"
+    ],
+    "why": "The marker hits were an empty folder.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/defaultValues.py"
+  },
+  {
+    "finding": "N1093",
+    "node": "checkm_lineage_wf",
+    "inputs": {
+      "bins": [
+        "{tmp}/a/bin.fa",
+        "{tmp}/b/bin.fa"
+      ]
+    },
+    "refuses": "would both be named bin.fa",
+    "why": "Two bins with the same file name replaced each other without a word, and one genome was missing from the report.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/main.py"
+  },
+  {
+    "finding": "N1093",
+    "node": "checkm_tree",
+    "inputs": {
+      "bins": [
+        "{tmp}/a/bin.fa",
+        "{tmp}/b/bin.fa"
+      ]
+    },
+    "refuses": "would both be named bin.fa",
+    "why": "Two bins with the same file name replaced each other without a word, and one genome was missing from the report.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/main.py"
+  },
+  {
+    "finding": "N1093",
+    "node": "checkm_analyze",
+    "inputs": {
+      "bins": [
+        "{tmp}/a/bin.fa",
+        "{tmp}/b/bin.fa"
+      ],
+      "marker_file": "{tmp}/m.ms"
+    },
+    "refuses": "would both be named bin.fa",
+    "why": "Two bins with the same file name replaced each other without a word, and one genome was missing from the report.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/main.py"
+  },
+  {
+    "finding": "N1093",
+    "node": "checkm_taxonomy_wf",
+    "inputs": {
+      "bins": [
+        "{tmp}/a/bin.fa",
+        "{tmp}/b/bin.fa"
+      ],
+      "rank": "domain",
+      "taxon": "Bacteria"
+    },
+    "refuses": "would both be named bin.fa",
+    "why": "Two bins with the same file name replaced each other without a word, and one genome was missing from the report.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/main.py"
+  },
+  {
+    "finding": "N1093",
+    "node": "checkm_plot",
+    "inputs": {
+      "bins": [
+        "{tmp}/a/bin.fa",
+        "{tmp}/b/bin.fa"
+      ],
+      "plot_command": "nx_plot"
+    },
+    "refuses": "would both be named bin.fa",
+    "why": "Two bins with the same file name replaced each other without a word, and one genome was missing from the report.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/main.py"
+  },
+  {
+    "finding": "N1093",
+    "node": "checkm2",
+    "inputs": {
+      "input": [
+        "{tmp}/a/bin.fa",
+        "{tmp}/b/bin.fa"
+      ],
+      "database_path": "{tmp}/db.dmnd"
+    },
+    "refuses": "would both be named bin.fa",
+    "why": "Two bins with the same file name replaced each other without a word.",
+    "source": "https://github.com/chklovski/CheckM2/blob/1.1.0/checkm2/main.py"
+  },
+  {
+    "finding": "N1051",
+    "node": "checkm_lineage_wf",
+    "inputs": {
+      "bins": [
+        "{tmp}/a/bin.fa",
+        "{tmp}/b/bin.fa"
+      ],
+      "element_identifiers": [
+        "s1",
+        "s2"
+      ]
+    },
+    "has": [
+      "bins/s1.fasta",
+      "bins/s2.fasta"
+    ],
+    "why": "Names given for the bins were ignored unless input_mode was collection.",
+    "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/checkm/macros.xml"
+  },
+  {
+    "finding": "N1055",
+    "node": "checkm_lineage_set",
+    "inputs": {
+      "phylo_hmm_info": "{tmp}/p.pkl.gz",
+      "bin_stats_tree": "{tmp}/stats.tsv",
+      "concatenated_tre": "{tmp}/c.tre",
+      "hmmer_tree": [
+        "{tmp}/t/binA/hmmer.tree.txt",
+        "{tmp}/t/binB/hmmer.tree.txt"
+      ]
+    },
+    "make": {
+      "t/binA/hmmer.tree.txt": "#\n",
+      "t/binB/hmmer.tree.txt": "#\n",
+      "h/bin.1.hmmer.tree.txt": "#\n",
+      "h/bin.2.hmmer.tree.txt": "#\n",
+      "stats.tsv": "binA\t{}\nbinB\t{}\n",
+      "stats2.tsv": "bin.1\t{}\nbin.2\t{}\n"
+    },
+    "has": [
+      "inputs/bins/binA/hmmer.tree.txt",
+      "inputs/bins/binB/hmmer.tree.txt"
+    ],
+    "lacks": [
+      "bins/hmmer.tree.txt"
+    ],
+    "why": "Every hit file was put under bins/hmmer.tree.txt, so the marker sets were not those of the bins.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/treeParser.py"
+  },
+  {
+    "finding": "N1055",
+    "node": "checkm_lineage_set",
+    "inputs": {
+      "phylo_hmm_info": "{tmp}/p.pkl.gz",
+      "bin_stats_tree": "{tmp}/stats2.tsv",
+      "concatenated_tre": "{tmp}/c.tre",
+      "hmmer_tree": "{tmp}/h"
+    },
+    "make": {
+      "t/binA/hmmer.tree.txt": "#\n",
+      "t/binB/hmmer.tree.txt": "#\n",
+      "h/bin.1.hmmer.tree.txt": "#\n",
+      "h/bin.2.hmmer.tree.txt": "#\n",
+      "stats.tsv": "binA\t{}\nbinB\t{}\n",
+      "stats2.tsv": "bin.1\t{}\nbin.2\t{}\n"
+    },
+    "has": [
+      "{tmp}/h/bin.1.hmmer.tree.txt",
+      "{tmp}/run/checkm_lineage_set/inputs/bins/bin.1/hmmer.tree.txt"
+    ],
+    "why": "The folder of hits from the tree node could not be used.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/treeParser.py"
+  },
+  {
+    "finding": "N1055",
+    "node": "checkm_lineage_set",
+    "inputs": {
+      "phylo_hmm_info": "{tmp}/p.pkl.gz",
+      "bin_stats_tree": "{tmp}/stats.tsv",
+      "concatenated_tre": "{tmp}/c.tre",
+      "hmmer_tree": [
+        "{tmp}/t/binA/hmmer.tree.txt"
+      ]
+    },
+    "make": {
+      "t/binA/hmmer.tree.txt": "#\n",
+      "t/binB/hmmer.tree.txt": "#\n",
+      "h/bin.1.hmmer.tree.txt": "#\n",
+      "h/bin.2.hmmer.tree.txt": "#\n",
+      "stats.tsv": "binA\t{}\nbinB\t{}\n",
+      "stats2.tsv": "bin.1\t{}\nbin.2\t{}\n"
+    },
+    "refuses": "binB",
+    "why": "A bin without a hit file only gave a line on the error stream.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/resultsParser.py"
+  },
+  {
+    "finding": "N1055",
+    "node": "checkm_tree_qa",
+    "inputs": {
+      "phylo_hmm_info": "{tmp}/p.pkl.gz",
+      "bin_stats_tree": "{tmp}/stats.tsv",
+      "concatenated_tre": "{tmp}/c.tre",
+      "hmmer_tree": [
+        "{tmp}/t/binA/hmmer.tree.txt",
+        "{tmp}/t/binB/hmmer.tree.txt"
+      ]
+    },
+    "make": {
+      "t/binA/hmmer.tree.txt": "#\n",
+      "t/binB/hmmer.tree.txt": "#\n",
+      "h/bin.1.hmmer.tree.txt": "#\n",
+      "h/bin.2.hmmer.tree.txt": "#\n",
+      "stats.tsv": "binA\t{}\nbinB\t{}\n",
+      "stats2.tsv": "bin.1\t{}\nbin.2\t{}\n"
+    },
+    "has": [
+      "inputs/bins/binA/hmmer.tree.txt"
+    ],
+    "lacks": [
+      "bins/hmmer.tree.txt"
+    ],
+    "why": "Every hit file was put under bins/hmmer.tree.txt.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/treeParser.py"
+  },
+  {
+    "finding": "N1056",
+    "node": "checkm_qa",
+    "inputs": {
+      "marker_file": "{tmp}/m.ms",
+      "checkm_hmm_info": "{tmp}/i.pkl.gz",
+      "bin_stats_analyze": "{tmp}/stats.tsv",
+      "hmmer_analyze": "{tmp}/q"
+    },
+    "make": {
+      "q/binA/hmmer.analyze.txt": "#\n",
+      "q/binB/hmmer.analyze.txt": "#\n",
+      "stats.tsv": "binA\t{}\nbinB\t{}\n",
+      "aai/binA/PF1.masked.faa": ">a\nM\n"
+    },
+    "has": [
+      "output/bins/binA/hmmer.analyze.txt",
+      "output/bins/binB/hmmer.analyze.txt"
+    ],
+    "why": "The hits were not found under the names of the bins, and the report said 0 % complete.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/resultsParser.py"
+  },
+  {
+    "finding": "N1056",
+    "node": "checkm_qa",
+    "inputs": {
+      "marker_file": "{tmp}/m.ms",
+      "checkm_hmm_info": "{tmp}/i.pkl.gz",
+      "bin_stats_analyze": "{tmp}/stats.tsv",
+      "hmmer_analyze": [
+        "{tmp}/other.txt"
+      ]
+    },
+    "make": {
+      "q/binA/hmmer.analyze.txt": "#\n",
+      "q/binB/hmmer.analyze.txt": "#\n",
+      "stats.tsv": "binA\t{}\nbinB\t{}\n",
+      "aai/binA/PF1.masked.faa": ">a\nM\n"
+    },
+    "refuses": "binA, binB",
+    "why": "Hits under a name that is no bin gave a report of 0 % complete.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/resultsParser.py"
+  },
+  {
+    "finding": "N1057",
+    "node": "checkm_qa",
+    "inputs": {
+      "marker_file": "{tmp}/m.ms",
+      "checkm_hmm_info": "{tmp}/i.pkl.gz",
+      "bin_stats_analyze": "{tmp}/stats.tsv",
+      "hmmer_analyze": "{tmp}/q",
+      "aai_qa": "{tmp}/aai"
+    },
+    "make": {
+      "q/binA/hmmer.analyze.txt": "#\n",
+      "q/binB/hmmer.analyze.txt": "#\n",
+      "stats.tsv": "binA\t{}\nbinB\t{}\n",
+      "aai/binA/PF1.masked.faa": ">a\nM\n"
+    },
+    "has": [
+      "{tmp}/aai/.",
+      "{tmp}/run/checkm_qa/output/storage/aai_qa/"
+    ],
+    "why": "Strain heterogeneity was always 0: the alignments it is computed from were not passed.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/aminoAcidIdentity.py"
+  },
+  {
+    "finding": "N1057",
+    "node": "checkm_analyze",
+    "inputs": {
+      "marker_file": "{tmp}/m.ms",
+      "bins": [
+        "{tmp}/binA.fasta",
+        "{tmp}/binB.fasta"
+      ]
+    },
+    "files": [
+      "hmmer_analyze",
+      "bin_stats.analyze.tsv",
+      "checkm_hmm_info.pkl.gz",
+      "aai_qa"
+    ],
+    "why": "The alignments for strain heterogeneity had no output.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/main.py"
+  },
+  {
+    "finding": "N1058",
+    "node": "checkm_plot",
+    "inputs": {
+      "bins": [
+        "{tmp}/binA.fasta",
+        "{tmp}/binB.fasta"
+      ]
+    },
+    "has": [
+      " 95 --extension fasta"
+    ],
+    "why": "The default plot had no reference distribution, which CheckM requires.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/bin/checkm"
+  },
+  {
+    "finding": "N1058",
+    "node": "checkm_plot",
+    "inputs": {
+      "bins": [
+        "{tmp}/binA.fasta",
+        "{tmp}/binB.fasta"
+      ],
+      "dist_value": ""
+    },
+    "has": [
+      " 95 --extension fasta"
+    ],
+    "why": "A stored empty value stopped the run.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/bin/checkm"
+  },
+  {
+    "finding": "N1059",
+    "node": "checkm_plot",
+    "inputs": {
+      "bins": [
+        "{tmp}/binA.fasta",
+        "{tmp}/binB.fasta"
+      ],
+      "plot_command": "nx_plot"
+    },
+    "has": [
+      "{tmp}/run/checkm_plot/nx_plot"
+    ],
+    "lacks": [
+      "checkm_plot/output"
+    ],
+    "why": "The plots were written beside the folder that is returned, which stayed empty.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/main.py"
+  },
+  {
+    "finding": "N1060",
+    "node": "checkm_plot",
+    "inputs": {
+      "bins": [
+        "{tmp}/binA.fasta"
+      ],
+      "plot_command": "coding_plot",
+      "gff": [
+        "{tmp}/t/binA/genes.gff"
+      ]
+    },
+    "has": [
+      "inputs/bins/binA.fasta/genes.gff"
+    ],
+    "lacks": [
+      "bins/genes.gff"
+    ],
+    "why": "The gene file was put under its own file name, where the plot does not look.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/plot/codingDensityPlots.py"
+  },
+  {
+    "finding": "N1060",
+    "node": "checkm_plot",
+    "inputs": {
+      "bins": [
+        "{tmp}/binA.fasta"
+      ],
+      "plot_command": "tetra_plot",
+      "tetra_profile": "{tmp}/t.tsv"
+    },
+    "has": [
+      "checkm tetra_plot"
+    ],
+    "why": "The tetranucleotide plot asked for a gene file it does not read.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/plot/tetraDistPlots.py"
+  },
+  {
+    "finding": "N1053",
+    "node": "checkm_taxon_set",
+    "inputs": {
+      "rank": "class",
+      "taxon": "Gammaproteobacteria"
+    },
+    "has": [
+      "taxon_set class Gammaproteobacteria"
+    ],
+    "why": "The rank class was refused.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/util/taxonomyUtils.py"
+  },
+  {
+    "finding": "N1053",
+    "node": "checkm_taxonomy_wf",
+    "inputs": {
+      "rank": "class",
+      "taxon": "Gammaproteobacteria",
+      "bins": [
+        "{tmp}/binA.fasta",
+        "{tmp}/binB.fasta"
+      ]
+    },
+    "has": [
+      "taxonomy_wf class Gammaproteobacteria"
+    ],
+    "why": "The rank class was refused.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/util/taxonomyUtils.py"
+  },
+  {
+    "finding": "N1052",
+    "node": "checkm_taxonomy_wf",
+    "inputs": {
+      "rank": "domain",
+      "taxon": "Bacteria",
+      "bins": [
+        "{tmp}/binA.fasta",
+        "{tmp}/binB.fasta"
+      ],
+      "extra_outputs": [
+        "marker_file"
+      ]
+    },
+    "files": [
+      "results.tsv",
+      "Bacteria.ms"
+    ],
+    "why": "The marker file was looked for under a name CheckM does not use.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/checkm/main.py"
+  },
+  {
+    "finding": "N1054",
+    "node": "checkm_tree_qa",
+    "inputs": {
+      "phylo_hmm_info": "{tmp}/p.pkl.gz",
+      "bin_stats_tree": "{tmp}/stats.tsv",
+      "concatenated_tre": "{tmp}/c.tre",
+      "hmmer_tree": [
+        "{tmp}/t/binA/hmmer.tree.txt",
+        "{tmp}/t/binB/hmmer.tree.txt"
+      ],
+      "out_format": "3"
+    },
+    "make": {
+      "t/binA/hmmer.tree.txt": "#\n",
+      "t/binB/hmmer.tree.txt": "#\n",
+      "h/bin.1.hmmer.tree.txt": "#\n",
+      "h/bin.2.hmmer.tree.txt": "#\n",
+      "stats.tsv": "binA\t{}\nbinB\t{}\n",
+      "stats2.tsv": "bin.1\t{}\nbin.2\t{}\n"
+    },
+    "has": [
+      "{tmp}/run/checkm_tree_qa/output_f3.nwk"
+    ],
+    "lacks": [
+      "output_file"
+    ],
+    "why": "The report was written under another name than the one returned.",
+    "source": "https://github.com/Ecogenomics/CheckM/blob/acb42ba20b29661054933d0df44a78fd28fd0bcc/bin/checkm"
+  },
+  {
+    "finding": "N1061",
+    "node": "comebin",
+    "inputs": {
+      "assembly_file": "{tmp}/a.fasta",
+      "bam_files": [
+        "{tmp}/s1.bam"
+      ]
+    },
+    "has": [
+      "cp -r outputs/comebin_res/comebin_res_bins/. "
+    ],
+    "why": "The bins landed one folder deeper than the output.",
+    "source": "https://man7.org/linux/man-pages/man1/cp.1.html"
+  },
+  {
+    "finding": "N1062",
+    "node": "comebin",
+    "inputs": {
+      "assembly_file": "{tmp}/a.fasta",
+      "bam_files": [
+        "{tmp}/1/bam_file.bam",
+        "{tmp}/2/bam_file.bam"
+      ]
+    },
+    "has": [
+      "{tmp}/1/bam_file.bam",
+      "./bam_files/bam_file.bam",
+      "./bam_files/bam_file_2.bam"
+    ],
+    "why": "BAM files of the same name stopped the run.",
+    "source": "https://github.com/ziyewang/COMEBin/blob/236b986/bin/run_comebin.sh"
+  },
+  {
+    "finding": "N1095",
+    "node": "comebin",
+    "inputs": {
+      "assembly_file": "{tmp}/a.fasta",
+      "bam_files": [
+        "{tmp}/a.bam",
+        "{tmp}/b.bam"
+      ],
+      "bam_identifiers": [
+        "s1"
+      ]
+    },
+    "has": [
+      "./bam_files/s1.bam",
+      "{tmp}/b.bam ./bam_files/b.bam"
+    ],
+    "why": "With fewer names than BAM files the other files were left out.",
+    "source": "https://github.com/ziyewang/COMEBin/blob/236b986/bin/run_comebin.sh"
+  },
+  {
+    "finding": "N1064",
+    "node": "comebin_bam",
+    "inputs": {
+      "assembly": "{tmp}/a.fa.gz",
+      "forward": "{tmp}/r1.fastq.gz",
+      "reverse": "{tmp}/r2.fastq.gz"
+    },
+    "has": [
+      "gunzip -c {tmp}/a.fa.gz > assembly.fasta",
+      "gunzip -c {tmp}/r1.fastq.gz > read_1.fastq",
+      "gunzip -c {tmp}/r2.fastq.gz > read_2.fastq"
+    ],
+    "lacks": [
+      "gunzip read_1"
+    ],
+    "why": "gunzip refuses a link, so every compressed input stopped the run.",
+    "source": "https://cgit.git.savannah.gnu.org/cgit/gzip.git/plain/gzip.c?h=v1.13"
+  },
+  {
+    "finding": "N1064",
+    "node": "comebin_bam",
+    "inputs": {
+      "assembly": "{tmp}/a.fa",
+      "read_type": "single",
+      "single_reads": "{tmp}/r.fastq.gz"
+    },
+    "has": [
+      "gunzip -c {tmp}/r.fastq.gz > read.fastq"
+    ],
+    "why": "gunzip refuses a link.",
+    "source": "https://cgit.git.savannah.gnu.org/cgit/gzip.git/plain/gzip.c?h=v1.13"
+  },
+  {
+    "finding": "N1078",
+    "node": "drep_dereplicate",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "set_recursion": 2000
+    },
+    "has": [
+      "--gen_warnings"
+    ],
+    "why": "The warnings file was copied, but dRep writes it only when asked.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_workflows.py"
+  },
+  {
+    "finding": "N1078",
+    "node": "drep_dereplicate",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "set_recursion": 2000,
+      "select_outputs": [
+        "log"
+      ]
+    },
+    "has": [
+      "--set_recursion 2000"
+    ],
+    "lacks": [
+      "--gen_warnings"
+    ],
+    "why": "Warnings are made only when they are an output.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_workflows.py"
+  },
+  {
+    "finding": "N1079",
+    "node": "drep_dereplicate",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "quality_source": "ignoreGenomeQuality",
+      "set_recursion": 2000
+    },
+    "has": [
+      "cp -r outdir/dereplicated_genomes/. "
+    ],
+    "why": "The genomes landed one folder deeper than the output.",
+    "source": "https://man7.org/linux/man-pages/man1/cp.1.html"
+  },
+  {
+    "finding": "N1081",
+    "node": "drep_dereplicate",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "set_recursion": 2000
+    },
+    "has": [
+      "--set_recursion 2000"
+    ],
+    "lacks": [
+      "recurison"
+    ],
+    "why": "The option was misspelled and dRep refused it.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/argumentParser.py"
+  },
+  {
+    "finding": "N1084",
+    "node": "drep_compare",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "run_tertiary_clustering": true
+    },
+    "refuses": "run_tertiary_clustering",
+    "why": "The option works only with dereplicate; compare failed after all the work.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/argumentParser.py"
+  },
+  {
+    "finding": "N1085",
+    "node": "drep_compare",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "comparison_steps": "SkipMash"
+    },
+    "lacks": [
+      "Primary_clustering_dendrogram.pdf"
+    ],
+    "why": "dRep draws no primary dendrogram without Mash, but the node copied it.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_analyze.py"
+  },
+  {
+    "finding": "N1085",
+    "node": "drep_dereplicate",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "comparison_steps": "SkipMash",
+      "set_recursion": 2000
+    },
+    "lacks": [
+      "Primary_clustering_dendrogram.pdf"
+    ],
+    "why": "dRep draws no primary dendrogram without Mash, but the node copied it.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_analyze.py"
+  },
+  {
+    "finding": "N1085",
+    "node": "drep_compare",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "multiround_primary_clustering": true,
+      "primary_chunksize": 1
+    },
+    "lacks": [
+      "Primary_clustering_dendrogram.pdf"
+    ],
+    "why": "dRep draws no primary dendrogram for several chunks.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_analyze.py"
+  },
+  {
+    "finding": "N1085",
+    "node": "drep_compare",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "S_algorithm": "fastANI",
+      "greedy_secondary_clustering": true,
+      "select_outputs": [
+        "log",
+        "Secondary_clustering_dendrograms"
+      ]
+    },
+    "files": [
+      "log.txt"
+    ],
+    "why": "dRep draws no secondary dendrograms after greedy clustering.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_analyze.py"
+  },
+  {
+    "finding": "N1086",
+    "node": "drep_compare",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "S_algorithm": "gANI"
+    },
+    "refuses": "gANI ",
+    "why": "The program this method needs is not in the dRep package.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_cluster/external.py"
+  },
+  {
+    "finding": "N1086",
+    "node": "drep_compare",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "S_algorithm": "goANI"
+    },
+    "refuses": "goANI ",
+    "why": "The program this method needs is not in the dRep package.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_cluster/external.py"
+  },
+  {
+    "finding": "N1085",
+    "node": "drep_compare",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "S_algorithm": "fastANI",
+      "greedy_secondary_clustering": true,
+      "select_outputs": [
+        "log",
+        "Secondary_clustering_MDS"
+      ]
+    },
+    "files": [
+      "log.txt"
+    ],
+    "why": "Greedy clustering stores an empty distance table, so dRep draws no MDS figure.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_cluster/greedy_clustering.py"
+  },
+  {
+    "finding": "N1085",
+    "node": "drep_dereplicate",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "S_algorithm": "fastANI",
+      "greedy_secondary_clustering": true,
+      "select_outputs": [
+        "log",
+        "Secondary_clustering_MDS"
+      ],
+      "set_recursion": 2000
+    },
+    "files": [
+      "dereplicated_genomes",
+      "log.txt"
+    ],
+    "why": "Greedy clustering stores an empty distance table, so dRep draws no MDS figure.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_cluster/greedy_clustering.py"
+  },
+  {
+    "finding": "N1086",
+    "node": "drep_compare",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "S_algorithm": "gANI",
+      "comparison_steps": "SkipSecondary"
+    },
+    "has": [
+      "--SkipSecondary"
+    ],
+    "lacks": [
+      "--S_algorithm"
+    ],
+    "why": "Without secondary clustering the method is not used, so its missing program does not matter.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_cluster/controller.py"
+  },
+  {
+    "finding": "N1086",
+    "node": "drep_dereplicate",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "S_algorithm": "goANI",
+      "comparison_steps": "SkipSecondary",
+      "set_recursion": 2000
+    },
+    "has": [
+      "--SkipSecondary"
+    ],
+    "lacks": [
+      "--S_algorithm"
+    ],
+    "why": "Without secondary clustering the method is not used, so its missing program does not matter.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_cluster/controller.py"
+  },
+  {
+    "finding": "N1087",
+    "node": "drep_compare",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "S_algorithm": "skani",
+      "clusterAlg": "complete"
+    },
+    "has": [
+      "--S_algorithm skani",
+      "--clusterAlg complete"
+    ],
+    "lacks": [
+      "--n_PRESET",
+      "--coverage_method"
+    ],
+    "why": "Two choices of dRep were missing.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/argumentParser.py"
+  },
+  {
+    "finding": "N1088",
+    "node": "drep_dereplicate",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "genomeInfo": "{tmp}/i.csv",
+      "quality_source": "genomeInfo",
+      "set_recursion": 2000
+    },
+    "has": [
+      "-g bin1.fa bin2.fna"
+    ],
+    "lacks": [
+      "bin1.fa.fasta"
+    ],
+    "why": "The genomes were renamed, so tables that list them by file name matched nothing.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_filter.py"
+  },
+  {
+    "finding": "N1094",
+    "node": "drep_dereplicate",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "extra_weight_table": "{tmp}/w.tsv",
+      "set_recursion": 2000
+    },
+    "has": [
+      "-g bin1.fa bin2.fna"
+    ],
+    "lacks": [
+      "bin1.fa.fasta"
+    ],
+    "why": "The genomes were renamed, so tables that list them by file name matched nothing.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_choose.py"
+  },
+  {
+    "finding": "N1088",
+    "node": "drep_compare",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ]
+    },
+    "has": [
+      "-g bin1.fa bin2.fna"
+    ],
+    "lacks": [
+      "bin1.fa.fasta"
+    ],
+    "why": "The genomes were renamed, so tables that list them by file name matched nothing.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_filter.py"
+  },
+  {
+    "finding": "N1090",
+    "node": "fastspar",
+    "inputs": {
+      "otu_table": "{tmp}/o.tsv",
+      "threads": 128
+    },
+    "has": [
+      "--threads ${GALAXY_SLOTS:-64}"
+    ],
+    "why": "fastspar stops above 64 threads.",
+    "source": "https://github.com/scwatts/fastspar/blob/v1.0.0/src/fastspar_opts.cpp"
+  },
+  {
+    "finding": "N1090",
+    "node": "fastspar_pvalues",
+    "inputs": {
+      "otu_table": "{tmp}/o.tsv",
+      "correlation_file": "{tmp}/c.tsv",
+      "threads": 128
+    },
+    "has": [
+      "--threads ${GALAXY_SLOTS:-64}"
+    ],
+    "lacks": [
+      "128"
+    ],
+    "why": "fastspar stops above 64 threads.",
+    "source": "https://github.com/scwatts/fastspar/blob/v1.0.0/src/pvalue_opts.cpp"
+  },
+  {
+    "finding": "N1069",
+    "node": "aldex2",
+    "inputs": {
+      "reads": "{tmp}/r.tsv",
+      "group_names": [
+        "a",
+        "b"
+      ],
+      "num_cols": [
+        2,
+        2
+      ],
+      "aldex_test": "corr"
+    },
+    "refuses": "aldex_corr",
+    "why": "This test needs a variable the node does not pass here, so every run failed.",
+    "source": "https://github.com/bioc/ALDEx2/blob/RELEASE_3_14/R/aldex.r"
+  },
+  {
+    "finding": "N1070",
+    "node": "aldex2",
+    "inputs": {
+      "reads": "{tmp}/r.tsv",
+      "group_names": [
+        "a",
+        "b"
+      ],
+      "num_cols": [
+        2,
+        2
+      ],
+      "analysis_type": "aldex_plot",
+      "plot_test": "kruskal"
+    },
+    "refuses": "kruskal",
+    "why": "The plot needs effect sizes, which a Kruskal-Wallis run does not have.",
+    "source": "https://github.com/bioc/ALDEx2/blob/RELEASE_3_14/R/plot.aldex.r"
+  },
+  {
+    "finding": "N1070",
+    "node": "aldex2",
+    "inputs": {
+      "reads": "{tmp}/r.tsv",
+      "group_names": [
+        "a",
+        "b"
+      ],
+      "num_cols": [
+        2,
+        2
+      ],
+      "analysis_type": "aldex_plot",
+      "aldex_test": "kw"
+    },
+    "refuses": "kw",
+    "why": "The plot stops without effect sizes.",
+    "source": "https://github.com/bioc/ALDEx2/blob/RELEASE_3_14/R/plot.aldex.r"
+  },
+  {
+    "finding": "N1070",
+    "node": "aldex2",
+    "inputs": {
+      "reads": "{tmp}/r.tsv",
+      "group_names": [
+        "a",
+        "b"
+      ],
+      "num_cols": [
+        2,
+        2
+      ],
+      "analysis_type": "aldex_plot",
+      "effect": false
+    },
+    "refuses": "effect",
+    "why": "The plot stops without effect sizes.",
+    "source": "https://github.com/bioc/ALDEx2/blob/RELEASE_3_14/R/plot.aldex.r"
+  },
+  {
+    "finding": "N1071",
+    "node": "aldex2",
+    "inputs": {
+      "reads": "{tmp}/r.tsv",
+      "group_names": [
+        "a",
+        "b"
+      ],
+      "num_cols": [
+        2,
+        2
+      ],
+      "analysis_type": "aldex_plot",
+      "plot_test": "both",
+      "cutoff_effect": 2
+    },
+    "has": [
+      "--plot_test both",
+      "--cutoff_effect 2"
+    ],
+    "why": "The effect-size cutoff acts only with the tests effect and both, which were not offered.",
+    "source": "https://github.com/bioc/ALDEx2/blob/RELEASE_3_14/R/plot.aldex.r"
+  },
+  {
+    "finding": "N1071",
+    "node": "aldex2",
+    "inputs": {
+      "reads": "{tmp}/r.tsv",
+      "group_names": [
+        "a",
+        "b"
+      ],
+      "num_cols": [
+        2,
+        2
+      ],
+      "analysis_type": "aldex_plot",
+      "plot_test": "effect",
+      "cutoff_effect": 0
+    },
+    "refuses": "cutoff_effect",
+    "why": "ALDEx2 stops when this cutoff is below 0.5.",
+    "source": "https://github.com/bioc/ALDEx2/blob/RELEASE_3_14/R/plot.aldex.r"
+  },
+  {
+    "finding": "N1073",
+    "node": "ancombc",
+    "inputs": {
+      "phyloseq": "{tmp}/p.rds",
+      "formula": "nation"
+    },
+    "has": [
+      "--zero_cut 0.9 "
+    ],
+    "why": "The default threw out every taxon with more than 10 % zeros; the tool uses 90 %.",
+    "source": "https://github.com/bioc/ANCOMBC/blob/RELEASE_3_14/R/ancombc.R"
+  }
+]

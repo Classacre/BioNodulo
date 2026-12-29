@@ -17,6 +17,7 @@ class BEDToolsBamToBedNode(BEDToolsStdoutNode):
     OUTPUT_FILENAMES = ("converted.bed",)
     DOCUMENTATION_URL = "https://bedtools.readthedocs.io/en/latest/content/tools/bamtobed.html"
     UPSTREAM_SOURCE = "src/bamToBed/bamToBed.cpp"
+    CACHE_VERSION = "2.31.1-splittag"
     REQUIRED_PATH_INPUTS = ("input",)
     MODES = ("", "bed12", "bedpe")
 
@@ -47,6 +48,8 @@ class BEDToolsBamToBedNode(BEDToolsStdoutNode):
             return "ed_score and tag score modes are mutually exclusive"
         if inputs.get("ed_score") and (inputs.get("split") or mode == "bed12"):
             return "ed_score is incompatible with split or BED12 output"
+        if inputs.get("split") and mode == "" and str(inputs.get("tag", "")).strip():
+            return "tag cannot be combined with split in BED6 output; use option bed12 or leave tag empty"
         if mode == "bedpe" and str(inputs.get("tag", "")).strip():
             return "tag score mode is not supported with BEDPE output"
         if mode == "bedpe" and inputs.get("split"):

@@ -10,11 +10,21 @@ import { useTranslation } from 'react-i18next';
 import { Dialog } from '../ui/Dialog';
 import { apiGet } from '../../api/client';
 import { safeValidateRunRecord } from '../../api/validators';
+import { parseRunDetail, runNodeStateLabel } from '../../features/runs/runDetail';
 import { logError } from '../../state/logging';
-import type { RunRecord } from '../../types';
+import { normalizeNodeStatus } from '../../state/runs';
+import type { ObjectInfo, RunRecord } from '../../types';
+import {
+  nodeTitle, runDisplayStatus, runDurationMs, runStartTime, runStatusLabel, type RunDisplayStatus,
+} from '../../utils/runDisplay';
+import { formatDuration } from '../../utils/runTime';
+import '../../i18n/locales/en-surfaces/outputDiff';
 
 interface OutputDiffModalProps {
   runs: RunRecord[]; // recent runs the user can pick from
+  /** The comparison starts with the last two runs of this workflow. */
+  openWorkflowId?: string;
+  objectInfo?: ObjectInfo;
   initialLeftRunId?: string;
   initialRightRunId?: string;
   onClose: () => void;
@@ -22,71 +32,101 @@ interface OutputDiffModalProps {
 
 interface RunSummary {
   id: string;
-  status: string;
+  status: RunDisplayStatus;
+  statusLabel: string;
   workflowName: string;
   startTime?: string;
   nodeCount: number;
   artifactCount: number;
 }
 
-function summarise(record: RunRecord | null, untitled: string): RunSummary | null {
+function summarise(record: RunRecord | null, t: TFunction): RunSummary | null {
   if (!record) return null;
+  const status = runDisplayStatus(record);
   return {
     id: record.run_id,
-    status: record.status,
-    workflowName: record.workflow_name || untitled,
+    status,
+    statusLabel: runStatusLabel(t, status),
+    workflowName: record.workflow_name || t('common.untitled'),
     startTime: record.start_time,
     nodeCount: record.node_statuses?.length ?? 0,
     artifactCount: Object.keys(record.artifacts || {}).length,
   };
 }
 
-function statusChip(status: string): string {
+function statusChip(status: RunDisplayStatus): string {
   switch (status) {
-    case 'completed': return 'diff-status diff-status-ok';
-    case 'error': return 'diff-status diff-status-err';
-    case 'cancelled': return 'diff-status diff-status-warn';
+    case 'finished': return 'diff-status diff-status-ok';
+    case 'failed': return 'diff-status diff-status-err';
+    case 'cancelled':
+    case 'interrupted': return 'diff-status diff-status-warn';
     case 'running': return 'diff-status diff-status-run';
     default: return 'diff-status';
   }
 }
 
-function statusLabel(status: string, t: TFunction): string {
-  switch (status) {
-    case 'completed': return t('outputDiff.status.completed');
-    case 'error': return t('outputDiff.status.error');
-    case 'cancelled': return t('outputDiff.status.cancelled');
-    case 'running': return t('outputDiff.status.running');
-    default: return status;
-  }
+const ofOneWorkflow = (a: RunRecord, b: RunRecord) => (
+  a.workflow_id || b.workflow_id ? a.workflow_id === b.workflow_id : a.workflow_name === b.workflow_name);
+
+/** The runs a comparison starts with: the last two of the open workflow, or the asked one and the last other one of its workflow. */
+function startingRuns(comparable: readonly RunRecord[], openWorkflowId?: string, leftId?: string, rightId?: string): [string, string] {
+  const left = comparable.find(run => run.run_id === leftId)
+    ?? comparable.find(run => Boolean(openWorkflowId) && run.workflow_id === openWorkflowId)
+    ?? comparable[0];
+  const right = comparable.find(run => left && run.run_id !== left.run_id && ofOneWorkflow(run, left));
+  return [leftId ?? left?.run_id ?? '', rightId ?? right?.run_id ?? ''];
+}
+
+/**
+ * What each step of the two runs is called, by its title in the workflow the
+ * run was submitted with. Steps of one name keep the end of their id behind it.
+ */
+function stepNames(records: ReadonlyArray<RunRecord | null>, nodeIds: readonly string[], objectInfo?: ObjectInfo): Map<string, string> {
+  const details = records.map(record => parseRunDetail(record));
+  const names = new Map(nodeIds.map(id => {
+    const naming = details.map(detail => detail.naming.get(id)).find(Boolean);
+    const type = details.map(detail => detail.nodes.get(id)?.type).find(Boolean);
+    return [id, nodeTitle(id, { naming, type, objectInfo })] as const;
+  }));
+  const counts = new Map<string, number>();
+  for (const name of names.values()) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return new Map([...names].map(([id, name]) => [id, (counts.get(name) ?? 0) > 1 ? `${name} (${id.split('_').pop()})` : name]));
 }
 
 interface DiffRowProps {
   label: string;
+  /** Shown under the pointer: the step's id. */
+  hint?: string;
   left: string;
   right: string;
 }
 
-function DiffRow({ label, left, right }: DiffRowProps) {
+function DiffRow({ label, hint, left, right }: DiffRowProps) {
   const differ = left !== right;
   return (
     <div className={`diff-row ${differ ? 'differs' : ''}`}>
-      <div className="diff-row-label">{label}</div>
+      <div className="diff-row-label" title={hint}>{label}</div>
       <div className="diff-cell">{left || <span className="diff-empty">—</span>}</div>
       <div className="diff-cell">{right || <span className="diff-empty">—</span>}</div>
     </div>
   );
 }
 
-export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRunId, onClose }: OutputDiffModalProps) {
+export default function OutputDiffModal({ runs, openWorkflowId, objectInfo, initialLeftRunId, initialRightRunId, onClose }: OutputDiffModalProps) {
   const { t, i18n } = useTranslation();
-  const eligible = useMemo(
-    () => runs.filter(r => r.options?.cloud !== true && (r.status === 'completed' || r.status === 'error')).slice(0, 30),
+  const comparable = useMemo(
+    () => runs.filter(r => r.options?.cloud !== true && (r.status === 'completed' || r.status === 'error')),
     [runs],
   );
+  const [startIds] = useState(() => startingRuns(comparable, openWorkflowId, initialLeftRunId, initialRightRunId));
+  // The newest runs, and the ones the comparison started with, however old they are.
+  const eligible = useMemo(
+    () => comparable.filter((r, index) => index < 30 || startIds.includes(r.run_id)),
+    [comparable, startIds],
+  );
 
-  const [leftId, setLeftId] = useState(initialLeftRunId || eligible[0]?.run_id || '');
-  const [rightId, setRightId] = useState(initialRightRunId || eligible[1]?.run_id || eligible[0]?.run_id || '');
+  const [leftId, setLeftId] = useState(startIds[0]);
+  const [rightId, setRightId] = useState(startIds[1]);
   const [leftRecord, setLeftRecord] = useState<RunRecord | null>(null);
   const [rightRecord, setRightRecord] = useState<RunRecord | null>(null);
   const [loadingLeft, setLoadingLeft] = useState(false);
@@ -145,8 +185,8 @@ export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRu
     return () => { cancelled = true; };
   }, [rightId, t]);
 
-  const leftSummary = summarise(leftRecord, t('common.untitled'));
-  const rightSummary = summarise(rightRecord, t('common.untitled'));
+  const leftSummary = summarise(leftRecord, t);
+  const rightSummary = summarise(rightRecord, t);
 
   // Collect the union of node ids so we can line up "node X ran here, didn't
   // there" rows even when one side has nodes the other doesn't.
@@ -156,6 +196,8 @@ export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRu
     rightRecord?.node_statuses?.forEach(s => set.add(s.node_id));
     return Array.from(set);
   }, [leftRecord, rightRecord]);
+
+  const names = useMemo(() => stepNames([leftRecord, rightRecord], nodeIds, objectInfo), [leftRecord, rightRecord, nodeIds, objectInfo]);
 
   const artifactPaths = useMemo(() => {
     const set = new Set<string>();
@@ -167,7 +209,11 @@ export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRu
   const nodeStatusFor = (record: RunRecord | null, nodeId: string): string => {
     const status = record?.node_statuses?.find(s => s.node_id === nodeId);
     if (!status) return '';
-    return statusLabel(String(status.status), t);
+    // GET /api/runs/{id} carries the engine's own words (failed, muted,
+    // skipped_cancelled, ...); read them as the Runs panel does, and keep an
+    // unknown word as it is rather than showing an empty cell.
+    const normalized = normalizeNodeStatus(status.status);
+    return normalized ? runNodeStateLabel(t, normalized.status) : String(status.status);
   };
 
   const summaryMeta = (summary: RunSummary) => {
@@ -179,11 +225,20 @@ export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRu
     return `${counts} ${t('outputDiff.startedAt', { time: new Date(summary.startTime).toLocaleString(i18n.language) })}`;
   };
 
-  const runOptionLabel = (run: RunRecord) => t('outputDiff.picker.optionLabel', {
-    name: (run.workflow_name || t('common.untitled')).slice(0, 30),
-    status: statusLabel(run.status, t),
-    runId: run.run_id.slice(0, 8),
-  });
+  // To the second: two runs of one workflow can start in the same minute.
+  const optionTime = useMemo(() => new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'medium' }), [i18n.language]);
+  const runOptionLabel = (run: RunRecord) => {
+    const started = runStartTime(run);
+    const duration = runDurationMs(run);
+    return t('outputDiff.picker.optionLabel', {
+      name: (run.workflow_name || t('common.untitled')).slice(0, 30),
+      details: [
+        started ? optionTime.format(new Date(started)) : run.run_id,
+        runStatusLabel(t, runDisplayStatus(run)),
+        ...(duration === null ? [] : [formatDuration(duration, i18n.language)]),
+      ].join(' · '),
+    });
+  };
 
   const renderPicker = (label: string, value: string, onChange: (id: string) => void, loading: boolean) => (
     <label className="diff-picker">
@@ -225,7 +280,7 @@ export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRu
           {leftSummary ? (
             <>
               <div className="diff-summary-title">{leftSummary.workflowName}</div>
-              <div className={statusChip(leftSummary.status)}>{statusLabel(leftSummary.status, t)}</div>
+              <div className={statusChip(leftSummary.status)}>{leftSummary.statusLabel}</div>
               <div className="diff-summary-meta">
                 {summaryMeta(leftSummary)}
               </div>
@@ -236,7 +291,7 @@ export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRu
           {rightSummary ? (
             <>
               <div className="diff-summary-title">{rightSummary.workflowName}</div>
-              <div className={statusChip(rightSummary.status)}>{statusLabel(rightSummary.status, t)}</div>
+              <div className={statusChip(rightSummary.status)}>{rightSummary.statusLabel}</div>
               <div className="diff-summary-meta">
                 {summaryMeta(rightSummary)}
               </div>
@@ -252,7 +307,8 @@ export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRu
             {nodeIds.map(id => (
               <DiffRow
                 key={`status-${id}`}
-                label={id}
+                label={names.get(id) ?? id}
+                hint={id}
                 left={nodeStatusFor(leftRecord, id)}
                 right={nodeStatusFor(rightRecord, id)}
               />
@@ -268,7 +324,8 @@ export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRu
             {artifactPaths.map(path => (
               <DiffRow
                 key={`artifact-${path}`}
-                label={path}
+                label={names.get(path) ?? path}
+                hint={path}
                 left={leftRecord?.artifacts?.[path] || ''}
                 right={rightRecord?.artifacts?.[path] || ''}
               />

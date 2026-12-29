@@ -1,70 +1,56 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { KeyboardShortcutsModal } from '../components/ui/KeyboardShortcutsModal';
+import { setLanguage } from '../i18n';
+import { getKeybindingsSnapshot, setKeybinding } from '../state/keybindings';
+import { installTestCommands, type TestCommands } from './helpers/commands';
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
+function shortcutRow(label: string): HTMLElement {
+  const row = screen.getByText(label).closest<HTMLElement>('.bn-ui-shortcut-row');
+  if (!row) throw new Error(`no shortcut row for "${label}"`);
+  return row;
+}
 
-describe('KeyboardShortcutsModal i18n', () => {
+function bindingOf(id: string): string | undefined {
+  return getKeybindingsSnapshot().find(record => record.id === id)?.binding;
+}
+
+describe('KeyboardShortcutsModal', () => {
+  let commands: TestCommands;
+
   beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
+    commands = installTestCommands();
   });
 
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    const { resetAllKeybindings } = await import('../state/keybindings');
-    cleanup();
-    resetAllKeybindings();
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
+  afterEach(() => {
+    commands.dispose();
   });
 
-  it('renders shortcut action labels from the active locale and filters by localized text', async () => {
-    const { setLanguage } = await import('../i18n');
-    const { KeyboardShortcutsModal } = await import('../components/ui/KeyboardShortcutsModal');
-
+  it('renders command titles and group headings from the active locale and filters by localized text', async () => {
     await setLanguage('es');
 
-    render(<KeyboardShortcutsModal open onOpenChange={() => undefined} />);
+    render(<KeyboardShortcutsModal onClose={() => undefined} />);
 
     expect(screen.getByText('Abrir paleta de comandos')).toBeInTheDocument();
     expect(screen.queryByText('Open command palette')).not.toBeInTheDocument();
-    expect(screen.getByText('Flujo de trabajo')).toBeInTheDocument();
+    expect(screen.getByText('Flujo de trabajo')).toHaveClass('bn-ui-shortcut-section-title');
     expect(screen.queryByText('Workflow')).not.toBeInTheDocument();
     expect(screen.getByText('Ejecutar flujo de trabajo')).toBeInTheDocument();
     expect(screen.queryByText('Ejecutar workflow')).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByRole('textbox'), {
-      target: { value: 'Agrupar nodos' },
+      target: { value: 'Agrupar sel' },
     });
 
-    expect(screen.getByText('Agrupar nodos seleccionados')).toBeInTheDocument();
+    expect(screen.getByText('Agrupar selección')).toBeInTheDocument();
     expect(screen.queryByText('Abrir paleta de comandos')).not.toBeInTheDocument();
   });
 
   it('renders shortcut modal shell controls and conflict summary from the active locale', async () => {
-    const { setLanguage } = await import('../i18n');
-    const { KeyboardShortcutsModal } = await import('../components/ui/KeyboardShortcutsModal');
-    const { setKeybinding } = await import('../state/keybindings');
-
     await setLanguage('es');
     setKeybinding('workflow.run', 'Ctrl+K');
 
-    render(<KeyboardShortcutsModal open onOpenChange={() => undefined} />);
+    render(<KeyboardShortcutsModal onClose={() => undefined} />);
 
     expect(screen.getByRole('textbox', { name: 'Buscar atajos de teclado' })).toHaveAttribute(
       'placeholder',
@@ -72,34 +58,83 @@ describe('KeyboardShortcutsModal i18n', () => {
     );
     expect(screen.getByRole('button', { name: 'Restablecer todo' })).toBeInTheDocument();
     expect(screen.getByText('1 conflicto de atajo detectado')).toBeInTheDocument();
+    expect(within(shortcutRow('Ejecutar flujo de trabajo')).getByText('Conflicto')).toBeInTheDocument();
+    expect(within(shortcutRow('Abrir paleta de comandos')).getByText('Conflicto')).toBeInTheDocument();
+  });
+
+  it('has no conflict among the default bindings', () => {
+    render(<KeyboardShortcutsModal onClose={() => undefined} />);
+
+    expect(screen.queryByText(/shortcut conflicts? detected/)).not.toBeInTheDocument();
   });
 
   it('renders unassigned shortcut fallback from the active locale', async () => {
-    const { setLanguage } = await import('../i18n');
-    const { KeyboardShortcutsModal } = await import('../components/ui/KeyboardShortcutsModal');
-    const { setKeybinding } = await import('../state/keybindings');
-
     await setLanguage('es');
     setKeybinding('workflow.export', '');
 
-    render(<KeyboardShortcutsModal open onOpenChange={() => undefined} />);
+    render(<KeyboardShortcutsModal onClose={() => undefined} />);
 
-    expect(screen.getByText('Sin atajo asignado')).toBeInTheDocument();
+    const row = shortcutRow('Exportar flujo de trabajo');
+    expect(within(row).getByText('Sin atajo asignado')).toBeInTheDocument();
     expect(screen.queryByText('-')).not.toBeInTheDocument();
   });
 
   it('renders shortcut scopes from the active locale', async () => {
-    const { setLanguage } = await import('../i18n');
-    const { KeyboardShortcutsModal } = await import('../components/ui/KeyboardShortcutsModal');
-
     await setLanguage('es');
 
-    render(<KeyboardShortcutsModal open onOpenChange={() => undefined} />);
+    render(<KeyboardShortcutsModal onClose={() => undefined} />);
 
-    const globalRow = screen.getByText('Abrir paleta de comandos').closest('.bn-ui-shortcut-row');
-    const canvasRow = screen.getByText('Agrupar nodos seleccionados').closest('.bn-ui-shortcut-row');
+    expect(shortcutRow('Abrir paleta de comandos')).toHaveTextContent('Global');
+    expect(shortcutRow('Agrupar selección')).toHaveTextContent('Solo lienzo');
+  });
 
-    expect(globalRow).toHaveTextContent('Global');
-    expect(canvasRow).toHaveTextContent('Solo lienzo');
+  it('lists every command of this editor, bound or not', () => {
+    render(<KeyboardShortcutsModal onClose={() => undefined} />);
+
+    // A command that ships without a binding can be given one here.
+    expect(within(shortcutRow('Minimap')).getByText('No shortcut assigned')).toBeInTheDocument();
+    expect(shortcutRow('Fit view')).toHaveTextContent('Shift1');
+    expect(shortcutRow('Group selection')).toHaveTextContent('CtrlG');
+    expect(shortcutRow('Exit subgraph')).toHaveTextContent('Escape');
+  });
+
+  it('records a new binding for a command and resets it', () => {
+    render(<KeyboardShortcutsModal onClose={() => undefined} />);
+    const row = shortcutRow('Group selection');
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Ctrl+G' }));
+    expect(within(row).getByText('Press keys...')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', ctrlKey: true, shiftKey: true });
+
+    expect(bindingOf('canvas.group')).toBe('Ctrl+Shift+J');
+    expect(within(row).getByLabelText('Ctrl+Shift+J')).toBeInTheDocument();
+    // Recording a binding is not pressing it.
+    expect(commands.services.undo).not.toHaveBeenCalled();
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Reset' }));
+    expect(bindingOf('canvas.group')).toBe('Ctrl+G');
+  });
+
+  it('leaves out the commands this editor does not have', () => {
+    render(<KeyboardShortcutsModal onClose={() => undefined} />);
+    expect(screen.getByText('Open environment')).toBeInTheDocument();
+    expect(screen.getByText('Run selected nodes')).toBeInTheDocument();
+
+    act(() => commands.setContext({ editorMode: true }));
+
+    expect(screen.queryByText('Open environment')).not.toBeInTheDocument();
+    expect(screen.queryByText('Run selected nodes')).not.toBeInTheDocument();
+    expect(screen.getByText('Open files')).toBeInTheDocument();
+  });
+
+  it('does not count a hidden command as a conflict', () => {
+    // Ctrl+4 belongs to the environment panel, which the cloud editor lacks.
+    setKeybinding('workflow.export', 'Ctrl+4');
+    render(<KeyboardShortcutsModal onClose={() => undefined} />);
+    expect(screen.getByText('1 shortcut conflict detected')).toBeInTheDocument();
+
+    act(() => commands.setContext({ editorMode: true }));
+
+    expect(screen.queryByText(/shortcut conflicts? detected/)).not.toBeInTheDocument();
   });
 });

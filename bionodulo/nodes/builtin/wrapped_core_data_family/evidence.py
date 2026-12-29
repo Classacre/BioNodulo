@@ -80,7 +80,7 @@ NODE_EVIDENCE: dict[str, WrapperEvidence] = {
     "bp_genbank2gff3": WrapperEvidence(
         "1.1",
         "tools/bioperl/bp_genbank2gff3.xml",
-        ("perl-bioperl=1.7.2",),
+        ("perl-bioperl=1.7.8",),
     ),
     "basil": WrapperEvidence("1.2.0+galaxy2", "tools/basil/basil.xml", ("anise_basil=1.2.0",)),
     "bbgtobigwig": WrapperEvidence(
@@ -153,7 +153,7 @@ NODE_EVIDENCE: dict[str, WrapperEvidence] = {
         "tools/datamash/datamash-reverse.xml",
         ("datamash=1.9",),
     ),
-    "falco": WrapperEvidence("1.3.2+galaxy0", "tools/falco/falco.xml", ("falco=1.3.2",)),
+    "falco": WrapperEvidence("1.3.2+galaxy0", "tools/falco/falco.xml", ("falco=1.3.1",)),
 }
 
 

@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.files_read import REFERENCE_INDEX
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._alignment_taxonomy_contracts import ToolsIUCCommandContract
 
@@ -11,6 +12,7 @@ class _HappySompyContract(ToolsIUCCommandContract):
     LEGACY_NODE_ID = "som.py"
     DISPLAY_NAME = "som.py and hap.py"
     REQUIRED_CONDA_PACKAGES = ["hap.py", "samtools"]
+    ENVIRONMENT = {"type": "pixi", "name": "hap-py"}
     CATEGORY = "variant"
     DESCRIPTION = "Compare truth and query VCF callsets with hap.py haplotype benchmarking or som.py allele matching."
     SEARCH_ALIASES = [
@@ -23,6 +25,7 @@ class _HappySompyContract(ToolsIUCCommandContract):
         "VCF comparison",
         "truth query comparison",
     ]
+    FILES_BESIDE = {"reference_path": REFERENCE_INDEX}
     RETURN_TYPES = ("TSV", "JSON", "JSON", "CSV", "CSV")
     RETURN_NAMES = ("results", "sompy_metrics", "happy_metrics", "stats", "summary")
     REQUIRED_EXECUTABLES = ["som.py", "hap.py", "samtools"]
@@ -167,6 +170,7 @@ class _BwaMethContract(ToolsIUCCommandContract):
         "WGBS",
         "RRBS",
     ]
+    FILES_BESIDE = {"reference_path": (".bwameth.c2t*",)}
     RETURN_TYPES = ("BAM",)
     RETURN_NAMES = ("output",)
     REQUIRED_EXECUTABLES = ["bwameth.py", "samtools"]
@@ -293,10 +297,9 @@ class _BwaMethContract(ToolsIUCCommandContract):
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
-            "required": {
-                "input_singles": ("FASTQ", {"description": "Single-end FASTQ reads"}),
-            },
+            "required": {},
             "optional": {
+                "input_singles": ("FASTQ", {"default": "", "description": "Single-end FASTQ reads (single mode)"}),
                 "reference_source": (
                     "STRING",
                     {
@@ -330,7 +333,13 @@ class _BwaMethContract(ToolsIUCCommandContract):
                 ),
                 "readGroup": (
                     "STRING",
-                    {"default": "", "description": "Optional complete SAM read group string, such as @RG\\tID:foo\\tSM:bar"},
+                    {
+                        "default": "",
+                        "description": (
+                            "Optional complete SAM read group string, such as @RG\\tID:foo\\tSM:bar. "
+                            "Left empty, the sample is called input_f (single-end) or input_ (paired)"
+                        ),
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},
@@ -426,7 +435,7 @@ class _CrossMapBedContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.INDEX_SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for cached or history chain files",
+                        "description": "No effect: the chain file in input_chain is always used",
                     },
                 ),
                 "chromid": (
@@ -434,12 +443,22 @@ class _CrossMapBedContract(ToolsIUCCommandContract):
                     {
                         "default": "a",
                         "options": cls.CHROMID_OPTIONS,
-                        "description": "Chromosome ID style: as-is, long chrN, or short N",
+                        "option_labels": {"a": "As in the file", "l": "Long: chr1, chrX", "s": "Short: 1, X"},
+                        "description": (
+                            "How chromosomes are named in the result. They must be named as in the files you compare "
+                            "it with; otherwise nothing overlaps, without an error"
+                        ),
                     },
                 ),
                 "merge_unmapped_entries": (
                     "BOOLEAN",
-                    {"default": False, "description": "Merge failed and converted BED entries into one output"},
+                    {
+                        "default": False,
+                        "description": (
+                            "Write CrossMap's comparison into one text file instead: each line holds the old entry "
+                            "and then the new one, or the word Unmap; BED tools would read the old positions"
+                        ),
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},
@@ -547,7 +566,7 @@ class _CrossMapBamContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.INDEX_SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for cached or history chain files",
+                        "description": "No effect: the chain file in input_chain is always used",
                     },
                 ),
                 "optional_tags": ("BOOLEAN", {"default": False, "description": "Add CrossMap optional BAM mapping tags"}),
@@ -640,7 +659,7 @@ class _CrossMapBigWigContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.INDEX_SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for cached or history chain files",
+                        "description": "No effect: the chain file in input_chain is always used",
                     },
                 ),
             },
@@ -694,9 +713,9 @@ class _CrossMapGffContract(ToolsIUCCommandContract):
         out_path = f"{_out(inputs)}/output"
         cmd = ["CrossMap", "gff", str(inputs.get("input_chain", "")), str(inputs.get("input", ""))]
         if cls._include_fails(inputs):
-            cmd.append(out_path)
-        else:
             _add_shell_redirect(cmd, out_path)
+        else:
+            cmd.append(out_path)
         return _shell_join(cmd)
 
     @classmethod
@@ -729,14 +748,17 @@ class _CrossMapGffContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.INDEX_SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for cached or history chain files",
+                        "description": "No effect: the chain file in input_chain is always used",
                     },
                 ),
                 "include_fails": (
                     "BOOLEAN",
                     {
                         "default": False,
-                        "description": "Include failed liftovers in the output with CrossMap fail markers",
+                        "description": (
+                            "Write CrossMap's comparison instead of a GFF/GTF file: each line holds the old entry "
+                            "and then the new one, or the word fail"
+                        ),
                     },
                 ),
             },
@@ -841,7 +863,7 @@ class _CrossMapRegionContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.INDEX_SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for cached or history chain files",
+                        "description": "No effect: the chain file in input_chain is always used",
                     },
                 ),
                 "ratio": (
@@ -858,7 +880,11 @@ class _CrossMapRegionContract(ToolsIUCCommandContract):
                     {
                         "default": "a",
                         "options": cls.CHROMID_OPTIONS,
-                        "description": "Chromosome ID style: as-is, short N, or long chrN",
+                        "option_labels": {"a": "As in the file", "l": "Long: chr1, chrX", "s": "Short: 1, X"},
+                        "description": (
+                            "How chromosomes are named in the result. They must be named as in the files you compare "
+                            "it with; otherwise nothing overlaps, without an error"
+                        ),
                     },
                 ),
             },
@@ -964,7 +990,7 @@ class _CrossMapVcfContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for input VCF and target FASTA",
+                        "description": "No effect: the VCF and FASTA files given here are always used",
                     },
                 ),
                 "index_source": (
@@ -972,7 +998,7 @@ class _CrossMapVcfContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.INDEX_SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for cached or history chain files",
+                        "description": "No effect: the chain file in input_chain is always used",
                     },
                 ),
                 "no_comp_alleles": (
@@ -1057,7 +1083,7 @@ class _CrossMapWigContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.INDEX_SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for cached or history chain files",
+                        "description": "No effect: the chain file in input_chain is always used",
                     },
                 ),
             },

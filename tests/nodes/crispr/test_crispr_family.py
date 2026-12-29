@@ -18,6 +18,7 @@ from bionodulo.nodes.builtin.crispr_family.crispresso2 import CRISPRESSO2Node
 from bionodulo.nodes.builtin.crispr_family.guide_rna_design import GuideRNADesignNode
 from bionodulo.nodes.builtin.crispr_family.mageck_count import MAGeCKCountNode
 from bionodulo.nodes.builtin.crispr_family.mageck_test import MAGeCKTestNode
+from tests.support.paths import posix
 
 
 EXTERNAL_NODES = (CasOffinderNode, CRISPRESSO2Node, MAGeCKCountNode, MAGeCKTestNode)
@@ -86,10 +87,8 @@ def test_crispresso2_renders_native_argv_and_plans_sanitized_outputs(tmp_path: P
         "edited R2.fastq.gz",
         "-g",
         "GATTACAGATTACAGATTAC",
-        "-wc",
-        "-3",
-        "-w",
-        "5",
+        "--quantification_window_center=-3",
+        "--quantification_window_size=5",
     ]
     assert CRISPRESSO2Node.PLAN_OUTPUTS(inputs, tmp_path) == [
         tmp_path / "crispresso2" / "CRISPResso_on_edited_locus_sample.html",
@@ -107,7 +106,7 @@ def test_crispresso2_preserves_zero_window_and_rejects_bad_sequences() -> None:
         "quant_window_size": 0,
     }
     command = CRISPRESSO2Node.render_command(inputs)
-    assert command[-4:] == ["-wc", "0", "-w", "0"]
+    assert command[-2:] == ["--quantification_window_center=0", "--quantification_window_size=0"]
     assert "unsupported DNA symbols" in str(CRISPRESSO2Node.VALIDATE_INPUTS({**inputs, "amplicon_seq": "ACGTU"}))
     assert "unsupported DNA symbols" in str(CRISPRESSO2Node.VALIDATE_INPUTS({**inputs, "amplicon_seq": "ACGTR"}))
     assert "at least 0" in str(CRISPRESSO2Node.VALIDATE_INPUTS({**inputs, "quant_window_size": "1,-1"}))
@@ -187,7 +186,7 @@ def test_mageck_count_renders_fastq_samples_and_native_outputs(tmp_path: Path) -
         "day0_label": "control",
         "output": "/work/mageck_count",
     }
-    assert MAGeCKCountNode.render_command(inputs) == [
+    assert posix(MAGeCKCountNode.render_command(inputs)) == [
         "mageck",
         "count",
         "-l",
@@ -228,7 +227,7 @@ def test_mageck_test_renders_source_order_and_native_outputs(tmp_path: Path) -> 
         "sort_criteria": "neg",
         "output": "/work/mageck_test",
     }
-    assert MAGeCKTestNode.render_command(inputs) == [
+    assert posix(MAGeCKTestNode.render_command(inputs)) == [
         "mageck",
         "test",
         "-k",
@@ -260,7 +259,7 @@ def test_mageck_test_supports_native_optional_and_repeated_control_groups() -> N
         "control_labels": ["control_a", "control_b"],
         "output": "/work/mageck_test",
     }
-    assert MAGeCKTestNode.render_command(inputs) == [
+    assert posix(MAGeCKTestNode.render_command(inputs)) == [
         "mageck",
         "test",
         "-k",
@@ -341,6 +340,42 @@ async def test_guide_design_runs_internal_baseline_on_synthetic_fasta(tmp_path: 
     assert guides[0]["start"] == "5"
     assert guides[0]["off_target_count"] == str(len(off_targets))
     assert {row["contig"] for row in off_targets} == {"chr1", "chr2"}
+
+
+@pytest.mark.asyncio
+async def test_guide_design_finds_a_site_on_the_other_strand(tmp_path: Path) -> None:
+    def rc(sequence: str) -> str:
+        return sequence[::-1].translate(str.maketrans("ACGT", "TGCA"))
+
+    guide = "GACCTTCAAGTCGATAGCTA"
+    genome = tmp_path / "mini.fa"
+    # A site on the minus strand reads, on the plus strand, the reverse
+    # complement of its PAM first and then the reverse complement of the guide.
+    genome.write_text(
+        f">chr1\nTTTT{guide}AGGTTTT\n>chr2\nAAAA{rc('AGG')}{rc(guide)}AAAA\n",
+        encoding="ascii",
+    )
+
+    guides_path, off_targets_path = await GuideRNADesignNode().run(
+        target="chr1:5-27",
+        pam="NGG",
+        genome=genome,
+        guide_length=20,
+        max_guides=5,
+        mismatches=0,
+        output_dir=tmp_path / "run",
+    )
+
+    with Path(guides_path).open(newline="", encoding="utf-8") as handle:
+        guides = list(csv.DictReader(handle, delimiter="\t"))
+    with Path(off_targets_path).open(newline="", encoding="utf-8") as handle:
+        off_targets = list(csv.DictReader(handle, delimiter="\t"))
+    assert guides[0]["sequence"] == guide
+    minus = [row for row in off_targets if row["strand"] == "-"]
+    assert [(row["contig"], row["sequence"], row["pam"], row["mismatches"]) for row in minus] == [
+        ("chr2", guide, "AGG", "0")
+    ]
+    assert minus[0]["start"] == "5" and minus[0]["end"] == "27"
 
 
 @pytest.mark.parametrize(
@@ -452,3 +487,7 @@ async def test_external_nodes_fail_closed_on_nonzero_exit(
         inputs["count_table"] = str(counts)
     with pytest.raises(RuntimeError, match=r"exit 23.*synthetic tool failure"):
         await node.run(context=_FailingContext(tmp_path), **inputs)
+
+
+def test_cas_offinder_default_pam_is_the_spcas9_pam() -> None:
+    assert CasOffinderNode.INPUT_TYPES()["optional"]["pam_sequence"][1]["default"] == "NGG"

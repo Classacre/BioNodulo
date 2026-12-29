@@ -45,7 +45,9 @@ from bionodulo.nodes.builtin.bedtools_family.unionbedg import BEDToolsUnionBedGr
 from bionodulo.nodes.builtin.bedtools_family.window import BEDToolsWindowNode
 from bionodulo.nodes.builtin.bedtools_family.closest import BEDToolsClosestNode
 from bionodulo.nodes.builtin.bedtools_family.getfasta import BEDToolsGetFastaNode as FocusedGetFasta
-from bionodulo.nodes.registry import NodeRegistry, _to_frontend_input_spec
+from bionodulo.nodes.node_info import to_frontend_input_spec
+from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 CASES = [
@@ -92,7 +94,7 @@ CASES = [
 @pytest.mark.parametrize("node_class,inputs,expected", CASES, ids=[case[0].NODE_ID for case in CASES])
 def test_bedtools_contract_renders_native_argv(node_class: type, inputs: dict[str, object], expected: list[str]) -> None:
     assert node_class.VALIDATE_INPUTS(inputs) is True
-    assert node_class.render_command(inputs) == expected
+    assert posix(node_class.render_command(inputs)) == expected
     assert all(token not in {">", "|", "&&", "ln"} for token in expected)
 
 
@@ -138,8 +140,8 @@ def test_closest_accepts_generic_sorted_interval_artifacts_in_the_editor() -> No
     required = BEDToolsClosestNode.INPUT_TYPES()["required"]
     assert required["variants"][0] == "FILE"
     assert required["annotations"][0] == "FILE"
-    assert _to_frontend_input_spec(required["variants"])[0] == "FILE"
-    assert _to_frontend_input_spec(required["annotations"])[0] == "FILE"
+    assert to_frontend_input_spec(required["variants"])[0] == "FILE"
+    assert to_frontend_input_spec(required["annotations"])[0] == "FILE"
 
 
 @pytest.mark.parametrize(
@@ -350,3 +352,44 @@ def test_bedtools_registry_owns_compatibility_ids_once() -> None:
         for node_id, node_class in registry.all().items()
         if node_class.__module__.endswith("wrapped_bedtools")
     }
+
+
+@pytest.mark.parametrize(
+    ("node_class", "inputs", "flags"),
+    [
+        (
+            BEDToolsBamToBedNode,
+            {"input": "a.bam", "option": "bed12", "split": True, "tag": "AS"},
+            ["-bed12", "-split", "-tag", "AS"],
+        ),
+        (
+            BEDToolsIntersectBedNode,
+            {"inputA": "a.bed", "inputB": ["b.bed"], "overlap": 0.5, "overlap_b": 0.25, "either_fraction": True},
+            ["-f", "0.5", "-F", "0.25", "-e"],
+        ),
+        (
+            BEDToolsMultiCovNode,
+            {"input": "a.bed", "bams": ["a.bam"], "bam_indexes": ["a.bam.bai"], "overlap": 0.5, "split": True},
+            ["-f", "0.5", "-split"],
+        ),
+        (
+            BEDToolsSubtractNode,
+            {"inputA": "a.bed", "inputB": "b.bed", "overlap": 0.5, "remove_if_overlap": "remove_feature_sum"},
+            ["-f", "0.5", "-N"],
+        ),
+        (
+            BEDToolsShuffleNode,
+            {"inputA": "a.bedpe", "genome": "genome.sizes", "bedpe": True},
+            ["-bedpe"],
+        ),
+    ],
+)
+def test_bedtools_combinations_next_to_refused_ones_still_run(
+    node_class: type,
+    inputs: dict[str, object],
+    flags: list[str],
+) -> None:
+    assert node_class.VALIDATE_INPUTS(inputs) is True
+    command = node_class.render_command(inputs)
+    start = command.index(flags[0])
+    assert command[start : start + len(flags)] == flags

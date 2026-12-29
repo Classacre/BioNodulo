@@ -21,6 +21,22 @@ def _spectrum_stem(value: Any) -> str:
     return Path(path_value(value)).stem
 
 
+def _stage_spectrum(value: Any, directory: Path) -> Path:
+    """Link the spectrum into *directory*; Bruker timsTOF data is a folder named ``.d``."""
+    source = Path(path_value(value))
+    if source.suffix.lower() != ".d" or not source.is_dir():
+        return stage_file(value, "spectra_file", directory)
+    source = source.resolve()
+    target = directory / source.name
+    if target.exists() or target.is_symlink():
+        if target.resolve() != source:
+            raise ValueError(f"Input 'spectra_file' collides with another staged basename: {target.name}")
+        return target
+    directory.mkdir(parents=True, exist_ok=True)
+    target.symlink_to(source, target_is_directory=True)
+    return target
+
+
 class MSFraggerNode(ProteomicsCommandNode):
     """Search one spectral file with a complete MSFragger 4.2 parameter template."""
 
@@ -57,7 +73,10 @@ class MSFraggerNode(ProteomicsCommandNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "spectra_file": ("FILE", {"description": "One mzML, mzXML, RAW, MGF, or Bruker input"}),
+                "spectra_file": (
+                    "FILE",
+                    {"description": "One mzML, mzXML, RAW or MGF file, or a Bruker timsTOF .d folder"},
+                ),
                 "fasta_db": ("FASTA", {"description": "Target-decoy protein FASTA"}),
                 "params_template": (
                     "FILE",
@@ -70,6 +89,14 @@ class MSFraggerNode(ProteomicsCommandNode):
             },
             "optional": {
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128}),
+                "memory_gb": (
+                    "INT",
+                    {
+                        "default": 8,
+                        "min": 1,
+                        "description": "Java memory in GB; a standard tryptic search needs at least 8",
+                    },
+                ),
                 "precursor_mass_lower": ("FLOAT", {"default": -20.0}),
                 "precursor_mass_upper": ("FLOAT", {"default": 20.0}),
                 "precursor_mass_units": ("STRING", {"default": "ppm", "options": ["Da", "ppm"]}),
@@ -77,7 +104,20 @@ class MSFraggerNode(ProteomicsCommandNode):
                 "fragment_mass_units": ("STRING", {"default": "ppm", "options": ["Da", "ppm"]}),
                 "calibrate_mass": (
                     "INT",
-                    {"default": 2, "options": list(cls.CALIBRATION_MODES)},
+                    {
+                        "default": 2,
+                        "options": list(cls.CALIBRATION_MODES),
+                        "option_labels": {
+                            "0": "Off",
+                            "1": "On",
+                            "2": "On, best settings found",
+                            "4": "On, fragment tolerance found",
+                        },
+                        "description": (
+                            "Whether MSFragger corrects the measured masses first. 2 and 4 may search with other "
+                            "tolerances than the ones given here; take 0 or 1 to keep yours"
+                        ),
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},
@@ -91,6 +131,9 @@ class MSFraggerNode(ProteomicsCommandNode):
         if not str(inputs.get("license_key", "")).strip():
             return "Input 'license_key' must be non-empty"
         validation = validate_int(inputs.get("threads", 4), "threads", minimum=1, maximum=128)
+        if validation is not True:
+            return validation
+        validation = validate_int(inputs.get("memory_gb", 8), "memory_gb", minimum=1)
         if validation is not True:
             return validation
         for key in ("precursor_mass_lower", "precursor_mass_upper"):
@@ -126,7 +169,7 @@ class MSFraggerNode(ProteomicsCommandNode):
     def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
         cls.require_valid_inputs(inputs)
         node_dir = outputs[0].parent
-        staged_spectrum = stage_file(inputs["spectra_file"], "spectra_file", node_dir)
+        staged_spectrum = _stage_spectrum(inputs["spectra_file"], node_dir)
         template = require_file(inputs["params_template"], "params_template")
         text = template.read_text(encoding="utf-8")
         first_line = next((line.strip() for line in text.splitlines() if line.strip()), "")
@@ -162,4 +205,5 @@ class MSFraggerNode(ProteomicsCommandNode):
                 output / Path(path_value(inputs.get("spectra_file"))).name,
             )
         )
-        return ["msfragger", "--key", str(inputs["license_key"]), params, spectrum]
+        memory = f"-Xmx{inputs.get('memory_gb', 8)}g"
+        return ["msfragger", memory, "--key", str(inputs["license_key"]), params, spectrum]

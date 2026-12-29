@@ -1,4 +1,4 @@
-"""``seqfu sort``: Sort sequences by size printing only unique sequences.
+"""``seqfu sort``: Sort distinct sequences by size; writes FASTA without comments or qualities.
 
 Generated from the tool's own --help output in the pinned seqfu seqfu 1.28.0 image.
 Help page SHA-256: ba6ea2ca7309d6f9c783c5d7a460b92b26399570a963473b8750cd1a636e8fc0
@@ -15,12 +15,12 @@ from .adapter import SeqfuBase
 
 
 class SeqfuSortNode(SeqfuBase):
-    """Sort sequences by size printing only unique sequences"""
+    """Sort distinct sequences by size; writes FASTA without comments or qualities"""
 
     NODE_ID = 'seqfu_sort'
     DISPLAY_NAME = 'seqfu sort'
     SUBCOMMAND = 'sort'
-    DESCRIPTION = 'Sort sequences by size printing only unique sequences'
+    DESCRIPTION = 'Sort distinct sequences by size; writes FASTA without comments or qualities'
     SEARCH_ALIASES = ['seqfu', 'sort']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -39,7 +39,7 @@ class SeqfuSortNode(SeqfuBase):
             },
             "optional": {
                 "prefix": ('STRING', {'description': 'Sequence prefix', 'default': ''}),
-                "strip_comments": ('BOOLEAN', {'description': 'Remove sequence comments', 'default': False}),
+                "strip_comments": ('BOOLEAN', {'description': 'Remove sequence comments. No effect: seqfu sort never writes comments.', 'default': False}),
                 "asc": ('BOOLEAN', {'description': 'Ascending order', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -53,7 +53,7 @@ class SeqfuSortNode(SeqfuBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'strip_comments'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):

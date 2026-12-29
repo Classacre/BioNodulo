@@ -1,13 +1,12 @@
 /**
  * Where the account/dashboard site lives.
  *
- * Every deep link in the account menu is built from this, and it used to come
- * only from `BIONODULO_ACCOUNT_URL` -- an environment variable set in no
- * environment. So it was null everywhere, and every control gated on it
- * rendered nothing at all: Billing, API keys, Cloud files, and the link
- * fallbacks for Sessions & security / Manage team / Edit profile. A destination
- * that depends on configuration nobody sets is not a destination, so this
- * derives one and treats the config value as an override.
+ * Every deep link in the account menu is built from this. The configuration
+ * names the website only where the editor asks it for the account: in the
+ * desktop app and one opened on its own computer (bionodulo.com, or the one
+ * `BIONODULO_ACCOUNT_URL` names). The hosted editor, and an app opened under
+ * another name, are told none. The links are there all the same, so without a
+ * configured address one is derived.
  */
 
 /** Where the dashboard actually is when nothing better can be worked out. */

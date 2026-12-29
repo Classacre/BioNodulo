@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal, paths
+
 from .adapter import VcflibBase
 
 
@@ -25,6 +27,7 @@ class VcflibVcfcatNode(VcflibBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_vcfcat.out',)
     STDOUT_OUTPUT_INDEX = 0
+    AT_LEAST = {'input': 2}
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['vcfcat']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -33,7 +36,7 @@ class VcflibVcfcatNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
+                "input": ('FILE', {'description': 'Input VCF files, two or more, written in this order', 'multiple': True}),
 
             },
             "optional": {
@@ -41,6 +44,16 @@ class VcflibVcfcatNode(VcflibBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -65,5 +78,5 @@ class VcflibVcfcatNode(VcflibBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
-        command.append(str(inputs.get('input', "")))
+        command.extend(paths(inputs.get('input')))
         return command

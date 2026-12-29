@@ -193,6 +193,7 @@ class UcscNetChainSubsetNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{UCSC_UTILS_CITATION_DOI}"]
     CITATION_TEXT = UCSC_UTILS_CITATION_TEXT
     VERSION = "482+galaxy0"
+    CACHE_VERSION = "482+galaxy0-exclusive"
 
     FLAG_INPUTS = (
         ("splitOnInsert", "-splitOnInsert"),
@@ -229,6 +230,8 @@ class UcscNetChainSubsetNode(CommandNode):
             return "in_net is required"
         if not str(inputs.get("in_chain", "")).strip():
             return "in_chain is required"
+        if inputs.get("splitOnInsert") and inputs.get("wholeChains"):
+            return "splitOnInsert and wholeChains cannot both be on: netChainSubset would split and ignore wholeChains"
         return True
 
     @classmethod
@@ -281,9 +284,11 @@ class UcscNetFilterNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{UCSC_UTILS_CITATION_DOI}"]
     CITATION_TEXT = UCSC_UTILS_CITATION_TEXT
     VERSION = "482+galaxy0"
+    CACHE_VERSION = "482+galaxy0-synteny"
 
     SYN_FILTERS = ["skipsyn", "filtersyn"]
     SYN_TYPES = ["-syn", "-chimpSyn", "-nonsyn"]
+    SYN_THRESHOLDS = ("minSynScore", "minSynSize", "minSynAli")
     NONNEGATIVE_THRESHOLDS = ("minSynSize", "minSynAli", "minGap")
 
     @classmethod
@@ -303,7 +308,7 @@ class UcscNetFilterNode(CommandNode):
         cmd = ["netFilter", str(inputs.get("in_net", ""))]
         if cls._syn_filter(inputs) == "filtersyn":
             cmd.append(cls._syn_type(inputs))
-            for name in ("minSynScore", "minSynSize", "minSynAli"):
+            for name in cls.SYN_THRESHOLDS:
                 if str(inputs.get(name, "")) != "":
                     cmd.append(f"-{name}={inputs.get(name)}")
         if str(inputs.get("minGap", "")) != "":
@@ -330,6 +335,16 @@ class UcscNetFilterNode(CommandNode):
             value = inputs.get(name, "")
             if str(value) != "" and int(value) < 0:
                 return f"{name} must be greater than or equal to 0"
+        given = [name for name in cls.SYN_THRESHOLDS if str(inputs.get(name, "")) != ""]
+        if syn_filter == "skipsyn":
+            if given:
+                return f"{given[0]} needs syn_filter=filtersyn; switch the synteny filter on or clear {given[0]}"
+            if syntype != "-syn":
+                return (
+                    f"syntype {syntype} needs syn_filter=filtersyn; switch the synteny filter on or set syntype to -syn"
+                )
+        elif syntype == "-chimpSyn" and given:
+            return f"{given[0]} has no effect with -chimpSyn, which uses fixed limits; clear it or use -syn or -nonsyn"
         return True
 
     @classmethod
@@ -357,15 +372,27 @@ class UcscNetFilterNode(CommandNode):
                 ),
                 "minSynScore": (
                     "INT",
-                    {"default": "", "description": "Minimum syntenic block score"},
+                    {
+                        "default": "",
+                        "description": "Minimum syntenic block score; needs syn_filter=filtersyn with -syn or -nonsyn",
+                    },
                 ),
                 "minSynSize": (
                     "INT",
-                    {"default": "", "min": 0, "description": "Minimum syntenic block size"},
+                    {
+                        "default": "",
+                        "min": 0,
+                        "description": "Minimum syntenic block size; needs syn_filter=filtersyn with -syn or -nonsyn",
+                    },
                 ),
                 "minSynAli": (
                     "INT",
-                    {"default": "", "min": 0, "description": "Minimum syntenic alignment size"},
+                    {
+                        "default": "",
+                        "min": 0,
+                        "description": "Minimum syntenic alignment size; needs syn_filter=filtersyn with -syn or "
+                        "-nonsyn",
+                    },
                 ),
                 "minGap": (
                     "INT",

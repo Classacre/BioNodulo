@@ -9,6 +9,18 @@ from types import SimpleNamespace
 import pytest
 
 from bionodulo.nodes.builtin.ml_design_family import CampaignResultsBuilderNode
+from tests.execution.test_stored_results_keep_their_files import (
+    Contents,
+    Policy,
+    as_step,
+    edge,
+    executor_for,
+    fails_until,
+    node,
+    step,
+    subgraph as subgraph_node,
+)
+from tests.support.builtin_registry import builtin_node_class
 
 SUBGRAPHS = ("sub_a", "sub_b")
 ITERATIONS = ("0000", "0001", "0002")
@@ -236,3 +248,108 @@ def test_replayed_iterations_resolve_through_pointer_files(tmp_path):
         _json.dumps({"stats": {"best_composite": 9.9}}), encoding="utf-8"
     )
     assert CRB._optimizer_metrics(live)[0][1] == 9.9
+
+
+def _optimize(folder: Path, value: object = None, **_: object) -> str:
+    """Every file the results step looks for, and a table of its own, all with *value* in them."""
+    composite = float(str(value))
+    spread = {str(number): 1.0 for number in range(int(composite))}
+    (folder / "best.json").write_text(json.dumps({"id": f"cand_{value}", "composite": composite}), encoding="utf-8")
+    (folder / "policy_table.json").write_text(json.dumps({"positions": {"0": spread}}), encoding="utf-8")
+    (folder / "log.tsv").write_text(f"loss\n{value}\n", encoding="utf-8")
+    elites = folder / "elites.json"
+    elites.write_text(json.dumps({"stats": {"best_composite": composite}}), encoding="utf-8")
+    return str(elites)
+
+
+def _evaluate(folder: Path, value: object = None, **_: object) -> str:
+    table = folder / "scores.tsv"
+    table.write_text(f"gc\n{value}\n", encoding="utf-8")
+    return str(table)
+
+
+CAMPAIGN_STEPS = [node("first"), node("group_relative_optimizer"), node("gc_evaluator")]
+CAMPAIGN_EDGES = [edge("first", "group_relative_optimizer"), edge("first", "gc_evaluator")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("place", "contents", "last"),
+    [
+        ("in the pass", ("1", "2"), 2.0),
+        ("in the pass", ("1", "2", "3"), 3.0),
+        ("in a subgraph", ("1", "2"), 2.0),
+        ("in a subgraph", ("1", "2", "2"), 2.0),
+        ("in a subgraph", ("1", "2", "1"), 1.0),
+    ],
+)
+async def test_only_the_last_attempt_of_a_retried_group_counts(
+    tmp_path: Path, place: str, contents: tuple[str, ...], last: float
+) -> None:
+    """The attempts before it can leave their folders beside the ones that count, because a stored result uses them."""
+    loop = {"id": "loop", "type": "foreach", "params": {"items": ["a"]}, "outputs": {"results": {}}}
+    if place == "in a subgraph":
+        loop["params"] = {}
+        inner = [*CAMPAIGN_STEPS, node("flaky")]
+        links = [*CAMPAIGN_EDGES, edge("group_relative_optimizer", "flaky", "after"), edge("gc_evaluator", "flaky", "value")]
+        steps = [loop, subgraph_node("A", inner, links, out="flaky")]
+        edges = [
+            edge("policy", "loop", "items"),
+            edge("loop", "A", "value", "iteration"),
+            edge("A", "loop", "body_result"),
+            edge("loop", "results", "after", "results"),
+        ]
+    else:
+        inner = [loop, *CAMPAIGN_STEPS, node("join"), node("stored"), node("flaky")]
+        links = [
+            edge("loop", "first", "value", "iteration"),
+            *CAMPAIGN_EDGES,
+            edge("group_relative_optimizer", "join", "file"),
+            edge("gc_evaluator", "join", "value"),
+            edge("join", "loop", "body_result"),
+            edge("loop", "stored", "value", "results"),
+            edge("stored", "flaky", "after"),
+        ]
+        steps = [subgraph_node("A", inner, links, out="flaky")]
+        edges = [edge("policy", "A"), edge("A", "results", "after")]
+    classes = {
+        "policy": type("Retries", (Policy,), {"retries": len(contents) - 1}),
+        "foreach": builtin_node_class("foreach"),
+        "campaign_results_builder": CampaignResultsBuilderNode,
+        "first": as_step(Contents(*contents), stored=False),
+        "group_relative_optimizer": step(_optimize),
+        "gc_evaluator": step(_evaluate),
+        "join": step(lambda folder, value=None, file=None, **_: f"{value} {file}", stored=False),
+        "stored": step(lambda folder, value=None, **_: "stored"),
+        "flaky": step(fails_until(len(contents)), stored=False),
+    }
+    results = {"id": "results", "type": "campaign_results_builder", "params": {}, "outputs": {}}
+    result = await executor_for(tmp_path, classes).execute(
+        "run", {"nodes": [node("policy"), *steps, results], "edges": edges}
+    )
+
+    assert result["status"] == "completed", result
+    folders = {path.parent.name for path in (tmp_path / "runs" / "run").rglob("elites.json")}
+    assert {"group_relative_optimizer", "group_relative_optimizer-run2"} <= folders
+    table = next((tmp_path / "runs" / "run" / "results").rglob("campaign_results.csv"))
+    with table.open(newline="", encoding="utf-8") as handle:
+        rows = [(row["evaluator"], row["metric"], row["value"]) for row in csv.DictReader(handle) if row["value"]]
+    assert sorted(rows) == [
+        ("best_so_far", "composite", f"{last:.6f}"),
+        ("elites", "best_composite", f"{last:.6f}"),
+        ("policy_table", "mean_entropy", f"{math.log(last):.6f}"),
+        ("scores", "gc", f"{last:.6f}"),
+    ]
+
+
+def test_two_steps_whose_ids_read_like_two_folders_of_one_step_both_count(tmp_path: Path) -> None:
+    """The record of the run tells them apart: ``gc-run2`` is a step there and not the second folder of ``gc``."""
+    inner = tmp_path / "iterations" / "0001" / "A"
+    for name in ("gc", "gc-run2", "gc-run3"):
+        (inner / name).mkdir(parents=True)
+        (inner / name / f"{name}.tsv").write_text("gc\n1\n", encoding="utf-8")
+    record = {"nodes": {"gc": {"status": "completed", "folder": "gc-run3"}, "gc-run2": {"status": "completed"}}}
+    (inner / "run_metadata.json").write_text(json.dumps(record), encoding="utf-8")
+
+    counted = [name for name, _column, _value in CampaignResultsBuilderNode._evaluator_metrics(inner.parent)]
+    assert counted == ["gc-run2", "gc-run3"]

@@ -28,6 +28,7 @@ class EmbossEmowseNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['emowse']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/emowse.html"
     PATH_INPUTS = ('sequence', 'infile', 'mwdata', 'frequencies')
     REQUIRED_PATH_INPUTS = ('sequence', 'infile')
@@ -49,10 +50,10 @@ class EmbossEmowseNode(EmbossBase):
             "optional": {
                 "weight": ('INT', {'default': 0, 'description': 'Whole sequence molwt'}),
                 "mono": ('BOOLEAN', {'default': False, 'description': 'Use monoisotopic weights'}),
-                "enzyme": ('STRING', {'options': ['1'], 'default': '1', 'description': 'Enzyme or reagent'}),
+                "enzyme": ('STRING', {'options': ['1', '2', '3', '4', '5', '6', '7', '8'], 'option_labels': {'1': 'Trypsin', '2': 'Lys-C', '3': 'Arg-C', '4': 'Asp-N', '5': 'V8-bicarb', '6': 'V8-phosph', '7': 'Chymotrypsin', '8': 'CNBr'}, 'default': '1', 'description': 'Enzyme or reagent. Values: 1 = Trypsin, 2 = Lys-C, 3 = Arg-C, 4 = Asp-N, 5 = V8-bicarb, 6 = V8-phosph, 7 = Chymotrypsin, 8 = CNBr. Take the one the protein was cut with: with another the masses do not fit'}),
                 "pcrange": ('INT', {'min': 0, 'max': 75, 'default': 25, 'description': 'Allowed whole sequence weight variability'}),
-                "tolerance": ('FLOAT', {'default': 0.1, 'description': 'Tolerance'}),
-                "partials": ('FLOAT', {'default': 0.4, 'description': 'Partials factor'}),
+                "tolerance": ('FLOAT', {'min': 0.1, 'max': 1.0, 'default': 0.1, 'description': 'Tolerance'}),
+                "partials": ('FLOAT', {'min': 0.1, 'max': 1.0, 'default': 0.4, 'description': 'Partials factor'}),
                 'mwdata': ("FILE", {"description": 'Molecular weights data file'}),
                 'frequencies': ("FILE", {"description": 'Amino acid frequencies data file'}),
             },
@@ -64,8 +65,10 @@ class EmbossEmowseNode(EmbossBase):
         command = ['emowse']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

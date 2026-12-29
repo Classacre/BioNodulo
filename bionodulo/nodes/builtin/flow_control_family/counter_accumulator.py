@@ -8,3 +8,4 @@ class CounterAccumulatorNode(_CounterAccumulatorContract):
 
     NODE_ID = "counter_accumulator"
     UPSTREAM_SYMBOL = "CounterAccumulatorNode"
+    CACHE_VERSION = "1.0.0-seed"

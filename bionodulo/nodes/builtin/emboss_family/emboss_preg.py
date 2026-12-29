@@ -28,6 +28,7 @@ class EmbossPregNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['preg']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-pattern'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/preg.html"
     PATH_INPUTS = ('sequence', 'pattern')
     REQUIRED_PATH_INPUTS = ('sequence', 'pattern')
@@ -44,7 +45,7 @@ class EmbossPregNode(EmbossBase):
         return {
             "required": {
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
-                'pattern': ("FILE", {"description": 'Regular expression pattern'}),
+                'pattern': ("FILE", {"description": 'File holding the regular expression to search for; the expression is read from the file, not typed in this field'}),
             },
             "optional": {
 
@@ -57,8 +58,12 @@ class EmbossPregNode(EmbossBase):
         command = ['preg']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            if name in ('pattern',) and not text.startswith("@"):
+                text = "@" + text
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

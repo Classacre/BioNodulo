@@ -21,11 +21,12 @@ from pathlib import Path
 from typing import Annotated, Any, ClassVar
 
 from pydantic import Field, StringConstraints, model_validator
-import yaml  # type: ignore[import-untyped]
 
-from bionodulo.nodes.contract.artifacts import _StrictFrozenModel
+from bionodulo.nodes._fsutil import sha256_file as _sha256_file
+from bionodulo.nodes._strict_yaml import load_strict_yaml
+from bionodulo.nodes.contract.artifacts import StrictFrozenModel
+from bionodulo.nodes.contract.cwl_factories import CWL_OCI_FACTORY
 from bionodulo.nodes.contract.cwl_oci import CwlOciContract
-from bionodulo.nodes.contract.cwl_reference import _UniqueKeyLoader
 from bionodulo.nodes.contract.environments import Sha256Digest
 from bionodulo.nodes.contract.environments import ContainerEnvironment
 from bionodulo.nodes.contract.model import ExecutionKind, NodeSpec
@@ -43,7 +44,7 @@ class OciRuntimeUnavailable(RuntimeError):
     """The host cannot prove an immutable container execution path."""
 
 
-class CwlOciRuntimeConfig(_StrictFrozenModel):
+class CwlOciRuntimeConfig(StrictFrozenModel):
     cwltool: Path
     cwltool_sha256: Sha256Digest
     cwltool_version: Annotated[str, StringConstraints(min_length=1, max_length=128)]
@@ -75,14 +76,6 @@ def configured_oci_runtime() -> CwlOciRuntimeConfig:
         return CwlOciRuntimeConfig.model_validate_json(path.read_bytes())
     except ValueError as error:
         raise OciRuntimeUnavailable(f"OCI runtime config is invalid: {error}") from error
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return "sha256:" + digest.hexdigest()
 
 
 def _trusted_executable(path: Path, expected_sha256: str, *, label: str) -> Path:
@@ -120,7 +113,7 @@ def _execution_environment(config: CwlOciRuntimeConfig, *, docker_wrapper: Path 
 def _validated_resource_budget(contract: CwlOciContract, config: CwlOciRuntimeConfig) -> tuple[int, int]:
     """Bound cwltool's static resource request before it can reach Docker."""
 
-    document = yaml.load(contract.source_text, Loader=_UniqueKeyLoader)
+    document = load_strict_yaml(contract.source_text)
     declarations: list[dict[str, Any]] = []
     for location in ("requirements", "hints"):
         raw = document.get(location)
@@ -354,24 +347,6 @@ class CwlOciNode(CwlReferenceNode):
     CONTRACT_SPEC: ClassVar[NodeSpec]
     EXECUTOR_CACHE_POLICY = "always_run"
 
-    @classmethod
-    def metadata(cls) -> dict[str, Any]:
-        from bionodulo.nodes.base import BaseNode
-
-        metadata = BaseNode.metadata.__func__(cls)  # type: ignore[attr-defined]
-        contract = cls.CONTRACT_SPEC.cwl_oci
-        assert contract is not None
-        metadata["runtime_descriptor"] = {
-            "profile": contract.profile,
-            "source_uri": contract.source_uri,
-            "source_sha256": contract.source_sha256,
-            "image_index": contract.image_index,
-            "image_platform": contract.image_platform,
-            "verification": contract.verification,
-            "contract_digest": cls.CONTRACT_DIGEST,
-        }
-        return metadata
-
     async def run(self, **kwargs: Any) -> tuple[object, ...]:
         context = kwargs.pop("context", None)
         explicit_output_dir = kwargs.pop("output_dir", None)
@@ -476,10 +451,11 @@ def bind_cwl_oci_node(spec: NodeSpec) -> type[CwlOciNode]:
     environment = validated.environment
     if contract is None or not isinstance(environment, ContainerEnvironment):
         raise ValueError("OCI node requires a locked source and container environment")
-    if validated.execution_factory != "bionodulo.nodes.cwl_oci_runtime:CwlOciNode":
+    if validated.execution_factory != CWL_OCI_FACTORY:
         raise ValueError("OCI node factory differs from shared container adapter")
     if validated.execution_kind is not ExecutionKind.CONTAINER or not environment.is_fully_locked:
         raise ValueError("OCI node must have a fully locked container execution environment")
+    contract.verify_source()
     attributes: dict[str, object] = {
         "__module__": __name__,
         "CONTRACT_SPEC": validated,

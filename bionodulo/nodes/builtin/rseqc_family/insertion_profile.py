@@ -44,7 +44,11 @@ class RSeQCInsertionProfileNode(RSeQCCommandNode):
                     "STRING",
                     {
                         "options": list(cls.LAYOUTS),
-                        "description": "Sequencing layout (SE or PE)",
+                        "option_labels": {"SE": "Single-end reads", "PE": "Paired-end reads"},
+                        "description": (
+                            "How the library was sequenced. With PE, read 1 and read 2 get a profile of their own; "
+                            "the sequencing order, or samtools flagstat, says whether the reads are pairs"
+                        ),
                     },
                 ),
             },

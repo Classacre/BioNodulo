@@ -10,7 +10,9 @@ class _HybPiperContract(ToolsIUCCommandContract):
 
     LEGACY_NODE_ID = "hybpiper"
     DISPLAY_NAME = "HybPiper"
-    REQUIRED_CONDA_PACKAGES = ["hybpiper"]
+    # HybPiper imports pkg_resources when it starts (hybpiper/assemble.py), and
+    # its Bioconda package does not ask for setuptools, which has it.
+    REQUIRED_CONDA_PACKAGES = ["hybpiper", "setuptools"]
     CATEGORY = "phylogeny"
     DESCRIPTION = "Analyse targeted sequence capture data with HybPiper."
     SEARCH_ALIASES = [
@@ -120,6 +122,15 @@ class _HybPiperContract(ToolsIUCCommandContract):
                             "target_file.fasta",
                             "--allow_gene_removal",
                             "hybpiper.ctl",
+                        ]
+                    ),
+                    _shell_join(
+                        [
+                            "cp",
+                            "target_file_fixed.fasta",
+                            "hybpiper.ctl",
+                            "fix_targetfile_report.tsv",
+                            _out(inputs),
                         ]
                     ),
                 ]
@@ -248,6 +259,8 @@ class _HybPiperContract(ToolsIUCCommandContract):
                 output_name = sequence_outputs.get(sequence_type)
                 if output_name:
                     commands.append(_shell_join(["cp", "-r", f"fasta.{sequence_type}", f"{out}/{output_name}"]))
+            # The sample list the stats job built is the dummy_output port.
+            commands.append(_shell_join(["cp", "namelist.txt", f"{out}/namelist.txt"]))
             return " && ".join(commands)
 
         return " && ".join(commands)
@@ -264,8 +277,6 @@ class _HybPiperContract(ToolsIUCCommandContract):
 
         stats_types = cls._stats_types(inputs)
         sequence_types = cls._sequence_types(inputs)
-        if not stats_types and not sequence_types:
-            return [out / "namelist.txt"]
         outputs: list[Path] = []
         if stats_types:
             outputs.append(out / "hybpiper_stats")
@@ -280,6 +291,7 @@ class _HybPiperContract(ToolsIUCCommandContract):
         for sequence_type in sequence_types:
             if sequence_type in sequence_outputs:
                 outputs.append(sequence_outputs[sequence_type])
+        outputs.append(out / "namelist.txt")
         return outputs
 
     @classmethod

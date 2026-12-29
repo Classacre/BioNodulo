@@ -6,6 +6,8 @@ import textwrap
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.r_formula import model_formula_problem
+
 from .adapter import (
     R_VERSION,
     PreparedRScriptNode,
@@ -125,9 +127,11 @@ class DESeq2Node(PreparedRScriptNode):
         validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        design = str(inputs.get("design_formula", "~ condition")).strip()
-        if not design.startswith("~") or len(design) == 1:
-            return "Input 'design_formula' must be a non-empty R formula beginning with '~'"
+        problem = model_formula_problem(
+            inputs.get("design_formula", "~ condition"), input_name="design_formula", tilde=True
+        )
+        if problem is not None:
+            return problem
         if cls._contrast_parts(inputs.get("contrast", "condition,treated,control")) is None:
             return "Input 'contrast' must contain variable,numerator,denominator"
         validation = validate_int(inputs.get("min_counts", 10), "min_counts", minimum=0)
@@ -207,6 +211,14 @@ class DESeq2Node(PreparedRScriptNode):
             if (ncol(count_data) < 2) stop("DESeq2 analysis requires at least two samples.")
 
             design_formula <- as.formula({r_string(str(inputs.get('design_formula', '~ condition')).strip())})
+            design_extra <- setdiff(
+                all.names(design_formula),
+                c("~", "+", "-", "*", ":", "/", "^", "|", "(", all.vars(design_formula))
+            )
+            if (length(design_extra) > 0) {{
+                stop("Design formula may hold only column names and the operators + - * : / ^ |; found: ",
+                     paste(design_extra, collapse = ", "))
+            }}
             missing_design <- setdiff(all.vars(design_formula), colnames(col_data))
             if (length(missing_design) > 0) {{
                 stop("Design variable(s) missing from sample metadata: ", paste(missing_design, collapse = ", "))

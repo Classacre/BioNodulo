@@ -47,7 +47,7 @@ class PolicySamplerNode(MLDesignNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "base_cds": ("STRING", {"description": "Base CDS nucleotide sequence or FASTA file path"}),
+                "base_cds": ("STRING", {"description": "Base CDS nucleotide sequence or FASTA file path, in frame and without a stop codon (remove a terminal stop first)"}),
             },
             "optional": {
                 "policy_table": ("JSON", {"default": "", "description": "Policy table from group_relative_optimizer"}),

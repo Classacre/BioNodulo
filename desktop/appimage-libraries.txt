@@ -1,0 +1,96 @@
+# The system libraries of the Linux AppDir, by name.
+#
+# desktop/scripts/appimage-contents.mjs reads this file in the step before the
+# bundle, where the AppDir does not exist yet, and asks the build machine for
+# the version, the licence and the copyright text of the package each name
+# belongs to. The step after the bundle reads the real AppDir instead, refuses
+# a library that belongs to no package or brings no text, and one that this
+# file does not name: the list inside the AppImage comes from here and would
+# leave it out. The error prints those names; record them and build again.
+#
+# These names are the WebKitGTK stack that the bundler copies on Ubuntu 22.04.
+# They were written without a Linux build at hand -- the first Linux release
+# build stops with the names that are missing here. A name that is not on the
+# build machine or not in the bundle is a warning.
+usr/lib/libwebkit2gtk-4.1.so.0
+usr/lib/libjavascriptcoregtk-4.1.so.0
+usr/lib/libgtk-3.so.0
+usr/lib/libgdk-3.so.0
+usr/lib/libgdk_pixbuf-2.0.so.0
+usr/lib/libatk-1.0.so.0
+usr/lib/libatk-bridge-2.0.so.0
+usr/lib/libatspi.so.0
+usr/lib/libcairo.so.2
+usr/lib/libcairo-gobject.so.2
+usr/lib/libpango-1.0.so.0
+usr/lib/libpangocairo-1.0.so.0
+usr/lib/libpangoft2-1.0.so.0
+usr/lib/libharfbuzz.so.0
+usr/lib/libharfbuzz-icu.so.0
+usr/lib/libfontconfig.so.1
+usr/lib/libfreetype.so.6
+usr/lib/libglib-2.0.so.0
+usr/lib/libgobject-2.0.so.0
+usr/lib/libgio-2.0.so.0
+usr/lib/libgmodule-2.0.so.0
+usr/lib/libgthread-2.0.so.0
+usr/lib/libsoup-3.0.so.0
+usr/lib/libgstreamer-1.0.so.0
+usr/lib/libgstbase-1.0.so.0
+usr/lib/libgstapp-1.0.so.0
+usr/lib/libgstaudio-1.0.so.0
+usr/lib/libgstvideo-1.0.so.0
+usr/lib/libgstpbutils-1.0.so.0
+usr/lib/libgsttag-1.0.so.0
+usr/lib/libgstfft-1.0.so.0
+usr/lib/liborc-0.4.so.0
+usr/lib/libicuuc.so.70
+usr/lib/libicui18n.so.70
+usr/lib/libicudata.so.70
+usr/lib/libxml2.so.2
+usr/lib/libxslt.so.1
+usr/lib/libsqlite3.so.0
+usr/lib/libgnutls.so.30
+usr/lib/libgcrypt.so.20
+usr/lib/libgpg-error.so.0
+usr/lib/libnettle.so.8
+usr/lib/libhogweed.so.6
+usr/lib/libtasn1.so.6
+usr/lib/libp11-kit.so.0
+usr/lib/libidn2.so.0
+usr/lib/libunistring.so.2
+usr/lib/libjpeg.so.8
+usr/lib/libpng16.so.16
+usr/lib/libwebp.so.7
+usr/lib/libwebpdemux.so.2
+usr/lib/libwebpmux.so.3
+usr/lib/libopenjp2.so.7
+usr/lib/liblcms2.so.2
+usr/lib/libwoff2dec.so.1.0.2
+usr/lib/libenchant-2.so.2
+usr/lib/libhyphen.so.0
+usr/lib/libsecret-1.so.0
+usr/lib/libnotify.so.4
+usr/lib/libmanette-0.2.so.0
+usr/lib/libepoxy.so.0
+usr/lib/librsvg-2.so.2
+usr/lib/libappindicator3.so.1
+usr/lib/libayatana-appindicator3.so.1
+usr/lib/libwayland-client.so.0
+usr/lib/libwayland-egl.so.1
+usr/lib/libwayland-server.so.0
+usr/lib/libwayland-cursor.so.0
+usr/lib/libxkbcommon.so.0
+usr/lib/libX11.so.6
+usr/lib/libXcomposite.so.1
+usr/lib/libXdamage.so.1
+usr/lib/libXext.so.6
+usr/lib/libXfixes.so.3
+usr/lib/libXi.so.6
+usr/lib/libXrandr.so.2
+usr/lib/libXrender.so.1
+usr/lib/libXcursor.so.1
+usr/lib/libXinerama.so.1
+usr/lib/libxcb.so.1
+usr/lib/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-svg.so
+usr/lib/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-png.so

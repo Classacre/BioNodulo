@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDefaultStore } from 'jotai';
-import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
-import { cloudInviteSessionAtom } from '../collab/cloudInvite';
+import { configureWebsiteApi } from '../api/session';
+import { clearToken, setAuthUser, setToken, type AuthUser } from '../auth/authStorage';
+import { authUserAtom, cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
+import { cloudInviteSessionAtom } from '../auth/inviteSession';
 
 const runtimeMock = vi.hoisted(() => ({ current: undefined as unknown }));
 vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => runtimeMock.current }));
@@ -18,22 +20,6 @@ const loggingMock = vi.hoisted(() => ({
 vi.mock('../components/ui', () => dialogMocks);
 vi.mock('../state/logging', () => loggingMock);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 describe('WorkspacePanel', () => {
   let fetchSpy: ReturnType<typeof vi.spyOn>;
   let originalLocalStorage: Storage;
@@ -43,13 +29,7 @@ describe('WorkspacePanel', () => {
     runtimeMock.current = undefined;
     getDefaultStore().set(cloudConfigAtom, null);
     getDefaultStore().set(cloudInviteSessionAtom, null);
-    storage.clear();
     originalLocalStorage = window.localStorage;
-    vi.stubGlobal('localStorage', localStorageStub);
-    Object.defineProperty(window, 'localStorage', {
-      configurable: true,
-      value: localStorageStub,
-    });
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.includes('/api/workspace/root')) {
@@ -85,14 +65,10 @@ describe('WorkspacePanel', () => {
     loggingMock.logError.mockReset();
   });
 
-  afterEach(async () => {
+  afterEach(() => {
     runtimeMock.current = undefined;
     getDefaultStore().set(cloudConfigAtom, null);
     getDefaultStore().set(cloudInviteSessionAtom, null);
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
     Object.defineProperty(window, 'localStorage', {
       configurable: true,
       value: originalLocalStorage,
@@ -111,7 +87,7 @@ describe('WorkspacePanel', () => {
     const runtime = { teamId: 'a', request: (service: string, path: string, init: RequestInit) => path === '/files' ? request(service, path, init) : Promise.resolve(Response.json({})), host: { tool: vi.fn() }, openLink: vi.fn() };
     runtimeMock.current = runtime;
     const store = getDefaultStore();
-    const config = (team: string) => ({ editorMode: true, cloudMode: true, user: { id: 'user' }, team: { id: team } } as CloudConfig);
+    const config = (team: string) => ({ editorMode: true, user: { id: 'user' }, team: { id: team } } as CloudConfig);
     store.set(cloudConfigAtom, config('a'));
     render(<WorkspacePanel onClose={() => undefined} />);
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
@@ -132,7 +108,7 @@ describe('WorkspacePanel', () => {
   it('clears signed-link rows and the old download menu on account and guest changes', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
     const store = getDefaultStore();
-    const config = (user: string | null) => ({ editorMode: true, cloudMode: true,
+    const config = (user: string | null) => ({ editorMode: true,
       user: user ? { id: user } : null, team: user ? { id: 'a' } : null } as CloudConfig);
     const openLink = vi.fn();
     const request = vi.fn().mockResolvedValueOnce(Response.json({ success: true, data: [
@@ -154,7 +130,7 @@ describe('WorkspacePanel', () => {
     expect(screen.queryByText('Private A filename')).not.toBeInTheDocument();
   });
 
-  it('renders root controls and file list labels from the active locale', async () => {
+  it('renders the root as text and the file list labels from the active locale', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
     const { setLanguage } = await import('../i18n');
 
@@ -170,13 +146,15 @@ describe('WorkspacePanel', () => {
 
     await waitFor(() => expect(screen.getByText('workflow.json')).toBeInTheDocument());
 
-    expect(screen.getByText('Espacio de trabajo')).toBeInTheDocument();
-    expect(screen.getByText('Raiz del espacio de trabajo')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('/ruta/al/espacio')).toBeInTheDocument();
+    expect(screen.getByText('Archivos')).toBeInTheDocument();
+    expect(screen.getByText('Raíz del espacio de trabajo')).toBeInTheDocument();
+    expect(screen.getByText('/analysis')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.getByText('2,0 KB')).toBeInTheDocument();
     expect(screen.queryByText('2.0 KB')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Definir' })).toHaveAttribute('title', 'Definir raiz del espacio de trabajo');
-    expect(screen.getByRole('button', { name: 'Predeterminado' })).toHaveAttribute('title', 'Recargar raiz actual');
+    expect(screen.getByRole('button', { name: 'Actualizar' })).toHaveAttribute('title', 'Actualizar');
+    expect(screen.queryByRole('button', { name: 'Definir' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Predeterminado' })).not.toBeInTheDocument();
     expect(screen.getByTitle('Abrir ajustes')).toBeInTheDocument();
 
     expect(screen.getByText('reads').closest('.workspace-file-row')).toHaveAttribute('title', 'Doble clic para abrir');
@@ -186,7 +164,7 @@ describe('WorkspacePanel', () => {
     );
     expect(screen.getByText('sample.fastq').closest('.workspace-file-row')).toHaveAttribute(
       'title',
-      'Doble clic para previsualizar; arrastra al lienzo para agregar como entrada',
+      'Doble clic para previsualizar; arrastra al lienzo para añadir como entrada',
     );
 
     fireEvent.click(screen.getByText('workflow.json'));
@@ -200,7 +178,7 @@ describe('WorkspacePanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Cargar como flujo de trabajo' }));
 
-    await waitFor(() => expect(dialogMocks.alertDialog).toHaveBeenCalledWith('JSON de flujo de trabajo no valido'));
+    await waitFor(() => expect(dialogMocks.alertDialog).toHaveBeenCalledWith('JSON de flujo de trabajo no válido'));
     expect(dialogMocks.alertDialog).not.toHaveBeenCalledWith('JSON de workflow no valido');
   });
 
@@ -230,8 +208,8 @@ describe('WorkspacePanel', () => {
   it('uses cloud files only in editor mode without requesting local workspace endpoints', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
     getDefaultStore().set(cloudConfigAtom, {
-      cloudMode: true, editorMode: true, user: null, team: null, plan: null,
-      credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+      editorMode: true, user: null, team: null,
+      accountUrl: null, clerkPublishableKey: null, oauth: null,
     });
     fetchSpy.mockResolvedValue(new Response(JSON.stringify({ success: true, data: [] }), {
       status: 200, headers: { 'Content-Type': 'application/json' },
@@ -242,23 +220,25 @@ describe('WorkspacePanel', () => {
     expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/workspace/'))).toBe(false);
   });
 
-  it('uses MCP host file tools, verifies browser uploads, and exposes upload keys for canvas drag', async () => {
+  it('lists, presigns and verifies cloud files through the MCP host, and exposes upload keys for canvas drag', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
-    const tool = vi.fn(async (name: string) => {
-      if (name === 'get_upload_url') return { key: 'uploads/team-a/new.fastq', url: 'https://uploads.example/new' };
-      return {};
-    });
+    const tool = vi.fn(async () => ({}));
     const openLink = vi.fn().mockResolvedValue(undefined);
-    const request = vi.fn(async () => Response.json({ success: true, data: [
-      { key: 'uploads/team-a/reads.fastq', name: 'reads.fastq', size: 3, source: 'upload', url: 'https://files.example/reads' },
-      { key: 'uploads/team-a/pending.fastq', name: 'pending.fastq', size: 3, source: 'upload', verificationPending: true, url: '' },
-    ] }));
+    const request = vi.fn(async (_surface: string, path: string, init: RequestInit = {}) => {
+      if (path === '/files/presign') return Response.json({ success: true, data: { key: 'uploads/team-a/new.fastq', url: 'https://uploads.example/new', method: 'PUT' } });
+      if (path === '/files/complete') return Response.json({ success: true, data: JSON.parse(String(init.body)) });
+      return Response.json({ success: true, data: [
+        { key: 'uploads/team-a/reads.fastq', name: 'reads.fastq', size: 3, source: 'upload', url: 'https://files.example/reads' },
+        { key: 'uploads/team-a/pending.fastq', name: 'pending.fastq', size: 3, source: 'upload', verificationPending: true, url: '' },
+      ] });
+    });
     runtimeMock.current = { teamId: 'team-a', host: { tool }, request, openLink };
     const meta = document.createElement('meta');
     meta.name = 'bionodulo-upload-origins';
     meta.content = 'https://uploads.example';
     document.head.append(meta);
     fetchSpy.mockResolvedValue(new Response('', { status: 200 }));
+    const completed = () => request.mock.calls.filter(([, path]) => path === '/files/complete').map(([, , init]) => JSON.parse(String(init?.body)));
     try {
       render(<WorkspacePanel onClose={() => undefined} />);
       const row = (await screen.findByText('reads.fastq')).closest('.workspace-file-row')!;
@@ -270,11 +250,16 @@ describe('WorkspacePanel', () => {
       const pending = screen.getByText('pending.fastq').closest('.workspace-file-row')!;
       expect(pending).toHaveAttribute('draggable', 'false');
       fireEvent.doubleClick(pending);
-      await waitFor(() => expect(tool).toHaveBeenCalledWith('complete_upload', { team_id: 'team-a', key: 'uploads/team-a/pending.fastq' }));
+      await waitFor(() => expect(completed()).toEqual([{ key: 'uploads/team-a/pending.fastq' }]));
       const input = screen.getByLabelText('Choose cloud files');
       fireEvent.change(input, { target: { files: [new File(['abc'], 'new.fastq', { type: 'application/octet-stream' })] } });
-      await waitFor(() => expect(tool).toHaveBeenCalledWith('complete_upload', { team_id: 'team-a', key: 'uploads/team-a/new.fastq' }));
+      await waitFor(() => expect(completed()).toEqual([{ key: 'uploads/team-a/pending.fastq' }, { key: 'uploads/team-a/new.fastq' }]));
       expect(request).toHaveBeenCalledWith('website', '/files', {});
+      expect(request).toHaveBeenCalledWith('website', '/files/presign', expect.objectContaining({
+        method: 'POST', body: JSON.stringify({ filename: 'new.fastq', contentType: 'application/octet-stream', size: 3 }),
+      }));
+      // The host's model-facing file tools are not the page's transport.
+      expect(tool).not.toHaveBeenCalled();
       expect(fetchSpy).toHaveBeenCalledWith('https://uploads.example/new', expect.objectContaining({ method: 'PUT', credentials: 'omit', redirect: 'error' }));
       expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/workspace/'))).toBe(false);
     } finally { meta.remove(); }
@@ -292,18 +277,11 @@ describe('WorkspacePanel', () => {
     await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
   });
 
-  it('logs workspace root change and preview failures with stable scopes', async () => {
+  it('logs workspace preview failures with a stable scope', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
 
     fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('/api/workspace/root') && init?.method === 'POST') {
-        return new Response(JSON.stringify({ detail: 'denied' }), {
-          status: 400,
-          statusText: 'Bad Request',
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
       if (url.includes('/api/workspace/root')) {
         return new Response(JSON.stringify({ root: '/analysis' }), {
           status: 200,
@@ -336,16 +314,48 @@ describe('WorkspacePanel', () => {
 
     await waitFor(() => expect(screen.getByText('sample.fastq')).toBeInTheDocument());
 
-    fireEvent.change(screen.getByPlaceholderText('/path/to/workspace'), { target: { value: '/restricted' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Set' }));
-
-    await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('workspace.root.change', expect.any(Error)));
-    expect(screen.getByText('Failed to change workspace: denied')).toBeInTheDocument();
-
     fireEvent.doubleClick(screen.getByText('sample.fastq'));
 
     await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('workspace.file.preview', expect.any(Error)));
     expect(screen.getByDisplayValue('Error loading file: 404')).toBeInTheDocument();
+  });
+
+  it('shows the shared network error text when a preview fails without an HTTP response', async () => {
+    const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+
+    fetchSpy.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/api/workspace/root')) {
+        return new Response(JSON.stringify({ root: '/analysis' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/workspace/files')) {
+        return new Response(JSON.stringify({
+          path: '.',
+          entries: [{ name: 'sample.fastq', path: 'sample.fastq', type: 'file', size: 512 }],
+        }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/workspace/file')) {
+        throw new TypeError('Failed to fetch');
+      }
+      return new Response('{}', {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    render(<WorkspacePanel onClose={() => undefined} />);
+
+    await waitFor(() => expect(screen.getByText('sample.fastq')).toBeInTheDocument());
+
+    fireEvent.doubleClick(screen.getByText('sample.fastq'));
+
+    await waitFor(() => expect(screen.getByDisplayValue('Network error')).toBeInTheDocument());
   });
 
   it('renders file previews through the shared dialog primitive', async () => {
@@ -366,48 +376,18 @@ describe('WorkspacePanel', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'sample.fastq' })).not.toBeInTheDocument());
   });
 
-  it('keeps workspace root API detail errors behind the localized change label', async () => {
+  it('shows the workspace root as read-only text and never writes it', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
-    const { setLanguage } = await import('../i18n');
-
-    fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('/api/workspace/root') && init?.method === 'POST') {
-        return new Response(JSON.stringify({ detail: 'backend root detail' }), {
-          status: 400,
-          statusText: 'Bad Request',
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      if (url.includes('/api/workspace/root')) {
-        return new Response(JSON.stringify({ root: '/analysis' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      if (url.includes('/api/workspace/files')) {
-        return new Response(JSON.stringify({ path: '.', entries: [] }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      return new Response('{}', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    });
-
-    await setLanguage('es');
 
     render(<WorkspacePanel onClose={() => undefined} />);
 
-    await waitFor(() => expect(screen.getByPlaceholderText('/ruta/al/espacio')).toHaveValue('/analysis'));
-
-    fireEvent.change(screen.getByPlaceholderText('/ruta/al/espacio'), { target: { value: '/restricted' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Definir' }));
-
-    await waitFor(() => expect(screen.getByText('No se pudo cambiar el espacio de trabajo: backend root detail')).toBeInTheDocument());
-    expect(screen.queryByText('backend root detail')).not.toBeInTheDocument();
+    expect(await screen.findByText('/analysis')).toHaveAttribute('title', '/analysis');
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Set' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Default' })).not.toBeInTheDocument();
+    expect(fetchSpy.mock.calls.some(([input, init]) => (
+      String(input).includes('/workspace/root') && init?.method === 'POST'
+    ))).toBe(false);
   });
 
   it.each([
@@ -460,20 +440,18 @@ describe('WorkspacePanel', () => {
     expect(document.querySelector('.workspace-breadcrumb-path')).toHaveTextContent('/');
   });
 
-  it('uses the relative root after setting or reloading the workspace root', async () => {
+  it('refresh reloads the root and relists the current folder with a relative path', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
     render(<WorkspacePanel onClose={() => undefined} />);
     await screen.findByText('sample.fastq');
-    const paths = () => fetchSpy.mock.calls
+    const requested = (suffix: string) => fetchSpy.mock.calls
       .map(([input]) => new URL(String(input), 'http://localhost'))
-      .filter(url => url.pathname.endsWith('/workspace/files'))
-      .map(url => url.searchParams.get('path'));
+      .filter(url => url.pathname.endsWith(suffix));
 
-    fireEvent.change(screen.getByPlaceholderText('/path/to/workspace'), { target: { value: 'D:\\workspace' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Set' }));
-    await waitFor(() => expect(paths()).toEqual(['', '']));
-    fireEvent.click(screen.getByRole('button', { name: 'Default' }));
-    await waitFor(() => expect(paths()).toEqual(['', '', '']));
+    expect(requested('/workspace/files').map(url => url.searchParams.get('path'))).toEqual(['']);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(requested('/workspace/files').map(url => url.searchParams.get('path'))).toEqual(['', '']));
+    expect(requested('/workspace/root')).toHaveLength(2);
   });
 
   it('shows API listing details and retries the failed relative directory', async () => {
@@ -505,5 +483,176 @@ describe('WorkspacePanel', () => {
     await screen.findByText('recovered.csv');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(listedPaths).toEqual(['', 'locked', 'locked']);
+  });
+
+  describe('the Cloud tab of the desktop app', () => {
+    const ada = { id: 'user_ada', name: 'Ada', color: '#123456', kind: 'account' as const };
+    const READS = { key: 'uploads/team-a/reads.fastq', name: 'reads.fastq', size: 3, source: 'upload', url: 'https://files.example/reads' };
+    const website = vi.fn();
+    const desktop = (accountUrl: string | null): CloudConfig => ({
+      editorMode: false, user: null, team: null, accountUrl, clerkPublishableKey: null, oauth: null,
+    });
+    const show = (user: AuthUser | null, accountUrl: string | null = 'https://website.test') => {
+      const store = getDefaultStore();
+      if (user) { setToken('ACCOUNT'); setAuthUser(user); }
+      store.set(authUserAtom, user);
+      store.set(cloudConfigAtom, desktop(accountUrl));
+      configureWebsiteApi(accountUrl && `${accountUrl}/api`);
+    };
+    async function openCloudTab() {
+      const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+      render(<WorkspacePanel onClose={() => undefined} />);
+      fireEvent.click(screen.getByRole('tab', { name: 'Cloud' }));
+    }
+
+    beforeEach(() => {
+      website.mockReset();
+      website.mockResolvedValue(Response.json({ success: true, data: [READS] }));
+      const local = fetchSpy.getMockImplementation()!;
+      fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        return /website\.test|files\.example|storage\.example/.test(url) ? website(url, init) : local(input, init);
+      });
+    });
+    afterEach(() => {
+      configureWebsiteApi(null);
+      getDefaultStore().set(authUserAtom, null);
+    });
+
+    it.each<[string, AuthUser | null, string | null]>([
+      ['a person who only gave a name', { ...ada, kind: 'guest' }, 'https://website.test'],
+      ['nobody', null, 'https://website.test'],
+      ['an account without the address of a website', ada, null],
+    ])('is not there for %s, and no file can be sent', async (_who, user, accountUrl) => {
+      const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+      show(user, accountUrl);
+      render(<WorkspacePanel onClose={() => undefined} />);
+      const row = await screen.findByText('sample.fastq');
+      expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+      fireEvent.contextMenu(row);
+      expect(screen.queryByText('Send to cloud')).not.toBeInTheDocument();
+      expect(website).not.toHaveBeenCalled();
+    });
+
+    it('comes with the configuration, lists the team\'s files and goes with the account', async () => {
+      const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+      show(ada);
+      getDefaultStore().set(cloudConfigAtom, null);
+      render(<WorkspacePanel onClose={() => undefined} />);
+      await screen.findByText('sample.fastq');
+      expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+      act(() => getDefaultStore().set(cloudConfigAtom, desktop('https://website.test')));
+      fireEvent.click(screen.getByRole('tab', { name: 'Cloud' }));
+      expect(await screen.findByText('reads.fastq')).toBeInTheDocument();
+      expect(website).toHaveBeenCalledExactlyOnceWith('https://website.test/api/files', expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer ACCOUNT' }),
+      }));
+      act(() => { clearToken(); getDefaultStore().set(authUserAtom, null); });
+      expect(screen.queryByText('reads.fastq')).not.toBeInTheDocument();
+      expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    });
+
+    it('lets an uploaded cloud file be dragged onto the canvas, for a run in the cloud, and no output of a run', async () => {
+      show(ada);
+      website.mockResolvedValue(Response.json({ success: true, data: [READS, { ...READS, key: 'team-a/run-1/report.html', name: 'report.html', source: 'output' }] }));
+      await openCloudTab();
+      const row = (await screen.findByText('reads.fastq')).closest('.workspace-file-row')!;
+      expect(row).toHaveAttribute('draggable', 'true');
+      expect(row).toHaveAttribute('title', 'Drag onto the canvas to use as an input file; double-click to download');
+      const setData = vi.fn();
+      fireEvent.dragStart(row, { dataTransfer: { setData, effectAllowed: '' } });
+      expect(setData).toHaveBeenCalledWith('application/bionodulo-workspace-file', READS.key);
+      const output = screen.getByText('report.html').closest('.workspace-file-row')!;
+      expect(output).toHaveAttribute('draggable', 'false');
+      expect(output).toHaveAttribute('title', 'Download');
+    });
+
+    it('lets it be dragged in the hosted editor', async () => {
+      const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+      getDefaultStore().set(authUserAtom, ada);
+      getDefaultStore().set(cloudConfigAtom, { ...desktop(null), editorMode: true });
+      fetchSpy.mockResolvedValue(Response.json({ success: true, data: [READS] }));
+      render(<WorkspacePanel onClose={() => undefined} />);
+      const row = (await screen.findByText('reads.fastq')).closest('.workspace-file-row')!;
+      expect(row).toHaveAttribute('draggable', 'true');
+      expect(row).toHaveAttribute('title', 'Drag onto the canvas to use as an input file; double-click to download');
+    });
+
+    describe('in Spanish', () => {
+      beforeEach(async () => {
+        const { default: i18n } = await import('../i18n');
+        const { default: es } = await import('../i18n/locales/es');
+        i18n.addResourceBundle('es', 'translation', es);
+        await i18n.changeLanguage('es');
+      });
+      afterEach(async () => { await (await import('../i18n')).default.changeLanguage('en'); });
+
+      const listing = [{ ...READS, url: undefined }, { ...READS, key: 'uploads/team-a/late', name: 'late.fastq', verificationPending: true }];
+
+      it.each(['the hosted editor', 'the MCP window'])('says in %s that a file came without a link', async place => {
+        const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+        const openLink = vi.fn();
+        if (place === 'the MCP window') {
+          runtimeMock.current = { teamId: 'team-a', request: async () => Response.json({ success: true, data: listing }), host: { tool: vi.fn() }, openLink };
+        }
+        getDefaultStore().set(authUserAtom, ada);
+        getDefaultStore().set(cloudConfigAtom, { ...desktop(null), editorMode: true });
+        fetchSpy.mockResolvedValue(Response.json({ success: true, data: listing }));
+        render(<WorkspacePanel onClose={() => undefined} />);
+        fireEvent.doubleClick(await screen.findByText('reads.fastq'));
+        expect(await screen.findByText('No hay un enlace de descarga disponible para este archivo.')).toBeInTheDocument();
+        expect(openLink).not.toHaveBeenCalled();
+      });
+
+      it('names the upload and what is still to be verified', async () => {
+        const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+        getDefaultStore().set(authUserAtom, ada);
+        getDefaultStore().set(cloudConfigAtom, { ...desktop(null), editorMode: true });
+        fetchSpy.mockResolvedValue(Response.json({ success: true, data: listing }));
+        render(<WorkspacePanel onClose={() => undefined} />);
+        const late = (await screen.findByText('late.fastq')).closest('.workspace-file-row')!;
+        expect(screen.getByRole('button', { name: 'Subir' })).toBeEnabled();
+        expect(late).toHaveTextContent('Verificación pendiente');
+        expect(late).toHaveAttribute('title', 'La subida necesita verificación; haz doble clic para reintentar');
+        expect(screen.getByText('reads.fastq').closest('.workspace-file-row'))
+          .toHaveAttribute('title', 'Arrastra al lienzo para usarlo como archivo de entrada; doble clic para descargar');
+        fireEvent.contextMenu(late, { clientX: 1, clientY: 1 });
+        expect(screen.getByText('Verificar subida')).toBeInTheDocument();
+      });
+    });
+
+    it.each<[string, () => Promise<Response>, string]>([
+      ['there is no connection', () => Promise.reject(new TypeError('Failed to fetch')), 'BioNodulo Cloud does not answer.'],
+      ['the website fails', async () => Response.json({ success: false, error: 'x' }, { status: 500 }), 'BioNodulo Cloud does not answer.'],
+      ['the sign-in is refused', async () => Response.json({ success: false, error: 'x' }, { status: 401 }), 'BioNodulo Cloud does not accept this sign-in. Sign out and sign in again.'],
+      ['the person has no team', async () => Response.json({ success: false, error: 'x' }, { status: 404 }), 'This account has no team yet. Create one on the website, then try again.'],
+    ])('says why there is no list when %s', async (_when, answer, text) => {
+      show(ada);
+      website.mockImplementation(answer);
+      await openCloudTab();
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(screen.queryByText('No cloud files yet.')).not.toBeInTheDocument();
+      website.mockResolvedValue(Response.json({ success: true, data: [READS] }));
+      fireEvent.click(screen.getByTitle('Refresh'));
+      expect(await screen.findByText('reads.fastq')).toBeInTheDocument();
+      expect(screen.queryByText(text)).not.toBeInTheDocument();
+    });
+
+    it('names the other way when the storage does not let this window send a file', async () => {
+      show(ada);
+      await openCloudTab();
+      await screen.findByText('reads.fastq');
+      website.mockImplementation(async (url: string) => {
+        if (url.endsWith('/files/presign')) return Response.json({ success: true, data: { key: 'uploads/team-a/new', url: 'https://storage.example/put', method: 'PUT' } });
+        throw new TypeError('Failed to fetch');
+      });
+      const choose = (name: string) => fireEvent.change(screen.getByLabelText('Choose cloud files'), { target: { files: [new File(['abc'], name)] } });
+      choose('new.csv');
+      expect(await screen.findByText('This window could not send the file. Put it into the workspace folder, then right-click it under Local and choose Send to cloud.')).toBeInTheDocument();
+      // A website that does not answer is another matter.
+      website.mockRejectedValue(new TypeError('Failed to fetch'));
+      choose('second.csv');
+      expect(await screen.findByText('BioNodulo Cloud does not answer.')).toBeInTheDocument();
+    });
   });
 });

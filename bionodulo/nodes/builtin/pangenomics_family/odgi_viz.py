@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 from typing import Any
 
-from .odgi_adapter import ODGICommandNode, validate_input_file, validate_positive_int
+from .odgi_adapter import (
+    ODGICommandNode,
+    bash_pipeline,
+    readable_odgi_or_gfa,
+    validate_input_file,
+    validate_positive_int,
+)
 
 
 class ODGIVizNode(ODGICommandNode):
@@ -32,7 +39,8 @@ class ODGIVizNode(ODGICommandNode):
                     "FILE",
                     {
                         "description": (
-                            "Readable native ODGI graph (preferred) or GFAv1 graph; ODGI converts GFAv1 on the fly"
+                            "Readable native ODGI graph (preferred) or GFAv1 graph; ODGI converts GFAv1 on the fly. "
+                            "A file packed with gzip is unpacked first"
                         )
                     },
                 ),
@@ -83,11 +91,12 @@ class ODGIVizNode(ODGICommandNode):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         output = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
+        graph = readable_odgi_or_gfa(inputs.get("gfa_graph", ""), output)
         command = [
             "odgi",
             "viz",
             "-i",
-            str(inputs.get("gfa_graph", "")),
+            graph.path,
             "-o",
             str(output / "viz_image.png"),
             "-x",
@@ -100,4 +109,4 @@ class ODGIVizNode(ODGICommandNode):
         if str(inputs.get("viz_mode", "plain") or "plain") == "gradient":
             command.append("-d")
         command.extend(["-t", str(inputs.get("threads", 1))])
-        return command
+        return bash_pipeline([*graph.script_start, shlex.join(command)]) if graph.script_start else command

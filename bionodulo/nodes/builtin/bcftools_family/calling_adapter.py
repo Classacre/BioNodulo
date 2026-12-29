@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
+
 from .adapter import (
     COMMON_FILTER_INPUTS,
     CoreFixedVcfOutputNode,
     add_fixed_vcf_output,
     add_value,
     as_list,
+    path_value,
     require_path,
     require_paths,
     uses_regions,
@@ -19,6 +22,21 @@ from .adapter import (
     validate_number,
     validate_reference_index,
 )
+
+
+def _without_option(key: str, command: str) -> tuple[str, dict[str, Any]]:
+    """An overlap input for a command that has no such option."""
+    option = f"--{key.replace('_', '-')}"
+    kind, config = COMMON_FILTER_INPUTS[key]
+    return kind, {**config, "description": f"No effect: bcftools {command} 1.24 has no {option} option; leave empty"}
+
+
+def _refuse_missing_option(inputs: dict[str, Any], key: str, command: str) -> bool | str:
+    value = inputs.get(key)
+    if value in (None, ""):
+        return True
+    option = f"--{key.replace('_', '-')}"
+    return f"{key} '{value}' cannot be used: bcftools {command} 1.24 has no {option} option, so leave it empty"
 
 
 class BCFtoolsMpileupNode(CoreFixedVcfOutputNode):
@@ -33,6 +51,11 @@ class BCFtoolsMpileupNode(CoreFixedVcfOutputNode):
     DOCUMENTATION_URL = "https://www.htslib.org/doc/bcftools.html#mpileup"
     REQUIRED_EXECUTABLES = ["bcftools"]
     UPSTREAM_SOURCE = "mpileup.c"
+    OLDER_INPUTS = {
+        "reference_source": OlderInput(
+            "no_reference", ("STRING", {"default": ""}), words={"none": True, "history": False, "cached": False}
+        ),
+    }
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -56,29 +79,21 @@ class BCFtoolsMpileupNode(CoreFixedVcfOutputNode):
             "samples_file": ("FILE", {"default": ""}),
             "regions": COMMON_FILTER_INPUTS["regions"],
             "regions_file": COMMON_FILTER_INPUTS["regions_file"],
-            "regions_overlap": COMMON_FILTER_INPUTS["regions_overlap"],
+            "regions_overlap": _without_option("regions_overlap", "mpileup"),
             "targets": COMMON_FILTER_INPUTS["targets"],
             "targets_file": COMMON_FILTER_INPUTS["targets_file"],
-            "targets_overlap": COMMON_FILTER_INPUTS["targets_overlap"],
+            "targets_overlap": _without_option("targets_overlap", "mpileup"),
             "skip_all_set": ("STRING", {"default": "", "description": "Documented SAM flag names or integer mask"}),
             "skip_any_set": ("STRING", {"default": "", "description": "Documented SAM flag names or integer mask"}),
             "skip_all_unset": ("STRING", {"default": "", "description": "Documented SAM flag names or integer mask"}),
             "skip_any_unset": ("STRING", {"default": "", "description": "Documented SAM flag names or integer mask"}),
             "threads": ("INT", {"default": 4, "min": 0}),
-            "reference_source": (
-                "STRING",
-                {"default": "", "options": ["", "history", "cached", "none"], "advanced": True},
-            ),
         }
         return {
             "required": {"input_bams": ("FILE_LIST", {"description": "Coordinate-sorted BAM or CRAM inputs"})},
             "optional": optional,
             "hidden": {"output": ("STRING", {})},
         }
-
-    @classmethod
-    def _no_reference(cls, inputs: dict[str, Any]) -> bool:
-        return bool(inputs.get("no_reference")) or inputs.get("reference_source") == "none"
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
@@ -88,7 +103,11 @@ class BCFtoolsMpileupNode(CoreFixedVcfOutputNode):
         validation = require_paths(inputs, "input_bams")
         if validation is not True:
             return validation
-        if cls._no_reference(inputs):
+        for key in ("regions_overlap", "targets_overlap"):
+            validation = _refuse_missing_option(inputs, key, "mpileup")
+            if validation is not True:
+                return validation
+        if inputs.get("no_reference"):
             if inputs.get("reference") or inputs.get("reference_index"):
                 return "no_reference cannot be combined with reference or reference_index"
         else:
@@ -119,7 +138,7 @@ class BCFtoolsMpileupNode(CoreFixedVcfOutputNode):
         if validation is not True:
             raise ValueError(str(validation))
         command = ["bcftools", "mpileup"]
-        if cls._no_reference(inputs):
+        if inputs.get("no_reference"):
             command.append("--no-reference")
         else:
             command.extend(["-f", str(inputs["reference"])])
@@ -134,10 +153,8 @@ class BCFtoolsMpileupNode(CoreFixedVcfOutputNode):
         for key, flag in (
             ("regions", "--regions"),
             ("regions_file", "--regions-file"),
-            ("regions_overlap", "--regions-overlap"),
             ("targets", "--targets"),
             ("targets_file", "--targets-file"),
-            ("targets_overlap", "--targets-overlap"),
             ("skip_all_set", "--skip-all-set"),
             ("skip_any_set", "--skip-any-set"),
             ("skip_all_unset", "--skip-all-unset"),
@@ -163,8 +180,10 @@ class BCFtoolsCallNode(CoreFixedVcfOutputNode):
     OUTPUT_FILENAME = "called.vcf.gz"
     DOCUMENTATION_URL = "https://www.htslib.org/doc/bcftools.html#call"
     UPSTREAM_SOURCE = "vcfcall.c"
+    CACHE_VERSION = "1.24-method-alias"
     CALLERS = ("multiallelic", "consensus")
     CONSTRAINTS = ("none", "alleles")
+    OLDER_INPUTS = {"method": OlderInput("caller", ("STRING", {"default": ""}))}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -184,9 +203,27 @@ class BCFtoolsCallNode(CoreFixedVcfOutputNode):
                 "regions": COMMON_FILTER_INPUTS["regions"],
                 "regions_file": COMMON_FILTER_INPUTS["regions_file"],
                 "regions_overlap": COMMON_FILTER_INPUTS["regions_overlap"],
-                "targets": COMMON_FILTER_INPUTS["targets"],
-                "targets_file": COMMON_FILTER_INPUTS["targets_file"],
-                "targets_overlap": COMMON_FILTER_INPUTS["targets_overlap"],
+                "targets": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "No effect: bcftools call 1.24 reads this as a file name, not as a region; "
+                            "use regions or targets_file"
+                        ),
+                    },
+                ),
+                "targets_file": (
+                    "FILE",
+                    {
+                        "default": "",
+                        "description": (
+                            "Positions to call: CHROM and 1-based POS per line, plus REF,ALT for constrain=alleles. "
+                            "Only exact positions match; for intervals (BED) use regions_file"
+                        ),
+                    },
+                ),
+                "targets_overlap": _without_option("targets_overlap", "call"),
                 "ploidy": ("STRING", {"default": ""}),
                 "ploidy_file": ("FILE", {"default": ""}),
                 "insert_missed": ("BOOLEAN", {"default": False}),
@@ -194,17 +231,13 @@ class BCFtoolsCallNode(CoreFixedVcfOutputNode):
                 "variants_only": ("BOOLEAN", {"default": False}),
                 "skip_variants": ("STRING", {"default": "", "options": ["", "snps", "indels"]}),
                 "threads": ("INT", {"default": 4, "min": 0}),
-                "method": (
-                    "STRING",
-                    {"default": "", "advanced": True, "description": "Compatibility alias for caller"},
-                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
 
     @classmethod
     def _caller(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("caller") or inputs.get("method") or "multiallelic")
+        return str(inputs.get("caller") or "multiallelic")
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
@@ -218,6 +251,20 @@ class BCFtoolsCallNode(CoreFixedVcfOutputNode):
         validation = validate_choice(caller, "caller", cls.CALLERS)
         if validation is not True:
             return validation
+        if inputs.get("targets"):
+            return (
+                f"targets '{inputs['targets']}' cannot be used: bcftools call 1.24 reads it as a file name and "
+                "would call the whole input, so use regions (with input_index) or targets_file"
+            )
+        targets_file = path_value(inputs, "targets_file")
+        if targets_file.lower().endswith((".bed", ".bed.gz", ".bed.bgz")):
+            return (
+                f"targets_file '{targets_file}' cannot be a BED file: bcftools call matches single 1-based "
+                "positions, not intervals, so use regions_file (with input_index)"
+            )
+        validation = _refuse_missing_option(inputs, "targets_overlap", "call")
+        if validation is not True:
+            return validation
         constrain = str(inputs.get("constrain", "none") or "none")
         if constrain == "trio":
             return "constrain=trio is not runnable in BCFtools 1.24; upstream aborts constrained trio calling"
@@ -227,8 +274,8 @@ class BCFtoolsCallNode(CoreFixedVcfOutputNode):
         if constrain == "alleles":
             if caller != "multiallelic":
                 return "constrain=alleles requires the multiallelic caller"
-            if not (inputs.get("targets") or inputs.get("targets_file")):
-                return "constrain=alleles requires targets or targets_file"
+            if not inputs.get("targets_file"):
+                return "constrain=alleles requires targets_file"
         if inputs.get("insert_missed") and constrain != "alleles":
             return "insert_missed requires constrain=alleles"
         if inputs.get("gvcf") and caller != "multiallelic":
@@ -295,9 +342,7 @@ class BCFtoolsCallNode(CoreFixedVcfOutputNode):
             ("regions", "--regions"),
             ("regions_file", "--regions-file"),
             ("regions_overlap", "--regions-overlap"),
-            ("targets", "--targets"),
             ("targets_file", "--targets-file"),
-            ("targets_overlap", "--targets-overlap"),
             ("ploidy", "--ploidy"),
             ("ploidy_file", "--ploidy-file"),
             ("pval_threshold", "--pval-threshold"),

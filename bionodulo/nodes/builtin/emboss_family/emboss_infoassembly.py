@@ -29,8 +29,8 @@ class EmbossInfoassemblyNode(EmbossBase):
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/infoassembly.html"
-    PATH_INPUTS = ('refsequence',)
-    REQUIRED_PATH_INPUTS = ('refsequence',)
+    PATH_INPUTS = ('refsequence', 'assembly')
+    REQUIRED_PATH_INPUTS = ('refsequence', 'assembly')
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/infoassembly',
@@ -43,8 +43,8 @@ class EmbossInfoassemblyNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "assembly": ('STRING', {'description': 'assembly'}),
-                'refsequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'refsequence': ((("FASTA", "FILE")), {"description": 'Reference sequences of the assembly (FASTA)'}),
+                'assembly': ("FILE", {"description": 'Sequence assembly to report on (BAM or SAM file)'}),
             },
             "optional": {
                 "windowsize": ('INT', {'default': 100, 'description': 'Window size'}),
@@ -54,12 +54,20 @@ class EmbossInfoassemblyNode(EmbossBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if inputs.get("assembly") is not None and not str(inputs["assembly"]).strip():
+            return "assembly is empty: link the BAM or SAM file of the assembly"
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['infoassembly']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

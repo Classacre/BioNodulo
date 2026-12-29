@@ -1,4 +1,4 @@
-"""EMBOSS silent: Find restriction sites to insert (mutate) with no translation change.
+"""EMBOSS silent: Find restriction sites to insert (mutate) with no translation change. Needs REBASE data.
 
 Generated from the suite's own ACD definition for silent in the pinned
 emboss==6.6.0 image. ACD SHA-256: 380fbc26f91502aef56fbe28953f833f38c06c6a6ddb5d1e9b80bb0d8dfe21e1
@@ -15,12 +15,12 @@ from .adapter import EMBOSS_VERSION, EmbossBase
 
 
 class EmbossSilentNode(EmbossBase):
-    """Find restriction sites to insert (mutate) with no translation change"""
+    """Find restriction sites to insert (mutate) with no translation change. Needs REBASE data"""
 
     NODE_ID = 'emboss_silent'
     DISPLAY_NAME = 'EMBOSS silent'
     CATEGORY = "emboss"
-    DESCRIPTION = 'Find restriction sites to insert (mutate) with no translation change'
+    DESCRIPTION = 'Find restriction sites to insert (mutate) with no translation change. Needs REBASE data'
     SEARCH_ALIASES = ["emboss", 'silent']
     RETURN_TYPES = ('FILE',)
     RETURN_NAMES = ('outfile',)
@@ -46,7 +46,7 @@ class EmbossSilentNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "enzymes": ('STRING', {'default': 'all', 'description': 'Comma separated enzyme list'}),
+                "enzymes": ('STRING', {'default': 'all', 'description': 'Comma separated enzyme list. The REBASE enzyme table that silent reads is not in the EMBOSS package: run EMBOSS rebaseextract in the same environment first'}),
                 "sshow": ('BOOLEAN', {'default': False, 'description': 'Display untranslated sequence'}),
                 "tshow": ('BOOLEAN', {'default': False, 'description': 'Display translated sequence'}),
                 "allmut": ('BOOLEAN', {'default': False, 'description': 'Display all mutations'}),
@@ -59,8 +59,10 @@ class EmbossSilentNode(EmbossBase):
         command = ['silent']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

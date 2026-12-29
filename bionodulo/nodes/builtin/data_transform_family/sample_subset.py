@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import random
-import csv
 import math
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, TypeVar
 
 from bionodulo.nodes.base import BaseNode
 
-from .adapter import PythonDataTransformNode
+from .adapter import COMMENT_LINES, PythonDataTransformNode
+from .table_rows import Row, read_whole_table
+
+RecordT = TypeVar("RecordT")
 
 
 def _node_output_dir(node: BaseNode, context: Any) -> Path:
@@ -54,17 +56,17 @@ def _looks_like_table(path: Path) -> bool:
     return any(suffix in suffixes for suffix in {".csv", ".tsv"})
 
 
-def _take_first(records: list[list[str]], n: int) -> list[list[str]]:
+def _take_first(records: list[RecordT], n: int) -> list[RecordT]:
     return records[:n]
 
 
-def _take_every_nth(records: list[list[str]], every_n: int) -> list[list[str]]:
+def _take_every_nth(records: list[RecordT], every_n: int) -> list[RecordT]:
     if every_n < 1:
         raise ValueError("every_n must be at least 1")
     return [record for index, record in enumerate(records, start=1) if index % every_n == 0]
 
 
-def _take_random(records: list[list[str]], n: int, seed: int) -> list[list[str]]:
+def _take_random(records: list[RecordT], n: int, seed: int) -> list[RecordT]:
     if n >= len(records):
         return list(records)
     rng = random.Random(seed)
@@ -73,7 +75,7 @@ def _take_random(records: list[list[str]], n: int, seed: int) -> list[list[str]]
 
 
 def _write_records(path: Path, records: Iterable[list[str]]) -> None:
-    path.write_text("".join(line for record in records for line in record), encoding="utf-8")
+    path.write_text("".join(line for record in records for line in record), encoding="utf-8", newline="\n")
 
 
 def _read_fasta_records(path: Path) -> list[list[str]]:
@@ -129,6 +131,7 @@ class SampleSubsetNode(PythonDataTransformNode):
     RETURN_NAMES = ("subset_file",)
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "1.0.0"
+    CACHE_VERSION = "1.0.0-breaks-are-no-rows"
     PRODUCT_SOURCE_COMMIT = "45518cfd3754b40ae44304bd65bc17d5ee6e2816"
     PRODUCT_SOURCE_PATH = "bionodulo/nodes/builtin/data_transform_family/sample_subset.py"
     PRODUCT_SOURCE_SYMBOL = "SampleSubsetNode"
@@ -158,11 +161,17 @@ class SampleSubsetNode(PythonDataTransformNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "file": ("FASTQ,FASTA,CSV,TSV,FASTQ_LIST", {}),
+                "file": ("FASTQ,FASTA,CSV,TSV,FASTQ_LIST", {"description": f"Sequences, or a table. {COMMENT_LINES}"}),
                 "n": ("INT", {"default": 1000, "min": 1, "max": 100000000}),
             },
             "optional": {
-                "mode": (["random", "first_n", "every_nth", "stratified"], {"default": "random"}),
+                "mode": (
+                    ["random", "first_n", "every_nth", "stratified"],
+                    {
+                        "default": "random",
+                        "description": "every_nth keeps every every_n-th record and ignores n; stratified works on CSV and TSV tables only",
+                    },
+                ),
                 "seed": ("INT", {"default": 42, "min": 0, "max": 999999}),
                 "stratify_column": ("STRING", {"default": ""}),
                 "every_n": ("INT", {"default": 10, "min": 2, "max": 1000000}),
@@ -173,7 +182,12 @@ class SampleSubsetNode(PythonDataTransformNode):
 
     async def run(self, **kwargs: Any) -> tuple[str]:
         context = kwargs.pop("context", None)
-        input_path = Path(str(kwargs["file"]))
+        given = kwargs["file"]
+        if isinstance(given, (list, tuple)):
+            if len(given) != 1:
+                raise ValueError(f"Input 'file' takes one file, but {len(given)} were given: merge them into one file first")
+            given = given[0]
+        input_path = Path(str(given))
         n = int(kwargs.get("n", 1000))
         if n < 1:
             raise ValueError("n must be at least 1")
@@ -214,6 +228,8 @@ class SampleSubsetNode(PythonDataTransformNode):
             return _take_every_nth(records, every_n)
         if mode == "random":
             return _take_random(records, n, seed)
+        if mode == "stratified":
+            raise ValueError("Mode 'stratified' works on CSV and TSV tables only; use random, first_n or every_nth for sequence files")
         raise ValueError(f"Unsupported sampling mode: {mode}")
 
     @staticmethod
@@ -226,13 +242,10 @@ class SampleSubsetNode(PythonDataTransformNode):
         every_n: int,
         stratify_column: str,
     ) -> None:
-        input_delimiter = "," if input_path.suffix.lower() == ".csv" else "\t"
-        with input_path.open(newline="", encoding="utf-8") as fh:
-            reader = csv.DictReader(fh, delimiter=input_delimiter)
-            if reader.fieldnames is None:
-                raise ValueError(f"Table has no header row: {input_path}")
-            fieldnames = list(reader.fieldnames)
-            rows = [dict(row) for row in reader]
+        table = read_whole_table(input_path, "," if input_path.suffix.lower() == ".csv" else "\t")
+        if table.header is None:
+            raise ValueError(f"Table has no header row: {input_path}")
+        rows = table.rows
 
         if mode == "first_n":
             selected = _take_first(rows, n)
@@ -241,25 +254,22 @@ class SampleSubsetNode(PythonDataTransformNode):
         elif mode == "random":
             selected = _take_random(rows, n, seed)
         elif mode == "stratified":
-            selected = SampleSubsetNode._stratified_sample(rows, n, seed, stratify_column)
+            selected = SampleSubsetNode._stratified_sample(rows, n, seed, table.columns, stratify_column)
         else:
             raise ValueError(f"Unsupported sampling mode: {mode}")
 
-        output_delimiter = "," if output_path.suffix.lower() == ".csv" else "\t"
-        with output_path.open("w", newline="", encoding="utf-8") as fh:
-            writer = csv.DictWriter(fh, fieldnames=fieldnames, delimiter=output_delimiter)
-            writer.writeheader()
-            writer.writerows(selected)
+        table.write(output_path, selected, "," if output_path.suffix.lower() == ".csv" else "\t")
 
     @staticmethod
-    def _stratified_sample(rows: list[dict[str, str]], n: int, seed: int, stratify_column: str) -> list[dict[str, str]]:
+    def _stratified_sample(rows: list[Row], n: int, seed: int, columns: list[str], stratify_column: str) -> list[Row]:
         if not stratify_column:
             raise ValueError("stratify_column is required for stratified sampling")
-        groups: dict[str, list[dict[str, str]]] = {}
+        if stratify_column not in columns:
+            raise ValueError(f"Stratify column {stratify_column!r} not found")
+        place = columns.index(stratify_column)
+        groups: dict[str, list[Row]] = {}
         for row in rows:
-            if stratify_column not in row:
-                raise ValueError(f"Stratify column {stratify_column!r} not found")
-            groups.setdefault(row.get(stratify_column, ""), []).append(row)
+            groups.setdefault(row.cells[place] if place < len(row.cells) else "", []).append(row)
 
         rng = random.Random(seed)
         total = len(rows)
@@ -280,7 +290,7 @@ class SampleSubsetNode(PythonDataTransformNode):
                 quotas[key] += 1
                 remaining -= 1
 
-        selected: list[dict[str, str]] = []
+        selected: list[Row] = []
         for key in groups:
             group_rows = groups[key]
             quota = quotas[key]

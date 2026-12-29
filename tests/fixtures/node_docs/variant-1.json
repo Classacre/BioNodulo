@@ -1,0 +1,125 @@
+[
+  {
+    "finding": "N0646",
+    "node": "bcftools_index",
+    "why": "bcftools wrote the index beside the input while the node looked for it in its own folder, so every run failed.",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfindex.c",
+    "inputs": {"vcf": "{tmp}/calls.vcf.gz"},
+    "make": {"calls.vcf.gz": "x"},
+    "has": ["--tbi\n-f\n-o\n", "/run/bcftools_index/calls.vcf.gz.tbi\n"],
+    "files": ["calls.vcf.gz.tbi"]
+  },
+  {
+    "finding": "N0646",
+    "node": "bcftools_index",
+    "why": "A CSI index was planned under a name other nodes do not look for.",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfindex.c",
+    "inputs": {"vcf": "{tmp}/calls.bcf", "tbi": false},
+    "make": {"calls.bcf": "x"},
+    "has": ["--csi\n-f\n-o\n", "/run/bcftools_index/calls.bcf.csi\n"],
+    "files": ["calls.bcf.csi"]
+  },
+  {
+    "finding": "N0646",
+    "node": "bcftools_index",
+    "why": "A TBI index of a BCF file is refused by htslib.",
+    "source": "https://github.com/samtools/htslib/blob/1.24/vcf.c",
+    "inputs": {"vcf": "{tmp}/calls.bcf"},
+    "make": {"calls.bcf": "x"},
+    "refuses": "turn tbi off"
+  },
+  {
+    "finding": "N0650",
+    "node": "beagle",
+    "why": "A bref3 panel was renamed to ref.vcf, and Beagle decides the format from the file name.",
+    "source": "https://faculty.washington.edu/browning/beagle/beagle_5.4_18Mar22.pdf",
+    "inputs": {"gt": "{tmp}/gt.vcf", "ref": "{tmp}/panel.bref3", "err": 0.001, "seed": 1},
+    "has": ["/run/beagle/ref.bref3"],
+    "lacks": ["/run/beagle/ref.vcf"]
+  },
+  {
+    "finding": "N0650",
+    "node": "beagle",
+    "why": "A compressed panel was renamed to ref.vcf, which Beagle reads as plain text.",
+    "source": "https://faculty.washington.edu/browning/beagle/beagle_5.4_18Mar22.pdf",
+    "inputs": {"gt": "{tmp}/gt.vcf", "ref": "{tmp}/panel.vcf.gz", "err": 0.001, "seed": 1},
+    "has": ["/run/beagle/ref.vcf.gz"]
+  },
+  {
+    "finding": "N0650",
+    "node": "beagle",
+    "why": "The choice vcf_bgzip gave a file name that does not end in .gz.",
+    "source": "https://faculty.washington.edu/browning/beagle/beagle_5.4_18Mar22.pdf",
+    "inputs": {"gt": "{tmp}/gt.vcf", "ref": "{tmp}/panel.dat", "ref_ext": "vcf_bgzip", "err": 0.001, "seed": 1},
+    "has": ["/run/beagle/ref.vcf.gz"],
+    "lacks": ["ref.vcf_bgzip"]
+  },
+  {
+    "finding": "N0647",
+    "node": "cnvnator",
+    "why": "The node looked for cnv_calls.out and root_file.out, which CNVnator never writes, so every run failed.",
+    "source": "https://github.com/abyzovlab/CNVnator/blob/v0.4.1/cnvnator.cpp",
+    "inputs": {"bam": "{tmp}/s.bam", "reference": "{tmp}/ref.fa", "chrom_dir": "{tmp}/chroms"},
+    "has": ["/run/cnvnator/cnvnator.root", "/run/cnvnator/cnv_calls.txt"],
+    "files": ["cnv_calls.txt", "cnvnator.root"]
+  },
+  {
+    "finding": "N0659",
+    "node": "cnvnator",
+    "why": "The reference FASTA was never used. CNVnator reads it with -fasta, and finds a chromosome by its name only when a space follows the name.",
+    "source": "https://github.com/abyzovlab/CNVnator/blob/v0.4.1/FastaParser.cpp",
+    "inputs": {"bam": "{tmp}/s.bam", "reference": "{tmp}/ref.fa.gz"},
+    "has": ["set -o pipefail && gzip -cdf", "/ref.fa.gz", "-his 100 -fasta", "/run/cnvnator/reference.fa"],
+    "lacks": [" -d "]
+  },
+  {
+    "finding": "N0648",
+    "node": "control_freec",
+    "why": "FREEC names its files after the sample BAM, so the planned .out files never appeared and every run failed.",
+    "source": "https://github.com/BoevaLab/FREEC/blob/v11.6/src/main.cpp",
+    "inputs": {"tumor_bam": "{tmp}/tumor.bam", "chrom_lengths": "{tmp}/chrom.len", "chrom_dir": "{tmp}/chroms"},
+    "files": ["tumor.bam_CNVs", "tumor.bam_BAF.txt"]
+  },
+  {
+    "finding": "N0655",
+    "node": "clair3",
+    "why": "With phasing on, the node handed on the unphased calls.",
+    "source": "https://github.com/HKU-BAL/Clair3/blob/v2.0.1/scripts/clair3_c_impl_pipeline.py",
+    "inputs": {"bam": "{tmp}/s.bam", "reference": "{tmp}/ref.fa", "model_path": "{tmp}/model", "enable_phasing": true},
+    "files": ["phased_merge_output.vcf.gz"]
+  },
+  {
+    "finding": "N0663",
+    "node": "clair3",
+    "why": "With pileup_only, Clair3 writes only pileup.vcf.gz, so a finished run was reported as failed.",
+    "source": "https://github.com/HKU-BAL/Clair3/blob/v2.0.1/scripts/clair3_c_impl_pipeline.py",
+    "inputs": {"bam": "{tmp}/s.bam", "reference": "{tmp}/ref.fa", "model_path": "{tmp}/model", "pileup_only": true, "enable_phasing": true},
+    "files": ["pileup.vcf.gz"]
+  },
+  {
+    "finding": "N0653",
+    "node": "breseq",
+    "why": "A format breseq detect mode does not have was accepted, and the step succeeded without output.",
+    "source": "https://github.com/barricklab/breseq/blob/v0.35.5/src/c/breseq/gdtools_cmdline.cpp",
+    "inputs": {"references": ["{tmp}/ref.gbk"], "fastqs": ["{tmp}/reads.fastq"], "formats": ["gd", "tsv"]},
+    "refuses": "tsv"
+  },
+  {
+    "finding": "N0653",
+    "node": "breseq",
+    "why": "gdtools refuses PHYLIP with a single GenomeDiff file.",
+    "source": "https://github.com/barricklab/breseq/blob/v0.35.5/src/c/breseq/gdtools_cmdline.cpp",
+    "inputs": {"mode": "annotate", "references": ["{tmp}/ref.gbk"], "gds": ["{tmp}/one.gd"], "formats": ["phylip"]},
+    "refuses": "at least two GenomeDiff files"
+  },
+  {
+    "finding": "N0654",
+    "node": "breseq",
+    "why": "The report was copied away from the pages and images its links point to.",
+    "source": "https://github.com/barricklab/breseq/blob/v0.35.5/src/c/breseq/output.cpp",
+    "inputs": {"references": ["{tmp}/ref.gbk"], "fastqs": ["{tmp}/reads.fastq"], "formats": ["html"]},
+    "has": ["/results/output/.", "/run/breseq/report"],
+    "lacks": ["report.html", "report_extra_files"],
+    "files": ["index.html"]
+  }
+]

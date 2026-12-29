@@ -28,6 +28,7 @@ class EmbossShowalignNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['showalign']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/showalign.html"
     PATH_INPUTS = ('sequence', 'matrix')
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -48,8 +49,8 @@ class EmbossShowalignNode(EmbossBase):
             "optional": {
                 "refseq": ('STRING', {'default': '0', 'description': 'The number or the name of the reference sequence'}),
                 "bottom": ('BOOLEAN', {'default': True, 'description': 'Display the reference sequence at the bottom'}),
-                "show": ('STRING', {'options': ['A'], 'default': 'N', 'description': 'What to show'}),
-                "order": ('STRING', {'options': ['I'], 'default': 'I', 'description': 'Output order of the sequences'}),
+                "show": ('STRING', {'options': ['A', 'I', 'N', 'S', 'D'], 'option_labels': {'A': 'All of the sequences', 'I': 'Identities between the sequences', 'N': 'Non-identities between the sequences', 'S': 'Similarities between the sequences', 'D': 'Dissimilarities between the sequences'}, 'default': 'N', 'description': 'What to show. Values: A = All of the sequences, I = Identities between the sequences, N = Non-identities between the sequences, S = Similarities between the sequences, D = Dissimilarities between the sequences. Except with A, a dot stands for a letter that is not shown; it is no gap'}),
+                "order": ('STRING', {'options': ['I', 'A', 'S'], 'option_labels': {'I': 'Input order - no change', 'A': 'Alphabetical order of the names', 'S': 'Similarity to the reference sequence'}, 'default': 'I', 'description': 'Output order of the sequences. Values: I = Input order - no change, A = Alphabetical order of the names, S = Similarity to the reference sequence'}),
                 "similarcase": ('BOOLEAN', {'default': True, 'description': 'Show similar residues in lower-case'}),
                 "consensus": ('BOOLEAN', {'default': True, 'description': 'Display the consensus line'}),
                 "uppercase": ('STRING', {'description': 'Regions to put in uppercase (eg: 4-57,78-94)'}),
@@ -59,9 +60,9 @@ class EmbossShowalignNode(EmbossBase):
                 "margin": ('INT', {'min': -1, 'default': -1, 'description': 'Length of margin for sequence names'}),
                 "html": ('BOOLEAN', {'default': False, 'description': 'Use HTML formatting'}),
                 "highlight": ('STRING', {'description': 'Regions to colour in HTML (eg: 4-57 red 78-94 green)'}),
-                "plurality": ('FLOAT', {'default': 50.0, 'description': 'Plurality check % for consensus'}),
+                "plurality": ('FLOAT', {'min': 0.0, 'max': 100.0, 'default': 50.0, 'description': 'Plurality check % for consensus'}),
                 "setcase": ('FLOAT', {'description': 'Threshold above which the consensus is given in uppercase'}),
-                "identity": ('FLOAT', {'default': 0.0, 'description': 'Required % of identities at a position for consensus'}),
+                "identity": ('FLOAT', {'min': 0.0, 'max': 100.0, 'default': 0.0, 'description': 'Required % of identities at a position for consensus'}),
                 "gaps": ('BOOLEAN', {'default': True, 'description': 'Use gap characters in consensus'}),
                 'matrix': ("FILE", {"description": 'Similarity scoring Matrix file'}),
             },
@@ -73,8 +74,10 @@ class EmbossShowalignNode(EmbossBase):
         command = ['showalign']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

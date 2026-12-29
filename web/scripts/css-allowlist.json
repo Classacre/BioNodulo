@@ -1,0 +1,11 @@
+{
+  "classPrefixes": {
+    "react-flow__": "React Flow draws these elements and names their classes"
+  },
+  "classes": {
+    "selectable": "React Flow sets it on a node that can be selected",
+    "connectingfrom": "React Flow sets it on the handle a connection is dragged from",
+    "connectingto": "React Flow sets it on the handle a connection is dragged over"
+  },
+  "properties": {}
+}

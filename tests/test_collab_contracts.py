@@ -12,9 +12,10 @@ from bionodulo.api.collab_dependencies import ensure_open_room_access, require_w
 from bionodulo.api.collab_routes import _diff_snapshots
 from bionodulo.api.collab_runtime_routes import workflow_payload_to_flat_snapshot
 from bionodulo.collab.doc_store import extract_flat_snapshot
-from bionodulo.collab.models import CollabStore, WorkflowShare, WorkflowTemplate, WorkflowVersion
+from bionodulo.collab.models import CollabStore, WorkflowShare, WorkflowVersion
 from bionodulo.collab.permissions import PermissionChecker
-from bionodulo.collab.yjs_native_handler import _replace_flat_snapshot, _room_presence_payload
+from bionodulo.collab.yjs_native_handler import _replace_flat_snapshot
+from tests.support.routes import served_paths
 
 
 def test_collab_routes_are_mounted_once() -> None:
@@ -25,12 +26,13 @@ def test_collab_routes_are_mounted_once() -> None:
     from bionodulo.api.collab_routes import collab_api_router
 
     router_paths = {getattr(route, "path", "") for route in collab_api_router.routes}
-    assert "/collab/templates/{template_id}/fork" in router_paths
+    assert "/collab/workflows/{workflow_id}/versions" in router_paths
 
     # When mounted under /api it must not be double-prefixed as /api/api/collab.
     from server import create_app
 
-    app_paths = {getattr(route, "path", "") for route in create_app().routes}
+    app_paths = served_paths(create_app())
+    assert any(path.startswith("/api/") for path in app_paths)
     assert all(not path.startswith("/api/api/collab") for path in app_paths)
 
 
@@ -57,29 +59,6 @@ def test_proxy_prefix_middleware_strips_hosted_asset_api_and_ws_paths() -> None:
     assert ProxyPrefixMiddleware._normalise_path("/proxy/8000/api/object_info") == "/api/object_info"
     assert ProxyPrefixMiddleware._normalise_path("/proxy/8000/ws/collab/workflow-1") == "/ws/collab/workflow-1"
     assert ProxyPrefixMiddleware._normalise_path("/proxy/8000/") == "/proxy/8000/"
-
-
-def test_example_data_download_progress_crosses_worker_thread(monkeypatch) -> None:
-    from bionodulo.api import routes
-    from server import create_app
-
-    def fake_download(*, project_root, emit):
-        emit("threaded progress", "info")
-        return {
-            "total": 0,
-            "downloaded": [],
-            "skipped": [],
-            "failed": [],
-            "success": True,
-        }
-
-    monkeypatch.setattr(routes, "download_example_data", fake_download)
-
-    with TestClient(create_app()) as client:
-        response = client.post("/api/getting-started/download", json={})
-
-    assert response.status_code == 200
-    assert response.json()["download_result"]["success"] is True
 
 
 def test_comment_role_can_comment_but_cannot_write(tmp_path) -> None:
@@ -127,21 +106,10 @@ def test_collab_store_round_trips_phase3_dataclasses(tmp_path) -> None:
             name="First",
         )
     )
-    template = store.add_template(
-        WorkflowTemplate(
-            id="t1",
-            workflow_id="wf-1",
-            user_id="u1",
-            title="Template",
-            snapshot=snapshot,
-            is_public=True,
-        )
-    )
 
     assert version.node_count == 1
     assert version.edge_count == 1
     assert store.get_version("v1").snapshot == snapshot
-    assert store.get_template(template.id).snapshot == snapshot
 
 
 def test_version_diff_matches_frontend_contract() -> None:
@@ -174,39 +142,14 @@ def test_version_diff_matches_frontend_contract() -> None:
     }
 
 
-def test_native_room_presence_roster_uses_socket_metadata() -> None:
-    room_sockets = {
-        "wf-room": [
-            SimpleNamespace(state=SimpleNamespace(yjs_presence={
-                "session_id": "s1",
-                "user_id": "u1",
-                "name": "User One",
-                "color": "#123456",
-            })),
-            SimpleNamespace(state=SimpleNamespace(yjs_presence={
-                "session_id": "s2",
-                "user_id": "u2",
-                "name": "User Two",
-                "color": "#abcdef",
-            })),
-        ],
-    }
-
-    assert _room_presence_payload("wf-room", room_sockets) == {
-        "type": "room.presence",
-        "workflow_id": "wf-room",
-        "users": [
-            {"session_id": "s1", "user_id": "u1", "name": "User One", "color": "#123456"},
-            {"session_id": "s2", "user_id": "u2", "name": "User Two", "color": "#abcdef"},
-        ],
-    }
-
-
 def test_open_room_api_access_grants_before_permission_checks(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("BIONODULO_COLLAB_OPEN_ROOMS", "1")
     checker = PermissionChecker(store=CollabStore(tmp_path / "collab.db"))
     checker.ensure_owner("wf-room", "owner")
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(permission_checker=checker)))
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(permission_checker=checker)),
+        scope={"type": "http", "headers": []},
+    )
 
     assert not checker.can_read("wf-room", "guest")
 
@@ -262,42 +205,35 @@ def test_temporary_collab_invite_create_and_join_contract() -> None:
     assert joined.json()["role"] == "editor"
 
 
-def test_room_status_reports_native_presence_only() -> None:
+def test_joining_without_the_invitation_reads_the_role_and_does_not_change_it() -> None:
     from server import create_app
 
-    workflow_id = f"wf-presence-{uuid.uuid4().hex}"
-    app = create_app()
-    with TestClient(app) as client:
-        token = client.post("/api/auth/token", json={"name": "Owner"}).json()["token"]
-        headers = {"Authorization": f"Bearer {token}"}
-        created = client.post(
-            "/api/collab/rooms",
-            json={"workflow_id": workflow_id, "role": "editor"},
-            headers=headers,
-        )
-        assert created.status_code == 200
+    workflow_id = f"wf-role-{uuid.uuid4().hex}"
+    with TestClient(create_app()) as client:
 
-        empty = client.get(f"/api/collab/room/{workflow_id}", headers=headers)
-        assert empty.status_code == 200
-        assert empty.json()["active"] is False
-        assert empty.json()["client_count"] == 0
+        def person(name: str) -> tuple[str, dict[str, str]]:
+            issued = client.post("/api/auth/token", json={"name": name}).json()
+            return issued["user_id"], {"Authorization": f"Bearer {issued['token']}"}
 
-        app.state.presence_manager.register(
-            workflow_id,
-            {
-                "session_id": "session-1",
-                "user_id": created.json()["created_by"],
-                "name": "Owner",
-                "color": "#3b82f6",
-                "role": "owner",
-            },
+        def join(invite: str | None) -> str:
+            answer = client.post(
+                "/api/collab/rooms/join", json={"workflow_id": workflow_id, "invite_token": invite}, headers=guest
+            )
+            assert answer.status_code == 200
+            return answer.json()["role"]
+
+        _, owner = person("Owner")
+        guest_id, guest = person("Guest")
+        room = client.post("/api/collab/rooms", json={"workflow_id": workflow_id, "role": "editor"}, headers=owner)
+        assert join(room.json()["invite_token"]) == "editor"
+        assert join(None) == "editor"
+
+        lowered = client.post(
+            "/api/collab/share", json={"workflow_id": workflow_id, "user_id": guest_id, "role": "viewer"}, headers=owner
         )
-        live = client.get(f"/api/collab/room/{workflow_id}", headers=headers)
-        assert live.status_code == 200
-        assert live.json()["active"] is True
-        assert live.json()["client_count"] == 1
-        assert live.json()["users"][0]["session_id"] == "session-1"
-        assert live.json()["created_at"] is not None
+        assert lowered.status_code == 200
+        # The editor asks at every connection: asking must never raise the role again.
+        assert [join(None), join(None)] == ["viewer", "viewer"]
 
 
 def test_collab_tunnel_uses_existing_public_host() -> None:
@@ -395,3 +331,22 @@ def test_workflow_snapshot_publish_contract_replaces_flat_crdt_maps() -> None:
     assert "n1" not in snapshot["nodes"]
     assert snapshot["nodes"]["n2"]["type"] == "input_vcf"
     assert snapshot["edges"] == {}
+
+
+@pytest.mark.parametrize(("raw", "expected"), [(" true ", True), ("ON", True), ("0", False), ("", False)])
+def test_collaboration_switches_read_their_environment_like_every_flag(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: bool,
+) -> None:
+    from starlette.requests import Request
+
+    from bionodulo.api.auth_routes import _anonymous_token_allowed
+    from bionodulo.api.collab_dependencies import open_collab_rooms_enabled
+
+    monkeypatch.setenv("BIONODULO_COLLAB_OPEN_ROOMS", raw)
+    monkeypatch.setenv("BIONODULO_ALLOW_ANONYMOUS_COLLAB", raw)
+    # Editor mode, where only the opt-in lets anyone mint an anonymous token.
+    app = SimpleNamespace(state=SimpleNamespace(cloud_settings=SimpleNamespace(editor_mode=True)))
+    request = Request({"type": "http", "method": "POST", "path": "/", "headers": [], "query_string": b"", "app": app})
+
+    assert open_collab_rooms_enabled(request) is expected
+    assert _anonymous_token_allowed(request) is expected

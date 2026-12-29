@@ -9,7 +9,10 @@ from bionodulo.nodes.builtin.samtools_family.adapter import (
     SAMTOOLS_VERSION,
     TOOLS_IUC_GIT_COMMIT,
 )
+from bionodulo.nodes.planned_outputs import outputs_by_name
 from bionodulo.nodes.registry import NodeRegistry
+from bionodulo.workflow.validation import validate_workflow
+from tests.support.paths import posix
 
 
 REMAINING_IDS = (
@@ -70,7 +73,7 @@ def test_galaxy_aliases_pin_wrapper_and_runtime_authorities() -> None:
 
 def test_merge_stats_and_idxstats_commands_are_deterministic(tmp_path: Path) -> None:
     merge = _node("samtools_merge")
-    assert merge.render_command({"bams": ["a.bam", "b.bam"], "threads": 4, "output": "/work/merge"}) == [
+    assert posix(merge.render_command({"bams": ["a.bam", "b.bam"], "threads": 4, "output": "/work/merge"})) == [
         "samtools",
         "merge",
         "-@",
@@ -148,7 +151,7 @@ def test_depth_coverage_and_bedcov_use_explicit_index_contracts() -> None:
         "output": "/work/coverage",
     }
     assert coverage.VALIDATE_INPUTS(coverage_inputs) is True
-    coverage_command = coverage.render_command(coverage_inputs)
+    coverage_command = posix(coverage.render_command(coverage_inputs))
     assert coverage_command[-4:] == [
         "-o",
         "/work/coverage/coverage.txt",
@@ -194,7 +197,7 @@ def test_calmd_and_ampliconclip_match_reference_and_output_contracts() -> None:
         "output": "/work/calmd",
     }
     assert calmd.VALIDATE_INPUTS(inputs) is True
-    assert calmd.render_command(inputs) == [
+    assert posix(calmd.render_command(inputs)) == [
         "samtools",
         "calmd",
         "-r",
@@ -216,15 +219,16 @@ def test_calmd_and_ampliconclip_match_reference_and_output_contracts() -> None:
     assert "--no-PG" in calmd.render_command({**inputs, "no_pg": True})
 
     clip = _node("samtools_ampliconclip")
-    invalid_clip = {
+    stranded_both_ends = {
         "input_bed": "primers.bed",
         "input_bam": "a.bam",
         "threads": 2,
         "both_ends": True,
         "strand": True,
     }
-    assert clip.VALIDATE_INPUTS(invalid_clip) is not True
-    command = clip.render_command(
+    assert clip.VALIDATE_INPUTS(stranded_both_ends) is True
+    assert {"--strand", "--both-ends"} <= set(clip.render_command(stranded_both_ends))
+    command = posix(clip.render_command(
         {
             "input_bed": "primers.bed",
             "input_bam": "a.bam",
@@ -233,7 +237,7 @@ def test_calmd_and_ampliconclip_match_reference_and_output_contracts() -> None:
             "no_pg": True,
             "output": "/work/clip",
         }
-    )
+    ))
     assert "--primer-counts" in command
     assert "/work/clip/primer_counts.bedgraph" in command
     assert "--strand" in command
@@ -242,7 +246,7 @@ def test_calmd_and_ampliconclip_match_reference_and_output_contracts() -> None:
     assert command[-2:] == ["-o", "/work/clip/clipped.bam"]
 
 
-def test_fastx_uses_collate_pipeline_and_prepares_fixed_ports(tmp_path: Path) -> None:
+def test_fastx_uses_collate_pipeline_and_plans_what_it_writes(tmp_path: Path) -> None:
     fastx = _node("samtools_fastx")
     inputs = {
         "input": "reads.bam",
@@ -257,7 +261,11 @@ def test_fastx_uses_collate_pipeline_and_prepares_fixed_ports(tmp_path: Path) ->
     }
     assert fastx.VALIDATE_INPUTS(inputs) is True
     command = fastx.render_command(inputs)
-    assert command[:8] == [
+    assert command[:12] == [
+        "set",
+        "-o",
+        "pipefail",
+        "&&",
         "samtools",
         "collate",
         "-@",
@@ -270,20 +278,16 @@ def test_fastx_uses_collate_pipeline_and_prepares_fixed_ports(tmp_path: Path) ->
     assert command[-1] == "-"
     assert "--i1" in command
     assert "--i2" not in command
-    assert fastx.STDOUT_OUTPUT_INDEX == 0
 
     outputs = fastx.PLAN_OUTPUTS(inputs, tmp_path)
-    fastx.PREPARE_EXECUTION(inputs, outputs)
     assert [path.name for path in outputs] == [
-        "reads.fastq",
         "read1.fastq",
         "read2.fastq",
         "singletons.fastq",
         "nonspecific.fastq",
         "index1.fastq",
-        "index2.fastq",
     ]
-    assert all(path.exists() for path in outputs)
+    assert not any(path.exists() for path in outputs)
 
     casava = {
         "input": "reads.bam",
@@ -321,6 +325,76 @@ def test_fastx_uses_collate_pipeline_and_prepares_fixed_ports(tmp_path: Path) ->
     )
 
 
+@pytest.mark.parametrize(
+    ("settings", "made"),
+    [
+        ({}, ["reads"]),
+        ({"outputs": []}, ["reads"]),
+        ({"outputs": ["other"]}, ["reads"]),
+        ({"outputs": ["read1"]}, ["reads", "read1"]),
+        ({"outputs": ["read2"]}, ["reads", "read2"]),
+        ({"outputs": ["singletons"]}, ["reads", "singletons"]),
+        ({"outputs": ["nonspecific"]}, ["reads", "nonspecific"]),
+        ({"outputs": ["read1", "read2"]}, ["reads", "read1", "read2"]),
+        # samtools has a file for every read then, and writes nothing to its standard output.
+        ({"outputs": ["read1", "read2", "nonspecific"]}, ["read1", "read2", "nonspecific"]),
+        (
+            {"outputs": ["other", "read1", "read2", "singletons", "nonspecific"]},
+            ["read1", "read2", "singletons", "nonspecific"],
+        ),
+        ({"write_index_reads": True, "index_format": "i8i8"}, ["reads", "index1", "index2"]),
+        ({"write_index_reads": True, "index_format": "i8", "write_i2": False}, ["reads", "index1"]),
+        # The two switches alone write no index reads.
+        ({"write_i1": True, "write_i2": True}, ["reads"]),
+        ({"illumina_casava": True, "index_format": "i8"}, ["reads"]),
+    ],
+)
+@pytest.mark.parametrize("output_format", ["fasta", "fastq"])
+def test_fastx_plans_the_outputs_its_settings_fill_and_no_other(
+    tmp_path: Path, settings: dict[str, object], made: list[str], output_format: str
+) -> None:
+    fastx = _node("samtools_fastx")
+    inputs = {"input": "in.bam", "threads": 1, "output_format": output_format, "output": "/work/fastx", **settings}
+    assert fastx.VALIDATE_INPUTS(inputs) is True
+
+    planned = fastx.PLAN_OUTPUTS(inputs, tmp_path)
+
+    assert not any((tmp_path / "samtools_fastx").iterdir())
+    folder = tmp_path / "samtools_fastx"
+    assert outputs_by_name(fastx, planned) == {name: str(folder / f"{name}.{output_format}") for name in made}
+    # The command writes these files and names no other of its outputs.
+    command = posix(fastx.render_command(inputs))
+    written = {word.removeprefix("/work/fastx/") for word in command if word.startswith("/work/fastx/")}
+    assert written == {f"{name}.{output_format}" for name in made}
+    assert (command[-2:] == [">", f"/work/fastx/reads.{output_format}"]) is ("reads" in made)
+
+
+def test_a_link_from_a_read_file_fastx_was_not_asked_for_is_warned_about() -> None:
+    registry = NodeRegistry.create_isolated()
+    registry.load_builtin_nodes()
+
+    def warnings(outputs: list[str]) -> list[str]:
+        workflow = {
+            "nodes": [
+                {"id": "fastx", "type": "samtools_fastx", "params": {"input": "in.bam", "outputs": outputs}},
+                {"id": "next", "type": "seqkit_stats", "params": {}},
+            ],
+            "edges": [{"from": {"node": "fastx", "output": "read1"}, "to": {"node": "next", "input": "input"}}],
+        }
+        return [warning for warning in validate_workflow(workflow, registry).warnings if "does not make" in warning]
+
+    (warning,) = warnings(["other"])
+    assert "does not make its output 'read1'" in warning and warning.endswith("it makes: reads")
+    assert warnings(["read1"]) == []
+
+
+def test_fastx_says_what_an_unselected_port_and_the_flag_list_do() -> None:
+    optional = _node("samtools_fastx").INPUT_TYPES()["optional"]
+
+    assert "its output hands on nothing" in optional["outputs"][1]["description"]
+    assert "2304" in optional["skipped_flags"][1]["description"]
+
+
 def test_mpileup_places_options_before_explicit_bam_index_pairs() -> None:
     mpileup = _node("samtools_mpileup")
     inputs = {
@@ -333,7 +407,7 @@ def test_mpileup_places_options_before_explicit_bam_index_pairs() -> None:
         "output": "/work/mpileup",
     }
     assert mpileup.VALIDATE_INPUTS(inputs) is True
-    command = mpileup.render_command(inputs)
+    command = posix(mpileup.render_command(inputs))
     assert command[:4] == ["samtools", "mpileup", "-f", "ref.fa"]
     assert command.index("-r") < command.index("a.bam")
     assert command[-5:] == [
@@ -362,14 +436,14 @@ def test_mpileup_places_options_before_explicit_bam_index_pairs() -> None:
 
 def test_reheader_split_and_slice_keep_outputs_inside_declared_paths(tmp_path: Path) -> None:
     reheader = _node("samtools_reheader")
-    assert reheader.render_command(
+    assert posix(reheader.render_command(
         {
             "input_header": "header.sam",
             "input_file": "a.bam",
             "no_pg": True,
             "output": "/work/reheader",
         }
-    ) == [
+    )) == [
         "samtools",
         "reheader",
         "--no-PG",
@@ -410,15 +484,44 @@ def test_reheader_split_and_slice_keep_outputs_inside_declared_paths(tmp_path: P
     }
     assert slice_node.VALIDATE_INPUTS(slice_inputs) is True
     slice_command = slice_node.render_command(slice_inputs)
-    assert slice_command[:7] == [
+    assert slice_command[:12] == [
+        "set",
+        "-o",
+        "pipefail",
+        "&&",
         "samtools",
         "view",
         "-@",
         "1",
         "-u",
+        "-M",
         "-X",
         "a.bam",
     ]
+    for unreadable_with_m in ("HLA-A*01:01:01:01", "HLA-DRB1*12:17", "{chr1:1}:5-9", "chr1:100-", "."):
+        kept = slice_node.render_command({**slice_inputs, "regions": [unreadable_with_m, "chr2:20-30"]})
+        assert "-M" not in kept, unreadable_with_m
+        assert unreadable_with_m in kept
+    # -M cuts these contig names at the colon; the chromosomes method must pass them whole and without it.
+    named_like_regions = ["chr1:100-200", "chr1:500-600"]
+    by_name = slice_node.render_command(
+        {**slice_inputs, "slice_method": "chromosomes", "regions": [], "refs": named_like_regions}
+    )
+    assert "-M" not in by_name
+    assert by_name[by_name.index("/indexes/a.bai") + 1 : by_name.index("|")] == named_like_regions
+    regions_text = slice_node.INPUT_TYPES()["optional"]["regions"][1]["description"]
+    assert "chr1:100-200 is not found" in regions_text
+    assert "slice_method=chromosomes" in regions_text
+    for text, expected in (
+        ("chr1:1-10,chr2:20-30", ["chr1:1-10", "chr2:20-30"]),
+        ("chr1:1000-2000,100", ["chr1:1000-2000", "100"]),
+        ("chr1:5,100:1-2", ["chr1:5", "100:1-2"]),
+        ("chr1:1-100,200_alt", ["chr1:1-100", "200_alt"]),
+        ("chr-1,100", ["chr-1", "100"]),
+        ("chr7:55,019,017, chr8:1,000-2,000", ["chr7:55,019,017", "chr8:1,000-2,000"]),
+    ):
+        split = slice_node.render_command({**slice_inputs, "regions": text})
+        assert split[split.index("/indexes/a.bai") + 1 : split.index("|")] == expected, text
     assert "/indexes/a.bai" in slice_command
     assert "|" in slice_command
     assert slice_command[-1] == "-"
@@ -517,7 +620,7 @@ def test_sam_bam_aliases_preserve_ports_but_use_explicit_fai_inputs() -> None:
         "-H",
         "a.bam",
     ]
-    assert alias_bam_to_sam.render_command({"input1": "a.bam", "header": "-h", "output": "/work/alias"}) == [
+    assert posix(alias_bam_to_sam.render_command({"input1": "a.bam", "header": "-h", "output": "/work/alias"})) == [
         "samtools",
         "view",
         "-o",
@@ -535,7 +638,7 @@ def test_sam_bam_aliases_preserve_ports_but_use_explicit_fai_inputs() -> None:
         "output": "/work/sam_to_bam",
     }
     assert sam_to_bam.VALIDATE_INPUTS(inputs) is True
-    assert sam_to_bam.render_command(inputs)[5:8] == ["-t", "ref.fa.fai", "a.sam"]
+    assert sam_to_bam.render_command(inputs)[9:12] == ["-t", "ref.fa.fai", "a.sam"]
 
     alias = _node("sam_to_bam")
     alias_inputs = {
@@ -548,7 +651,11 @@ def test_sam_bam_aliases_preserve_ports_but_use_explicit_fai_inputs() -> None:
     }
     assert alias.VALIDATE_INPUTS(alias_inputs) is True
     alias_command = alias.render_command(alias_inputs)
-    assert alias_command[:8] == [
+    assert alias_command[:12] == [
+        "set",
+        "-o",
+        "pipefail",
+        "&&",
         "samtools",
         "view",
         "-b",

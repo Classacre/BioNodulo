@@ -5,6 +5,8 @@ import asyncio
 import hashlib
 import json
 import sqlite3
+import subprocess
+import sys
 import zlib
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,16 +15,19 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from bionodulo.nodes.generation.biotools_build import generate_catalog, verify_catalog
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.nodes.registry_catalog import (
     EXECUTION_BLOCKER,
     RegistryCatalog,
     RegistryCatalogError,
     RegistryExecutionUnavailable,
-    generate_catalog,
     generated_node_id,
     registry_execution_blockers,
 )
+
+# The catalogs packed here are test data: keep their expansions out of the shared cache.
+pytestmark = pytest.mark.usefixtures("private_catalog_cache")
 
 
 def _snapshot(tmp_path: Path, records: list[dict]) -> tuple[Path, Path]:
@@ -56,7 +61,7 @@ def catalog(tmp_path, monkeypatch):
 
 def test_every_record_generates_one_stable_definition_without_executable_claim(catalog):
     reader, records, _, _ = catalog
-    report = reader.verify()
+    report = verify_catalog(reader)
     assert report["records"] == report["verified_definitions"] == len(records)
     assert report["executable_definitions"] == 0
     registry = NodeRegistry.create_isolated()
@@ -71,6 +76,26 @@ def test_every_record_generates_one_stable_definition_without_executable_claim(c
         assert info["output"] == [] and info["visual_only"] is False
         with pytest.raises(RegistryExecutionUnavailable):
             asyncio.run(registry.get(node_id)().run())
+
+
+def test_looking_up_a_definition_leaves_the_full_catalogue_and_its_tag_alone(catalog):
+    _, records, _, _ = catalog
+    node_id = generated_node_id(records[0]["biotoolsID"])
+    registry = NodeRegistry.create_isolated()
+    etag = registry.object_info_payload()[2]
+
+    bound = registry.get(node_id)
+
+    assert bound is not None and registry.get(node_id) is bound
+    assert registry.has(node_id)
+    assert registry.object_info(node_id)["registry_origin"]["accession"] == records[0]["biotoolsID"]
+    assert node_id not in registry.all()
+    assert node_id not in registry.object_info()
+    # The encoded catalogue was not even rebuilt.
+    cached = registry.cached_object_info_payload()
+    assert cached is not None and cached[2] == etag
+    registry.clear()
+    assert registry.get(node_id) is not bound
 
 
 def test_custom_registration_cannot_shadow_a_generated_definition(catalog):
@@ -148,7 +173,7 @@ def test_packed_catalog_reproducible_and_verified(catalog, tmp_path):
     generate_catalog(source, manifest, first)
     generate_catalog(source, manifest, second)
     assert first.read_bytes() == second.read_bytes()
-    assert RegistryCatalog(first).verify() == reader.verify()
+    assert verify_catalog(RegistryCatalog(first)) == verify_catalog(reader)
 
 
 def test_catalog_corruption_and_forged_execution_refused(catalog):
@@ -188,13 +213,14 @@ def test_server_admission_blocks_unknown_forged_and_nested_definitions(tmp_path)
 
 def test_real_api_search_lazy_metadata_reload_and_admission(catalog, monkeypatch):
     from bionodulo.api import routes
+    from bionodulo.api.routes import runs
 
     reader, records, _, _ = catalog
     app = FastAPI()
     app.include_router(routes.router, prefix="/api")
     registry = NodeRegistry.create_isolated()
     app.state.node_registry = registry
-    monkeypatch.setattr(routes, "_require_execute_permission", lambda *args: None)
+    monkeypatch.setattr(runs, "require_execute_permission", lambda *args: None)
     # Queue and settings are intentionally absent: refusal must happen before submission/provisioning.
     with TestClient(app) as client:
         response = client.get("/api/registry/nodes", params={"q": "NoExecutable", "limit": 1})
@@ -213,7 +239,38 @@ def test_real_api_search_lazy_metadata_reload_and_admission(catalog, monkeypatch
         assert readiness.json()["environment"]["execution_ready"] is False
         response = client.post("/api/runs", json={"workflow": saved})
         assert response.status_code == 400 and response.json()["detail"]["blockers"]
-        assert client.post("/api/hpc/submit", json={"workflow": saved, "name": "Blocked"}).status_code == 400
         assert client.get("/api/registry/nodes?limit=101").status_code == 422
         assert client.get("/api/registry/nodes?offset=-1").status_code == 422
         assert client.get("/api/object_info/biotools_" + "0" * 32).status_code == 404
+
+
+def test_a_replaced_catalog_file_is_searched_afresh(tmp_path):
+    first, manifest = _snapshot(tmp_path, [{"biotoolsID": "one", "name": "Needle one"}])
+    path = tmp_path / "replaced.sqlite"
+    generate_catalog(first, manifest, path)
+    reader = RegistryCatalog(path)
+    assert [entry["accession"] for entry in reader.search("needle")["entries"]] == ["one"]
+
+    second, manifest = _snapshot(tmp_path, [
+        {"biotoolsID": "two", "name": "Needle two"}, {"biotoolsID": "three", "name": "Needle three"},
+    ])
+    generate_catalog(second, manifest, path)
+
+    assert [entry["accession"] for entry in reader.search("needle")["entries"]] == ["three", "two"]
+
+
+def test_reading_the_catalog_loads_no_build_code(catalog):
+    reader, records, _, _ = catalog
+    script = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from bionodulo.nodes.registry_catalog import RegistryCatalog, generated_node_id\n"
+        "reader = RegistryCatalog(Path(sys.argv[1]))\n"
+        "assert reader.search('third')['matched_count'] == 1\n"
+        "assert reader.get(generated_node_id('third'))\n"
+        "print(sorted(name for name in sys.modules if name.startswith(('bionodulo.nodes.generation',"
+        " 'bionodulo.nodes.contract'))))\n"
+    )
+    result = subprocess.run([sys.executable, "-c", script, str(reader.path)], capture_output=True, text=True,
+                            cwd=Path(__file__).resolve().parents[2], check=True)
+    assert result.stdout.strip() == "[]"

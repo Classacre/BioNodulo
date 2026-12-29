@@ -63,7 +63,7 @@ NODE_EVIDENCE = {
         "2",
         "https://melt.igs.umaryland.edu/",
         "MELT 2 supplied-jar contract",
-        ("openjdk>=17",),
+        ("openjdk>=17", "bowtie2==2.5.5"),
     ),
     "survivor_merge": VariantEvidence(
         "1.0.7",
@@ -75,7 +75,7 @@ NODE_EVIDENCE = {
         "2.1.1",
         "https://github.com/tjiangHIT/cuteSV/tree/v2.1.1",
         "v2.1.1",
-        ("cute-sv==2.1.1",),
+        ("cutesv==2.1.1",),
     ),
     "svim": VariantEvidence(
         "2.0.0",

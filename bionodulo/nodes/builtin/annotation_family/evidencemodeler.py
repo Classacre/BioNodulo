@@ -5,8 +5,9 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
+from bionodulo.nodes.table_columns import UnpacksTablesNode
 
-class EvidenceModelerNode(CommandNode):
+class EvidenceModelerNode(UnpacksTablesNode):
     """Combine gene prediction evidence into consensus gene structures with EVidenceModeler."""
 
     NODE_ID = "evidencemodeler"
@@ -34,10 +35,16 @@ class EvidenceModelerNode(CommandNode):
         "Eukaryotic genome annotation using EVidenceModeler and the Program to Assemble Spliced Alignments."
     )
     VERSION = "2.1.0"
+    # EVidenceModeler takes the packed bytes for names of contigs. It finds no gene, or leaves out the evidence of that file,
+    # and ends with exit code 0, unless one of the names is too long for a folder.
+    ONLY_UNPACKED = (
+        "input_genome", "input_predictions", "input_weights", "input_proteins", "input_transcript", "input_repeat",
+        "input_terminalexon",
+    )
     SHELL = True
 
     STOP_CODONS = ["TAA", "TGA", "TAG"]
-    BINARY_OPTIONS = ["0", "1"]
+    RE_SEARCH_OPTIONS = ["search_long_introns", "re_search_intergenic", "terminal_intergenic_re_search"]
 
     @classmethod
     def _stop_codons(cls, inputs: dict[str, Any]) -> str:
@@ -87,7 +94,7 @@ class EvidenceModelerNode(CommandNode):
                 "--re_search_intergenic",
                 str(inputs.get("re_search_intergenic", 0)),
                 "--terminal_intergenic_re_search",
-                str(inputs.get("terminal_intergenic_re_search", 0)),
+                str(inputs.get("terminal_intergenic_re_search", 10000)),
             ]
         )
         commands.append(_shell_join(cmd))
@@ -113,17 +120,35 @@ class EvidenceModelerNode(CommandNode):
             "optional": {
                 "input_transcript": ("GFF3", {"default": "", "description": "Transcript alignment GFF3"}),
                 "segmentsize": ("INT", {"default": 100000, "min": 1, "description": "Length of one sequence segment"}),
-                "overlapsize": ("INT", {"default": 10000, "min": 0, "description": "Sequence overlap between segments"}),
+                "overlapsize": ("INT", {"default": 10000, "min": 1, "description": "Sequence overlap between segments"}),
                 "input_repeat": ("GFF3", {"default": "", "description": "Masked genome repeats"}),
                 "input_terminalexon": ("GFF3", {"default": "", "description": "Terminal exon evidence file"}),
                 "stop_codon": (
                     "STRING_LIST",
                     {"default": ["TAA", "TGA", "TAG"], "options": cls.STOP_CODONS, "description": "Stop codons to use"},
                 ),
-                "min_intron_length": ("INT", {"default": 20, "min": 0}),
-                "search_long_introns": ("STRING", {"default": "0", "options": cls.BINARY_OPTIONS}),
-                "re_search_intergenic": ("STRING", {"default": "0", "options": cls.BINARY_OPTIONS}),
-                "terminal_intergenic_re_search": ("STRING", {"default": "0", "options": cls.BINARY_OPTIONS}),
+                "min_intron_length": ("INT", {"default": 20, "min": 0, "description": "Shortest intron in bp; 0 means 20"}),
+                "search_long_introns": (
+                    "STRING",
+                    {"default": "0", "description": "Search again inside introns of at least this many bp; 0 is off"},
+                ),
+                "re_search_intergenic": (
+                    "STRING",
+                    {
+                        "default": "0",
+                        "description": "Search again in gaps between genes of at least this many bp; 0 is off",
+                    },
+                ),
+                "terminal_intergenic_re_search": (
+                    "STRING",
+                    {
+                        "default": "10000",
+                        "description": (
+                            "Search again outside all predicted genes in regions of at least this many bp; "
+                            "0 also means 10000"
+                        ),
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -133,7 +158,7 @@ class EvidenceModelerNode(CommandNode):
         for name in ["input_genome", "input_predictions", "input_weights", "input_proteins"]:
             if not str(inputs.get(name, "")).strip():
                 return f"{name} is required"
-        for name, minimum in {"segmentsize": 1, "overlapsize": 0, "min_intron_length": 0}.items():
+        for name, minimum in {"segmentsize": 1, "overlapsize": 1, "min_intron_length": 0}.items():
             raw = inputs.get(name)
             if raw is None or str(raw) == "":
                 continue
@@ -143,10 +168,10 @@ class EvidenceModelerNode(CommandNode):
                 return f"{name} must be an integer"
             if value < minimum:
                 return f"{name} must be >= {minimum}"
-        for name in ["search_long_introns", "re_search_intergenic", "terminal_intergenic_re_search"]:
+        for name in cls.RE_SEARCH_OPTIONS:
             value = str(inputs.get(name, 0))
-            if value not in cls.BINARY_OPTIONS:
-                return f"{name} must be one of: 0, 1"
+            if not (value.isascii() and value.isdigit()):
+                return f"{name} must be a length in bp (a whole number, 0 or more), not '{value}'"
         stop_codons = _as_list(inputs.get("stop_codon"))
         if stop_codons and any(codon not in cls.STOP_CODONS for codon in stop_codons):
             return "stop_codon values must be one or more of: TAA, TGA, TAG"

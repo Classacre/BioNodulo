@@ -5,7 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from bionodulo.nodes.command_node import CommandNode, _shell_join
+from bionodulo.core.older_inputs import OlderInput
+from bionodulo.nodes.builtin._choice_names import REGION_OVERLAPS, WHICH_OVERLAP
+from bionodulo.nodes.command_node import CommandNode
 
 from .evidence import attach_evidence
 
@@ -49,7 +51,15 @@ class BcftoolsAnnotateNode(CommandNode):
     CITATION_TEXT = BCFTOOLS_CITATION_TEXT
     SHELL = True
     OUTPUT_TYPES = ["b", "u", "z", "v"]
-    ANNOTATION_FORMATS = ["none", "vcf", "tab"]
+    # "" reads the format from the file name of annotations.
+    ANNOTATION_FORMATS = ["", "none", "vcf", "tab"]
+    # An annotation source is no longer left out by the default "none".
+    CACHE_VERSION = "1.24-annotations-used"
+    OLDER_INPUTS = {
+        "vcf": OlderInput("input_file", ("VCF_GZ", {})),
+        "annotation_file": OlderInput("annotations", ("FILE", {})),
+        "annotation_columns": OlderInput("columns", ("STRING", {"default": ""})),
+    }
 
     @classmethod
     def _out(cls, inputs: dict[str, Any]) -> str:
@@ -57,11 +67,11 @@ class BcftoolsAnnotateNode(CommandNode):
 
     @classmethod
     def _input_file(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("input_file", inputs.get("vcf", "")))
+        return str(inputs.get("input_file") or "")
 
     @classmethod
     def _annotations(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("annotations", inputs.get("annotation_file", "")))
+        return str(inputs.get("annotations") or "")
 
     @classmethod
     def _output_suffix(cls, inputs: dict[str, Any]) -> str:
@@ -79,7 +89,7 @@ class BcftoolsAnnotateNode(CommandNode):
         if not annotations:
             return "none"
         suffixes = "".join(Path(annotations).suffixes).lower()
-        if suffixes.endswith((".vcf", ".vcf.gz", ".bcf")):
+        if suffixes.endswith((".vcf", ".vcf.gz", ".vcf.bgz", ".bcf")):
             return "vcf"
         return "tab"
 
@@ -94,70 +104,29 @@ class BcftoolsAnnotateNode(CommandNode):
         annotations = cls._annotations(inputs)
         if annotation_format == "none":
             return [], "", ""
-        if annotation_format == "vcf":
-            if annotations.endswith(".bcf"):
-                prepared = f"{out}/annotations.bcf"
-                return (
-                    ["ln", "-s", annotations, prepared, "&&", "bcftools", "index", prepared, "&&"],
-                    prepared,
-                    "",
-                )
-            prepared = f"{out}/annotations.vcf.gz"
+        if annotation_format == "vcf" and annotations.endswith(".bcf"):
+            prepared = f"{out}/annotations.bcf"
             return (
-                [
-                    "bgzip",
-                    "-c",
-                    annotations,
-                    ">",
-                    prepared,
-                    "&&",
-                    "bcftools",
-                    "index",
-                    prepared,
-                    "&&",
-                ],
+                ["ln", "-s", annotations, prepared, "&&", "bcftools", "index", prepared, "&&"],
                 prepared,
                 "",
             )
-        if annotations.endswith(".bed") or annotations.endswith(".bed.gz"):
+        # A compressed source is unpacked first: bgzip -c alone would compress it twice,
+        # and plain gzip cannot be indexed.
+        if annotations.endswith((".gz", ".bgz")):
+            compress = ["set", "-o", "pipefail", "&&", "bgzip", "-dc", annotations, "|", "bgzip", "-c"]
+        else:
+            compress = ["bgzip", "-c", annotations]
+        if annotation_format == "vcf":
+            prepared = f"{out}/annotations.vcf.gz"
+            index = ["bcftools", "index", prepared]
+        elif annotations.removesuffix(".gz").removesuffix(".bgz").endswith(".bed"):
             prepared = f"{out}/annotations.bed.gz"
-            prep = [
-                "bgzip",
-                "-c",
-                annotations,
-                ">",
-                prepared,
-                "&&",
-                "tabix",
-                "-s",
-                "1",
-                "-b",
-                "2",
-                "-e",
-                "3",
-                prepared,
-                "&&",
-            ]
-            return prep, prepared, ""
-        prepared = f"{out}/annotations.tab.gz"
-        prep = [
-            "bgzip",
-            "-c",
-            annotations,
-            ">",
-            prepared,
-            "&&",
-            "tabix",
-            "-s",
-            "1",
-            "-b",
-            "2",
-            "-e",
-            "2",
-            prepared,
-            "&&",
-        ]
-        return prep, prepared, ""
+            index = ["tabix", "-s", "1", "-b", "2", "-e", "3", prepared]
+        else:
+            prepared = f"{out}/annotations.tab.gz"
+            index = ["tabix", "-s", "1", "-b", "2", "-e", "2", prepared]
+        return [*compress, ">", prepared, "&&", *index, "&&"], prepared, ""
 
     @classmethod
     def _annotate_cmd(
@@ -167,10 +136,10 @@ class BcftoolsAnnotateNode(CommandNode):
         header_path: str,
     ) -> list[str]:
         command = ["bcftools", "annotate"]
-        columns = inputs.get("columns", inputs.get("annotation_columns"))
+        columns = inputs.get("columns")
         header_lines = str(inputs.get("header_lines", "") or "")
         header_file = header_path or inputs.get("header_file")
-        if not header_file and header_lines and Path(header_lines).suffix:
+        if not header_file and header_lines and cls._inline_header_lines(inputs) is None:
             header_file = header_lines
         cls._add_if_value(command, "--columns", columns)
         cls._add_if_value(command, "--annotations", prepared_annotations)
@@ -184,8 +153,6 @@ class BcftoolsAnnotateNode(CommandNode):
         cls._add_if_value(command, "--collapse", inputs.get("collapse"))
         cls._add_if_value(command, "--regions", inputs.get("regions"))
         cls._add_if_value(command, "--regions-overlap", inputs.get("regions_overlap"))
-        cls._add_if_value(command, "--targets", inputs.get("targets"))
-        cls._add_if_value(command, "--targets-overlap", inputs.get("targets_overlap"))
         samples = inputs.get("samples")
         if samples is not None and str(samples) != "":
             prefix = "^" if inputs.get("invert_samples") else ""
@@ -205,17 +172,36 @@ class BcftoolsAnnotateNode(CommandNode):
         return command
 
     @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> str | list[str]:
+    def _inline_header_lines(cls, inputs: dict[str, Any]) -> list[str] | None:
+        """The lines of an inline header_lines text, or None when header_lines names a file.
+
+        Text that starts with '##' is header text even when a description in it
+        holds a dot (which would read as a file suffix).
+        """
+        header_lines = str(inputs.get("header_lines", "") or "")
+        if not header_lines or (not header_lines.startswith("##") and Path(header_lines).suffix):
+            return None
+        return [line for line in header_lines.splitlines() if line.strip()]
+
+    @classmethod
+    def _header_path(cls, inputs: dict[str, Any]) -> str:
+        return f"{cls._out(inputs)}/annotation.hdr"
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        # Inline header text is written as data by Python; no shell reads it.
+        lines = cls._inline_header_lines(inputs)
+        if lines is None:
+            return
+        header = Path(cls._header_path(inputs))
+        header.parent.mkdir(parents=True, exist_ok=True)
+        header.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8", newline="\n")
+
+    @classmethod
+    def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = cls._out(inputs)
         prep, prepared_annotations, _ = cls._annotation_prep(inputs, out)
-        header_lines = str(inputs.get("header_lines", "") or "")
-        header_path = ""
-        if header_lines and not Path(header_lines).suffix:
-            header_path = f"{out}/annotation.hdr"
-            header_write = f"cat > {header_path} <<'EOF'\n{header_lines}\nEOF\n"
-            return header_write + _shell_join(
-                [*prep, *cls._annotate_cmd(inputs, prepared_annotations, header_path)]
-            )
+        header_path = cls._header_path(inputs) if cls._inline_header_lines(inputs) is not None else ""
         return [*prep, *cls._annotate_cmd(inputs, prepared_annotations, header_path)]
 
     @classmethod
@@ -230,15 +216,35 @@ class BcftoolsAnnotateNode(CommandNode):
             return "input_file is required"
         annotation_format = cls._annotation_format(inputs)
         if annotation_format not in cls.ANNOTATION_FORMATS:
-            return f"annotation_format must be one of: {', '.join(cls.ANNOTATION_FORMATS)}"
+            return f"annotation_format must be empty or one of: {', '.join(cls.ANNOTATION_FORMATS[1:])}"
+        if annotation_format == "none" and cls._annotations(inputs).strip():
+            return (
+                "annotation_format 'none' would leave the annotations file out; choose vcf or tab, "
+                "leave annotation_format empty, or remove the file"
+            )
         if annotation_format in {"vcf", "tab"} and not cls._annotations(inputs).strip():
             return f"annotations is required when annotation_format is {annotation_format}"
-        columns = str(inputs.get("columns", inputs.get("annotation_columns", "")) or "").strip()
+        columns = str(inputs.get("columns") or "").strip()
         if annotation_format in {"vcf", "tab"} and not columns:
             return f"columns is required when annotation_format is {annotation_format}"
+        for name in ("targets", "targets_overlap"):
+            value = str(inputs.get(name, "") or "")
+            if value:
+                return (
+                    f"{name} '{value}' cannot be used: bcftools annotate 1.24 has no targets options; "
+                    "use regions and regions_overlap and leave this empty"
+                )
+        if str(inputs.get("include", "") or "") and str(inputs.get("exclude", "") or ""):
+            return "include and exclude cannot be used together; bcftools takes only one of them"
         output_type = str(inputs.get("output_type", "z") or "z")
         if output_type not in cls.OUTPUT_TYPES:
             return f"output_type must be one of: {', '.join(cls.OUTPUT_TYPES)}"
+        for line in cls._inline_header_lines(inputs) or []:
+            if not line.startswith("##"):
+                return (
+                    "Input 'header_lines': every line of inline header text must be a VCF meta line "
+                    f"starting with '##', not {line[:60]!r}"
+                )
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation
@@ -254,9 +260,9 @@ class BcftoolsAnnotateNode(CommandNode):
                 "annotation_format": (
                     "STRING",
                     {
-                        "default": "none",
+                        "default": "",
                         "options": cls.ANNOTATION_FORMATS,
-                        "description": "Annotation source type",
+                        "description": "Annotation source type; empty reads it from the name of the annotations file",
                     },
                 ),
                 "annotations": (
@@ -288,12 +294,25 @@ class BcftoolsAnnotateNode(CommandNode):
                 "regions": ("STRING", {"default": "", "description": "Restrict to regions"}),
                 "regions_overlap": (
                     "STRING",
-                    {"default": "", "options": ["", "0", "1", "2"], "description": "Galaxy regions-overlap mode"},
+                    {
+                        "default": "",
+                        "options": ["", "0", "1", "2"],
+                        "option_labels": {"": "As 1 (default of BCFtools)", **REGION_OVERLAPS},
+                        "description": f"Which records count as inside the regions. {WHICH_OVERLAP}",
+                    },
                 ),
-                "targets": ("STRING", {"default": "", "description": "Restrict to targets"}),
+                "targets": (
+                    "STRING",
+                    {"default": "", "description": "Not available in bcftools annotate 1.24; use regions", "advanced": True},
+                ),
                 "targets_overlap": (
                     "STRING",
-                    {"default": "", "options": ["", "0", "1", "2"], "description": "Galaxy targets-overlap mode"},
+                    {
+                        "default": "",
+                        "options": ["", "0", "1", "2"],
+                        "description": "Not available in bcftools annotate 1.24; use regions_overlap",
+                        "advanced": True,
+                    },
                 ),
                 "samples": ("STRING", {"default": "", "description": "Comma-separated samples to include or exclude"}),
                 "invert_samples": ("BOOLEAN", {"default": False, "description": "Exclude the samples listed in samples"}),
@@ -309,11 +328,6 @@ class BcftoolsAnnotateNode(CommandNode):
                     {"default": "z", "options": cls.OUTPUT_TYPES, "description": "BCFtools output type"},
                 ),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128, "display": "slider"}),
-                "vcf": ("VCF_GZ", {"description": "Compatibility alias for input_file", "advanced": True}),
-                "annotation_columns": (
-                    "STRING",
-                    {"default": "", "description": "Compatibility alias for columns", "advanced": True},
-                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

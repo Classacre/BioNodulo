@@ -1,1 +1,0 @@
-export { useObjectInfo } from './useObjectInfo';

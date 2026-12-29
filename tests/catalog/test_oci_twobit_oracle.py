@@ -6,7 +6,7 @@ import struct
 
 import pytest
 
-from scripts.oci_twobit_oracle import TwoBitFormatError, decode_twobit
+from tests.support.oci_twobit_oracle import TwoBitFormatError, decode_twobit
 
 
 @pytest.mark.parametrize("endian", [">", "<"])

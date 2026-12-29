@@ -4,9 +4,7 @@ import {
   gpuComputeRate,
   specCreditsPerHour,
   specLabel,
-  specDims,
   specGpuCount,
-  isGpuSpec,
   clampGpuSpec,
   capsForPlanName,
   computeCapsForPlan,
@@ -14,11 +12,10 @@ import {
   specToRunBody,
   recommendComputeSpec,
   specFromRecommendation,
-  GPU_A10_CREDIT_PER_SECOND,
   GPU_BASE_RAM_GB,
   GPU_BASE_VCPU,
-  GPU_MAX_COUNT,
-  GPU_MIN_VCPU,
+  OFFLINE_RATES,
+  storedComputeSpec,
 } from '../utils/computeSpec';
 
 describe('customComputeRate (mirror of server sell-rates)', () => {
@@ -37,9 +34,6 @@ describe('specCreditsPerHour / specLabel', () => {
     // 12 vCPU / 96 GB → max(12*0.00127, 96*0.000195)=0.01872 → 67 cr/hr
     expect(specCreditsPerHour({ kind: 'custom', vcpu: 12, ramGb: 96 })).toBe(67);
     expect(specLabel({ kind: 'custom', vcpu: 12, ramGb: 96 })).toBe('12 vCPU / 96 GB');
-  });
-  it('legacy profile maps to a size + labels by dims', () => {
-    expect(specLabel({ kind: 'profile', profile: 'medium' })).toBe('8 vCPU / 64 GB');
   });
 });
 
@@ -79,12 +73,11 @@ describe('computeCapsForPlan unlimited (paid)', () => {
 describe('specToRunBody (sliders-only spec)', () => {
   it('serializes CPU sizes to a custom compute body', () => {
     expect(specToRunBody({ kind: 'custom', vcpu: 8, ramGb: 64 })).toEqual({ compute: { vcpu: 8, ramGb: 64 } });
-    expect(specToRunBody({ kind: 'profile', profile: 'large' })).toEqual({ compute: { vcpu: 16, ramGb: 128 } });
   });
   it('serializes the GPU preset as a named resourceProfile', () => {
     // An accelerator cannot be expressed as {vcpu,ramGb}; the GPU worker must
     // submit by name so the server provisions (and bills) the A10.
-    expect(specToRunBody({ kind: 'profile', profile: 'gpu' })).toEqual({ resourceProfile: 'gpu' });
+    expect(specToRunBody({ kind: 'gpu', vcpu: 4, ramGb: 16 })).toEqual({ resourceProfile: 'gpu' });
   });
   it('serializes a CUSTOM GPU size as resourceProfile + customVcpu/customMemoryGb', () => {
     expect(specToRunBody({ kind: 'gpu', vcpu: 12, ramGb: 64 })).toEqual({
@@ -142,32 +135,36 @@ describe('GPU worker (customizable A10 base + count)', () => {
     expect(specCreditsPerHour({ kind: 'gpu', vcpu: 16, ramGb: 64, gpuCount: 2 }))
       .toBe(Math.round((0.025 * 2 + 0.02032) * 3600));
   });
-  it('prices the legacy gpu preset with the same formula', () => {
-    expect(specCreditsPerHour({ kind: 'profile', profile: 'gpu' }))
-      .toBe(Math.round((GPU_A10_CREDIT_PER_SECOND + customComputeRate(4, 16)) * 3600));
-  });
   it('labels the GPU as A10 (auto-matched), with ×N for multi-GPU', () => {
-    expect(specLabel({ kind: 'profile', profile: 'gpu' })).toBe('4 vCPU / 16 GB · A10 (auto-matched)');
     expect(specLabel({ kind: 'gpu', vcpu: 16, ramGb: 64 })).toBe('16 vCPU / 64 GB · A10 (auto-matched)');
     expect(specLabel({ kind: 'gpu', vcpu: 16, ramGb: 64, gpuCount: 4 })).toBe('16 vCPU / 64 GB · A10 ×4 (auto-matched)');
-  });
-  it('isGpuSpec recognises both gpu kinds; dims come from the selection', () => {
-    expect(isGpuSpec({ kind: 'gpu', vcpu: 8, ramGb: 32 })).toBe(true);
-    expect(isGpuSpec({ kind: 'profile', profile: 'gpu' })).toBe(true);
-    expect(isGpuSpec({ kind: 'custom', vcpu: 8, ramGb: 32 })).toBe(false);
-    expect(specDims({ kind: 'gpu', vcpu: 12, ramGb: 32 })).toEqual({ vcpu: 12, ramGb: 32 });
-    expect(specDims({ kind: 'profile', profile: 'gpu' })).toEqual({ vcpu: GPU_BASE_VCPU, ramGb: GPU_BASE_RAM_GB });
   });
   it('specGpuCount: 0 for CPU specs, clamped count for GPU specs', () => {
     expect(specGpuCount({ kind: 'custom', vcpu: 8, ramGb: 32 })).toBe(0);
     expect(specGpuCount({ kind: 'gpu', vcpu: 8, ramGb: 32 })).toBe(1);
     expect(specGpuCount({ kind: 'gpu', vcpu: 8, ramGb: 32, gpuCount: 2 })).toBe(2);
-    expect(specGpuCount({ kind: 'gpu', vcpu: 8, ramGb: 32, gpuCount: 99 })).toBe(GPU_MAX_COUNT);
+    expect(specGpuCount({ kind: 'gpu', vcpu: 8, ramGb: 32, gpuCount: 99 })).toBe(OFFLINE_RATES.gpu.maxGpuCount);
   });
   it('clamps GPU selections into the 4-64 vCPU / 16-256 GB / 1-4 GPU bounds', () => {
     expect(clampGpuSpec(2, 8)).toEqual({ vcpu: 4, ramGb: 16, gpuCount: 1 });
     expect(clampGpuSpec(999, 999, 9)).toEqual({ vcpu: 64, ramGb: 256, gpuCount: 4 });
-    expect(GPU_MIN_VCPU).toBe(4);
+  });
+});
+
+describe('a size stored by an earlier session', () => {
+  it('keeps a machine as it is', () => {
+    expect(storedComputeSpec({ kind: 'custom', vcpu: 12, ramGb: 96 })).toEqual({ kind: 'custom', vcpu: 12, ramGb: 96 });
+    expect(storedComputeSpec({ kind: 'gpu', vcpu: 8, ramGb: 32, gpuCount: 2 })).toEqual({ kind: 'gpu', vcpu: 8, ramGb: 32, gpuCount: 2 });
+  });
+  it('reads a preset name as the size the website runs it as', () => {
+    expect(storedComputeSpec({ kind: 'profile', profile: 'medium' })).toEqual({ kind: 'custom', vcpu: 8, ramGb: 64 });
+    expect(storedComputeSpec({ kind: 'profile', profile: 'extreme' })).toEqual({ kind: 'custom', vcpu: 64, ramGb: 1024 });
+    expect(storedComputeSpec({ kind: 'profile', profile: 'gpu' })).toEqual({ kind: 'gpu', vcpu: GPU_BASE_VCPU, ramGb: GPU_BASE_RAM_GB });
+  });
+  it('reads nothing from anything else', () => {
+    for (const value of [null, 7, 'small', {}, { kind: 'profile', profile: 'huge' }, { kind: 'custom' }, { kind: 'gpu', vcpu: '8', ramGb: 32 }]) {
+      expect(storedComputeSpec(value)).toBeNull();
+    }
   });
 });
 

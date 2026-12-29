@@ -98,7 +98,8 @@ class MaxQuantNode(ProteomicsCommandNode):
         cls.require_valid_inputs(inputs)
         node_dir = outputs[0].parent
         staged_dir = node_dir / "inputs"
-        raw_files = [stage_file(path, "raw_files", staged_dir) for path in path_list(inputs["raw_files"])]
+        # MaxQuant writes its "combined" folder beside the raw files.
+        raw_files = [stage_file(path, "raw_files", node_dir) for path in path_list(inputs["raw_files"])]
         fasta = stage_file(inputs["fasta_db"], "fasta_db", staged_dir)
         template = require_file(inputs["mqpar_template"], "mqpar_template")
 
@@ -145,6 +146,10 @@ class MaxQuantNode(ProteomicsCommandNode):
         fasta_files.clear()
         fasta_files.append(fasta_info)
         _required_xml_child(root, "numThreads").text = str(inputs.get("threads", 4))
+        # A folder named by the template would move "combined" away from the planned outputs.
+        combined_folder = root.find("fixedCombinedFolder")
+        if combined_folder is not None:
+            combined_folder.text = None
 
         ET.indent(tree, space="\t")
         tree.write(outputs[2], encoding="utf-8", xml_declaration=True)

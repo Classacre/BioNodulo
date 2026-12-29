@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from bionodulo.execution.external_binary import env_with_binary
 
+import asyncio
 import os
 import re
 import shutil
@@ -236,11 +237,14 @@ class DoradoDemuxNode(DoradoCommandNode):
             native_dir = Path(temp_dir)
             kwargs["native_output_dir"] = str(native_dir)
             command = self.__class__.render_command(kwargs)
+            # Fetching the vendor tarball and putting it on PATH blocks, and this
+            # run() is awaited on the engine's own loop, so it waits in a thread.
+            env = await asyncio.to_thread(env_with_binary, self.__class__, self.__class__.ENV_VARS or None)
             result = await run_direct_argv(
                 command,
                 context=context,
                 cwd=node_out,
-                env=env_with_binary(self.__class__, self.__class__.ENV_VARS or None),
+                env=env,
                 stdout_path=node_out / "dorado.stdout.log",
                 stderr_path=node_out / "dorado.stderr.log",
             )

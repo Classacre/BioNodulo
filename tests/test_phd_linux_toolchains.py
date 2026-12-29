@@ -26,10 +26,10 @@ import pytest
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.registry import NodeRegistry
 
-pytestmark = pytest.mark.skipif(
+pytestmark = [pytest.mark.optin, pytest.mark.skipif(
     os.environ.get("BIONODULO_REAL_TOOLCHAINS") != "1",
     reason="explicit real scientific toolchain environment required",
-)
+)]
 
 
 def command(args, cwd):

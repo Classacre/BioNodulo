@@ -1,133 +1,52 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
-import type { InstallJobStatus, Workflow } from '../../types';
-import { apiGet, apiPost } from '../../api/client';
+// What the editor knows of installing a workflow's tools before any install
+// was asked for: whether one is under way, and the two ways to start one. The
+// install itself (the job, its progress message, how a lost job ends) is
+// environmentInstall.ts, loaded on the first install.
+
+import { atom, useAtomValue } from 'jotai';
+import i18n from '../../i18n';
 import { logError } from '../../state/logging';
+import { toast } from '../../state/notifications';
+import type { InstallJobStatus, Workflow } from '../../types';
 
-const INSTALL_PROGRESS_MESSAGE_KEYS: Record<string, string> = {
-  'Generating pixi.toml manifest...': 'resolveReport.installMessages.generatingManifest',
-  'Locking dependencies with pixi (this may take a moment)...': 'resolveReport.installMessages.lockingDependencies',
-  'Installing packages into environment...': 'resolveReport.installMessages.installingPackages',
-  'Installation cancelled': 'resolveReport.installMessages.installationCancelled',
-};
-
-/** Translate a raw install-progress message from the backend into a localized
- * string. Exported so both the banner and the auto-install toast render the
- * same human-readable progress text. */
-export function installProgressMessage(
-  message: string,
-  t: (key: string, values?: Record<string, unknown>) => string,
-): string {
-  const trimmed = message.trim();
-  if (!trimmed) return '';
-  const resolvedMatch = /^Resolved (\d+) packages for env (.+)$/.exec(trimmed);
-  if (resolvedMatch) {
-    return t('resolveReport.installMessages.resolvedPackages', {
-      count: Number(resolvedMatch[1]),
-      env: resolvedMatch[2],
-    });
-  }
-  const knownMessageKey = INSTALL_PROGRESS_MESSAGE_KEYS[trimmed];
-  if (knownMessageKey) return t(knownMessageKey);
-  const readyMatch = /^Environment (.+) ready with (\d+) packages$/.exec(trimmed);
-  if (readyMatch) {
-    return t('resolveReport.installMessages.environmentReady', {
-      env: readyMatch[1],
-      count: Number(readyMatch[2]),
-    });
-  }
-  return trimmed;
-}
-
-export interface UseDependencyInstall {
-  /** Start an environment install for the workflow and resolve once the job
-   * finishes. Resolves `true` on completion, `false` on failure/cancellation. */
-  install: (workflow: Workflow) => Promise<boolean>;
-  installing: boolean;
-  /** Latest job status (current_step, message, percent), or null when idle. */
+/** The environment install under way, if any: for which workflow, and its latest job status. */
+export interface EnvironmentInstall {
+  workflowId: string;
   status: InstallJobStatus | null;
-  step: string;
-  percent: number;
 }
 
-const POLL_INTERVAL_MS = 1500;
+export const environmentInstallAtom = atom<EnvironmentInstall | null>(null);
+
+/** The install code could not be loaded (the app was updated meanwhile, the connection dropped): nothing was installed. */
+function notLoaded(err: unknown, failedKey: string, values?: Record<string, string>): false {
+  logError('dependencies.install.load', err);
+  toast.error(i18n.t(failedKey, values));
+  return false;
+}
 
 /**
- * Encapsulates the "ensure workflow env" install flow: POST the job, poll its
- * status until it finishes, and surface live progress. Shared between the
- * MissingDependenciesBanner (manual install) and the Run auto-install path so
- * both drive the exact same backend interaction.
- *
- * @param onProgress optional callback fired on every status poll, useful for
- *   updating a progress toast.
+ * Installs the environment of `workflow` and resolves true once it is
+ * installed, false when the install failed, was cancelled or was lost. The
+ * wait also ends, false, when the person closes the progress message or
+ * `until` settles (Stop on the Run press that waits); the install goes on.
  */
-export function useDependencyInstall(onProgress?: (status: InstallJobStatus) => void): UseDependencyInstall {
-  const [installing, setInstalling] = useState(false);
-  const [status, setStatus] = useState<InstallJobStatus | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const statusPollErrorLoggedRef = useRef(false);
-  const onProgressRef = useRef(onProgress);
-  onProgressRef.current = onProgress;
+export function installWorkflowEnvironment(workflow: Workflow, until?: Promise<unknown>): Promise<boolean> {
+  return import('./environmentInstall').then(
+    install => install.installWorkflowEnvironment(workflow, until),
+    err => notLoaded(err, 'issues.install.environmentFailed'),
+  );
+}
 
-  const clearPoll = useCallback(() => {
-    if (pollRef.current) {
-      clearInterval(pollRef.current);
-      pollRef.current = null;
-    }
-  }, []);
+/** Installs a program this computer lacks (pixi); true once it is there. */
+export function installHostTool(tool: string): Promise<boolean> {
+  return import('./environmentInstall').then(
+    install => install.installHostTool(tool),
+    err => notLoaded(err, 'issues.install.toolFailed', { tool }),
+  );
+}
 
-  const install = useCallback((workflow: Workflow): Promise<boolean> => {
-    return new Promise<boolean>((resolve) => {
-      clearPoll();
-      setInstalling(true);
-      setStatus(null);
-
-      void (async () => {
-        let jobId: string | undefined;
-        try {
-          const data = await apiPost<{ job_id?: string }>('/manager/ensure-workflow-env', { workflow });
-          jobId = data.job_id;
-        } catch (err) {
-          logError('dependencies.install.start', err);
-          setInstalling(false);
-          resolve(false);
-          return;
-        }
-        if (!jobId) {
-          // No job means the env is already satisfied / nothing to install.
-          setInstalling(false);
-          resolve(true);
-          return;
-        }
-        statusPollErrorLoggedRef.current = false;
-        pollRef.current = setInterval(async () => {
-          try {
-            const next = await apiGet<InstallJobStatus>(`/manager/status/${jobId}`);
-            setStatus(next);
-            onProgressRef.current?.(next);
-            if (next.status === 'completed' || next.status === 'failed' || next.status === 'cancelled') {
-              clearPoll();
-              setInstalling(false);
-              resolve(next.status === 'completed');
-            }
-          } catch (err) {
-            if (!statusPollErrorLoggedRef.current) {
-              logError('dependencies.install.status', err);
-              statusPollErrorLoggedRef.current = true;
-            }
-            /* ignore transient poll errors */
-          }
-        }, POLL_INTERVAL_MS);
-      })();
-    });
-  }, [clearPoll]);
-
-  useEffect(() => () => clearPoll(), [clearPoll]);
-
-  return {
-    install,
-    installing,
-    status,
-    step: status?.current_step ?? '',
-    percent: typeof status?.percent === 'number' ? status.percent : 0,
-  };
+/** The environment install of this workflow while it runs, else null. */
+export function useEnvironmentInstall(workflowId: string | undefined): EnvironmentInstall | null {
+  const install = useAtomValue(environmentInstallAtom);
+  return install && install.workflowId === (workflowId ?? '') ? install : null;
 }

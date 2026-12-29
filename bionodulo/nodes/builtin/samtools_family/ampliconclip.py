@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
+
 from .adapter import (
     SamtoolsCommandNode,
     GALAXY_ALIAS,
@@ -34,6 +36,7 @@ class SamtoolsAmpliconclipNode(SamtoolsCommandNode):
     CITATION_URLS = SAMTOOLS_GALAXY_CITATION_URLS
     CITATION_TEXT = SAMTOOLS_GALAXY_CITATION_TEXT
     VERSION = "1.23.1"
+    CACHE_VERSION = "1.23.1-pipefail"
     SHELL = True
     OUTPUT_FILENAMES = ("clipped.bam", "primer_counts.bedgraph")
     UPSTREAM_MANPAGE = "doc/samtools-ampliconclip.1"
@@ -50,6 +53,10 @@ class SamtoolsAmpliconclipNode(SamtoolsCommandNode):
         addthreads = str(_additional_threads(inputs))
         primer_counts = output / cls.OUTPUT_FILENAMES[1]
         cmd = [
+            "set",
+            "-o",
+            "pipefail",
+            "&&",
             "samtools",
             "ampliconclip",
             "--hard-clip" if inputs.get("hard_clip") else "--soft-clip",
@@ -58,7 +65,7 @@ class SamtoolsAmpliconclipNode(SamtoolsCommandNode):
             cmd.append("--no-PG")
         _add_if_value(cmd, "--fail-len", inputs.get("min_length"))
         cmd.extend(["--tolerance", str(inputs.get("tolerance", 5))])
-        if inputs.get("strand") and not inputs.get("both_ends"):
+        if inputs.get("strand"):
             cmd.append("--strand")
         cmd.extend(["-b", str(inputs.get("input_bed", "")), "-u"])
         if inputs.get("both_ends"):
@@ -91,7 +98,7 @@ class SamtoolsAmpliconclipNode(SamtoolsCommandNode):
                 "samtools",
                 "sort",
                 "-@",
-                addthreads,
+                sort_threads(addthreads),
                 "-m",
                 _sort_memory(inputs),
                 "-T",
@@ -103,19 +110,13 @@ class SamtoolsAmpliconclipNode(SamtoolsCommandNode):
         return cmd
 
     @classmethod
-    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        validation = super().VALIDATE_INPUTS(inputs)
-        if validation is not True:
-            return validation
-        if inputs.get("strand") and inputs.get("both_ends"):
-            return "strand cannot be combined with both_ends; samtools ampliconclip ignores --strand in that mode"
-        return True
-
-    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "input_bed": ("BED", {"description": "BED file defining primer or amplicon intervals"}),
+                "input_bed": (
+                    "BED",
+                    {"description": "BED file of primer intervals to clip from read ends (not whole amplicons)"},
+                ),
                 "input_bam": ("BAM", {"description": "BAM file to clip"}),
                 "threads": ("INT", {"default": 1, "min": 1, "max": 64, "display": "slider"}),
             },
@@ -147,7 +148,12 @@ class SamtoolsAmpliconclipNode(SamtoolsCommandNode):
                 "tolerance": ("INT", {"default": 5, "min": 0, "description": "Primer match tolerance in bases"}),
                 "memory_mb": (
                     "INT",
-                    {"default": 768, "min": 1, "description": "Memory per sort thread in MB", "advanced": True},
+                    {
+                        "default": 768,
+                        "min": 1,
+                        "description": "Memory budget per thread in MB; samtools sort gets 75% of it, on at most 16 threads",
+                        "advanced": True,
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},

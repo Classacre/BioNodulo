@@ -9,21 +9,11 @@ from typing import Any
 import pytest
 
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import builtin_node_class
 
 
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
-
-
-def test_http_request_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    info = registry.object_info()
+def test_http_request_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["http_request"]["display_name"] == "HTTP Request"
     assert info["http_request"]["category"] == "api"
@@ -32,11 +22,8 @@ def test_http_request_is_registered_for_frontend_discovery() -> None:
     assert "rate_limit_per_second" in info["http_request"]["input"]["optional"]
 
 
-def test_http_request_exposes_conditional_input_visibility_metadata() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    optional = registry.object_info()["http_request"]["input"]["optional"]
+def test_http_request_exposes_conditional_input_visibility_metadata(builtin_registry: NodeRegistry) -> None:
+    optional = builtin_registry.object_info()["http_request"]["input"]["optional"]
 
     assert optional["body"][1]["displayOptions"] == {
         "show": {"body_format": ["json", "text", "form"]},
@@ -57,7 +44,7 @@ async def test_http_request_posts_json_and_writes_response_outputs(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("http_request")
+    node_class = builtin_node_class("http_request")
     module = importlib.import_module(node_class.__module__)
     calls: list[dict[str, Any]] = []
 
@@ -85,7 +72,7 @@ async def test_http_request_posts_json_and_writes_response_outputs(
         body_format="json",
         body='{"gene": "TP53"}',
         auth_mode="bearer",
-        bearer_token="",
+        bearer_token="credential://http_bearer_token",
         output_name="gene-response",
         context=context,
     )
@@ -117,6 +104,7 @@ async def test_http_request_posts_json_and_writes_response_outputs(
             "data": None,
             "timeout": 30.0,
             "follow_redirects": True,
+            "retries": 1,
         }
     ]
 
@@ -126,7 +114,7 @@ async def test_http_request_resolves_bearer_token_credential_reference(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("http_request")
+    node_class = builtin_node_class("http_request")
     module = importlib.import_module(node_class.__module__)
     calls: list[dict[str, Any]] = []
 
@@ -163,7 +151,7 @@ async def test_http_request_resolves_bearer_token_credential_reference(
 async def test_http_request_passes_cache_and_rate_limit_options_to_shared_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    node_class = _node_class("http_request")
+    node_class = builtin_node_class("http_request")
     module = importlib.import_module(node_class.__module__)
     calls: list[dict[str, Any]] = []
 
@@ -223,7 +211,7 @@ async def test_http_request_reuses_cache_and_parses_redirect_boolean_strictly(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("http_request")
+    node_class = builtin_node_class("http_request")
     module = importlib.import_module(node_class.__module__)
     calls: list[dict[str, Any]] = []
 
@@ -260,7 +248,7 @@ async def test_http_request_redacts_credentials_from_metadata_url(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("http_request")
+    node_class = builtin_node_class("http_request")
     module = importlib.import_module(node_class.__module__)
 
     class FakeResponse:
@@ -292,3 +280,94 @@ async def test_http_request_redacts_credentials_from_metadata_url(
     assert "password" not in metadata_url
     assert "secret" not in metadata_url
     assert "token=token" not in metadata_url
+
+
+async def _sent(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **inputs: Any) -> dict[str, Any]:
+    """What the node hands to its request, for these inputs."""
+    node_class = builtin_node_class("http_request")
+    module = importlib.import_module(node_class.__module__)
+    calls: list[dict[str, Any]] = []
+
+    async def fake_request(**kwargs: Any) -> Any:
+        calls.append(kwargs)
+        return SimpleNamespace(status_code=200, headers={}, content=b"ok", text="ok", url=kwargs["url"])
+
+    monkeypatch.setattr(module, "_request", fake_request)
+    await node_class().run(context=SimpleNamespace(node_dir=tmp_path), **inputs)
+    return calls[0]
+
+
+@pytest.mark.asyncio
+async def test_http_request_adds_query_params_to_the_query_of_the_url(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sent = await _sent(
+        monkeypatch,
+        tmp_path,
+        url="https://api.example.test/search?q=brca1&format=json",
+        query_params='{"format": "tsv", "size": 5}',
+    )
+
+    assert sent["url"] == "https://api.example.test/search?q=brca1&format=tsv&size=5"
+    assert sent["params"] == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "once"), [("POST", True), ("PATCH", True), ("GET", False), ("PUT", False)])
+async def test_http_request_sends_a_change_that_must_not_repeat_once(
+    method: str, once: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sent = await _sent(monkeypatch, tmp_path, url="https://api.example.test/genes", method=method)
+
+    assert (sent.get("retries") == 1) is once
+
+
+@pytest.mark.asyncio
+async def test_http_request_steps_share_the_rate_limit_of_a_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = importlib.import_module(builtin_node_class("http_request").__module__)
+    limiters: list[Any] = []
+
+    class FakeClient:
+        def __init__(self, **kwargs: Any) -> None:
+            limiters.append(kwargs["rate_limiter"])
+
+        async def request(self, *_args: Any, **_kwargs: Any) -> None:
+            return None
+
+    monkeypatch.setattr(module, "APIHttpClient", FakeClient)
+    for url in ("https://a.example.test/1", "https://a.example.test/2", "https://b.example.test/1"):
+        await module._request(
+            method="GET", url=url, params={}, headers={}, json_body=None, data=None,
+            timeout=10, follow_redirects=True, rate_limit_per_second=2,
+        )
+
+    assert limiters[0] is limiters[1]
+    assert limiters[2] is not limiters[0]
+
+
+def test_http_request_keeps_the_limiters_of_the_hosts_called_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A loop over many addresses must not keep a limiter for each of them as long as the app runs."""
+    module = importlib.import_module(builtin_node_class("http_request").__module__)
+    monkeypatch.setattr(module, "HTTP_RATE_LIMITERS", type(module.HTTP_RATE_LIMITERS)())
+    room = module.MAX_HTTP_RATE_LIMITERS
+    assert 0 < room <= 10_000
+
+    def limiter(host: int) -> Any:
+        return module._rate_limiter(f"https://host-{host}.example.test/x", 2.0)
+
+    limiters = [limiter(host) for host in range(room)]
+    assert len(set(map(id, limiters))) == len(module.HTTP_RATE_LIMITERS) == room
+    # The first host is called again, so the second is now the one used longest ago.
+    assert limiter(0) is limiters[0]
+    newest = limiter(room)
+
+    assert len(module.HTTP_RATE_LIMITERS) == room
+    assert limiter(room) is newest
+    assert limiter(0) is limiters[0]
+    assert limiter(2) is limiters[2]
+    assert limiter(1) is not limiters[1]
+
+    for host in range(room, 3 * room):
+        limiter(host)
+        assert len(module.HTTP_RATE_LIMITERS) == room
+        assert limiter(0) is limiters[0]

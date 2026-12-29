@@ -14,6 +14,7 @@ from bionodulo.nodes.builtin.long_read_family import (
     MedakaConsensusNode,
     MedakaNode,
 )
+from tests.support.paths import posix
 
 
 def test_pinned_authorities_outputs() -> None:
@@ -30,7 +31,8 @@ def test_pinned_authorities_outputs() -> None:
 
     assert MedakaConsensusNode.GIT_COMMIT == "03b58482ca38088790edfa4b196f8bf619f83c05"
     assert MedakaConsensusNode.PACKAGE_CONSTRAINT == "medaka = 2.0.1"
-    assert MedakaConsensusNode.REQUIRED_CONDA_PACKAGES == ["medaka"]
+    assert MedakaConsensusNode.REQUIRED_CONDA_PACKAGES == ["medaka", "setuptools"]
+    assert MedakaConsensusNode.CONDA_PACKAGE_CONSTRAINTS == {"medaka": "2.0.1", "setuptools": "80.10.2"}
 
 
 def test_dorado_correct_renders_fasta_correction_without_model_downloads() -> None:
@@ -91,7 +93,7 @@ def test_dorado_correct_validation_matches_normal_correction_mode() -> None:
     )
     assert (
         DoradoCorrectNode.VALIDATE_INPUTS({"reads": "reads.fastq", "model": "/models/herro", "index_size": "lots"})
-        == "Input 'index_size' must be an integer optionally followed by a size suffix"
+        == "index_size 'lots' is not a size Dorado reads: write a whole number with K, M or G, such as 8G"
     )
 
 
@@ -124,7 +126,7 @@ async def test_dorado_correct_captures_source_native_fasta_stdout(tmp_path: Path
 
 
 def test_dorado_duplex_renders_explicit_simplex_stereo_and_sidecar_mode() -> None:
-    command = DoradoDuplexNode.render_command(
+    command = posix(DoradoDuplexNode.render_command(
         {
             "pod5_dir": "/data/pod5",
             "model": "/models/simplex",
@@ -143,7 +145,7 @@ def test_dorado_duplex_renders_explicit_simplex_stereo_and_sidecar_mode() -> Non
             "overlap": 600,
             "output": "/tmp/run/dorado_duplex",
         }
-    )
+    ))
 
     assert command == [
         "dorado",
@@ -243,7 +245,7 @@ def test_medaka_consensus_uses_explicit_model_and_source_native_output() -> None
         {
             "reads": "reads.fastq.gz",
             "draft": "draft.fasta",
-            "model": "models/r1041_model.hdf",
+            "model": "models/r1041_model.hdf5",
             "threads": 8,
             "batch_size": 64,
             "no_fillgaps": True,
@@ -262,7 +264,7 @@ def test_medaka_consensus_uses_explicit_model_and_source_native_output() -> None
         "-o",
         "/tmp/run/medaka_consensus",
         "-m",
-        "models/r1041_model.hdf",
+        "models/r1041_model.hdf5",
         "-t",
         "8",
         "-b",
@@ -315,7 +317,7 @@ async def test_medaka_consensus_checks_the_documented_consensus_fasta(tmp_path: 
         output_dir=tmp_path,
         reads="reads.fastq",
         draft="draft.fasta",
-        model="model.hdf",
+        model="model.hdf5",
     )
 
     expected = tmp_path / "medaka_consensus" / "consensus.fasta"

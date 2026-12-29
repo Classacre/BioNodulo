@@ -1,14 +1,15 @@
 """Permission checker for collaborative editing rooms.
 
-Implements a simple in-memory + JSON-file persistence model for MVP.
-All operations are async-safe because the data is protected by the
-event-loop's single-thread semantics.
+Roles live in the ``CollabStore`` shares table, cached in memory and mirrored
+to a JSON file. All operations are async-safe because the data is protected
+by the event-loop's single-thread semantics.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -49,8 +50,8 @@ _ROLE_ACTIONS = {
 class PermissionChecker:
     """Check and manage collaboration permissions for workflows.
 
-    For MVP permissions are stored in-memory with periodic JSON backup.
-    The ``CollabStore`` SQLite backend is used for durable shares.
+    Roles are cached in memory and mirrored to a JSON file; the
+    ``CollabStore`` SQLite backend holds the durable shares.
     """
 
     def __init__(
@@ -68,6 +69,8 @@ class PermissionChecker:
                 self._cache = raw.get("permissions", {})
             except (json.JSONDecodeError, OSError) as exc:
                 logger.warning("Could not load permission cache: %s", exc)
+        if store is not None and self._cache:
+            self._drop_roles_without_share()
         for workflow_id, users in self._cache.items():
             for user_id, role in users.items():
                 self._sync_role(workflow_id, user_id, role)
@@ -112,8 +115,9 @@ class PermissionChecker:
             self._sync_role(workflow_id, user_id, db_role)
             return db_role
 
-        # 3. Default: first user to touch a workflow becomes owner
-        #    (MVP heuristic — no real auth system yet)
+        # 3. No role. Reading a role never grants one: ownership comes only
+        #    from ensure_owner (a host starting a room for a workflow nobody
+        #    owns yet, or a visitor of an open room).
         return None
 
     def ensure_owner(self, workflow_id: str, user_id: str) -> None:
@@ -126,6 +130,7 @@ class PermissionChecker:
                 user_id=user_id,
                 role="owner",
                 invited_by=user_id,
+                given_role="owner",
             )
             self._store.add_share(share)
             self._cache.setdefault(workflow_id, {})[user_id] = "owner"
@@ -142,15 +147,27 @@ class PermissionChecker:
         user_id: str,
         role: str,
         invited_by: str = "",
+        *,
+        by_link: bool = False,
     ) -> WorkflowShare:
-        """Grant a role to a user on a workflow."""
+        """Grant a role to a user on a workflow.
+
+        A role that came with a link (``by_link``) ends with the session
+        (``end_link_roles``), also when the host changed it meanwhile; one given
+        to a person by name stays.
+        """
         if role not in _ROLE_RANK:
             raise ValueError(f"Invalid role: {role}")
+        before = next((s for s in self._store.list_shares(workflow_id) if s.user_id == user_id), None)
+        given = before.given_role if before is not None else None
+        if not by_link and (before is None or given is not None):
+            given = role
         share = WorkflowShare(
             workflow_id=workflow_id,
             user_id=user_id,
             role=role,
             invited_by=invited_by,
+            given_role=given,
         )
         self._store.add_share(share)
         self._cache.setdefault(workflow_id, {})[user_id] = role
@@ -170,6 +187,19 @@ class PermissionChecker:
         self._persist_cache()
         return True
 
+    def end_link_roles(self, workflow_id: str, but: Collection[str] = ()) -> None:
+        """Take back every role that came from a link, except from the people in ``but``.
+
+        Who was given a role by name goes back to that one.
+        """
+        for share in self._store.list_shares(workflow_id):
+            if share.user_id in but or share.role == share.given_role:
+                continue
+            if share.given_role is None:
+                self.revoke(workflow_id, share.user_id)
+            else:
+                self.grant(workflow_id, share.user_id, share.given_role, share.invited_by)
+
     def list_users(self, workflow_id: str) -> list[dict[str, Any]]:
         """Return all users and roles for a workflow."""
         shares = self._store.list_shares(workflow_id)
@@ -178,6 +208,26 @@ class PermissionChecker:
     # ------------------------------------------------------------------
     # Persistence helpers
     # ------------------------------------------------------------------
+
+    def _drop_roles_without_share(self) -> None:
+        """Make the durable share store authoritative over the fallback file.
+
+        Every grant writes a share row, so a cached role without one is a
+        revoked share: older versions deleted the row before revoking and left
+        the role behind in the file.
+        """
+        reconciled: dict[str, dict[str, str]] = {}
+        changed = False
+        for workflow_id, users in self._cache.items():
+            for user_id, role in users.items():
+                stored = self._store.get_user_role(workflow_id, user_id)
+                if stored:
+                    reconciled.setdefault(workflow_id, {})[user_id] = stored
+                if stored != role:
+                    changed = True
+        self._cache = reconciled
+        if changed:
+            self._persist_cache()
 
     def _persist_cache(self) -> None:
         if self._fallback_file is None:

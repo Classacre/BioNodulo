@@ -157,6 +157,9 @@ These are worth recording because each produced plausible-looking but wrong node
     the program has no other output; otherwise the report is the contract and the
     plot is still requested (so EMBOSS does not fall back to an interactive device
     and hang) without being required.
+    Superseded: a plot beside another output is now returned too, as the last
+    output, and `REQUIRED_OUTPUT_PATHS` leaves it out, so a page that the settings
+    switch off still does not decide the run.
 
 ## 6. Registration
 

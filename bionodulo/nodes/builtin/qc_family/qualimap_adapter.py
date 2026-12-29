@@ -123,7 +123,7 @@ class QualiMapNode(CommandNode):
             },
             "optional": {
                 "feature_file": (
-                    ("GFF_GTF", "BED"),
+                    "GFF_GTF,BED",
                     {
                         "description": "Uncompressed GFF, GTF, or BED regions of interest",
                         "advanced": True,

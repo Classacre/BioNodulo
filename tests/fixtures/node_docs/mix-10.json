@@ -1,0 +1,842 @@
+[
+  {
+    "finding": "N1135",
+    "node": "bmtagger",
+    "why": "The output held only the reads that matched the host; every other read was thrown away.",
+    "source": "https://ftp.ncbi.nlm.nih.gov/pub/agarwala/bmtagger/bmtagger.sh",
+    "inputs": {
+      "reads": "/data/reads.fastq",
+      "reference": "/db/host"
+    },
+    "has": [
+      "extract_fullseq host_ids -remove -fastq -single forward"
+    ],
+    "lacks": [
+      "-keep"
+    ]
+  },
+  {
+    "finding": "N1135",
+    "node": "bmtagger",
+    "why": "Both mate files kept only the host reads.",
+    "source": "https://ftp.ncbi.nlm.nih.gov/pub/agarwala/bmtagger/bmtagger.sh",
+    "inputs": {
+      "reads": "/data/reads.fastq",
+      "reference": "/db/host",
+      "sequence_type": "paired",
+      "reads_reverse": "/data/reads2.fastq"
+    },
+    "has": [
+      "extract_fullseq host_ids -remove -fastq -mate1 forward",
+      "extract_fullseq host_ids -remove -fastq -mate2 reverse"
+    ],
+    "lacks": [
+      "-keep"
+    ]
+  },
+  {
+    "finding": "N1136",
+    "node": "bmtagger",
+    "why": "FASTA reads were cut apart as if every fourth line were a FASTQ header.",
+    "source": "https://ftp.ncbi.nlm.nih.gov/pub/agarwala/bmtagger/bmtagger.sh",
+    "inputs": {
+      "reads": "/data/reads.fasta",
+      "reference": "/db/host"
+    },
+    "has": [
+      "-q 0",
+      "extract_fullseq host_ids -remove -fasta -single forward"
+    ],
+    "lacks": [
+      "-fastq"
+    ],
+    "files": [
+      "out_single.fasta"
+    ]
+  },
+  {
+    "finding": "N1136",
+    "node": "bmtagger",
+    "why": "Gzipped FASTA reads came out under a FASTQ name.",
+    "source": "https://ftp.ncbi.nlm.nih.gov/pub/agarwala/bmtagger/bmtagger.sh",
+    "inputs": {
+      "reads": "/data/reads.fa.gz",
+      "reference": "/db/host"
+    },
+    "has": [
+      "-fasta -single forward | gzip -c"
+    ],
+    "files": [
+      "out_single.fasta.gz"
+    ]
+  },
+  {
+    "finding": "N1138",
+    "node": "est_abundance",
+    "why": "The Kraken-style report was written to the run folder, so the step failed for a missing file.",
+    "source": "https://raw.githubusercontent.com/jenniferlu717/Bracken/v3.1/src/est_abundance.py",
+    "inputs": {
+      "input": "/data/kraken.report",
+      "kmer_distr": "/db/database100mers.kmer_distrib",
+      "out_report": true
+    },
+    "has": [
+      "/run/est_abundance/kraken_report.tsv"
+    ],
+    "lacks": [
+      "bracken.report"
+    ],
+    "files": [
+      "report.tsv",
+      "kraken_report.tsv"
+    ]
+  },
+  {
+    "finding": "N1138",
+    "node": "est_abundance",
+    "why": "Without the option the report landed beside other steps in the run folder.",
+    "source": "https://raw.githubusercontent.com/jenniferlu717/Bracken/v3.1/src/est_abundance.py",
+    "inputs": {
+      "input": "/data/kraken.report",
+      "kmer_distr": "/db/database100mers.kmer_distrib"
+    },
+    "has": [
+      "/run/est_abundance/kraken_report.tsv"
+    ],
+    "lacks": [
+      "bracken.report"
+    ],
+    "files": [
+      "report.tsv"
+    ]
+  },
+  {
+    "finding": "N1141",
+    "node": "gtdbtk_classify_wf",
+    "why": "classify_wf has no --skip_ani_screen, so every default run stopped at once.",
+    "source": "https://raw.githubusercontent.com/Ecogenomics/GTDBTk/2.7.2/gtdbtk/cli.py",
+    "inputs": {
+      "input": [
+        "/data/g1.fna.gz"
+      ],
+      "gtdbtk_data_path": "/db/gtdbtk"
+    },
+    "has": [
+      "gtdbtk classify_wf"
+    ],
+    "lacks": [
+      "--skip_ani_screen"
+    ]
+  },
+  {
+    "finding": "N1141",
+    "node": "gtdbtk_classify_wf",
+    "why": "A saved workflow holds skip_ani_screen true; it must not reach the tool.",
+    "source": "https://raw.githubusercontent.com/Ecogenomics/GTDBTk/2.7.2/gtdbtk/cli.py",
+    "inputs": {
+      "input": [
+        "/data/g1.fna.gz"
+      ],
+      "gtdbtk_data_path": "/db/gtdbtk",
+      "skip_ani_screen": true
+    },
+    "has": [
+      "gtdbtk classify_wf"
+    ],
+    "lacks": [
+      "--skip_ani_screen"
+    ]
+  },
+  {
+    "finding": "N1142",
+    "node": "gtdbtk_classify_wf",
+    "why": "A plain FASTA file was linked under a .gz name and could not be opened.",
+    "source": "https://raw.githubusercontent.com/Ecogenomics/GTDBTk/2.7.2/gtdbtk/main.py",
+    "inputs": {
+      "input": [
+        "/data/contigs.fasta",
+        "/data/g2.fna.gz"
+      ],
+      "gtdbtk_data_path": "/db/gtdbtk"
+    },
+    "has": [
+      "/input_dir/contigs.fasta.fna",
+      "/input_dir/g2.fna.gz",
+      "--batchfile"
+    ],
+    "lacks": [
+      "contigs.fasta.fna.gz",
+      "--genome_dir"
+    ]
+  },
+  {
+    "finding": "N1143",
+    "node": "gtdbtk_classify_wf",
+    "why": "Two genomes with the same file name overwrote each other's link.",
+    "source": "https://raw.githubusercontent.com/Ecogenomics/GTDBTk/2.7.2/gtdbtk/main.py",
+    "inputs": {
+      "input": [
+        "/a/contigs.fasta",
+        "/b/contigs.fasta"
+      ],
+      "gtdbtk_data_path": "/db/gtdbtk"
+    },
+    "has": [
+      "ln -sf /a/contigs.fasta ",
+      "ln -sf /b/contigs.fasta ",
+      "/input_dir/contigs.fasta.fna",
+      "/input_dir/contigs.fasta_2.fna"
+    ],
+    "lacks": [
+      "/input_dir/contigs.fasta.fna.gz"
+    ]
+  },
+  {
+    "finding": "N1144",
+    "node": "gtdbtk_classify_wf",
+    "why": "The node asked for an alignment fraction of 0.65; the tool's default is 0.5.",
+    "source": "https://raw.githubusercontent.com/Ecogenomics/GTDBTk/2.7.2/gtdbtk/config/common.py",
+    "inputs": {
+      "input": [
+        "/data/g1.fna.gz"
+      ],
+      "gtdbtk_data_path": "/db/gtdbtk"
+    },
+    "has": [
+      "--min_af 0.5"
+    ],
+    "lacks": [
+      "--min_af 0.65"
+    ]
+  },
+  {
+    "finding": "N1146",
+    "node": "magicblast",
+    "why": "--taxids is an unknown argument to the BLAST parser.",
+    "source": "https://raw.githubusercontent.com/ncbi/ncbi-cxx-toolkit-public/master/src/algo/blast/blastinput/blast_args.cpp",
+    "inputs": {
+      "query": "/data/reads.fasta",
+      "db_opts_selector": "db",
+      "database": "/db/nt",
+      "taxids": "9606"
+    },
+    "has": [
+      "-taxids 9606"
+    ],
+    "lacks": [
+      "--taxids"
+    ]
+  },
+  {
+    "finding": "N1146",
+    "node": "magicblast",
+    "why": "--negative_taxids is an unknown argument to the BLAST parser.",
+    "source": "https://raw.githubusercontent.com/ncbi/ncbi-cxx-toolkit-public/master/src/algo/blast/blastinput/blast_args.cpp",
+    "inputs": {
+      "query": "/data/reads.fasta",
+      "db_opts_selector": "db",
+      "database": "/db/nt",
+      "negative_taxids": "9606"
+    },
+    "has": [
+      "-negative_taxids 9606"
+    ],
+    "lacks": [
+      "--negative_taxids"
+    ]
+  },
+  {
+    "finding": "N1147",
+    "node": "magicblast",
+    "why": "A gap extension of 0 makes gaps free; the tool's default is 4.",
+    "source": "https://raw.githubusercontent.com/ncbi/ncbi-cxx-toolkit-public/master/src/algo/blast/blastinput/magicblast_args.cpp",
+    "inputs": {
+      "query": "/data/reads.fasta",
+      "db_opts_selector": "db",
+      "database": "/db/nt"
+    },
+    "has": [
+      "-gapopen 0 -gapextend 4"
+    ]
+  },
+  {
+    "finding": "N1148",
+    "node": "magicblast",
+    "why": "The explicit splice and limit_lookup values undid the transcriptome setting.",
+    "source": "https://ncbi.github.io/magicblast/cook/rnavsdna.html",
+    "inputs": {
+      "query": "/data/reads.fasta",
+      "db_opts_selector": "db",
+      "database": "/db/nt",
+      "reftype": "transcriptome"
+    },
+    "has": [
+      "-splice false",
+      "-limit_lookup false",
+      "-reftype transcriptome"
+    ],
+    "lacks": [
+      "-splice true",
+      "-limit_lookup true"
+    ]
+  },
+  {
+    "finding": "N1149",
+    "node": "magicblast",
+    "why": "The restriction lists exclude one another.",
+    "source": "https://raw.githubusercontent.com/ncbi/ncbi-cxx-toolkit-public/master/src/algo/blast/blastinput/blast_args.cpp",
+    "inputs": {
+      "query": "/data/reads.fasta",
+      "db_opts_selector": "db",
+      "database": "/db/nt",
+      "gilist": "/data/in.gi",
+      "taxids": "9606"
+    },
+    "refuses": "gilist and taxids"
+  },
+  {
+    "finding": "N1149",
+    "node": "magicblast",
+    "why": "A restriction list applies to a database search, not to a subject file.",
+    "source": "https://raw.githubusercontent.com/ncbi/ncbi-cxx-toolkit-public/master/src/algo/blast/blastinput/blast_args.cpp",
+    "inputs": {
+      "query": "/data/reads.fasta",
+      "db_opts_selector": "file",
+      "subject": "/data/ref.fasta",
+      "gilist": "/data/in.gi"
+    },
+    "refuses": "db_opts_selector"
+  },
+  {
+    "finding": "N1150",
+    "node": "magicblast",
+    "why": "Only 2 to 255 is allowed.",
+    "source": "https://raw.githubusercontent.com/ncbi/ncbi-cxx-toolkit-public/master/src/algo/blast/blastinput/blast_args.cpp",
+    "inputs": {
+      "query": "/data/reads.fasta",
+      "db_opts_selector": "db",
+      "database": "/db/nt",
+      "max_db_word_count": 0
+    },
+    "refuses": "from 2 to 255"
+  },
+  {
+    "finding": "N1150",
+    "node": "magicblast",
+    "why": "Only 2 to 255 is allowed.",
+    "source": "https://raw.githubusercontent.com/ncbi/ncbi-cxx-toolkit-public/master/src/algo/blast/blastinput/blast_args.cpp",
+    "inputs": {
+      "query": "/data/reads.fasta",
+      "db_opts_selector": "db",
+      "database": "/db/nt",
+      "max_db_word_count": 256
+    },
+    "refuses": "from 2 to 255"
+  },
+  {
+    "finding": "N1152",
+    "node": "recentrifuge",
+    "why": "The results were written to the run folder but looked for in the node folder.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/rcf",
+    "inputs": {
+      "input_file": [
+        "/a/report.tsv"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "kraken"
+    },
+    "has": [
+      "/run/recentrifuge/output"
+    ],
+    "lacks": [
+      "-o output "
+    ]
+  },
+  {
+    "finding": "N1153",
+    "node": "recentrifuge",
+    "why": "--mintaxa 0 switched off the automatic mintaxa and --ctrlminscore 0 the inherited score.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/rcf",
+    "inputs": {
+      "input_file": [
+        "/a/report.tsv"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "kraken"
+    },
+    "has": [
+      "rcf -n"
+    ],
+    "lacks": [
+      "--mintaxa",
+      "--ctrlmintaxa",
+      "--minscore",
+      "--ctrlminscore"
+    ]
+  },
+  {
+    "finding": "N1153",
+    "node": "recentrifuge",
+    "why": "A saved workflow holds the old default 0 in all four.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/rcf",
+    "inputs": {
+      "input_file": [
+        "/a/report.tsv"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "kraken",
+      "mintaxa": 0,
+      "ctrlmintaxa": 0,
+      "minscore_value": 0,
+      "ctrlminscore": 0
+    },
+    "has": [
+      "rcf -n"
+    ],
+    "lacks": [
+      "--mintaxa",
+      "--ctrlmintaxa",
+      "--minscore",
+      "--ctrlminscore"
+    ]
+  },
+  {
+    "finding": "N1154",
+    "node": "recentrifuge",
+    "why": "LMAT reads only files whose name ends in .out; no link had that ending.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/recentrifuge/lmat.py",
+    "inputs": {
+      "input_file": [
+        "/a/one.txt",
+        "/a/two.txt"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "lmat"
+    },
+    "has": [
+      "input_dir/one_txt_output.out",
+      "-l input_dir/one_txt_output.out -l input_dir/two_txt_output.out"
+    ]
+  },
+  {
+    "finding": "N1155",
+    "node": "recentrifuge",
+    "why": "Two inputs with one file name made the second link fail.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/rcf",
+    "inputs": {
+      "input_file": [
+        "/a/report.tsv",
+        "/b/report.tsv"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "kraken"
+    },
+    "has": [
+      "ln -s /a/report.tsv input_dir/report_tsv.krk",
+      "ln -s /b/report.tsv input_dir/report_tsv_2.krk"
+    ]
+  },
+  {
+    "finding": "N1170",
+    "node": "recentrifuge",
+    "why": "A list of tax IDs went to the tool as one unknown ID.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/rcf",
+    "inputs": {
+      "input_file": [
+        "/a/report.tsv"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "kraken",
+      "exclude_taxa_name": "9606, 10090",
+      "include_taxa_name": "2,2157"
+    },
+    "has": [
+      "--exclude 9606 --exclude 10090",
+      "--include 2 --include 2157"
+    ],
+    "lacks": [
+      "9606,"
+    ]
+  },
+  {
+    "finding": "N1170",
+    "node": "recentrifuge",
+    "why": "A name is not a tax ID; the tool stops with a KeyError.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/rcf",
+    "inputs": {
+      "input_file": [
+        "/a/report.tsv"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "kraken",
+      "exclude_taxa_name": "human"
+    },
+    "refuses": "exclude_taxa_name"
+  },
+  {
+    "finding": "N1171",
+    "node": "recentrifuge",
+    "why": "--controls and --avoidcross exclude each other, also with 0 controls.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/rcf",
+    "inputs": {
+      "input_file": [
+        "/a/report.tsv"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "kraken",
+      "avoidcross": true
+    },
+    "has": [
+      "--avoidcross"
+    ],
+    "lacks": [
+      "--controls"
+    ]
+  },
+  {
+    "finding": "N1171",
+    "node": "recentrifuge",
+    "why": "Controls and avoidcross exclude each other.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/rcf",
+    "inputs": {
+      "input_file": [
+        "/a/report.tsv"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "kraken",
+      "avoidcross": true,
+      "controls": 1
+    },
+    "refuses": "avoidcross and controls"
+  },
+  {
+    "finding": "N1171",
+    "node": "recentrifuge",
+    "why": "A folder is read in order of name, so sample.out was taken as the control instead of the first file.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/recentrifuge/kraken.py",
+    "inputs": {
+      "input_file": [
+        "/a/zz_control.out",
+        "/a/sample.out"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "kraken",
+      "controls": 1
+    },
+    "has": [
+      "-k input_dir/zz_control_out.krk -k input_dir/sample_out.krk ",
+      "--controls 1"
+    ],
+    "lacks": [
+      "-k input_dir "
+    ]
+  },
+  {
+    "finding": "N1171",
+    "node": "recentrifuge",
+    "why": "A folder is read in order of name, so sample.out was taken as the control instead of the first file.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/recentrifuge/centrifuge.py",
+    "inputs": {
+      "input_file": [
+        "/a/zz_control.out",
+        "/a/sample.out"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "centrifuge",
+      "controls": 1
+    },
+    "has": [
+      "-f input_dir/zz_control_out.out -f input_dir/sample_out.out ",
+      "--controls 1"
+    ],
+    "lacks": [
+      "-f input_dir "
+    ]
+  },
+  {
+    "finding": "N1171",
+    "node": "recentrifuge",
+    "why": "A folder is read in order of name, so sample.out was taken as the control instead of the first file.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/recentrifuge/clark.py",
+    "inputs": {
+      "input_file": [
+        "/a/zz_control.out",
+        "/a/sample.out"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "clark",
+      "controls": 1
+    },
+    "has": [
+      "-r input_dir/zz_control_out.csv -r input_dir/sample_out.csv ",
+      "--controls 1"
+    ],
+    "lacks": [
+      "-r input_dir "
+    ]
+  },
+  {
+    "finding": "N1171",
+    "node": "recentrifuge",
+    "why": "A folder is read in order of name, so sample.out was taken as the control instead of the first file.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/recentrifuge/generic.py",
+    "inputs": {
+      "input_file": [
+        "/a/zz_control.out",
+        "/a/sample.out"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "generic",
+      "format": "TYP:csv,TID:1,LEN:3,SCO:6,UNC:0",
+      "controls": 1
+    },
+    "has": [
+      "-g input_dir/zz_control_out -g input_dir/sample_out ",
+      "--controls 1"
+    ],
+    "lacks": [
+      "-g input_dir "
+    ]
+  },
+  {
+    "finding": "N1159",
+    "node": "taxpasta",
+    "why": "standardise takes one profile.",
+    "source": "https://raw.githubusercontent.com/taxprofiler/taxpasta/0.7.0/src/taxpasta/infrastructure/cli/merge.py",
+    "inputs": {
+      "profiler": "kraken2",
+      "taxonomy": "/db/taxonomy",
+      "action": "standardise",
+      "infile": [
+        "/a.tsv",
+        "/b.tsv"
+      ]
+    },
+    "refuses": "standardise takes exactly one"
+  },
+  {
+    "finding": "N1159",
+    "node": "taxpasta",
+    "why": "merge needs two profiles or more.",
+    "source": "https://raw.githubusercontent.com/taxprofiler/taxpasta/0.7.0/src/taxpasta/infrastructure/cli/merge.py",
+    "inputs": {
+      "profiler": "kraken2",
+      "taxonomy": "/db/taxonomy",
+      "action": "merge",
+      "infile": [
+        "/a.tsv"
+      ]
+    },
+    "refuses": "merge needs two or more"
+  },
+  {
+    "finding": "N1173",
+    "node": "vsearch_chimera_detection",
+    "why": "vsearch 2.8.3 stops on this value.",
+    "source": "https://raw.githubusercontent.com/torognes/vsearch/v2.8.3/src/vsearch.cc",
+    "inputs": {
+      "detection_mode": "denovo",
+      "infile_denovo": "/data/a.fasta",
+      "xn": 1
+    },
+    "refuses": "xn must be above 1"
+  },
+  {
+    "finding": "N1173",
+    "node": "vsearch_chimera_detection",
+    "why": "vsearch 2.8.3 stops on this value.",
+    "source": "https://raw.githubusercontent.com/torognes/vsearch/v2.8.3/src/vsearch.cc",
+    "inputs": {
+      "detection_mode": "denovo",
+      "infile_denovo": "/data/a.fasta",
+      "dn": 0
+    },
+    "refuses": "dn must be above 0"
+  },
+  {
+    "finding": "N1173",
+    "node": "vsearch_chimera_detection",
+    "why": "vsearch 2.8.3 stops on this value.",
+    "source": "https://raw.githubusercontent.com/torognes/vsearch/v2.8.3/src/vsearch.cc",
+    "inputs": {
+      "detection_mode": "denovo",
+      "infile_denovo": "/data/a.fasta",
+      "mindiffs": 0
+    },
+    "refuses": "mindiffs must be above 0"
+  },
+  {
+    "finding": "N1173",
+    "node": "vsearch_chimera_detection",
+    "why": "vsearch 2.8.3 stops on this value.",
+    "source": "https://raw.githubusercontent.com/torognes/vsearch/v2.8.3/src/vsearch.cc",
+    "inputs": {
+      "detection_mode": "denovo",
+      "infile_denovo": "/data/a.fasta",
+      "mindiv": 0
+    },
+    "refuses": "mindiv must be above 0"
+  },
+  {
+    "finding": "N1173",
+    "node": "vsearch_chimera_detection",
+    "why": "vsearch 2.8.3 stops on this value.",
+    "source": "https://raw.githubusercontent.com/torognes/vsearch/v2.8.3/src/vsearch.cc",
+    "inputs": {
+      "detection_mode": "denovo",
+      "infile_denovo": "/data/a.fasta",
+      "minh": 0
+    },
+    "refuses": "minh must be above 0"
+  },
+  {
+    "finding": "N1161",
+    "node": "vsearch_cluster",
+    "why": "vsearch 2.8.3 ignores --cons_truncate.",
+    "source": "https://raw.githubusercontent.com/torognes/vsearch/v2.8.3/src/vsearch.cc",
+    "inputs": {
+      "sequences": "/data/a.fasta",
+      "cons_truncate": true
+    },
+    "has": [
+      "--cluster_fast"
+    ],
+    "lacks": [
+      "--cons_truncate"
+    ]
+  },
+  {
+    "finding": "N1162",
+    "node": "vsearch_search",
+    "why": "Filters and outputs were dropped without a word unless a second switch was set.",
+    "source": "https://raw.githubusercontent.com/torognes/vsearch/v2.8.3/src/vsearch.cc",
+    "inputs": {
+      "query": "/data/q.fasta",
+      "database": "/db/ref.fasta",
+      "query_cov": 0.9,
+      "maxaccepts": 10,
+      "uc": true,
+      "userfields_output_select": "yes",
+      "output_no_hits": true
+    },
+    "has": [
+      "--query_cov\n0.9",
+      "--maxaccepts\n10",
+      "--uc\n",
+      "--userout",
+      "--output_no_hits"
+    ],
+    "files": [
+      "matches.tsv",
+      "matches.uc",
+      "userfields.tsv"
+    ]
+  },
+  {
+    "finding": "N1165",
+    "node": "customize_metaphlan_database",
+    "why": "A genome without a GCA made the whole list look too short.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/metaphlan/customizemetadata.py",
+    "inputs": {
+      "operation": "add_marker",
+      "marker_sequences": "/data/m.fna",
+      "marker_metadata": "/data/m.json",
+      "new_marker_sequences": "/data/new.fna",
+      "marker_name": "m1",
+      "marker_length": 100,
+      "genome_lengths": [
+        1000,
+        2000
+      ],
+      "genbank_accessions": [
+        "",
+        "GCA_000000001"
+      ],
+      "customizemetadata_script": "{tmp}/customizemetadata.py",
+      "kingdom_names": [
+        "A",
+        "B"
+      ],
+      "kingdom_ids": [
+        1,
+        2
+      ],
+      "phylum_names": [
+        "A",
+        "B"
+      ],
+      "phylum_ids": [
+        1,
+        2
+      ],
+      "class_names": [
+        "A",
+        "B"
+      ],
+      "class_ids": [
+        1,
+        2
+      ],
+      "order_names": [
+        "A",
+        "B"
+      ],
+      "order_ids": [
+        1,
+        2
+      ],
+      "family_names": [
+        "A",
+        "B"
+      ],
+      "family_ids": [
+        1,
+        2
+      ],
+      "genus_names": [
+        "A",
+        "B"
+      ],
+      "genus_ids": [
+        1,
+        2
+      ],
+      "species_names": [
+        "A",
+        "B"
+      ],
+      "species_ids": [
+        1,
+        2
+      ],
+      "strain_names": [
+        "s1",
+        "s2"
+      ]
+    },
+    "make": {
+      "customizemetadata.py": "print()\n"
+    },
+    "has": [
+      "--gca '' --k_name",
+      "--gca GCA_000000001"
+    ]
+  },
+  {
+    "finding": "N1166",
+    "node": "customize_metaphlan_database",
+    "why": "Typed marker names were opened as a file path.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/metaphlan/customizemetadata.py",
+    "inputs": {
+      "operation": "keep_markers",
+      "marker_sequences": "/data/m.fna",
+      "marker_metadata": "/data/m.json",
+      "markers": "marker_a\nmarker_b",
+      "customizemetadata_script": "{tmp}/customizemetadata.py"
+    },
+    "make": {
+      "customizemetadata.py": "print()\n"
+    },
+    "refuses": "the path of a file"
+  }
+]

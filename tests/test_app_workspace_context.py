@@ -15,8 +15,8 @@ def test_lazy_collaboration_stores_use_the_apps_configured_workspace(tmp_path: P
     assert two.workspace_root == second
     assert Path(one.collab_store.db_path) == first / "collab.db"
     assert Path(two.collab_store.db_path) == second / "collab.db"
-    assert Path(one.template_manager.db_path) == first / "collab.db"
-    assert Path(two.template_manager.db_path) == second / "collab.db"
+    assert Path(one.audit_logger.db_path) == first / "audit.db"
+    assert Path(two.audit_logger.db_path) == second / "audit.db"
     assert not (tmp_path / "process-default").exists()
 
 

@@ -1,0 +1,697 @@
+[
+  {
+    "finding": "N1369",
+    "node": "anndata_export",
+    "why": "A sparse matrix of a file opened in backed mode is not a scipy matrix, so write_csvs could not turn it into a table and the export failed.",
+    "source": "https://raw.githubusercontent.com/scverse/anndata/0.11.4/src/anndata/_io/write.py",
+    "inputs": {
+      "input": "{tmp}/a.h5ad"
+    },
+    "make": {
+      "a.h5ad": "x"
+    },
+    "has": [
+      "ad.read_h5ad('{tmp}/a.h5ad')"
+    ],
+    "lacks": [
+      "backed="
+    ]
+  },
+  {
+    "finding": "N1370",
+    "node": "anndata_import",
+    "why": "The default delimiter was sent as a backslash and a t, not as a tab, so no tab-separated file could be read.",
+    "source": "https://raw.githubusercontent.com/scverse/anndata/0.11.4/src/anndata/_io/read.py",
+    "inputs": {
+      "adata_format": "tabular",
+      "input": "{tmp}/a.tsv"
+    },
+    "make": {
+      "a.tsv": "x\ty\n"
+    },
+    "files": [
+      "anndata.h5ad"
+    ],
+    "has": [
+      "delimiter='/t'"
+    ],
+    "lacks": [
+      "delimiter='//t'"
+    ]
+  },
+  {
+    "finding": "N1371",
+    "node": "anndata_import",
+    "why": "The default var_names 'Gene' belongs to loom files; read_10x_mtx takes only gene_symbols or gene_ids.",
+    "source": "https://raw.githubusercontent.com/scverse/scanpy/1.11.5/src/scanpy/readwrite.py",
+    "inputs": {
+      "adata_format": "mtx",
+      "tenx_use": "v3_10x",
+      "matrix": "{tmp}/m.mtx",
+      "features": "{tmp}/g.tsv",
+      "barcodes": "{tmp}/b.tsv"
+    },
+    "make": {
+      "m.mtx": "x",
+      "g.tsv": "x",
+      "b.tsv": "x"
+    },
+    "has": [
+      "var_names='gene_symbols'"
+    ],
+    "lacks": [
+      "var_names='Gene'"
+    ]
+  },
+  {
+    "finding": "N1371",
+    "node": "anndata_import",
+    "why": "The default var_names 'Gene' belongs to loom files; read_10x_mtx takes only gene_symbols or gene_ids.",
+    "source": "https://raw.githubusercontent.com/scverse/scanpy/1.11.5/src/scanpy/readwrite.py",
+    "inputs": {
+      "adata_format": "mtx",
+      "tenx_use": "legacy_10x",
+      "matrix": "{tmp}/m.mtx",
+      "genes": "{tmp}/g.tsv",
+      "barcodes": "{tmp}/b.tsv"
+    },
+    "make": {
+      "m.mtx": "x",
+      "g.tsv": "x",
+      "b.tsv": "x"
+    },
+    "has": [
+      "var_names='gene_symbols'"
+    ],
+    "lacks": [
+      "var_names='Gene'"
+    ]
+  },
+  {
+    "finding": "N1371",
+    "node": "anndata_import",
+    "why": "A name that read_10x_mtx does not know passed the check and stopped the run.",
+    "source": "https://raw.githubusercontent.com/scverse/scanpy/1.11.5/src/scanpy/readwrite.py",
+    "inputs": {
+      "adata_format": "mtx",
+      "tenx_use": "v3_10x",
+      "matrix": "{tmp}/m.mtx",
+      "features": "{tmp}/g.tsv",
+      "barcodes": "{tmp}/b.tsv",
+      "var_names": "symbol"
+    },
+    "make": {
+      "m.mtx": "x",
+      "g.tsv": "x",
+      "b.tsv": "x"
+    },
+    "refuses": "var_names is 'symbol'"
+  },
+  {
+    "finding": "N1373",
+    "node": "anndata_inspect",
+    "why": "With a sparse matrix every cell of the table held the text of the matrix object, because to_df does not read a backed sparse matrix.",
+    "source": "https://raw.githubusercontent.com/scverse/anndata/0.11.4/src/anndata/_core/anndata.py",
+    "inputs": {
+      "input": "{tmp}/a.h5ad",
+      "info": "X"
+    },
+    "make": {
+      "a.h5ad": "x"
+    },
+    "has": [
+      "adata.to_memory().to_df()"
+    ],
+    "lacks": [
+      "adata.to_df()"
+    ]
+  },
+  {
+    "finding": "N1374",
+    "node": "anndata_manipulate",
+    "why": "A join that is neither inner nor outer passed the check.",
+    "source": "https://raw.githubusercontent.com/scverse/anndata/0.11.4/src/anndata/_core/merge.py",
+    "inputs": {
+      "input": "{tmp}/a.h5ad",
+      "other_adatas": [
+        "{tmp}/b.h5ad"
+      ],
+      "join": "left"
+    },
+    "make": {
+      "a.h5ad": "x",
+      "b.h5ad": "x"
+    },
+    "refuses": "join is 'left'"
+  },
+  {
+    "finding": "N1367",
+    "node": "anndata2ri",
+    "why": "The node asked for a helper script that the Galaxy wrapper does not have; the wrapper holds the conversion in its own text.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/anndata2ri/anndata2ri.xml",
+    "inputs": {
+      "input_object": "{tmp}/a.rds",
+      "direction": "sce2anndata"
+    },
+    "make": {
+      "a.rds": "x"
+    },
+    "has": [
+      "ro.r('readRDS')('{tmp}/a.rds')",
+      "adata.write('outfile.h5ad', compression='gzip')"
+    ],
+    "files": [
+      "outfile.h5ad"
+    ]
+  },
+  {
+    "finding": "N1367",
+    "node": "anndata2ri",
+    "why": "The node asked for a helper script that the Galaxy wrapper does not have; the wrapper holds the conversion in its own text.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/anndata2ri/anndata2ri.xml",
+    "inputs": {
+      "input_object": "{tmp}/a.rds",
+      "direction": "anndata2sce"
+    },
+    "make": {
+      "a.rds": "x"
+    },
+    "has": [
+      "ad.read_h5ad('{tmp}/a.rds')",
+      "ro.r('saveRDS')(sce, 'outfile.rds')"
+    ],
+    "files": [
+      "outfile.rds"
+    ]
+  },
+  {
+    "finding": "N1378",
+    "node": "baredsc_1d",
+    "why": "The figure was renamed to 'baredSC', a name only Galaxy looks for, and folders that already exist were made again.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/baredsc/macros.xml",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneColName": "A"
+    },
+    "make": {
+      "counts.tsv": "x"
+    },
+    "has": [
+      "mkdir -p QC output other_outputs &&"
+    ],
+    "lacks": [
+      "mv baredSC.png baredSC"
+    ]
+  },
+  {
+    "finding": "N1382",
+    "node": "baredsc_1d",
+    "why": "The further plots and tables of the tool never reached other_outputs, which stayed empty.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/baredsc/baredsc_1d.xml",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneColName": "A"
+    },
+    "make": {
+      "counts.tsv": "x"
+    },
+    "has": [
+      "mv baredSC_* other_outputs"
+    ]
+  },
+  {
+    "finding": "N1387",
+    "node": "baredsc_1d",
+    "why": "baredSC refuses a positive maximum on the log scale, whose values are logs of fractions.",
+    "source": "https://raw.githubusercontent.com/lldelisle/baredSC/v1.1.3/baredSC/oned.py",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneColName": "A",
+      "xscale": "log"
+    },
+    "make": {
+      "counts.tsv": "x"
+    },
+    "refuses": "xmax is 2.5"
+  },
+  {
+    "finding": "N1379",
+    "node": "baredsc_2d",
+    "why": "The figure was renamed to 'baredSC', a name only Galaxy looks for, and folders that already exist were made again.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/baredsc/macros.xml",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneXColName": "A",
+      "geneYColName": "B"
+    },
+    "make": {
+      "counts.tsv": "x"
+    },
+    "has": [
+      "mkdir -p QC output other_outputs &&"
+    ],
+    "lacks": [
+      "mv baredSC.png baredSC"
+    ]
+  },
+  {
+    "finding": "N1382",
+    "node": "baredsc_2d",
+    "why": "The further plots and tables of the tool never reached other_outputs, which stayed empty.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/baredsc/baredsc_1d.xml",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneXColName": "A",
+      "geneYColName": "B"
+    },
+    "make": {
+      "counts.tsv": "x"
+    },
+    "has": [
+      "mv baredSC_* other_outputs"
+    ]
+  },
+  {
+    "finding": "N1387",
+    "node": "baredsc_2d",
+    "why": "baredSC refuses a positive maximum on the log scale, whose values are logs of fractions.",
+    "source": "https://raw.githubusercontent.com/lldelisle/baredSC/v1.1.3/baredSC/twod.py",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneXColName": "A",
+      "geneYColName": "B",
+      "xscale": "log"
+    },
+    "make": {
+      "counts.tsv": "x"
+    },
+    "refuses": "xmax is 2.5"
+  },
+  {
+    "finding": "N1387",
+    "node": "baredsc_2d",
+    "why": "baredSC refuses a positive maximum on the log scale, whose values are logs of fractions.",
+    "source": "https://raw.githubusercontent.com/lldelisle/baredSC/v1.1.3/baredSC/twod.py",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneXColName": "A",
+      "geneYColName": "B",
+      "xscale": "log",
+      "xmin": -12,
+      "xmax": -7
+    },
+    "make": {
+      "counts.tsv": "x"
+    },
+    "refuses": "ymax is 2.5"
+  },
+  {
+    "finding": "N1383",
+    "node": "baredsc_2d",
+    "why": "Two thresholds were sent as one value, and the tool writes 1 as 1.0 in the file name that was moved next.",
+    "source": "https://raw.githubusercontent.com/lldelisle/baredSC/v1.1.3/baredSC/common.py",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneXColName": "A",
+      "geneYColName": "B",
+      "splity": "1 2.5"
+    },
+    "make": {
+      "counts.tsv": "x"
+    },
+    "has": [
+      "--splity 1 2.5 "
+    ],
+    "lacks": [
+      "'1 2.5'",
+      "mv baredSC_split"
+    ]
+  },
+  {
+    "finding": "N1380",
+    "node": "baredsc_combine_1d",
+    "why": "The figure was renamed to 'baredSC', a name only Galaxy looks for, and folders that already exist were made again.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/baredsc/macros.xml",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneColName": "A",
+      "outputs": [
+        "{tmp}/m.npz"
+      ]
+    },
+    "make": {
+      "counts.tsv": "x",
+      "m.npz": "x"
+    },
+    "has": [
+      "mkdir -p output other_outputs &&"
+    ],
+    "lacks": [
+      "mv baredSC.png baredSC"
+    ]
+  },
+  {
+    "finding": "N1382",
+    "node": "baredsc_combine_1d",
+    "why": "The further plots and tables of the tool never reached other_outputs, which stayed empty.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/baredsc/baredsc_1d.xml",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneColName": "A",
+      "outputs": [
+        "{tmp}/m.npz"
+      ]
+    },
+    "make": {
+      "counts.tsv": "x",
+      "m.npz": "x"
+    },
+    "has": [
+      "mv baredSC_* other_outputs"
+    ]
+  },
+  {
+    "finding": "N1387",
+    "node": "baredsc_combine_1d",
+    "why": "baredSC refuses a positive maximum on the log scale, whose values are logs of fractions.",
+    "source": "https://raw.githubusercontent.com/lldelisle/baredSC/v1.1.3/baredSC/oned.py",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneColName": "A",
+      "outputs": [
+        "{tmp}/m.npz"
+      ],
+      "xscale": "log"
+    },
+    "make": {
+      "counts.tsv": "x",
+      "m.npz": "x"
+    },
+    "refuses": "xmax is 2.5"
+  },
+  {
+    "finding": "N1381",
+    "node": "baredsc_combine_2d",
+    "why": "The figure was renamed to 'baredSC', a name only Galaxy looks for, and folders that already exist were made again.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/baredsc/macros.xml",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneXColName": "A",
+      "geneYColName": "B",
+      "outputs": [
+        "{tmp}/m.npz"
+      ]
+    },
+    "make": {
+      "counts.tsv": "x",
+      "m.npz": "x"
+    },
+    "has": [
+      "mkdir -p output other_outputs &&"
+    ],
+    "lacks": [
+      "mv baredSC.png baredSC"
+    ]
+  },
+  {
+    "finding": "N1382",
+    "node": "baredsc_combine_2d",
+    "why": "The further plots and tables of the tool never reached other_outputs, which stayed empty.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/baredsc/baredsc_1d.xml",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneXColName": "A",
+      "geneYColName": "B",
+      "outputs": [
+        "{tmp}/m.npz"
+      ]
+    },
+    "make": {
+      "counts.tsv": "x",
+      "m.npz": "x"
+    },
+    "has": [
+      "mv baredSC_* other_outputs"
+    ]
+  },
+  {
+    "finding": "N1387",
+    "node": "baredsc_combine_2d",
+    "why": "baredSC refuses a positive maximum on the log scale, whose values are logs of fractions.",
+    "source": "https://raw.githubusercontent.com/lldelisle/baredSC/v1.1.3/baredSC/twod.py",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneXColName": "A",
+      "geneYColName": "B",
+      "outputs": [
+        "{tmp}/m.npz"
+      ],
+      "xscale": "log"
+    },
+    "make": {
+      "counts.tsv": "x",
+      "m.npz": "x"
+    },
+    "refuses": "xmax is 2.5"
+  },
+  {
+    "finding": "N1387",
+    "node": "baredsc_combine_2d",
+    "why": "baredSC refuses a positive maximum on the log scale, whose values are logs of fractions.",
+    "source": "https://raw.githubusercontent.com/lldelisle/baredSC/v1.1.3/baredSC/twod.py",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneXColName": "A",
+      "geneYColName": "B",
+      "outputs": [
+        "{tmp}/m.npz"
+      ],
+      "xscale": "log",
+      "xmin": -12,
+      "xmax": -7
+    },
+    "make": {
+      "counts.tsv": "x",
+      "m.npz": "x"
+    },
+    "refuses": "ymax is 2.5"
+  },
+  {
+    "finding": "N1383",
+    "node": "baredsc_combine_2d",
+    "why": "Two thresholds were sent as one value, and the tool writes 1 as 1.0 in the file name that was moved next.",
+    "source": "https://raw.githubusercontent.com/lldelisle/baredSC/v1.1.3/baredSC/common.py",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneXColName": "A",
+      "geneYColName": "B",
+      "outputs": [
+        "{tmp}/m.npz"
+      ],
+      "splity": "1 2.5"
+    },
+    "make": {
+      "counts.tsv": "x",
+      "m.npz": "x"
+    },
+    "has": [
+      "--splity 1 2.5 "
+    ],
+    "lacks": [
+      "'1 2.5'",
+      "mv baredSC_split"
+    ]
+  },
+  {
+    "finding": "N1386",
+    "node": "baredsc_combine_1d",
+    "why": "combineMultipleModels_1d has no burn options and stops on them.",
+    "source": "https://raw.githubusercontent.com/lldelisle/baredSC/v1.1.3/baredSC/common.py",
+    "inputs": {
+      "input": "{tmp}/counts.tsv",
+      "geneColName": "A",
+      "outputs": [
+        "{tmp}/m.npz"
+      ],
+      "burn_custom": "yes",
+      "nsampBurnMCMC": 5
+    },
+    "make": {
+      "counts.tsv": "x",
+      "m.npz": "x"
+    },
+    "has": [
+      "--nis 1000"
+    ],
+    "lacks": [
+      "BurnMCMC"
+    ]
+  },
+  {
+    "finding": "N1388",
+    "node": "celltypist",
+    "why": "Immune_All_High_v1 is the name of a table row in Galaxy; CellTypist knows its models by file name.",
+    "source": "https://raw.githubusercontent.com/Teichlab/celltypist/1.7.1/celltypist/models.py",
+    "inputs": {
+      "adata": "{tmp}/a.h5ad"
+    },
+    "make": {
+      "a.h5ad": "x"
+    },
+    "has": [
+      "models.Model.load(model='Immune_All_High.pkl')"
+    ],
+    "lacks": [
+      "Immune_All_High_v1"
+    ]
+  },
+  {
+    "finding": "N1388",
+    "node": "celltypist",
+    "why": "Immune_All_High_v1 is the name of a table row in Galaxy; CellTypist knows its models by file name.",
+    "source": "https://raw.githubusercontent.com/Teichlab/celltypist/1.7.1/celltypist/models.py",
+    "inputs": {
+      "adata": "{tmp}/a.h5ad",
+      "cached_model": "Immune_All_High_v1"
+    },
+    "make": {
+      "a.h5ad": "x"
+    },
+    "has": [
+      "models.Model.load(model='Immune_All_High.pkl')"
+    ],
+    "lacks": [
+      "Immune_All_High_v1"
+    ]
+  },
+  {
+    "finding": "N1389",
+    "node": "celltypist",
+    "why": "The node waited for figures/predicted_labels.png, but dotplot always writes CellTypist_dotplot_ and the ending.",
+    "source": "https://raw.githubusercontent.com/Teichlab/celltypist/1.7.1/celltypist/plot.py",
+    "inputs": {
+      "adata": "{tmp}/a.h5ad",
+      "dotplot_generate": "yes",
+      "dotplot_prediction": "predicted_labels"
+    },
+    "make": {
+      "a.h5ad": "x"
+    },
+    "files": [
+      "anndata.h5ad",
+      "CellTypist_dotplot_.png"
+    ]
+  },
+  {
+    "finding": "N1390",
+    "node": "celltypist",
+    "why": "A dot plot of the majority voting was accepted while the voting was off, and dotplot then stops.",
+    "source": "https://raw.githubusercontent.com/Teichlab/celltypist/1.7.1/celltypist/plot.py",
+    "inputs": {
+      "adata": "{tmp}/a.h5ad",
+      "dotplot_generate": "yes"
+    },
+    "make": {
+      "a.h5ad": "x"
+    },
+    "refuses": "majority_voting"
+  },
+  {
+    "finding": "N1391",
+    "node": "celltypist",
+    "why": "batch_number, batch_size and epochs count only in mini-batch training, which could not be switched on.",
+    "source": "https://raw.githubusercontent.com/Teichlab/celltypist/1.7.1/celltypist/train.py",
+    "inputs": {
+      "adata": "{tmp}/a.h5ad",
+      "model_source": "history",
+      "history_model_select": "train_model",
+      "train_anndata": "{tmp}/t.h5ad",
+      "labels": "cell_type",
+      "mini_batch": true,
+      "epochs": 3
+    },
+    "make": {
+      "a.h5ad": "x",
+      "t.h5ad": "x"
+    },
+    "has": [
+      "use_SGD=True,",
+      "mini_batch=True,",
+      "epochs=3,"
+    ]
+  },
+  {
+    "finding": "N1391",
+    "node": "celltypist",
+    "why": "With batch_number 0 the mini-batch training makes no batch, so the model is never fitted and the run stops.",
+    "source": "https://raw.githubusercontent.com/Teichlab/celltypist/1.7.1/celltypist/train.py",
+    "inputs": {
+      "adata": "{tmp}/a.h5ad",
+      "model_source": "history",
+      "history_model_select": "train_model",
+      "train_anndata": "{tmp}/t.h5ad",
+      "labels": "cell_type",
+      "mini_batch": true,
+      "batch_number": 0
+    },
+    "make": {
+      "a.h5ad": "x",
+      "t.h5ad": "x"
+    },
+    "refuses": "batch_number is 0"
+  },
+  {
+    "finding": "N1392",
+    "node": "celltypist",
+    "why": "transpose_input is ignored for data already in memory, which is what the node passes.",
+    "source": "https://raw.githubusercontent.com/Teichlab/celltypist/1.7.1/celltypist/classifier.py",
+    "inputs": {
+      "adata": "{tmp}/a.h5ad",
+      "transpose_input": true
+    },
+    "make": {
+      "a.h5ad": "x"
+    },
+    "has": [
+      "adata = adata.transpose()"
+    ],
+    "lacks": [
+      "transpose_input"
+    ]
+  },
+  {
+    "finding": "N1394",
+    "node": "cite_seq_count",
+    "why": "The table of unmapped tags was written but left in the working files and never given out.",
+    "source": "https://raw.githubusercontent.com/Hoohm/CITE-seq-Count/1.4.4/cite_seq_count/io.py",
+    "inputs": {
+      "input_type": "repeat",
+      "input1": [
+        "{tmp}/1.fastq.gz"
+      ],
+      "input2": [
+        "{tmp}/2.fastq.gz"
+      ],
+      "tags": "{tmp}/tags.csv",
+      "unknown_tags_output": true
+    },
+    "make": {
+      "1.fastq.gz": "x",
+      "2.fastq.gz": "x",
+      "tags.csv": "x"
+    },
+    "has": [
+      "mv Results/unmapped.csv unmapped.csv"
+    ],
+    "files": [
+      "run_report.yaml",
+      "read_count_features.tsv",
+      "read_count_barcodes.tsv",
+      "read_count_matrix.mtx",
+      "umi_count_features.tsv",
+      "umi_count_barcodes.tsv",
+      "umi_count_matrix.mtx",
+      "unmapped.csv"
+    ]
+  }
+]

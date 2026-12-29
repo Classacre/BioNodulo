@@ -44,9 +44,13 @@ class STARsoloCountNode(STARCommandNode):
     #: command gzips them so the output is a drop-in v3 matrix directory.
     MATRIX_FILES = ("matrix.mtx.gz", "features.tsv.gz", "barcodes.tsv.gz")
     RAW_MATRIX_NAMES = ("matrix.mtx", "features.tsv", "barcodes.tsv")
-    SOLO_TYPES = ("CB_UMI_Simple", "CB_UMI_Complex", "SmartSeq")
-    SOLO_FEATURES = ("Gene", "GeneFull", "GeneFull_Ex50pAS", "SJ", "Velocyto")
-    CELL_FILTERS = ("EmptyDrops_CR", "CellRanger2.2", "TopCells", "None")
+    # Only the choices this command can carry through: CB_UMI_Complex and
+    # SmartSeq need barcode and deduplication options the command does not
+    # send, SJ and Velocyto write other files than the gzip step collects,
+    # and TopCells needs a cell count while None writes no filtered matrix.
+    SOLO_TYPES = ("CB_UMI_Simple",)
+    SOLO_FEATURES = ("Gene", "GeneFull", "GeneFull_Ex50pAS")
+    CELL_FILTERS = ("EmptyDrops_CR", "CellRanger2.2")
     UPSTREAM_SOURCE = "source/STAR.cpp; source/parametersDefault; doc/STARmanual.pdf (Section 12, STARsolo)"
     REQUIRED_PATH_INPUTS = ("genome_dir", "cdna_fastq", "barcode_fastq")
     AUDIT_STATUS = "contract-checked-no-binary-execution"
@@ -79,7 +83,7 @@ class STARsoloCountNode(STARCommandNode):
                     {
                         "default": 16,
                         "min": 1,
-                        "max": 64,
+                        "max": 31,
                         "description": "Cell barcode length; 16 for 10x v2 and v3",
                     },
                 ),
@@ -88,7 +92,7 @@ class STARsoloCountNode(STARCommandNode):
                     {
                         "default": 12,
                         "min": 1,
-                        "max": 64,
+                        "max": 16,
                         "description": "UMI length; 10 for 10x v2, 12 for 10x v3",
                     },
                 ),
@@ -127,16 +131,16 @@ class STARsoloCountNode(STARCommandNode):
             if value in (None, ""):
                 continue
             if str(value) not in choices:
-                return f"{field} must be one of {', '.join(choices)}"
+                return f"{field} {value} is not supported; use one of {', '.join(choices)}"
 
-        for field, default in (("cb_length", 16), ("umi_length", 12)):
+        for field, default, limit in (("cb_length", 16, 31), ("umi_length", 12, 16)):
             value = inputs.get(field, default)
             if value is None:
                 value = default
             if isinstance(value, bool) or not isinstance(value, int):
                 return f"{field} must be an integer"
-            if not 1 <= value <= 64:
-                return f"{field} must be between 1 and 64"
+            if not 1 <= value <= limit:
+                return f"{field} {value} is out of range; STAR takes 1 to {limit}"
 
         genome_dir = path_value(inputs.get("genome_dir"))
         if genome_dir:

@@ -2,11 +2,13 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.nodes.builtin._choice_names import WHICH_GENETIC_CODE, genetic_codes
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._assembly_typing_contracts import (
     TOOLS_IUC_GIT_COMMIT,
     ToolsIUCCommandContract,
 )
+from .adapter import _repeated_name_problem
 
 
 class CheckM2ContractNode(ToolsIUCCommandContract):
@@ -54,6 +56,14 @@ class _CheckM2Contract(CheckM2ContractNode):
         return f"{_safe_name(path)}.dat"
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        files = cls._input_files(inputs)
+        repeated = _repeated_name_problem(files, [_safe_name(file) for file in files], "Rename one of the files.")
+        if repeated is not None:
+            return repeated
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = _out(inputs)
         input_dir = f"{out}/input_dir"
@@ -82,12 +92,12 @@ class _CheckM2Contract(CheckM2ContractNode):
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        out = Path(output_dir) / cls.NODE_ID / "output"
-        protein_out = out / "protein_files"
-        diamond_out = out / "diamond_output"
-        protein_out.mkdir(parents=True, exist_ok=True)
-        diamond_out.mkdir(parents=True, exist_ok=True)
-        return [out / "quality_report.tsv", protein_out, diamond_out]
+        node_dir = Path(output_dir) / cls.NODE_ID
+        node_dir.mkdir(parents=True, exist_ok=True)
+        # CheckM2 makes both folders in every run, and stops when its output folder is not empty,
+        # so its folders are not made here.
+        out = node_dir / "output"
+        return [out / "quality_report.tsv", out / "protein_files", out / "diamond_output"]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -99,7 +109,18 @@ class _CheckM2Contract(CheckM2ContractNode):
             "optional": {
                 "genes": ("BOOLEAN", {"default": False, "description": "Treat input files as predicted protein FASTA files"}),
                 "model": ("STRING", {"default": "", "options": ["", "--general", "--specific", "--allmodels"], "description": "Force general, specific, or both quality prediction models"}),
-                "ttable": ("STRING", {"default": "", "options": CHECKM2_TRANSLATION_TABLES, "description": "Prodigal translation table for nucleotide inputs"}),
+                "ttable": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": CHECKM2_TRANSLATION_TABLES,
+                        "option_labels": genetic_codes(CHECKM2_TRANSLATION_TABLES, **{"": "CheckM2 chooses 11 or 4 for each bin"}),
+                        "description": (
+                            "Genetic code Prodigal uses for nucleotide input; one code then holds for every bin. "
+                            f"{WHICH_GENETIC_CODE}"
+                        ),
+                    },
+                ),
                 "threads": ("INT", {"default": 1, "min": 1, "max": 128, "display": "slider"}),
             },
             "hidden": {"output": ("STRING", {})},

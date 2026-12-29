@@ -47,7 +47,7 @@ class EmbossInfoseqNode(EmbossBase):
             },
             "optional": {
                 "columns": ('BOOLEAN', {'default': True, 'description': 'Print information in neat, aligned columns.'}),
-                "delimiter": ('STRING', {'default': '|', 'description': 'Delimiter of records in text output file'}),
+                "delimiter": ('STRING', {'default': '|', 'description': 'Delimiter of records in text output file. Used only when columns and html are both off'}),
                 "html": ('BOOLEAN', {'default': False, 'description': 'Format output as an HTML table'}),
                 "only": ('BOOLEAN', {'default': False, 'description': 'Display the specified columns'}),
                 "heading": ('BOOLEAN', {'default': True, 'description': 'Display column headings'}),
@@ -71,8 +71,10 @@ class EmbossInfoseqNode(EmbossBase):
         command = ['infoseq']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

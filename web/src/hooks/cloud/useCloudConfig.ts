@@ -1,32 +1,42 @@
-// Fetches the backend `/api/config` once on boot and exposes the cloud-launch
-// runtime config. When the app was launched by the cloud orchestrator
-// (`cloudMode`), the injected user identity is treated as logged-in: the
-// authUser atom is populated directly and the guest AuthDialog is skipped (see
-// useAuth's `cloudMode` short-circuit).
-//
-// In local / self-host mode `/api/config` reports `cloudMode: false` with null
-// identity, so this hook is a no-op beyond recording that config loaded.
+// Takes the runtime configuration once on boot (the request the start-up
+// sent, or the configuration the hosted build carries; see boot.ts) and keeps
+// the signed-in account in it. The hosted editor reads the account from the
+// website's /api/me; inside an MCP host the configuration already is the
+// account the host verified. A desktop or self-hosted app only records the
+// configuration; its sign-in is useClerkAuth's and desktopOAuth's.
 
 import { useCallback, useEffect, useRef } from 'react';
 import { useAtom, useSetAtom } from 'jotai';
-import { apiGet } from '../../api/client';
-import { getUserColor } from '../../collab';
-import { setAuthUser } from '../../collab/authStorage';
-import { configureWebsiteApi, getCurrentUser } from '../../api/website';
+import { takeCloudConfigRequest } from '../../boot';
+import { getUserColor } from '../../auth/userColor';
+import { setAuthUser } from '../../auth/authStorage';
+import { getCurrentUser } from '../../api/website';
+import { getMcpRuntime } from '../../mcp/runtime';
+import { configureWebsiteApi } from '../../api/session';
 import { authUserAtom, cloudConfigAtom, type CloudConfig } from '../../state/appAtoms';
-import { setSettingsEditorMode } from '../settings/useSettings';
+import { setSettingsEditorMode } from '../../settings/store';
+import { isTunnelGuest } from '../../auth/identity';
 import { initDesktopOAuth } from './desktopOAuth';
 import { logError } from '../../state/logging';
+import { isHostedEditorBuild } from '../../hostedBuild';
 import type { ClerkIdentitySync } from './useClerkAuth';
 
 export interface UseCloudConfigResult {
-  /** Fetched config, or null until the first /api/config response. */
+  /** The configuration, or null until it is known. */
   cloudConfig: CloudConfig | null;
-  /** True once cloud mode is confirmed active with an injected identity. */
-  cloudMode: boolean;
   /** True when served by the shared stateless editor backend (DB persistence). */
   editorMode: boolean;
   syncClerkIdentity: (event: ClerkIdentitySync) => Promise<boolean>;
+}
+
+/**
+ * Without a config the settings keep the mode the page started in: the hosted
+ * editor's build keeps them in this browser and never sends them, and so does
+ * a page that followed an invitation through a quick tunnel, whose host
+ * refuses them. The settings held until the mode was known then go on.
+ */
+function settleSettingsWithoutConfig(): void {
+  setSettingsEditorMode(isHostedEditorBuild() || isTunnelGuest(null));
 }
 
 export function useCloudConfig(): UseCloudConfigResult {
@@ -39,9 +49,16 @@ export function useCloudConfig(): UseCloudConfigResult {
   const identityRequest = useRef(0);
   const identityAbort = useRef<AbortController | null>(null);
 
+  const adoptAccount = useCallback((id: string, name: string) => {
+    const user = { id, name, color: getUserColor(id), kind: 'account' as const };
+    setAuthUser(user);
+    setAuthUserAtom(previous => previous?.id === user.id && previous.name === user.name
+      && previous.kind === user.kind ? previous : user);
+  }, [setAuthUserAtom]);
+
   const readIdentity = useCallback(async (expected?: ClerkIdentitySync): Promise<boolean> => {
     const config = configRef.current;
-    if (!mounted.current || !config || (!config.editorMode && !config.cloudMode)) return false;
+    if (!mounted.current || !config?.editorMode) return false;
     const epoch = ++identityRequest.current;
     identityAbort.current?.abort();
     const controller = new AbortController();
@@ -49,7 +66,6 @@ export function useCloudConfig(): UseCloudConfigResult {
     const current = () => mounted.current && identityRequest.current === epoch
       && (!expected || identityOwner.current === expected.owner)
       && configRef.current?.editorMode === config.editorMode
-      && configRef.current?.cloudMode === config.cloudMode
       && configRef.current?.clerkPublishableKey === config.clerkPublishableKey
       && configRef.current?.accountUrl === config.accountUrl;
     try {
@@ -61,7 +77,7 @@ export function useCloudConfig(): UseCloudConfigResult {
       let applied = false;
       setCloudConfig(previous => {
         if (!current() || !previous || previous.editorMode !== config.editorMode
-          || previous.cloudMode !== config.cloudMode || previous.clerkPublishableKey !== config.clerkPublishableKey
+          || previous.clerkPublishableKey !== config.clerkPublishableKey
           || previous.accountUrl !== config.accountUrl) return previous;
         const next = { ...previous,
           user: { id: u.id, clerkUserId, name: u.name || u.email || u.id, email: u.email || '' },
@@ -71,11 +87,7 @@ export function useCloudConfig(): UseCloudConfigResult {
         return next;
       });
       if (!applied || !current()) return false;
-      const user = { id: clerkUserId, name: u.name || u.email || u.id,
-        color: getUserColor(clerkUserId), kind: 'account' as const };
-      setAuthUser(user);
-      setAuthUserAtom(previous => previous?.id === user.id && previous.name === user.name
-        && previous.kind === user.kind ? previous : user);
+      adoptAccount(clerkUserId, u.name || u.email || u.id);
       return true;
     } catch (err) {
       if (current()) logError('cloud.config.me', err);
@@ -83,11 +95,11 @@ export function useCloudConfig(): UseCloudConfigResult {
     } finally {
       if (current()) identityAbort.current = null;
     }
-  }, [setCloudConfig, setAuthUserAtom]);
+  }, [setCloudConfig, adoptAccount]);
 
   const syncClerkIdentity = useCallback(async (event: ClerkIdentitySync): Promise<boolean> => {
     const cfg = configRef.current;
-    if (!mounted.current || !cfg?.editorMode || cfg.cloudMode) return false;
+    if (!mounted.current || !cfg?.editorMode) return false;
     if (identityOwner.current !== event.owner) {
       identityOwner.current = event.owner;
       identityRequest.current += 1;
@@ -110,50 +122,50 @@ export function useCloudConfig(): UseCloudConfigResult {
   useEffect(() => {
     mounted.current = true;
     let cancelled = false;
-    apiGet<CloudConfig>('/api/config', { anonymous: true })
+    takeCloudConfigRequest()
       .then(cfg => {
-        if (cancelled || !cfg) return;
+        if (cancelled) return;
+        if (!cfg) {
+          settleSettingsWithoutConfig();
+          return;
+        }
         configRef.current = cfg;
         setCloudConfig(cfg);
         // Desktop OAuth: if we hold a stored refresh token, restore the session
         // (and keep the access token fresh) without re-opening the browser.
         if (cfg.oauth?.clientId) void initDesktopOAuth(cfg.oauth);
         // Confirm settings persistence mode now that runtime config is known.
-        setSettingsEditorMode(Boolean(cfg.editorMode));
+        // A guest of someone else's host keeps its settings in this browser
+        // too: that host refuses them its own.
+        setSettingsEditorMode(Boolean(cfg.editorMode) || isTunnelGuest(cfg));
         // Local/self-host app talking to the cloud account: point website API
         // calls (credits, invites) at the absolute cloud API base + bearer auth.
         // The cloud editor itself is same-origin (editorMode) → keep '/api'.
         if (!cfg.editorMode && cfg.accountUrl) {
           configureWebsiteApi(`${cfg.accountUrl.replace(/\/+$/, '')}/api`);
         }
-        // Auto-login: adopt the injected identity as the current user.
-        if (cfg.cloudMode && cfg.user?.id) {
-          const user = {
-            id: cfg.user.id,
-            name: cfg.user.name || cfg.user.email || cfg.user.id,
-            color: getUserColor(cfg.user.id),
-            kind: 'account' as const,
-          };
-          setAuthUser(user);
-          setAuthUserAtom(user);
-        } else if (cfg.editorMode || cfg.cloudMode) {
-          // The stateless editor backend's /api/config carries no user identity,
-          // so fetch the signed-in user from the website (cookie/bearer) to seed
-          // the collaboration identity. Without this, collab can't start.
+        // Inside an MCP host the configuration is the account the host
+        // verified, the website's /api/me answer (mcp/cloudRuntime.ts selectTeam):
+        // the person is that account at once, in the same render as the
+        // configuration, and /api/me is not asked again. Elsewhere a cloud
+        // editor's configuration carries no account to rely on: it is read
+        // from the website, which knows the session. Without it collaboration
+        // can't start.
+        if (cfg.editorMode && getMcpRuntime() && cfg.user?.id) {
+          adoptAccount(cfg.user.clerkUserId || cfg.user.id, cfg.user.name);
+        } else if (cfg.editorMode) {
           void readIdentity();
         }
       })
       .catch(err => {
         // /api/config is optional in older backends — degrade to local mode.
         logError('cloud.config.fetch', err);
+        settleSettingsWithoutConfig();
         if (!cancelled) {
           setCloudConfig({
-            cloudMode: false,
             editorMode: false,
             user: null,
             team: null,
-            plan: null,
-            credits: null,
             accountUrl: null,
             clerkPublishableKey: null,
             oauth: null,
@@ -172,7 +184,6 @@ export function useCloudConfig(): UseCloudConfigResult {
 
   return {
     cloudConfig,
-    cloudMode: Boolean(cloudConfig?.cloudMode && cloudConfig.user?.id),
     editorMode: Boolean(cloudConfig?.editorMode),
     syncClerkIdentity,
   };

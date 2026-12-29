@@ -14,7 +14,7 @@ VG_COMMIT = "1859bc3225bc32c64ebdff2530c68857b11beae7"
 VG_FASTAHACK_COMMIT = "75f12d25df9416b9d49b84c70dcc58406afce11a"
 VG_TABIXPP_COMMIT = "ae5cdf846af85bd1d0e310c05e5c67b037f51a25"
 VG_VCFLIB_COMMIT = "0b01ccf90905bb664e4242967c01adcb24299111"
-VCFLIB_COMMIT = "fa6831e9c83059f1c2dc71218bb5b390c5fe917a"
+VCFLIB_COMMIT = "beef6694d3b12bb9ccbc1f1f1c3657a51e48ae3c"
 PANACUS_COMMIT = "f70f563c62029589bb79fd2c85821fcfa2ef33f9"
 PANAROO_COMMIT = "a79bb11f1d61f58cd367e1be52f2e0120b8934cb"
 MINIGRAPH_COMMIT = "7e3e65c5e55a10e2968f32cef5c04eee9330521b"
@@ -101,15 +101,15 @@ NODE_EVIDENCE.update(
             ),
         ),
         "vcf_decompose": PangenomicsEvidence(
-            version="1.0.9",
+            version="1.0.15",
             git_url="https://github.com/vcflib/vcflib",
             commit=VCFLIB_COMMIT,
             source_paths=("src/vcfwave.cpp", "src/vcfallelicprimitives.cpp"),
             documentation_url=(
                 f"https://github.com/vcflib/vcflib/blob/{VCFLIB_COMMIT}/doc/vcfwave.md"
             ),
-            package_constraints=("vcflib==1.0.9", "htslib==1.23.1"),
-            source_ref="v1.0.9",
+            package_constraints=("vcflib==1.0.15", "htslib==1.23.1"),
+            source_ref="v1.0.15",
             secondary_source_urls=(
                 "https://github.com/samtools/htslib/blob/d1a2a873552a4fb8c30b3a77620c5f8bef7a7143/bgzip.c",
                 "https://github.com/samtools/htslib/blob/d1a2a873552a4fb8c30b3a77620c5f8bef7a7143/tabix.c",
@@ -158,7 +158,15 @@ NODE_EVIDENCE.update(
             documentation_url=(
                 f"https://github.com/ComparativeGenomicsToolkit/cactus/blob/{CACTUS_COMMIT}/doc/pangenome.md"
             ),
-            package_constraints=("cactus==2.9.9",),
+            package_constraints=(
+                "cactus==2.9.9",
+                "vg==1.63.1",
+                "hal2vg==1.1.8",
+                "gfaffix==0.2.1",
+                "vcfbub==0.1.1",
+                "odgi==0.9.2",
+                "mash==2.3",
+            ),
             source_ref="v2.9.9",
         ),
         "cactus_cactus": PangenomicsEvidence(
@@ -169,7 +177,7 @@ NODE_EVIDENCE.update(
             documentation_url=(
                 f"https://github.com/galaxyproject/tools-iuc/blob/{TOOLS_IUC_COMMIT}/tools/cactus/cactus_cactus.xml"
             ),
-            package_constraints=("cactus==2.9.9",),
+            package_constraints=("cactus==2.9.9", "vg==1.63.1", "hal2vg==1.1.8", "gfaffix>=0.2.1", "mash==2.3"),
             source_ref="v2.9.9 runtime with Tools-IUC wrapper 2.7.1+galaxy0",
             wrapper_version="2.7.1+galaxy0",
             wrapper_commit=TOOLS_IUC_COMMIT,
@@ -183,7 +191,7 @@ NODE_EVIDENCE.update(
             documentation_url=(
                 f"https://github.com/galaxyproject/tools-iuc/blob/{TOOLS_IUC_COMMIT}/tools/cactus/cactus_export.xml"
             ),
-            package_constraints=("cactus==2.9.9", "tar>=1.34"),
+            package_constraints=("cactus==2.9.9", "hal2vg==1.1.8", "tar>=1.34"),
             source_ref="v2.9.9 runtime with Tools-IUC wrapper 2.7.1+galaxy0",
             wrapper_version="2.7.1+galaxy0",
             wrapper_commit=TOOLS_IUC_COMMIT,

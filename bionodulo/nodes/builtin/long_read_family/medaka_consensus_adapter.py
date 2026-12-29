@@ -26,7 +26,11 @@ class MedakaConsensusNode(LongReadCommandNode):
     OUTPUT_FILENAMES = ("consensus.fasta",)
     REQUIRED_PATH_INPUTS = ("reads", "draft", "model")
     REQUIRED_EXECUTABLES = ["medaka_consensus"]
-    REQUIRED_CONDA_PACKAGES = ["medaka"]
+    # Medaka imports pkg_resources when it starts (medaka/common.py). Only
+    # setuptools below 81 has that module, and the Bioconda package does not
+    # ask for setuptools.
+    REQUIRED_CONDA_PACKAGES = ["medaka", "setuptools"]
+    CONDA_PACKAGE_CONSTRAINTS = {"medaka": "2.0.1", "setuptools": "80.10.2"}
     PACKAGE_CONSTRAINT = "medaka = 2.0.1"
     VERSION = "2.0.1"
     GIT_URL = "https://github.com/nanoporetech/medaka.git"
@@ -52,7 +56,7 @@ class MedakaConsensusNode(LongReadCommandNode):
                     "FILE",
                     {
                         "description": (
-                            "Staged Medaka .hdf or .tar.gz model; explicit -m prevents "
+                            "Staged Medaka .tar.gz or .hdf5 model file; explicit -m prevents "
                             "automatic model selection and download"
                         )
                     },
@@ -74,7 +78,9 @@ class MedakaConsensusNode(LongReadCommandNode):
         if validation is not True:
             return validation
         model = path_value(inputs.get("model"))
-        if "/" not in model and not model.endswith((".hdf", ".tar.gz")):
+        if model.lower().endswith(".hdf"):
+            return f"Medaka 2.0.1 does not open .hdf files such as '{model}': use a .tar.gz or .hdf5 model file"
+        if "/" not in model and not model.lower().endswith((".hdf5", ".tar.gz")):
             return "Input 'model' must be a staged local Medaka model file, not a model identifier"
         for key, default in (("threads", 1), ("batch_size", 100)):
             validation = validate_int(option_value(inputs, key, default), key, minimum=1)

@@ -24,10 +24,7 @@ class OpenMSFeatureFinderNode(ProteomicsCommandNode):
     VERSION = "3.5.0"
     GIT_URL = "https://github.com/OpenMS/OpenMS.git"
     GIT_COMMIT = "c49149d47d6fcc76d1271d87d3a7fad15d2219de"
-    DOCUMENTATION_URL = (
-        "https://openms.de/doxygen/release/3.5.0/html/"
-        "TOPP_FeatureFinderCentroided.html"
-    )
+    DOCUMENTATION_URL = "https://openms.de/current_doxygen/html/TOPP_FeatureFinderCentroided.html"
     UPSTREAM_SOURCE = (
         "src/topp/FeatureFinderCentroided.cpp and "
         "src/openms/source/FEATUREFINDER/FeatureFinderAlgorithmPicked.cpp"

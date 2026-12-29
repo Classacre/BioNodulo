@@ -31,6 +31,7 @@ class EmbossMsbarNode(EmbossBase):
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/msbar.html"
     PATH_INPUTS = ('sequence', 'othersequence')
     REQUIRED_PATH_INPUTS = ('sequence',)
+    VALUE_LISTS = {'point': ('0', '1', '2', '3', '4', '5', '6'), 'block': ('0', '1', '2', '3', '4', '5', '6'), 'codon': ('0', '1', '2', '3', '4', '5', '6')}
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/msbar',
@@ -47,9 +48,9 @@ class EmbossMsbarNode(EmbossBase):
             },
             "optional": {
                 "count": ('INT', {'min': 0, 'default': 1, 'description': 'Number of times to perform the mutation operations'}),
-                "point": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6'], 'default': '0', 'description': 'Types of point mutations to perform'}),
-                "block": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6'], 'default': '0', 'description': 'Types of block mutations to perform'}),
-                "codon": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6'], 'default': '0', 'description': 'Types of codon mutations to perform'}),
+                "point": ('STRING', {'default': '0', 'description': 'Types of point mutations to perform. Values: 0 = None, 1 = Any of the following, 2 = Insertions, 3 = Deletions, 4 = Changes, 5 = Duplications, 6 = Moves; up to 4, comma separated'}),
+                "block": ('STRING', {'default': '0', 'description': 'Types of block mutations to perform. Values: 0 = None, 1 = Any of the following, 2 = Insertions, 3 = Deletions, 4 = Changes, 5 = Duplications, 6 = Moves; up to 4, comma separated'}),
+                "codon": ('STRING', {'default': '0', 'description': 'Types of codon mutations to perform. Values: 0 = None, 1 = Any of the following, 2 = Insertions, 3 = Deletions, 4 = Changes, 5 = Duplications, 6 = Moves; up to 4, comma separated'}),
                 "inframe": ('BOOLEAN', {'default': False, 'description': "Do 'codon' and 'block' operations in frame"}),
                 "minimum": ('INT', {'min': 0, 'default': 1, 'description': 'Minimum size for a block mutation'}),
                 "maximum": ('INT', {'default': 10, 'description': 'Maximum size for a block mutation'}),
@@ -59,12 +60,26 @@ class EmbossMsbarNode(EmbossBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        for name, choices in cls.VALUE_LISTS.items():
+            given = inputs.get(name)
+            if given in (None, ""):
+                continue
+            for part in str(given).split(","):
+                part = part.strip()
+                if part and part not in choices:
+                    return f"{name}: '{part}' is not one of: " + ", ".join(choices)
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['msbar']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

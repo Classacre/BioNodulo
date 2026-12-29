@@ -1,0 +1,8 @@
+{
+  "executionNodeIds": [
+    "reads",
+    "fastqc"
+  ],
+  "schemaVersion": 1,
+  "workflowName": "Read quality"
+}

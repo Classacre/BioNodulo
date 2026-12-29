@@ -35,8 +35,8 @@ class SeqkitSlidingNode(SeqkitBase):
         return {
             "required": {
                 'sequence': ("FILE", {"description": 'Input FASTA/FASTQ file'}),
-                "step": ('INT', {'description': 'step size', 'default': ''}),
-                "window": ('INT', {'description': 'window size', 'default': ''}),
+                "step": ('INT', {'description': 'step size'}),
+                "window": ('INT', {'description': 'window size'}),
             },
             "optional": {
                 "circular": ('BOOLEAN', {'description': 'circular genome (same to -C/--circular-genome)', 'default': False}),

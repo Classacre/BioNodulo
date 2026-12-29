@@ -44,7 +44,7 @@ class BayeScanNode(CommandNode):
         "pilot_runs",
         "allele_frequencies",
     )
-    REQUIRED_EXECUTABLES = ["bayescan2"]
+    REQUIRED_EXECUTABLES = ["bayescan_2.1"]
     DOCUMENTATION_URL = "http://cmpg.unibe.ch/software/BayeScan/"
     CITATION_DOIS = ["10.1534/genetics.108.092221"]
     CITATION_URLS = [f"{DOI_URL}10.1534/genetics.108.092221"]
@@ -96,7 +96,7 @@ class BayeScanNode(CommandNode):
             "-p",
             discovered_dir,
             "&&",
-            "bayescan2",
+            "bayescan_2.1",
             str(inputs.get("input", "")),
             "-od",
             discovered_dir,
@@ -163,6 +163,11 @@ class BayeScanNode(CommandNode):
         return outputs
 
     @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        # BayeScan writes no frequency file for codominant allele counts.
+        return [path for path in outputs if path.name != "bayescan_freq.txt"]
+
+    @classmethod
     def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path] | tuple[Any, ...]) -> dict[str, str]:
         mapped: dict[str, str] = {}
         for value in planned_paths:
@@ -178,7 +183,8 @@ class BayeScanNode(CommandNode):
         planned = await super().run(**kwargs)
         if not isinstance(planned, tuple):
             raise TypeError("BayeScan command execution must return planned paths")
-        return {"outputs": self.__class__.MAP_PLANNED_OUTPUTS(planned)}
+        written = [path for path in planned if Path(path).name != "bayescan_freq.txt" or Path(path).is_file()]
+        return {"outputs": self.__class__.MAP_PLANNED_OUTPUTS(written)}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -216,7 +222,16 @@ class BayeScanNode(CommandNode):
                     {"default": 0.1, "min": 0, "max": 1, "description": "AFLP recessive-genotype threshold fraction"},
                 ),
                 "pilot_runs": ("BOOLEAN", {"default": False, "description": "Write optional pilot-run diagnostics"}),
-                "allele_frequency": ("BOOLEAN", {"default": False, "description": "Write optional allele-frequency output"}),
+                "allele_frequency": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": (
+                            "Write the allele-frequency output; BayeScan writes it only for dominant, band "
+                            "intensity or SNP genotype matrix data, not for codominant allele counts"
+                        ),
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

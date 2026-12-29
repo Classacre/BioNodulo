@@ -9,6 +9,7 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
@@ -22,12 +23,13 @@ class EmbossPolydotNode(EmbossBase):
     CATEGORY = "emboss"
     DESCRIPTION = 'Draw dotplots for all-against-all comparison of a sequence set'
     SEARCH_ALIASES = ["emboss", 'polydot']
-    RETURN_TYPES = ('FILE',)
-    RETURN_NAMES = ('outfeat',)
-    OUTPUT_FILENAMES = ('outfeat.out',)
+    RETURN_TYPES = ('FILE', 'FILE')
+    RETURN_NAMES = ('outfeat', 'graph')
+    OUTPUT_FILENAMES = ('outfeat.out', 'graph.1.png')
     REQUIRED_EXECUTABLES = ['polydot']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-graph'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/polydot.html"
     PATH_INPUTS = ('sequences',)
     REQUIRED_PATH_INPUTS = ('sequences',)
@@ -49,23 +51,30 @@ class EmbossPolydotNode(EmbossBase):
                 "wordsize": ('INT', {'min': 2, 'default': 6, 'description': 'Word size'}),
                 "gap": ('INT', {'min': 0, 'default': 10, 'description': 'Gap (in residues) between dotplots'}),
                 "boxit": ('BOOLEAN', {'default': True, 'description': 'Draw a box around each dotplot'}),
-                "dumpfeat": ('STRING', {'default': 'N', 'description': 'Dump all matches as feature files'}),
+                "dumpfeat": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Dump all matches as feature files. The feature file stays empty unless this is Y'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        """The files that must be there. One the settings may leave out, such as a plot, is not."""
+        return [path for path in outputs if path.name not in ('graph.1.png',)]
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['polydot']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = 'graph'
         # A stdout-only program has no output qualifier at all; its planned file
         # is filled by the executor's stdout capture instead.
-        declared: list[str] = [] if False else list(['outfeat'])
+        declared: list[str] = [] if False else list(['outfeat', 'graph'])
         for index, flag in enumerate(declared):
             if flag == graph_flag:
                 command.extend([f"-{flag}", "png", "-goutfile", str(output_dir / flag)])

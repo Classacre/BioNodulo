@@ -24,7 +24,11 @@ class AIPipelineAdvisorNode(LiteLLMNode):
     NODE_ID = "ai_pipeline_advisor"
     DISPLAY_NAME = "AI Pipeline Advisor"
     CATEGORY = "ai"
-    DESCRIPTION = "Recommend bioinformatics pipeline nodes and parameters from experiment metadata."
+    DESCRIPTION = (
+        "Recommend bioinformatics pipeline nodes and parameters from experiment metadata. "
+        "The model does not see the BioNodulo node list, so the node_id values are suggestions to look up, "
+        "not names that are known to exist."
+    )
     SEARCH_ALIASES = ["pipeline", "advisor", "recommend", "parameters", "workflow", "planning", "metadata"]
     RETURN_TYPES = ("JSON", "STRING")
     RETURN_NAMES = ("recommendations_json", "rationale_text")

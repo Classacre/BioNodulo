@@ -1,15 +1,23 @@
 import { useEffect, useState } from 'react';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { accountUrlFrom } from '../../utils/accountUrl';
 import Icon from '../ui/Icon';
-import { authUserAtom, cloudConfigAtom, showAuthDialogAtom } from '../../state/appAtoms';
-import { showInviteDialogAtom } from '../../state/uiAtoms';
-import { getCloudCredits, getCurrentUser, type CloudUser } from '../../api/website';
+import {
+  authUserAtom, cloudAccountAtom, cloudAccountReadyAtom, cloudAskAgainAtom, cloudConfigAtom, cloudCreditsFailedAtom,
+  showAuthDialogAtom,
+} from '../../state/appAtoms';
+import { cloudTrouble, type CloudTrouble } from '../../features/cloudRuns/accountNotices';
+import { openModal } from '../../features/modals/modalRegistry';
+import type { Me } from '@bionodulo/contract';
+import { getCurrentUser } from '../../api/website';
 import type { UseClerkAuthResult } from '../../hooks/cloud/useClerkAuth';
 import { useDesktopAuth } from '../../hooks/cloud/useDesktopAuth';
 import { signOutOAuth } from '../../hooks/cloud/desktopOAuth';
-import { isGuestUser } from '../../collab/authStorage';
+import { isGuestUser, setAuthUser } from '../../auth/authStorage';
+import { getUserColor } from '../../auth/userColor';
+import '../../i18n/locales/en-surfaces/account';
+import '../../i18n/locales/en-surfaces/accountNotices';
 
 interface UserPanelProps {
   onClose: () => void;
@@ -19,17 +27,17 @@ interface UserPanelProps {
 /**
  * Account menu in the editor's left rail. It is the local sign-in entry point
  * AND the signed-in account hub. It deliberately reuses what already exists:
- *   - identity/plan/credits from /api/config + /api/me + /api/billing/credits
+ *   - identity from /api/me; plan and credits from the app's billing poller
+ *     (cloudAccountAtom)
  *   - profile edit + session/device management via Clerk's hosted UserProfile
  *   - team members/roles via Clerk's hosted OrganizationProfile
- *   - billing + API keys deep-link into the managed cloud dashboard
+ *   - billing, integrations and files deep-link into the managed cloud dashboard
  * so no bespoke account/session/billing UI is reinvented here.
  */
 export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
   const { t } = useTranslation();
   const cloudConfig = useAtomValue(cloudConfigAtom);
-  const authUser = useAtomValue(authUserAtom);
-  const openInvite = useSetAtom(showInviteDialogAtom);
+  const [authUser, showAuthUser] = useAtom(authUserAtom);
   // App owns the auth lifecycle. Mounting another hook here created a second
   // Clerk client and closing the panel removed the app's token refresher.
   const { clerkEnabled, clerkSignedIn, openSignIn, signOut } = clerkAuth;
@@ -44,12 +52,11 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
   // fetch is blocked and the click silently does nothing, and in the browser
   // the SPA bundles clerk-js without the UI chunks, so `openUserProfile()`
   // throws "Clerk was not loaded with Ui components". The website renders these
-  // exact screens properly, which is also how billing, API keys and cloud files
-  // already work.
+  // exact screens properly, which is also how billing, integrations and cloud
+  // files already work.
   //
-  // The destination is derived, not configured: it used to come only from
-  // `BIONODULO_ACCOUNT_URL`, set in no environment, so it was null everywhere
-  // and every control gated on it rendered nothing at all.
+  // The destination is the website of the configuration, else a derived one:
+  // the links are there also where the configuration names none.
   const accountUrl = accountUrlFrom(cloudConfig?.accountUrl);
   const accountLinks = {
     account: `${accountUrl}/dashboard/account`,
@@ -57,37 +64,53 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
   };
   const hasCloudAccount = Boolean(configUser) || clerkSignedIn || (Boolean(authUser) && !isGuestUser(authUser));
 
-  // /api/me fills in email + team for a local Clerk sign-in (where /api/config
-  // has no injected identity). Best-effort; the panel renders without it.
-  const [me, setMe] = useState<CloudUser | null>(null);
+  // /api/me fills in email + team for a desktop sign-in, whose configuration
+  // names no account. It can be asked only once the configuration has said
+  // where, and what it said counts for the account it was asked for.
+  const desktop = !cloudConfig?.editorMode;
+  const accountId = desktop && !guest ? authUser?.id ?? null : null;
+  const asks = useAtomValue(cloudAccountReadyAtom) && hasCloudAccount;
+  const [askedAgain, askAgain] = useAtom(cloudAskAgainAtom);
+  const [answer, setAnswer] = useState<{ accountId: string | null; me: Me | null; trouble: CloudTrouble | null } | null>(null);
   useEffect(() => {
-    if (!hasCloudAccount) { setMe(null); return; }
+    if (!asks) { setAnswer(null); return; }
     let active = true;
-    getCurrentUser().then(u => { if (active) setMe(u); }).catch(() => { /* degrade */ });
+    getCurrentUser().then(
+      me => { if (active) setAnswer({ accountId, me, trouble: null }); },
+      error => { if (active) setAnswer({ accountId, me: null, trouble: cloudTrouble(error) }); },
+    );
     return () => { active = false; };
-  }, [hasCloudAccount]);
+  }, [asks, accountId, askedAgain]);
+  const known = asks && answer?.accountId === accountId ? answer : null;
+  const me = known?.me ?? null;
 
-  const [credits, setCredits] = useState<{ remaining: number; total: number } | null>(
-    cloudConfig?.credits && cloudConfig.credits.remaining != null
-      ? { remaining: cloudConfig.credits.remaining, total: cloudConfig.credits.total ?? 0 }
-      : null,
-  );
+  // An older version could store the account as 'me' when a renewal did not
+  // say who it was for; that name also stood in rooms and comments.
   useEffect(() => {
-    if (!hasCloudAccount) { setCredits(null); return; }
-    let active = true;
-    getCloudCredits().then(c => { if (active && c) setCredits({ remaining: c.remaining, total: c.monthlyCredits }); }).catch(() => { /* keep seeded */ });
-    return () => { active = false; };
-  }, [hasCloudAccount]);
+    if (!me?.clerkUserId || authUser?.kind !== 'account' || authUser.id !== 'me') return;
+    const id = me.clerkUserId;
+    const user = { ...authUser, id, name: me.name || me.email || id, color: getUserColor(id) };
+    setAuthUser(user);
+    showAuthUser(user);
+  }, [me, authUser, showAuthUser]);
+
+  const cloudAccount = useAtomValue(cloudAccountAtom);
+  const creditsFailed = useAtomValue(cloudCreditsFailedAtom);
+  // Why plan and credits are not shown; the hosted editor's website serves the page itself.
+  const trouble = !desktop || !hasCloudAccount || !cloudConfig ? null
+    : !cloudConfig.accountUrl ? 'unavailable'
+      : known?.trouble ?? (creditsFailed && !cloudAccount ? 'noAnswer' : null);
+  const credits = hasCloudAccount && !trouble ? cloudAccount?.credits ?? null : null;
 
   const name = configUser?.name || me?.name || authUser?.name || null;
   const email = configUser?.email || me?.email || null;
   const teamName = me?.team?.name || cloudConfig?.team?.name || null;
-  const plan = cloudConfig?.plan ?? null;
-  const planLabel = plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : t('account.planFree', { defaultValue: 'Free' });
+  const plan = hasCloudAccount && !trouble ? cloudAccount?.plan ?? null : null;
+  const planLabel = !plan ? '—' : plan === 'free' ? t('account.planFree') : plan.charAt(0).toUpperCase() + plan.slice(1);
 
   const header = (
     <div className="rail-panel-header">
-      <span>{t('account.title', { defaultValue: 'Account' })}</span>
+      <span>{t('account.title')}</span>
       <button className="btn btn-icon" onClick={onClose} title={t('common.close')} aria-label={t('common.close')}>
         <Icon name="close" size={14} />
       </button>
@@ -103,40 +126,40 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div className="account-avatar account-avatar-empty"><Icon name="user" size={20} /></div>
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontWeight: 600 }}>{t('account.signedOutTitle', { defaultValue: 'Not signed in' })}</div>
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('account.signedOutHint', { defaultValue: 'Sign in to run on the cloud and sync files.' })}</div>
+              <div style={{ fontWeight: 600 }}>{t('account.signedOutTitle')}</div>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('account.signedOutHint')}</div>
             </div>
           </div>
           <button className="btn btn-primary" onClick={() => setShowAuthDialog(true)}>
-            <Icon name="user" size={14} /> {t('account.setNameAction', { defaultValue: 'Set a display name' })}
+            <Icon name="user" size={14} /> {t('account.setNameAction')}
           </button>
           {clerkEnabled ? (
             <button className="btn btn-primary" onClick={openSignIn}>
-              <Icon name="user" size={14} /> {t('account.signIn', { defaultValue: 'Sign in to BioNodulo Cloud' })}
+              <Icon name="user" size={14} /> {t('account.signIn')}
             </button>
           ) : oauthAvailable ? (
             desktopPending ? (
               <>
                 <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  {t('account.waitingBrowser', { defaultValue: 'Waiting for sign-in in your browser…' })}
+                  {t('account.waitingBrowser')}
                 </div>
                 <button className="btn" onClick={cancelDesktopSignIn}>
-                  <Icon name="close" size={14} /> {t('common.cancel', { defaultValue: 'Cancel' })}
+                  <Icon name="close" size={14} /> {t('common.cancel')}
                 </button>
               </>
             ) : (
               <>
                 <button className="btn btn-primary" onClick={signInViaBrowser}>
-                  <Icon name="link" size={14} /> {t('account.signInBrowser', { defaultValue: 'Sign in with browser' })}
+                  <Icon name="link" size={14} /> {t('account.signInBrowser')}
                 </button>
                 <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  {t('account.signInBrowserHint', { defaultValue: 'Opens BioNodulo Cloud to sign in, then returns here.' })}
+                  {t('account.signInBrowserHint')}
                 </div>
               </>
             )
           ) : (
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-              {t('account.cloudUnavailable', { defaultValue: 'BioNodulo Cloud is not available in this build.' })}
+              {t('account.cloudUnavailable')}
             </div>
           )}
         </div>
@@ -153,24 +176,24 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div className="account-avatar">{(authUser?.name || '?').charAt(0).toUpperCase()}</div>
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontWeight: 600 }}>{t('account.guestTitle', { defaultValue: 'Signed in as guest' })}</div>
+              <div style={{ fontWeight: 600 }}>{t('account.guestTitle')}</div>
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>{authUser?.name}</div>
             </div>
           </div>
           {clerkEnabled ? (
             <button className="btn btn-primary" onClick={openSignIn}>
-              <Icon name="user" size={14} /> {t('account.signIn', { defaultValue: 'Sign in to BioNodulo Cloud' })}
+              <Icon name="user" size={14} /> {t('account.signIn')}
             </button>
           ) : oauthAvailable ? (
             <button className="btn btn-primary" onClick={signInViaBrowser}>
-              <Icon name="link" size={14} /> {t('account.signInBrowser', { defaultValue: 'Sign in with browser' })}
+              <Icon name="link" size={14} /> {t('account.signInBrowser')}
             </button>
           ) : null}
           <button className="btn" onClick={() => setShowAuthDialog(true)}>
-            <Icon name="edit" size={14} /> {t('account.changeName', { defaultValue: 'Change name' })}
+            <Icon name="edit" size={14} /> {t('account.changeName')}
           </button>
           <button className="btn account-signout" onClick={() => signOutOAuth()}>
-            <Icon name="export" size={14} /> {t('account.signOut', { defaultValue: 'Sign out' })}
+            <Icon name="export" size={14} /> {t('account.signOut')}
           </button>
         </div>
       </div>
@@ -188,56 +211,69 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
           <div className="account-identity">
             <div className="account-avatar">{initial}</div>
             <div style={{ minWidth: 0 }}>
-              <div className="account-name">{name || t('account.signedIn', { defaultValue: 'Signed in' })}</div>
+              <div className="account-name">{name || t('account.signedIn')}</div>
               {email && <div className="account-sub">{email}</div>}
-              {teamName && <div className="account-sub">{t('account.team', { defaultValue: 'Team' })}: {teamName}</div>}
+              {teamName && <div className="account-sub">{t('account.team')}: {teamName}</div>}
             </div>
           </div>
         </section>
 
         {/* Cloud info + plan/credits */}
         <section className="account-section">
-          <h4 className="account-heading">{t('account.cloud', { defaultValue: 'Cloud' })}</h4>
-          <div className="account-row"><span>{t('account.plan', { defaultValue: 'Plan' })}</span><span className="account-strong">{planLabel}</span></div>
-          <div className="account-row"><span>{t('account.credits', { defaultValue: 'Credits' })}</span><span className="account-strong">{credits ? `${credits.remaining.toLocaleString()} / ${credits.total.toLocaleString()}` : '—'}</span></div>
+          <h4 className="account-heading">{t('account.cloud')}</h4>
+          {trouble && (
+            <div role="status" style={{ fontSize: 12, color: 'var(--muted)' }}>
+              {trouble === 'unavailable' ? t('account.cloudUnavailable')
+                : trouble === 'refused' ? t('accountNotices.refused')
+                  : trouble === 'noTeam' ? t('accountNotices.noTeam')
+                    : `${t('accountNotices.noAnswer')} ${t('accountNotices.noAnswerPlan')}`}
+            </div>
+          )}
+          {trouble === 'noTeam' && (
+            <a className="btn btn-sm account-action" href={`${accountUrl}/dashboard`} target="_blank" rel="noopener noreferrer">
+              <Icon name="link" size={13} /> {t('accountNotices.openWebsite')}
+            </a>
+          )}
+          {(trouble === 'noTeam' || trouble === 'noAnswer') && (
+            <button className="btn btn-sm account-action" onClick={() => askAgain(count => count + 1)}>
+              <Icon name="activity" size={13} /> {t('common.retry')}
+            </button>
+          )}
+          <div className="account-row"><span>{t('account.plan')}</span><span className="account-strong">{planLabel}</span></div>
+          <div className="account-row"><span>{t('account.credits')}</span><span className="account-strong">{credits ? `${credits.remaining.toLocaleString()} / ${credits.total.toLocaleString()}` : '—'}</span></div>
           {hasCloudAccount && (
             <a className="btn btn-sm account-action" href={accountLinks.account} target="_blank" rel="noopener noreferrer">
-              <Icon name="lock" size={13} /> {t('account.sessions', { defaultValue: 'Sessions & security' })} <Icon name="link" size={11} />
+              <Icon name="lock" size={13} /> {t('account.sessions')} <Icon name="link" size={11} />
             </a>
           )}
         </section>
 
         {/* Team */}
         <section className="account-section">
-          <h4 className="account-heading">{t('account.teamHeading', { defaultValue: 'Team' })}</h4>
+          <h4 className="account-heading">{t('account.teamHeading')}</h4>
           {hasCloudAccount && (
             <a className="btn btn-sm account-action" href={accountLinks.team} target="_blank" rel="noopener noreferrer">
-              <Icon name="users" size={13} /> {t('account.manageTeam', { defaultValue: 'Manage team' })} <Icon name="link" size={11} />
+              <Icon name="users" size={13} /> {t('account.manageTeam')} <Icon name="link" size={11} />
             </a>
           )}
-          <button className="btn btn-sm account-action" onClick={() => openInvite(true)}>
-            <Icon name="users" size={13} /> {t('account.invite', { defaultValue: 'Invite collaborator' })}
+          <button className="btn btn-sm account-action" onClick={() => openModal('invite')}>
+            <Icon name="users" size={13} /> {t('account.invite')}
           </button>
         </section>
 
-        {/* Billing + API keys + files (managed in the dashboard) */}
+        {/* Billing + integrations + files (managed in the dashboard) */}
         <section className="account-section">
-          <h4 className="account-heading">{t('account.manageHeading', { defaultValue: 'Manage' })}</h4>
-          {/* Was gated on the same null accountUrl, so this whole section was
-              empty in production. */}
+          <h4 className="account-heading">{t('account.manageHeading')}</h4>
           {hasCloudAccount && (
             <>
               <a className="btn btn-sm account-action" href={`${accountUrl}/dashboard/billing`} target="_blank" rel="noopener noreferrer">
-                <Icon name="activity" size={13} /> {t('account.billing', { defaultValue: 'Billing & usage' })} <Icon name="link" size={11} />
+                <Icon name="activity" size={13} /> {t('account.billing')} <Icon name="link" size={11} />
               </a>
               <a className="btn btn-sm account-action" href={`${accountUrl}/dashboard/settings`} target="_blank" rel="noopener noreferrer">
-                <Icon name="lock" size={13} /> {t('account.apiKeys', { defaultValue: 'API keys' })} <Icon name="link" size={11} />
-              </a>
-              <a className="btn btn-sm account-action" href={`${accountUrl}/dashboard/settings?tab=integrations`} target="_blank" rel="noopener noreferrer">
-                <Icon name="link" size={13} /> {t('account.aiIntegrations', { defaultValue: 'AI integrations' })} <Icon name="link" size={11} />
+                <Icon name="link" size={13} /> {t('account.integrations')} <Icon name="link" size={11} />
               </a>
               <a className="btn btn-sm account-action" href={`${accountUrl}/dashboard/files`} target="_blank" rel="noopener noreferrer">
-                <Icon name="folder" size={13} /> {t('account.cloudFiles', { defaultValue: 'Cloud files' })} <Icon name="link" size={11} />
+                <Icon name="folder" size={13} /> {t('account.cloudFiles')} <Icon name="link" size={11} />
               </a>
             </>
           )}
@@ -247,14 +283,14 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
         <section className="account-section">
           {hasCloudAccount && (
             <a className="btn btn-sm account-action" href={accountLinks.account} target="_blank" rel="noopener noreferrer">
-              <Icon name="user" size={13} /> {t('account.editProfile', { defaultValue: 'Edit profile' })} <Icon name="link" size={11} />
+              <Icon name="user" size={13} /> {t('account.editProfile')} <Icon name="link" size={11} />
             </a>
           )}
           <button
             className="btn btn-sm account-action account-signout"
             onClick={() => { if (clerkEnabled) signOut(); else signOutOAuth(); }}
           >
-            <Icon name="export" size={13} /> {t('account.signOut', { defaultValue: 'Sign out' })}
+            <Icon name="export" size={13} /> {t('account.signOut')}
           </button>
         </section>
       </div>

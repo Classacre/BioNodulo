@@ -1,0 +1,11 @@
+{
+  "allowedProfiles": [
+    "micro",
+    "small",
+    "medium",
+    "gpu"
+  ],
+  "allowsCustom": true,
+  "maxRamGb": 64,
+  "maxVcpu": 16
+}

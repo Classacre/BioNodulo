@@ -6,7 +6,10 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .common import _path_value, _positive_int, _safe_output_stem
+from bionodulo.core.paths import scratch_place_refusal
+from bionodulo.nodes.graph_files import readable_graph
+
+from .common import _path_value, _positive_int, _safe_output_name, _safe_output_stem
 from .evidence import PangenomicsCommandContract
 
 
@@ -51,13 +54,19 @@ class VGIndexNode(PangenomicsCommandContract):
         target_mem = str(inputs.get("target_mem", "") or "")
         if target_mem and not re.fullmatch(r"[1-9][0-9]*[kMG]?", target_mem):
             return "target_mem must use vg's INT[kMG] format"
+        # vg makes a temporary folder of its own inside this one and removes
+        # it at the end: a place inside the step folder, or a scratch folder a
+        # person set up.
+        tmp_dir = inputs.get("tmp_dir")
+        if tmp_dir:
+            return scratch_place_refusal("tmp_dir", str(tmp_dir), output=inputs.get("output")) or True
         return True
 
     @classmethod
     def _prefix(cls, inputs: dict[str, Any], output_dir: str | Path) -> Path:
         node_out = Path(output_dir)
         fallback_stem = _safe_output_stem(inputs.get("graph_gfa"), "graph")
-        stem = _safe_output_stem(inputs.get("output_prefix"), fallback_stem)
+        stem = _safe_output_name(inputs.get("output_prefix"), fallback_stem)
         return node_out / stem
 
     @classmethod
@@ -72,13 +81,16 @@ class VGIndexNode(PangenomicsCommandContract):
         gbz_index = f"{prefix}.giraffe.gbz"
         xg_index = f"{prefix}.xg"
 
+        # vg reads a GFA file as plain text and only warns about lines it does not know.
+        graph = readable_graph(inputs.get("graph_gfa", ""), out_dir)
         cmd = [
+            *graph.shell_start,
             "vg",
             "autoindex",
             "--workflow",
             workflow,
             "--gfa",
-            str(inputs.get("graph_gfa", "")),
+            graph.path,
         ]
         cmd.extend([
             "--prefix",
@@ -139,7 +151,7 @@ class VGIndexNode(PangenomicsCommandContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "graph_gfa": ("GFA", {"description": "Input pangenome graph in GFA format"}),
+                "graph_gfa": ("GFA", {"description": "Input pangenome graph in GFA format; one packed with gzip is unpacked first"}),
             },
             "optional": {
                 "workflow": ("STRING", {"default": "giraffe", "options": ["giraffe"]}),

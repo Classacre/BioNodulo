@@ -15,16 +15,19 @@ from .adapter import VcflibBase
 
 
 class VcflibIhsNode(VcflibBase):
-    """iHS calculates the integrated ratio of haplotype decay between the reference and non-reference allele."""
+    """iHS calculates the integrated ratio of haplotype decay between the reference and non-reference allele. Does not work in vcflib 1.0.15."""
 
     NODE_ID = 'vcflib_ihs'
     DISPLAY_NAME = 'iHS'
-    DESCRIPTION = 'iHS calculates the integrated ratio of haplotype decay between the reference and non-reference allele.'
+    DESCRIPTION = 'iHS calculates the integrated ratio of haplotype decay between the reference and non-reference allele. Does not work in vcflib 1.0.15.'
     SEARCH_ALIASES = ['iHS']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_ihs.out',)
     STDOUT_OUTPUT_INDEX = 0
+    DEPRECATED = True
+    DEPRECATION_MESSAGE = 'iHS cannot give a right result: vcflib 1.0.13 to 1.0.15 lose the second haplotype of every sample, so it crashes.'
+    CACHE_VERSION = '1.0.15-refused'
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['iHS']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -33,17 +36,21 @@ class VcflibIhsNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
+                'input': ("FILE", {"description": 'Input VCF file, phased and bgzipped, with its .tbi index beside it'}),
                 "target": ('STRING', {'description': 'A zero base comma separated list of target individuals corresponding to VCF columns', 'default': ''}),
                 "region": ('STRING', {'description': 'A tabix compliant genomic range format: "seqid:start-end" or "seqid"', 'default': ''}),
                 "type": ('STRING', {'description': 'Genotype likelihood format: GT,PL,GL,GP', 'default': ''}),
             },
             "optional": {
-                "af": ('FLOAT', {'description': 'Alternative alleles with frquences less than [0.05] are skipped.', 'default': ''}),
+                "af": ('FLOAT', {'description': 'Alternative alleles with frquences less than [0.05] are skipped.'}),
                 "threads": ('INT', {'description': 'Number of CPUS', 'default': 1}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        return cls.DEPRECATION_MESSAGE
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

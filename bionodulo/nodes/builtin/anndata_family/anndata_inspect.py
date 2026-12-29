@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import script_folder_made
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
@@ -77,12 +78,37 @@ class AnnDataInspectNode(CommandNode):
         "obsm_X_diffmap",
         "varm_PCs",
     )
+    OUTPUT_NAME_BY_BASENAME = {
+        "general.txt": "general",
+        "X.tsv": "X",
+        "obs.tsv": "obs",
+        "var.tsv": "var",
+        "chunk_X.tsv": "chunk_X",
+        "uns_neighbors_connectivities.mtx": "uns_neighbors_connectivities",
+        "uns_neighbors_distances.mtx": "uns_neighbors_distances",
+        "uns_paga_connectivities.mtx": "uns_paga_connectivities",
+        "uns_paga_connectivities_tree.mtx": "uns_paga_connectivities_tree",
+        "uns_pca_variance.tsv": "uns_pca_variance",
+        "uns_pca_variance_ratio.tsv": "uns_pca_variance_ratio",
+        "uns_rank_genes_groups_names.tsv": "uns_rank_genes_groups_names",
+        "uns_rank_genes_groups_scores.tsv": "uns_rank_genes_groups_scores",
+        "uns_rank_genes_groups_logfoldchanges.tsv": "uns_rank_genes_groups_logfoldchanges",
+        "uns_rank_genes_groups_pvals.tsv": "uns_rank_genes_groups_pvals",
+        "uns_rank_genes_groups_pvals_adj.tsv": "uns_rank_genes_groups_pvals_adj",
+        "obsm_X_pca.tsv": "obsm_X_pca",
+        "obsm_X_umap.tsv": "obsm_X_umap",
+        "obsm_X_tsne.tsv": "obsm_X_tsne",
+        "obsm_X_draw_graph": "obsm_X_draw_graph",
+        "obsm_X_diffmap.tsv": "obsm_X_diffmap",
+        "varm_PCs.tsv": "varm_PCs",
+    }
     REQUIRED_EXECUTABLES = ["python"]
     DOCUMENTATION_URL = "https://anndata.readthedocs.io/en/latest/generated/anndata.AnnData.html"
     CITATION_DOIS = [ANNDATA_SCANPY_CITATION_DOI]
     CITATION_URLS = [f"{DOI_URL}{ANNDATA_SCANPY_CITATION_DOI}"]
     CITATION_TEXT = ANNDATA_SCANPY_CITATION_TEXT
     VERSION = "0.11.4+galaxy3"
+    CACHE_VERSION = "0.11.4-sparse"
     SHELL = True
 
     INFO_OPTIONS = ["general", "obs", "var", "X", "chunk_X", "uns", "obsm", "varm"]
@@ -129,7 +155,8 @@ class AnnDataInspectNode(CommandNode):
                 "    print(adata, file=f)",
             ]
         if info == "X":
-            return [f"adata.to_df().to_csv({cls._path(inputs, 'X.tsv')!r}, sep='\\t')"]
+            # to_df cannot read a sparse matrix that is still in the file.
+            return [f"adata.to_memory().to_df().to_csv({cls._path(inputs, 'X.tsv')!r}, sep='\\t')"]
         if info == "obs":
             return [f"adata.obs.to_csv({cls._path(inputs, 'obs.tsv')!r}, sep='\\t')"]
         if info == "var":
@@ -204,7 +231,15 @@ class AnnDataInspectNode(CommandNode):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         commands = [f"mkdir -p {shlex.quote(out)}", f"cd {shlex.quote(out)}", *cls._pre_commands(inputs)]
-        commands.append(f"cat > anndata_inspect.py <<'PY'\n{cls._script_body(inputs)}\nPY\npython anndata_inspect.py")
+        # Python puts the folder of a script first on the module path, and before 3.11
+        # it ignores PYTHONSAFEPATH: the script gets a folder made for it that holds
+        # nothing else, never the step folder, where another step can write.
+        commands.append(
+            f"{script_folder_made('anndata_inspect')}"
+            "cat > \"$script_folder/anndata_inspect.py\" <<'PY' && "
+            'PYTHONSAFEPATH=1 python "$script_folder/anndata_inspect.py"\n'
+            f"{cls._script_body(inputs)}\nPY"
+        )
         return " && ".join(commands)
 
     @classmethod

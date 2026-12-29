@@ -35,16 +35,25 @@ def test_input_node_schemas_are_preserved() -> None:
     assert InputFASTQNode.INPUT_TYPES() == {
         "required": {
             "reads": ("FASTQ_LIST", {
-                "description": "Path(s) or URL(s) to FASTQ file(s). For paired-end, provide two. URLs (http/https/ftp) are downloaded to the workspace cache on first run.",
+                "description": "Path(s) or URL(s) to FASTQ file(s). For paired-end, provide two. URLs (http/https/ftp) are downloaded to the workspace cache on first run. A packed file that is not complete stops the run.",
             }),
         },
         "optional": {
-            "sample_name": ("STRING", {"default": "sample"}),
+            "sample_name": (
+                "STRING",
+                {
+                    "default": "sample",
+                    "description": (
+                        "A label for this read set. It stays in the workflow: no tool reads it and no "
+                        "output file is named after it"
+                    ),
+                },
+            ),
         },
         "hidden": {},
     }
     assert InputFASTANode.INPUT_TYPES() == {
-        "required": {"reference": ("FASTA", {"description": "Local path, URL, or NCBI accession for the FASTA. With source=auto, http(s)/ftp URLs are downloaded (gzip auto-decompressed) and everything else is a local path."})},
+        "required": {"reference": ("FASTA", {"description": "Local path, URL, or NCBI accession for the FASTA. With source=auto, http(s)/ftp URLs are downloaded (gzip auto-decompressed) and everything else is a local path. A packed file that is not complete stops the run."})},
         "optional": {"source": ("STRING", {
             "default": "auto",
             "options": ["auto", "local", "url", "ncbi"],
@@ -60,7 +69,7 @@ def test_input_node_schemas_are_preserved() -> None:
         "hidden": {"file_path": ("STRING", {"description": "Alias for reference (backward compatibility)"})},
     }
     assert InputFileNode.INPUT_TYPES() == {
-        "required": {"file": ("FILE", {"description": "Local path, URL, or NCBI accession for the file. With source=auto, http(s)/ftp URLs are downloaded byte-for-byte and everything else is a local path."})},
+        "required": {"file": ("FILE", {"description": "Local path, URL, or NCBI accession for the file. With source=auto, http(s)/ftp URLs are downloaded byte-for-byte and everything else is a local path. A packed file that is not complete stops the run."})},
         "optional": {"source": ("STRING", {
             "default": "auto",
             "options": ["auto", "local", "url", "ncbi"],
@@ -76,7 +85,7 @@ def test_input_node_schemas_are_preserved() -> None:
         "hidden": {"file_path": ("STRING", {"description": "Alias for file (backward compatibility)"})},
     }
     assert InputDirectoryNode.INPUT_TYPES() == {
-        "required": {"directory": ("DIRECTORY", {"description": "Path to directory"})},
+        "required": {"directory": ("DIRECTORY", {"description": "Path to directory. A packed file in it that is not complete stops the run."})},
         "optional": {},
         "hidden": {},
     }
@@ -84,7 +93,8 @@ def test_input_node_schemas_are_preserved() -> None:
         "required": {
             "vcf": (
                 ("VCF", "VCF_GZ"),
-                {"description": "Path or URL to a VCF file; remote bgzip bytes are preserved"},
+                {"description": "Path or URL to a VCF file; remote bgzip bytes are preserved."
+                            " A packed file that is not complete stops the run."},
             )
         },
         "optional": {
@@ -99,7 +109,7 @@ def test_input_node_schemas_are_preserved() -> None:
         "hidden": {},
     }
     assert InputGFFNode.INPUT_TYPES() == {
-        "required": {"annotation": ("GFF_GTF", {"description": "Path or URL to a GFF3/GTF file. http(s)/ftp URLs are downloaded on first use (gzip auto-decompressed)."})},
+        "required": {"annotation": ("GFF_GTF", {"description": "Path or URL to a GFF3/GTF file. http(s)/ftp URLs are downloaded on first use (gzip auto-decompressed). A packed file that is not complete stops the run."})},
         "optional": {},
         "hidden": {"file_path": ("STRING", {"description": "Alias for annotation (backward compatibility)"})},
     }
@@ -254,6 +264,39 @@ def test_ncbi_efetch_url_builder() -> None:
     assert "email=user%40example.org" in url
 
 
+def test_input_fasta_names_an_ncbi_download_after_its_accession(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from bionodulo.nodes.builtin.input_family import adapter
+
+    node_dir = tmp_path / "node"
+    node_dir.mkdir()
+    asked: dict[str, str] = {}
+
+    def fake_download(url: str, context: object, *, decompress_gzip: bool = True, filename: str = "") -> Path:
+        asked["url"] = url
+        asked["filename"] = filename
+        staged = tmp_path / (filename or "efetch.fcgi")
+        staged.write_text(">a\nACGT\n", encoding="utf-8")
+        return staged
+
+    monkeypatch.setattr(adapter, "_download_to_cache", fake_download)
+    ctx = SimpleNamespace(workspace_dir=str(tmp_path), node_dir=str(node_dir))
+
+    asyncio.run(
+        InputFASTANode().run(
+            reference="NR_074517.1",
+            source="ncbi",
+            email="user@example.org",
+            context=ctx,
+        )
+    )
+
+    assert asked["filename"] == "NR_074517.1.fasta"
+
+
 def test_input_fasta_source_modes_resolve(tmp_path: Path) -> None:
     src_dir = tmp_path / "src"
     src_dir.mkdir()
@@ -347,7 +390,7 @@ def test_url_cache_uses_the_complete_url_not_only_the_basename(
         calls.append(request.full_url)
         return _Response(urls[request.full_url])
 
-    monkeypatch.setattr(input_adapter.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(input_adapter, "_urlopen", fake_urlopen)
     context = SimpleNamespace(workspace_dir=tmp_path)
     first = input_adapter._download_to_cache(
         next(iter(urls)), context, decompress_gzip=False
@@ -379,7 +422,7 @@ def test_failed_gzip_decode_does_not_poison_the_cache(
         calls += 1
         return _Response(next(payloads))
 
-    monkeypatch.setattr(input_adapter.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(input_adapter, "_urlopen", fake_urlopen)
     context = SimpleNamespace(workspace_dir=tmp_path)
     url = "https://example.org/reference.fa.gz"
 
@@ -407,8 +450,8 @@ async def test_remote_fasta_gzip_is_atomically_decoded_for_legacy_templates(
 ) -> None:
     payload = gzip.compress(b">ref\nACGT\n")
     monkeypatch.setattr(
-        input_adapter.urllib.request,
-        "urlopen",
+        input_adapter,
+        "_urlopen",
         lambda *_args, **_kwargs: _Response(payload),
     )
     context = SimpleNamespace(
@@ -440,7 +483,7 @@ async def test_remote_fastq_and_generic_gzip_preserve_compressed_bytes(
     def fake_urlopen(request: Any, **_kwargs: Any) -> _Response:
         return _Response(payloads[request.full_url])
 
-    monkeypatch.setattr(input_adapter.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(input_adapter, "_urlopen", fake_urlopen)
     context = SimpleNamespace(workspace_dir=tmp_path / "workspace")
 
     fastq_result = await InputFASTQNode().run(
@@ -532,8 +575,8 @@ async def test_remote_vcf_gzip_bytes_and_suffix_are_preserved(
 ) -> None:
     payload = gzip.compress(b"##fileformat=VCFv4.5\n")
     monkeypatch.setattr(
-        input_adapter.urllib.request,
-        "urlopen",
+        input_adapter,
+        "_urlopen",
         lambda *_args, **_kwargs: _Response(payload),
     )
     context = SimpleNamespace(
@@ -675,7 +718,7 @@ def test_url_cache_validates_fasta_before_promotion(tmp_path, monkeypatch):
 
         return _Resp()
 
-    monkeypatch.setattr(adapter_mod.urllib.request, "urlopen", fake_urlopen_gz)
+    monkeypatch.setattr(adapter_mod, "_urlopen", fake_urlopen_gz)
     dest = adapter_mod._download_to_cache(
         "https://example.org/genome.fa.gz", ctx, decompress_gzip=True
     )

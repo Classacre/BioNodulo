@@ -43,8 +43,26 @@ class RSeQCBam2WigNode(RSeQCCommandNode):
                     {"default": None, "description": "Target wigsum; omit to disable normalization"},
                 ),
                 "skip_multi_hits": ("BOOLEAN", {"default": False}),
-                "strand": ("STRING", {"default": "", "description": "RSeQC strand rule"}),
-                "mapq": ("INT", {"default": 30, "min": 0, "max": 255}),
+                "strand": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "Strand rule of a stranded library, as RSeQC Infer Experiment prints it: 1++,1--,2+-,2-+ "
+                            "or 1+-,1-+,2++,2-- for pairs, ++,-- or +-,-+ for single reads. Leave it empty for an "
+                            "unstranded library"
+                        ),
+                    },
+                ),
+                "mapq": (
+                    "INT",
+                    {
+                        "default": 30,
+                        "min": 0,
+                        "max": 255,
+                        "description": "Used only with skip_multi_hits: reads below this mapping quality are skipped",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

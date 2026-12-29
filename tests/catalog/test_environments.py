@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ast
+import json
 import re
 from pathlib import Path
 
@@ -13,6 +15,151 @@ SHA_A = "sha256:" + "a" * 64
 SHA_B = "sha256:" + "b" * 64
 SHA_C = "sha256:" + "c" * 64
 SHA_D = "sha256:" + "d" * 64
+
+
+_ALLOWED_CONTRACT_IMPORT_MODULES = frozenset(
+    {
+        "__future__",
+        "bionodulo.nodes.contract._common",
+        "bionodulo.nodes.contract._package_identity",
+        "bionodulo.nodes.contract.artifacts",
+        "bionodulo.nodes.contract.environments",
+        "enum",
+        "hashlib",
+        "ipaddress",
+        "json",
+        "math",
+        "pydantic",
+        "re",
+        "typing",
+        "urllib.parse",
+    }
+)
+
+
+_PROHIBITED_CALLS = frozenset(
+    {
+        "__import__",
+        "builtins.__import__",
+        "importlib.import_module",
+        "os.popen",
+        "os.system",
+        "shlex.join",
+    }
+)
+
+
+_PROHIBITED_MODULE_PREFIXES = (
+    "aiohttp",
+    "aiodocker",
+    "apptainer",
+    "bionodulo.execution",
+    "bionodulo.environments",
+    "bionodulo.nodes.base",
+    "bionodulo.nodes.builtin",
+    "bionodulo.nodes.command_node",
+    "bionodulo.nodes.legacy",
+    "bionodulo.nodes.registry",
+    "bionodulo.nodes.types",
+    "containerd",
+    "curl_cffi",
+    "docker",
+    "http.client",
+    "httpcore",
+    "httplib2",
+    "httpx",
+    "kubernetes",
+    "legacy",
+    "podman",
+    "pycurl",
+    "requests",
+    "shlex",
+    "singularity",
+    "spython",
+    "subprocess",
+    "urllib.request",
+    "urllib3",
+)
+
+
+def _dotted_ast_name(node: ast.expr) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        parent = _dotted_ast_name(node.value)
+        if parent is not None:
+            return f"{parent}.{node.attr}"
+    return None
+
+
+def _expand_ast_binding(value: str, bindings: dict[str, str]) -> str:
+    first, separator, remainder = value.partition(".")
+    seen: set[str] = set()
+    while first in bindings and first not in seen:
+        seen.add(first)
+        replacement = bindings[first]
+        value = replacement + (f".{remainder}" if separator else "")
+        first, separator, remainder = value.partition(".")
+    return value
+
+
+def _is_prohibited_reference(value: str) -> bool:
+    return (
+        value in _PROHIBITED_CALLS
+        or value == "_shell_join"
+        or value.endswith("._shell_join")
+        or any(value == prefix or value.startswith(prefix + ".") for prefix in _PROHIBITED_MODULE_PREFIXES)
+    )
+
+
+def _contract_ast_violations(source: str, *, filename: str) -> tuple[str, ...]:
+    tree = ast.parse(source, filename=filename)
+    bindings: dict[str, str] = {}
+    violations: set[str] = set()
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name not in _ALLOWED_CONTRACT_IMPORT_MODULES:
+                    violations.add(f"{filename}:{node.lineno}: prohibited import {alias.name}")
+                local_name = alias.asname or alias.name.split(".", 1)[0]
+                bindings[local_name] = alias.name if alias.asname else local_name
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level or module not in _ALLOWED_CONTRACT_IMPORT_MODULES:
+                violations.add(f"{filename}:{node.lineno}: prohibited import {module or '<relative>'}")
+            for alias in node.names:
+                if alias.name == "*":
+                    violations.add(f"{filename}:{node.lineno}: wildcard import")
+                    continue
+                bindings[alias.asname or alias.name] = f"{module}.{alias.name}"
+
+    assignments = sorted(
+        (node for node in ast.walk(tree) if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr))),
+        key=lambda node: (node.lineno, node.col_offset),
+    )
+    for node in assignments:
+        dotted = _dotted_ast_name(node.value)
+        if dotted is None:
+            continue
+        resolved = _expand_ast_binding(dotted, bindings)
+        targets = node.targets if isinstance(node, ast.Assign) else (node.target,)
+        for target in targets:
+            if isinstance(target, ast.Name):
+                bindings[target.id] = resolved
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "_shell_join":
+            violations.add(f"{filename}:{node.lineno}: prohibited helper _shell_join")
+        if isinstance(node, ast.Call):
+            dotted = _dotted_ast_name(node.func)
+            if dotted is None:
+                continue
+            resolved = _expand_ast_binding(dotted, bindings)
+            if _is_prohibited_reference(resolved):
+                violations.add(f"{filename}:{node.lineno}: prohibited call {resolved}")
+
+    return tuple(sorted(violations))
 
 
 def test_package_requirement_accepts_only_small_explicit_constraint_language() -> None:
@@ -33,7 +180,7 @@ def test_bounded_constraints_normalize_numeric_aliases_before_digesting() -> Non
         ">=0001.000,<0002.000",
     )
     requirements = tuple(env.PackageRequirement(name="numpy", constraint=value) for value in aliases)
-    environments = tuple(python_environment(packages=(f"numpy{value}",), locks=()) for value in aliases)
+    environments = tuple(pixi_environment(packages=(f"numpy{value}",), locks=()) for value in aliases)
 
     assert {requirement.constraint for requirement in requirements} == {">=1,<2"}
     assert len({hash(requirement) for requirement in requirements}) == 1
@@ -47,7 +194,7 @@ def test_exact_pins_preserve_upstream_version_spelling() -> None:
 
 
 def test_package_string_parser_accepts_exclusive_lower_bound() -> None:
-    environment = python_environment(packages=("numpy>1,<2",), locks=())
+    environment = pixi_environment(packages=("numpy>1,<2",), locks=())
 
     assert environment.packages[0].constraint == ">1,<2"
 
@@ -738,20 +885,14 @@ def test_executable_probe_rejects_path_fallback_and_unbounded_probe_data(
         env.ExecutableProbe.model_validate(values)
 
 
-def test_import_and_r_package_probes_are_typed_and_versioned() -> None:
+def test_import_probes_are_typed_and_versioned() -> None:
     python_probe = env.ImportProbe(
         probe_id="numpy",
         module="numpy.linalg",
         expected_version="1.26.4",
     )
-    r_probe = env.RPackageProbe(
-        probe_id="deseq2",
-        package="DESeq2",
-        expected_version="1.42.0",
-    )
 
     assert python_probe.module == "numpy.linalg"
-    assert r_probe.package == "DESeq2"
 
 
 @pytest.mark.parametrize("module", ("", ".numpy", "numpy..linalg", "../numpy", "numpy module", "numpy\n"))
@@ -781,48 +922,6 @@ def pixi_environment(**updates: object) -> env.PixiEnvironment:
     return env.PixiEnvironment(**values)
 
 
-def python_environment(**updates: object) -> env.PythonEnvironment:
-    values: dict[str, object] = {
-        "environment_id": "python-analysis",
-        "python_version": ">=3.11,<3.13",
-        "packages": ("numpy==1.26.4",),
-        "indexes": ("https://pypi.org/simple",),
-        "platforms": (env.ExecutionPlatform.LINUX_AMD64,),
-        "locks": (),
-        "executable_probes": (executable_probe("python"),),
-        "import_probes": (
-            env.ImportProbe(
-                probe_id="numpy",
-                module="numpy",
-                expected_version="1.26.4",
-            ),
-        ),
-    }
-    values.update(updates)
-    return env.PythonEnvironment(**values)
-
-
-def r_environment(**updates: object) -> env.REnvironment:
-    values: dict[str, object] = {
-        "environment_id": "r-analysis",
-        "r_version": "==4.3.3",
-        "packages": ("deseq2==1.42.0",),
-        "repositories": ("https://cran.r-project.org/src/contrib",),
-        "platforms": (env.ExecutionPlatform.LINUX_AMD64,),
-        "locks": (),
-        "executable_probes": (executable_probe("rscript"),),
-        "package_probes": (
-            env.RPackageProbe(
-                probe_id="deseq2",
-                package="DESeq2",
-                expected_version="1.42.0",
-            ),
-        ),
-    }
-    values.update(updates)
-    return env.REnvironment(**values)
-
-
 def container_environment(**updates: object) -> env.ContainerEnvironment:
     values: dict[str, object] = {
         "environment_id": "container-tools",
@@ -844,7 +943,7 @@ def container_environment(**updates: object) -> env.ContainerEnvironment:
 
 @pytest.mark.parametrize(
     "factory",
-    (pixi_environment, python_environment, r_environment, container_environment),
+    (pixi_environment, container_environment),
 )
 def test_every_environment_variant_is_frozen_hashable_and_json_roundtrippable(
     factory: object,
@@ -860,12 +959,10 @@ def test_every_environment_variant_is_frozen_hashable_and_json_roundtrippable(
         environment.environment_id = "changed"
 
 
-def test_environment_union_discriminator_selects_all_four_variants() -> None:
+def test_environment_union_discriminator_selects_each_variant() -> None:
     adapter = TypeAdapter(env.EnvironmentSpec)
     variants = (
         pixi_environment(),
-        python_environment(),
-        r_environment(),
         container_environment(),
     )
 
@@ -874,6 +971,14 @@ def test_environment_union_discriminator_selects_all_four_variants() -> None:
     assert tuple(type(item) for item in rebuilt) == tuple(type(item) for item in variants)
     schema = adapter.json_schema()
     assert schema["discriminator"]["propertyName"] == "kind"
+
+
+@pytest.mark.parametrize("kind", ("python", "r"))
+def test_language_environment_kinds_are_not_accepted(kind: str) -> None:
+    with pytest.raises(ValidationError, match="union_tag_invalid"):
+        TypeAdapter(env.EnvironmentSpec).validate_json(
+            json.dumps({"kind": kind, "environment_id": "analysis", "platforms": ["linux/amd64"]})
+        )
 
 
 def test_pixi_parses_pinned_strings_but_rejects_bare_packages() -> None:
@@ -910,8 +1015,6 @@ def test_pixi_parses_pinned_strings_but_rejects_bare_packages() -> None:
             "channels",
             ("https://conda.anaconda.org/bioconda", "https://conda.anaconda.org/bioconda"),
         ),
-        (python_environment, "python_version", ">=3.11"),
-        (r_environment, "r_version", "latest"),
         (container_environment, "image", "registry.example.org/tools/samtools:latest"),
     ),
 )
@@ -946,21 +1049,12 @@ def test_environment_variants_reject_ambiguous_or_duplicate_declarations(
 )
 def test_package_repository_urls_are_https_and_credential_free(url: str) -> None:
     with pytest.raises(ValidationError):
-        python_environment(indexes=(url,))
+        pixi_environment(channels=(url,))
 
 
-@pytest.mark.parametrize(
-    ("factory", "field"),
-    (
-        (pixi_environment, "channels"),
-        (python_environment, "indexes"),
-        (r_environment, "repositories"),
-    ),
-)
-def test_package_environment_variants_share_canonical_url_rules(
-    factory: object,
-    field: str,
-) -> None:
+def test_package_channels_have_one_canonical_url_spelling() -> None:
+    factory = pixi_environment
+    field = "channels"
     canonical = factory(**{field: ("https://repo.example.org:8443/",)})
 
     assert (
@@ -998,93 +1092,6 @@ def test_locks_may_be_absent_or_partial_without_claiming_full_resolution() -> No
 
 
 @pytest.mark.parametrize(
-    ("factory", "package_name", "package_version"),
-    (
-        (python_environment, "numpy", "1.26.4"),
-        (r_environment, "deseq2", "1.42.0"),
-    ),
-)
-def test_present_language_locks_require_the_canonical_runtime_artifact(
-    factory: object,
-    package_name: str,
-    package_version: str,
-) -> None:
-    lock = env.PlatformLock(
-        platform=env.ExecutionPlatform.LINUX_AMD64,
-        environment_name="python-analysis",
-        resolver_platform="linux-64",
-        resolver=resolver(),
-        native_lock_sha256=SHA_A,
-        artifacts=(artifact(package_name, version=package_version, build="h0"),),
-    )
-
-    with pytest.raises(ValidationError, match="runtime"):
-        factory(locks=(lock,))
-
-
-@pytest.mark.parametrize(
-    ("factory", "runtime_name", "runtime_version", "package_name", "package_version"),
-    (
-        (python_environment, "python", "3.10.14", "numpy", "1.26.4"),
-        (r_environment, "r-base", "4.2.3", "deseq2", "1.42.0"),
-    ),
-)
-def test_language_runtime_artifact_must_satisfy_the_declared_version(
-    factory: object,
-    runtime_name: str,
-    runtime_version: str,
-    package_name: str,
-    package_version: str,
-) -> None:
-    artifacts = tuple(
-        sorted(
-            (
-                artifact(package_name, version=package_version, build="h0", digest=SHA_C),
-                artifact(runtime_name, version=runtime_version, build="h1", digest=SHA_D),
-            ),
-            key=lambda item: item.name,
-        )
-    )
-    lock = env.PlatformLock(
-        platform=env.ExecutionPlatform.LINUX_AMD64,
-        environment_name="python-analysis" if runtime_name == "python" else "r-analysis",
-        resolver_platform="linux-64",
-        resolver=resolver(),
-        native_lock_sha256=SHA_A,
-        artifacts=artifacts,
-    )
-
-    with pytest.raises(ValidationError, match="runtime"):
-        factory(locks=(lock,))
-
-
-def test_python_runtime_lock_attests_closure_without_claiming_missing_platforms() -> None:
-    artifacts = (
-        artifact("numpy", version="1.26.4", build="h0", digest=SHA_C),
-        artifact("python", version="3.11.9", build="h1", digest=SHA_D),
-    )
-    lock = env.PlatformLock(
-        platform=env.ExecutionPlatform.LINUX_AMD64,
-        environment_name="python-analysis",
-        resolver_platform="linux-64",
-        resolver=resolver(),
-        native_lock_sha256=SHA_A,
-        artifacts=artifacts,
-    )
-    partial = python_environment(
-        platforms=(env.ExecutionPlatform.LINUX_AMD64, env.ExecutionPlatform.LINUX_ARM64),
-        locks=(lock,),
-    )
-
-    assert partial.is_fully_locked is False
-    assert partial.locks[0].native_lock_sha256 == SHA_A
-    assert (
-        partial.environment_digest()
-        == env.PythonEnvironment.model_validate_json(partial.model_dump_json()).environment_digest()
-    )
-
-
-@pytest.mark.parametrize(
     ("name", "version", "build"),
     (
         ("unrelated", "1.0", "h0"),
@@ -1119,7 +1126,7 @@ def test_locks_are_unique_sorted_and_cover_only_declared_platforms() -> None:
     with pytest.raises(ValidationError, match="unique"):
         pixi_environment(locks=(amd, amd))
     with pytest.raises(ValidationError, match="declared"):
-        python_environment(locks=(arm,))
+        pixi_environment(platforms=(env.ExecutionPlatform.LINUX_AMD64,), locks=(arm,))
 
 
 def test_container_platform_image_locks_have_the_same_full_lock_semantics() -> None:
@@ -1198,11 +1205,7 @@ def test_probe_ids_share_one_namespace_within_an_environment() -> None:
         "ContainerImageLock",
         "ExecutableProbe",
         "ImportProbe",
-        "RPackageProbe",
-        "VersionRequest",
         "PixiEnvironment",
-        "PythonEnvironment",
-        "REnvironment",
         "ContainerEnvironment",
     ),
 )
@@ -1212,7 +1215,7 @@ def test_all_environment_models_use_the_strict_frozen_contract(model_name: str) 
     assert model.model_config["strict"] is True
     assert model.model_config["frozen"] is True
     assert model.model_config["extra"] == "forbid"
-    assert model.model_config["revalidate_instances"] == "always"
+    assert model.model_config["revalidate_instances"] == "never"
 
 
 def test_environment_extras_and_python_collection_coercions_are_rejected() -> None:
@@ -1226,7 +1229,7 @@ def test_environment_extras_and_python_collection_coercions_are_rejected() -> No
         executable_probe().model_copy(update={"version_arguments": "--version"})
 
 
-def test_environment_copy_and_construct_revalidate_nested_instances() -> None:
+def test_environment_copies_validate_updates_and_dumped_data_is_validated_again() -> None:
     invalid_probe = env.ExecutableProbe.model_construct(
         probe_id="samtools",
         locator="samtools",
@@ -1237,16 +1240,15 @@ def test_environment_copy_and_construct_revalidate_nested_instances() -> None:
     )
     valid = pixi_environment()
     forged = env.PixiEnvironment.model_construct(
-        **{
-            **valid.model_dump(mode="python"),
-            "executable_probes": (invalid_probe,),
-        }
+        **({name: getattr(valid, name) for name in env.PixiEnvironment.model_fields}
+           | {"executable_probes": (invalid_probe,)}),
     )
 
+    assert env.PixiEnvironment.model_validate(valid) is valid
     with pytest.raises(ValidationError):
-        env.PixiEnvironment.model_validate(forged)
+        env.PixiEnvironment.model_validate(forged.model_dump(mode="python"))
     with pytest.raises(ValidationError):
-        forged.model_copy()
+        forged.model_copy(update={"environment_id": "other"})
     with pytest.raises(ValidationError):
         valid.model_copy(update={"platforms": ()})
 
@@ -1276,3 +1278,29 @@ def test_environment_module_is_declarative_and_isolated_from_execution_code() ->
         "legacy.executor",
     ):
         assert forbidden not in source
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "import subprocess as process\nprocess.run(('tool',))\n",
+        "from os import system as launch\nlaunch('tool')\n",
+        "import os as operating\nrunner = operating.popen\nrunner('tool')\n",
+        "from shlex import join as render\nrender(('tool',))\n",
+        "from urllib import request as web\nweb.urlopen('https://example.org')\n",
+        "import httpx as client\nclient.get('https://example.org')\n",
+        "import docker as runtime\nruntime.from_env()\n",
+        "from bionodulo.nodes.legacy import executor\nexecutor.run()\n",
+        "def _shell_join(tokens):\n    return ' '.join(tokens)\n_shell_join(('tool',))\n",
+        "loader = __import__\nloader('subprocess')\n",
+    ),
+)
+def test_ast_isolation_rejects_prohibited_aliases(source: str) -> None:
+    assert _contract_ast_violations(source, filename="synthetic.py")
+
+
+def test_environment_module_passes_ast_execution_isolation() -> None:
+    path = Path(env.__file__)
+    source = path.read_text(encoding="utf-8")
+
+    assert _contract_ast_violations(source, filename=str(path)) == ()

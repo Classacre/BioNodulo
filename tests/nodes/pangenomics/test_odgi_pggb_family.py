@@ -20,6 +20,7 @@ from bionodulo.nodes.builtin.pangenomics_family.pggb import PGGBNode
 from bionodulo.nodes.builtin.pangenomics_family.pggb_build import PGGBBuildNode
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.validation import validate_workflow
+from tests.support.paths import posix, posix_command
 
 
 ODGI_CLASSES = (
@@ -215,7 +216,7 @@ def test_odgi_build_renders_documented_build_validate_and_summary_operations() -
         "output": "/tmp/node output",
     }
 
-    assert ODGIBuildNode.build_argv(inputs) == [
+    assert posix(ODGIBuildNode.build_argv(inputs)) == [
         "odgi",
         "build",
         "-g",
@@ -228,7 +229,7 @@ def test_odgi_build_renders_documented_build_validate_and_summary_operations() -
     ]
     command = ODGIBuildNode.render_command(inputs)
     assert command[:4] == ["bash", "-o", "pipefail", "-c"]
-    script = command[4]
+    script = posix_command(command[4])
     assert "odgi validate -i '/tmp/node output/study_graph.odgi' -t 3" in script
     assert "odgi stats -i '/tmp/node output/study_graph.odgi' -S -t 3" in script
     assert " -j" not in script
@@ -340,7 +341,7 @@ async def test_odgi_view_captures_gfa_stdout_as_its_artifact(tmp_path: Path) -> 
 
 
 def test_odgi_viz_maps_legacy_controls_to_documented_flags() -> None:
-    command = ODGIVizNode.render_command(
+    command = posix(ODGIVizNode.render_command(
         {
             "gfa_graph": "graph.gfa",
             "width": 1600,
@@ -350,7 +351,7 @@ def test_odgi_viz_maps_legacy_controls_to_documented_flags() -> None:
             "threads": 4,
             "output": "/tmp/odgi_viz",
         }
-    )
+    ))
 
     assert command == [
         "odgi",
@@ -381,7 +382,7 @@ def test_odgi_visualize_is_an_explicit_five_operation_compatibility_composite() 
             "output": "/tmp/odgi_visualize",
         }
     )
-    script = command[4]
+    script = posix_command(command[4])
 
     assert ODGIVisualizeNode.COMPATIBILITY_COMPOSITE is True
     assert command[:4] == ["bash", "-o", "pipefail", "-c"]
@@ -442,7 +443,9 @@ def test_pggb_contract_and_defaults_match_version_074() -> None:
         "700,1100",
     ]
 
-    script = PGGBNode.render_command({"input_fasta": "haplotypes.fa", "threads": 8, "output": "/tmp/pggb"})[4]
+    script = posix_command(
+        PGGBNode.render_command({"input_fasta": "haplotypes.fa", "threads": 8, "output": "/tmp/pggb"})[4]
+    )
     for removed_external in ("awk", "find", "mapfile", "test -s"):
         assert removed_external not in script
     assert script.count("cp --") == 2
@@ -640,6 +643,18 @@ def test_pggb_build_preserves_the_distinct_multi_fasta_contract(tmp_path: Path) 
         "-n",
         "2",
     ]
+
+
+def test_pggb_build_refuses_a_sequence_name_that_two_files_hold(tmp_path: Path) -> None:
+    first = tmp_path / "first.fa"
+    second = tmp_path / "second.fa"
+    first.write_text(">chr1 sample one\nACGT\n", encoding="ascii")
+    second.write_text(">chr2\nACGT\n>chr1 sample two\nTTTT\n", encoding="ascii")
+    inputs = {"input_fasta": [first, second], "threads": 1}
+    outputs = PGGBBuildNode.PLAN_OUTPUTS(inputs, tmp_path / "run")
+
+    with pytest.raises(ValueError, match="'chr1' is in .*first.fa and again in .*second.fa"):
+        PGGBBuildNode.PREPARE_EXECUTION(inputs, outputs)
 
 
 def test_pggb_build_rejects_single_or_legacy_ambiguous_inputs(tmp_path: Path) -> None:

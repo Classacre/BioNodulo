@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.builtin._choice_names import QUALITY_ENCODINGS, WHICH_QUALITY_ENCODING
 
 from bionodulo.nodes.builtin.wrapped_phylogeny_assembly_family.evidence import pin_contract
 
@@ -74,7 +75,7 @@ class FLASHNode(CommandNode):
         forward, reverse = cls._read_pair(inputs)
         cmd = [
             "flash",
-            f"--threads=${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}",
+            f"--threads={inputs.get('threads', 1)}",
             "-m",
             str(inputs.get("min_overlap", 10)),
             "-M",
@@ -87,7 +88,8 @@ class FLASHNode(CommandNode):
         cmd.extend([forward, reverse, "-p", str(inputs.get("phred_offset", 33))])
         if inputs.get("gzip"):
             cmd.append("-z")
-        cmd.extend(["--output-prefix", f"{_out(inputs)}/out", "--output-suffix="])
+        # -o is only the start of each file name; the folder is -d.
+        cmd.extend(["-d", _out(inputs), "-o", "out"])
         if inputs.get("save_log"):
             _add_shell_redirect(cmd, f"{_out(inputs)}/flash.log")
         return cmd
@@ -124,6 +126,12 @@ class FLASHNode(CommandNode):
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation
+        if float(inputs.get("max_mismatch_density", 0.25)) > 1:
+            return "max_mismatch_density is a ratio; use a number from 0 to 1"
+        min_overlap = int(inputs.get("min_overlap", 10))
+        max_overlap = int(inputs.get("max_overlap", 65))
+        if max_overlap < min_overlap:
+            return f"max_overlap ({max_overlap}) is below min_overlap ({min_overlap}); raise it or lower min_overlap"
         return True
 
     @classmethod
@@ -138,21 +146,29 @@ class FLASHNode(CommandNode):
                         "description": "Use individual forward/reverse datasets or a paired collection",
                     },
                 ),
-                "forward": ("FASTQ", {"description": "Forward reads for individual dataset mode"}),
-                "reverse": ("FASTQ", {"description": "Reverse reads for individual dataset mode"}),
             },
             "optional": {
+                "forward": ("FASTQ", {"default": "", "description": "Forward reads for individual dataset mode"}),
+                "reverse": ("FASTQ", {"default": "", "description": "Reverse reads for individual dataset mode"}),
                 "reads": ("FASTQ_LIST", {"default": "", "description": "Paired collection [forward, reverse] or mapping"}),
                 "min_overlap": ("INT", {"default": 10, "min": 1, "description": "Minimum required overlap length"}),
                 "max_overlap": ("INT", {"default": 65, "min": 1, "description": "Maximum expected overlap length"}),
                 "max_mismatch_density": (
                     "FLOAT",
-                    {"default": 0.25, "min": 0, "description": "Maximum mismatch-to-overlap ratio"},
+                    {"default": 0.25, "min": 0, "max": 1, "description": "Maximum mismatch-to-overlap ratio"},
                 ),
                 "allow_outies": ("BOOLEAN", {"default": False, "description": "Try combining read pairs in both orientations"}),
                 "generate_histogram": ("BOOLEAN", {"default": False, "description": "Emit text histogram outputs"}),
                 "save_log": ("BOOLEAN", {"default": False, "description": "Save FLASH console log"}),
-                "phred_offset": ("INT", {"default": 33, "options": [33, 64], "description": "FASTQ quality score offset"}),
+                "phred_offset": (
+                    "INT",
+                    {
+                        "default": 33,
+                        "options": [33, 64],
+                        "option_labels": QUALITY_ENCODINGS,
+                        "description": f"How the FASTQ files write the quality. {WHICH_QUALITY_ENCODING}",
+                    },
+                ),
                 "gzip": ("BOOLEAN", {"default": False, "description": "Write gzip-compressed FASTQ outputs"}),
                 "threads": ("INT", {"default": 1, "min": 1, "max": 64}),
             },
@@ -198,6 +214,8 @@ class PEARNode(CommandNode):
         "unassembled_reverse": "pear.unassembled.reverse.fastq",
         "discarded": "pear.discarded.fastq",
     }
+    # PEAR compares the text of --p-value, not the number.
+    P_VALUES = {0.0001: "0.0001", 0.001: "0.001", 0.01: "0.01", 0.05: "0.05", 1.0: "1.0"}
     TEST_METHODS = ["1", "2"]
     SCORE_METHODS = ["1", "2", "3"]
 
@@ -230,7 +248,7 @@ class PEARNode(CommandNode):
             "--output",
             f"{_out(inputs)}/pear",
             "--p-value",
-            str(inputs.get("pvalue", 0.01)),
+            cls.P_VALUES.get(float(inputs.get("pvalue", 0.01)), str(inputs.get("pvalue", 0.01))),
             "--min-overlap",
             str(inputs.get("min_overlap", 10)),
         ]
@@ -297,6 +315,8 @@ class PEARNode(CommandNode):
                 return f"{name} must be a number"
             if value < 0 or value > 1:
                 return f"{name} must be between 0 and 1"
+            if name == "pvalue" and value not in cls.P_VALUES:
+                return f"PEAR does not accept pvalue {value:g}; use 0.0001, 0.001, 0.01, 0.05 or 1.0"
         for name, default in (
             ("min_overlap", 10),
             ("max_assembly_length", 0),
@@ -342,7 +362,12 @@ class PEARNode(CommandNode):
                 ),
                 "phred_base": (
                     "STRING",
-                    {"default": "33", "options": ["33", "64"], "description": "FASTQ PHRED quality score base"},
+                    {
+                        "default": "33",
+                        "options": ["33", "64"],
+                        "option_labels": QUALITY_ENCODINGS,
+                        "description": f"How the FASTQ files write the quality. {WHICH_QUALITY_ENCODING}",
+                    },
                 ),
                 "pvalue": (
                     "FLOAT",
@@ -350,7 +375,10 @@ class PEARNode(CommandNode):
                         "default": 0.01,
                         "min": 0,
                         "max": 1,
-                        "description": "P-value threshold for accepting an assembly overlap",
+                        "description": (
+                            "P-value threshold for accepting an assembly overlap: 0.0001, 0.001, 0.01, 0.05, "
+                            "or 1.0 to switch the test off"
+                        ),
                     },
                 ),
                 "min_overlap": ("INT", {"default": 10, "min": 0, "description": "Minimum overlap size"}),
@@ -374,7 +402,18 @@ class PEARNode(CommandNode):
                 "cap": ("INT", {"default": 40, "min": 0, "description": "Upper bound for resulting quality scores"}),
                 "test_method": (
                     "STRING",
-                    {"default": "1", "options": cls.TEST_METHODS, "description": "Statistical test method"},
+                    {
+                        "default": "1",
+                        "options": cls.TEST_METHODS,
+                        "option_labels": {
+                            "1": "With the highest overlap score, at the smallest allowed overlap",
+                            "2": "Acceptance probability, at the observed overlap",
+                        },
+                        "description": (
+                            "How PEAR tests that two reads overlap. 1 is the stricter test; 2 joins more pairs with "
+                            "short overlaps, with slightly more wrong ones"
+                        ),
+                    },
                 ),
                 "empirical_freqs": (
                     "BOOLEAN",
@@ -386,7 +425,18 @@ class PEARNode(CommandNode):
                 ),
                 "score_method": (
                     "STRING",
-                    {"default": "2", "options": cls.SCORE_METHODS, "description": "PEAR scoring method"},
+                    {
+                        "default": "2",
+                        "options": cls.SCORE_METHODS,
+                        "option_labels": {
+                            "1": "Observed expected score, OES",
+                            "2": "Assembly score with the base qualities, AS",
+                            "3": "Matches and mismatches, qualities ignored",
+                        },
+                        "description": (
+                            "How PEAR scores an overlap. Leave 2 unless the qualities of the reads cannot be trusted"
+                        ),
+                    },
                 ),
                 "threads": ("INT", {"default": 8, "min": 1, "max": 128, "display": "slider"}),
                 "outputs": (

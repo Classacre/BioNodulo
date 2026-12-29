@@ -7,6 +7,28 @@ from typing import Any
 
 from .evidence import PangenomicsCommandContract
 
+# hal2vg takes a name the HAL does not hold without a word and writes a graph with no reference path.
+_CHECK_REFERENCE = r"""genomes=$(halStats --genomes alignment.hal) || exit 1
+IFS= readarray -d , -t names < <(printf "%s" "$1")
+for name in "${names[@]}"; do
+  for genome in $genomes; do [[ "$genome" == "$name" ]] && continue 2; done
+  printf "ref_level \"%s\" is not a genome of this HAL file; use one of: %s\n" "$name" "$genomes" >&2
+  exit 1
+done"""
+
+# The Cactus package holds the script without the modules it imports (setup.py installs src only) and without the UCSC
+# program it calls. A full release (bin on PATH, lib on PYTHONPATH) has the modules, so the script itself is asked.
+_CHECK_HUB = r"""if ! said=$(hal2assemblyHub.py --help 2>&1 >/dev/null </dev/null); then
+  said=${said##*$'\n'}
+  problem="hal2assemblyHub.py cannot start (${said:-it does not say why})"
+elif ! command -v faToTwoBit >/dev/null; then
+  problem="faToTwoBit is not installed"
+else
+  exit 0
+fi
+printf "No assembly hub can be made, because %s: the Cactus package contains neither the hal Python modules nor faToTwoBit, so start BioNodulo with a full Cactus release on PATH and PYTHONPATH and faToTwoBit of the UCSC tools on PATH, or export MAF or VG.\n" "$problem" >&2
+exit 1"""
+
 
 class CactusExportNode(PangenomicsCommandContract):
     """Export Cactus HAL alignments to Galaxy-supported downstream formats."""
@@ -34,12 +56,13 @@ class CactusExportNode(PangenomicsCommandContract):
     RETURN_TYPES = ("MAF", "VG", "TAR")
     RETURN_NAMES = ("out_maf", "out_vg", "out_ah")
     REQUIRED_EXECUTABLES = ["hal2maf", "hal2vg", "hal2assemblyHub.py", "tar"]
-    REQUIRED_CONDA_PACKAGES = ["cactus", "tar"]
+    REQUIRED_CONDA_PACKAGES = ["cactus", "hal2vg", "tar"]
     DOCUMENTATION_URL = "https://github.com/ComparativeGenomicsToolkit/cactus#using-the-output"
     CITATION_DOIS = ["10.1038/s41586-020-2871-y"]
     CITATION_URLS = ["https://doi.org/10.1038/s41586-020-2871-y"]
     CITATION_TEXT = "Progressive Cactus is a multiple-genome aligner for the thousand-genome era."
     VERSION = "2.7.1+galaxy0"
+    CACHE_VERSION = "2.7.1+galaxy0-refgenomes"
     SHELL = True
 
     FORMATS = ["maf_selector", "vg_selector", "ah_selector"]
@@ -104,8 +127,16 @@ class CactusExportNode(PangenomicsCommandContract):
             ])
         elif export_format == "vg_selector":
             cmd.extend([
+                "bash",
+                "-c",
+                _CHECK_REFERENCE,
+                "check_reference",
+                str(inputs.get("ref_level", "")),
+                "&&",
                 "hal2vg",
                 "alignment.hal",
+                "--refGenomes",
+                str(inputs.get("ref_level", "")),
                 "--progress",
                 ">",
                 "alignment.pg",
@@ -116,6 +147,11 @@ class CactusExportNode(PangenomicsCommandContract):
             assert isinstance(max_cores, int)
             assert isinstance(max_memory, int)
             cmd.extend([
+                "bash",
+                "-c",
+                _CHECK_HUB,
+                "check_hub",
+                "&&",
                 "hal2assemblyHub.py",
                 "--maxCores",
                 str(max_cores),
@@ -156,10 +192,13 @@ class CactusExportNode(PangenomicsCommandContract):
                     {
                         "default": "maf_selector",
                         "options": cls.FORMATS,
-                        "description": "Export MAF, VG, or UCSC Assembly Hub format",
+                        "description": (
+                            "Export MAF, VG, or UCSC Assembly Hub format; ah_selector also needs faToTwoBit and the "
+                            "hal Python modules, which the Cactus package does not contain"
+                        ),
                     },
                 ),
-                "ref_level": ("STRING", {"default": "", "description": "Reference genome label for MAF and VG exports"}),
+                "ref_level": ("STRING", {"default": "", "description": "Reference genome label for MAF and VG exports, as the HAL file names it; in a VG graph the other genomes become haplotype paths"}),
                 "max_cores": ("INT", {"default": 4, "min": 1, "max": 512, "display": "slider"}),
                 "max_memory_mb": ("INT", {"default": 8196, "min": 1, "display": "slider"}),
             },

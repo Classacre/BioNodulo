@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from bionodulo.nodes.builtin.alignment_family.starsolo_count import STARsoloCountNode
+from tests.support.paths import posix
 
 
 def _inputs(tmp_path: Path, **overrides: object) -> dict[str, object]:
@@ -64,7 +65,7 @@ def test_the_matrix_is_gzipped_into_the_cell_ranger_v3_layout(tmp_path: Path) ->
     )
     for subdir in ("filtered", "raw"):
         for name in STARsoloCountNode.RAW_MATRIX_NAMES:
-            assert any(token.endswith(f"{subdir}/{name}") for token in command)
+            assert any(token.endswith(f"{subdir}/{name}") for token in posix(command))
 
 
 def test_umi_start_follows_the_barcode(tmp_path: Path) -> None:

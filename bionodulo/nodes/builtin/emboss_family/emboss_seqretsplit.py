@@ -9,6 +9,7 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
@@ -22,9 +23,9 @@ class EmbossSeqretsplitNode(EmbossBase):
     CATEGORY = "emboss"
     DESCRIPTION = 'Read sequences and write them to individual files'
     SEARCH_ALIASES = ["emboss", 'seqretsplit']
-    RETURN_TYPES = ('FILE',)
-    RETURN_NAMES = ('outseq',)
-    OUTPUT_FILENAMES = ('outseq.out',)
+    RETURN_TYPES = ('FILE', 'DIRECTORY')
+    RETURN_NAMES = ('outseq', 'sequences')
+    OUTPUT_FILENAMES = ('outseq.out', '.')
     REQUIRED_EXECUTABLES = ['seqretsplit']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
@@ -53,12 +54,21 @@ class EmbossSeqretsplitNode(EmbossBase):
         }
 
     @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        """The files that must be there. One the settings may leave out, such as a plot, is not."""
+        return [path for path in outputs if path.name not in ('outseq.out',)]
+
+    RUN_IN_NODE_OUTPUT_DIR = True
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['seqretsplit']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

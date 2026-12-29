@@ -61,7 +61,7 @@ class SamtoolsFaidxNode(SamtoolsCommandNode):
                     {
                         "default": 1,
                         "min": 1,
-                        "description": "Total threads (one main plus compression workers)",
+                        "description": "Has no effect: samtools builds the index with one thread",
                     },
                 ),
             },

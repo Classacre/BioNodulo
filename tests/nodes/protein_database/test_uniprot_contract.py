@@ -13,10 +13,16 @@ from bionodulo.nodes.builtin.protein_database_family import uniprot, uniprot_ada
     ("database", "output_format", "is_valid"),
     [
         ("uniprotkb", "gff", True),
-        ("uniref", "rdf", True),
+        ("uniparc", "xml", True),
         ("uniparc", "fasta", True),
         ("uniref", "gff", False),
         ("uniparc", "gff", False),
+        # The search endpoints answer "format not accepted" for RDF, and UniRef
+        # also for XML.
+        ("uniref", "rdf", False),
+        ("uniref", "xml", False),
+        ("uniprotkb", "rdf", False),
+        ("uniparc", "rdf", False),
     ],
 )
 def test_search_formats_are_database_specific(
@@ -83,14 +89,10 @@ async def test_non_uniprotkb_search_omits_uniprotkb_only_parameters(
     ]
 
 
-def test_search_size_alias_has_deterministic_precedence() -> None:
-    assert uniprot._resolve_search_size({}) == 25
-    assert uniprot._resolve_search_size({"max_results": 8}) == 8
-    assert uniprot._resolve_search_size({"max_results": 25, "size": 7}) == 7
-    assert uniprot._resolve_search_size({"max_results": 7, "size": 7}) == 7
-
-    with pytest.raises(ValueError, match="must not conflict"):
-        uniprot._resolve_search_size({"max_results": 8, "size": 7})
+def test_search_size_is_the_default_when_none_is_given() -> None:
+    assert uniprot._search_size({}) == 25
+    assert uniprot._search_size({"max_results": ""}) == 25
+    assert uniprot._search_size({"max_results": 8}) == 8
 
 
 @pytest.mark.asyncio

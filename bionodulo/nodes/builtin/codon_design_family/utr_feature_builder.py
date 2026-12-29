@@ -91,6 +91,7 @@ class UTRFeatureBuilderNode(CodonDesignNode):
     """Emit a folding-free 5'/3'UTR feature vector for mRNA design screens."""
 
     NODE_ID = "utr_feature_builder"
+    CACHE_VERSION = "1.0.0-utr3"
     DISPLAY_NAME = "UTR Feature Builder"
     DESCRIPTION = (
         "Compute folding-free UTR design features: length, GC, AU-richness, polyU stretches, uORF "
@@ -190,7 +191,10 @@ class UTRFeatureBuilderNode(CodonDesignNode):
                 "gc": gc_fraction(sequence),
                 "length": len(sequence),
             }
-            for record_id, sequence in (five_records or three_records)
+            for record_id, sequence in five_records
+        ] or [
+            {"id": record_id, "kozak": None, "uorf_count": None, "gc": gc_fraction(sequence), "length": len(sequence)}
+            for record_id, sequence in three_records
         ]
         json_path = self.node_output_path(context, "utr_features.json")
         write_json(json_path, features)

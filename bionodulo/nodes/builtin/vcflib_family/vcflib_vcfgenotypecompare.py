@@ -1,4 +1,4 @@
-"""``vcfgenotypecompare ``: adds statistics to the INFO field of the vcf file describing the.
+"""``vcfgenotypecompare ``: adds statistics to the INFO field of the vcf file describing the amount of discr.
 
 Generated from the tool's own --help output in the pinned vcfgenotypecompare 1.0.15 image.
 Help page SHA-256: 624bf95e036b8c21e8bf17285436e59a5e8be25dd932cb81facac9ac8455f467
@@ -11,15 +11,17 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import VcflibBase
 
 
 class VcflibVcfgenotypecompareNode(VcflibBase):
-    """adds statistics to the INFO field of the vcf file describing the"""
+    """adds statistics to the INFO field of the vcf file describing the amount of discrepancy between the genotypes (GT) in the vcf file and the genotypes re"""
 
     NODE_ID = 'vcflib_vcfgenotypecompare'
     DISPLAY_NAME = 'vcfgenotypecompare'
-    DESCRIPTION = 'adds statistics to the INFO field of the vcf file describing the'
+    DESCRIPTION = 'adds statistics to the INFO field of the vcf file describing the amount of discrepancy between the genotypes (GT) in the vcf file and the genotypes reported in the <other-genotype-tag>.  use this after vcfannotategenotypes to get correspondence statistics for two vcfs.'
     SEARCH_ALIASES = ['vcfgenotypecompare']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -33,6 +35,7 @@ class VcflibVcfgenotypecompareNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
+                "tag": ('STRING', {'description': 'sample field with the other genotypes, as vcfannotategenotypes wrote it', 'default': ''}),
                 'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
 
             },
@@ -43,6 +46,16 @@ class VcflibVcfgenotypecompareNode(VcflibBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['vcfgenotypecompare']
         # Required flags must be rendered too. Iterating only "optional" silently
@@ -50,7 +63,7 @@ class VcflibVcfgenotypecompareNode(VcflibBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('tag', 'input'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -65,5 +78,6 @@ class VcflibVcfgenotypecompareNode(VcflibBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
+        command.append(str(inputs.get('tag', "")))
         command.append(str(inputs.get('input', "")))
         return command

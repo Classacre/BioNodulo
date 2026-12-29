@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import SeqkitBase
 
 
@@ -26,6 +28,7 @@ class SeqkitAmpliconNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_amplicon.out',)
+    INPUT_RULES = (('any_of', 'forward', 'reverse', 'primer_file'),)
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -42,10 +45,10 @@ class SeqkitAmpliconNode(SeqkitBase):
                 "flanking_region": ('BOOLEAN', {'description': 'region is flanking region', 'default': False}),
                 "forward": ('STRING', {'description': "forward primer (5'-primer-3'), degenerate bases allowed", 'default': ''}),
                 "immediate_output": ('BOOLEAN', {'description': 'print output immediately, do not use write buffer', 'default': False}),
-                "max_mismatch": ('INT', {'description': 'max mismatch when matching primers, no degenerate bases allowed', 'default': ''}),
+                "max_mismatch": ('INT', {'description': 'max mismatch when matching primers, no degenerate bases allowed'}),
                 "only_positive_strand": ('BOOLEAN', {'description': 'only search on positive strand', 'default': False}),
                 "output_mismatches": ('BOOLEAN', {'description': "append the total mismatches and mismatches of 5' end and 3' end", 'default': False}),
-                "primer_file": ('STRING', {'description': '3- or 2-column tabular primer file, with first column as primer name', 'default': ''}),
+                "primer_file": ('STRING', {'description': '3- or 2-column tabular primer file, with first column as primer name. Give the full path of the file.', 'default': ''}),
                 "region": ('STRING', {'description': 'specify region to return. type "seqkit amplicon -h" for detail', 'default': ''}),
                 "reverse": ('STRING', {'description': "reverse primer (5'-primer-3'), degenerate bases allowed", 'default': ''}),
                 "save_unmatched": ('BOOLEAN', {'description': 'also save records that do not match any primer', 'default': False}),
@@ -53,6 +56,16 @@ class SeqkitAmpliconNode(SeqkitBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

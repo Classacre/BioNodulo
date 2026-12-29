@@ -6,7 +6,20 @@ from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_amplicon_trimming_family.evidence import pin_contract
 
-class Ampvis2AlphaDiversityNode(CommandNode):
+from .io_adapter import (
+    _UNUSED_METADATA_LIST,
+    Ampvis2Script,
+    _ggsave_options,
+    _given,
+    _metadata_name_problem,
+    _number,
+    _r_name,
+    _r_num,
+    _r_text,
+    _r_texts,
+)
+
+class Ampvis2AlphaDiversityNode(Ampvis2Script, CommandNode):
     """Calculate ampvis2 alpha-diversity tables and plots."""
 
     LEGACY_NODE_ID = "ampvis2_alpha_diversity"
@@ -32,7 +45,9 @@ class Ampvis2AlphaDiversityNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{doi}" for doi in AMPVIS2_CITATION_DOIS]
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
+    CACHE_VERSION = "2.8.11-cm"
     SHELL = True
+    SCRIPT_NAME = "alpha_diversity.R"
 
     MEASURE_OPTIONS = ["uniqueotus", "shannon", "simpson", "invsimpson"]
     DEFAULT_MEASURES = ["uniqueotus", "shannon", "simpson", "invsimpson"]
@@ -58,46 +73,35 @@ class Ampvis2AlphaDiversityNode(CommandNode):
 
     @classmethod
     def _script_body(cls, inputs: dict[str, Any], out: str) -> str:
-        measures = ", ".join(f'"{measure}"' for measure in cls._measures(inputs))
+        measures = _r_texts(cls._measures(inputs))
         rarefy = inputs.get("rarefy")
-        rarefy_line = f"\n    , rarefy = {rarefy}" if rarefy not in (None, "") else ""
+        rarefy_line = f"\n    , rarefy = {_r_num(rarefy, 'rarefy')}" if rarefy not in (None, "") else ""
         out_format = cls._out_format(inputs)
-        ggsave_options = [
-            f'    device = "{out_format}"',
-        ]
-        for name, option in (("plot_width", "width"), ("plot_height", "height")):
-            value = inputs.get(name)
-            if value not in (None, ""):
-                ggsave_options.append(f"    {option} = {value}")
+        plot_group_by = _r_name(inputs.get("group_by", ""), "group_by")
+        # Without the line amp_alphadiv shows all samples as one group; "" would be read as a column name.
+        group_line = f"    plot_group_by = {_r_text(plot_group_by)},\n" if plot_group_by else ""
         return "\n".join(
             [
                 "library(ampvis2, quietly = TRUE)",
                 "",
-                f'd <- readRDS("{inputs.get("data", "")}")',
+                f'd <- readRDS({_r_text(inputs.get("data", ""))})',
                 "table <- amp_alphadiv(d,",
-                f"    measure = c({measures}),",
+                f"    measure = {measures},",
                 f"    richness = {cls._r_bool(inputs.get('richness'), False)}{rarefy_line}",
                 ")",
                 "plot <- amp_alphadiv(d,",
-                f"    measure = c({measures}),",
+                f"    measure = {measures},",
                 f"    richness = {cls._r_bool(inputs.get('richness'), False)}{rarefy_line},",
                 "    plot = TRUE,",
-                f'    plot_group_by = "{inputs.get("group_by", "")}",',
-                f"    plot_scatter = {cls._r_bool(inputs.get('plot_scatter'), False)}",
+                f"{group_line}    plot_scatter = {cls._r_bool(inputs.get('plot_scatter'), False)}",
                 ")",
-                f"write.table(table, file='{out}/alphadiv.tsv', quote=FALSE, sep='\\t', row.names=FALSE)",
-                f'ggsave("{out}/alphadiv_plot.{out_format}",',
+                f"write.table(table, file={_r_text(f'{out}/alphadiv.tsv')}, quote=FALSE, sep='\\t', row.names=FALSE)",
+                f'ggsave({_r_text(f"{out}/alphadiv_plot.{out_format}")},',
                 "    plot = plot,",
-                ",\n".join(ggsave_options),
+                ",\n".join(_ggsave_options(inputs, out_format)),
                 ")",
             ]
         )
-
-    @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> str:
-        out = _out(inputs)
-        script_path = f"{out}/alpha_diversity.R"
-        return f"cat > {shlex.quote(script_path)} <<'RSCRIPT'\n{cls._script_body(inputs, out)}\nRSCRIPT && {_shell_join(['Rscript', script_path])}"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -118,6 +122,9 @@ class Ampvis2AlphaDiversityNode(CommandNode):
         out_format = str(inputs.get("out_format", "pdf") or "pdf")
         if out_format not in cls.OUT_FORMATS:
             return f"out_format must be one of: {', '.join(cls.OUT_FORMATS)}"
+        name_problem = _metadata_name_problem(inputs, ("group_by",))
+        if name_problem is not None:
+            return name_problem
         for name, minimum, default in (
             ("rarefy", 0, None),
             ("plot_width", 1, None),
@@ -127,7 +134,7 @@ class Ampvis2AlphaDiversityNode(CommandNode):
             if raw in (None, ""):
                 continue
             try:
-                value = float(raw)
+                value = _number(raw)
             except (TypeError, ValueError):
                 return f"{name} must be a number"
             if value < minimum:
@@ -172,7 +179,7 @@ class Ampvis2AlphaDiversityNode(CommandNode):
             "hidden": {"output": ("STRING", {})},
         }
 
-class Ampvis2CoreNode(CommandNode):
+class Ampvis2CoreNode(Ampvis2Script, CommandNode):
     """Create ampvis2 core community plots."""
 
     LEGACY_NODE_ID = "ampvis2_core"
@@ -198,14 +205,16 @@ class Ampvis2CoreNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{AMPVIS2_CITATION_DOIS[0]}"]
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
+    CACHE_VERSION = "2.8.11-cm"
     SHELL = True
+    SCRIPT_NAME = "core.R"
 
     MARGIN_PLOT_OPTIONS = ["x", "y", "xy", ""]
     OUT_FORMATS = ["pdf", "png", "svg"]
 
     @classmethod
     def _r_vector(cls, values: list[str]) -> str:
-        return "c(" + ", ".join(f'"{value}"' for value in values) + ")"
+        return _r_texts(values)
 
     @classmethod
     def _out_format(cls, inputs: dict[str, Any]) -> str:
@@ -215,38 +224,26 @@ class Ampvis2CoreNode(CommandNode):
     @classmethod
     def _script_body(cls, inputs: dict[str, Any], out: str) -> str:
         out_format = cls._out_format(inputs)
-        ggsave_options = [
-            f'    device = "{out_format}"',
-        ]
-        for name, option in (("plot_width", "width"), ("plot_height", "height")):
-            value = inputs.get(name)
-            if value not in (None, ""):
-                ggsave_options.append(f"    {option} = {value}")
+        group_by = [_r_name(name, "group_by") for name in _as_list(inputs.get("group_by"))]
         return "\n".join(
             [
                 "library(ampvis2, quietly = TRUE)",
-                f'data <- readRDS("{inputs.get("data", "")}")',
+                f'data <- readRDS({_r_text(inputs.get("data", ""))})',
                 "plot <- amp_core(",
                 "    data,",
-                f"    group_by = {cls._r_vector(_as_list(inputs.get('group_by')))},",
-                f"    core_pct = {inputs.get('core_pct', 80)},",
-                f'    margin_plots = "{inputs.get("margin_plots", "xy") if inputs.get("margin_plots", "xy") is not None else "xy"}",',
-                f"    margin_plot_values_size = {inputs.get('margin_plot_values_size', 3)},",
-                f"    widths = c({inputs.get('widths', 5)}, 1),",
-                f"    heights = c(1, {inputs.get('heights', 5)})",
+                f"    group_by = {cls._r_vector(group_by)},",
+                f"    core_pct = {_r_num(_given(inputs, 'core_pct', 80), 'core_pct')},",
+                f'    margin_plots = {_r_text(inputs.get("margin_plots", "xy") if inputs.get("margin_plots", "xy") is not None else "xy")},',
+                f"    margin_plot_values_size = {_r_num(_given(inputs, 'margin_plot_values_size', 3), 'margin_plot_values_size')},",
+                f"    widths = c({_r_num(_given(inputs, 'widths', 5), 'widths')}, 1),",
+                f"    heights = c(1, {_r_num(_given(inputs, 'heights', 5), 'heights')})",
                 ")",
-                f'ggsave("{out}/plot.{out_format}",',
+                f'ggsave({_r_text(f"{out}/plot.{out_format}")},',
                 "    print(plot),",
-                ",\n".join(ggsave_options),
+                ",\n".join(_ggsave_options(inputs, out_format)),
                 ")",
             ]
         )
-
-    @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> str:
-        out = _out(inputs)
-        script_path = f"{out}/core.R"
-        return f"cat > {shlex.quote(script_path)} <<'RSCRIPT'\n{cls._script_body(inputs, out)}\nRSCRIPT && {_shell_join(['Rscript', script_path])}"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -267,7 +264,7 @@ class Ampvis2CoreNode(CommandNode):
         if raw in (None, ""):
             return True
         try:
-            value = float(raw)
+            value = _number(raw)
         except (TypeError, ValueError):
             return f"{name} must be a number"
         if value < minimum or (maximum is not None and value > maximum):
@@ -282,6 +279,9 @@ class Ampvis2CoreNode(CommandNode):
             return "data is required"
         if not _as_list(inputs.get("group_by")):
             return "at least one group_by metadata variable is required"
+        name_problem = _metadata_name_problem(inputs, ("group_by",))
+        if name_problem is not None:
+            return name_problem
         margin_plots = str(inputs.get("margin_plots", "xy") or "")
         if margin_plots not in cls.MARGIN_PLOT_OPTIONS:
             return f"margin_plots must be one of: {', '.join(cls.MARGIN_PLOT_OPTIONS)}"
@@ -318,7 +318,7 @@ class Ampvis2CoreNode(CommandNode):
                 ),
             },
             "optional": {
-                "metadata_list": ("TSV", {"default": "", "description": "Metadata list generated by ampvis2: load"}),
+                "metadata_list": ("TSV", {"default": "", "description": _UNUSED_METADATA_LIST}),
                 "core_pct": (
                     "FLOAT",
                     {"default": 80, "min": 0, "max": 100, "description": "Percent threshold for defining abundant core OTUs"},
@@ -340,7 +340,7 @@ class Ampvis2CoreNode(CommandNode):
             "hidden": {"output": ("STRING", {})},
         }
 
-class Ampvis2OctaveNode(CommandNode):
+class Ampvis2OctaveNode(Ampvis2Script, CommandNode):
     """Generate ampvis2 octave plots for sequencing-depth assessment."""
 
     LEGACY_NODE_ID = "ampvis2_octave"
@@ -367,7 +367,9 @@ class Ampvis2OctaveNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{AMPVIS2_CITATION_DOIS[0]}"]
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
+    CACHE_VERSION = "2.8.11-cm"
     SHELL = True
+    SCRIPT_NAME = "octave.R"
 
     TAX_LEVELS = ["OTU", "Species", "Genus", "Family", "Order", "Class", "Phylum", "Kingdom"]
     SCALE_OPTIONS = ["fixed", "free", "free_x", "free_y"]
@@ -381,44 +383,28 @@ class Ampvis2OctaveNode(CommandNode):
     @classmethod
     def _script_body(cls, inputs: dict[str, Any], out: str) -> str:
         out_format = cls._out_format(inputs)
-        ggsave_options = [
-            f'    device = "{out_format}"',
-        ]
-        for name, option in (("plot_width", "width"), ("plot_height", "height")):
-            value = inputs.get(name)
-            if value not in (None, ""):
-                ggsave_options.append(f"    {option} = {value}")
         lines = [
             "library(ampvis2, quietly = TRUE)",
-            f'd <- readRDS("{inputs.get("data", "")}")',
+            f'd <- readRDS({_r_text(inputs.get("data", ""))})',
             "plot <- amp_octave(",
             "    d,",
-            f'    tax_aggregate = "{inputs.get("tax_aggregate", "OTU") or "OTU"}",',
+            f'    tax_aggregate = {_r_text(inputs.get("tax_aggregate", "OTU") or "OTU")},',
         ]
         if str(inputs.get("group_by", "")).strip():
-            lines.extend(
-                [
-                    f'    group_by = "{inputs.get("group_by")}",',
-                    f'    scales = "{inputs.get("scales", "fixed") or "fixed"}",',
-                ]
-            )
+            lines.append(f'    group_by = {_r_text(_r_name(inputs.get("group_by"), "group_by"))},')
         lines.extend(
             [
+                # There are panels without group_by too: one per sample.
+                f'    scales = {_r_text(inputs.get("scales", "fixed") or "fixed")},',
                 "    num_threads = 1",
                 ")",
-                f'ggsave("{out}/plot.{out_format}",',
+                f'ggsave({_r_text(f"{out}/plot.{out_format}")},',
                 "    print(plot),",
-                ",\n".join(ggsave_options),
+                ",\n".join(_ggsave_options(inputs, out_format)),
                 ")",
             ]
         )
         return "\n".join(lines)
-
-    @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> str:
-        out = _out(inputs)
-        script_path = f"{out}/octave.R"
-        return f"cat > {shlex.quote(script_path)} <<'RSCRIPT'\n{cls._script_body(inputs, out)}\nRSCRIPT && {_shell_join(['Rscript', script_path])}"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -439,7 +425,7 @@ class Ampvis2OctaveNode(CommandNode):
         if raw in (None, ""):
             return True
         try:
-            value = float(raw)
+            value = _number(raw)
         except (TypeError, ValueError):
             return f"{name} must be a number"
         if value < minimum:
@@ -450,6 +436,9 @@ class Ampvis2OctaveNode(CommandNode):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("data", "")).strip():
             return "data is required"
+        name_problem = _metadata_name_problem(inputs, ("group_by",))
+        if name_problem is not None:
+            return name_problem
         for name, options, default in (
             ("tax_aggregate", cls.TAX_LEVELS, "OTU"),
             ("scales", cls.SCALE_OPTIONS, "fixed"),
@@ -474,7 +463,7 @@ class Ampvis2OctaveNode(CommandNode):
                 "data": ("FILE", {"description": "Ampvis2 RDS dataset generated with ampvis2: load"}),
             },
             "optional": {
-                "metadata_list": ("TSV", {"default": "", "description": "Metadata list generated by ampvis2: load"}),
+                "metadata_list": ("TSV", {"default": "", "description": _UNUSED_METADATA_LIST}),
                 "tax_aggregate": (
                     "STRING",
                     {"default": "OTU", "options": cls.TAX_LEVELS, "description": "Taxonomic level used to aggregate OTUs"},
@@ -482,7 +471,7 @@ class Ampvis2OctaveNode(CommandNode):
                 "group_by": ("STRING", {"default": "", "description": "Discrete metadata variable used to group samples"}),
                 "scales": (
                     "STRING",
-                    {"default": "fixed", "options": cls.SCALE_OPTIONS, "description": "Facet axis scale behavior when grouping samples"},
+                    {"default": "fixed", "options": cls.SCALE_OPTIONS, "description": "Axis scaling of the panels, one per sample or per group"},
                 ),
                 "out_format": ("STRING", {"default": "pdf", "options": cls.OUT_FORMATS, "description": "Plot output format"}),
                 "plot_width": ("FLOAT", {"default": "", "min": 1, "description": "Optional plot width in cm"}),
@@ -491,7 +480,7 @@ class Ampvis2OctaveNode(CommandNode):
             "hidden": {"output": ("STRING", {})},
         }
 
-class Ampvis2RankAbundanceNode(CommandNode):
+class Ampvis2RankAbundanceNode(Ampvis2Script, CommandNode):
     """Generate ampvis2 rank-abundance curves by sample group."""
 
     LEGACY_NODE_ID = "ampvis2_rankabundance"
@@ -517,7 +506,9 @@ class Ampvis2RankAbundanceNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{AMPVIS2_CITATION_DOIS[0]}"]
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
+    CACHE_VERSION = "2.8.11-cm"
     SHELL = True
+    SCRIPT_NAME = "rankabundance.R"
 
     OUT_FORMATS = ["pdf", "png", "svg"]
 
@@ -537,35 +528,22 @@ class Ampvis2RankAbundanceNode(CommandNode):
     @classmethod
     def _script_body(cls, inputs: dict[str, Any], out: str) -> str:
         out_format = cls._out_format(inputs)
-        ggsave_options = [
-            f'    device = "{out_format}"',
-        ]
-        for name, option in (("plot_width", "width"), ("plot_height", "height")):
-            value = inputs.get(name)
-            if value not in (None, ""):
-                ggsave_options.append(f"    {option} = {value}")
         return "\n".join(
             [
                 "library(ampvis2, quietly = TRUE)",
-                f'data <- readRDS("{inputs.get("data", "")}")',
+                f'data <- readRDS({_r_text(inputs.get("data", ""))})',
                 "plot <- amp_rankabundance(",
                 "    data,",
-                f'    group_by = "{inputs.get("group_by", "")}",',
+                f'    group_by = {_r_text(_r_name(inputs.get("group_by", ""), "group_by"))},',
                 f"    showSD = {cls._r_bool(inputs.get('showSD'), True)},",
                 f"    log10_x = {cls._r_bool(inputs.get('log10_x'), True)}",
                 ")",
-                f'ggsave("{out}/plot.{out_format}",',
+                f'ggsave({_r_text(f"{out}/plot.{out_format}")},',
                 "    print(plot),",
-                ",\n".join(ggsave_options),
+                ",\n".join(_ggsave_options(inputs, out_format)),
                 ")",
             ]
         )
-
-    @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> str:
-        out = _out(inputs)
-        script_path = f"{out}/rankabundance.R"
-        return f"cat > {shlex.quote(script_path)} <<'RSCRIPT'\n{cls._script_body(inputs, out)}\nRSCRIPT && {_shell_join(['Rscript', script_path])}"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -579,7 +557,7 @@ class Ampvis2RankAbundanceNode(CommandNode):
         if raw in (None, ""):
             return True
         try:
-            value = float(raw)
+            value = _number(raw)
         except (TypeError, ValueError):
             return f"{name} must be a number"
         if value < minimum:
@@ -590,10 +568,11 @@ class Ampvis2RankAbundanceNode(CommandNode):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("data", "")).strip():
             return "data is required"
-        if not str(inputs.get("metadata_list", "")).strip():
-            return "metadata_list is required"
         if not str(inputs.get("group_by", "")).strip():
             return "group_by is required"
+        name_problem = _metadata_name_problem(inputs, ("group_by",))
+        if name_problem is not None:
+            return name_problem
         out_format = str(inputs.get("out_format", "pdf") or "pdf")
         if out_format not in cls.OUT_FORMATS:
             return f"out_format must be one of: {', '.join(cls.OUT_FORMATS)}"
@@ -611,10 +590,10 @@ class Ampvis2RankAbundanceNode(CommandNode):
         return {
             "required": {
                 "data": ("FILE", {"description": "Ampvis2 RDS dataset generated with ampvis2: load"}),
-                "metadata_list": ("TSV", {"description": "Metadata list generated by ampvis2: load"}),
                 "group_by": ("STRING", {"description": "Discrete metadata variable used to group samples"}),
             },
             "optional": {
+                "metadata_list": ("TSV", {"default": "", "description": _UNUSED_METADATA_LIST}),
                 "showSD": ("BOOLEAN", {"default": True, "description": "Show standard deviation from mean intervals"}),
                 "log10_x": (
                     "BOOLEAN",
@@ -627,7 +606,7 @@ class Ampvis2RankAbundanceNode(CommandNode):
             "hidden": {"output": ("STRING", {})},
         }
 
-class Ampvis2RarecurveNode(CommandNode):
+class Ampvis2RarecurveNode(Ampvis2Script, CommandNode):
     """Generate ampvis2 rarefaction curves for observed OTUs per sample."""
 
     LEGACY_NODE_ID = "ampvis2_rarecurve"
@@ -654,7 +633,9 @@ class Ampvis2RarecurveNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{AMPVIS2_CITATION_DOIS[0]}"]
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
+    CACHE_VERSION = "2.8.11-cm"
     SHELL = True
+    SCRIPT_NAME = "rarecurve.R"
 
     FACET_SCALE_OPTIONS = ["fixed", "free", "free_x", "free_y"]
     OUT_FORMATS = ["pdf", "png", "svg"]
@@ -667,45 +648,32 @@ class Ampvis2RarecurveNode(CommandNode):
     @classmethod
     def _script_body(cls, inputs: dict[str, Any], out: str) -> str:
         out_format = cls._out_format(inputs)
-        ggsave_options = [
-            f'    device = "{out_format}"',
-        ]
-        for name, option in (("plot_width", "width"), ("plot_height", "height")):
-            value = inputs.get(name)
-            if value not in (None, ""):
-                ggsave_options.append(f"    {option} = {value}")
         args = [
             "    data",
-            f"    stepsize = {inputs.get('stepsize', 1000) if inputs.get('stepsize') not in (None, '') else 1000}",
+            f"    stepsize = {_r_num(_given(inputs, 'stepsize', 1000), 'stepsize')}",
         ]
         if str(inputs.get("color_by", "") or "").strip():
-            args.append(f'    color_by = "{inputs.get("color_by")}"')
+            args.append(f'    color_by = {_r_text(_r_name(inputs.get("color_by"), "color_by"))}')
         if str(inputs.get("facet_by", "") or "").strip():
-            args.append(f'    facet_by = "{inputs.get("facet_by")}"')
+            args.append(f'    facet_by = {_r_text(_r_name(inputs.get("facet_by"), "facet_by"))}')
             if str(inputs.get("facet_scales", "") or "").strip():
-                args.append(f'    facet_scales = "{inputs.get("facet_scales")}"')
+                args.append(f'    facet_scales = {_r_text(inputs.get("facet_scales"))}')
         lines = [
             "library(ampvis2, quietly = TRUE)",
-            f'data <- readRDS("{inputs.get("data", "")}")',
+            f'data <- readRDS({_r_text(inputs.get("data", ""))})',
             "plot <- amp_rarecurve(",
             ",\n".join(args),
         ]
         lines.extend(
             [
                 ")",
-                f'ggsave("{out}/plot.{out_format}",',
+                f'ggsave({_r_text(f"{out}/plot.{out_format}")},',
                 "    print(plot),",
-                ",\n".join(ggsave_options),
+                ",\n".join(_ggsave_options(inputs, out_format)),
                 ")",
             ]
         )
         return "\n".join(lines)
-
-    @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> str:
-        out = _out(inputs)
-        script_path = f"{out}/rarecurve.R"
-        return f"cat > {shlex.quote(script_path)} <<'RSCRIPT'\n{cls._script_body(inputs, out)}\nRSCRIPT && {_shell_join(['Rscript', script_path])}"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -719,7 +687,7 @@ class Ampvis2RarecurveNode(CommandNode):
         if raw in (None, ""):
             return True
         try:
-            value = float(raw)
+            value = _number(raw)
         except (TypeError, ValueError):
             return f"{name} must be a number"
         if value < minimum:
@@ -737,6 +705,9 @@ class Ampvis2RarecurveNode(CommandNode):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("data", "")).strip():
             return "data is required"
+        name_problem = _metadata_name_problem(inputs, ("color_by", "facet_by"))
+        if name_problem is not None:
+            return name_problem
         for name, options, default in (
             ("facet_scales", cls.FACET_SCALE_OPTIONS, "fixed"),
             ("out_format", cls.OUT_FORMATS, "pdf"),
@@ -764,7 +735,7 @@ class Ampvis2RarecurveNode(CommandNode):
                 "data": ("FILE", {"description": "Ampvis2 RDS dataset generated with ampvis2: load"}),
             },
             "optional": {
-                "metadata_list": ("TSV", {"default": "", "description": "Metadata list generated by ampvis2: load"}),
+                "metadata_list": ("TSV", {"default": "", "description": _UNUSED_METADATA_LIST}),
                 "stepsize": ("INT", {"default": 1000, "min": 1, "description": "Read-count increment between rarefaction points"}),
                 "color_by": ("STRING", {"default": "", "description": "Metadata variable used to color sample curves"}),
                 "facet_by": ("STRING", {"default": "", "description": "Metadata variable used to split curves into panels"}),

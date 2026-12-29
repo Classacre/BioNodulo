@@ -2,16 +2,22 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import time
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Iterable
 
 import httpx
 
+from bionodulo.nodes.stored_answers import last_cleared, may_use, note_asked
+
+
+# The body is kept unpacked, so what the server said about its packing no longer holds.
+_TRANSFER_HEADERS = frozenset({"content-encoding", "content-length", "transfer-encoding"})
 
 ResponseSender = Callable[..., Awaitable[httpx.Response]]
 Clock = Callable[[], float]
@@ -23,7 +29,7 @@ class _CacheEntry:
     expires_at: float
     status_code: int
     headers: dict[str, str]
-    text: str
+    content: bytes
     url: str
 
 
@@ -70,7 +76,7 @@ class APICache:
         request = httpx.Request("GET", entry.url)
         return httpx.Response(
             entry.status_code,
-            text=entry.text,
+            content=entry.content,
             headers=entry.headers,
             request=request,
         )
@@ -82,8 +88,8 @@ class APICache:
         entry = _CacheEntry(
             expires_at=self._clock() + ttl,
             status_code=response.status_code,
-            headers=dict(response.headers),
-            text=response.text,
+            headers={name: value for name, value in response.headers.items() if name.lower() not in _TRANSFER_HEADERS},
+            content=response.content,
             url=str(response.url),
         )
         if self.cache_dir is not None:
@@ -106,7 +112,7 @@ class APICache:
                 expires_at=float(payload["expires_at"]),
                 status_code=int(payload["status_code"]),
                 headers={str(k): str(v) for k, v in dict(payload.get("headers", {})).items()},
-                text=str(payload.get("text", "")),
+                content=base64.b64decode(payload["content"]),
                 url=str(payload["url"]),
             )
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
@@ -118,7 +124,7 @@ class APICache:
         request = httpx.Request("GET", entry.url)
         return httpx.Response(
             entry.status_code,
-            text=entry.text,
+            content=entry.content,
             headers=entry.headers,
             request=request,
         )
@@ -129,7 +135,7 @@ class APICache:
             "expires_at": entry.expires_at,
             "status_code": entry.status_code,
             "headers": entry.headers,
-            "text": entry.text,
+            "content": base64.b64encode(entry.content).decode("ascii"),
             "url": entry.url,
         }
         path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
@@ -183,8 +189,11 @@ class APIHttpClient:
         send: ResponseSender | None = None,
         cache: APICache | None = None,
         rate_limiter: TokenBucketRateLimiter | None = None,
+        key_headers: Iterable[str] = (),
     ) -> None:
+        """*key_headers* are the headers that hold a key: like Authorization, they do not follow a redirect elsewhere."""
         self._send = send
+        self._key_headers = tuple(key_headers)
         self.cache = cache
         self.rate_limiter = rate_limiter
 
@@ -206,7 +215,7 @@ class APIHttpClient:
         method = method.upper()
         clean_params = params or {}
         cache_key = self._cache_key(method, url, clean_params, headers or {}) if cache_ttl and method in {"GET", "HEAD"} else ""
-        if cache_key and self.cache is not None:
+        if cache_key and self.cache is not None and may_use(cache_key, last_cleared()):
             cached = self.cache.get(cache_key)
             if cached is not None:
                 return cached
@@ -220,7 +229,8 @@ class APIHttpClient:
                 response = await self._dispatch(
                     method,
                     url,
-                    params=clean_params,
+                    # httpx drops the query of the URL when it gets params, also when they are empty.
+                    params=clean_params or None,
                     headers=headers or {},
                     json=json,
                     data=data,
@@ -233,6 +243,7 @@ class APIHttpClient:
                 response.raise_for_status()
                 if cache_key and self.cache is not None:
                     self.cache.set(cache_key, response, ttl_seconds=cache_ttl)
+                    note_asked(cache_key)
                 return response
             except httpx.HTTPStatusError as exc:
                 last_error = exc
@@ -260,9 +271,25 @@ class APIHttpClient:
         async with httpx.AsyncClient(
             timeout=kwargs.pop("timeout"),
             follow_redirects=kwargs.pop("follow_redirects"),
-            event_hooks={"request": [safe_request_event_hook()]},
+            event_hooks={"request": [safe_request_event_hook(), self._leave_keys_behind(httpx.URL(url))]},
         ) as client:
             return await client.request(method, url, **kwargs)
+
+    def _leave_keys_behind(self, first: httpx.URL) -> Callable[[httpx.Request], Awaitable[None]]:
+        def origin(url: httpx.URL) -> tuple[str, str, int | None]:
+            return url.scheme, url.host, url.port
+
+        # The same host over HTTPS is no other place, as httpx sees it for Authorization.
+        own = {origin(first)}
+        if origin(first) == ("http", first.host, None):
+            own.add(("https", first.host, None))
+
+        async def hook(request: httpx.Request) -> None:
+            if origin(request.url) not in own:
+                for name in self._key_headers:
+                    request.headers.pop(name, None)
+
+        return hook
 
     @staticmethod
     def _should_retry_status(status_code: int) -> bool:
@@ -283,7 +310,8 @@ class APIHttpClient:
 
     @staticmethod
     def _cache_key(method: str, url: str, params: dict[str, Any], headers: dict[str, str]) -> str:
-        request = httpx.Request(method, url, params=params, headers=headers)
+        request = httpx.Request(method, url, params=params or None, headers=headers)
         header_items = sorted((str(key).lower(), str(value)) for key, value in headers.items())
         header_digest = hashlib.sha256(json.dumps(header_items, separators=(",", ":")).encode("utf-8")).hexdigest()
-        return f"{method} {request.url} {header_digest}"
+        # Another key once the store of results was emptied: the older answer then expires unread.
+        return " ".join(filter(None, (method, str(request.url), header_digest, last_cleared())))

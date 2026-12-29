@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from bionodulo.core.paths import python_code_start
+
 from .adapter import SyntheticBiologyCommandNode, path_value, validate_bool, validate_choice
 
 
@@ -20,6 +22,10 @@ class SBOLDesignImportNode(SyntheticBiologyCommandNode):
     RETURN_TYPES = ("SBOL", "JSON")
     RETURN_NAMES = ("normalized_sbol", "summary")
     REQUIRED_EXECUTABLES = ["python"]
+    # "python -c" puts the working folder first on the module path, where another
+    # step can leave a module: PYTHONSAFEPATH=1 leaves it out from Python 3.11 on,
+    # python_code_start's code on every version.
+    ENV_VARS = {"PYTHONSAFEPATH": "1"}
     # setuptools is held below 81 because pysbol3 1.1 hard-requires
     # `pyshacl ~=0.18.1`, and that pyshacl does `import pkg_resources` in
     # extras/__init__.py. setuptools 81 removed pkg_resources, so the import
@@ -35,7 +41,7 @@ class SBOLDesignImportNode(SyntheticBiologyCommandNode):
     GIT_URL = "https://github.com/SynBioDex/pySBOL3.git"
     SOURCE_URL = f"https://github.com/SynBioDex/pySBOL3/tree/{GIT_COMMIT}"
     RELEASE_TAG_URL = "https://github.com/SynBioDex/pySBOL3/tree/v1.1"
-    DOCUMENTATION_URL = "https://pysbol3.readthedocs.io/en/v1.1/"
+    DOCUMENTATION_URL = "https://pysbol3.readthedocs.io/en/stable/"
     LICENSE = "MIT"
     LICENSE_URL = f"https://github.com/SynBioDex/pySBOL3/blob/{GIT_COMMIT}/LICENSE.txt"
     UPSTREAM_SOURCE = "setup.py; sbol3/constants.py; sbol3/config.py; sbol3/document.py; sbol3/validation.py"
@@ -164,9 +170,7 @@ class SBOLDesignImportNode(SyntheticBiologyCommandNode):
         cls.require_valid_inputs(inputs)
         normalized, summary = cls._output_paths(inputs, Path(str(inputs.get("output", "."))))
         return [
-            "python",
-            "-c",
-            cls.SCRIPT,
+            *python_code_start(cls.SCRIPT),
             path_value(inputs["sbol_file"]),
             str(normalized),
             str(summary),

@@ -5,6 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.graph_files import readable_graph
+from bionodulo.nodes.scripts import script_path
+
 from .common import _non_negative_int, _path_value
 from .evidence import PangenomicsCommandContract
 
@@ -27,10 +30,12 @@ class PangenomeStatsNode(PangenomicsCommandContract):
     CITATION_URLS = [f"https://doi.org/{doi}" for doi in CITATION_DOIS]
     CITATION_TEXT = "Panacus: fast and exact pangenome growth and core size estimation."
     VERSION = "0.3.3"
+    CACHE_VERSION = "0.3.3-plaingfa"
     SHELL = True
     ADAPTER_OUTPUT_POLICY = (
-        "Panacus writes rarefaction.tsv; BioNodulo's pangenome_stats_summary adapter "
-        "derives stats.json from that table. stats.json is not a Panacus artifact."
+        "Panacus writes its growth table with the coverage histogram; BioNodulo's "
+        "pangenome_stats_summary adapter derives stats.json from it and leaves the histogram "
+        "out of rarefaction.tsv unless include_hist is set. stats.json is not a Panacus artifact."
     )
 
     @classmethod
@@ -86,12 +91,17 @@ class PangenomeStatsNode(PangenomicsCommandContract):
         out_dir = Path(str(inputs.get("output", ".")))
         rarefaction = out_dir / "rarefaction.tsv"
         stats = out_dir / "stats.json"
+        include_hist = bool(inputs.get("include_hist"))
+        table = rarefaction if include_hist else out_dir / "histgrowth.tsv"
         threads = int(inputs.get("threads", 0) or 0)
 
+        # Panacus unpacks what is called .gz and nothing else, and takes a file it cannot unpack for an empty graph.
+        graph = readable_graph(inputs.get("graph", ""), out_dir, tool_goes_by_name=True)
         cmd = [
+            *graph.shell_start,
             "panacus",
             "histgrowth",
-            str(inputs.get("graph", "")),
+            graph.path,
             "--count",
             str(inputs.get("count", "node") or "node"),
             "--coverage",
@@ -105,27 +115,29 @@ class PangenomeStatsNode(PangenomicsCommandContract):
             cmd.append("--groupby-sample")
         elif inputs.get("groupby_haplotype"):
             cmd.append("--groupby-haplotype")
-        if inputs.get("include_hist"):
-            cmd.append("--hist")
+        # stats.json counts core, shell and cloud from the histogram.
+        cmd.append("--hist")
         if threads > 0:
             cmd.extend(["-t", str(threads)])
 
         cmd.extend([
             ">",
-            str(rarefaction),
+            str(table),
             "&&",
             "python",
-            "-m",
-            "bionodulo.nodes.scripts.pangenome_stats_summary",
+            # By its path: "python -m" would look for the module in the working folder first.
+            str(script_path("pangenome_stats_summary.py")),
             "--input",
-            str(rarefaction),
+            str(table),
             "--output",
             str(stats),
             "--core-threshold",
-            str(float(inputs.get("core_threshold", 0.9) or 0.9)),
+            str(float(inputs.get("core_threshold", 0.9))),
             "--shell-threshold",
-            str(float(inputs.get("shell_threshold", 0.1) or 0.1)),
+            str(float(inputs.get("shell_threshold", 0.1))),
         ])
+        if not include_hist:
+            cmd.extend(["--growth-table", str(rarefaction)])
         return cmd
 
     @classmethod
@@ -138,11 +150,29 @@ class PangenomeStatsNode(PangenomicsCommandContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "graph": ("GFA", {"description": "Input pangenome graph in GFA format"}),
+                "graph": ("GFA", {"description": "Input pangenome graph in GFA format; one packed with gzip is unpacked first"}),
             },
             "optional": {
-                "core_threshold": ("FLOAT", {"default": 0.9, "min": 0.0, "max": 1.0, "step": 0.01}),
-                "shell_threshold": ("FLOAT", {"default": 0.1, "min": 0.0, "max": 1.0, "step": 0.01}),
+                "core_threshold": (
+                    "FLOAT",
+                    {
+                        "default": 0.9,
+                        "min": 0.0,
+                        "max": 1.0,
+                        "step": 0.01,
+                        "description": "Core in stats.json: found in at least this share of the paths (or groups)",
+                    },
+                ),
+                "shell_threshold": (
+                    "FLOAT",
+                    {
+                        "default": 0.1,
+                        "min": 0.0,
+                        "max": 1.0,
+                        "step": 0.01,
+                        "description": "Shell in stats.json: at least this share but less than core; cloud is what is below",
+                    },
+                ),
                 "count": ("STRING", {"default": "node", "options": ["node", "edge", "bp", "all"]}),
                 "coverage": ("STRING", {"default": "1", "description": "Comma-separated static coverage thresholds"}),
                 "quorum": ("STRING", {"default": "0", "description": "Comma-separated quorum fractions"}),
@@ -150,7 +180,7 @@ class PangenomeStatsNode(PangenomicsCommandContract):
                 "groupby_sample": ("BOOLEAN", {"default": False}),
                 "groupby_haplotype": ("BOOLEAN", {"default": False}),
                 "threads": ("INT", {"default": 0, "min": 0, "max": 64, "display": "slider"}),
-                "include_hist": ("BOOLEAN", {"default": False, "description": "Include histogram rows in Panacus output"}),
+                "include_hist": ("BOOLEAN", {"default": False, "description": "Include the coverage histogram in the rarefaction table"}),
             },
             "hidden": {
                 "output": ("STRING", {}),

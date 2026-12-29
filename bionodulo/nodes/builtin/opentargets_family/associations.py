@@ -20,7 +20,7 @@ OPENTARGETS_RATE_LIMITER = TokenBucketRateLimiter(rate_per_second=5.0, burst=1)
 
 TARGET_ASSOCIATED_DISEASES_QUERY = """
 query TargetAssociatedDiseases($ensemblId: String!, $size: Int!) {
-  meta { name apiVersion dataVersion product }
+  meta { name apiVersion { x y z suffix } dataVersion { year month iteration } product }
   target(ensemblId: $ensemblId) {
     id approvedSymbol approvedName
     associatedDiseases(page: { index: 0, size: $size }) {
@@ -31,9 +31,22 @@ query TargetAssociatedDiseases($ensemblId: String!, $size: Int!) {
 }
 """
 
+TARGET_DISEASE_ASSOCIATION_QUERY = """
+query TargetDiseaseAssociation($ensemblId: String!, $diseaseIds: [String!]!, $size: Int!) {
+  meta { name apiVersion { x y z suffix } dataVersion { year month iteration } product }
+  target(ensemblId: $ensemblId) {
+    id approvedSymbol approvedName
+    associatedDiseases(Bs: $diseaseIds, page: { index: 0, size: $size }) {
+      count
+      rows { score disease { id name } datatypeScores { id score } }
+    }
+  }
+}
+"""
+
 DISEASE_ASSOCIATED_TARGETS_QUERY = """
 query DiseaseAssociatedTargets($efoId: String!, $size: Int!) {
-  meta { name apiVersion dataVersion product }
+  meta { name apiVersion { x y z suffix } dataVersion { year month iteration } product }
   disease(efoId: $efoId) {
     id name
     associatedTargets(page: { index: 0, size: $size }) {
@@ -46,7 +59,7 @@ query DiseaseAssociatedTargets($efoId: String!, $size: Int!) {
 
 PAIR_EVIDENCE_QUERY = """
 query TargetDiseaseEvidence($ensemblId: String!, $efoIds: [String!]!, $size: Int!) {
-  meta { name apiVersion dataVersion product }
+  meta { name apiVersion { x y z suffix } dataVersion { year month iteration } product }
   target(ensemblId: $ensemblId) {
     id approvedSymbol approvedName
     evidences(efoIds: $efoIds, size: $size) {
@@ -273,7 +286,16 @@ class OpenTargetsNode(BaseNode):
                 "query_mode": ("STRING", {"default": "association", "options": ["association", "target_to_diseases", "disease_to_targets"]}),
                 "max_results": ("INT", {"default": 25, "min": 1, "max": 3000}),
                 "min_score": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 1.0}),
-                "include_evidence": ("BOOLEAN", {"default": False}),
+                "include_evidence": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": (
+                            "Also list the evidence rows of the target and disease pair in the table; "
+                            "for those rows score is the evidence score and datatype_scores holds datatype/datasource"
+                        ),
+                    },
+                ),
             },
             "hidden": {"context": ("CONTEXT", {})},
         }
@@ -298,12 +320,11 @@ class OpenTargetsNode(BaseNode):
         if mode == "target_to_diseases" or (mode == "association" and target):
             if not target:
                 raise ValueError("Open Targets target query requires target")
-            normalized = _target_associations(
-                await _graphql_request(TARGET_ASSOCIATED_DISEASES_QUERY, {"ensemblId": target, "size": max_results}),
-                min_score,
-            )
             if mode == "association" and disease:
-                normalized["associations"] = [row for row in normalized["associations"] if row["disease_id"] == disease]
+                query, variables = TARGET_DISEASE_ASSOCIATION_QUERY, {"ensemblId": target, "diseaseIds": [disease], "size": max_results}
+            else:
+                query, variables = TARGET_ASSOCIATED_DISEASES_QUERY, {"ensemblId": target, "size": max_results}
+            normalized = _target_associations(await _graphql_request(query, variables), min_score)
         elif mode == "disease_to_targets" or disease:
             if not disease:
                 raise ValueError("Open Targets disease query requires disease")

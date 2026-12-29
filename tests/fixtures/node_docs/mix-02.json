@@ -1,0 +1,918 @@
+[
+  {
+    "finding": "N0838",
+    "node": "abricate",
+    "why": "ABRicate stops on a minimum identity of 0.",
+    "source": "https://raw.githubusercontent.com/tseemann/abricate/v1.4.0/bin/abricate",
+    "inputs": {
+      "file_input": "/data/a.fa",
+      "min_dna_id": 0
+    },
+    "refuses": "above 0"
+  },
+  {
+    "finding": "N0839",
+    "node": "abricate",
+    "why": "Two databases that come with ABRicate 1.4.0 were refused.",
+    "source": "https://github.com/tseemann/abricate/tree/v1.4.0/db",
+    "inputs": {
+      "file_input": "/data/a.fa",
+      "db": "victors"
+    },
+    "has": [
+      "--db=victors"
+    ]
+  },
+  {
+    "finding": "N0839",
+    "node": "abricate",
+    "why": "Two databases that come with ABRicate 1.4.0 were refused.",
+    "source": "https://github.com/tseemann/abricate/tree/v1.4.0/db",
+    "inputs": {
+      "file_input": "/data/a.fa",
+      "db": "bacmet2"
+    },
+    "has": [
+      "--db=bacmet2"
+    ]
+  },
+  {
+    "finding": "N0836",
+    "node": "abricate_summary",
+    "why": "The star was quoted, so ABRicate looked for a file of that name.",
+    "source": "https://raw.githubusercontent.com/tseemann/abricate/v1.4.0/bin/abricate",
+    "inputs": {
+      "abricate_reports": [
+        "/data/card.tsv",
+        "/data/my megares.tsv"
+      ]
+    },
+    "has": [
+      "abricate --summary card.tsv my_megares.tsv >"
+    ],
+    "lacks": [
+      "'*'"
+    ]
+  },
+  {
+    "finding": "N0837",
+    "node": "abricate_summary",
+    "why": "Reports of the same name replaced each other and only the last sample was left.",
+    "source": "https://raw.githubusercontent.com/tseemann/abricate/v1.4.0/bin/abricate",
+    "inputs": {
+      "abricate_reports": [
+        "/run/a/abricate/report.tsv",
+        "/run/b/abricate/report.tsv"
+      ]
+    },
+    "has": [
+      "/reports/report.tsv",
+      "/reports/report_2.tsv",
+      "--summary report.tsv report_2.tsv >"
+    ]
+  },
+  {
+    "finding": "N0837",
+    "node": "abricate_summary",
+    "why": "A numbered name must not meet a report that already has it.",
+    "source": "https://raw.githubusercontent.com/tseemann/abricate/v1.4.0/bin/abricate",
+    "inputs": {
+      "abricate_reports": [
+        "/r/1/a.tsv",
+        "/r/2/a.tsv",
+        "/r/3/a_2.tsv"
+      ]
+    },
+    "has": [
+      "--summary a.tsv a_3.tsv a_2.tsv >"
+    ]
+  },
+  {
+    "finding": "N0837",
+    "node": "abricate_summary",
+    "why": "Two equal labels gave one row.",
+    "source": "https://raw.githubusercontent.com/tseemann/abricate/v1.4.0/bin/abricate",
+    "inputs": {
+      "abricate_reports": [
+        "/run/a/abricate/report.tsv",
+        "/run/b/abricate/report.tsv"
+      ],
+      "abricate_report_labels": [
+        "sample 1",
+        "sample_1"
+      ]
+    },
+    "refuses": "sample_1"
+  },
+  {
+    "finding": "N0863",
+    "node": "abyss_pe",
+    "why": "The assembler of the Bloom filter mode does not know -e and stops.",
+    "source": "https://raw.githubusercontent.com/bcgsc/abyss/2.3.10/BloomDBG/bloom-dbg.cc",
+    "inputs": {
+      "K": null,
+      "e": 2,
+      "E": null,
+      "t": null,
+      "c": null,
+      "b": null,
+      "m": null,
+      "l": null,
+      "libraries": [
+        {
+          "type": "lib",
+          "forward": "/d/r1.fq",
+          "reverse": "/d/r2.fq"
+        }
+      ]
+    },
+    "refuses": "kc"
+  },
+  {
+    "finding": "N0863",
+    "node": "abyss_pe",
+    "why": "The assembler of the Bloom filter mode does not know -E and stops.",
+    "source": "https://raw.githubusercontent.com/bcgsc/abyss/2.3.10/BloomDBG/bloom-dbg.cc",
+    "inputs": {
+      "K": null,
+      "e": null,
+      "E": 1,
+      "t": null,
+      "c": null,
+      "b": null,
+      "m": null,
+      "l": null,
+      "libraries": [
+        {
+          "type": "lib",
+          "forward": "/d/r1.fq",
+          "reverse": "/d/r2.fq"
+        }
+      ]
+    },
+    "refuses": "kc"
+  },
+  {
+    "finding": "N0863",
+    "node": "abyss_pe",
+    "why": "The assembler of the Bloom filter mode does not know -c and stops.",
+    "source": "https://raw.githubusercontent.com/bcgsc/abyss/2.3.10/BloomDBG/bloom-dbg.cc",
+    "inputs": {
+      "K": null,
+      "e": null,
+      "E": null,
+      "t": null,
+      "c": 3.5,
+      "b": null,
+      "m": null,
+      "l": null,
+      "libraries": [
+        {
+          "type": "lib",
+          "forward": "/d/r1.fq",
+          "reverse": "/d/r2.fq"
+        }
+      ]
+    },
+    "refuses": "kc"
+  },
+  {
+    "finding": "N0863",
+    "node": "abyss_pe",
+    "why": "The minimum k-mer count of the Bloom filter mode could not be set.",
+    "source": "https://raw.githubusercontent.com/bcgsc/abyss/2.3.10/bin/abyss-pe",
+    "inputs": {
+      "K": null,
+      "e": null,
+      "E": null,
+      "t": null,
+      "c": null,
+      "b": null,
+      "m": null,
+      "l": null,
+      "libraries": [
+        {
+          "type": "lib",
+          "forward": "/d/r1.fq",
+          "reverse": "/d/r2.fq"
+        }
+      ],
+      "kc": 3
+    },
+    "has": [
+      " kc=3 "
+    ]
+  },
+  {
+    "finding": "N0864",
+    "node": "abyss_pe",
+    "why": "Only the reads of the last single-end library were assembled.",
+    "source": "https://raw.githubusercontent.com/bcgsc/abyss/2.3.10/bin/abyss-pe",
+    "inputs": {
+      "K": null,
+      "e": null,
+      "E": null,
+      "t": null,
+      "c": null,
+      "b": null,
+      "m": null,
+      "l": null,
+      "libraries": [
+        {
+          "type": "se",
+          "reads": [
+            "/d/a.fq"
+          ]
+        },
+        {
+          "type": "se",
+          "reads": [
+            "/d/b.fq"
+          ]
+        }
+      ]
+    },
+    "has": [
+      "'se={tmp}/run/abyss_pe/se_0_0.fq {tmp}/run/abyss_pe/se_1_0.fq'"
+    ]
+  },
+  {
+    "finding": "N0864",
+    "node": "abyss-pe",
+    "why": "Only the reads of the last single-end library were assembled.",
+    "source": "https://raw.githubusercontent.com/bcgsc/abyss/2.3.10/bin/abyss-pe",
+    "inputs": {
+      "K": null,
+      "e": null,
+      "E": null,
+      "t": null,
+      "c": null,
+      "b": null,
+      "m": null,
+      "l": null,
+      "libraries": [
+        {
+          "type": "se",
+          "reads": [
+            "/d/a.fq"
+          ]
+        },
+        {
+          "type": "lib",
+          "forward": "/d/r1.fq",
+          "reverse": "/d/r2.fq"
+        },
+        {
+          "type": "se",
+          "reads": [
+            "/d/b.fq"
+          ]
+        }
+      ]
+    },
+    "has": [
+      "'se={tmp}/run/abyss-pe/se_0_0.fq {tmp}/run/abyss-pe/se_2_0.fq'"
+    ]
+  },
+  {
+    "finding": "N0866",
+    "node": "abyss_pe",
+    "why": "abyss-pe stops when it has neither paired-end nor single-end reads.",
+    "source": "https://raw.githubusercontent.com/bcgsc/abyss/2.3.10/bin/abyss-pe",
+    "inputs": {
+      "K": null,
+      "e": null,
+      "E": null,
+      "t": null,
+      "c": null,
+      "b": null,
+      "m": null,
+      "l": null,
+      "libraries": [
+        {
+          "type": "mp",
+          "forward": "/d/r1.fq",
+          "reverse": "/d/r2.fq"
+        }
+      ]
+    },
+    "refuses": "lib or se"
+  },
+  {
+    "finding": "N0841",
+    "node": "aegean_gaeval",
+    "why": "gaeval stops when the four weights do not add up to 1.",
+    "source": "https://raw.githubusercontent.com/BrendelGroup/AEGeAn/v0.16.0/src/gaeval.c",
+    "inputs": {
+      "alignmentgff3": "/d/a.gff3",
+      "genesgff3": "/d/g.gff3",
+      "alpha": 0.8
+    },
+    "refuses": "add up to 1"
+  },
+  {
+    "finding": "N0841",
+    "node": "aegean_gaeval",
+    "why": "Weights that add up to 1 are right.",
+    "source": "https://raw.githubusercontent.com/BrendelGroup/AEGeAn/v0.16.0/src/gaeval.c",
+    "inputs": {
+      "alignmentgff3": "/d/a.gff3",
+      "genesgff3": "/d/g.gff3",
+      "alpha": 0.7,
+      "beta": 0.2
+    },
+    "has": [
+      "-a 0.7 -b 0.2 -g 0.05 -e 0.05"
+    ]
+  },
+  {
+    "finding": "N0843",
+    "node": "aegean_gaeval",
+    "why": "An expected length above 1000 was refused; gaeval has no limit.",
+    "source": "https://raw.githubusercontent.com/BrendelGroup/AEGeAn/v0.16.0/src/gaeval.c",
+    "inputs": {
+      "alignmentgff3": "/d/a.gff3",
+      "genesgff3": "/d/g.gff3",
+      "expcds": 1500
+    },
+    "has": [
+      "-c 1500"
+    ]
+  },
+  {
+    "finding": "N0840",
+    "node": "aegean_locuspocus",
+    "why": "Refine mode was never switched on without cds.",
+    "source": "https://raw.githubusercontent.com/BrendelGroup/AEGeAn/v0.16.0/src/locuspocus.c",
+    "inputs": {
+      "genesgff3": "/d/g.gff3",
+      "refine": "--refine",
+      "minoverlap": 10
+    },
+    "has": [
+      "--refine -m 10"
+    ],
+    "lacks": [
+      "--cds"
+    ]
+  },
+  {
+    "finding": "N0840",
+    "node": "aegean_locuspocus",
+    "why": "Refine mode with coding sequences.",
+    "source": "https://raw.githubusercontent.com/BrendelGroup/AEGeAn/v0.16.0/src/locuspocus.c",
+    "inputs": {
+      "genesgff3": "/d/g.gff3",
+      "refine": "--refine",
+      "cds": true
+    },
+    "has": [
+      "--refine --cds -m 1"
+    ]
+  },
+  {
+    "finding": "N0844",
+    "node": "aegean_parseval",
+    "why": "The page was copied away from its style sheet, scripts and sub-pages.",
+    "source": "https://raw.githubusercontent.com/BrendelGroup/AEGeAn/v0.16.0/src/core/AgnCompareReportHTML.c",
+    "inputs": {
+      "referencegff3": "/d/a.gff3",
+      "predictiongff3": "/d/g.gff3",
+      "output_type": "html"
+    },
+    "files": [
+      "index.html"
+    ],
+    "lacks": [
+      "cp "
+    ]
+  },
+  {
+    "finding": "N0845",
+    "node": "aegean_parseval",
+    "why": "0 switches the limit off.",
+    "source": "https://raw.githubusercontent.com/BrendelGroup/AEGeAn/v0.16.0/src/ParsEval/pe_options.c",
+    "inputs": {
+      "referencegff3": "/d/a.gff3",
+      "predictiongff3": "/d/g.gff3",
+      "maxtrans": 0
+    },
+    "has": [
+      "--maxtrans 0"
+    ]
+  },
+  {
+    "finding": "N0845",
+    "node": "aegean_parseval",
+    "why": "There is no upper limit.",
+    "source": "https://raw.githubusercontent.com/BrendelGroup/AEGeAn/v0.16.0/src/ParsEval/pe_options.c",
+    "inputs": {
+      "referencegff3": "/d/a.gff3",
+      "predictiongff3": "/d/g.gff3",
+      "maxtrans": 200
+    },
+    "has": [
+      "--maxtrans 200"
+    ]
+  },
+  {
+    "finding": "N0846",
+    "node": "augustus",
+    "why": "AUGUSTUS reads an option only as --name=value; the paths were taken for more sequence files.",
+    "source": "https://raw.githubusercontent.com/Gaius-Augustus/Augustus/v3.5.0/src/properties.cc",
+    "inputs": {
+      "input_genome": "/d/g.fa",
+      "outputs": [
+        "cds"
+      ],
+      "hintsfile": "/d/my hints.gff",
+      "extrinsiccfg": "/d/e.cfg"
+    },
+    "has": [
+      "'--hintsfile=/d/my hints.gff' --extrinsicCfgFile=/d/e.cfg"
+    ],
+    "lacks": [
+      "--hintsfile ",
+      "--extrinsicCfgFile "
+    ]
+  },
+  {
+    "finding": "N0847",
+    "node": "augustus",
+    "why": "A failed AUGUSTUS gave a step that looked successful, because only the last program of the pipe counted.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/augustus/augustus.xml",
+    "inputs": {
+      "input_genome": "/d/g.fa",
+      "outputs": [
+        "cds"
+      ]
+    },
+    "has": [
+      "set -o pipefail && augustus "
+    ]
+  },
+  {
+    "finding": "N0849",
+    "node": "augustus",
+    "why": "With the defaults the step stopped for a helper script that the app does not have.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/augustus/augustus.xml",
+    "inputs": {
+      "input_genome": "/d/g.fa"
+    },
+    "files": [
+      "augustus.gtf"
+    ],
+    "has": [
+      "--cds=on"
+    ],
+    "lacks": [
+      "extract_features"
+    ]
+  },
+  {
+    "finding": "N0819",
+    "node": "bg_diamond",
+    "why": "DIAMOND refuses --id as soon as --approx-id is there, also with 0.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/run/config.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "id": 90
+    },
+    "has": [
+      "--id\n90"
+    ],
+    "lacks": [
+      "--approx-id"
+    ]
+  },
+  {
+    "finding": "N0819",
+    "node": "bg_diamond",
+    "why": "The approximate identity alone.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/run/config.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "approx_id": 50
+    },
+    "has": [
+      "--approx-id\n50"
+    ],
+    "lacks": [
+      "--id\n"
+    ]
+  },
+  {
+    "finding": "N0819",
+    "node": "bg_diamond",
+    "why": "DIAMOND takes one of the two identity filters.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/run/config.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "id": 90,
+      "approx_id": 50
+    },
+    "refuses": "approx_id"
+  },
+  {
+    "finding": "N0820",
+    "node": "bg_diamond",
+    "why": "The option was misspelled and DIAMOND stopped.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/basic/config.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "tax_exclude_select": "list",
+      "taxon_exclude": "9606"
+    },
+    "has": [
+      "--taxon-exclude\n9606"
+    ],
+    "lacks": [
+      "--taxon_exclude"
+    ]
+  },
+  {
+    "finding": "N0820",
+    "node": "bg_diamond",
+    "why": "DIAMOND takes one of the two taxon filters.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/run/double_indexed.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "tax_select": "list",
+      "taxonlist": "2",
+      "tax_exclude_select": "list",
+      "taxon_exclude": "9606"
+    },
+    "refuses": "taxon_exclude"
+  },
+  {
+    "finding": "N0821",
+    "node": "bg_diamond",
+    "why": "The path of the list was passed as if it were a taxon number.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/data/sequence_file.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "tax_select": "file",
+      "taxonlist": "{tmp}/ids.txt"
+    },
+    "make": {
+      "ids.txt": "# bacteria\n2\n\n2759\n"
+    },
+    "has": [
+      "--taxonlist\n2,2759"
+    ],
+    "lacks": [
+      "ids.txt"
+    ]
+  },
+  {
+    "finding": "N0821",
+    "node": "bg_diamond",
+    "why": "The path of the list was passed as if it were a taxon number.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/data/sequence_file.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "tax_exclude_select": "file",
+      "taxon_exclude": "{tmp}/ids.txt"
+    },
+    "make": {
+      "ids.txt": "9606\r\n10090"
+    },
+    "has": [
+      "--taxon-exclude\n9606,10090"
+    ]
+  },
+  {
+    "finding": "N0822",
+    "node": "bg_diamond",
+    "why": "DIAMOND writes its log to the screen, so the promised file was missing and the step failed.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/basic/config.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "log": true
+    },
+    "files": [
+      "blast_tabular.tsv",
+      "diamond.log"
+    ],
+    "has": [
+      "set -o pipefail && diamond blastp ",
+      "--log 2>&1 | tee ",
+      "/run/bg_diamond/diamond.log",
+      " >&2"
+    ]
+  },
+  {
+    "finding": "N0823",
+    "node": "bg_diamond",
+    "why": "Motif masking was always switched on, which DIAMOND refuses together with swipe.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/search/setup.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "swipe": true
+    },
+    "has": [
+      "--swipe"
+    ],
+    "lacks": [
+      "--motif-masking"
+    ]
+  },
+  {
+    "finding": "N0823",
+    "node": "bg_diamond",
+    "why": "DIAMOND refuses motif masking together with swipe.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/search/setup.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "swipe": true,
+      "motif_masking": "1"
+    },
+    "refuses": "motif_masking"
+  },
+  {
+    "finding": "N0824",
+    "node": "bg_diamond",
+    "why": "Motif masking was switched on in the modes where DIAMOND leaves it off.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/search/setup.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "sensitivity": "--very-sensitive"
+    },
+    "lacks": [
+      "--motif-masking"
+    ]
+  },
+  {
+    "finding": "N0827",
+    "node": "bg_diamond",
+    "why": "DIAMOND has only the modes 0 and 1 for blastx.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/stats/cbs.h",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "method": "blastx",
+      "comp_based_stats": "3"
+    },
+    "refuses": "comp_based_stats"
+  },
+  {
+    "finding": "N0831",
+    "node": "bg_diamond",
+    "why": "DIAMOND refuses the two together.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/run/config.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "freq_masking": true,
+      "seed_cut": 0.5
+    },
+    "refuses": "seed_cut"
+  },
+  {
+    "finding": "N0826",
+    "node": "bg_diamond",
+    "why": "0 means all targets; the step reported 25.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/output/output_format.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "max_target_seqs": 0
+    },
+    "has": [
+      "--max-target-seqs\n0\n"
+    ]
+  },
+  {
+    "finding": "N0826",
+    "node": "bg_diamond_view",
+    "why": "0 means all targets; the step reported 25.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/output/output_format.cpp",
+    "inputs": {
+      "daa": "/d/m.daa",
+      "max_target_seqs": 0
+    },
+    "has": [
+      "--max-target-seqs\n0"
+    ]
+  },
+  {
+    "finding": "N0818",
+    "node": "bg_diamond_view",
+    "why": "diamond view does not know these four filters and stops on them.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/basic/config.cpp",
+    "inputs": {
+      "daa": "/d/m.daa"
+    },
+    "has": [
+      "diamond\nview\n",
+      "--max-target-seqs\n25"
+    ],
+    "lacks": [
+      "--id",
+      "--approx-id",
+      "--query-cover",
+      "--subject-cover"
+    ]
+  },
+  {
+    "finding": "N0818",
+    "node": "bg_diamond_view",
+    "why": "A filter that cannot act must not look as if it did.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/basic/config.cpp",
+    "inputs": {
+      "daa": "/d/m.daa",
+      "query_cover": 80
+    },
+    "refuses": "query_cover"
+  },
+  {
+    "finding": "N0818",
+    "node": "bg_diamond_view",
+    "why": "diamond view adds .daa to a name without it and then finds no file.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/basic/config.cpp",
+    "inputs": {
+      "daa": "/d/my matches.dat"
+    },
+    "has": [
+      "ln -sf '/d/my matches.dat' ",
+      "/run/bg_diamond_view/input.daa",
+      " && diamond view "
+    ]
+  },
+  {
+    "finding": "N0828",
+    "node": "bg_diamond_view",
+    "why": "diamond view cannot give taxonomy.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/output/output_format.cpp",
+    "inputs": {
+      "daa": "/d/m.daa",
+      "outfmt": "102"
+    },
+    "refuses": "102"
+  },
+  {
+    "finding": "N0828",
+    "node": "bg_diamond_view",
+    "why": "diamond view cannot give taxonomy.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/output/output_format.cpp",
+    "inputs": {
+      "daa": "/d/m.daa",
+      "fields": [
+        "qseqid",
+        "staxids"
+      ]
+    },
+    "refuses": "staxids"
+  },
+  {
+    "finding": "N0829",
+    "node": "diamond_align",
+    "why": "DIAMOND refuses to leave out self hits in blastx.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/basic/config.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "method": "blastx",
+      "no_self_hits": true
+    },
+    "refuses": "no_self_hits"
+  },
+  {
+    "finding": "N0868",
+    "node": "diamond_align",
+    "why": "DIAMOND adds .daa to the name, so the step missed its file after the whole search.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/basic/config.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "outfmt": "100"
+    },
+    "refuses": "bg_diamond"
+  },
+  {
+    "finding": "N0868",
+    "node": "diamond_align",
+    "why": "The same format by its name.",
+    "source": "https://raw.githubusercontent.com/bbuchfink/diamond/4c026eae71032c8e71fd1b647086296562892e4a/src/output/output_format.cpp",
+    "inputs": {
+      "query": "/d/q.fa",
+      "database": "/d/db.dmnd",
+      "outfmt": "daa"
+    },
+    "refuses": "bg_diamond"
+  },
+  {
+    "finding": "N0850",
+    "node": "crossmap_gff",
+    "why": "The default gave lines with the old and the new entry, which is no GFF file.",
+    "source": "https://files.pythonhosted.org/packages/26/db/f43aea5c628721b663a65cc7d193848f07756ba369a36f70a029ea200687/crossmap-0.7.3.tar.gz",
+    "inputs": {
+      "input": "/d/a.gff",
+      "input_chain": "/d/c.chain"
+    },
+    "has": [
+      "/run/crossmap_gff/output"
+    ],
+    "lacks": [
+      ">"
+    ]
+  },
+  {
+    "finding": "N0850",
+    "node": "crossmap_gff",
+    "why": "CrossMap marks what failed only when it writes to the screen.",
+    "source": "https://files.pythonhosted.org/packages/26/db/f43aea5c628721b663a65cc7d193848f07756ba369a36f70a029ea200687/crossmap-0.7.3.tar.gz",
+    "inputs": {
+      "input": "/d/a.gff",
+      "input_chain": "/d/c.chain",
+      "include_fails": true
+    },
+    "has": [
+      "/d/c.chain /d/a.gff > "
+    ]
+  },
+  {
+    "finding": "N0832",
+    "node": "tracy_align",
+    "why": "tracy align has no --output and stops.",
+    "source": "https://raw.githubusercontent.com/gear-genomics/tracy/v0.7.8/src/sage.h",
+    "inputs": {
+      "reference": "/d/r.fa",
+      "tracefile": "/d/t.ab1"
+    },
+    "has": [
+      "--outprefix ",
+      "/run/tracy_align/out"
+    ],
+    "lacks": [
+      "--output"
+    ]
+  },
+  {
+    "finding": "N0832",
+    "node": "tracy_decompose",
+    "why": "tracy decompose has no --output and stops.",
+    "source": "https://raw.githubusercontent.com/gear-genomics/tracy/v0.7.8/src/indigo.h",
+    "inputs": {
+      "genome": "/d/r.fa",
+      "tracefile": "/d/t.ab1"
+    },
+    "has": [
+      "--outprefix ",
+      "/run/tracy_decompose/out"
+    ],
+    "lacks": [
+      "--output"
+    ]
+  },
+  {
+    "finding": "N0833",
+    "node": "tracy_assemble",
+    "why": "The alignment stayed in another folder and every run failed.",
+    "source": "https://raw.githubusercontent.com/gear-genomics/tracy/v0.7.8/src/assemble.h",
+    "inputs": {
+      "tracefiles": [
+        "/d/f.ab1",
+        "/d/r.ab1"
+      ]
+    },
+    "has": [
+      "--outprefix ",
+      "/run/tracy_assemble/out",
+      " /d/f.ab1 /d/r.ab1"
+    ],
+    "lacks": [
+      "mv "
+    ],
+    "files": [
+      "out.cons.fa",
+      "out.align.fa"
+    ]
+  },
+  {
+    "finding": "N0835",
+    "node": "tracy_assemble",
+    "why": "0 switches trimming off.",
+    "source": "https://raw.githubusercontent.com/gear-genomics/tracy/v0.7.8/src/assemble.h",
+    "inputs": {
+      "tracefiles": [
+        "/d/f.ab1"
+      ],
+      "trim": 0
+    },
+    "has": [
+      "--trim 0 "
+    ]
+  }
+]

@@ -1,0 +1,170 @@
+/* Shared controls: buttons, the toggle switch, text and range inputs, kbd,
+   scrollbars, the text selection and the spin animation. */
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  gap: 6px; padding: 6px 14px;
+  border-radius: 6px; border: 1px solid var(--border-2);
+  background: var(--surface); color: var(--text);
+  font-size: 12px; font-weight: 500; font-family: inherit;
+  cursor: pointer; transition: all 0.15s;
+}
+.btn:hover { background: var(--surface-2); }
+/* The label takes --accent-contrast, which keeps 4.5:1 on the accent in every
+   palette; under the pointer the fill moves away from it (--accent-hover). */
+.btn-primary { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent-dark); }
+.btn-primary:hover { background: var(--accent-hover); }
+.btn-ai {
+  background: linear-gradient(135deg, #f472b6, #a855f7, #6366f1);
+  color: white;
+  border: none;
+  font-weight: 600;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.2);
+}
+.btn-ai:hover {
+  background: linear-gradient(135deg, #ec4899, #9333ea, #4f46e5);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(168, 85, 247, 0.35);
+}
+.btn-sm { padding: 4px 10px; font-size: 11px; }
+.btn-icon { padding: 6px; width: 30px; height: 30px; }
+
+/* Keyboard focus: a control without a ring of its own shows this one instead
+   of the browser's. Both rules weigh nothing (:where), so every ring or
+   border a component draws for its focus still wins. A text field draws it
+   just inside its edge, where a parent that clips cannot cut it. */
+:where(button, a[href], input, select, textarea, summary, [tabindex='0']):where(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:where(input:not([type]), input[type='text'], input[type='password'], input[type='search'], input[type='number'], input[type='date'], select, textarea):where(:focus-visible) {
+  outline-offset: -1px;
+}
+
+/* Toggle Switch */
+.toggle { width: 36px; height: 20px; border: 0; padding: 0; border-radius: 10px; background: var(--border-2); cursor: pointer; position: relative; transition: background 0.2s; flex-shrink: 0; }
+.toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.toggle:disabled { cursor: default; opacity: 0.5; }
+.toggle.on { background: var(--accent); }
+.toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: white; transition: transform 0.2s; }
+.toggle.on::after { transform: translateX(16px); }
+
+/* Inputs */
+.text-input, .select-input, textarea.text-input {
+  padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface-2); color: var(--text);
+  font-family: inherit; font-size: 12px; outline: none; min-width: 120px;
+}
+.text-input:focus, .select-input:focus, textarea.text-input:focus { border-color: var(--accent); }
+/* A date field opens the browser's own calendar; its button inside the field
+   is drawn for the palette's light or dark mode and as quiet as the
+   select's chevron, not the system's black glyph. */
+.text-input[type="date"] { color-scheme: light; }
+:root.dark .text-input[type="date"] { color-scheme: dark; }
+.text-input[type="date"]::-webkit-calendar-picker-indicator { opacity: 0.55; cursor: pointer; }
+.text-input[type="date"]::-webkit-calendar-picker-indicator:hover,
+.text-input[type="date"]:focus::-webkit-calendar-picker-indicator { opacity: 0.9; }
+
+/* One select everywhere, as the node body draws it: no system chrome, a
+   chevron of the theme's colour. Specific enough to keep its chevron and
+   room for it under a rule that sets background or padding as a whole; a
+   select styled inline keeps its own look. */
+select:not([multiple]):not([size]):not([style]) {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 22px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 12px) 50%, calc(100% - 8px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+select:not([multiple]):not([size]):not([style]):disabled { cursor: not-allowed; opacity: 0.6; }
+/* Check boxes and radio buttons in the theme's accent, as on the node. */
+input[type="checkbox"],
+input[type="radio"] { accent-color: var(--accent); }
+
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  background: var(--border-2);
+  border-radius: 2px;
+}
+/* The thumb stands 5px out of the 4px track: the ring goes round both. */
+input[type="range"]:focus-visible { outline-offset: 6px; }
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  cursor: pointer;
+}
+input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  cursor: pointer;
+  border: none;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-2); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+
+/* Selection */
+::selection { background: var(--accent-light); color: var(--accent-dark); }
+@keyframes pulse {
+  0% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(1.3); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  font-size: 11px;
+  font-family: 'JetBrains Mono', monospace;
+  background: var(--surface-3);
+  border: 1px solid var(--border-2);
+  border-radius: 4px;
+  box-shadow: 0 1px 0 var(--border-2);
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+.btn-ghost:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* Spinner */
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+.spin {
+  animation: spin 1s linear infinite;
+  display: inline-block;
+}
+
+/* Small input variant */
+.text-input-sm {
+  padding: 4px 6px;
+  font-size: 11px;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}

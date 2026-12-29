@@ -48,8 +48,8 @@ class EmbossDottupNode(EmbossBase):
             },
             "optional": {
                 "wordsize": ('INT', {'min': 2, 'default': 10, 'description': 'Word size'}),
-                "stretch": ('STRING', {'default': 'N', 'description': 'Stretch axes'}),
-                "boxit": ('BOOLEAN', {'default': True, 'description': 'Draw a box around dotplot'}),
+                "stretch": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Y draws the plot stretched to fill the page instead of keeping the proportions of the sequences'}),
+                "boxit": ('BOOLEAN', {'default': True, 'description': 'Draw a box around dotplot. Not used with stretch'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -59,8 +59,10 @@ class EmbossDottupNode(EmbossBase):
         command = ['dottup']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = 'graph'
         # A stdout-only program has no output qualifier at all; its planned file
@@ -99,4 +101,6 @@ class EmbossDottupNode(EmbossBase):
         # EMBOSS prompts for confirmation on some programs; -auto makes it
         # non-interactive, which is required in a batch runner.
         command.append("-auto")
+        if inputs.get("stretch") == "Y":
+            command[command.index("-graph")] = "-xygraph"
         return command

@@ -17,10 +17,7 @@ class SampleSheetNode(_SampleSheetContract):
         f"{PRODUCT_SOURCE_PATH}"
     )
     UPSTREAM_SOURCE = f"{PRODUCT_SOURCE_PATH}:{PRODUCT_SOURCE_SYMBOL}"
-    DOCUMENTATION_URL = (
-        "https://github.com/python/cpython/blob/"
-        f"{_SampleSheetContract.PYTHON_SOURCE_COMMIT}/Lib/shutil.py"
-    )
+    DOCUMENTATION_URL = "https://en.wikipedia.org/wiki/Comma-separated_values"
     RUNTIME_DOCUMENTATION_URLS = (
         DOCUMENTATION_URL,
         "https://github.com/python/cpython/blob/"

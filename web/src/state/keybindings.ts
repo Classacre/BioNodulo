@@ -1,30 +1,20 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import i18n from '../i18n';
+import { listCommands, subscribeCommands, type Command, type CommandScope } from '../commands/registry';
 
-export type KeybindingCategory = 'global' | 'canvas' | 'workflow' | 'panels';
+export type KeybindingScope = CommandScope;
 
-// Where a binding is allowed to fire. Independent from the visual `category`
-// grouping (which controls how the shortcuts modal organises rows).
-// - 'global' (default): fires from anywhere, even inside an open overlay if
-//    the binding opted out of `respectOverlays`.
-// - 'canvas': only fires when focus is on the canvas surface (no modal open,
-//    not inside an input/textarea).
-// - 'modal': only fires while an overlay is open (e.g. Esc-to-close).
-export type KeybindingScope = 'global' | 'canvas' | 'modal';
-
-export interface KeybindingDefinition {
+/** The bindings in effect for one command. */
+export interface KeybindingRecord {
+  /** The command id. */
   id: string;
-  category: KeybindingCategory;
-  scope?: KeybindingScope;
-  label: string;
-  labelKey?: string;
-  description?: string;
-  descriptionKey?: string;
+  scope: KeybindingScope;
+  /** The command's first default binding on this platform; '' when it has none. */
   defaultBinding: string;
-  editable?: boolean;
-}
-
-export interface KeybindingRecord extends KeybindingDefinition {
+  /** The first binding in effect; '' when unassigned. */
   binding: string;
+  /** Every binding in effect: the user's choice, or else the defaults. */
+  bindings: string[];
 }
 
 export interface KeybindingConflict {
@@ -35,38 +25,22 @@ export interface KeybindingConflict {
 const STORAGE_KEY = 'bionodulo.keybindings.v1';
 const listeners = new Set<() => void>();
 
-export const DEFAULT_KEYBINDINGS: KeybindingDefinition[] = [
-  { id: 'commandPalette.open', category: 'global', label: 'Open command palette', labelKey: 'shortcuts.actions.commandPalette.open', defaultBinding: 'Ctrl+K' },
-  { id: 'shortcuts.open', category: 'global', label: 'Open keyboard shortcuts', labelKey: 'shortcuts.actions.shortcuts.open', defaultBinding: 'Ctrl+Shift+/' },
-  { id: 'view.focusMode', category: 'global', label: 'Toggle focus mode (hide chrome)', labelKey: 'shortcuts.actions.view.focusMode', defaultBinding: 'Ctrl+.' },
-  { id: 'nodes.search', category: 'panels', label: 'Open node search', labelKey: 'shortcuts.actions.nodes.search', defaultBinding: 'Ctrl+F' },
-  { id: 'workflow.run', category: 'workflow', label: 'Run workflow', labelKey: 'shortcuts.actions.workflow.run', defaultBinding: 'Ctrl+R' },
-  { id: 'workflow.export', category: 'workflow', label: 'Export workflow', labelKey: 'shortcuts.actions.workflow.export', defaultBinding: 'Ctrl+E' },
-  { id: 'workflow.import', category: 'workflow', label: 'Import workflow', labelKey: 'shortcuts.actions.workflow.import', defaultBinding: 'Ctrl+I' },
-  { id: 'settings.toggle', category: 'panels', label: 'Toggle settings', labelKey: 'shortcuts.actions.settings.toggle', defaultBinding: 'Ctrl+,' },
-  { id: 'console.toggle', category: 'panels', label: 'Toggle console', labelKey: 'shortcuts.actions.console.toggle', defaultBinding: 'Ctrl+`' },
-  { id: 'ai.open', category: 'global', label: 'Open AI assistant', labelKey: 'shortcuts.actions.ai.open', defaultBinding: 'Ctrl+Shift+A' },
-  { id: 'rail.workspace', category: 'panels', label: 'Open workspace panel', labelKey: 'shortcuts.actions.rail.workspace', defaultBinding: 'Ctrl+1' },
-  { id: 'rail.nodes', category: 'panels', label: 'Open nodes panel', labelKey: 'shortcuts.actions.rail.nodes', defaultBinding: 'Ctrl+2' },
-  { id: 'rail.templates', category: 'panels', label: 'Open templates panel', labelKey: 'shortcuts.actions.rail.templates', defaultBinding: 'Ctrl+3' },
-  { id: 'rail.environment', category: 'panels', label: 'Open environment panel', labelKey: 'shortcuts.actions.rail.environment', defaultBinding: 'Ctrl+4' },
-  { id: 'rail.hpc', category: 'panels', label: 'Open HPC panel', labelKey: 'shortcuts.actions.rail.hpc', defaultBinding: 'Ctrl+5' },
-  { id: 'rail.help', category: 'panels', label: 'Open help panel', labelKey: 'shortcuts.actions.rail.help', defaultBinding: 'Ctrl+6' },
-  { id: 'rail.console', category: 'panels', label: 'Open console panel', labelKey: 'shortcuts.actions.rail.console', defaultBinding: 'Ctrl+7' },
-  { id: 'canvas.undo', category: 'canvas', scope: 'canvas', label: 'Undo', labelKey: 'shortcuts.actions.canvas.undo', defaultBinding: 'Ctrl+Z' },
-  { id: 'canvas.redo', category: 'canvas', scope: 'canvas', label: 'Redo', labelKey: 'shortcuts.actions.canvas.redo', defaultBinding: 'Ctrl+Y' },
-  { id: 'canvas.redoAlternate', category: 'canvas', scope: 'canvas', label: 'Redo alternate', labelKey: 'shortcuts.actions.canvas.redoAlternate', defaultBinding: 'Ctrl+Shift+Z' },
-  { id: 'canvas.group', category: 'canvas', scope: 'canvas', label: 'Group selected nodes', labelKey: 'shortcuts.actions.canvas.group', defaultBinding: 'Ctrl+G' },
-];
-
 let overrides = loadOverrides();
 let snapshot = buildSnapshot();
+// The table is derived from the registered commands, so it follows them.
+subscribeCommands(emit);
 
 function loadOverrides(): Record<string, string> {
   if (typeof localStorage === 'undefined') return {};
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) as Record<string, string> : {};
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: Record<string, string> = {};
+    for (const [id, binding] of Object.entries(parsed)) {
+      if (typeof binding === 'string') result[id] = binding;
+    }
+    return result;
   } catch {
     return {};
   }
@@ -80,17 +54,43 @@ function saveOverrides() {
   }
 }
 
+function defaultBindings(command: Command): string[] {
+  const bindings: string[] = [];
+  for (const raw of [command.defaultBinding, ...(command.altBindings ?? [])]) {
+    const normalized = normalizeKeybinding(raw);
+    if (normalized && !bindings.includes(normalized)) bindings.push(normalized);
+  }
+  return bindings;
+}
+
+// A stored entry for an id no command has is left alone: it is neither shown
+// nor matched, and it is still there if that command registers later.
 function buildSnapshot(): KeybindingRecord[] {
-  return DEFAULT_KEYBINDINGS.map(definition => ({
-    ...definition,
-    editable: definition.editable ?? true,
-    binding: overrides[definition.id] ?? normalizeKeybinding(definition.defaultBinding) ?? definition.defaultBinding,
-  }));
+  return listCommands().filter(command => command.bindable !== false).map(command => {
+    const defaults = defaultBindings(command);
+    let bindings = defaults;
+    if (Object.prototype.hasOwnProperty.call(overrides, command.id)) {
+      const override = normalizeKeybinding(overrides[command.id]);
+      bindings = override ? [override] : [];
+    }
+    return {
+      id: command.id,
+      scope: command.scope ?? 'global',
+      defaultBinding: defaults[0] ?? '',
+      binding: bindings[0] ?? '',
+      bindings,
+    };
+  });
 }
 
 function emit() {
   snapshot = buildSnapshot();
   listeners.forEach(listener => listener());
+}
+
+/** Shortcuts use Cmd on Apple platforms and Ctrl everywhere else. */
+export function isApplePlatform(): boolean {
+  return typeof navigator !== 'undefined' && /Macintosh|Mac OS X|iPhone|iPad|iPod/.test(navigator.userAgent);
 }
 
 function normalizeKeyName(key: string): string {
@@ -125,6 +125,11 @@ function normalizeKeyName(key: string): string {
   return trimmed.slice(0, 1).toUpperCase() + trimmed.slice(1);
 }
 
+/**
+ * The stored form of a binding: concrete modifiers in a fixed order, then the
+ * key. `Mod` resolves to the platform's primary modifier here, so everything
+ * downstream (matching, conflicts, storage) deals in real keys only.
+ */
 export function normalizeKeybinding(binding: string | null | undefined): string | null {
   if (!binding) return null;
   const rawParts = binding.split('+').map(part => part.trim()).filter(Boolean);
@@ -134,7 +139,8 @@ export function normalizeKeybinding(binding: string | null | undefined): string 
   let key = '';
   rawParts.forEach(part => {
     const normalized = part.toLowerCase();
-    if (normalized === 'ctrl' || normalized === 'control' || normalized === 'mod') modifiers.add('Ctrl');
+    if (normalized === 'mod') modifiers.add(isApplePlatform() ? 'Meta' : 'Ctrl');
+    else if (normalized === 'ctrl' || normalized === 'control') modifiers.add('Ctrl');
     else if (normalized === 'cmd' || normalized === 'command' || normalized === 'meta') modifiers.add('Meta');
     else if (normalized === 'alt' || normalized === 'option') modifiers.add('Alt');
     else if (normalized === 'shift') modifiers.add('Shift');
@@ -146,10 +152,62 @@ export function normalizeKeybinding(binding: string | null | undefined): string 
   return [...ordered, key].join('+');
 }
 
-export function eventToKeybinding(event: KeyboardEvent | ReactKeyboardEvent): string | null {
-  const key = event.key;
-  if (key === 'Control' || key === 'Shift' || key === 'Alt' || key === 'Meta') return null;
+const APPLE_MODIFIER_SYMBOLS: [string, string][] = [['Ctrl', '⌃'], ['Alt', '⌥'], ['Shift', '⇧'], ['Meta', '⌘']];
 
+// The key names a keycap spells out; the stored binding keeps the English name.
+const KEYCAP_WORDS = new Set(['Delete', 'Backspace', 'Enter', 'Space', 'Escape']);
+
+function keycapWord(part: string): string {
+  return KEYCAP_WORDS.has(part) ? i18n.t(`keyNames.${part}`) : part;
+}
+
+/** A binding as key caps for display: `Ctrl`, `Shift`, `Z` or, on Apple platforms, `⇧`, `⌘`, `Z`. */
+export function keybindingParts(binding: string): string[] {
+  const parts = binding.split('+').filter(Boolean);
+  if (!isApplePlatform() || parts.length === 0) {
+    return parts.map(keycapWord);
+  }
+  const modifiers = parts.slice(0, -1);
+  return [
+    ...APPLE_MODIFIER_SYMBOLS.filter(([name]) => modifiers.includes(name)).map(([, symbol]) => symbol),
+    keycapWord(parts[parts.length - 1]),
+  ];
+}
+
+/** A binding as one label: `Ctrl+Shift+Z` or, on Apple platforms, `⇧⌘Z`. */
+export function formatKeybinding(binding: string): string {
+  return keybindingParts(binding).join(isApplePlatform() ? '' : '+');
+}
+
+// With Shift held, `event.key` reports the shifted character ('?' for the '/'
+// key on US layouts, '!' for '1'), so a binding written as 'Ctrl+Shift+/' or
+// 'Shift+1' could never match. For punctuation and digit keys the physical key
+// (`event.code`) names the character the binding means.
+const PUNCTUATION_CODES: Record<string, string> = {
+  Digit0: '0',
+  Digit1: '1',
+  Digit2: '2',
+  Digit3: '3',
+  Digit4: '4',
+  Digit5: '5',
+  Digit6: '6',
+  Digit7: '7',
+  Digit8: '8',
+  Digit9: '9',
+  Slash: '/',
+  Backslash: '\\',
+  Period: '.',
+  Comma: ',',
+  Semicolon: ';',
+  Quote: "'",
+  Backquote: '`',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Minus: '-',
+  Equal: '=',
+};
+
+function bindingFromParts(event: KeyboardEvent | ReactKeyboardEvent, key: string): string {
   const parts: string[] = [];
   if (event.ctrlKey) parts.push('Ctrl');
   if (event.metaKey) parts.push('Meta');
@@ -159,10 +217,39 @@ export function eventToKeybinding(event: KeyboardEvent | ReactKeyboardEvent): st
   return parts.join('+');
 }
 
+function isModifierKey(key: string): boolean {
+  return key === 'Control' || key === 'Shift' || key === 'Alt' || key === 'Meta';
+}
+
+// With Option held, macOS types another character for a letter ('ç' for C), so
+// an Alt+letter binding names the physical letter key there.
+function optionLetter(event: KeyboardEvent | ReactKeyboardEvent): string | undefined {
+  if (!event.altKey || /^[a-z0-9]$/i.test(event.key)) return undefined;
+  return /^Key([A-Z])$/.exec(event.code)?.[1];
+}
+
+export function eventToKeybinding(event: KeyboardEvent | ReactKeyboardEvent): string | null {
+  const key = event.key;
+  if (isModifierKey(key)) return null;
+  const physical = (event.shiftKey ? PUNCTUATION_CODES[event.code] : undefined) ?? optionLetter(event);
+  return bindingFromParts(event, physical ?? key);
+}
+
+/**
+ * Every binding an event can stand for: the physical-key form first, then the
+ * typed-character form, so bindings recorded before the physical key was used
+ * (for example 'Ctrl+Shift+?') keep working.
+ */
+export function eventKeybindingForms(event: KeyboardEvent | ReactKeyboardEvent): string[] {
+  const physical = eventToKeybinding(event);
+  if (!physical) return [];
+  const character = bindingFromParts(event, event.key);
+  return physical === character ? [physical] : [physical, character];
+}
+
 export function keybindingMatchesEvent(binding: string | null | undefined, event: KeyboardEvent | ReactKeyboardEvent): boolean {
   const normalized = normalizeKeybinding(binding);
-  if (!normalized) return false;
-  return normalized === eventToKeybinding(event);
+  return normalized !== null && eventKeybindingForms(event).includes(normalized);
 }
 
 export function getKeybindingsSnapshot(): KeybindingRecord[] {
@@ -174,10 +261,9 @@ export function subscribeKeybindings(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+/** Rebind a command; an empty or unusable binding leaves it unassigned. */
 export function setKeybinding(id: string, binding: string): void {
-  const normalized = normalizeKeybinding(binding);
-  if (normalized) overrides = { ...overrides, [id]: normalized };
-  else overrides = { ...overrides, [id]: '' };
+  overrides = { ...overrides, [id]: normalizeKeybinding(binding) ?? '' };
   saveOverrides();
   emit();
 }
@@ -198,12 +284,12 @@ export function resetAllKeybindings(): void {
 
 export function findKeybindingConflicts(bindings: KeybindingRecord[]): KeybindingConflict[] {
   const byBinding = new Map<string, string[]>();
-  bindings.forEach(binding => {
-    const normalized = normalizeKeybinding(binding.binding);
-    if (!normalized) return;
-    const ids = byBinding.get(normalized) ?? [];
-    ids.push(binding.id);
-    byBinding.set(normalized, ids);
+  bindings.forEach(record => {
+    record.bindings.forEach(binding => {
+      const ids = byBinding.get(binding) ?? [];
+      ids.push(record.id);
+      byBinding.set(binding, ids);
+    });
   });
 
   return Array.from(byBinding.entries())

@@ -44,8 +44,8 @@ const authMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@clerk/clerk-js', () => ({ Clerk: clerkMocks.Clerk }));
-vi.mock('../collab', () => ({ getUserColor: () => '#123456' }));
-vi.mock('../collab/authStorage', () => authMocks);
+vi.mock('../auth/userColor', () => ({ getUserColor: () => '#123456' }));
+vi.mock('../auth/authStorage', () => authMocks);
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
 describe('useClerkAuth token refresh', () => {
@@ -66,12 +66,9 @@ describe('useClerkAuth token refresh', () => {
       .mockResolvedValueOnce('refreshed-token');
     const store = createStore();
     store.set(cloudConfigAtom, {
-      cloudMode: false,
       editorMode: false,
       user: null,
       team: null,
-      plan: null,
-      credits: null,
       accountUrl: null,
       clerkPublishableKey: 'pk_test_example',
       oauth: null,
@@ -113,12 +110,9 @@ describe('useClerkAuth token refresh', () => {
     }));
     const store = createStore();
     store.set(cloudConfigAtom, {
-      cloudMode: false,
       editorMode: false,
       user: null,
       team: null,
-      plan: null,
-      credits: null,
       accountUrl: null,
       clerkPublishableKey: 'pk_test_example',
       oauth: null,

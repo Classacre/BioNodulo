@@ -138,6 +138,29 @@ async def test_rdat_reactivity_blocks(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_rdat_runs_with_the_untouched_default_arms(tmp_path: Path) -> None:
+    rdat = tmp_path / "react.rdat"
+    rdat.write_text(
+        "ID: construct_A\nSEQUENCE: ACGUACGUACGU\nREACTIVITY: 1.0 1.0 2.0\n",
+        encoding="utf-8",
+    )
+    node = OpenvaccinePrepareNode()
+    _molecules_path, summary_path = await node.run(
+        rdat_path=str(rdat),
+        context=_context(tmp_path, "rdat-default"),
+    )
+
+    assert json.loads(Path(summary_path).read_text(encoding="utf-8"))["arms"] == ["reactivity"]
+
+    with pytest.raises(ValueError, match="reactivity"):
+        await node.run(
+            rdat_path=str(rdat),
+            arms="deg_pH10",
+            context=_context(tmp_path, "rdat-wrong-arm"),
+        )
+
+
+@pytest.mark.asyncio
 async def test_input_presence_rules(tmp_path: Path) -> None:
     node = OpenvaccinePrepareNode()
     with pytest.raises(ValueError, match="exactly one"):

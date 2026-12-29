@@ -8,9 +8,9 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from bionodulo.collab import doc_store
 from bionodulo.hpc.base import HPCJob
 from bionodulo.hpc.slurm import SLURMBackend
+from tests.support.routes import served_paths
 
 
 def test_event_websocket_requires_token_in_collab_mode(
@@ -25,7 +25,6 @@ def test_event_websocket_requires_token_in_collab_mode(
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
     monkeypatch.setenv("BIONODULO_JWT_SECRET", "test-secret-for-event-websocket-32-bytes-min")
     monkeypatch.setattr(auth, "_JWT_SECRET_CACHE", None)
-    monkeypatch.setattr(auth, "JWT_SECRET", "")
     with TestClient(create_app()) as client:
         # Enable collaboration so the event socket enforces auth.
         client.post("/api/settings", json={"settings": {"bionodulo.collab.enabled": True}})
@@ -66,7 +65,6 @@ def test_queue_mutations_require_auth_in_collab_mode(
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
     monkeypatch.setenv("BIONODULO_JWT_SECRET", "test-secret-for-queue-auth-32-bytes-minimum")
     monkeypatch.setattr(auth, "_JWT_SECRET_CACHE", None)
-    monkeypatch.setattr(auth, "JWT_SECRET", "")
 
     with TestClient(create_app()) as client:
         client.post("/api/settings", json={"settings": {"bionodulo.collab.enabled": True}})
@@ -76,6 +74,8 @@ def test_queue_mutations_require_auth_in_collab_mode(
         assert client.post("/api/history/clear").status_code == 401
         assert client.post("/api/queue/run-x/cancel").status_code == 401
         assert client.post("/api/runs/run-x/retry").status_code == 401
+        assert client.post("/api/queue/reorder", json={"run_id": "run-x", "index": 0}).status_code == 401
+        assert client.delete("/api/history/run-x").status_code == 401
 
         # With a valid token the gate is satisfied (cancel of an unknown run is
         # then a normal 404, not an auth failure).
@@ -83,6 +83,9 @@ def test_queue_mutations_require_auth_in_collab_mode(
         headers = {"Authorization": f"Bearer {token}"}
         assert client.post("/api/queue/clear", headers=headers).status_code == 200
         assert client.post("/api/queue/run-x/cancel", headers=headers).status_code == 404
+        reorder = client.post("/api/queue/reorder", json={"run_id": "run-x", "index": 0}, headers=headers)
+        assert reorder.status_code == 404
+        assert client.delete("/api/history/run-x", headers=headers).status_code == 404
 
 
 def test_queue_mutations_open_in_local_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -93,6 +96,9 @@ def test_queue_mutations_open_in_local_mode(monkeypatch: pytest.MonkeyPatch, tmp
     with TestClient(create_app()) as client:
         assert client.post("/api/queue/clear").status_code == 200
         assert client.post("/api/history/clear").status_code == 200
+        # Unknown runs: the gate lets the call through, and the run is not there.
+        assert client.post("/api/queue/reorder", json={"run_id": "run-x", "index": 0}).status_code == 404
+        assert client.delete("/api/history/run-x").status_code == 404
 
 
 @pytest.mark.asyncio
@@ -205,15 +211,6 @@ async def test_sge_and_pbs_reject_shell_syntax_in_job_ids_and_args() -> None:
 
 
 @pytest.mark.asyncio
-async def test_doc_store_sync_bridge_rejects_running_event_loop() -> None:
-    async def noop() -> None:
-        return None
-
-    with pytest.raises(RuntimeError, match="use the async doc_store API"):
-        doc_store._run_ystore_sync(noop)
-
-
-@pytest.mark.asyncio
 async def test_assistant_turns_keep_concurrent_workflows_isolated(monkeypatch) -> None:
     """The explicit driver keeps request state separate without a cached graph."""
     from bionodulo.ai import assistant
@@ -231,14 +228,14 @@ async def test_assistant_turns_keep_concurrent_workflows_isolated(monkeypatch) -
             ready.set()
         await asyncio.wait_for(ready.wait(), timeout=2)
         return assistant.LLMResponse("", [{
-            "id": "same-provider-call-id", "name": "get_current_workflow", "arguments": {},
+            "id": "same-provider-call-id", "name": "get_workflow_summary", "arguments": {"full": True},
         }])
 
     monkeypatch.setattr(assistant, "_call_llm", model)
     replies = await asyncio.gather(*[
         assistant.chat_with_tools(
             user_message="Inspect", workflow={"id": workflow_id, "nodes": [], "edges": []},
-            workflow_id=workflow_id, history=[], tool_names=["get_current_workflow"],
+            workflow_id=workflow_id, history=[],
         )
         for workflow_id in ("alice-private", "bob-private")
     ])
@@ -263,6 +260,37 @@ def test_netguard_blocks_internal_addresses_and_allows_public():
     assert_safe_url("http://8.8.8.8/")
     # Private egress is permitted only when explicitly opted in.
     assert_safe_url("http://10.0.0.5/", allow_private=True)
+
+
+@pytest.mark.asyncio
+async def test_netguard_async_check_resolves_on_the_loop_not_by_blocking(monkeypatch) -> None:
+    import socket
+
+    from bionodulo.core import netguard
+
+    def _blocking_lookup(*_args, **_kwargs):  # pragma: no cover - the failure itself
+        raise AssertionError("the async check must not call socket.getaddrinfo on the loop")
+
+    monkeypatch.setattr(netguard.socket, "getaddrinfo", _blocking_lookup)
+    loop = asyncio.get_running_loop()
+    resolved: dict[str, list] = {
+        "metadata.internal": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 80))],
+        "public.example": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443))],
+    }
+
+    async def _loop_lookup(host, port, **_kwargs):
+        if host not in resolved:
+            raise socket.gaierror("unknown host")
+        return resolved[host]
+
+    monkeypatch.setattr(loop, "getaddrinfo", _loop_lookup)
+
+    with pytest.raises(ValueError, match="169.254.169.254"):
+        await netguard.assert_safe_url_async("http://metadata.internal/latest/meta-data/")
+    with pytest.raises(ValueError, match="non-http"):
+        await netguard.assert_safe_url_async("ftp://public.example/")
+    await netguard.assert_safe_url_async("https://public.example/data.fastq")
+    await netguard.assert_safe_url_async("https://does-not-resolve.example/")
 
 
 @pytest.mark.asyncio
@@ -294,18 +322,18 @@ async def test_download_dataset_tool_blocks_ssrf(tmp_path):
     assert result["status"] == "error"
 
 
-def test_set_workspace_root_rejects_paths_outside_base(tmp_path, monkeypatch):
+def test_workspace_root_is_read_only(tmp_path, monkeypatch):
     from server import create_app
 
-    monkeypatch.setenv("BIONODULO_ROOT_BASE", str(tmp_path))
-    allowed = tmp_path / "ws"
-    allowed.mkdir()
+    workspace = tmp_path / "ws"
+    monkeypatch.setenv("BIONODULO_ROOT", str(workspace))
+    other = tmp_path / "other"
+    other.mkdir()
     with TestClient(create_app()) as client:
-        pending_restart = client.post("/api/workspace/root", json={"path": str(allowed)})
-        assert pending_restart.status_code == 409
-        assert "BIONODULO_ROOT" in pending_restart.json()["detail"]
-        bad = client.post("/api/workspace/root", json={"path": "/"})
-        assert bad.status_code == 403
+        assert client.get("/api/workspace/root").json()["root"] == str(workspace.resolve())
+        # The root is chosen at start-up (BIONODULO_ROOT); nothing can switch it.
+        assert client.post("/api/workspace/root", json={"path": str(other)}).status_code in (404, 405)
+        assert client.get("/api/workspace/root").json()["root"] == str(workspace.resolve())
 
 
 def test_editor_mode_fails_closed_without_proxy_secret(
@@ -365,45 +393,6 @@ def test_editor_mode_insecure_optout_boots_ungated(
         assert client.get("/api/config").status_code == 200
 
 
-def test_git_clone_input_validator_rejects_dangerous_transports_and_refs() -> None:
-    """The manager git-install validator must reject ext::/file:// transports and
-    flag-smuggling refs, while accepting normal https/ssh/git@ remotes."""
-    from fastapi import HTTPException
-
-    from bionodulo.api.routes import _validate_git_clone_inputs
-
-    # Accepted forms.
-    _validate_git_clone_inputs("https://github.com/org/repo.git", "main", None)
-    _validate_git_clone_inputs("ssh://git@github.com/org/repo.git", None, "abc123")
-    _validate_git_clone_inputs("git@github.com:org/repo.git", "v1.2.3", None)
-
-    # Dangerous transports.
-    for bad_url in (
-        "ext::sh -c 'id'",
-        "file:///etc/passwd",
-        "fd::17/foo",
-        "http://evil/repo",  # non-https/ssh
-    ):
-        with pytest.raises(HTTPException):
-            _validate_git_clone_inputs(bad_url, None, None)
-
-    # Flag-smuggling / shell-y refs.
-    for bad_ref in ("--upload-pack=sh", "-x", "a;b", "a b", "$(id)"):
-        with pytest.raises(HTTPException):
-            _validate_git_clone_inputs("https://github.com/org/repo.git", bad_ref, None)
-        with pytest.raises(HTTPException):
-            _validate_git_clone_inputs("https://github.com/org/repo.git", None, bad_ref)
-
-    # Directory must not escape custom_nodes_dir.
-    for bad_dir in ("/etc/cron.d", "../../evil", "a/../../b", "-x", "a;b"):
-        with pytest.raises(HTTPException):
-            _validate_git_clone_inputs(
-                "https://github.com/org/repo.git", None, None, bad_dir
-            )
-    # A plain sub-directory is accepted.
-    _validate_git_clone_inputs("https://github.com/org/repo.git", None, None, "my-nodes")
-
-
 # ---------------------------------------------------------------------------
 # Audit remediation 2026-07 regression tests
 # ---------------------------------------------------------------------------
@@ -412,8 +401,8 @@ def test_git_clone_input_validator_rejects_dangerous_transports_and_refs() -> No
 def test_editor_mode_blocks_code_loading_routes(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """C2: in shared-editor mode the upload/reload/manager/hpc routes must be
-    403'd at the ASGI layer (the upload->reload->exec_module RCE path)."""
+    """C2: in shared-editor mode the routes that write files or install programs
+    are 403'd at the ASGI layer, routes the editor itself serves included."""
     from server import create_app
 
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
@@ -421,19 +410,15 @@ def test_editor_mode_blocks_code_loading_routes(
     monkeypatch.setenv("BIONODULO_PROXY_SECRET", "test-proxy-secret-value")
     hdr = {"X-Bionodulo-Session": "test-proxy-secret-value"}
 
-    with TestClient(create_app()) as client:
+    app = create_app()
+    served = served_paths(app)
+    with TestClient(app) as client:
         # Even WITH the valid proxy secret, these routes are hard-blocked (403),
         # not merely gated — editor mode must never load/mutate code.
-        assert client.post("/api/manager/reload", headers=hdr).status_code == 403
-        assert (
-            client.post("/api/workspace/upload", headers=hdr).status_code == 403
-        )
-        assert (
-            client.post(
-                "/api/manager/install-git", json={}, headers=hdr
-            ).status_code
-            == 403
-        )
+        for path in ("/api/workspace/upload", "/api/host_status/install-pixi", "/api/manager/ensure-workflow-env"):
+            # Each is a route the editor mounts, so the 403 is the lockdown's, not a missing route.
+            assert path in served, path
+            assert client.post(path, json={}, headers=hdr).status_code == 403, path
 
 
 def test_editor_mode_disables_anonymous_token(
@@ -471,7 +456,7 @@ def test_subprocess_env_strips_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
     """H2: sensitive vars are removed from the tool subprocess environment."""
     from bionodulo.execution.subprocess_runner import (
         _is_sensitive_env_name,
-        _sanitized_parent_env,
+        sanitized_parent_env,
     )
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")
@@ -480,7 +465,7 @@ def test_subprocess_env_strips_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "whsec_x")
     monkeypatch.setenv("PATH", "/usr/bin")  # must survive
 
-    env = _sanitized_parent_env()
+    env = sanitized_parent_env()
     assert "OPENAI_API_KEY" not in env
     assert "AWS_SECRET_ACCESS_KEY" not in env
     assert "DATABASE_URL" not in env
@@ -512,3 +497,117 @@ def test_preview_endpoint_blocks_path_traversal(
             params={"path": "../../../../etc/passwd"},
         )
         assert resp2.status_code in (403, 404)
+
+
+def _fresh_jwt_secret(monkeypatch: pytest.MonkeyPatch, workspace: Path) -> object:
+    import bionodulo.collab.auth as auth
+
+    monkeypatch.setenv("BIONODULO_ROOT", str(workspace))
+    monkeypatch.delenv("BIONODULO_JWT_SECRET", raising=False)
+    monkeypatch.setattr(auth, "_JWT_SECRET_CACHE", None)
+    return auth
+
+
+def test_jwt_secret_lives_in_the_state_directory_not_the_workspace(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    state = tmp_path / "state"
+    monkeypatch.setenv("BIONODULO_STATE_DIR", str(state))
+    auth = _fresh_jwt_secret(monkeypatch, workspace)
+
+    secret = auth._jwt_secret()  # type: ignore[attr-defined]
+
+    assert len(secret) == 64
+    assert list(workspace.iterdir()) == []
+    [secret_file] = list(state.glob("jwt-*.secret"))
+    assert secret_file.read_text(encoding="utf-8").strip() == secret
+    monkeypatch.setattr(auth, "_JWT_SECRET_CACHE", None)
+    assert auth._jwt_secret() == secret  # type: ignore[attr-defined]
+    other = tmp_path / "other-workspace"
+    other.mkdir()
+    _fresh_jwt_secret(monkeypatch, other)
+    assert auth._jwt_secret() != secret  # type: ignore[attr-defined]
+
+
+def test_legacy_workspace_jwt_secret_is_replaced_not_adopted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Older versions exposed this file through the workspace API, so tokens it
+    # signed must stop validating after the upgrade.
+    legacy = "legacy-secret-value-0123456789abcdef"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / ".bionodulo_jwt_secret").write_text(legacy + "\n", encoding="utf-8")
+    state = tmp_path / "state"
+    monkeypatch.setenv("BIONODULO_STATE_DIR", str(state))
+    auth = _fresh_jwt_secret(monkeypatch, workspace)
+    monkeypatch.setattr(auth, "_JWT_SECRET_CACHE", legacy)
+    forged = auth.create_token("owner-1", "Owner", "owner")  # type: ignore[attr-defined]
+    monkeypatch.setattr(auth, "_JWT_SECRET_CACHE", None)
+
+    secret = auth._jwt_secret()  # type: ignore[attr-defined]
+
+    assert secret != legacy
+    assert len(secret) == 64
+    assert not (workspace / ".bionodulo_jwt_secret").exists()
+    [secret_file] = list(state.glob("jwt-*.secret"))
+    assert secret_file.read_text(encoding="utf-8").strip() == secret
+    assert auth.validate_token(forged) is None  # type: ignore[attr-defined]
+
+
+def test_legacy_workspace_jwt_secret_is_removed_even_without_a_writable_state_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    legacy = "legacy-secret-value-0123456789abcdef"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / ".bionodulo_jwt_secret").write_text(legacy + "\n", encoding="utf-8")
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_text("", encoding="utf-8")
+    monkeypatch.setenv("BIONODULO_STATE_DIR", str(blocker))
+    auth = _fresh_jwt_secret(monkeypatch, workspace)
+
+    secret = auth._jwt_secret()  # type: ignore[attr-defined]
+
+    assert secret != legacy
+    assert list(workspace.iterdir()) == []
+
+
+def test_unwritable_state_directory_falls_back_to_an_in_memory_secret(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_text("", encoding="utf-8")
+    monkeypatch.setenv("BIONODULO_STATE_DIR", str(blocker))
+    auth = _fresh_jwt_secret(monkeypatch, workspace)
+
+    with caplog.at_level("WARNING", logger="bionodulo.collab.auth"):
+        secret = auth._jwt_secret()  # type: ignore[attr-defined]
+        assert auth._jwt_secret() == secret  # type: ignore[attr-defined]
+
+    assert len(secret) == 64
+    assert list(workspace.iterdir()) == []
+    assert len([r for r in caplog.records if "not writable" in r.getMessage()]) == 1
+
+
+def test_server_start_and_token_issue_leave_no_secret_in_the_workspace(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from server import create_app
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / ".bionodulo_jwt_secret").write_text("legacy-secret-value-0123456789abcdef\n", encoding="utf-8")
+    auth = _fresh_jwt_secret(monkeypatch, workspace)
+
+    with TestClient(create_app()) as client:
+        token = client.post("/api/auth/token", json={"name": "Owner"}).json()["token"]
+        listing = client.get("/api/workspace/file", params={"path": ".bionodulo_jwt_secret"})
+
+    assert auth.validate_token(token) is not None  # type: ignore[attr-defined]
+    assert not (workspace / ".bionodulo_jwt_secret").exists()
+    assert listing.status_code == 403

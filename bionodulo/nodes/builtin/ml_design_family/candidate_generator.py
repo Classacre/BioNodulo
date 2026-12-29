@@ -51,7 +51,7 @@ class CandidateGeneratorNode(MLDesignNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "base_cds": ("STRING", {"description": "Base CDS nucleotide sequence or FASTA file path"}),
+                "base_cds": ("STRING", {"description": "Base CDS nucleotide sequence or FASTA file path, in frame and without a stop codon (remove a terminal stop first)"}),
             },
             "optional": {
                 "utr5_template": ("STRING", {"default": "", "description": "Optional 5' UTR attached to every candidate"}),

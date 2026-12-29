@@ -1,3 +1,12 @@
+import type {
+  NodeUi,
+  RunOutput,
+  RunSubmissionContext,
+  Workflow as WorkflowDocument,
+  WorkflowEdge as WorkflowEdgeDocument,
+  WorkflowNode as WorkflowNodeDocument,
+  WorkflowParameter as WorkflowParameterDocument,
+} from '@bionodulo/contract';
 import type { Comment } from './collab/types';
 import type { NodeKnowledge } from './utils/nodeKnowledge';
 
@@ -11,7 +20,9 @@ export interface DynamicOutputSpec {
 export interface InputSpec {
   type: string;
   default?: unknown;
-  options?: string[];
+  options?: Array<string | number>;
+  /** What the step calls its choices, by the stored value as text (choiceText in utils/nodeLayout.ts). */
+  option_labels?: Record<string, string>;
   tooltip?: string;
   description?: string;
   min?: number;
@@ -22,12 +33,24 @@ export interface InputSpec {
   forceInput?: boolean;
   advanced?: boolean;
   multiline?: boolean;
+  /** What is typed is a password or a key and hidden on the screen (components/canvas/SecretField.tsx). */
+  password?: boolean;
+  /** The step accepts an empty text in this required field, so the field does not say "Required" and Issues does not name it. */
+  may_be_empty?: boolean;
+  /** The input takes the values of several links (utils/inputLinks.ts). */
+  multiple?: boolean;
   display?: 'number' | 'slider' | 'default' | 'color';
   accept?: string;
   directory?: boolean;
   displayOptions?: {
     show?: Record<string, unknown | unknown[]>;
   };
+  /**
+   * `options` are all the input takes only while the inputs named here hold one
+   * of these values; with any other value it takes any text (takesFreeText in
+   * utils/nodeInputVisibility.ts).
+   */
+  options_when?: Record<string, unknown | unknown[]>;
   dynamic_outputs?: DynamicOutputSpec;
 }
 
@@ -38,6 +61,18 @@ export interface CustomNodePackageProvenance {
   directory: string;
   entrypoint: string;
   manifest_present: boolean;
+}
+
+/** An input a step had under another name, which a saved workflow may still hold (features/workflow/olderInputs.ts). */
+export interface OlderInput {
+  /** The input that takes its value today. */
+  now: string;
+  /** What the field held when nobody had set it. */
+  default?: unknown;
+  /** Values that are written otherwise today: the older word, then today's. */
+  words?: Array<[unknown, unknown]>;
+  /** Its value counted also over another one in today's input. */
+  always?: boolean;
 }
 
 export interface NodeMetadata {
@@ -52,12 +87,17 @@ export interface NodeMetadata {
     optional?: Record<string, InputSpec>;
     hidden?: Record<string, InputSpec>;
   };
+  older_inputs?: Record<string, OlderInput>;
   return_types?: string[];
   return_names?: string[];
   output_node?: boolean;
   inline_preview?: boolean;
+  /** The inputs that hold a file inside a longer text, each with the shape of that text (utils/workflowFiles.ts). */
+  files_in_text?: Record<string, string>;
   visual_only?: boolean;
   experimental?: boolean;
+  /** Why the step's program may not be paid for, as the end of "a program that ..."; a cloud run of it is refused. */
+  non_commercial?: string;
   requires_external_tools?: string[];
   required_conda_packages?: string[];
   required_r_packages?: string[];
@@ -112,101 +152,61 @@ export interface ObjectInfo {
   [nodeId: string]: NodeMetadata;
 }
 
-export interface WorkflowNode {
-  id: string;
-  type: string;
-  position: [number, number];
+/**
+ * A part of a saved workflow as a tab holds it: the fields the contract
+ * declares (contract/index.ts), without the room the contract leaves for keys
+ * it does not know, and without null, which the editor never writes.
+ */
+type Held<T> = { [K in keyof T as string extends K ? never : K]: Exclude<T[K], null> };
+
+/** A node as a tab holds it: its parameters always present, and the catalogue entry the canvas attaches. */
+export type WorkflowNode = Omit<Held<WorkflowNodeDocument>, 'params' | 'ui'> & {
   params: Record<string, unknown>;
+  ui?: Held<NodeUi>;
   node_info?: NodeMetadata;
-  // Optional parent reference. Today reroutes use it to inherit the group
-  // of the edge they were inserted on so move/select operations on the
-  // group also move the reroute. Subgraph nodes can use the same field.
-  parentId?: string;
-  ui?: {
-    title?: string;
-    color?: string;
-    shape?: 'round' | 'box' | 'card';
-    collapsed?: boolean;
-    previewCollapsed?: boolean;
-    pinned?: boolean;
-    muted?: boolean;
-    bypassed?: boolean;
-    output?: boolean;
-    /** Param keys promoted from on-node widgets to connectable input ports
-     *  ("Connect to parameter"). A promoted key renders a <Handle> instead of
-     *  its widget so an edge can drive the value. */
-    promotedInputs?: string[];
-    width?: number;
-    height?: number;
-    validation?: {
-      outputs?: Record<string, {
-        enabled?: boolean;
-        expected_format?: string;
-        min_size_bytes?: number;
-        max_size_bytes?: number;
-        required_fields?: string;
-        min_records?: number;
-        checksum_expected?: string;
-        fail_on_error?: boolean;
-      }>;
-    };
+};
+
+export type WorkflowEdge = Held<WorkflowEdgeDocument> & {
+  /**
+   * The place of this link among the links into the same input, kept with the
+   * link so that a shared session, a copy and an undo cannot lose it. The
+   * engine reads the order of the list, which the editor keeps the same
+   * (utils/inputLinks.ts).
+   */
+  order?: number;
+};
+
+export type WorkflowParameter = Held<WorkflowParameterDocument>;
+
+/** A workflow as a tab holds it: the contract's document with the fields every tab is given filled in. */
+export type Workflow = Omit<Held<WorkflowDocument>, 'nodes' | 'edges' | 'groups' | 'parameters' | 'comments'>
+  & Required<Pick<Held<WorkflowDocument>, 'version' | 'app' | 'name' | 'description' | 'outputs'>>
+  & {
+    nodes: WorkflowNode[];
+    edges: WorkflowEdge[];
+    parameters?: WorkflowParameter[];
+    /**
+     * Collaboration comments, stored flat (threads via parent_id). Persisted with
+     * the workflow and synced in real time through the collab Yjs doc when a
+     * session is active. `replies` is always empty in storage (derived for UI).
+     */
+    comments?: Comment[];
+    /**
+     * Cloud editor: true while the server row for this tab is still being
+     * created (optimistic new-tab). The debounced cloud save must skip these —
+     * PUTting the client-generated temp id would 404.
+     */
+    cloudPending?: boolean;
+    /** Stable create request UUID for a local cloud draft; never sent in workflow definitions. */
+    cloudRequestId?: string;
   };
-}
 
-export interface WorkflowEdge {
-  id: string;
-  from: { node: string; output: string };
-  to: { node: string; input: string };
-}
-
-export interface WorkflowGroup {
-  id: string;
-  name: string;
-  position: [number, number];
-  width: number;
-  height: number;
-  color: string;
-  collapsed: boolean;
-  selected?: boolean;
-}
-
-export interface WorkflowParameter {
-  name: string;
-  type: string;
-  required?: boolean;
-  default?: unknown;
-  value?: unknown;
-  description?: string;
-}
-
-export interface Workflow {
-  id?: string;
-  version: string;
-  app: string;
-  name: string;
-  description: string;
-  nodes: WorkflowNode[];
-  edges: WorkflowEdge[];
-  groups: WorkflowGroup[];
-  outputs: Record<string, string>;
-  environment?: Record<string, unknown>;
-  dependencies?: Record<string, string>;
-  parameters?: WorkflowParameter[];
-  /**
-   * Collaboration comments, stored flat (threads via parent_id). Persisted with
-   * the workflow and synced in real time through the collab Yjs doc when a
-   * session is active. `replies` is always empty in storage (derived for UI).
-   */
-  comments?: Comment[];
-  /**
-   * Cloud editor: true while the server row for this tab is still being
-   * created (optimistic new-tab). The debounced cloud save must skip these —
-   * PUTting the client-generated temp id would 404.
-   */
-  cloudPending?: boolean;
-  /** Stable create request UUID for a local cloud draft; never sent in workflow definitions. */
-  cloudRequestId?: string;
-}
+/**
+ * Why a node did not run (or did not finish): an earlier node failed, the run
+ * was cancelled or stopped by a restart of the engine, a branch was not taken,
+ * or the node is switched off.
+ */
+export type NodeSkipReason = 'upstream-failed' | 'cancelled' | 'interrupted' | 'inactive-branch' | 'muted' | 'bypassed';
 
 export interface NodeStatus {
   node_id: string;
@@ -214,16 +214,24 @@ export interface NodeStatus {
   started_at?: string;
   ended_at?: string;
   error?: string;
+  skip_reason?: NodeSkipReason;
   log_url?: string;
-  outputs?: Record<string, string>;
+  /** The node's type, as the engine reported it with the status. */
+  type?: string;
+  /** What a bypassed node passed on: each output it filled and the input that filled it. */
+  passed?: Record<string, string>;
+  /** Outputs a bypassed node left empty. */
+  inactive_outputs?: string[];
+  /** Why a bypassed node passed nothing on. */
+  why_nothing_passed?: string;
+  /** A subgraph node: the step inside it that failed last, with the subgraph nodes that hold it, outermost first. */
+  failed_inside?: { node_id: string; path: string[] };
+  /** A step that is tried again: which attempt it is, of how many, and why the last one failed. */
+  attempt?: { number: number; of: number; error: string };
 }
 
-/** Server-owned submission metadata, independent of later saved-graph edits. */
-export interface CloudRunContext {
-  schemaVersion: 1;
-  workflowName: string | null;
-  executionNodeIds: string[] | null;
-}
+/** A node output as the run keeps it: scalars as they came, anything else as capped JSON text. */
+export type NodeOutputValue = string | number | boolean | null;
 
 export interface RunRecord {
   run_id: string;
@@ -231,9 +239,18 @@ export interface RunRecord {
   status: 'pending' | 'running' | 'completed' | 'error' | 'cancelled' | 'dry_run';
   workflow_name: string;
   node_statuses: NodeStatus[];
-  node_outputs: Record<string, Record<string, string>>;
+  node_outputs: Record<string, Record<string, NodeOutputValue>>;
+  /** Parameters of each node when the run was submitted, to tell a result from an edited node. */
+  node_params_hash?: Record<string, string>;
+  /** The links into each node then, and whether it was muted or bypassed. */
+  node_links_hash?: Record<string, string>;
   execution_plan: string[];
+  /** By step id; a step inside a subgraph by the ids of the subgraphs around it and its own ("sub/plot"). */
   previews: Record<string, string>;
+  /** Which step showed each preview an event told of: its id behind the subgraphs, loop passes and branches it runs in. */
+  preview_places?: Record<string, string>;
+  /** How often a step took its preview back because it was tried again: the next plot has the same path. */
+  preview_retries?: Record<string, number>;
   artifacts: Record<string, string>;
   start_time?: string;
   end_time?: string;
@@ -246,28 +263,20 @@ export interface RunRecord {
     last_successful_check_at?: string;
   };
   /** Committed cloud outputs returned by the verified run-output endpoint. */
-  cloud_outputs?: CloudRunOutput[];
+  cloud_outputs?: RunOutput[];
   /** Only IDs, types and edges captured at submission or a verified executed artifact. */
   cloud_preview_graph?: { nodes: Pick<WorkflowNode, 'id' | 'type'>[]; edges: WorkflowEdge[] };
-  /** Null marks a legacy snapshot whose plan can only be observed in logs. */
-  cloud_workflow_context?: CloudRunContext | null;
+  /** What the website recorded when the run was submitted; null marks a legacy snapshot whose plan can only be observed in logs. */
+  cloud_workflow_context?: RunSubmissionContext | null;
   credits_used?: number;
   duration_ms?: number;
 }
 
-export interface CloudRunOutput {
-  key: string;
-  name: string;
-  size: number;
-  sha256: string;
-  contentType?: string;
-  url: string;
-}
-
-export interface QueueState {
-  running: RunRecord | null;
-  pending: RunRecord[];
-}
+/**
+ * When the editor submits a run by itself: never ('manual'), after an edit
+ * ('change'), or when the previous run of the open workflow completes ('instant').
+ */
+export type QueueMode = 'manual' | 'change' | 'instant';
 
 export interface LogEntry {
   run_id: string;
@@ -276,113 +285,6 @@ export interface LogEntry {
   message: string;
   timestamp: string;
   detail?: string;
-}
-
-export interface ManagerStatus {
-  custom_nodes_dir: string;
-  installed_nodes: ManagerInstalledNode[];
-  total: number;
-}
-
-export interface ManagerInstalledNode {
-  name: string;
-  version: string;
-  category: string;
-  builtin: boolean;
-}
-
-export interface ManagerRegistryResponse {
-  registries: Record<string, string>;
-  tool_paths: Record<string, string>;
-  custom_node_registries: Record<string, CustomNodeRegistryEntry>;
-  installed_packages: CustomNodePackage[];
-}
-
-export interface CustomNodeRegistryEntry {
-  name: string;
-  url: string;
-  description: string;
-  installed: boolean;
-  install_status: 'installed' | 'available' | string;
-  installed_package?: CustomNodePackage | null;
-  verified: boolean;
-  compatibility: CustomNodeRegistryCompatibility;
-}
-
-export interface CustomNodeRegistryCompatibility {
-  manifest_required: boolean;
-  supported_manifest: string;
-}
-
-export interface CustomNodePackage {
-  name: string;
-  version: string;
-  description: string;
-  repository: string;
-  entrypoints: string[];
-  requirements: string[];
-  directory: string;
-  manifest_path: string;
-  manifest_present: boolean;
-  valid: boolean;
-  errors: string[];
-}
-
-export interface EnvironmentSpec {
-  type: 'pixi' | 'docker' | 'apptainer' | 'singularity' | 'none';
-  name?: string;
-  file?: string;
-  image?: string;
-  channels?: string[];
-  packages?: string[];
-  pip?: string[];
-  mounts?: string[];
-  notes?: string;
-}
-
-export interface PixiEnvironment {
-  name: string;
-  path: string;
-  active: boolean;
-}
-
-export interface EnvPackage {
-  name: string;
-  version: string;
-  channel: string;
-  build: string;
-}
-
-export interface DependencyStatus {
-  name: string;
-  type: 'node' | 'executable' | 'package';
-  status: 'installed' | 'missing' | 'installing' | 'error';
-  source: string;
-  message: string;
-  envs: string[];
-}
-
-export interface HPCConfig {
-  enabled: boolean;
-  backend: 'slurm' | 'pbs' | 'sge';
-  partition?: string;
-  account?: string;
-  modules?: string[];
-  container?: string;
-  walltime?: string;
-  cpus_per_task?: number;
-  mem_per_cpu?: string;
-  extra_args?: string;
-}
-
-export interface ExportRequest {
-  workflow: Workflow;
-  format: 'snakemake' | 'nextflow' | 'cwl' | 'galaxy';
-}
-
-export interface ImportRequest {
-  source: string;
-  format: 'snakemake' | 'nextflow' | 'cwl' | 'galaxy';
 }
 
 export interface MissingNode {
@@ -414,7 +316,20 @@ export interface MissingRPackage {
   source: string;
   node_types: string[];
   message: string;
+  /** False when the workflow's environment does not hold it: the step has to name its conda package, as `message` says. */
+  installable?: boolean;
   recommended_env?: string;
+}
+
+/** A step that a run would start and that this computer, a Mac, cannot run whatever is installed. */
+export interface LinuxOnlyStep {
+  /** Inside a subgraph `<subgraph id>/<step id>`. */
+  node_id: string;
+  node_type: string;
+  /** Why, as the class of the step says it (LINUX_ONLY). */
+  reason: string;
+  /** The whole sentence, in the words of the engine. */
+  message: string;
 }
 
 export interface ResolveReport {
@@ -422,12 +337,19 @@ export interface ResolveReport {
   missing_executables: MissingExecutable[];
   missing_packages: MissingPackage[];
   missing_r_packages: MissingRPackage[];
+  linux_only_steps?: LinuxOnlyStep[];
   required_packages: string[];
   env_id: string;
   env_ready: boolean;
   /** Backend execution policy; absent on older servers that require env_ready. */
   execution_ready?: boolean;
+  /** Every step can run but those in linux_only_steps. */
+  rest_ready?: boolean;
   installable: boolean;
+  /** The platform of this Mac when only the installation finds out whether every tool exists for it; empty otherwise. */
+  own_platform?: string;
+  /** What the solver refused for this Mac: a tool alone does not exist for it, several in one group exclude each other. */
+  refused_tools?: string[][];
   errors: string[];
   has_issues: boolean;
   summary: string;
@@ -441,6 +363,8 @@ export interface InstallJobStatus {
   current_step: string;
   message: string;
   errors: string[];
+  /** As in ResolveReport, once the installation failed because of it. */
+  refused_tools?: string[][];
   percent: number;
 }
 

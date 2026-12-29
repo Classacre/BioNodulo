@@ -5,13 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.table_columns import UnpacksTablesNode
+
 from .adapter import SeqtkStdoutNode
 
 
-class SeqTKSeqNode(SeqtkStdoutNode):
+class SeqTKSeqNode(UnpacksTablesNode, SeqtkStdoutNode):
     """Apply Seqtk's common FASTA/Q transformations without post-processing."""
 
     NODE_ID = "seqtk_seq"
+    PACKED_TABLES = ("M",)
     DISPLAY_NAME = "SeqTK Seq"
     DESCRIPTION = "Transform, filter, mask, subsample, or reverse-complement FASTA/Q records."
     SEARCH_ALIASES = ["BioNodulo builtin", "Seqtk", "seq", "reverse complement", "quality mask"]
@@ -19,6 +22,7 @@ class SeqTKSeqNode(SeqtkStdoutNode):
     RETURN_NAMES = ("transformed_records",)
     REQUIRED_PATH_INPUTS = ("in_file",)
     UPSTREAM_FUNCTION = "stk_seq"
+    CACHE_VERSION = "1.4-maxqual"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -28,7 +32,7 @@ class SeqTKSeqNode(SeqtkStdoutNode):
             },
             "optional": {
                 "q": ("INT", {"default": 0, "description": "Mask bases below this quality"}),
-                "X": ("INT", {"default": 255, "description": "Mask bases above this quality"}),
+                "X": ("INT", {"default": 255, "description": "Mask bases above this quality; 255 is no limit. Only acts when q is above 0"}),
                 "n": ("STRING", {"default": "", "description": "Replacement character for masked bases"}),
                 "l": ("INT", {"default": 0, "min": 0, "description": "Residues per output line; zero is unlimited"}),
                 "Q": ("INT", {"default": 33, "description": "ASCII quality offset"}),
@@ -99,6 +103,8 @@ class SeqTKSeqNode(SeqtkStdoutNode):
                 return f"Input '{key}' must be exactly one character"
         if inputs.get("F") and not 33 <= ord(str(inputs["F"])) <= 127:
             return "Input 'F' must have an ASCII code between 33 and 127"
+        if inputs.get("x1") and inputs.get("x2"):
+            return "Seqtk seq inputs x1 and x2 leave no records together: use only one of them"
         if inputs.get("M"):
             validation = cls.require_path(inputs, "M")
             if validation is not True:
@@ -107,15 +113,12 @@ class SeqTKSeqNode(SeqtkStdoutNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
-        command = cls.checked_command(
-            inputs,
-            "seqtk",
-            "seq",
-            "-q",
-            str(inputs.get("q", 0)),
-            "-X",
-            str(inputs.get("X", 255)),
-        )
+        command = cls.checked_command(inputs, "seqtk", "seq", "-q", str(inputs.get("q", 0)))
+        highest = inputs.get("X", 255)
+        if highest != 255:
+            # Seqtk adds the offset -Q to -q, but compares -X with the quality character itself.
+            highest += inputs.get("Q", 33)
+        command.extend(["-X", str(highest)])
         cls.add_value(command, "-n", inputs.get("n"))
         command.extend(
             [

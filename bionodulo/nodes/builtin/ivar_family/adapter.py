@@ -2,9 +2,40 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.scripts import script_path
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
+
+# What the steps of this library call the BAM file they make, whatever went into them:
+# a name that every sample gets.
+NAMES_OF_NO_SAMPLE = frozenset({
+    "Aligned.sortedByCoord.out", "aligned", "aligned_bam", "all_reads", "alnqual", "assembly_bam", "background", "bam",
+    "bam_file", "basecalled_bam", "calmd", "clipped", "converted", "duplex_bam", "filtered", "fixmate_bam",
+    "indelqual", "indexed_bam", "mapped_reads", "marked_bam", "merged", "merged_bam", "merged_dedup",
+    "name_collated_bam", "output", "output.scraps", "output.sorted", "output.subreads", "output1", "paired",
+    "phase_wrapper.0", "phase_wrapper.1", "phase_wrapper.chimera", "possorted_genome_bam", "realigned",
+    "recalibrated", "reheadered", "removed_reads", "sample.primertrimmed.rg.sorted", "selected_barcode", "sliced",
+    "sorted_bam", "tagged", "trimmed.sorted", "unmapped_reads",
+})
+# What the iVar steps put behind the name of the sample in the name of the BAM file they make.
+_IVAR_ENDINGS = (".trimmed.sorted", ".removed_reads")
+
+
+def _name_of(bam: Any) -> str:
+    """The name of a BAM file without its ending and without what an iVar step put behind it."""
+    name = _safe_identifier(Path(str(bam or "")).stem)
+    while name.endswith(_IVAR_ENDINGS):
+        name = next(name.removesuffix(ending) for ending in _IVAR_ENDINGS if name.endswith(ending))
+    return name
+
+
+def _named_after_sample(bam: Any, name: str) -> str:
+    """*name* with the sample of *bam* before it, so the next step can still tell whose reads it holds."""
+    sample = _name_of(bam)
+    return name if not sample or sample in NAMES_OF_NO_SAMPLE else f"{sample}.{name}"
+
 
 class IVarConsensusNode(CommandNode):
     """Call a viral amplicon consensus sequence from samtools mpileup using iVar."""
@@ -23,12 +54,33 @@ class IVarConsensusNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1186/s13059-018-1618-7"]
     CITATION_TEXT = "An amplicon-based sequencing framework for accurately measuring intrahost virus diversity using PrimalSeq and iVar."
     VERSION = "1.4.4"
+    CACHE_VERSION = "1.4.4-sample-name"
     SHELL = True
+
+    @classmethod
+    def _sample_name(cls, inputs: dict[str, Any]) -> str:
+        return str(inputs.get("sample_name") or "").strip() or _name_of(inputs.get("input_bam"))
+
+    async def run(self, **kwargs: Any) -> Any:
+        name = self._sample_name(kwargs)
+        context = kwargs.get("context")
+        if context is not None and name in NAMES_OF_NO_SAMPLE and not str(kwargs.get("sample_name") or "").strip():
+            context.log(
+                "warn",
+                f"The sequence is called '{name}', a file name that every sample gets from the step before. "
+                "Set sample_name, or the sequences of several samples cannot be told apart once they are joined",
+            )
+        return await super().run(**kwargs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = _out(inputs)
+        # Without pipefail a failing mpileup would leave a result from only a part of the reads.
         cmd = [
+            "set",
+            "-o",
+            "pipefail",
+            "&&",
             "samtools",
             "mpileup",
             "-A",
@@ -43,6 +95,9 @@ class IVarConsensusNode(CommandNode):
             "consensus",
             "-p",
             f"{out}/consensus",
+            # Without -i the header is made from -p, which is the same for every sample.
+            "-i",
+            cls._sample_name(inputs),
             "-q",
             str(inputs.get("min_qual", 20)),
             "-t",
@@ -64,15 +119,39 @@ class IVarConsensusNode(CommandNode):
         return [out / "consensus.fa"]
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if not str(inputs.get("sample_name") or "").strip().isprintable():
+            return "sample_name must be one line of text: it becomes the FASTA header"
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
                 "input_bam": ("BAM", {"description": "Aligned BAM file"}),
                 "min_qual": ("INT", {"default": 20, "min": 0, "max": 255}),
                 "min_freq": ("FLOAT", {"default": 0.0, "min": 0, "max": 1}),
-                "min_indel_freq": ("FLOAT", {"default": 0.8, "min": 0, "max": 1}),
+                "min_indel_freq": (
+                    "FLOAT",
+                    {
+                        "default": 0.8,
+                        "min": 0,
+                        "max": 1,
+                        "description": "Minimum insertion frequency (iVar -c); deletions are not affected",
+                    },
+                ),
                 "min_depth": ("INT", {"default": 10, "min": 1}),
                 "depth_action": ("STRING", {"default": "-n N", "options": ["-k", "-n N", "-n -"]}),
+            },
+            "optional": {
+                "sample_name": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": "Name of the sequence in the FASTA header. Empty takes the name of the BAM file, which "
+                        "iVar Trim keeps. Most other steps call their BAM file the same for every sample, so give it there",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -101,14 +180,25 @@ class IVarFilterVariantsNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1186/s13059-018-1618-7"]
     CITATION_TEXT = "An amplicon-based sequencing framework for accurately measuring intrahost virus diversity using PrimalSeq and iVar."
     VERSION = "1.4.4"
+    CACHE_VERSION = "1.4.4-19columns"
+    SHELL = True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = _out(inputs)
-        cmd = ["ivar", "filtervariants"]
+        # ivar 1.4.4 filtervariants knows 19 columns and skips a table with more, but its own
+        # variants command writes a twentieth (POS_AA). The columns of the result are named after
+        # the files it is given, so those are short names in the step folder.
+        cmd = ["set", "-o", "pipefail", "&&"]
+        tables: list[str] = []
+        for number, table in enumerate(_as_list(inputs.get("inputs")), start=1):
+            tables.append(f"{number}_{_safe_name(table)}")
+            cmd.extend(["cut", "-f1-19", table, ">", f"{out}/{tables[-1]}", "&&"])
+        cmd.extend(["cd", out, "&&", "ivar", "filtervariants"])
         _add_if_value(cmd, "-t", inputs.get("min_fraction", 1.0))
-        cmd.extend(["-p", f"{out}/filtered"])
-        cmd.extend(_as_list(inputs.get("inputs")))
+        cmd.extend(["-p", "filtered", *tables])
+        # iVar leaves a table it cannot read out of the result and still succeeds.
+        cmd.extend(["|", "awk", "/did not match/ { skipped = 1 } { print } END { exit skipped }"])
         return cmd
 
     @classmethod
@@ -121,7 +211,16 @@ class IVarFilterVariantsNode(CommandNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "inputs": ("TSV", {"list": True, "description": "iVar variant TSV files for each replicate or sample"}),
+                "inputs": (
+                    "TSV",
+                    {
+                        "list": True,
+                        "description": (
+                            "iVar variant TSV files for each replicate or sample. The result names its columns "
+                            "after them, numbered as listed, and leaves out POS_AA, which iVar 1.4.4 cannot read here"
+                        ),
+                    },
+                ),
             },
             "optional": {
                 "min_fraction": (
@@ -162,7 +261,12 @@ class IVarTrimNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1186/s13059-018-1618-7"]
     CITATION_TEXT = "An amplicon-based sequencing framework for accurately measuring intrahost virus diversity using PrimalSeq and iVar."
     VERSION = "1.4.4"
+    CACHE_VERSION = "1.4.4-sample-name"
     SHELL = True
+
+    @classmethod
+    def _bam_name(cls, inputs: dict[str, Any]) -> str:
+        return _named_after_sample(inputs.get("input_bam"), "trimmed.sorted.bam")
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -219,11 +323,11 @@ class IVarTrimNode(CommandNode):
                 "samtools",
                 "sort",
                 "-@",
-                str(inputs.get("threads", 1)),
+                sort_threads(inputs.get("threads", 1)),
                 "-T",
-                "${TMPDIR:-.}",
+                f"{out}/sort",
                 "-o",
-                f"{out}/trimmed.sorted.bam",
+                f"{out}/{cls._bam_name(inputs)}",
                 "-",
             ]
         )
@@ -233,7 +337,7 @@ class IVarTrimNode(CommandNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        return [out / "trimmed.sorted.bam"]
+        return [out / cls._bam_name(inputs)]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -279,7 +383,7 @@ class IVarTrimNode(CommandNode):
                 ),
                 "threads": (
                     "INT",
-                    {"default": 1, "min": 1, "max": 128, "display": "slider", "description": "Threads for samtools sort"},
+                    {"default": 1, "min": 1, "max": 128, "display": "slider", "description": "Threads for samtools sort, which uses at most 16"},
                 ),
             },
             "optional": {
@@ -328,7 +432,12 @@ class IVarRemoveReadsNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1186/s13059-018-1618-7"]
     CITATION_TEXT = "An amplicon-based sequencing framework for accurately measuring intrahost virus diversity using PrimalSeq and iVar."
     VERSION = "1.4.4"
+    CACHE_VERSION = "1.4.4-sample-name"
     SHELL = True
+
+    @classmethod
+    def _bam_name(cls, inputs: dict[str, Any]) -> str:
+        return _named_after_sample(inputs.get("input_bam"), "removed_reads.bam")
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -371,8 +480,8 @@ class IVarRemoveReadsNode(CommandNode):
                 masked_primers,
                 "&&",
                 "python",
-                "-m",
-                "bionodulo.nodes.scripts.ivar_complete_mask",
+                # By its path: "python -m" would look for the module in the working folder first.
+                str(script_path("ivar_complete_mask.py")),
                 masked_primers_txt,
                 amplicon_info,
                 "&&",
@@ -383,7 +492,7 @@ class IVarRemoveReadsNode(CommandNode):
                 "-b",
                 bed,
                 "-p",
-                f"{out}/removed_reads.bam",
+                f"{out}/{cls._bam_name(inputs)}",
                 "-t",
                 masked_primers_txt,
             ]
@@ -394,7 +503,7 @@ class IVarRemoveReadsNode(CommandNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        return [out / "removed_reads.bam"]
+        return [out / cls._bam_name(inputs)]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -432,25 +541,31 @@ class IVarVariantsNode(CommandNode):
 
     LEGACY_NODE_ID = "ivar_variants"
     DISPLAY_NAME = "iVar Variants"
-    REQUIRED_CONDA_PACKAGES = ["samtools", "ivar"]
+    REQUIRED_CONDA_PACKAGES = ["samtools", "ivar", "python"]
     CATEGORY = "variant"
     DESCRIPTION = "Call iSNVs and indels from aligned viral amplicon reads with iVar variants."
     SEARCH_ALIASES = [BIONODULO_BUILTIN_ALIAS, "ivar", "ivar variants", "viral variants", "amplicon variants", "iSNV"]
     RETURN_TYPES = ("TSV", "VCF")
     RETURN_NAMES = ("variants_tsv", "variants_vcf")
-    REQUIRED_EXECUTABLES = ["samtools", "ivar"]
+    REQUIRED_EXECUTABLES = ["samtools", "ivar", "python"]
     DOCUMENTATION_URL = "https://andersen-lab.github.io/ivar/html/"
     CITATION_DOIS = ["10.1186/s13059-018-1618-7"]
     CITATION_URLS = [f"{DOI_URL}10.1186/s13059-018-1618-7"]
     CITATION_TEXT = "An amplicon-based sequencing framework for accurately measuring intrahost virus diversity using PrimalSeq and iVar."
     VERSION = "1.4.4"
+    CACHE_VERSION = "1.4.4-pipefail"
     SHELL = True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = _out(inputs)
         output_format = str(inputs.get("output_format", "tabular"))
+        # Without pipefail a failing mpileup would leave a result from only a part of the reads.
         cmd = [
+            "set",
+            "-o",
+            "pipefail",
+            "&&",
             "samtools",
             "mpileup",
             "-A",
@@ -476,7 +591,7 @@ class IVarVariantsNode(CommandNode):
         if output_format in {"tabular", "tabular_and_vcf"} and gtf:
             cmd.extend(["-r", str(inputs.get("ref", "")), "-g", gtf])
         if output_format in {"vcf", "tabular_and_vcf"}:
-            cmd.extend(["&&", "ivar_variants_to_vcf.py"])
+            cmd.extend(["&&", "python", str(script_path("ivar_variants_to_vcf.py"))])
             if inputs.get("pass_only"):
                 cmd.append("--pass_only")
             cmd.extend([f"{out}/variants.tsv", f"{out}/variants.vcf"])

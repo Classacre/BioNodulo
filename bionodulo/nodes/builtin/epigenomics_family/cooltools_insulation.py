@@ -15,6 +15,7 @@ class CooltoolsInsulationNode(EpigenomicsCommandNode):
     DISPLAY_NAME = "cooltools Insulation"
     DESCRIPTION = "Calculate diamond insulation scores and boundary strengths with cooltools."
     SEARCH_ALIASES = ["cooltools", "hic", "insulation", "boundaries", "tad", "domains"]
+    FILES_IN_TEXT = {"cooler_uri": "path::group"}
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("insulation",)
     REQUIRED_EXECUTABLES = ["cooltools"]
@@ -30,8 +31,14 @@ class CooltoolsInsulationNode(EpigenomicsCommandNode):
             "optional": {
                 "view_file": ("BED", {"description": "Sorted genomic view BED"}),
                 "nproc": ("INT", {"default": 1, "min": 1, "max": 64}),
-                "clr_weight_name": ("STRING", {"default": "weight", "description": "Empty string requests raw data"}),
-                "ignore_diags": ("INT", {"min": 0, "description": "Omit to reuse balancing metadata"}),
+                "clr_weight_name": (
+                    "STRING",
+                    {"default": "weight", "description": "Empty string requests raw data; set ignore_diags then"},
+                ),
+                "ignore_diags": (
+                    "INT",
+                    {"min": 0, "description": "Omit to reuse balancing metadata; raw data needs a value (2 is usual)"},
+                ),
                 "min_frac_valid_pixels": ("FLOAT", {"default": 0.66, "min": 0.0, "max": 1.0}),
                 "min_dist_bad_bin": ("INT", {"default": 0, "min": 0}),
                 "threshold": ("STRING", {"default": "0", "description": "Li, Otsu, or a numeric threshold"}),
@@ -62,6 +69,8 @@ class CooltoolsInsulationNode(EpigenomicsCommandNode):
         ignore_diags = inputs.get("ignore_diags")
         if ignore_diags is not None and int(ignore_diags) < 0:
             return "ignore_diags must be zero or greater."
+        if inputs.get("clr_weight_name") == "" and ignore_diags is None:
+            return "An empty clr_weight_name (raw data) has no balancing metadata: set ignore_diags, 2 is usual."
         fraction = float(inputs.get("min_frac_valid_pixels", 0.66))
         if not 0 <= fraction <= 1:
             return "min_frac_valid_pixels must be between 0 and 1."

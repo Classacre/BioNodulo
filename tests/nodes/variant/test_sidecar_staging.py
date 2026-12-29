@@ -104,7 +104,7 @@ def test_gatk_prepare_stages_dictionary_and_dbsnp_index(tmp_path: Path) -> None:
     assert GatkHaplotypeCallerNode.VALIDATE_INPUTS(inputs) is True
 
 
-def test_gatk_prepare_stages_known_site_lists_and_gvcf_alias(tmp_path: Path) -> None:
+def test_gatk_prepare_stages_known_site_lists_and_the_gvcf(tmp_path: Path) -> None:
     source = tmp_path / "uploaded"
     reference = _reference_bundle(source)
     bam = _bam_bundle(source)
@@ -128,37 +128,18 @@ def test_gatk_prepare_stages_known_site_lists_and_gvcf_alias(tmp_path: Path) -> 
 
     gvcf = _write(source / "sample.g.vcf.gz")
     gvcf_index = _write(source / "sample.g.vcf.gz.tbi")
-    alias_inputs = {
-        **reference,
-        "gvcfs": [gvcf],
-        "gvcf_index": gvcf_index,
-    }
-    alias_outputs = GatkGenotypeGVCFsNode.PLAN_OUTPUTS(alias_inputs, tmp_path / "gvcf")
-    GatkGenotypeGVCFsNode.PREPARE_EXECUTION(alias_inputs, alias_outputs)
-
-    staged_gvcf = Path(alias_inputs["gvcfs"][0])
-    assert Path(f"{staged_gvcf}.tbi") == Path(alias_inputs["gvcf_index"])
-    assert GatkGenotypeGVCFsNode.VALIDATE_INPUTS(alias_inputs) is True
-
-
-def test_gatk_prepare_does_not_hide_conflicting_gvcf_alias(tmp_path: Path) -> None:
-    source = tmp_path / "uploaded"
-    reference = _reference_bundle(source)
-    canonical = _write(source / "canonical.g.vcf.gz")
-    canonical_index = _write(source / "canonical.g.vcf.gz.tbi")
-    conflicting = _write(source / "conflicting.g.vcf.gz")
     inputs = {
         **reference,
-        "gvcf": canonical,
-        "gvcf_index": canonical_index,
-        "gvcfs": [conflicting],
+        "gvcf": gvcf,
+        "gvcf_index": gvcf_index,
     }
-    outputs = GatkGenotypeGVCFsNode.PLAN_OUTPUTS(inputs, tmp_path / "conflict")
-
+    outputs = GatkGenotypeGVCFsNode.PLAN_OUTPUTS(inputs, tmp_path / "gvcf")
     GatkGenotypeGVCFsNode.PREPARE_EXECUTION(inputs, outputs)
 
-    assert GatkGenotypeGVCFsNode.VALIDATE_INPUTS(inputs) is not True
-    assert inputs["gvcfs"] == [conflicting]
+    staged_gvcf = Path(inputs["gvcf"])
+    assert staged_gvcf != gvcf
+    assert Path(f"{staged_gvcf}.tbi") == Path(inputs["gvcf_index"])
+    assert GatkGenotypeGVCFsNode.VALIDATE_INPUTS(inputs) is True
 
 
 def test_variant_staging_preflights_all_pairs_before_writing(tmp_path: Path) -> None:

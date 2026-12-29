@@ -2,6 +2,7 @@ import { renderHook, waitFor, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiGet, apiPost } from '../api/client';
 import { useWorkflowRuntimeArtifacts } from '../hooks/workflow/useWorkflowRuntimeArtifacts';
+import { isOwnRunId } from '../features/runs/runOwnership';
 
 const apiMocks = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -210,7 +211,10 @@ describe('useWorkflowRuntimeArtifacts', () => {
       due_schedule_count: 1,
       due_file_watch_triggers: [],
       due_file_watch_count: 0,
-      submitted_runs: [{ status: 'submitted', run_id: 'weekly-qc-run', target_workflow: 'weekly-qc' }],
+      submitted_runs: [
+        { status: 'submitted', run_id: 'weekly-qc-run', target_workflow: 'weekly-qc' },
+        { status: 'skipped', run_id: 'not-submitted', reason: 'workflow missing' },
+      ],
       submitted_run_count: 1,
       errors: [],
     });
@@ -229,6 +233,35 @@ describe('useWorkflowRuntimeArtifacts', () => {
     });
     expect(result.current.triggerEvaluation?.submitted_run_count).toBe(1);
     expect(result.current.triggerEvaluation?.submitted_runs[0].run_id).toBe('weekly-qc-run');
+    // Submitting them was this person's request: the run it queued is theirs.
+    expect(isOwnRunId('weekly-qc-run')).toBe(true);
+    expect(isOwnRunId('not-submitted')).toBe(false);
+  });
+
+  it('confirms and removes a trigger, and reads the list again, also after a refusal', async () => {
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/checkpoints/manifest') return { exists: false, manifest_path: '', manifest: {} };
+      if (path === '/pause_requests') return { pause_requests_dir: '', pause_requests: [], count: 0, errors: [] };
+      return { trigger_dir: '/w', triggers: [{ name: 'schedule_a.json', confirmed: false }], count: 1, errors: [{ name: 'schedule_b.json', error: 'broken' }] };
+    });
+    const { result } = renderHook(() => useWorkflowRuntimeArtifacts());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.workflowTriggers?.errors).toEqual([{ name: 'schedule_b.json', error: 'broken' }]);
+    const read = () => vi.mocked(apiGet).mock.calls.filter(([path]) => path === '/workflow_triggers').length;
+
+    vi.mocked(apiPost).mockResolvedValueOnce({ trigger: { name: 'schedule_a.json', confirmed: true } });
+    await act(() => result.current.confirmWorkflowTrigger('schedule_a.json', 'f1'));
+    expect(apiPost).toHaveBeenLastCalledWith('/workflow_triggers/confirm', { name: 'schedule_a.json', fingerprint: 'f1' });
+    expect(read()).toBe(2);
+
+    vi.mocked(apiPost).mockResolvedValueOnce({ removed: 'schedule_b.json' });
+    await act(() => result.current.removeWorkflowTrigger('schedule_b.json'));
+    expect(apiPost).toHaveBeenLastCalledWith('/workflow_triggers/remove', { name: 'schedule_b.json' });
+    expect(read()).toBe(3);
+
+    vi.mocked(apiPost).mockRejectedValueOnce(new Error('changed'));
+    await act(async () => { await expect(result.current.confirmWorkflowTrigger('schedule_a.json', 'f1')).rejects.toThrow('changed'); });
+    expect(read()).toBe(4);
   });
 
   it('resolves checkpoints through the runtime artifact APIs', async () => {

@@ -7,7 +7,6 @@ from pydantic import ValidationError
 
 from bionodulo.nodes.contract.parameters import (
     ParameterSpec,
-    SecretSpec,
     ValueKind,
     ValuePort,
     _FrozenJsonArray,
@@ -127,13 +126,13 @@ def test_parameter_dump_contains_only_declared_state_and_plain_json_shapes() -> 
     }
 
 
-@pytest.mark.parametrize("model", (ParameterSpec, ValuePort, SecretSpec))
+@pytest.mark.parametrize("model", (ParameterSpec, ValuePort))
 def test_parameter_contract_models_share_the_strict_frozen_config(model: type) -> None:
     assert model.model_config["extra"] == "forbid"
     assert model.model_config["frozen"] is True
     assert model.model_config["strict"] is True
     assert model.model_config["validate_default"] is True
-    assert model.model_config["revalidate_instances"] == "always"
+    assert model.model_config["revalidate_instances"] == "never"
 
 
 def test_parameter_rejects_extras_and_mutation() -> None:
@@ -184,26 +183,16 @@ def test_parameter_copy_preserves_subclasses_and_frozen_json() -> None:
     assert_no_mutable_json(copied.default)
 
 
-def test_constructed_parameter_is_revalidated_by_validation_and_copy() -> None:
-    invalid = ParameterSpec.model_construct(
-        parameter_id="BAD",
-        kind=ValueKind.INTEGER,
-        required=False,
-        has_default=True,
-        default=True,
-        choices=None,
-        minimum=None,
-        maximum=None,
-        min_length=None,
-        max_length=None,
-        pattern=None,
-        description="",
-    )
+def test_validated_parameters_are_not_validated_again_but_their_data_is() -> None:
+    spec = parameter(ValueKind.INTEGER, has_default=True, default=3)
+    invalid = ParameterSpec.model_construct(**(spec.model_dump(mode="python") | {"parameter_id": "BAD"}))
 
+    assert ParameterSpec.model_validate(spec) is spec
+    # model_construct is a trusted-only escape hatch; its data still has to pass.
     with pytest.raises(ValidationError):
-        ParameterSpec.model_validate(invalid)
+        ParameterSpec.model_validate(invalid.model_dump(mode="python"))
     with pytest.raises(ValidationError):
-        invalid.model_copy()
+        invalid.model_copy(update={"description": "changed"})
 
 
 @pytest.mark.parametrize("contract_id", ("a", "api_key", "input.value-1", "value_2.test"))
@@ -212,11 +201,6 @@ def test_constructed_parameter_is_revalidated_by_validation_and_copy() -> None:
     (
         lambda contract_id: ParameterSpec(parameter_id=contract_id, kind=ValueKind.STRING),
         lambda contract_id: ValuePort(port_id=contract_id, kind=ValueKind.STRING),
-        lambda contract_id: SecretSpec(
-            secret_id=contract_id,
-            environment_variable="TOKEN",
-            required=True,
-        ),
     ),
 )
 def test_contract_ids_share_the_canonical_id_rule(contract_id: str, model_factory: object) -> None:
@@ -241,11 +225,6 @@ def test_contract_ids_share_the_canonical_id_rule(contract_id: str, model_factor
     (
         lambda contract_id: ParameterSpec(parameter_id=contract_id, kind=ValueKind.STRING),
         lambda contract_id: ValuePort(port_id=contract_id, kind=ValueKind.STRING),
-        lambda contract_id: SecretSpec(
-            secret_id=contract_id,
-            environment_variable="TOKEN",
-            required=True,
-        ),
     ),
 )
 def test_contract_ids_reject_noncanonical_forms_without_trimming(
@@ -254,30 +233,6 @@ def test_contract_ids_reject_noncanonical_forms_without_trimming(
 ) -> None:
     with pytest.raises(ValidationError):
         model_factory(contract_id)
-
-
-@pytest.mark.parametrize("environment_variable", ("A", "API_KEY", "_TOKEN", "A1_B2"))
-def test_secret_accepts_exact_shell_environment_variable_ids(environment_variable: str) -> None:
-    secret = SecretSpec(
-        secret_id="secret",
-        environment_variable=environment_variable,
-        required=True,
-    )
-
-    assert secret.environment_variable == environment_variable
-
-
-@pytest.mark.parametrize(
-    "environment_variable",
-    ("", "lowercase", "1TOKEN", "HAS-DASH", "HAS SPACE", " TOKEN", "TOKEN ", "TOKEN\n"),
-)
-def test_secret_rejects_invalid_environment_variable_ids(environment_variable: str) -> None:
-    with pytest.raises(ValidationError):
-        SecretSpec(
-            secret_id="secret",
-            environment_variable=environment_variable,
-            required=True,
-        )
 
 
 @pytest.mark.parametrize(
@@ -852,7 +807,7 @@ def test_numeric_default_regressions_reject_empty_strings_and_booleans(kind: Val
             parameter(kind, has_default=True, default=default)
 
 
-def test_value_port_has_exact_fields_and_nonserialized_connectable_property() -> None:
+def test_value_port_has_exact_fields() -> None:
     port = ValuePort(port_id="text", kind=ValueKind.STRING)
 
     assert port.model_dump() == {
@@ -861,18 +816,9 @@ def test_value_port_has_exact_fields_and_nonserialized_connectable_property() ->
         "required": True,
         "description": "",
     }
-    assert port.connectable is True
-    assert "connectable" not in ValuePort.model_fields
-    assert "connectable" not in ValuePort.model_json_schema()["properties"]
-    with pytest.raises(ValidationError, match="extra_forbidden"):
-        ValuePort(
-            port_id="text",
-            kind=ValueKind.STRING,
-            connectable=False,
-        )
 
 
-@pytest.mark.parametrize("extra", ("default", "choices", "secret", "value"))
+@pytest.mark.parametrize("extra", ("default", "choices", "secret", "value", "connectable"))
 def test_value_port_rejects_parameter_or_secret_state(extra: str) -> None:
     with pytest.raises(ValidationError, match="extra_forbidden"):
         ValuePort(
@@ -897,73 +843,6 @@ def test_value_port_is_strict_frozen_copy_validated_and_json_roundtrippable() ->
     with pytest.raises(ValidationError, match="frozen_instance"):
         port.required = True
     assert ValuePort.model_validate_json(port.model_dump_json()) == port
-
-
-def test_secret_has_exact_required_reference_fields() -> None:
-    secret = SecretSpec(
-        secret_id="api_key",
-        environment_variable="EXAMPLE_API_KEY",
-        required=True,
-    )
-
-    assert secret.model_dump() == {
-        "secret_id": "api_key",
-        "environment_variable": "EXAMPLE_API_KEY",
-        "required": True,
-        "description": "",
-    }
-    assert tuple(SecretSpec.model_fields) == (
-        "secret_id",
-        "environment_variable",
-        "required",
-        "description",
-    )
-    assert tuple(SecretSpec.model_json_schema()["properties"]) == (
-        "secret_id",
-        "environment_variable",
-        "required",
-        "description",
-    )
-    with pytest.raises(ValidationError, match="Field required"):
-        SecretSpec(secret_id="api_key", environment_variable="EXAMPLE_API_KEY")
-
-
-@pytest.mark.parametrize(
-    "field",
-    (
-        "value",
-        "default",
-        "token",
-        "password",
-        "example",
-        "secret_value",
-    ),
-)
-def test_secret_rejects_every_value_bearing_extra(field: str) -> None:
-    with pytest.raises(ValidationError, match="extra_forbidden"):
-        SecretSpec(
-            secret_id="api_key",
-            environment_variable="EXAMPLE_API_KEY",
-            required=True,
-            **{field: "do-not-store"},
-        )
-
-
-def test_secret_is_strict_frozen_copy_validated_and_json_roundtrippable() -> None:
-    secret = SecretSpec(
-        secret_id="api_key",
-        environment_variable="EXAMPLE_API_KEY",
-        required=False,
-        description="Optional API key",
-    )
-
-    with pytest.raises(ValidationError):
-        secret.model_copy(update={"environment_variable": "lowercase"})
-    with pytest.raises(ValidationError):
-        secret.model_copy(update={"required": 0})
-    with pytest.raises(ValidationError, match="frozen_instance"):
-        secret.required = True
-    assert SecretSpec.model_validate_json(secret.model_dump_json()) == secret
 
 
 @pytest.mark.parametrize(
@@ -999,4 +878,40 @@ def test_parameter_schema_forbids_extras_and_exposes_kind_enum() -> None:
     assert schema["additionalProperties"] is False
     assert kind_schema["enum"] == ["string", "integer", "number", "boolean", "json"]
     assert ValuePort.model_json_schema()["additionalProperties"] is False
-    assert SecretSpec.model_json_schema()["additionalProperties"] is False
+
+
+@pytest.mark.parametrize(
+    ("kind", "updates", "value"),
+    (
+        (ValueKind.STRING, {"choices": ("a", "b")}, "a"),
+        (ValueKind.INTEGER, {"minimum": 1, "maximum": 3}, 3),
+        (ValueKind.STRING, {"pattern": r"^[a-z]+$", "required": True}, "abc"),
+        (ValueKind.JSON, {}, {"items": [1, 2]}),
+    ),
+)
+def test_check_value_accepts_values_the_parameter_can_take(
+    kind: ValueKind,
+    updates: dict[str, object],
+    value: object,
+) -> None:
+    parameter(kind, **updates).check_value(value)
+
+
+@pytest.mark.parametrize(
+    ("kind", "updates", "value"),
+    (
+        (ValueKind.STRING, {"choices": ("a", "b")}, "c"),
+        (ValueKind.INTEGER, {"minimum": 1, "maximum": 3}, 4),
+        (ValueKind.INTEGER, {}, True),
+        (ValueKind.STRING, {"pattern": r"^[a-z]+$"}, "ABC"),
+        (ValueKind.JSON, {}, {"value": float("nan")}),
+        (ValueKind.JSON, {}, object()),
+    ),
+)
+def test_check_value_refuses_values_the_parameter_cannot_take(
+    kind: ValueKind,
+    updates: dict[str, object],
+    value: object,
+) -> None:
+    with pytest.raises(ValueError):
+        parameter(kind, **updates).check_value(value)

@@ -1,0 +1,6 @@
+{
+  "customMemoryGb": 64,
+  "customVcpu": 8,
+  "gpuCount": 1,
+  "resourceProfile": "gpu"
+}

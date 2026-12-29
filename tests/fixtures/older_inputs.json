@@ -1,0 +1,53 @@
+{
+  "about": "What a workflow holds under an older name of an input, and what the step then gets. The engine (bionodulo/core/older_inputs.py, tests/test_one_field_for_one_thing.py) and the editor (web/src/features/workflow/olderInputs.ts, web/src/test/olderInputs.test.ts) both keep to it. 'gets' names today's inputs that hold a value; 'two' lists the inputs that were given two values: the input, the value that counts and the other one.",
+  "step": {
+    "inputs": {
+      "strand": {"default": "0"},
+      "filter": {"default": ""},
+      "reads": {"multiple": true},
+      "index": {},
+      "mode": {"default": "tsv"},
+      "count": {"default": 25},
+      "suffix": {"default": "_b"},
+      "query": {"default": ""},
+      "pairs": {}
+    },
+    "older": {
+      "strandness": {"now": "strand", "default": "0"},
+      "expr": {"now": "filter", "default": ""},
+      "read": {"now": "reads", "default": ""},
+      "indexes": {"now": "index"},
+      "convert_from": {"now": "mode", "default": "", "words": [["hap", "hap_sample"], ["none", ""]]},
+      "size": {"now": "count", "default": null},
+      "right_suffix": {"now": "suffix", "default": "", "always": true},
+      "accession": {"now": "query", "default": ""},
+      "search": {"now": "query", "default": ""},
+      "paired": {"now": "pairs", "default": false, "words": [[true, "paired"]]}
+    }
+  },
+  "cases": [
+    {"name": "only the older field", "given": {"strandness": "2"}, "gets": {"strand": "2"}, "two": []},
+    {"name": "the older field beside today's at its default", "given": {"strand": "0", "strandness": "2"}, "gets": {"strand": "2"}, "two": [["strand", "2", "0"]]},
+    {"name": "the default stored as a number", "given": {"strand": 0, "strandness": "2"}, "gets": {"strand": "2"}, "two": [["strand", "2", 0]]},
+    {"name": "the older field at its own default", "given": {"strand": "1", "strandness": "0"}, "gets": {"strand": "1"}, "two": []},
+    {"name": "today's field chosen", "given": {"strand": "1", "strandness": "2"}, "gets": {"strand": "1"}, "two": [["strand", "1", "2"]]},
+    {"name": "both the same", "given": {"strand": "2", "strandness": "2"}, "gets": {"strand": "2"}, "two": []},
+    {"name": "today's field empty", "given": {"filter": "", "expr": "QUAL>20"}, "gets": {"filter": "QUAL>20"}, "two": []},
+    {"name": "today's field blank", "given": {"filter": "  ", "expr": "QUAL>20"}, "gets": {"filter": "QUAL>20"}, "two": []},
+    {"name": "both empty", "given": {"filter": "", "expr": ""}, "gets": {}, "two": []},
+    {"name": "no value at all", "given": {"expr": null, "strandness": null}, "gets": {}, "two": []},
+    {"name": "one value for an input that takes several", "given": {"read": "a.fq"}, "gets": {"reads": ["a.fq"]}, "two": []},
+    {"name": "a list of one for an input that takes one", "given": {"indexes": ["a.tbi"]}, "gets": {"index": "a.tbi"}, "two": []},
+    {"name": "a list of two stays one", "given": {"indexes": ["a.tbi", "b.tbi"]}, "gets": {"index": ["a.tbi", "b.tbi"]}, "two": []},
+    {"name": "a word written otherwise today", "given": {"mode": "tsv", "convert_from": "hap"}, "gets": {"mode": "hap_sample"}, "two": [["mode", "hap_sample", "tsv"]]},
+    {"name": "a word that means nothing chosen", "given": {"mode": "gvcf", "convert_from": "none"}, "gets": {"mode": "gvcf"}, "two": []},
+    {"name": "a switch that became a choice", "given": {"paired": true}, "gets": {"pairs": "paired"}, "two": []},
+    {"name": "the switch left off", "given": {"paired": false, "pairs": "single"}, "gets": {"pairs": "single"}, "two": []},
+    {"name": "a number", "given": {"count": 25, "size": 7}, "gets": {"count": 7}, "two": [["count", 7, 25]]},
+    {"name": "a field that always counted", "given": {"suffix": "_x", "right_suffix": "_y"}, "gets": {"suffix": "_y"}, "two": [["suffix", "_y", "_x"]]},
+    {"name": "a field that always counted, back at the default", "given": {"suffix": "_x", "right_suffix": "_b"}, "gets": {"suffix": "_b"}, "two": [["suffix", "_b", "_x"]]},
+    {"name": "two older names, the first one filled", "given": {"accession": "GSE1", "search": "liver"}, "gets": {"query": "GSE1"}, "two": [["query", "GSE1", "liver"]]},
+    {"name": "two older names, the second one filled", "given": {"accession": "", "search": "liver"}, "gets": {"query": "liver"}, "two": []},
+    {"name": "a workflow parameter", "given": {"strand": "0", "strandness": "{{strand}}"}, "gets": {"strand": "{{strand}}"}, "two": [["strand", "{{strand}}", "0"]]}
+  ]
+}

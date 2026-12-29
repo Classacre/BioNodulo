@@ -5,13 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.table_columns import UnpacksTablesNode
+
 from .adapter import SeqtkStdoutNode
 
 
-class SeqTKSubseqNode(SeqtkStdoutNode):
+class SeqTKSubseqNode(UnpacksTablesNode, SeqtkStdoutNode):
     """Extract records or intervals named by a BED/name-list file."""
 
     NODE_ID = "seqtk_subseq"
+    PACKED_TABLES = ("regions",)
     DISPLAY_NAME = "SeqTK Subsequence"
     DESCRIPTION = "Extract FASTA/Q records or intervals from a BED or sequence-name list."
     SEARCH_ALIASES = ["BioNodulo builtin", "Seqtk", "subseq", "extract sequences", "BED regions"]
@@ -19,6 +22,7 @@ class SeqTKSubseqNode(SeqtkStdoutNode):
     RETURN_NAMES = ("selected_records",)
     REQUIRED_PATH_INPUTS = ("in_file", "regions")
     UPSTREAM_FUNCTION = "stk_subseq"
+    CACHE_VERSION = "1.4-strand"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -30,7 +34,7 @@ class SeqTKSubseqNode(SeqtkStdoutNode):
             "optional": {
                 "t": ("BOOLEAN", {"default": False, "description": "Emit native tab-delimited output"}),
                 "l": ("INT", {"default": 0, "min": 0, "description": "Sequence line length"}),
-                "s": ("BOOLEAN", {"default": False, "description": "Honor BED strand; source supports FASTA only"}),
+                "s": ("BOOLEAN", {"default": False, "description": "Use the strand of the BED regions; FASTA only, not together with t or l"}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -53,7 +57,16 @@ class SeqTKSubseqNode(SeqtkStdoutNode):
         )
         if validation is not True:
             return validation
-        return cls.validate_int(inputs.get("l", 0), "l", minimum=0)
+        validation = cls.validate_int(inputs.get("l", 0), "l", minimum=0)
+        if validation is not True or not inputs.get("s"):
+            return validation
+        if inputs.get("t"):
+            return "Seqtk subseq input s cannot be used with t: the sequence would leave its table row"
+        if inputs.get("l"):
+            return "Seqtk subseq input s cannot be used with l: the line length is ignored; set l to 0"
+        if cls.sequence_extension(inputs.get("in_file")) == ".fastq":
+            return "Seqtk subseq input s works with FASTA only: with FASTQ the qualities would be lost"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

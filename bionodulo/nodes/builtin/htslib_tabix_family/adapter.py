@@ -1,7 +1,7 @@
 """Shared runtime contract for the HTSlib ``bgzip``/``tabix`` nodes.
 
-``bgzip`` and ``tabix`` ship together from HTSlib and are distributed as the
-single bioconda ``tabix`` package; the pinned container image provides both
+``bgzip`` and ``tabix`` 0.2.5 are the standalone samtools/tabix programs,
+distributed as the single bioconda ``tabix`` package; the pinned container image provides both
 executables. This module holds the metadata common to the four operations,
 plus the input staging and validation rules they share.
 
@@ -27,7 +27,10 @@ from bionodulo.nodes.command_node import CommandNode
 
 
 HTSLIB_VERSION = "0.2.5"
-HTSLIB_GIT_URL = "https://github.com/samtools/htslib.git"
+HTSLIB_GIT_URL = "https://github.com/samtools/tabix.git"
+# The tabix-0.2.5 release, which the package is built from.
+HTSLIB_GIT_COMMIT = "1ebfefa917ad2e406e99c8896f8f6f9dd00cbfba"
+TABIX_DOCUMENTATION_URL = f"https://github.com/samtools/tabix/blob/{HTSLIB_GIT_COMMIT}/tabix.1"
 TABIX_CONTAINER_IMAGE = "quay.io/biocontainers/tabix:0.2.5--ha92aebf_2"
 
 TABIX_CITATION_DOI = "10.1093/bioinformatics/btq671"
@@ -127,6 +130,8 @@ class HtslibTabixBase(CommandNode):
     CONDA_PACKAGE_CONSTRAINTS = {"tabix": f"=={HTSLIB_VERSION}"}
     VERSION = HTSLIB_VERSION
     GIT_URL = HTSLIB_GIT_URL
+    GIT_COMMIT = HTSLIB_GIT_COMMIT
+    DOCUMENTATION_URL = TABIX_DOCUMENTATION_URL
     RUNTIME_VERSION = HTSLIB_VERSION
     RUNTIME_GIT_URL = HTSLIB_GIT_URL
     CITATION_DOIS = [TABIX_CITATION_DOI]

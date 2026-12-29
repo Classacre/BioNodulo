@@ -24,6 +24,7 @@ class SimplePredictorTrainNode(MLDesignNode):
     """Fit a tiny deterministic numpy regressor on a feature table."""
 
     NODE_ID = "simple_predictor_train"
+    CACHE_VERSION = "1.0.0-idcolumn"
     DISPLAY_NAME = "Simple Predictor Train"
     DESCRIPTION = (
         "Train a small deterministic regressor (ridge or gradient-boosted stumps, numpy "
@@ -77,7 +78,7 @@ class SimplePredictorTrainNode(MLDesignNode):
                         "default": 0,
                         "min": 0,
                         "max": 100,
-                        "description": "Repeated K-fold cross-validation fold count; 0 keeps the single split",
+                        "description": "K-fold cross-validation fold count; 0 or 1 keeps the single split",
                     },
                 ),
                 "seed": ("INT", {"default": 0, "min": 0, "max": 2147483647}),
@@ -239,6 +240,9 @@ class SimplePredictorTrainNode(MLDesignNode):
         model_path = output_dir / "model.json"
         metrics_path = output_dir / "metrics.json"
         predictions_path = output_dir / "predictions.tsv"
+        # simple_predictor_score falls back to this name, so a table keyed by
+        # another column scores without repeating the name by hand.
+        model_payload["id_column"] = str(kwargs.get("id_column", "id") or "id").strip()
         write_json_file(model_path, model_payload)
         write_json_file(metrics_path, metrics)
         id_name = str(kwargs.get("id_column", "id") or "id").strip()
@@ -327,6 +331,9 @@ class SimplePredictorTrainNode(MLDesignNode):
         model_path = output_dir / "model.json"
         metrics_path = output_dir / "metrics.json"
         predictions_path = output_dir / "predictions.tsv"
+        # simple_predictor_score falls back to this name, so a table keyed by
+        # another column scores without repeating the name by hand.
+        model_payload["id_column"] = str(kwargs.get("id_column", "id") or "id").strip()
         write_json_file(model_path, model_payload)
         write_json_file(metrics_path, metrics)
         id_name = str(kwargs.get("id_column", "id") or "id").strip()

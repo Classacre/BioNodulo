@@ -6,20 +6,37 @@
 # instantly and left an empty log. Only running it finds that class of bug.
 #
 # WSL2 on GitHub-hosted runners is explicitly unsupported by GitHub (nested
-# virtualization is "experimental, at your own risk"), so this job is allowed to
-# fail without blocking anything. A red run here is a signal to investigate, not
-# a broken main branch.
-name: Windows backend smoke
+# virtualization is "experimental, at your own risk"), so the WSL job is allowed
+# to fail without blocking anything. A red run there is a signal to
+# investigate, not a broken main branch.
+#
+# The desktop assets (backend, bundled Python, uv, cloudflared) are staged once
+# and shared, so every job checks the same bytes.
+name: Windows desktop smoke
 
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths:
       - "bionodulo/**"
       - "main.py"
       - "server.py"
       - "pyproject.toml"
       - "web/**"
+      - "contract/**"
+      - "templates/**"
+      - "desktop/**"
+      - ".github/workflows/windows-wsl-smoke.yml"
+  pull_request:
+    paths:
+      - "bionodulo/**"
+      - "main.py"
+      - "server.py"
+      - "pyproject.toml"
+      - "web/**"
+      - "contract/**"
+      - "templates/**"
       - "desktop/**"
       - ".github/workflows/windows-wsl-smoke.yml"
   schedule:
@@ -53,15 +70,11 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The native Windows backend, started the way the app starts it. This is the
-  # path every Windows user hits before local execution is provisioned (and
-  # whenever it fails), so "backend exited before becoming ready" has to be
-  # caught here rather than by a user. Needs no WSL, so unlike the smoke job it
-  # is reliable and blocking.
-  native-backend:
+  stage:
+    name: Stage desktop assets
     needs: frontend
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -71,7 +84,7 @@ jobs:
 
       - name: Install desktop tooling
         working-directory: desktop
-        run: npm install
+        run: npm ci
 
       - name: Download built editor
         uses: actions/download-artifact@v4
@@ -79,11 +92,40 @@ jobs:
           name: windows-smoke-frontend
           path: web/dist
 
+      # The licenses of the Rust packages come from cargo.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2026-12-10
+
       - name: Stage backend, python and uv
         working-directory: desktop
         env:
           BIONODULO_BACKEND_SRC: ${{ github.workspace }}
         run: npm run prepare:assets
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke-assets
+          path: desktop/assets
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # The native Windows backend, started the way the app starts it. This is the
+  # path every Windows user hits before local execution is provisioned (and
+  # whenever it fails), so "backend exited before becoming ready" has to be
+  # caught here rather than by a user. Needs no WSL, so unlike the smoke job it
+  # is reliable and blocking.
+  native-backend:
+    needs: stage
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download staged desktop assets
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-smoke-assets
+          path: desktop/assets
 
       - name: Create the environment and start the backend
         shell: pwsh
@@ -172,37 +214,23 @@ jobs:
   # `paths::venv_is_usable` against a real uv venv whose base was removed, and
   # requires uv to name the same path.
   venv-recovery:
-    needs: frontend
+    needs: stage
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2026-12-10
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "desktop/src-tauri -> target"
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-
-      - name: Install desktop tooling
-        working-directory: desktop
-        run: npm install
-
-      - name: Download built editor
+      - name: Download staged desktop assets
         uses: actions/download-artifact@v4
         with:
-          name: windows-smoke-frontend
-          path: web/dist
-
-      - name: Stage backend, python and uv
-        working-directory: desktop
-        env:
-          BIONODULO_BACKEND_SRC: ${{ github.workspace }}
-        run: npm run prepare:assets
+          name: windows-smoke-assets
+          path: desktop/assets
 
       - name: Reject a venv whose base interpreter is gone
         working-directory: desktop/src-tauri
@@ -225,31 +253,17 @@ jobs:
   # itself, then install with --no-build-isolation. If this passes, an install
   # can complete on a machine where creating a build environment is impossible.
   no-build-isolation:
-    needs: frontend
+    needs: stage
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-
-      - name: Install desktop tooling
-        working-directory: desktop
-        run: npm install
-
-      - name: Download built editor
+      - name: Download staged desktop assets
         uses: actions/download-artifact@v4
         with:
-          name: windows-smoke-frontend
-          path: web/dist
-
-      - name: Stage backend, python and uv
-        working-directory: desktop
-        env:
-          BIONODULO_BACKEND_SRC: ${{ github.workspace }}
-        run: npm run prepare:assets
+          name: windows-smoke-assets
+          path: desktop/assets
 
       - name: Install the backend without an isolated build environment
         shell: pwsh
@@ -282,31 +296,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the backend does not import after installing" }
 
   provisioning-shape:
-    needs: frontend
+    needs: stage
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-
-      - name: Install desktop tooling
-        working-directory: desktop
-        run: npm install
-
-      - name: Download built editor
+      - name: Download staged desktop assets
         uses: actions/download-artifact@v4
         with:
-          name: windows-smoke-frontend
-          path: web/dist
-
-      - name: Stage backend, python and uv
-        working-directory: desktop
-        env:
-          BIONODULO_BACKEND_SRC: ${{ github.workspace }}
-        run: npm run prepare:assets
+          name: windows-smoke-assets
+          path: desktop/assets
 
       - name: Install from each path shape
         shell: pwsh
@@ -465,7 +465,7 @@ jobs:
           }
 
   smoke:
-    needs: frontend
+    needs: stage
     runs-on: windows-latest
     # Unsupported platform capability: report, never block.
     continue-on-error: true
@@ -502,34 +502,20 @@ jobs:
           }
           wsl.exe --update 2>&1 | Out-String | Write-Host
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2026-12-10
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "desktop/src-tauri -> target"
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
 
       # The Tauri build script resolves bundle resources at compile time, so
       # the staged uv/python/backend must exist even though this test never
       # uses them -- it runs Python from inside the distribution.
-      - name: Install desktop tooling
-        working-directory: desktop
-        run: npm install
-
-      - name: Download built editor
+      - name: Download staged desktop assets
         uses: actions/download-artifact@v4
         with:
-          name: windows-smoke-frontend
-          path: web/dist
-
-      - name: Stage backend, python and uv
-        working-directory: desktop
-        env:
-          BIONODULO_BACKEND_SRC: ${{ github.workspace }}
-        run: npm run prepare:assets
+          name: windows-smoke-assets
+          path: desktop/assets
 
       - name: Run the WSL smoke test
         shell: pwsh

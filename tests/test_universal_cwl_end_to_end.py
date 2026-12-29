@@ -20,16 +20,16 @@ from fastapi.testclient import TestClient
 from pydantic import TypeAdapter
 
 from bionodulo.execution.executor import WorkflowExecutor
-from bionodulo.nodes.contract.compiler import CatalogCompiler
+from bionodulo.nodes.contract.compiler import validate_specs
 from bionodulo.nodes.contract.cwl import import_cwl
 from bionodulo.nodes.contract.environments import EnvironmentSpec
 from bionodulo.nodes.registry import NodeRegistry
 
 
-pytestmark = pytest.mark.skipif(
+pytestmark = [pytest.mark.optin, pytest.mark.skipif(
     not os.environ.get("BIONODULO_CWL_E2E_ENVIRONMENT"),
     reason="explicit native CWL runtime lock required",
-)
+)]
 FIXTURES = Path(__file__).parent / "fixtures" / "cwl-upstream"
 
 
@@ -117,7 +117,7 @@ def test_unmodified_upstream_cat_preserves_binary_file_and_environment_drift_fai
 def test_two_upstream_descriptors_compile_discover_and_execute_through_api_queue(tmp_path, monkeypatch):
     cat = imported("cat3-nodocker.cwl", "upstream_cat")
     sort = imported("sorttool.cwl", "upstream_sort")
-    compiled = CatalogCompiler().compile((cat, sort))
+    compiled = validate_specs((cat, sort))
     bundle = tmp_path / "catalog.json"
     bundle.write_text(json.dumps({"schema_version": 1, "specs": [spec.model_dump(mode="json") for spec in (cat, sort)]}))
     root = tmp_path / "app"
@@ -126,9 +126,9 @@ def test_two_upstream_descriptors_compile_discover_and_execute_through_api_queue
         "env_isolation": "auto", "max_workers": 1, "content_hashing": "strong",
     }}))
     for key, value in {
-        "BIONODULO_ROOT": str(root), "BIONODULO_EDITOR_MODE": "0", "BIONODULO_CLOUD_MODE": "0",
-        "BIONODULO_SESSION_TOKEN": "", "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "",
-        "BIONODULO_EXECUTION_BACKEND": "local", "BIONODULO_DECLARATIVE_CATALOG": str(bundle),
+        "BIONODULO_ROOT": str(root), "BIONODULO_EDITOR_MODE": "0",
+        "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "",
+        "BIONODULO_DECLARATIVE_CATALOG": str(bundle),
         "BIONODULO_ALLOW_UNVERIFIED_CWL": "1", "LC_ALL": "C",
     }.items():
         monkeypatch.setenv(key, value)

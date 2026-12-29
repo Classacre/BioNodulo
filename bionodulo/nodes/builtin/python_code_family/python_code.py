@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from bionodulo.environments.provision import refusal_on_this_computer
+from bionodulo.execution.errors import LinuxOnlyError
 from bionodulo.execution.subprocess_runner import CommandExecutionError, run_subprocess
 from bionodulo.nodes.base import BaseNode
 
@@ -15,11 +17,6 @@ from bionodulo.nodes.base import BaseNode
 MAX_CODE_BYTES = 64 * 1024
 MIN_TIMEOUT_SECONDS = 1
 MAX_TIMEOUT_SECONDS = 300
-SANDBOX_PREREQUISITES = {
-    "bwrap": "Bubblewrap sandbox executable",
-    "newuidmap": "User namespace UID mapping helper for bubblewrap",
-    "newgidmap": "User namespace GID mapping helper for bubblewrap",
-}
 
 
 RUNNER_SOURCE = r'''
@@ -197,6 +194,45 @@ import sysconfig
 from pathlib import Path
 
 
+def _loaded_libpython():
+    """The shared Python library this process runs from, or None for a Python that has it built in.
+
+    Read from the process itself: the build settings in sysconfig name the
+    folder the Python was built for, not the one it was moved to.
+    """
+    try:
+        maps = Path("/proc/self/maps").read_text(encoding="utf-8", errors="surrogateescape")
+    except OSError:
+        return None
+    name = f"libpython{sys.version_info[0]}.{sys.version_info[1]}"
+    for line in maps.splitlines():
+        fields = line.split(maxsplit=5)
+        if len(fields) == 6 and Path(fields[5]).name.startswith(name):
+            return Path(fields[5])
+    return None
+
+
+def _library_setting(library, python_root, system_folders):
+    """The bwrap arguments with which the sandboxed Python finds its shared library.
+
+    The sandbox starts with an empty environment and without the loader's
+    cache, so a library beside the Python is named to the loader there. One in
+    the system's library folders is found without help.
+    """
+    if library is None:
+        return []
+    folder = library.resolve().parent
+    if folder.is_relative_to(python_root):
+        inside = Path("/python") / folder.relative_to(python_root)
+        return ["--setenv", "LD_LIBRARY_PATH", inside.as_posix()]
+    if any(folder.is_relative_to(system) for system in system_folders):
+        return []
+    raise RuntimeError(
+        f"this Python needs {library}, which the sandbox does not show; "
+        f"use a Python that keeps its library below {python_root}"
+    )
+
+
 def main() -> None:
     work_dir = Path(sys.argv[1]).resolve()
     bwrap = shutil.which("bwrap")
@@ -239,6 +275,7 @@ def main() -> None:
         "--dir",
         "/usr",
     ]
+    system_folders = []
     for host_path, sandbox_path in (
         (Path("/lib"), "/lib"),
         (Path("/lib64"), "/lib64"),
@@ -246,6 +283,8 @@ def main() -> None:
     ):
         if host_path.exists():
             command.extend(["--ro-bind", str(host_path), sandbox_path])
+            system_folders.append(host_path.resolve())
+    command.extend(_library_setting(_loaded_libpython(), python_root, system_folders))
 
     pythonpath = []
     for index, site_path in enumerate(site_paths):
@@ -293,21 +332,6 @@ def _timeout_label(timeout_seconds: int) -> str:
     return f"{timeout_seconds} {unit}"
 
 
-def sandbox_prerequisite_status() -> dict[str, dict[str, Any]]:
-    """Return host availability for Python Code sandbox prerequisites."""
-    results: dict[str, dict[str, Any]] = {}
-    for executable, description in SANDBOX_PREREQUISITES.items():
-        path = shutil.which(executable)
-        results[executable] = {
-            "available": path is not None,
-            "path": path,
-            "required": True,
-            "auto_installable": False,
-            "description": description,
-        }
-    return results
-
-
 def _missing_uidmap_prerequisites() -> list[str]:
     return [
         executable
@@ -329,6 +353,7 @@ class PythonCodeNode(BaseNode):
     REQUIRES_EXTERNAL_TOOLS = True
     REQUIRED_EXECUTABLES = ["python", "bwrap"]
     REQUIRED_CONDA_PACKAGES = ["python", "bubblewrap", "numpy", "pandas"]
+    LINUX_ONLY = "its code runs in a sandbox that a Mac does not have"
     VERSION = "1.0.0"
     GIT_URL = "https://github.com/containers/bubblewrap.git"
     GIT_COMMIT = "1b80120ef26a28e065e67f89bfef873f13bdd317"
@@ -343,7 +368,12 @@ class PythonCodeNode(BaseNode):
                 "code": ("STRING", {
                     "default": 'output = {"received": inputs}',
                     "multiline": True,
-                    "description": "Python code. Read JSON data from inputs and assign JSON-serializable output.",
+                    "description": (
+                        "Python code. Read JSON data from inputs and assign JSON-serializable output. "
+                        "Only a small set of built-in functions is available (for example no KeyError, getattr or next), "
+                        "and only these modules can be imported: collections, csv, functools, itertools, json, math, "
+                        "numpy, operator, pandas, re, statistics."
+                    ),
                 }),
             },
             "optional": {
@@ -363,6 +393,10 @@ class PythonCodeNode(BaseNode):
         }
 
     async def run(self, **kwargs: Any) -> tuple[str, Any, str]:
+        # The engine asks the same. This step runs a person's code, so it does not rely on that.
+        refusal = refusal_on_this_computer(type(self))
+        if refusal:
+            raise LinuxOnlyError(refusal)
         context = kwargs.pop("context", None)
         code = str(kwargs.get("code", ""))
         if len(code.encode("utf-8")) > MAX_CODE_BYTES:

@@ -31,16 +31,6 @@
       "upstream_path": "tests/echo-file-tool.cwl"
     },
     {
-      "file": "file-literal.yml",
-      "git_blob_sha1": "604f9ece93d7a7e207332add546e365bf8edf5b1",
-      "note": "Official inline File job for cat3-nodocker.cwl",
-      "profile": "official-job-fixture",
-      "sha256": "sha256:a863356547d1755b12cd9b0e1db2237fc6da1e99f5a50b88f317e00eb6c6a0a2",
-      "size_bytes": 54,
-      "source_url": "https://raw.githubusercontent.com/common-workflow-language/cwl-v1.2/ae6899d159b5d62411f5f16d797f1d8e2176c5ba/tests/file-literal.yml",
-      "upstream_path": "tests/file-literal.yml"
-    },
-    {
       "file": "LICENSE.txt",
       "git_blob_sha1": "d645695673349e3947e8e5ae42332d0ac3164cd7",
       "note": "Repository Apache-2.0 license text",

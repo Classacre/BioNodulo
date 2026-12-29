@@ -49,7 +49,7 @@ class EmbossTrimestNode(EmbossBase):
                 "minlength": ('INT', {'min': 1, 'default': 4, 'description': 'Minimum length of a poly-A tail'}),
                 "mismatches": ('INT', {'min': 0, 'default': 1, 'description': 'Number of contiguous mismatches allowed in a tail'}),
                 "reverse": ('BOOLEAN', {'default': True, 'description': 'Write the reverse complement when poly-T is removed'}),
-                "tolower": ('STRING', {'default': 'N', 'description': 'Change poly-A tail to lower-case'}),
+                "tolower": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Change poly-A tail to lower-case'}),
                 "fiveprime": ('BOOLEAN', {'default': True, 'description': "Remove poly-T tails at the 5' end of the sequence."}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -60,8 +60,10 @@ class EmbossTrimestNode(EmbossBase):
         command = ['trimest']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

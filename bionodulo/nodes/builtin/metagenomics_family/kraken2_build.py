@@ -39,7 +39,8 @@ LIBRARIES = (
     "UniVec",
     "UniVec_Core",
 )
-SPECIAL_DATABASES = ("greengenes", "silva", "rdp")
+SPECIAL_DATABASES = ("greengenes", "silva")
+NUCLEOTIDE_LENGTHS = {"kmer_len": 35, "minimizer_len": 31, "minimizer_spaces": 7}
 FINAL_DATABASE_FILES = ("hash.k2d", "opts.k2d", "taxo.k2d")
 
 
@@ -75,6 +76,13 @@ class Kraken2BuildNode(MetagenomicsCommandNode):
     )
 
     @classmethod
+    def _uses_protein_lengths(cls, inputs: dict[str, Any]) -> bool:
+        """Whether kraken2-build chooses the lengths itself, as it does for protein only when none is given."""
+        return bool(inputs.get("protein")) and all(
+            inputs.get(key, default) == default for key, default in NUCLEOTIDE_LENGTHS.items()
+        )
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
@@ -93,14 +101,29 @@ class Kraken2BuildNode(MetagenomicsCommandNode):
                 "reference_fasta": ("FILE", {"default": "", "description": "One FASTA for --add-to-library"}),
                 "threads": ("INT", {"default": 1, "min": 1, "max": 256}),
                 "kmer_len": ("INT", {"default": 35, "min": 1}),
-                "minimizer_len": ("INT", {"default": 31, "min": 1}),
-                "minimizer_spaces": ("INT", {"default": 7, "min": 0}),
-                "protein": ("BOOLEAN", {"default": False}),
+                "minimizer_len": (
+                    "INT",
+                    {"default": 31, "min": 1, "max": 31, "description": "At most 31, or 15 for a protein database"},
+                ),
+                "minimizer_spaces": (
+                    "INT",
+                    {"default": 7, "min": 0, "description": "At most a quarter of minimizer_len"},
+                ),
+                "protein": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": (
+                            "Build a protein database. While kmer_len, minimizer_len and minimizer_spaces keep "
+                            "their defaults, the protein lengths 15, 12 and 0 are used"
+                        ),
+                    },
+                ),
                 "no_masking": ("BOOLEAN", {"default": False}),
                 "max_db_size": ("INT", {"default": 0, "min": 0}),
                 "use_ftp": ("BOOLEAN", {"default": False}),
                 "skip_maps": ("BOOLEAN", {"default": False}),
-                "load_factor": ("FLOAT", {"default": 0.7, "min": 0.0, "max": 1.0}),
+                "load_factor": ("FLOAT", {"default": 0.7, "min": 0.0, "max": 1.0, "description": "Above 0"}),
                 "fast_build": ("BOOLEAN", {"default": False}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -126,6 +149,8 @@ class Kraken2BuildNode(MetagenomicsCommandNode):
             if validation is not True:
                 return validation
         if operation == "special":
+            if inputs.get("special_database") == "rdp":
+                return "special_database 'rdp' can no longer be downloaded: use silva or greengenes"
             validation = validate_choice(inputs.get("special_database", "silva"), "special_database", SPECIAL_DATABASES)
             if validation is not True:
                 return validation
@@ -145,7 +170,25 @@ class Kraken2BuildNode(MetagenomicsCommandNode):
                 return validation
         if inputs.get("minimizer_len", 31) > inputs.get("kmer_len", 35):
             return "Input 'minimizer_len' must not exceed 'kmer_len'"
-        return validate_number(inputs.get("load_factor", 0.7), "load_factor", minimum=0.0, maximum=1.0)
+        validation = validate_number(inputs.get("load_factor", 0.7), "load_factor", minimum=0.0, maximum=1.0)
+        if validation is not True or operation not in {"build", "standard", "special"}:
+            return validation
+        if inputs.get("load_factor", 0.7) == 0:
+            return "load_factor 0 does not work: use a value above 0, for example 0.7"
+        if cls._uses_protein_lengths(inputs):
+            return True
+        minimizer_len = inputs.get("minimizer_len", 31)
+        longest = 15 if inputs.get("protein") else 31
+        if minimizer_len > longest:
+            kind = "a protein" if inputs.get("protein") else "a nucleotide"
+            return f"minimizer_len {minimizer_len} is too long for {kind} database: use {longest} or less"
+        minimizer_spaces = inputs.get("minimizer_spaces", 7)
+        if minimizer_spaces > minimizer_len // 4:
+            return (
+                f"minimizer_spaces {minimizer_spaces} is too high for minimizer_len {minimizer_len}: "
+                f"use {minimizer_len // 4} or less"
+            )
+        return True
 
     @classmethod
     def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
@@ -181,18 +224,10 @@ class Kraken2BuildNode(MetagenomicsCommandNode):
             command.extend(["--special", str(inputs.get("special_database", "silva"))])
         command.extend(["--db", str(output), "--threads", str(inputs.get("threads", 1))])
         if operation in {"build", "standard", "special"}:
-            command.extend(
-                [
-                    "--kmer-len",
-                    str(inputs.get("kmer_len", 35)),
-                    "--minimizer-len",
-                    str(inputs.get("minimizer_len", 31)),
-                    "--minimizer-spaces",
-                    str(inputs.get("minimizer_spaces", 7)),
-                    "--load-factor",
-                    str(inputs.get("load_factor", 0.7)),
-                ]
-            )
+            if not cls._uses_protein_lengths(inputs):
+                for key, default in NUCLEOTIDE_LENGTHS.items():
+                    command.extend([f"--{key.replace('_', '-')}", str(inputs.get(key, default))])
+            command.extend(["--load-factor", str(inputs.get("load_factor", 0.7))])
             max_db_size = int(inputs.get("max_db_size", 0) or 0)
             if max_db_size:
                 command.extend(["--max-db-size", str(max_db_size)])

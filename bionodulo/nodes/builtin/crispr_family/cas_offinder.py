@@ -5,6 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.packed_files import packing_of
+from bionodulo.nodes.table_columns import UnpacksTablesNode, not_read
+
 from .adapter import (
     CAS_OFFINDER_COMMIT,
     CrisprCommandNode,
@@ -15,7 +18,7 @@ from .adapter import (
 )
 
 
-class CasOffinderNode(CrisprCommandNode):
+class CasOffinderNode(UnpacksTablesNode, CrisprCommandNode):
     """Search a FASTA, 2bit file, or sequence directory for guide off-targets."""
 
     NODE_ID = "cas_offinder"
@@ -42,6 +45,32 @@ class CasOffinderNode(CrisprCommandNode):
     )
     INPUT_FILENAME = "cas_offinder_input.txt"
     MAX_MISMATCHES = 65_535
+    # Cas-OFFinder skips a packed genome, writes no result and ends with exit code 0.
+    ONLY_UNPACKED = ("genome_fasta",)
+    SEQUENCE_ENDINGS = (".fa", ".fasta", ".fna", ".fas", ".2bit")
+
+    @classmethod
+    def refused_files(cls, inputs: dict[str, Any]) -> dict[Path, str]:
+        """Of a folder it searches the files it can read, and leaves out a packed chromosome without an error."""
+        refused = super().refused_files(inputs)
+        folder = Path(str(inputs.get("genome_fasta") or ""))
+        if not inputs.get("genome_fasta") or not folder.is_dir():
+            return refused
+        packed: dict[Path, tuple[str, str]] = {}
+        searched: set[str] = set()
+        for path in sorted(folder.iterdir()):
+            # "chr1" of chr1.fa and of chr1.fa.gz. The first bytes tell which of them is packed, not the name.
+            named = path if path.suffix.lower() in cls.SEQUENCE_ENDINGS else path.with_suffix("")
+            if named.suffix.lower() not in cls.SEQUENCE_ENDINGS or not path.is_file():
+                continue
+            if (packing := packing_of(path)) is not None:
+                packed[path] = (named.stem, packing)
+            elif named == path:
+                searched.add(named.stem)
+        for path, (sequence, packing) in packed.items():
+            if sequence not in searched:
+                refused[path] = not_read(path, packing, cls.REQUIRED_EXECUTABLES[0])
+        return refused
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -55,7 +84,7 @@ class CasOffinderNode(CrisprCommandNode):
                 "mismatches": ("INT", {"default": 3, "min": 0, "max": cls.MAX_MISMATCHES}),
             },
             "optional": {
-                "pam_sequence": ("STRING", {"default": "NNG", "description": "IUPAC PAM pattern"}),
+                "pam_sequence": ("STRING", {"default": "NGG", "description": "IUPAC PAM pattern; the default NGG is the SpCas9 PAM"}),
                 "device": (
                     "STRING",
                     {"default": "C", "description": "C, G, or A with optional device IDs/ranges"},
@@ -72,7 +101,7 @@ class CasOffinderNode(CrisprCommandNode):
         validation = validate_iupac_sequence(inputs.get("guide_seq", ""), "guide_seq")
         if validation is not True:
             return validation
-        validation = validate_iupac_sequence(inputs.get("pam_sequence", "NNG"), "pam_sequence")
+        validation = validate_iupac_sequence(inputs.get("pam_sequence", "NGG"), "pam_sequence")
         if validation is not True:
             return validation
         validation = validate_int(
@@ -110,7 +139,7 @@ class CasOffinderNode(CrisprCommandNode):
     @classmethod
     def _write_native_input(cls, inputs: dict[str, Any], input_file: Path) -> None:
         guide = str(inputs["guide_seq"]).upper()
-        pam = str(inputs.get("pam_sequence", "NNG")).upper()
+        pam = str(inputs.get("pam_sequence", "NGG")).upper()
         pattern = f"{'N' * len(guide)}{pam}"
         input_file.parent.mkdir(parents=True, exist_ok=True)
         input_file.write_text(

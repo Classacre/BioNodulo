@@ -8,7 +8,6 @@ def test_retired_registry_export_is_not_served_in_editor_mode(tmp_path, monkeypa
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path / "workspace"))
     monkeypatch.setenv("BIONODULO_EDITOR_MODE", "1")
     monkeypatch.setenv("BIONODULO_PROXY_SECRET", "static-asset-test-secret")
-    monkeypatch.setenv("BIONODULO_SESSION_TOKEN", "")
     import server
     monkeypatch.setattr(server, "__file__", str(tmp_path / "server.py"))
     dist = tmp_path / "web" / "dist"

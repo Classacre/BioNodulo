@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from .adapter import (
+    COMMENT_LINES,
     DELIMITER_MODES,
     OUTPUT_TYPES,
     PythonDataTransformNode,
@@ -14,11 +15,10 @@ from .adapter import (
     node_output_dir,
     output_delimiter_and_extension,
     path_value,
-    read_table,
+    read_checked_table,
     split_fields,
     validate_choice,
     wrap_sequence,
-    write_table,
 )
 
 
@@ -31,7 +31,10 @@ class DeduplicateNode(PythonDataTransformNode):
 
     NODE_ID = "deduplicate"
     DISPLAY_NAME = "Deduplicate"
-    DESCRIPTION = "Deduplicate CSV/TSV rows by selected columns or FASTA records by uppercase sequence."
+    DESCRIPTION = (
+        "Deduplicate CSV/TSV rows by selected columns or FASTA records by sequence. Capital and small letters count as "
+        "the same when sequences are compared, and stay as they are in the result."
+    )
     SEARCH_ALIASES = [
         "deduplicate",
         "remove duplicates",
@@ -43,6 +46,7 @@ class DeduplicateNode(PythonDataTransformNode):
     RETURN_TYPES = ("FILE", "FILE")
     RETURN_NAMES = ("deduplicated", "duplicates")
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/collections.html#collections.Counter"
+    CACHE_VERSION = "2.0.0-letters-as-they-are"
     UPSTREAM_SOURCE = "Lib/csv.py; collections.Counter; stable list ordering"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
@@ -53,7 +57,7 @@ class DeduplicateNode(PythonDataTransformNode):
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
-            "required": {"table": ("FILE", {"description": "CSV, TSV, or FASTA input"})},
+            "required": {"table": ("FILE", {"description": f"CSV, TSV, or FASTA input. {COMMENT_LINES}"})},
             "optional": {
                 "subset_columns": ("STRING", {"default": "", "description": "Table key columns"}),
                 "keep": (list(KEEP_MODES), {"default": "first"}),
@@ -89,30 +93,29 @@ class DeduplicateNode(PythonDataTransformNode):
         if self.is_fasta(input_path):
             return self.deduplicate_fasta(input_path, keep, context)
 
-        fieldnames, rows = read_table(
-            input_path,
-            delimiter_for(kwargs.get("delimiter", "auto"), input_path),
-        )
+        table = read_checked_table(input_path, delimiter_for(kwargs.get("delimiter", "auto"), input_path))
+        fieldnames = table.columns
         key_columns = split_fields(kwargs.get("subset_columns", "")) or list(fieldnames)
         missing = [name for name in key_columns if name not in fieldnames]
         if missing:
             raise ValueError(f"Column(s) not found: {', '.join(missing)}")
         if len(key_columns) != len(set(key_columns)):
             raise ValueError("subset_columns must be unique")
-        working_rows = list(rows)
+        places = [fieldnames.index(name) for name in key_columns]
+        working_rows = list(table.rows)
         if bool(kwargs.get("sort_before", False)):
-            working_rows.sort(key=lambda row: tuple(row[name] for name in fieldnames))
+            working_rows.sort(key=lambda row: row.cells)
         retained, duplicates = self.partition_records(
             working_rows,
             keep,
-            key=lambda row: tuple(row.get(name, "") for name in key_columns),
+            key=lambda row: tuple(row.cells[place] for place in places),
         )
         output_delimiter, extension = output_delimiter_and_extension(kwargs.get("output_type", "AUTO"), input_path)
         output_dir = node_output_dir(self, context)
         retained_path = output_dir / f"{input_path.stem}.deduplicated{extension}"
         duplicates_path = output_dir / f"{input_path.stem}.duplicates{extension}"
-        write_table(retained_path, fieldnames, retained, output_delimiter)
-        write_table(duplicates_path, fieldnames, duplicates, output_delimiter)
+        table.write(retained_path, retained, output_delimiter)
+        table.write(duplicates_path, duplicates, output_delimiter)
         return str(retained_path), str(duplicates_path)
 
     @staticmethod
@@ -151,7 +154,7 @@ class DeduplicateNode(PythonDataTransformNode):
     @classmethod
     def deduplicate_fasta(cls, input_path: Path, keep: str, context: Any) -> tuple[str, str]:
         records = cls.read_fasta(input_path)
-        retained, duplicates = cls.partition_records(records, keep, key=lambda record: record[1])
+        retained, duplicates = cls.partition_records(records, keep, key=lambda record: record[1].upper())
         output_dir = node_output_dir(cls(), context)
         retained_path = output_dir / f"{input_path.stem}.deduplicated.fasta"
         duplicates_path = output_dir / f"{input_path.stem}.duplicates.fasta"
@@ -170,7 +173,7 @@ class DeduplicateNode(PythonDataTransformNode):
                 continue
             if line.startswith(">"):
                 if header:
-                    sequence = "".join(sequence_parts).upper()
+                    sequence = "".join(sequence_parts)
                     if not sequence:
                         raise ValueError(f"FASTA record {header} has an empty sequence")
                     records.append((header, sequence))
@@ -181,7 +184,7 @@ class DeduplicateNode(PythonDataTransformNode):
             else:
                 sequence_parts.append(line)
         if header:
-            sequence = "".join(sequence_parts).upper()
+            sequence = "".join(sequence_parts)
             if not sequence:
                 raise ValueError(f"FASTA record {header} has an empty sequence")
             records.append((header, sequence))
@@ -192,7 +195,7 @@ class DeduplicateNode(PythonDataTransformNode):
     @staticmethod
     def write_fasta(path: Path, records: list[tuple[str, str]]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w", encoding="utf-8") as handle:
+        with path.open("w", encoding="utf-8", newline="\n") as handle:
             for header, sequence in records:
                 handle.write(f"{header}\n")
                 for line in wrap_sequence(sequence, 60):

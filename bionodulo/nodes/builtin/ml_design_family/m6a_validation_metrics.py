@@ -147,6 +147,7 @@ class Transcript:
         self.cds: list[tuple[int, int]] = []
         self.utr5: list[tuple[int, int]] = []
         self.utr3: list[tuple[int, int]] = []
+        self.exons: list[tuple[int, int]] = []
 
     @property
     def span(self) -> int:
@@ -181,10 +182,26 @@ class Transcript:
         return "other"
 
     def fractional_position(self, position: int) -> float:
+        """Where the site sits along the transcript, introns left out."""
+        exons = sorted(self.exons)
+        if not exons:
+            # No exons in the annotation: the genomic span is all there is.
+            if self.strand == "-":
+                fraction = (self.end - position) / self.span
+            else:
+                fraction = (position - self.start) / self.span
+            return min(max(fraction, 0.0), 1.0)
+        total = sum(end - start + 1 for start, end in exons)
+        before = 0
+        for start, end in exons:
+            if position > end:
+                before += end - start + 1
+            elif position >= start:
+                before += position - start
+                break
+        fraction = before / max(total, 1)
         if self.strand == "-":
-            fraction = (self.end - position) / self.span
-        else:
-            fraction = (position - self.start) / self.span
+            fraction = 1.0 - fraction
         return min(max(fraction, 0.0), 1.0)
 
 
@@ -210,7 +227,9 @@ def parse_gtf(path: Path) -> list[Transcript]:
             transcripts[transcript_id] = record
         record.start = min(record.start, start)
         record.end = max(record.end, end)
-        if feature == "CDS":
+        if feature == "exon":
+            record.exons.append((start, end))
+        elif feature == "CDS":
             record.cds.append((start, end))
         elif feature == "five_prime_utr":
             record.utr5.append((start, end))
@@ -226,8 +245,17 @@ def parse_gtf(path: Path) -> list[Transcript]:
     return list(transcripts.values())
 
 
-def assign_transcript(transcripts: list[Transcript], chrom: str, position: int) -> Transcript | None:
+def assign_transcript(
+    transcripts: list[Transcript], chrom: str, position: int, strand: str = ""
+) -> Transcript | None:
+    """The smallest transcript holding the site, on the site's own strand.
+
+    A metagene reads 5' to 3' along the transcript, so a site may only be
+    annotated with a transcript that is transcribed from the same strand.
+    """
     matches = [record for record in transcripts if record.contains(chrom, position)]
+    if strand:
+        matches = [record for record in matches if record.strand == strand]
     if not matches:
         return None
     return min(matches, key=lambda record: (record.span, record.transcript_id))
@@ -237,6 +265,7 @@ class M6AValidationMetricsNode(MLDesignNode):
     """Score our per-site m6A calls against GLORI per-site ground truth."""
 
     NODE_ID = "m6a_validation_metrics"
+    CACHE_VERSION = "1.0.0-metagene"
     DISPLAY_NAME = "m6A Validation Metrics"
     DESCRIPTION = (
         "Join our per-site m6A TSV (chrom/Chr, pos/start, strand, valid_coverage/Nvalid_cov, "
@@ -283,7 +312,19 @@ class M6AValidationMetricsNode(MLDesignNode):
                 "gtf": ("FILE", {"default": "", "description": "Ensembl GTF for metagene transcript/region annotation"}),
                 "percent_scale": (
                     "STRING",
-                    {"default": "100", "options": ["100", "1000", "fraction"], "description": "Scale of our value column"},
+                    {
+                        "default": "100",
+                        "options": ["100", "1000", "fraction"],
+                        "option_labels": {
+                            "100": "Percent, 0 to 100",
+                            "1000": "Per mille, 0 to 1000",
+                            "fraction": "Fraction, 0 to 1",
+                        },
+                        "description": (
+                            "Scale of our value column. Look at its largest value; modkit writes percent. With a "
+                            "wrong scale every site is called, or none"
+                        ),
+                    },
                 ),
                 "min_coverage": ("INT", {"default": 20, "min": 0, "max": 1000000000}),
                 "ratio_threshold": ("FLOAT", {"default": 0.10, "min": 0.0, "max": 1.0, "description": "Our calling operating point"}),
@@ -432,7 +473,7 @@ class M6AValidationMetricsNode(MLDesignNode):
         metagene_rows: list[dict[str, Any]] = []
         n_unassigned = 0
         for site in positive_sites:
-            record = assign_transcript(transcripts, site["chrom_norm"], site["pos1"])
+            record = assign_transcript(transcripts, site["chrom_norm"], site["pos1"], site["strand"])
             if record is None:
                 n_unassigned += 1
                 metagene_rows.append(

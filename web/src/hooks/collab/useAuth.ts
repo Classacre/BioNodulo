@@ -3,23 +3,26 @@
 // `<AuthDialog>` and the rest of the auth-aware UI.
 //
 // Behaviour: if collab is disabled or settings haven't loaded yet, mark auth
-// as ready and skip the dialog. Otherwise call `initAuth()`, populate the
-// authUser atom on success, and prompt for login on failure.
+// as ready and skip the dialog. A signed-in cloud account is who the person
+// is: it is the website's to confirm, so the app's own backend is not asked.
+// Otherwise call `initAuth()`, populate the authUser atom on success, and
+// prompt for login on failure.
 
 import { useCallback, useEffect } from 'react';
 import { useAtom } from 'jotai';
-import { initAuth, getAuthUser } from '../../collab/auth';
+import { cloudAccount, getAuthUser } from '../../auth/authStorage';
+import { initAuth } from '../../auth/guestAuth';
 import { authReadyAtom, authUserAtom, showAuthDialogAtom } from '../../state/appAtoms';
 
 export interface UseAuthArgs {
   collabEnabled: boolean;
   settingsReady: boolean;
   /**
-   * Cloud-launch mode: the user is auto-logged-in from the injected identity
-   * (handled by useCloudConfig). When true we mark auth ready and never show
-   * the guest AuthDialog.
+   * The identity is the signed-in cloud account (the hosted editor and an MCP
+   * host; useCloudConfig reads it). When true we mark auth ready and never
+   * show the guest AuthDialog.
    */
-  cloudMode?: boolean;
+  accountIdentity?: boolean;
 }
 
 export interface UseAuthResult {
@@ -31,16 +34,15 @@ export interface UseAuthResult {
   handleAuthClose: () => void;
 }
 
-export function useAuth({ collabEnabled, settingsReady, cloudMode = false }: UseAuthArgs): UseAuthResult {
+export function useAuth({ collabEnabled, settingsReady, accountIdentity = false }: UseAuthArgs): UseAuthResult {
   const [authUser, setAuthUser] = useAtom(authUserAtom);
   const [authReady, setAuthReady] = useAtom(authReadyAtom);
   const [showAuthDialog, setShowAuthDialog] = useAtom(showAuthDialogAtom);
 
   useEffect(() => {
     let cancelled = false;
-    // Cloud mode: identity is injected + set by useCloudConfig. Treat the user
-    // as logged in and never prompt the guest dialog.
-    if (cloudMode) {
+    // The account's identity is set by useCloudConfig: never prompt the guest dialog.
+    if (accountIdentity) {
       setAuthReady(true);
       setShowAuthDialog(false);
       return;
@@ -48,6 +50,14 @@ export function useAuth({ collabEnabled, settingsReady, cloudMode = false }: Use
     if (!collabEnabled || !settingsReady) {
       setAuthReady(true);
       setShowAuthDialog(false);
+      return;
+    }
+    const account = cloudAccount();
+    if (account) {
+      // Whether the backend knows this person shows at the create or join,
+      // which may have opened the dialog by now: it is left as it is.
+      setAuthUser(previous => (previous?.id === account.id ? previous : account));
+      setAuthReady(true);
       return;
     }
     setAuthReady(false);
@@ -64,7 +74,7 @@ export function useAuth({ collabEnabled, settingsReady, cloudMode = false }: Use
       if (!cancelled) setAuthReady(true);
     });
     return () => { cancelled = true; };
-  }, [cloudMode, collabEnabled, settingsReady, setAuthReady, setAuthUser, setShowAuthDialog]);
+  }, [accountIdentity, collabEnabled, settingsReady, setAuthReady, setAuthUser, setShowAuthDialog]);
 
   const handleAuthLogin = useCallback((_name: string) => {
     setAuthUser(getAuthUser());

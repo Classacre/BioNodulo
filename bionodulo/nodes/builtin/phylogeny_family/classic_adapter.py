@@ -282,6 +282,12 @@ class QuicktreeNode(CommandNode):
                 return "boot must be an integer"
             if boot < 0:
                 return "boot must be >= 0"
+            if boot > 0 and str(inputs.get("format", "align")) == "dist":
+                return "boot cannot be used with format 'dist': Quicktree cannot bootstrap a distance matrix, it needs an alignment"
+            if boot > 0 and str(inputs.get("output_type", "tree_out")) == "dist_out":
+                return "boot cannot be used with output_type 'dist_out': Quicktree cannot bootstrap when it writes a distance matrix"
+        if inputs.get("kimura") and str(inputs.get("format", "align")) == "dist":
+            return "kimura cannot be used with format 'dist': Quicktree applies the Kimura translation only to an alignment"
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation
@@ -303,8 +309,21 @@ class QuicktreeNode(CommandNode):
             },
             "optional": {
                 "upgma": ("BOOLEAN", {"default": False, "description": "Use UPGMA instead of neighbor joining"}),
-                "kimura": ("BOOLEAN", {"default": False, "description": "Apply Kimura translation to pairwise distances"}),
-                "boot": ("INT", {"default": "", "min": 0, "description": "Bootstrap iterations"}),
+                "kimura": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Apply Kimura translation to pairwise distances (alignment input only)",
+                    },
+                ),
+                "boot": (
+                    "INT",
+                    {
+                        "default": "",
+                        "min": 0,
+                        "description": "Bootstrap iterations (alignment input and tree output only)",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -346,7 +365,12 @@ class RapidNJNode(CommandNode):
     }
     OUTPUT_FORMAT_OPTIONS = ["t", "m"]
     EVOLUTION_MODEL_OPTIONS = ["kim", "jc"]
-    ALIGNMENT_TYPE_OPTIONS = ["p", "d"]
+    ALIGNMENT_TYPE_OPTIONS = ["p", "d", "auto"]
+
+    @classmethod
+    def IS_CHANGED(cls, inputs: dict[str, Any]) -> Any:
+        """An empty alignment type used to be sent as protein: only the trees made that way are not used again."""
+        return None if inputs.get("alignment_type", "auto") else "empty alignment type means auto"
 
     @classmethod
     def _input_format(cls, inputs: dict[str, Any]) -> str:
@@ -390,7 +414,10 @@ class RapidNJNode(CommandNode):
         ]
         if inputs.get("bootstrap") not in (None, ""):
             cmd.extend(["--bootstrap", str(inputs.get("bootstrap"))])
-        cmd.extend(["--alignment-type", str(inputs.get("alignment_type", "p") or "p")])
+        alignment_type = str(inputs.get("alignment_type", "auto") or "auto")
+        # RapidNJ has no word for "auto": it finds out the kind when the option is left out.
+        if alignment_type != "auto":
+            cmd.extend(["--alignment-type", alignment_type])
         if inputs.get("no_negative_length"):
             cmd.append("--no-negative-length")
         cmd.extend([">", cls._output_path(inputs)])
@@ -421,7 +448,7 @@ class RapidNJNode(CommandNode):
         evolution_model = str(inputs.get("evolution_model", "kim") or "kim")
         if evolution_model not in cls.EVOLUTION_MODEL_OPTIONS:
             return f"evolution_model must be one of: {', '.join(cls.EVOLUTION_MODEL_OPTIONS)}"
-        alignment_type = str(inputs.get("alignment_type", "p") or "p")
+        alignment_type = str(inputs.get("alignment_type", "auto") or "auto")
         if alignment_type not in cls.ALIGNMENT_TYPE_OPTIONS:
             return f"alignment_type must be one of: {', '.join(cls.ALIGNMENT_TYPE_OPTIONS)}"
         if inputs.get("bootstrap") not in (None, ""):
@@ -431,6 +458,11 @@ class RapidNJNode(CommandNode):
                 return "bootstrap must be an integer"
             if bootstrap < 0:
                 return "bootstrap must be >= 0"
+            if input_format == "phylip":
+                return (
+                    "bootstrap cannot be used with input_format 'phylip': RapidNJ reads PHYLIP as a distance "
+                    "matrix and cannot bootstrap it; leave bootstrap empty"
+                )
         try:
             threads = int(inputs.get("threads", 1) or 1)
         except (TypeError, ValueError):
@@ -443,7 +475,7 @@ class RapidNJNode(CommandNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "alignments": ("ALIGNMENT", {"description": "FASTA, Stockholm, or PHYLIP alignment/distance input"}),
+                "alignments": ("ALIGNMENT", {"description": "FASTA or Stockholm alignment, or a PHYLIP distance matrix"}),
             },
             "optional": {
                 "input_format": (
@@ -451,7 +483,7 @@ class RapidNJNode(CommandNode):
                     {
                         "default": "fasta",
                         "options": cls.INPUT_FORMAT_OPTIONS,
-                        "description": "Input format: FASTA, Stockholm, or PHYLIP distance/alignment",
+                        "description": "Input format: FASTA or Stockholm alignment, or PHYLIP distance matrix (RapidNJ cannot read PHYLIP alignments)",
                     },
                 ),
                 "output_format": (
@@ -459,7 +491,7 @@ class RapidNJNode(CommandNode):
                     {
                         "default": "t",
                         "options": cls.OUTPUT_FORMAT_OPTIONS,
-                        "description": "Output a Newick/NHX tree or distance matrix",
+                        "description": "Output a Newick/NHX tree (t) or a PHYLIP distance matrix (m, written to distances.tsv)",
                     },
                 ),
                 "evolution_model": (
@@ -469,7 +501,16 @@ class RapidNJNode(CommandNode):
                 "bootstrap": ("INT", {"default": "", "min": 0, "description": "Bootstrap samples"}),
                 "alignment_type": (
                     "STRING",
-                    {"default": "p", "options": cls.ALIGNMENT_TYPE_OPTIONS, "description": "Protein or DNA alignment"},
+                    {
+                        "default": "auto",
+                        "options": cls.ALIGNMENT_TYPE_OPTIONS,
+                        "option_labels": {"p": "Protein", "d": "DNA", "auto": "Found out by RapidNJ"},
+                        "description": (
+                            "What the alignment holds. Left at auto, RapidNJ decides by the letters of the first "
+                            "sequence: A, C, G, T, U, N and gaps are DNA, any other letter makes it protein. "
+                            "Choose DNA when the first sequence of a DNA alignment has other letters, such as R or Y"
+                        ),
+                    },
                 ),
                 "no_negative_length": (
                     "BOOLEAN",
@@ -599,6 +640,9 @@ class PhyMLNode(CommandNode):
             cmd.extend(["--r_seed", str(inputs.get("numStartSeed"))])
         cmd.extend(["--no_memory_check", "|", "tee", f"{_out(inputs)}/output_stdout.txt"])
         commands.append(_shell_join(cmd))
+        # PhyML names its results after the input file, in the working folder.
+        commands.append(_shell_join(["cp", f"{staged_input}_phyml_tree.txt", f"{_out(inputs)}/output_tree.nwk"]))
+        commands.append(_shell_join(["cp", f"{staged_input}_phyml_stats.txt", f"{_out(inputs)}/output_stats.txt"]))
         return " && ".join(commands)
 
     @classmethod
@@ -686,7 +730,19 @@ class PhyMLNode(CommandNode):
                 ),
                 "equi_freq": (
                     "STRING",
-                    {"default": "m", "options": cls.EQUI_FREQ_OPTIONS, "description": "Equilibrium frequencies"},
+                    {
+                        "default": "m",
+                        "options": cls.EQUI_FREQ_OPTIONS,
+                        "option_labels": {
+                            "m": "From the model, or estimated for nucleotides",
+                            "e": "Counted in the alignment",
+                        },
+                        "description": (
+                            "Where the frequencies of the bases or amino acids come from. Take e when the "
+                            "composition of your sequences is unlike that of the model; for proteins this is the +F "
+                            "of a model name"
+                        ),
+                    },
                 ),
                 "nbSubstCat": (
                     "INT",
@@ -702,14 +758,39 @@ class PhyMLNode(CommandNode):
                 ),
                 "optimisationTopology": (
                     "STRING",
-                    {"default": "tlr", "options": cls.OPTIMISATION_OPTIONS, "description": "Optimized parameters"},
+                    {
+                        "default": "tlr",
+                        "options": cls.OPTIMISATION_OPTIONS,
+                        "option_labels": {
+                            "tlr": "Tree, branch lengths and rates",
+                            "tl": "Tree and branch lengths",
+                            "l": "Branch lengths only",
+                            "r": "Rates only",
+                            "n": "Nothing",
+                        },
+                        "description": (
+                            "What PhyML may change. Take tlr to find a tree; l, r and n keep the starting tree as it "
+                            "is, so its shape is not a result"
+                        ),
+                    },
                 ),
                 "branchSupport": (
                     "STRING",
                     {
                         "default": "-4",
                         "options": cls.BRANCH_SUPPORT_OPTIONS,
-                        "description": "Bootstrap or approximate branch support test",
+                        "option_labels": {
+                            "0": "None",
+                            "1": "Bootstrap",
+                            "-1": "aLRT statistic",
+                            "-2": "aLRT, Chi2-based support",
+                            "-4": "SH-like support",
+                            "-5": "Approximate Bayes support",
+                        },
+                        "description": (
+                            "Which number stands on the branches. They cannot be compared with each other, so name "
+                            "it beside the tree. -1 is a statistic and no probability; bootstrap takes the longest"
+                        ),
                     },
                 ),
                 "replicate": (

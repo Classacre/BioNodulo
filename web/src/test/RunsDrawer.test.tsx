@@ -3,26 +3,11 @@ import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunRecord } from '../types';
 import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
+import { runsAtom } from '../state/runs';
 
 const cloudMocks = vi.hoisted(() => ({ call: vi.fn(), runtime: undefined as unknown }));
 vi.mock('../api/website', () => ({ call: cloudMocks.call }));
 vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => cloudMocks.runtime }));
-
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
 
 function runRecord(partial: Partial<RunRecord> & Pick<RunRecord, 'run_id' | 'status'>): RunRecord {
   return {
@@ -36,20 +21,20 @@ function runRecord(partial: Partial<RunRecord> & Pick<RunRecord, 'run_id' | 'sta
   };
 }
 
+/** The drawer reads the run list from the runs store, newest first. */
+function storeWithRuns(runs: RunRecord[], store = createStore()) {
+  store.set(runsAtom, runs);
+  return store;
+}
+
 describe('RunsDrawer', () => {
   beforeEach(() => {
     cloudMocks.call.mockReset();
     cloudMocks.runtime = undefined;
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
   });
 
-  afterEach(async () => {
+  afterEach(() => {
     cloudMocks.runtime = undefined;
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('renders queued and historical runs in one right-side drawer', async () => {
@@ -62,30 +47,27 @@ describe('RunsDrawer', () => {
     await setLanguage('es');
 
     render(
-      <Provider>
-        <RunsDrawer
-          open
-          queue={[
-            runRecord({
-              run_id: 'pending-run-1',
-              status: 'pending',
-              workflow_name: 'Queued workflow',
-              execution_plan: ['input', 'qc'],
-            }),
-          ]}
-          history={[
-            runRecord({
-              run_id: 'completed-run-1',
+      <Provider store={storeWithRuns([
+        runRecord({
+          run_id: 'pending-run-1',
+          status: 'pending',
+          workflow_name: 'Queued workflow',
+          execution_plan: ['input', 'qc'],
+        }),
+        runRecord({
+          run_id: 'completed-run-1',
               status: 'completed',
               workflow_name: 'Completed workflow',
-              execution_plan: ['input', 'qc'],
-              node_statuses: [
-                { node_id: 'input', status: 'completed' },
-                { node_id: 'qc', status: 'completed' },
-              ],
-              end_time: '2026-06-12T12:00:00.000Z',
-            }),
-          ]}
+          execution_plan: ['input', 'qc'],
+          node_statuses: [
+            { node_id: 'input', status: 'completed' },
+            { node_id: 'qc', status: 'completed' },
+          ],
+          end_time: '2026-06-12T12:00:00.000Z',
+        }),
+      ])}>
+        <RunsDrawer
+          open
           onCancelRun={onCancelRun}
           onClose={onClose}
           onLoadRunWorkflow={onLoadRunWorkflow}
@@ -97,10 +79,11 @@ describe('RunsDrawer', () => {
     expect(drawer).toHaveClass('runs-drawer');
     expect(within(drawer).getByText('Queued workflow')).toBeInTheDocument();
     expect(within(drawer).getByText('Completed workflow')).toBeInTheDocument();
-    expect(within(drawer).getByText((_, element) => element?.textContent === '1 Pendiente')).toBeInTheDocument();
-    expect(within(drawer).getByText((_, element) => element?.textContent === '1 Completada')).toBeInTheDocument();
+    const filters = within(drawer).getByRole('radiogroup', { name: 'Filtrar ejecuciones por estado' });
+    expect(within(filters).getByRole('radio', { name: 'En ejecución 1' })).toBeInTheDocument();
+    expect(within(filters).getByRole('radio', { name: 'Terminadas 1' })).toBeInTheDocument();
 
-    fireEvent.click(within(drawer).getByTitle('Cancelar ejecucion'));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Cancelar' }));
     expect(onCancelRun).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'pending-run-1' }));
 
     fireEvent.change(within(drawer).getByRole('searchbox', { name: 'Filtrar ejecuciones' }), {
@@ -121,20 +104,21 @@ describe('RunsDrawer', () => {
         kind: 'startup-delayed', message: 'No worker progress received. Last confirmed status: Queued.',
         last_successful_check_at: '2026-10-23T05:39:35Z',
       } });
-    const { rerender } = render(<Provider><RunsDrawer open queue={[run]} history={[]} onClose={() => undefined} onCancelRun={onCancelRun} /></Provider>);
+    const store = storeWithRuns([run]);
+    render(<Provider store={store}><RunsDrawer open onClose={() => undefined} onCancelRun={onCancelRun} /></Provider>);
     expect(screen.getByRole('status')).toHaveTextContent('No worker progress received');
     expect(screen.getByRole('status').querySelector('time')).toBeNull();
     expect(screen.getByText('Waiting example').closest('.queue-run-card')?.querySelector('time')).toHaveAttribute('dateTime', '2026-10-23T05:39:35Z');
     expect(screen.getByText('Waiting example').closest('.queue-run-card')).toHaveClass('is-pending');
     expect(onCancelRun).not.toHaveBeenCalled();
     const announcement = screen.getByRole('status').textContent;
-    rerender(<Provider><RunsDrawer open queue={[{ ...run, cloud_monitoring_warning: {
+    act(() => store.set(runsAtom, [{ ...run, cloud_monitoring_warning: {
       ...run.cloud_monitoring_warning!, last_successful_check_at: '2026-10-23T05:40:35Z',
-    } }]} history={[]} onClose={() => undefined} /></Provider>);
+    } }]));
     expect(screen.getByRole('status')).toHaveTextContent(announcement!);
     expect(screen.getByRole('status').querySelector('time')).toBeNull();
     expect(screen.getByText('Waiting example').closest('.queue-run-card')?.querySelector('time')).toHaveAttribute('dateTime', '2026-10-23T05:40:35Z');
-    rerender(<Provider><RunsDrawer open queue={[{ ...run, cloud_monitoring_warning: undefined }]} history={[]} onClose={() => undefined} /></Provider>);
+    act(() => store.set(runsAtom, [{ ...run, cloud_monitoring_warning: undefined }]));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
@@ -146,11 +130,11 @@ describe('RunsDrawer', () => {
       key: 'team/run/result.bam', name: 'result.bam', size: 1024,
       sha256: 'abc', url: 'https://files.example/fresh',
     }] });
-    render(<Provider><RunsDrawer open queue={[]} history={[runRecord({
+    render(<Provider store={storeWithRuns([runRecord({
       run_id: 'run-1', status: 'completed', workflow_name: 'Cloud run',
       cloud_outputs: [{ key: 'team/run/result.bam', name: 'result.bam', size: 1024, sha256: 'abc', url: 'https://files.example/expired' }],
       credits_used: 1.5, duration_ms: 2500,
-    })]} onClose={() => undefined} /></Provider>);
+    })])}><RunsDrawer open onClose={() => undefined} /></Provider>);
     expect(screen.getByText('Verified outputs (1)')).toBeInTheDocument();
     expect(screen.getByText('1.5 credits used')).toBeInTheDocument();
     expect(screen.getByText('2.5 s')).toBeInTheDocument();
@@ -159,16 +143,31 @@ describe('RunsDrawer', () => {
     expect(cloudMocks.call).toHaveBeenCalledWith('/runs/run-1/outputs');
   });
 
+  it('tells outputs of the same name apart by their place in the run', async () => {
+    const { default: RunsDrawer } = await import('../components/layout/RunsDrawer');
+    const places = ['each/iterations/0001/call/run/align', 'each/iterations/0002/call/run/align'];
+    render(<Provider store={storeWithRuns([runRecord({
+      run_id: 'run-1', status: 'completed', cloud_outputs: [
+        ...places.map(place => `${place}/out.bam`), 'top.txt',
+      ].map(path => ({
+        key: `team/run-1/${path}`, name: path.split('/').at(-1)!, size: 1, sha256: 'abc',
+        contentType: 'application/octet-stream', url: 'https://files.example/x',
+      })),
+    })])}><RunsDrawer open onClose={() => undefined} /></Provider>);
+    for (const place of places) expect(screen.getByText(place).parentElement).toHaveTextContent(`out.bam${place}`);
+    expect(screen.getByText('top.txt').querySelector('small')).toBeNull();
+  });
+
   it('shows download verification failures without opening an output link', async () => {
     const { default: RunsDrawer } = await import('../components/layout/RunsDrawer');
     const openLink = vi.fn();
     cloudMocks.runtime = { openLink };
     cloudMocks.call.mockRejectedValue(new Error('Committed outputs are temporarily unavailable.'));
-    render(<Provider><RunsDrawer open queue={[]} history={[runRecord({
+    render(<Provider store={storeWithRuns([runRecord({
       run_id: 'run-2', status: 'completed', cloud_outputs: [
         { key: 'team/run/result.bam', name: 'result.bam', size: 1, sha256: 'abc', url: 'https://files.example/expired' },
       ],
-    })]} onClose={() => undefined} /></Provider>);
+    })])}><RunsDrawer open onClose={() => undefined} /></Provider>);
     fireEvent.click(screen.getByRole('button', { name: 'Download result.bam' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Committed outputs are temporarily unavailable.');
     expect(openLink).not.toHaveBeenCalled();
@@ -183,12 +182,30 @@ describe('RunsDrawer', () => {
     const config = (team: string) => ({ editorMode: true, user: { id: 'user' }, team: { id: team } }) as CloudConfig;
     store.set(cloudConfigAtom, config('a'));
     const output = { key: 'team/run/result.bam', name: 'result.bam', size: 1024, sha256: 'abc', url: 'https://files.example/fresh' };
-    render(<Provider store={store}><RunsDrawer open queue={[]} history={[runRecord({ run_id: 'run-1', status: 'completed', cloud_outputs: [output] })]} onClose={() => undefined} /></Provider>);
+    storeWithRuns([runRecord({ run_id: 'run-1', status: 'completed', cloud_outputs: [output] })], store);
+    render(<Provider store={store}><RunsDrawer open onClose={() => undefined} /></Provider>);
     fireEvent.click(screen.getByRole('button', { name: 'Download result.bam' }));
     act(() => store.set(cloudConfigAtom, config('b')));
     if (returnToOwner) act(() => store.set(cloudConfigAtom, config('a')));
     await act(async () => resolve({ outputs: [output] }));
     expect(openLink).not.toHaveBeenCalled();
+  });
+
+  it('offers Clear queue and Clear history while a run of this computer is among them, and not for cloud runs alone', async () => {
+    const { default: RunsDrawer } = await import('../components/layout/RunsDrawer');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    const cloud = { options: { cloud: true } };
+    const runs = [
+      runRecord({ run_id: 'cloud-1', status: 'running', ...cloud }), runRecord({ run_id: 'local-1', status: 'pending' }),
+      runRecord({ run_id: 'cloud-2', status: 'completed', ...cloud }), runRecord({ run_id: 'local-2', status: 'completed' }),
+    ];
+    const store = storeWithRuns(runs);
+    render(<Provider store={store}><RunsDrawer open onClose={() => undefined} onClearQueue={() => undefined} onClearHistory={() => undefined} /></Provider>);
+    const offered = () => ['Clear Queue', 'Clear history'].map(name => screen.queryByRole('button', { name }) !== null);
+    expect(offered()).toEqual([true, true]);
+    act(() => { storeWithRuns(runs.filter(run => run.options?.cloud), store); });
+    expect(offered()).toEqual([false, false]);
   });
 
   it('renders moved queue and history controls from the active locale', async () => {
@@ -198,27 +215,24 @@ describe('RunsDrawer', () => {
     await setLanguage('es');
 
     render(
-      <Provider>
+      <Provider store={storeWithRuns([
+        runRecord({
+          run_id: 'queue-run-1',
+          status: 'pending',
+          execution_plan: ['node-a', 'node-b'],
+          node_statuses: [{ node_id: 'node-a', status: 'running' }],
+        }),
+        runRecord({
+          run_id: 'history-run-1',
+          status: 'completed',
+          workflow_name: 'Completed workflow',
+          execution_plan: ['node-a'],
+          node_statuses: [{ node_id: 'node-a', status: 'completed' }],
+          end_time: new Date().toISOString(),
+        }),
+      ])}>
         <RunsDrawer
           open
-          queue={[
-            runRecord({
-              run_id: 'queue-run-1',
-              status: 'pending',
-              execution_plan: ['node-a', 'node-b'],
-              node_statuses: [{ node_id: 'node-a', status: 'running' }],
-            }),
-          ]}
-          history={[
-            runRecord({
-              run_id: 'history-run-1',
-              status: 'completed',
-              workflow_name: 'Completed workflow',
-              execution_plan: ['node-a'],
-              node_statuses: [{ node_id: 'node-a', status: 'completed' }],
-              end_time: new Date().toISOString(),
-            }),
-          ]}
           onCancelRun={() => undefined}
           onClearHistory={() => undefined}
           onClearQueue={() => undefined}
@@ -232,39 +246,38 @@ describe('RunsDrawer', () => {
     );
 
     const drawer = screen.getByRole('complementary', { name: 'Ejecuciones' });
-    expect(within(drawer).getByText('Flujo de trabajo sin titulo')).toBeInTheDocument();
+    expect(within(drawer).getByText('Flujo de trabajo sin título')).toBeInTheDocument();
     expect(within(drawer).queryByText('Workflow sin titulo')).not.toBeInTheDocument();
     expect(within(drawer).getByText('0/2 nodos')).toBeInTheDocument();
     expect(within(drawer).getByText('1 ejecutando')).toBeInTheDocument();
     expect(within(drawer).getByText('1 pendiente')).toBeInTheDocument();
     expect(within(drawer).getByTitle('Mover antes')).toBeInTheDocument();
-    expect(within(drawer).getByTitle('Mover despues')).toBeInTheDocument();
-    expect(within(drawer).getByTitle('Cancelar ejecucion')).toBeInTheDocument();
+    expect(within(drawer).getByTitle('Mover después')).toBeInTheDocument();
+    expect(within(drawer).getByRole('button', { name: 'Cancelar' })).toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: 'Limpiar cola' })).toBeInTheDocument();
-    expect(within(drawer).getByRole('searchbox', { name: 'Filtrar ejecuciones' })).toHaveAttribute('placeholder', 'Filtrar por nombre o ID de ejecucion');
-    expect(within(drawer).getByRole('group', { name: 'Filtrar ejecuciones por estado' })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: /Todas/ })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: /Activas/ })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: /Completadas/ })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: /Errores/ })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: /Canceladas/ })).toBeInTheDocument();
+    expect(within(drawer).getByRole('searchbox', { name: 'Filtrar ejecuciones' })).toHaveAttribute('placeholder', 'Filtrar por nombre o ID de ejecución');
+    const statusFilters = within(drawer).getByRole('radiogroup', { name: 'Filtrar ejecuciones por estado' });
+    expect(within(statusFilters).getAllByRole('radio').map(radio => radio.textContent))
+      .toEqual(['Todas 2', 'En ejecución 1', 'Terminadas 1', 'Fallidas 0', 'Canceladas 0']);
+    expect(within(drawer).queryByText(/Errores|Completadas/)).not.toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: 'Comparar ejecuciones' })).toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: 'Limpiar historial' })).toBeInTheDocument();
-    expect(within(drawer).getByTitle('Cargar este flujo de trabajo en una pestana nueva')).toBeInTheDocument();
-    expect(within(drawer).queryByTitle('Cargar este workflow en una pestana nueva')).not.toBeInTheDocument();
-    expect(within(drawer).getByTitle('Reintentar ejecucion')).toBeInTheDocument();
-    expect(within(drawer).getByTitle('Eliminar esta ejecucion del historial')).toBeInTheDocument();
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Más acciones para Completed workflow' }));
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      'Abrir este flujo de trabajo en una pestaña nueva', 'Ejecutar de nuevo', 'Comparar con otra ejecución',
+      'Copiar la ruta de la carpeta de salida', 'Copiar el ID de la ejecución', 'Eliminar ejecución',
+    ]);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     expect(within(drawer).getByText('Hoy')).toBeInTheDocument();
 
     fireEvent.change(within(drawer).getByRole('searchbox', { name: 'Filtrar ejecuciones' }), {
       target: { value: 'missing' },
     });
 
-    expect(within(drawer).getByText('Ninguna ejecucion coincide con el filtro actual.')).toBeInTheDocument();
+    expect(within(drawer).getByText('Ninguna ejecución coincide con el filtro actual.')).toBeInTheDocument();
 
-    const filters = within(drawer).getByRole('group', { name: 'Filtrar ejecuciones por estado' });
-    fireEvent.click(within(filters).getByRole('button', { name: /Canceladas/ }));
-    expect(within(drawer).getByText('Ninguna ejecucion coincide con el filtro actual.')).toBeInTheDocument();
+    fireEvent.click(within(statusFilters).getByRole('radio', { name: /Canceladas/ }));
+    expect(within(drawer).getByText('Ninguna ejecución coincide con el filtro actual.')).toBeInTheDocument();
   });
 
   it('uses the active locale for older same-year history month buckets', async () => {
@@ -283,18 +296,17 @@ describe('RunsDrawer', () => {
     });
 
     render(
-      <Provider>
+      <Provider store={storeWithRuns([historyRun])}>
         <RunsDrawer
           open
-          queue={[]}
-          history={[historyRun]}
           onClose={() => undefined}
         />
       </Provider>,
     );
 
     expect(screen.getByText('mayo')).toBeInTheDocument();
-    expect(screen.getByText(new Date(historyRun.end_time!).toLocaleString('es'))).toBeInTheDocument();
+    const { formatDateClock } = await import('../utils/runTime');
+    expect(screen.getByText(formatDateClock(historyRun.end_time, 'es'))).toBeInTheDocument();
     expect(screen.queryByText('May')).not.toBeInTheDocument();
   });
 });

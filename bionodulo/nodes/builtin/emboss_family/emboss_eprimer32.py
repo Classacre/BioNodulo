@@ -27,7 +27,13 @@ class EmbossEprimer32Node(EmbossBase):
     OUTPUT_FILENAMES = ('outfile.out',)
     REQUIRED_EXECUTABLES = ['eprimer32']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
+    DEPRECATED = True
+    DEPRECATION_MESSAGE = (
+        "eprimer32 starts the program primer32_core, which is primer3 2.2.3 under another name. No conda "
+        "channel has that version, and the emboss package does not bring it. Use EMBOSS eprimer3 instead."
+    )
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/eprimer32.html"
     PATH_INPUTS = ('sequence', 'mishyblibraryfile', 'mispriminglibraryfile')
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -46,9 +52,9 @@ class EmbossEprimer32Node(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "primer": ('STRING', {'default': 'Y', 'description': 'Pick PCR primer(s)'}),
-                "task": ('STRING', {'options': ['1'], 'default': '1', 'description': 'Select task'}),
-                "hybridprobe": ('STRING', {'default': 'N', 'description': 'Pick hybridization probe'}),
+                "primer": ('STRING', {'options': ['Y', 'N'], 'default': 'Y', 'description': 'Pick PCR primer(s)'}),
+                "task": ('STRING', {'options': ['1', '2', '3', '4'], 'option_labels': {'1': 'Pick PCR primers', '2': 'Pick forward primer only', '3': 'Pick reverse primer only', '4': 'No primers needed'}, 'default': '1', 'description': 'Select task. Values: 1 = Pick PCR primers, 2 = Pick forward primer only, 3 = Pick reverse primer only, 4 = No primers needed'}),
+                "hybridprobe": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Pick hybridization probe'}),
                 "numreturn": ('INT', {'min': 0, 'default': 5, 'description': 'Number of results to return'}),
                 "includedregion": ('STRING', {'description': 'Included region(s)'}),
                 "targetregion": ('STRING', {'description': 'Target region(s)'}),
@@ -89,21 +95,21 @@ class EmbossEprimer32Node(EmbossBase):
                 "ogcmax": ('FLOAT', {'default': 80.0, 'description': 'Internal oligo maximum GC'}),
                 "osaltconc": ('FLOAT', {'default': 50.0, 'description': 'Internal oligo salt concentration (mM)'}),
                 "odnaconc": ('FLOAT', {'default': 50.0, 'description': 'Internal oligo DNA concentration (nM)'}),
-                "oanyself": ('FLOAT', {'default': 12.0, 'description': 'Internal oligo maximum self complementarity'}),
-                "oendself": ('FLOAT', {'default': 12.0, 'description': "Internal oligo maximum 3' self complementarity"}),
+                "oanyself": ('FLOAT', {'max': 9999.99, 'default': 12.0, 'description': 'Internal oligo maximum self complementarity'}),
+                "oendself": ('FLOAT', {'max': 9999.99, 'default': 12.0, 'description': "Internal oligo maximum 3' self complementarity"}),
                 "opolyxmax": ('INT', {'min': 0, 'default': 5, 'description': 'Internal oligo maximum polynucleotide repeat'}),
-                "omishybmax": ('FLOAT', {'default': 12.0, 'description': 'Internal oligo maximum mishybridization'}),
+                "omishybmax": ('FLOAT', {'max': 9999.99, 'default': 12.0, 'description': 'Internal oligo maximum mishybridization'}),
                 "explainflag": ('BOOLEAN', {'default': False, 'description': 'Explain flag'}),
                 "fileflag": ('BOOLEAN', {'default': False, 'description': 'Create results files for each sequence'}),
                 "pickanyway": ('BOOLEAN', {'default': False, 'description': 'Pick anyway'}),
-                "maxmispriming": ('FLOAT', {'default': 12.0, 'description': 'Primer maximum mispriming'}),
-                "pairmaxmispriming": ('FLOAT', {'default': 24.0, 'description': 'Primer pair maximum mispriming'}),
+                "maxmispriming": ('FLOAT', {'max': 9999.99, 'default': 12.0, 'description': 'Primer maximum mispriming'}),
+                "pairmaxmispriming": ('FLOAT', {'max': 9999.99, 'default': 24.0, 'description': 'Primer pair maximum mispriming'}),
                 "numnsaccepted": ('INT', {'min': 0, 'default': 0, 'description': 'Maximum Ns accepted in a primer'}),
-                "selfany": ('FLOAT', {'default': 8.0, 'description': 'Maximum self complementarity'}),
-                "selfend": ('FLOAT', {'default': 3.0, 'description': "Maximum 3' self complementarity"}),
-                "scorrection": ('STRING', {'options': ['0'], 'default': '1', 'description': 'Select task'}),
-                "tmformula": ('STRING', {'options': ['0'], 'default': '1', 'description': 'Select formula'}),
-                "maxendstability": ('FLOAT', {'default': 9.0, 'description': "Maximum 3' end stability"}),
+                "selfany": ('FLOAT', {'min': 0.0, 'max': 9999.99, 'default': 8.0, 'description': 'Maximum self complementarity'}),
+                "selfend": ('FLOAT', {'min': 0.0, 'default': 3.0, 'description': "Maximum 3' self complementarity"}),
+                "scorrection": ('STRING', {'options': ['0', '1', '2'], 'option_labels': {'0': 'Schildkraut & Lifson', '1': 'SantaLucia', '2': 'Owczarzy et al'}, 'default': '1', 'description': 'Salt correction formula. Values: 0 = Schildkraut and Lifson, 1 = SantaLucia, 2 = Owczarzy et al'}),
+                "tmformula": ('STRING', {'options': ['0', '1'], 'option_labels': {'0': 'Breslauer et al', '1': 'SantaLucia'}, 'default': '1', 'description': 'Select formula. Values: 0 = Breslauer et al, 1 = SantaLucia'}),
+                "maxendstability": ('FLOAT', {'max': 999.9999, 'default': 9.0, 'description': "Maximum 3' end stability"}),
                 'mishyblibraryfile': ("FILE", {"description": 'Primer3 internal oligo mishybridizing library file (optional)'}),
                 'mispriminglibraryfile': ("FILE", {"description": 'Primer3 mispriming library file (optional)'}),
             },
@@ -115,8 +121,10 @@ class EmbossEprimer32Node(EmbossBase):
         command = ['eprimer32']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

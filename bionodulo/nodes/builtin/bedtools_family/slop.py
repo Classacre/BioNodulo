@@ -24,7 +24,17 @@ class BEDToolsSlopNode(BEDToolsStdoutNode):
         return {
             "required": {"inputA": ("BED", {}), "genome": ("TSV", {})},
             "optional": {
-                "addition_mode": ("STRING", {"default": "b", "options": ["b", "lr"]}),
+                "addition_mode": (
+                    "STRING",
+                    {
+                        "default": "b",
+                        "options": ["b", "lr"],
+                        "option_labels": {"b": "The same on both sides", "lr": "Left and right apart"},
+                        "description": (
+                            "Which of the lengths below count: both, or left and right. The other ones are not used"
+                        ),
+                    },
+                ),
                 "both": ("FLOAT", {"default": 1, "min": 0}),
                 "left": ("FLOAT", {"default": 0, "min": 0}),
                 "right": ("FLOAT", {"default": 0, "min": 0}),

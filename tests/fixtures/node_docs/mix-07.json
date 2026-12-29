@@ -1,0 +1,425 @@
+[
+  {
+    "finding": "N1018",
+    "node": "biom_normalize_table",
+    "why": "A step with its defaults asked for both normalisations, which the tool refuses.",
+    "source": "https://github.com/biocore/biom-format/blob/2.1.17/biom/cli/table_normalizer.py",
+    "inputs": {
+      "input_fp": "table.biom"
+    },
+    "has": [
+      "--relative-abund"
+    ],
+    "lacks": [
+      "--presence-absence"
+    ]
+  },
+  {
+    "finding": "N1018",
+    "node": "biom_normalize_table",
+    "why": "Both normalisations together were passed on although the tool takes only one.",
+    "source": "https://github.com/biocore/biom-format/blob/2.1.17/biom/cli/table_normalizer.py",
+    "inputs": {
+      "input_fp": "table.biom",
+      "relative_abund": true,
+      "presence_absence": true
+    },
+    "refuses": "presence_absence"
+  },
+  {
+    "finding": "N1019",
+    "node": "biom_add_metadata",
+    "why": "A step with no metadata file was passed to a tool that needs one.",
+    "source": "https://github.com/biocore/biom-format/blob/2.1.17/biom/cli/metadata_adder.py",
+    "inputs": {
+      "input_fp": "table.biom"
+    },
+    "refuses": "sample_metadata_fp"
+  },
+  {
+    "finding": "N1020",
+    "node": "biom_convert",
+    "why": "Observation metadata was read and dropped for a BIOM input.",
+    "source": "https://github.com/biocore/biom-format/blob/2.1.17/biom/cli/table_converter.py",
+    "inputs": {
+      "input_fp": "table.biom",
+      "input_type": "biom",
+      "observation_metadata_fp": "taxonomy.tsv"
+    },
+    "refuses": "observation_metadata_fp"
+  },
+  {
+    "finding": "N1020",
+    "node": "biom_convert",
+    "why": "Observation metadata was read and dropped for a table without processing.",
+    "source": "https://github.com/biocore/biom-format/blob/2.1.17/biom/cli/table_converter.py",
+    "inputs": {
+      "input_fp": "table.tsv",
+      "input_type": "tsv",
+      "observation_metadata_fp": "taxonomy.tsv"
+    },
+    "refuses": "observation_metadata_fp"
+  },
+  {
+    "finding": "N1021",
+    "node": "biom_convert",
+    "why": "The type of the input table could not be kept.",
+    "source": "https://github.com/biocore/biom-format/blob/2.1.17/biom/cli/table_converter.py",
+    "inputs": {
+      "input_fp": "table.biom",
+      "input_type": "biom",
+      "table_type": "keep"
+    },
+    "has": [
+      "--to-json"
+    ],
+    "lacks": [
+      "--table-type"
+    ]
+  },
+  {
+    "finding": "N1031",
+    "node": "cami_amber",
+    "why": "The filter is a percentage, so more than 100 was accepted and removed every bin.",
+    "source": "https://github.com/CAMI-challenge/AMBER/blob/3d7499349a3d6294fed9640ffc4bf4c73c1c3c8d/cami_amber/binning_classes.py",
+    "inputs": {
+      "gold_standard_file": "gold.tsv",
+      "binning_files": [
+        "bin1.tsv"
+      ],
+      "filter": 101,
+      "min_length": 1,
+      "min_completeness": 50,
+      "max_contamination": 10
+    },
+    "refuses": "filter"
+  },
+  {
+    "finding": "N1032",
+    "node": "cami_amber",
+    "why": "A taxonomic evaluation writes no genome metrics file and failed when the step copied it.",
+    "source": "https://github.com/CAMI-challenge/AMBER/blob/3d7499349a3d6294fed9640ffc4bf4c73c1c3c8d/amber.py",
+    "inputs": {
+      "gold_standard_file": "gold.tsv",
+      "binning_files": [
+        "bin1.tsv"
+      ],
+      "ncbi_mode": "data",
+      "ncbi_dir": "/ref/ncbi",
+      "min_length": 1,
+      "min_completeness": 50,
+      "max_contamination": 10
+    },
+    "has": [
+      "if [ -f output/genome_metrics_cami1.tsv ]; then cp output/genome_metrics_cami1.tsv "
+    ]
+  },
+  {
+    "finding": "N1033",
+    "node": "cami_amber",
+    "why": "The picture of the colour legend was moved away from the report that shows it.",
+    "source": "https://github.com/CAMI-challenge/AMBER/blob/3d7499349a3d6294fed9640ffc4bf4c73c1c3c8d/cami_amber/amber_html.py",
+    "inputs": {
+      "gold_standard_file": "gold.tsv",
+      "binning_files": [
+        "bin1.tsv"
+      ],
+      "min_length": 1,
+      "min_completeness": 50,
+      "max_contamination": 10
+    },
+    "has": [
+      "cp output/heatmap_bar.png "
+    ],
+    "lacks": [
+      "html_files"
+    ]
+  },
+  {
+    "finding": "N1027",
+    "node": "cami_amber_add",
+    "why": "An input named like the output was emptied by the redirect through its link.",
+    "source": "https://github.com/CAMI-challenge/AMBER/blob/3d7499349a3d6294fed9640ffc4bf4c73c1c3c8d/cami_amber/utils/add_length_column.py",
+    "inputs": {
+      "gold_standard_file": "/data/gold_standard_file.tsv",
+      "fasta_file": "/data/reads.fasta"
+    },
+    "has": [
+      "ln -s /data/gold_standard_file.tsv gold_standard_file.tsv",
+      "/run/cami_amber_add/gold_standard_file.tsv"
+    ],
+    "lacks": [
+      "> gold_standard_file.tsv"
+    ]
+  },
+  {
+    "finding": "N1029",
+    "node": "cami_amber_convert",
+    "why": "Bins with a dot in their names overwrote each other's result.",
+    "source": "https://github.com/CAMI-challenge/AMBER/blob/3d7499349a3d6294fed9640ffc4bf4c73c1c3c8d/cami_amber/utils/convert_fasta_bins_to_biobox_format.py",
+    "inputs": {
+      "files": [
+        "/data/bin.1.fa",
+        "/data/bin.2.fa"
+      ]
+    },
+    "has": [
+      "-o output/bin.1.tsv bin.1.fa",
+      "-o output/bin.2.tsv bin.2.fa"
+    ],
+    "lacks": [
+      "output/bin.tsv"
+    ]
+  },
+  {
+    "finding": "N1029",
+    "node": "cami_amber_convert",
+    "why": "Two bins that give the same result name overwrote each other.",
+    "source": "https://github.com/CAMI-challenge/AMBER/blob/3d7499349a3d6294fed9640ffc4bf4c73c1c3c8d/cami_amber/utils/convert_fasta_bins_to_biobox_format.py",
+    "inputs": {
+      "files": [
+        "/data/bin.fa",
+        "/data/bin.fna"
+      ]
+    },
+    "refuses": "bin.tsv"
+  },
+  {
+    "finding": "N1029",
+    "node": "cami_amber_convert",
+    "why": "A number at the end of a bin name is part of the name, not a file ending.",
+    "source": "https://github.com/CAMI-challenge/AMBER/blob/3d7499349a3d6294fed9640ffc4bf4c73c1c3c8d/cami_amber/utils/convert_fasta_bins_to_biobox_format.py",
+    "inputs": {
+      "files": [
+        "/data/a.fa",
+        "/data/b.fa"
+      ],
+      "file_identifiers": [
+        "bin.1",
+        "bin.2"
+      ]
+    },
+    "has": [
+      "-o output/bin.1.tsv bin.1",
+      "-o output/bin.2.tsv bin.2"
+    ]
+  },
+  {
+    "finding": "N1012",
+    "node": "centrifuge",
+    "why": "SAM output was replaced by headerless tabular columns.",
+    "source": "https://github.com/DaehwanKimLab/centrifuge/blob/77115a711a17ad3d59d3c6f36346012b23fc461a/centrifuge.cpp",
+    "inputs": {
+      "db": "/db/index",
+      "unpaired_reads": [
+        "reads.fq"
+      ],
+      "out_fmt": "sam"
+    },
+    "has": [
+      "--out-fmt sam"
+    ],
+    "lacks": [
+      "--tab-fmt-cols"
+    ]
+  },
+  {
+    "finding": "N1015",
+    "node": "centrifuge",
+    "why": "A database folder was passed where the tool wants the index prefix.",
+    "source": "https://github.com/DaehwanKimLab/centrifuge/blob/77115a711a17ad3d59d3c6f36346012b23fc461a/bt2_idx.cpp",
+    "inputs": {
+      "db": "{tmp}/index",
+      "unpaired_reads": [
+        "reads.fq"
+      ]
+    },
+    "make": {
+      "index/p_compressed.1.cf": "x",
+      "index/p_compressed.2.cf": "x"
+    },
+    "has": [
+      "-x {tmp}/index/p_compressed "
+    ]
+  },
+  {
+    "finding": "N1015",
+    "node": "centrifuge",
+    "why": "A folder with two indexes does not say which one to use.",
+    "source": "https://github.com/DaehwanKimLab/centrifuge/blob/77115a711a17ad3d59d3c6f36346012b23fc461a/bt2_idx.cpp",
+    "inputs": {
+      "db": "{tmp}/index",
+      "unpaired_reads": [
+        "reads.fq"
+      ]
+    },
+    "make": {
+      "index/bacteria.1.cf": "x",
+      "index/viral.1.cf": "x"
+    },
+    "refuses": "bacteria"
+  },
+  {
+    "finding": "N1015",
+    "node": "centrifuge",
+    "why": "A folder without an index was passed on to the tool.",
+    "source": "https://github.com/DaehwanKimLab/centrifuge/blob/77115a711a17ad3d59d3c6f36346012b23fc461a/bt2_idx.cpp",
+    "inputs": {
+      "db": "{tmp}/empty",
+      "unpaired_reads": [
+        "reads.fq"
+      ]
+    },
+    "make": {
+      "empty/readme.txt": "x"
+    },
+    "refuses": "empty"
+  },
+  {
+    "finding": "N1014",
+    "node": "centrifuge",
+    "why": "The packaged Centrifuge does not know the option for SRA accessions.",
+    "source": "https://github.com/DaehwanKimLab/centrifuge/blob/77115a711a17ad3d59d3c6f36346012b23fc461a/Makefile",
+    "inputs": {
+      "db": "/db/index",
+      "sra": "SRR353653"
+    },
+    "refuses": "SRA Download"
+  },
+  {
+    "finding": "N1016",
+    "node": "centrifuge",
+    "why": "A summed hit length below 50 was passed to a tool that refuses it.",
+    "source": "https://github.com/DaehwanKimLab/centrifuge/blob/77115a711a17ad3d59d3c6f36346012b23fc461a/centrifuge.cpp",
+    "inputs": {
+      "db": "/db/index",
+      "unpaired_reads": [
+        "reads.fq"
+      ],
+      "min_totallen": 10
+    },
+    "refuses": "min_totallen"
+  },
+  {
+    "finding": "N1017",
+    "node": "centrifuge",
+    "why": "A column the tool offers was refused.",
+    "source": "https://github.com/DaehwanKimLab/centrifuge/blob/77115a711a17ad3d59d3c6f36346012b23fc461a/centrifuge.cpp",
+    "inputs": {
+      "db": "/db/index",
+      "unpaired_reads": [
+        "reads.fq"
+      ],
+      "tab_fmt_cols": "readID,taxName,taxRank,readSeq"
+    },
+    "has": [
+      "--tab-fmt-cols readID,taxName,taxRank,readSeq"
+    ]
+  },
+  {
+    "finding": "N1037",
+    "node": "metaboanalyst_stats",
+    "why": "The first R call failed because its picture resolution has no usable default.",
+    "source": "https://github.com/xia-lab/MetaboAnalystR/blob/89dd939c7a5c6bb1b87a241c332e89a378048cd3/R/general_data_utils.R",
+    "inputs": {
+      "data_table": "table.csv"
+    },
+    "has": [
+      "default.dpi = 72"
+    ]
+  },
+  {
+    "finding": "N1039",
+    "node": "metaboanalyst_stats",
+    "why": "Normalisation by a reference feature was offered without a feature to name.",
+    "source": "https://github.com/xia-lab/MetaboAnalystR/blob/89dd939c7a5c6bb1b87a241c332e89a378048cd3/R/general_norm_utils.R",
+    "inputs": {
+      "data_table": "table.csv",
+      "row_norm": "CompNorm"
+    },
+    "refuses": "CompNorm"
+  },
+  {
+    "finding": "N1039",
+    "node": "metaboanalyst_stats",
+    "why": "Sample-specific normalisation divided every sample by 1.",
+    "source": "https://github.com/xia-lab/MetaboAnalystR/blob/89dd939c7a5c6bb1b87a241c332e89a378048cd3/R/general_norm_utils.R",
+    "inputs": {
+      "data_table": "table.csv",
+      "row_norm": "SpecNorm"
+    },
+    "refuses": "SpecNorm"
+  },
+  {
+    "finding": "N1041",
+    "node": "msdial_processing",
+    "why": "The .NET Core program was started through Mono, which does not run it.",
+    "source": "https://github.com/systemsomicslab/MsdialWorkbench/blob/dd3a03f6fca266978211eb96aef4332744819568/MsdialConsoleAppCore/MsdialConsoleAppCore.csproj",
+    "inputs": {
+      "msdial_executable": "/tools/MsdialConsoleApp",
+      "input_dir": "/inputs",
+      "parameter_file": "/p/method.txt"
+    },
+    "has": [
+      "/tools/MsdialConsoleApp"
+    ],
+    "lacks": [
+      "mono"
+    ]
+  },
+  {
+    "finding": "N1042",
+    "node": "msdial_processing",
+    "why": "A target m/z was passed to an analysis type that ignores it.",
+    "source": "https://github.com/systemsomicslab/MsdialWorkbench/blob/dd3a03f6fca266978211eb96aef4332744819568/MsdialConsoleAppCore/Process/MainProcess.cs",
+    "inputs": {
+      "msdial_executable": "/tools/MsdialConsoleApp",
+      "input_dir": "/inputs",
+      "parameter_file": "/p/method.txt",
+      "analysis_type": "gcms",
+      "target_mz": 500.0
+    },
+    "refuses": "target_mz"
+  },
+  {
+    "finding": "N1035",
+    "node": "sirius_formula_id",
+    "why": "Structure search was asked for without the fingerprint step that leads to it.",
+    "source": "https://github.com/sirius-ms/sirius/blob/03af898a944ada6527bbbabd8f85e2e00c6c4d5b/sirius_cli/src/main/java/de/unijena/bioinf/ms/frontend/subtools/fingerprint/FingerprintOptions.java",
+    "inputs": {
+      "spectra_file": "input.ms",
+      "run_structure": true
+    },
+    "has": [
+      "zodiac\nfingerprint\nstructure"
+    ]
+  },
+  {
+    "finding": "N1035",
+    "node": "sirius_formula_id",
+    "why": "Compound classes were asked for without the fingerprint step that leads to them.",
+    "source": "https://github.com/sirius-ms/sirius/blob/03af898a944ada6527bbbabd8f85e2e00c6c4d5b/sirius_cli/src/main/java/de/unijena/bioinf/ms/frontend/subtools/fingerprint/FingerprintOptions.java",
+    "inputs": {
+      "spectra_file": "input.ms",
+      "run_canopus": true,
+      "run_zodiac": false
+    },
+    "has": [
+      "fingerprint\ncanopus"
+    ]
+  },
+  {
+    "finding": "N1035",
+    "node": "sirius_formula_id",
+    "why": "The fingerprint step is named once when both follow it.",
+    "source": "https://github.com/sirius-ms/sirius/blob/03af898a944ada6527bbbabd8f85e2e00c6c4d5b/sirius_cli/src/main/java/de/unijena/bioinf/ms/frontend/subtools/fingerprint/FingerprintOptions.java",
+    "inputs": {
+      "spectra_file": "input.ms",
+      "run_structure": true,
+      "run_canopus": true
+    },
+    "has": [
+      "zodiac\nfingerprint\nstructure\ncanopus"
+    ]
+  }
+]

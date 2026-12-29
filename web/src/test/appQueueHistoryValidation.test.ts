@@ -1,106 +1,97 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
-import ts from 'typescript';
+import { renderHook, waitFor } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CONSOLE_START_RUNS, useRunQueueBootstrap } from '../features/runs/useRunQueueBootstrap';
+import { setLanguage } from '../i18n';
+import { flushLogs, logsAtom, setLogs, storedLogRunsAtom } from '../state/logs';
+import { getRuns, setRuns } from '../state/runs';
 
-function appCallback(name: string, bindings: Record<string, unknown>): (run: unknown) => Promise<void> {
-  const source = readFileSync(resolve(__dirname, '../App.tsx'), 'utf8');
-  const app = ts.createSourceFile('App.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  let callback: ts.Expression | undefined;
-  function visit(node: ts.Node) {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name
-      && node.initializer && ts.isCallExpression(node.initializer)) callback = node.initializer.arguments[0];
-    ts.forEachChild(node, visit);
-  }
-  visit(app);
-  if (!callback) throw new Error(`Missing production callback ${name}`);
-  const script = ts.transpileModule(`const callback = ${callback.getText(app)};`, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-  }).outputText;
-  return new Function(...Object.keys(bindings), `${script}\nreturn callback;`)(...Object.values(bindings));
+const mocks = vi.hoisted(() => ({ apiGet: vi.fn() }));
+vi.mock('../api/client', async importOriginal => ({
+  ...await importOriginal<typeof import('../api/client')>(),
+  apiGet: mocks.apiGet,
+}));
+
+const store = getDefaultStore();
+const record = (run_id: string, status: string, patch: Record<string, unknown> = {}) => ({
+  run_id, status, node_statuses: [], execution_plan: [], previews: {}, artifacts: {}, ...patch,
+});
+
+function respond(routes: Record<string, unknown>) {
+  mocks.apiGet.mockImplementation(async (path: string) => {
+    if (!(path in routes)) throw new Error(`unexpected ${path}`);
+    const value = routes[path];
+    if (value instanceof Error) throw value;
+    return value;
+  });
 }
 
-describe('App queue and history API validation', () => {
-  it('validates startup queue and history payloads before mapping run records', () => {
-    const appSource = readFileSync(resolve(__dirname, '../App.tsx'), 'utf8');
+const paths = () => mocks.apiGet.mock.calls.map(([path]) => path as string);
 
-    expect(appSource).toContain("import { safeValidateHostStatus, safeValidateRunsList } from './api/validators';");
-    expect(appSource).toContain('const validatedQueue = queueData ? safeValidateRunsList(queueData) : null;');
-    expect(appSource).toContain('const validatedHistory = historyData ? safeValidateRunsList(historyData) : null;');
-    expect(appSource).toContain('const queueRuns = validatedQueue?.ok ? validatedQueue.value : [];');
-    expect(appSource).toContain('const historyRuns = validatedHistory?.ok ? validatedHistory.value : [];');
-  });
+beforeEach(async () => {
+  await setLanguage('en');
+  mocks.apiGet.mockReset();
+});
 
-  it('logs user-triggered queue and history action failures with stable scopes', () => {
-    const appSource = readFileSync(resolve(__dirname, '../App.tsx'), 'utf8');
+afterEach(() => {
+  setRuns([]);
+  setLogs([]);
+  store.set(storedLogRunsAtom, []);
+});
 
-    const expectedScopes = [
-      'app.queue.cancel',
-      'app.run.loadWorkflow',
-      'app.run.retry',
-      'app.queue.reorder',
-      'app.queue.clear',
-      'app.history.clear',
-      'app.history.delete',
-      'app.template.save',
-    ];
-
-    for (const scope of expectedScopes) {
-      expect(appSource).toContain(`logError('${scope}', err);`);
-    }
-  });
-
-  it('cancels cloud runs through the website while preserving local queue cancellation', () => {
-    const appSource = readFileSync(resolve(__dirname, '../App.tsx'), 'utf8');
-
-    const websiteImports = appSource.match(/import\s+\{([^}]+)\}\s+from\s+['"]\.\/api\/website['"]/)?.[1]
-      .split(',').map(value => value.trim().replace(/^type\s+/, ''));
-    expect(websiteImports).toEqual(expect.arrayContaining([
-      'cancelCloudRun', 'getCloudRun', 'getCloudCredits', 'CloudRunInputs',
-    ]));
-    expect(appSource).toContain('if (run.options?.cloud === true)');
-    expect(appSource).toContain('await cancelCloudRun(run.run_id);');
-    expect(appSource).toContain(
-      'await apiPost(`/api/queue/${encodeURIComponent(run.run_id)}/cancel`);',
-    );
-  });
-
-  it.each(['handleLoadRunWorkflow', 'handleRetryRun'])('%s does not claim success or adopt a run after a failed/stale opener', async name => {
-    const openCloudWorkflow = vi.fn().mockResolvedValue(false);
-    const pollCloudRun = vi.fn();
-    const toast = { success: vi.fn(), info: vi.fn(), error: vi.fn() };
-    const logError = vi.fn();
-    const apiPost = vi.fn();
-    const callback = appCallback(name, { openCloudWorkflow, pollCloudRun, toast, logError, apiPost,
-      consoleActionCopy: { error: { noRunWorkflowSnapshot: 'No workflow', couldNotLoadWorkflow: 'Could not load', couldNotRetryRun: 'Could not retry' } },
-      t: (key: string) => key,
+describe('the finished runs of the local engine at start', () => {
+  it('are listed after what a snapshot put there, and only the end of the newest log is read', async () => {
+    setRuns([{ run_id: 'active', status: 'running', workflow_name: 'Calc', node_statuses: [], node_outputs: {}, execution_plan: [], previews: {}, artifacts: {} }]);
+    respond({
+      '/api/history': { history: [
+        record('waited', 'cancelled', { started_at: null, finished_at: 1_763_632_900 }),
+        record('done', 'completed', { workflow_name: 'Calc', started_at: 1_763_632_800 }),
+        record('older', 'completed', { started_at: 1_763_632_700 }),
+      ] },
+      '/api/runs/done/logs?tail=200': { finished_at: 'x', logs: [{ message: 'finished' }, { node_id: 'math', level: 'warn', message: 'slow disk', timestamp: '2026-11-20T10:00:00Z' }] },
     });
-    await callback({ run_id: 'run', workflow_id: 'saved', workflow_name: 'Synthetic draft', options: { cloud: true } });
-    expect(openCloudWorkflow).toHaveBeenCalledExactlyOnceWith('saved');
-    expect(pollCloudRun).not.toHaveBeenCalled();
-    expect(toast.success).not.toHaveBeenCalled();
-    expect(toast.info).not.toHaveBeenCalled();
-    expect(toast.error).toHaveBeenCalledOnce();
-    expect(logError).toHaveBeenCalledOnce();
-    expect(apiPost).not.toHaveBeenCalled();
+
+    const view = renderHook(() => useRunQueueBootstrap(true));
+
+    await waitFor(() => { flushLogs(); expect(store.get(logsAtom)).toHaveLength(2); });
+    // The queue comes with the socket's snapshot; a run that never started has no log to ask for.
+    expect(paths()).toEqual(['/api/history', '/api/runs/done/logs?tail=200']);
+    expect(getRuns().map(run => [run.run_id, run.status, run.workflow_name])).toEqual([
+      ['active', 'running', 'Calc'], ['waited', 'cancelled', 'Untitled workflow'], ['done', 'completed', 'Calc'], ['older', 'completed', 'Untitled workflow'],
+    ]);
+    expect(store.get(logsAtom)).toEqual([
+      expect.objectContaining({ run_id: 'done', node_id: 'engine', level: 'info', message: 'finished' }),
+      expect.objectContaining({ run_id: 'done', node_id: 'math', level: 'warn', message: 'slow disk' }),
+    ]);
+    // The console offers the others, to be read when they are opened.
+    expect(store.get(storedLogRunsAtom)).toEqual(['done', 'older']);
+    view.unmount();
   });
 
-  it.each(['handleLoadRunWorkflow', 'handleRetryRun'])('%s preserves read-only monitoring and feedback after an actual open', async name => {
-    const openCloudWorkflow = vi.fn().mockResolvedValue(true);
-    const pollCloudRun = vi.fn();
-    const toast = { success: vi.fn(), info: vi.fn(), error: vi.fn() };
-    const logError = vi.fn();
-    const apiPost = vi.fn();
-    const callback = appCallback(name, { openCloudWorkflow, pollCloudRun, toast, logError, apiPost,
-      consoleActionCopy: { error: {}, toast: { workflowLoadedFromRun: 'Loaded' } },
-      t: (key: string) => key,
+  it(`offers the logs of the ${CONSOLE_START_RUNS} newest runs only`, async () => {
+    const history = Array.from({ length: CONSOLE_START_RUNS + 5 }, (_, index) => record(`run-${index}`, 'completed', { started_at: 1_763_632_800 - index }));
+    respond({ '/api/history': { history }, '/api/runs/run-0/logs?tail=200': { logs: [] } });
+    const view = renderHook(() => useRunQueueBootstrap(true));
+    await waitFor(() => expect(getRuns()).toHaveLength(CONSOLE_START_RUNS + 5));
+    expect(store.get(storedLogRunsAtom)).toHaveLength(CONSOLE_START_RUNS);
+    await waitFor(() => expect(paths()).toHaveLength(2));
+    view.unmount();
+  });
+
+  it('keep what could be read when a payload is unusable', async () => {
+    respond({
+      '/api/history': { history: [record('done', 'completed', { started_at: 1 }), { status: 'completed' }] },
+      '/api/runs/done/logs?tail=200': new Error('gone'),
     });
-    await callback({ run_id: 'run', workflow_id: 'saved', workflow_name: 'Synthetic draft', options: { cloud: true } });
-    expect(openCloudWorkflow).toHaveBeenCalledExactlyOnceWith('saved');
-    expect(pollCloudRun).toHaveBeenCalledOnce();
-    expect(name === 'handleLoadRunWorkflow' ? toast.success : toast.info).toHaveBeenCalledOnce();
-    expect(toast.error).not.toHaveBeenCalled();
-    expect(logError).not.toHaveBeenCalled();
-    expect(apiPost).not.toHaveBeenCalled();
+    const view = renderHook(() => useRunQueueBootstrap(true));
+    await waitFor(() => expect(getRuns().map(run => run.run_id)).toEqual(['done']));
+    view.unmount();
+  });
+
+  it('asks nothing where there is no local engine', async () => {
+    const view = renderHook(() => useRunQueueBootstrap(false));
+    await Promise.resolve();
+    expect(mocks.apiGet).not.toHaveBeenCalled();
+    view.unmount();
   });
 });

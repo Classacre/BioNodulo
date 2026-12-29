@@ -16,11 +16,13 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     String,
-    Text,
     create_engine,
     delete,
-    or_,
+    func,
+    inspect,
     select,
+    text,
+    update,
 )
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -46,6 +48,9 @@ class WorkflowShare:
     invited_by: str = ""
     invited_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     accepted_at: str | None = None
+    #: The role somebody gave this person by name, which outlasts a session.
+    #: None for one who only came by a link: that role ends with the session.
+    given_role: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -60,54 +65,18 @@ class WorkflowShare:
 
 
 @dataclass
-class CollabRoom:
-    """Represents an active collaboration room session."""
-
-    id: str = field(default_factory=lambda: str(uuid.uuid4()))
-    workflow_id: str = ""
-    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-    last_activity_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-    active_users: int = 0
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "workflow_id": self.workflow_id,
-            "created_at": self.created_at,
-            "last_activity_at": self.last_activity_at,
-            "active_users": self.active_users,
-        }
-
-
-@dataclass
-class CollabAuditLogEntry:
-    """Represents a single audit log entry for compliance tracking."""
-
-    id: str = field(default_factory=lambda: str(uuid.uuid4()))
-    workflow_id: str = ""
-    user_id: str = ""
-    action: str = ""
-    target_type: str | None = None
-    target_id: str | None = None
-    payload: dict[str, Any] = field(default_factory=dict)
-    performed_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "workflow_id": self.workflow_id,
-            "user_id": self.user_id,
-            "action": self.action,
-            "target_type": self.target_type,
-            "target_id": self.target_id,
-            "payload": self.payload,
-            "performed_at": self.performed_at,
-        }
-
-
-@dataclass
 class WorkflowVersion:
-    """Represents a saved snapshot of a workflow document state."""
+    """A state a workflow had, of a shared session or of a workflow kept on this computer.
+
+    ``snapshot`` is the workflow document, or the flat maps of a room
+    (``bionodulo.workflow.versions.document_of`` reads both). ``created_at`` is
+    when the workflow was like this, ``kept_at`` when the version was made.
+    ``user_id`` is who made it in a shared session; a version made by the editor
+    of this computer has none, and is its host's alone (``in_session``).
+    ``session_id`` is the session it was made in, which is all that people other
+    than the host see. ``before_others`` is a state this computer's editor kept
+    because somebody else in the session took steps or links away.
+    """
 
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     workflow_id: str = ""
@@ -119,6 +88,13 @@ class WorkflowVersion:
     node_count: int = 0
     edge_count: int = 0
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    kept_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    session_id: str | None = None
+    before_others: bool = False
+
+    @property
+    def in_session(self) -> bool:
+        return bool(self.user_id)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -130,35 +106,6 @@ class WorkflowVersion:
             "auto_save": self.auto_save,
             "node_count": self.node_count,
             "edge_count": self.edge_count,
-            "created_at": self.created_at,
-        }
-
-
-@dataclass
-class WorkflowTemplate:
-    """Represents a shareable workflow template."""
-
-    id: str = field(default_factory=lambda: str(uuid.uuid4()))
-    workflow_id: str = ""
-    user_id: str = ""
-    title: str = ""
-    description: str = ""
-    tags: str = ""
-    snapshot: dict[str, Any] | bytes = field(default_factory=dict)
-    is_public: bool = False
-    fork_count: int = 0
-    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "workflow_id": self.workflow_id,
-            "user_id": self.user_id,
-            "title": self.title,
-            "description": self.description,
-            "tags": self.tags,
-            "is_public": self.is_public,
-            "fork_count": self.fork_count,
             "created_at": self.created_at,
         }
 
@@ -187,30 +134,7 @@ class WorkflowShareRow(Base):
     invited_by: Mapped[str | None] = mapped_column(String)
     invited_at: Mapped[str] = mapped_column(String, nullable=False)
     accepted_at: Mapped[str | None] = mapped_column(String)
-
-
-class CollabRoomRow(Base):
-    __tablename__ = "collab_rooms"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    workflow_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)
-    created_at: Mapped[str] = mapped_column(String, nullable=False)
-    last_activity_at: Mapped[str] = mapped_column(String, nullable=False)
-    active_users: Mapped[int] = mapped_column(Integer, default=0)
-
-
-class CollabAuditLogRow(Base):
-    __tablename__ = "collab_audit_log"
-    __table_args__ = (Index("idx_audit_workflow", "workflow_id"),)
-
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    workflow_id: Mapped[str] = mapped_column(String, nullable=False)
-    user_id: Mapped[str] = mapped_column(String, nullable=False)
-    action: Mapped[str] = mapped_column(String, nullable=False)
-    target_type: Mapped[str | None] = mapped_column(String)
-    target_id: Mapped[str | None] = mapped_column(String)
-    payload: Mapped[str | None] = mapped_column(Text)
-    performed_at: Mapped[str] = mapped_column(String, nullable=False)
+    given_role: Mapped[str | None] = mapped_column(String)
 
 
 class WorkflowVersionRow(Base):
@@ -230,22 +154,20 @@ class WorkflowVersionRow(Base):
     node_count: Mapped[int] = mapped_column(Integer, default=0)
     edge_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[str] = mapped_column(String, nullable=False)
+    # Empty in a version from before the column: such a version was made at created_at.
+    kept_at: Mapped[str | None] = mapped_column(String)
+    # Empty also in a version from before the column: no session shows it.
+    session_id: Mapped[str | None] = mapped_column(String)
+    before_others: Mapped[bool | None] = mapped_column(Boolean)
 
 
-class WorkflowTemplateRow(Base):
-    __tablename__ = "workflow_templates"
-    __table_args__ = (Index("idx_templates_public", "is_public"),)
-
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    workflow_id: Mapped[str | None] = mapped_column(String)
-    user_id: Mapped[str] = mapped_column(String, nullable=False)
-    title: Mapped[str] = mapped_column(String, nullable=False)
-    description: Mapped[str | None] = mapped_column(Text)
-    tags: Mapped[str | None] = mapped_column(Text)
-    snapshot: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
-    is_public: Mapped[bool] = mapped_column(Boolean, default=False)
-    fork_count: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[str] = mapped_column(String, nullable=False)
+# Columns that came later, with what fills them in the rows a store has already.
+# Whether a role came from a link was not noted, so an older one counts as such;
+# the owner of a workflow never came by one.
+_LATER_COLUMNS: dict[str, dict[str, str]] = {
+    "workflow_versions": {"kept_at": "", "session_id": "", "before_others": ""},
+    "workflow_shares": {"given_role": "UPDATE workflow_shares SET given_role = role WHERE role = 'owner'"},
+}
 
 
 # ---------------------------------------------------------------------------
@@ -256,9 +178,9 @@ class WorkflowTemplateRow(Base):
 class CollabStore:
     """Store collaboration metadata through SQLAlchemy.
 
-    SQLite remains the default deployment backend, but raw SQL has been
-    replaced with a proper ORM/session boundary so the schema can be managed by
-    Alembic and evolved without duplicating query strings around the codebase.
+    SQLite is the deployment backend. The schema is created with
+    ``Base.metadata.create_all`` on open; there are no migrations, so new
+    columns on existing tables need an explicit upgrade step.
     """
 
     def __init__(self, db_path: Path | str = ":memory:") -> None:
@@ -270,6 +192,20 @@ class CollabStore:
             future=True,
         )
         Base.metadata.create_all(self.engine)
+        self._add_later_columns()
+
+    def _add_later_columns(self) -> None:
+        """Give an older store the columns it lacks. What its rows held stays as it is."""
+        for table, later in _LATER_COLUMNS.items():
+            there = {column["name"] for column in inspect(self.engine).get_columns(table)}
+            for name, fill in later.items():
+                if name in there:
+                    continue
+                kind = Base.metadata.tables[table].columns[name].type.compile(self.engine.dialect)
+                with self.engine.begin() as connection:
+                    connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind}"))
+                    if fill:
+                        connection.execute(text(fill))
 
     @staticmethod
     def _create_engine(db_path: str) -> Engine:
@@ -314,6 +250,7 @@ class CollabStore:
             row.invited_by = share.invited_by
             row.invited_at = share.invited_at
             row.accepted_at = share.accepted_at
+            row.given_role = share.given_role
             session.commit()
         return share
 
@@ -323,13 +260,6 @@ class CollabStore:
                 select(WorkflowShareRow).where(WorkflowShareRow.workflow_id == workflow_id)
             ).all()
             return [self._row_to_share(row) for row in rows]
-
-    def list_workflow_ids_for_user(self, user_id: str) -> list[str]:
-        with self._session() as session:
-            rows = session.scalars(
-                select(WorkflowShareRow.workflow_id).where(WorkflowShareRow.user_id == user_id)
-            ).all()
-            return [str(workflow_id) for workflow_id in rows]
 
     def get_share(self, share_id: str) -> WorkflowShare | None:
         with self._session() as session:
@@ -354,73 +284,6 @@ class CollabStore:
                 )
             )
 
-    # ------------------------------------------------------------------
-    # Collab rooms
-    # ------------------------------------------------------------------
-
-    def upsert_room(self, room: CollabRoom) -> CollabRoom:
-        with self._session() as session:
-            row = session.scalar(
-                select(CollabRoomRow).where(CollabRoomRow.workflow_id == room.workflow_id)
-            )
-            if row is None:
-                row = CollabRoomRow(
-                    id=room.id,
-                    workflow_id=room.workflow_id,
-                    created_at=room.created_at,
-                )
-                session.add(row)
-            row.last_activity_at = room.last_activity_at
-            row.active_users = room.active_users
-            session.commit()
-        return room
-
-    def get_room(self, workflow_id: str) -> CollabRoom | None:
-        with self._session() as session:
-            row = session.scalar(
-                select(CollabRoomRow).where(CollabRoomRow.workflow_id == workflow_id)
-            )
-            return self._row_to_room(row) if row else None
-
-    def delete_room(self, workflow_id: str) -> bool:
-        with self._session() as session:
-            result = session.execute(
-                delete(CollabRoomRow).where(CollabRoomRow.workflow_id == workflow_id)
-            )
-            session.commit()
-            return (result.rowcount or 0) > 0
-
-    # ------------------------------------------------------------------
-    # Audit log
-    # ------------------------------------------------------------------
-
-    def add_audit_entry(self, entry: CollabAuditLogEntry) -> CollabAuditLogEntry:
-        with self._session() as session:
-            session.add(
-                CollabAuditLogRow(
-                    id=entry.id,
-                    workflow_id=entry.workflow_id,
-                    user_id=entry.user_id,
-                    action=entry.action,
-                    target_type=entry.target_type,
-                    target_id=entry.target_id,
-                    payload=json.dumps(entry.payload),
-                    performed_at=entry.performed_at,
-                )
-            )
-            session.commit()
-        return entry
-
-    def list_audit_entries(self, workflow_id: str, limit: int = 100) -> list[CollabAuditLogEntry]:
-        with self._session() as session:
-            rows = session.scalars(
-                select(CollabAuditLogRow)
-                .where(CollabAuditLogRow.workflow_id == workflow_id)
-                .order_by(CollabAuditLogRow.performed_at.desc())
-                .limit(limit)
-            ).all()
-            return [self._row_to_audit(row) for row in rows]
-
     # ---- Versions ----
 
     def add_version(self, version: WorkflowVersion) -> WorkflowVersion:
@@ -441,6 +304,9 @@ class CollabStore:
                     node_count=version.node_count,
                     edge_count=version.edge_count,
                     created_at=version.created_at,
+                    kept_at=version.kept_at,
+                    session_id=version.session_id,
+                    before_others=version.before_others,
                 )
             )
             session.commit()
@@ -451,15 +317,20 @@ class CollabStore:
             row = session.get(WorkflowVersionRow, version_id)
             return self._row_to_version(row) if row else None
 
-    def list_versions(self, workflow_id: str, limit: int = 50) -> list[WorkflowVersion]:
+    def list_versions(self, workflow_id: str, limit: int = 200, *, of_session: str | None = None) -> list[WorkflowVersion]:
+        """The versions of a workflow, newest first, without their snapshots; all, or only those made in one session."""
+        shown = [WorkflowVersionRow.workflow_id == workflow_id]
+        if of_session is not None:
+            shown += [self._made(True), WorkflowVersionRow.session_id == of_session]
+        listed = [column for column in WorkflowVersionRow.__table__.columns if column.name != "snapshot"]
         with self._session() as session:
-            rows = session.scalars(
-                select(WorkflowVersionRow)
-                .where(WorkflowVersionRow.workflow_id == workflow_id)
-                .order_by(WorkflowVersionRow.created_at.desc())
+            rows = session.execute(
+                select(*listed)
+                .where(*shown)
+                .order_by(WorkflowVersionRow.created_at.desc(), WorkflowVersionRow.kept_at.desc())
                 .limit(limit)
             ).all()
-            return [self._row_to_version(row) for row in rows]
+            return [self._row_to_version(row, snapshot={}) for row in rows]
 
     def delete_version(self, version_id: str) -> bool:
         with self._session() as session:
@@ -469,81 +340,63 @@ class CollabStore:
             session.commit()
             return (result.rowcount or 0) > 0
 
-    # ---- Templates ----
-
-    def add_template(self, template: WorkflowTemplate) -> WorkflowTemplate:
+    def delete_versions_of(self, workflow_id: str) -> None:
         with self._session() as session:
-            session.add(
-                WorkflowTemplateRow(
-                    id=template.id,
-                    workflow_id=template.workflow_id,
-                    user_id=template.user_id,
-                    title=template.title,
-                    description=template.description,
-                    tags=template.tags,
-                    snapshot=self._encode_snapshot(template.snapshot),
-                    is_public=template.is_public,
-                    fork_count=template.fork_count,
-                    created_at=template.created_at,
+            session.execute(delete(WorkflowVersionRow).where(WorkflowVersionRow.workflow_id == workflow_id))
+            session.commit()
+
+    def rename_version(self, version_id: str, name: str) -> None:
+        with self._session() as session:
+            session.execute(update(WorkflowVersionRow).where(WorkflowVersionRow.id == version_id).values(name=name))
+            session.commit()
+
+    def count_named_versions(self, workflow_id: str) -> int:
+        with self._session() as session:
+            return session.scalar(
+                select(func.count()).select_from(WorkflowVersionRow).where(
+                    WorkflowVersionRow.workflow_id == workflow_id,
+                    WorkflowVersionRow.name.is_not(None),
                 )
+            ) or 0
+
+    @staticmethod
+    def _made(in_session: bool) -> Any:
+        return WorkflowVersionRow.user_id != "" if in_session else WorkflowVersionRow.user_id == ""
+
+    @staticmethod
+    def _kept_before_others(before_others: bool) -> Any:
+        return func.coalesce(WorkflowVersionRow.before_others, False).is_(before_others)
+
+    def last_version_kept_at(self, workflow_id: str) -> str | None:
+        """When this computer's editor made its newest version of a workflow; None when it has made none."""
+        with self._session() as session:
+            return session.scalar(
+                select(func.max(func.coalesce(WorkflowVersionRow.kept_at, WorkflowVersionRow.created_at)))
+                .where(WorkflowVersionRow.workflow_id == workflow_id, self._made(False))
+            )
+
+    def drop_unnamed_versions(self, workflow_id: str, keep: int, *, like: WorkflowVersion) -> None:
+        """Delete the versions nobody gave a name but the ``keep`` that were made last, of the kind of ``like``.
+
+        Three kinds are counted apart, so that no guest can push out the host's:
+        those made in sessions, those this computer's editor kept by itself, and
+        those it kept because somebody else took steps or links away.
+        """
+        unnamed = (
+            WorkflowVersionRow.workflow_id == workflow_id, WorkflowVersionRow.name.is_(None),
+            self._made(like.in_session), self._kept_before_others(like.before_others),
+        )
+        newest = (
+            select(WorkflowVersionRow.id).where(*unnamed)
+            .order_by(func.coalesce(WorkflowVersionRow.kept_at, WorkflowVersionRow.created_at).desc())
+            .limit(keep)
+        )
+        with self._session() as session:
+            session.execute(
+                delete(WorkflowVersionRow).where(*unnamed, WorkflowVersionRow.id.not_in(newest))
+                .execution_options(synchronize_session=False)
             )
             session.commit()
-        return template
-
-    def get_template(self, template_id: str) -> WorkflowTemplate | None:
-        with self._session() as session:
-            row = session.get(WorkflowTemplateRow, template_id)
-            return self._row_to_template(row) if row else None
-
-    def list_public_templates(
-        self,
-        search: str | None = None,
-        tags: str | None = None,
-        limit: int = 50,
-        offset: int = 0,
-    ) -> list[WorkflowTemplate]:
-        with self._session() as session:
-            stmt = select(WorkflowTemplateRow).where(WorkflowTemplateRow.is_public.is_(True))
-            if search:
-                like = f"%{search}%"
-                stmt = stmt.where(
-                    or_(
-                        WorkflowTemplateRow.title.like(like),
-                        WorkflowTemplateRow.description.like(like),
-                    )
-                )
-            if tags:
-                stmt = stmt.where(WorkflowTemplateRow.tags.like(f"%{tags}%"))
-            rows = session.scalars(
-                stmt.order_by(WorkflowTemplateRow.created_at.desc()).limit(limit).offset(offset)
-            ).all()
-            return [self._row_to_template(row) for row in rows]
-
-    def list_user_templates(self, user_id: str, limit: int = 50) -> list[WorkflowTemplate]:
-        with self._session() as session:
-            rows = session.scalars(
-                select(WorkflowTemplateRow)
-                .where(WorkflowTemplateRow.user_id == user_id)
-                .order_by(WorkflowTemplateRow.created_at.desc())
-                .limit(limit)
-            ).all()
-            return [self._row_to_template(row) for row in rows]
-
-    def delete_template(self, template_id: str, user_id: str | None = None) -> bool:
-        with self._session() as session:
-            stmt = delete(WorkflowTemplateRow).where(WorkflowTemplateRow.id == template_id)
-            if user_id is not None:
-                stmt = stmt.where(WorkflowTemplateRow.user_id == user_id)
-            result = session.execute(stmt)
-            session.commit()
-            return (result.rowcount or 0) > 0
-
-    def increment_template_forks(self, template_id: str) -> None:
-        with self._session() as session:
-            row = session.get(WorkflowTemplateRow, template_id)
-            if row is not None:
-                row.fork_count = (row.fork_count or 0) + 1
-                session.commit()
 
     @staticmethod
     def _row_to_share(row: WorkflowShareRow) -> WorkflowShare:
@@ -555,33 +408,7 @@ class CollabStore:
             invited_by=row.invited_by or "",
             invited_at=row.invited_at,
             accepted_at=row.accepted_at,
-        )
-
-    @staticmethod
-    def _row_to_room(row: CollabRoomRow) -> CollabRoom:
-        return CollabRoom(
-            id=row.id,
-            workflow_id=row.workflow_id,
-            created_at=row.created_at,
-            last_activity_at=row.last_activity_at,
-            active_users=row.active_users or 0,
-        )
-
-    @staticmethod
-    def _row_to_audit(row: CollabAuditLogRow) -> CollabAuditLogEntry:
-        try:
-            payload = json.loads(row.payload or "{}")
-        except json.JSONDecodeError:
-            payload = {}
-        return CollabAuditLogEntry(
-            id=row.id,
-            workflow_id=row.workflow_id,
-            user_id=row.user_id,
-            action=row.action,
-            target_type=row.target_type,
-            target_id=row.target_id,
-            payload=payload,
-            performed_at=row.performed_at,
+            given_role=row.given_role,
         )
 
     @staticmethod
@@ -610,32 +437,21 @@ class CollabStore:
             return snapshot
         return {}
 
-    def _row_to_version(self, row: WorkflowVersionRow) -> WorkflowVersion:
+    def _row_to_version(self, row: Any, snapshot: dict[str, Any] | None = None) -> WorkflowVersion:
         return WorkflowVersion(
             id=row.id,
             workflow_id=row.workflow_id,
             user_id=row.user_id,
             user_name=row.user_name or "",
-            snapshot=self._decode_snapshot(row.snapshot),
+            snapshot=self._decode_snapshot(row.snapshot) if snapshot is None else snapshot,
             name=row.name,
             auto_save=bool(row.auto_save),
             node_count=row.node_count or 0,
             edge_count=row.edge_count or 0,
             created_at=row.created_at,
-        )
-
-    def _row_to_template(self, row: WorkflowTemplateRow) -> WorkflowTemplate:
-        return WorkflowTemplate(
-            id=row.id,
-            workflow_id=row.workflow_id or "",
-            user_id=row.user_id,
-            title=row.title,
-            description=row.description or "",
-            tags=row.tags or "",
-            snapshot=self._decode_snapshot(row.snapshot),
-            is_public=bool(row.is_public),
-            fork_count=row.fork_count or 0,
-            created_at=row.created_at,
+            kept_at=row.kept_at or row.created_at,
+            session_id=row.session_id,
+            before_others=bool(row.before_others),
         )
 
     def close(self) -> None:

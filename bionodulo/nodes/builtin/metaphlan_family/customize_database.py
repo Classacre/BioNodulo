@@ -2,11 +2,14 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
+from bionodulo.nodes.table_columns import UnpacksTablesNode
 
-class CustomizeMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
+class CustomizeMetaPhlAnDatabaseNode(UnpacksTablesNode, ToolsIUCCommandContract):
     """Customize marker sequences and metadata for a MetaPhlAn database."""
 
     NODE_ID = "customize_metaphlan_database"
@@ -26,6 +29,16 @@ class CustomizeMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
     RETURN_TYPES = ("FASTA", "JSON")
     RETURN_NAMES = ("out_fasta", "out_json")
     REQUIRED_EXECUTABLES = ["python", "seqtk"]
+    # add_marker joins both FASTA files with `cat`, which takes a packed one for
+    # text: the new marker would be the packed bytes and the step would be green.
+    ONLY_UNPACKED = ("marker_sequences", "new_marker_sequences")
+    READER = "cat"
+
+    @classmethod
+    def takes_for_text(cls, name: str, inputs: dict[str, Any]) -> bool:
+        """Only the add-marker operation hands these files to `cat`; the others use seqtk, which reads a packed FASTA."""
+        return cls._operation(inputs) == "add_marker"
+
     DOCUMENTATION_URL = "https://github.com/biobakery/MetaPhlAn"
     CITATION_DOIS = [METAPHLAN_DOI]
     CITATION_URLS = [f"{DOI_URL}{METAPHLAN_DOI}"]
@@ -87,7 +100,15 @@ class CustomizeMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
 
     @classmethod
     def _script(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("customizemetadata_script", "customizemetadata.py"))
+        script = helper_script(
+            cls.NODE_ID,
+            "customizemetadata.py",
+            given=inputs.get("customizemetadata_script"),
+            input_name="customizemetadata_script",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
+        return str(script)
 
     @classmethod
     def _operation(cls, inputs: dict[str, Any]) -> str:
@@ -96,8 +117,15 @@ class CustomizeMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
     @classmethod
     def _taxonomy_values(cls, inputs: dict[str, Any], key: str) -> list[str]:
         values = _as_list(inputs.get(key))
-        if not values and key == "genbank_accessions":
-            values = [""] * len(_as_list(inputs.get("genome_lengths")))
+        if key != "genbank_accessions":
+            return values
+        genomes = len(_as_list(inputs.get("genome_lengths")))
+        if not values:
+            return [""] * genomes
+        # A genome may have no GCA: its empty entry keeps the others in place.
+        given = inputs.get(key)
+        if isinstance(given, (list, tuple)) and len(given) == genomes:
+            return ["" if value is None else str(value) for value in given]
         return values
 
     @classmethod
@@ -190,6 +218,8 @@ class CustomizeMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
                     return "Add-marker taxonomy fields must have the same number of values as genome_lengths"
         elif not inputs.get("markers"):
             return "markers is required when removing or keeping markers"
+        elif "\n" in str(inputs["markers"]).strip():
+            return "markers takes the path of a file with one marker name per line, not the names themselves"
         return True
 
     @classmethod
@@ -233,7 +263,10 @@ class CustomizeMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
                 "marker_length": ("INT", {"default": 0, "min": 0, "description": "Length of the new marker"}),
                 "markers": (
                     "TEXT",
-                    {"default": "", "description": "Text or tabular file with one marker per line for remove/keep modes"},
+                    {
+                        "default": "",
+                        "description": "Path of a text or tabular file with one marker per line (not the names themselves)",
+                    },
                 ),
                 "genome_lengths": ("INT", {"default": [], "multiple": True, "description": taxonomy_description}),
                 "genbank_accessions": ("STRING", {"default": [], "multiple": True, "description": taxonomy_description}),
@@ -256,7 +289,10 @@ class CustomizeMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
                     "FILE",
                     {
                         "default": "customizemetadata.py",
-                        "description": "Path to MetaPhlAn customizemetadata.py used to edit marker metadata JSON",
+                        "description": (
+                            "Path to customizemetadata.py, a script of the Galaxy tools-iuc wrapper (not part of "
+                            "MetaPhlAn) that edits the marker metadata JSON: https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/metaphlan/customizemetadata.py"
+                        ),
                     },
                 ),
             },

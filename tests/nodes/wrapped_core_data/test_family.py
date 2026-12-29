@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 
 import pytest
@@ -83,7 +84,7 @@ def test_anndata_export_keeps_native_table_names_and_pinned_stack(tmp_path: Path
     command = family.AnnDataExportNode.render_command(
         {"input": "single cell.h5ad", "output": "/work/anndata_export"}
     )
-    assert "ad.read_h5ad('single cell.h5ad', backed='r')" in command
+    assert "ad.read_h5ad('single cell.h5ad')" in command
     assert "adata.write_csvs('.', sep=\"\\t\", skip_data=False)" in command
     assert family.AnnDataExportNode.PACKAGE_CONSTRAINTS == (
         "anndata=0.11.4",
@@ -98,14 +99,18 @@ def test_anndata_export_keeps_native_table_names_and_pinned_stack(tmp_path: Path
 
 
 def test_clustering_uses_pinned_newick_flag_and_native_filename(tmp_path: Path) -> None:
+    helper = tmp_path / "galaxy-tools" / "clustering_from_distmat.py"
+    helper.parent.mkdir()
+    helper.write_text("# helper\n", encoding="utf-8")
     assert family.ClusteringFromDistmatNode.render_command(
         {
             "distmat": "sample distances.tsv",
+            "script_path": str(helper),
             "output": "/work/clustering_from_distmat",
         }
     ) == (
         "mkdir -p /work/clustering_from_distmat && cd /work/clustering_from_distmat && "
-        "python clustering_from_distmat.py 'sample distances.tsv' result --method average --newick && "
+        f"python {shlex.quote(str(helper.resolve()))} 'sample distances.tsv' result --method average --newick && "
         "mv result.tree clustering_dendrogram.newick"
     )
     assert family.ClusteringFromDistmatNode.REQUIRED_CONDA_PACKAGES == ["python", "scipy", "pandas"]
@@ -126,7 +131,7 @@ def test_datamash_operation_revisions_and_shell_contracts_are_exact() -> None:
             "operations": [{"op_name": "mean", "op_column": 3}],
             "output": "/work/datamash_ops",
         }
-    ) == "datamash -t , --group 2 mean 3 < scores.csv > /work/datamash_ops/out_file.tsv"
+    ) == "datamash -t , --output-delimiter '\t' --group 2 mean 3 < scores.csv > /work/datamash_ops/out_file.tsv"
     assert family.DatamashTransposeNode.PACKAGE_CONSTRAINTS == (
         "datamash=1.9",
         "coreutils=9.5",
@@ -143,7 +148,7 @@ def test_typing_and_tabular_adapters_preserve_native_flags() -> None:
     ) == (
         "ln -s 'MRSA 0252.fna' 'MRSA 0252.fna' && "
         "ln -s Acetobacter.fna Acetobacter.fna && "
-        "mlst --nopath --threads ${GALAXY_SLOTS:-1} 'MRSA 0252.fna' Acetobacter.fna "
+        "mlst --nopath --threads 1 'MRSA 0252.fna' Acetobacter.fna "
         "> /work/mlst/report.tsv"
     )
     assert family.ColumnRemoveByHeaderNode.VALIDATE_INPUTS(

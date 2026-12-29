@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +11,10 @@ from bionodulo.nodes.builtin.metagenomics_family.adapter import (
     MetagenomicsCommandNode,
     path_value,
 )
+
+# A MetaPhlAn database index name, such as mpa_vJan21_TOY_CHOCOPhlAnSGB_202103.
+# It names files inside the database folder and bowtie2-build's arguments.
+_INDEX_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
 
 class MetaPhlAnBuildIndexNode(MetagenomicsCommandNode):
@@ -90,8 +96,10 @@ class MetaPhlAnBuildIndexNode(MetagenomicsCommandNode):
         validation = cls.VALIDATE_INPUTS(inputs)
         if validation is not True:
             raise ValueError(str(validation))
-        target = cls.output_dir(inputs) / "database"
-        source = Path(path_value(inputs["database"]))
+        target = shlex.quote(str(cls.output_dir(inputs) / "database"))
+        source = shlex.quote(str(Path(path_value(inputs["database"]))))
+        # Checked by VALIDATE_INPUTS: letters, digits, '.', '-' and '_', which
+        # no shell reads inside the double quotes below.
         index = str(inputs["index"]).strip()
         threads = int(inputs.get("threads", 4))
         # bunzip2 -k: the bundle ships the marker FASTA bzip2-compressed and
@@ -103,8 +111,8 @@ class MetaPhlAnBuildIndexNode(MetagenomicsCommandNode):
         # missing FASTA surfaces only as "Encountered internal Bowtie 2
         # exception (#1)", which says nothing about the real cause.
         return (
-            f'set -e; mkdir -p "{target}"; cp -rf "{source}"/. "{target}"/; '
-            f'cd "{target}"; '
+            f"set -e; mkdir -p {target}; cp -rf {source}/. {target}/; "
+            f"cd {target}; "
             f'for archive in *.fna.bz2; do '
             f'[ -e "$archive" ] || continue; '
             f'[ -e "${{archive%.bz2}}" ] || bunzip2 -k "$archive"; done; '
@@ -113,6 +121,19 @@ class MetaPhlAnBuildIndexNode(MetagenomicsCommandNode):
             f'bundle contains: $(ls)"; exit 1; fi; '
             f'bowtie2-build --large-index --threads {threads} "{index}_SGB.fna" "{index}"'
         )
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        index = str(inputs.get("index", "")).strip()
+        if not _INDEX_RE.fullmatch(index):
+            return (
+                "Input 'index' must be a database index name of letters, digits, '.', '-' and '_', "
+                f"not starting with '.' or '-', such as mpa_vJan21_TOY_CHOCOPhlAnSGB_202103; got {index!r}"
+            )
+        return True
 
     @classmethod
     def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:

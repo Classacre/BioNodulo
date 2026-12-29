@@ -8,3 +8,4 @@ class SwitchNode(_SwitchContract):
 
     NODE_ID = "switch"
     UPSTREAM_SYMBOL = "SwitchNode"
+    CACHE_VERSION = "1.0.0-cases"

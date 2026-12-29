@@ -157,9 +157,11 @@ async def test_text_encodings_are_validated_before_file_io(tmp_path: Path) -> No
     with pytest.raises(ValueError, match="Unknown text encoding: not-a-codec"):
         await WriteFileNode().run(
             content="sample",
-            file_path=str(tmp_path / "out.txt"),
+            file_path="out.txt",
             encoding="not-a-codec",
+            context=SimpleNamespace(node_dir=tmp_path),
         )
+    assert not (tmp_path / "write_file" / "out.txt").exists()
     with pytest.raises(ValueError, match="Unknown text encoding: not-a-codec"):
         await TypeCastNode().run(
             target_type="FILE_FROM_STRING",
@@ -216,9 +218,12 @@ def test_generated_output_names_cannot_escape_node_directories(tmp_path: Path) -
     assert cast_output.is_relative_to(tmp_path)
 
 
-def test_write_file_keeps_its_explicit_destination_contract(tmp_path: Path) -> None:
-    destination = tmp_path / "chosen" / "result.txt"
-    assert WriteFileNode.PLAN_OUTPUTS({"file_path": str(destination)}, tmp_path / "ignored") == [destination]
+def test_write_file_plans_its_destination_inside_its_step_folder(tmp_path: Path) -> None:
+    assert WriteFileNode.PLAN_OUTPUTS({"file_path": "chosen/result.txt"}, tmp_path) == [
+        tmp_path / "write_file" / "chosen" / "result.txt"
+    ]
+    with pytest.raises(ValueError, match="Input 'file_path'"):
+        WriteFileNode.PLAN_OUTPUTS({"file_path": str(tmp_path / "chosen" / "result.txt")}, tmp_path / "step")
 
 
 @pytest.mark.asyncio

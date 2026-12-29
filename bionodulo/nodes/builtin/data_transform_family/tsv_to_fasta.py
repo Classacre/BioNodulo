@@ -25,11 +25,12 @@ class TSVToFastaNode(PythonDataTransformNode):
 
     NODE_ID = "tsv_to_fasta"
     DISPLAY_NAME = "TSV to FASTA"
-    DESCRIPTION = "Convert a CSV/TSV table with explicit ID and sequence columns to FASTA."
+    DESCRIPTION = "Convert a CSV/TSV table with explicit ID and sequence columns to FASTA. Small letters stay small."
     SEARCH_ALIASES = ["tsv", "csv", "fasta", "sequence", "convert", "table"]
     RETURN_TYPES = ("FASTA",)
     RETURN_NAMES = ("fasta",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/csv.html"
+    CACHE_VERSION = "2.0.0-letters-as-they-are"
     UPSTREAM_SOURCE = "Lib/csv.py; BioNodulo FASTA serialization contract"
     PRODUCT_ORIGIN_COMMIT = "ee282be0220566395a902805a180ffd0e5860a0b"
     EXIT_SEMANTICS = (
@@ -103,5 +104,5 @@ class TSVToFastaNode(PythonDataTransformNode):
             lines.extend(wrap_sequence(sequence, line_width))
 
         output_path = node_output_dir(self, context) / f"{table.stem}.fasta"
-        output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        output_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
         return (str(output_path),)

@@ -11,7 +11,9 @@ class BiSCoTNode(CommandNode):
 
     NODE_ID = "biscot"
     DISPLAY_NAME = "BiSCoT"
-    REQUIRED_CONDA_PACKAGES = ["biscot", "blat", "ucsc-pslsort", "ucsc-pslreps"]
+    # BiSCoT asks for argparse, which channels only have for Python 3.6 and older.
+    REQUIRED_CONDA_PACKAGES = ["biscot", "argparse", "blat", "ucsc-pslsort", "ucsc-pslreps"]
+    ENVIRONMENT = {"type": "pixi", "name": "biscot"}
     CATEGORY = "assembly"
     DESCRIPTION = "Correct Bionano optical-map scaffolds by merging contigs, re-estimating gaps, and writing FASTA and AGP scaffolds."
     SEARCH_ALIASES = [
@@ -26,6 +28,12 @@ class BiSCoTNode(CommandNode):
     ]
     RETURN_TYPES = ("TXT", "FASTA", "AGP")
     RETURN_NAMES = ("log", "fasta", "agp")
+    OUTPUT_NAME_BY_BASENAME = {
+        "biscot.log": "log",
+        "scaffolds.fasta": "fasta",
+        "scaffolds.agp": "agp",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["biscot"]
     DOCUMENTATION_URL = "https://github.com/institut-de-genomique/biscot"
     CITATION_DOIS = ["10.7717/peerj.10150"]
@@ -126,6 +134,8 @@ class BiSCoTNode(CommandNode):
             return "secondary_map_xmap_2 is required when secondary_map_cmap_2 is provided"
         if secondary_xmap and not secondary_cmap:
             return "secondary_map_cmap_2 is required when secondary_map_xmap_2 is provided"
+        if inputs.get("only_confirmed_pos") and not str(inputs.get("xmap_2enz") or "").strip():
+            return "only_confirmed_pos needs xmap_2enz: give the two-enzyme XMAP file, or turn only_confirmed_pos off"
         return super().VALIDATE_INPUTS(inputs)
 
 pin_contract(BiSCoTNode)

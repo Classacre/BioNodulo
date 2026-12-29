@@ -146,6 +146,15 @@ describe('buildCloudNodeStatuses', () => {
     expect(out[1]).toEqual({ node_id: 'n2', status: 'error', error: 'kaboom' });
     expect(out[2]).toEqual({ node_id: 'n3', status: 'pending' });
   });
+
+  it('marks nodes a cancelled run left running as skipped by the cancel, and leaves the rest', () => {
+    const derived = new Map<string, 'completed' | 'running'>([['n1', 'completed'], ['n2', 'running']]);
+    expect(buildCloudNodeStatuses(plan, derived, 'cancelled')).toEqual([
+      { node_id: 'n1', status: 'completed' },
+      { node_id: 'n2', status: 'skipped', skip_reason: 'cancelled' },
+      { node_id: 'n3', status: 'pending' },
+    ]);
+  });
 });
 
 describe('immutable cloud submission context', () => {
@@ -176,7 +185,7 @@ describe('cloud canvas submission isolation', () => {
   const workflow: Workflow = {
     id: 'workflow-a', version: '2.0', app: 'bionodulo', name: 'Submitted', description: '',
     nodes: [{ id: 'shared-node', type: 'input_file', position: [0, 0], params: { file: 'original.tsv' } }],
-    edges: [], groups: [], outputs: {},
+    edges: [], outputs: {},
   };
   const run = { workflow_id: workflow.id } as RunRecord;
 

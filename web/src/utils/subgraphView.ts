@@ -16,7 +16,9 @@
 // real inner nodes only (validation rejects anything else), so the boundary
 // edges the canvas shows are DERIVED from the port entries, never stored.
 
-import type { WorkflowEdge, WorkflowNode } from '../types';
+import type { ObjectInfo, WorkflowEdge, WorkflowNode } from '../types';
+import { inLinkOrder } from './inputLinks';
+import { paramLabel } from './paramLabels';
 
 export interface SubgraphPortView {
   name: string;
@@ -72,6 +74,11 @@ export function isBoundaryEdgeId(edgeId: string, prefix: string): boolean {
   );
 }
 
+/** Id of the derived edge of a port of the inputs panel. */
+export function inputPanelEdgeId(prefix: string, portName: string): string {
+  return `${prefix}${BOUNDARY_IN_MARK}${portName}`;
+}
+
 /** Port name carried by a derived boundary edge id, or null when not one. */
 export function boundaryEdgePort(edgeId: string, prefix: string): { direction: 'input' | 'output'; portName: string } | null {
   if (edgeId.startsWith(`${prefix}${BOUNDARY_IN_MARK}`)) {
@@ -106,11 +113,54 @@ export function getSubgraphPorts(node: WorkflowNode, key: 'input_ports' | 'outpu
   return out;
 }
 
+/**
+ * The nodes of a level, each naming its frame by the id the frame has there. A
+ * node put into a frame inside a subgraph was once stored with the path of the
+ * level in front of that id, which no frame has.
+ */
+function inTheirFrames(nodes: WorkflowNode[]): WorkflowNode[] {
+  if (!nodes.some(n => n.parentId?.includes('.'))) return nodes;
+  return nodes.map(n => {
+    if (!n.parentId?.includes('.') || nodes.some(other => other.id === n.parentId)) return n;
+    const frame = nodes.find(other => other.type === 'group' && n.parentId!.endsWith(`.${other.id}`));
+    return frame ? { ...n, parentId: frame.id } : n;
+  });
+}
+
 /** The embedded inner workflow of a subgraph node, or null when missing. */
 export function getInnerWorkflow(node: WorkflowNode): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } | null {
-  const raw = node.params?.workflow as { nodes?: WorkflowNode[]; edges?: WorkflowEdge[] } | undefined;
+  const raw = node.type === 'subgraph' && node.params?.workflow as { nodes?: WorkflowNode[]; edges?: WorkflowEdge[] } | undefined;
   if (!raw || !Array.isArray(raw.nodes)) return null;
-  return { nodes: raw.nodes, edges: Array.isArray(raw.edges) ? raw.edges : [] };
+  return { nodes: inTheirFrames(raw.nodes), edges: Array.isArray(raw.edges) ? raw.edges : [] };
+}
+
+/**
+ * What a subgraph node's ports are called: the name of the inner port each
+ * leads to, as that port's node shows it, and as Issues names it; with the
+ * inner node's title where two ports of one side would read the same. A port
+ * that leads to a subgraph inside is called what it is called there, and one
+ * whose inner node is gone keeps its stored name.
+ */
+export function subgraphPortLabels(
+  node: WorkflowNode, key: 'input_ports' | 'output_ports', objectInfo: ObjectInfo,
+): Map<string, string> {
+  const inner = getInnerWorkflow(node);
+  const named = getSubgraphPorts(node, key).map(port => {
+    const target = inner?.nodes.find(candidate => candidate.id === port.innerNodeId);
+    if (!target || !port.innerSlot) return { port, label: port.name, owner: '' };
+    const meta = objectInfo[target.type] ?? target.node_info;
+    const within = subgraphPortLabels(target, key, objectInfo).get(port.innerSlot);
+    if (within) return { port, label: within, owner: target.ui?.title ?? '' };
+    const spec = key === 'input_ports'
+      ? meta?.input_types?.required?.[port.innerSlot] ?? meta?.input_types?.optional?.[port.innerSlot]
+      : null;
+    return { port, label: paramLabel(port.innerSlot, spec), owner: target.ui?.title || meta?.display_name || target.type };
+  });
+  const counts = new Map<string, number>();
+  for (const { label } of named) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return new Map(named.map(({ port, label, owner }) => [
+    port.name, (counts.get(label) ?? 0) > 1 && owner ? `${label} (${owner})` : label,
+  ]));
 }
 
 /** Walk the nav path from the root and resolve the level the canvas should show. */
@@ -159,6 +209,7 @@ function makePanelNode(
   title: string,
   ports: SubgraphPortView[],
   connectedPorts: Set<string>,
+  labels: ReadonlyMap<string, string>,
   position: [number, number],
 ): WorkflowNode {
   return {
@@ -167,7 +218,7 @@ function makePanelNode(
     position,
     params: {
       title,
-      ports: ports.map(p => ({ name: p.name, type: p.type, connected: connectedPorts.has(p.name) })),
+      ports: ports.map(p => ({ name: p.name, label: labels.get(p.name) ?? p.name, type: p.type, connected: connectedPorts.has(p.name) })),
     },
     ui: { pinned: true },
   };
@@ -177,13 +228,15 @@ function makePanelNode(
  * Build the graph the canvas shows for `path`: inner nodes/edges namespaced by
  * the path (so React Flow ids stay unique across levels — stored inner ids are
  * never rewritten), the two IO panel nodes, and boundary edges derived from
- * the host's port entries.
+ * the host's port entries. The panels call their ports as the subgraph node
+ * does on the level around it, with the names from `objectInfo`.
  */
 export function deriveView(
   rootNodes: WorkflowNode[],
   rootEdges: WorkflowEdge[],
   path: string[],
   panelPositions?: PanelPositions,
+  objectInfo: ObjectInfo = {},
 ): DerivedView | null {
   const level = resolveLevel(rootNodes, rootEdges, path);
   if (!level) return null;
@@ -204,8 +257,12 @@ export function deriveView(
   );
 
   const innerNodeIds = new Set(level.nodes.map(n => n.id));
-  const nodes: WorkflowNode[] = level.nodes.map(n => ({ ...n, id: `${prefix}${n.id}` }));
-  const edges: WorkflowEdge[] = level.edges.map(e => ({
+  const nodes: WorkflowNode[] = level.nodes.map(n => ({
+    ...n, id: `${prefix}${n.id}`, ...(n.parentId ? { parentId: `${prefix}${n.parentId}` } : {}),
+  }));
+  // With their places, as the tab gives them to the links of the root: a link
+  // an edit takes out of the level can then come back where it was.
+  const edges: WorkflowEdge[] = inLinkOrder(level.edges).map(e => ({
     ...e,
     id: `${prefix}${e.id}`,
     from: { node: `${prefix}${e.from.node}`, output: e.from.output },
@@ -217,7 +274,7 @@ export function deriveView(
   for (const port of level.inputPorts) {
     if (!port.innerNodeId || !port.innerSlot || !innerNodeIds.has(port.innerNodeId)) continue;
     edges.push({
-      id: `${prefix}${BOUNDARY_IN_MARK}${port.name}`,
+      id: inputPanelEdgeId(prefix, port.name),
       from: { node: inputsId, output: port.name },
       to: { node: `${prefix}${port.innerNodeId}`, input: port.innerSlot },
     });
@@ -232,9 +289,10 @@ export function deriveView(
   }
 
   const defaults = defaultPanelPositions(level);
+  const labels = (key: 'input_ports' | 'output_ports') => (level.host ? subgraphPortLabels(level.host, key, objectInfo) : new Map<string, string>());
   const panels: WorkflowNode[] = [
-    makePanelNode(IO_INPUTS_TYPE, inputsId, 'inputs', level.inputPorts, connectedInputs, panelPositions?.inputs ?? defaults.inputs),
-    makePanelNode(IO_OUTPUTS_TYPE, outputsId, 'outputs', level.outputPorts, connectedOutputs, panelPositions?.outputs ?? defaults.outputs),
+    makePanelNode(IO_INPUTS_TYPE, inputsId, 'inputs', level.inputPorts, connectedInputs, labels('input_ports'), panelPositions?.inputs ?? defaults.inputs),
+    makePanelNode(IO_OUTPUTS_TYPE, outputsId, 'outputs', level.outputPorts, connectedOutputs, labels('output_ports'), panelPositions?.outputs ?? defaults.outputs),
   ];
   return { nodes: [...panels, ...nodes], edges, level };
 }
@@ -243,7 +301,10 @@ export function deriveView(
  * Replace the level graph at `path` with `levelNodes`/`levelEdges` (raw,
  * un-namespaced ids) and return the updated ROOT nodes/edges. Sanitizes the
  * host's port entries against the surviving inner nodes and prunes any
- * containing-level edges left pointing at removed ports.
+ * containing-level edges left pointing at removed ports. The links into one
+ * input are put in their order: an edit may put one back at the end of the
+ * list, and the run reads the list. At the root the tab does the same, but the
+ * undo history and a shared session get the edit as it is handed up.
  */
 export function writeLevelBack(
   rootNodes: WorkflowNode[],
@@ -252,7 +313,8 @@ export function writeLevelBack(
   levelNodes: WorkflowNode[],
   levelEdges: WorkflowEdge[],
 ): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } {
-  if (path.length === 0) return { nodes: levelNodes, edges: levelEdges };
+  const orderedEdges = inLinkOrder(levelEdges);
+  if (path.length === 0) return { nodes: levelNodes, edges: orderedEdges };
 
   const innerNodeIds = new Set(levelNodes.map(n => n.id));
 
@@ -284,7 +346,7 @@ export function writeLevelBack(
           ...n,
           params: {
             ...params,
-            workflow: { ...workflowRaw, nodes: levelNodes, edges: levelEdges },
+            workflow: { ...workflowRaw, nodes: levelNodes, edges: orderedEdges },
             input_ports: keptInputs,
             output_ports: keptOutputs,
           },
@@ -329,11 +391,11 @@ export function writeViewBack(
   viewNodes: WorkflowNode[],
   viewEdges: WorkflowEdge[],
 ): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } {
-  if (path.length === 0) return { nodes: viewNodes, edges: viewEdges };
+  if (path.length === 0) return writeLevelBack(rootNodes, rootEdges, path, viewNodes, viewEdges);
   const prefix = viewPrefix(path);
   const levelNodes = viewNodes
     .filter(n => !isIOPanelNode(n))
-    .map(n => ({ ...n, id: n.id.slice(prefix.length) }));
+    .map(n => ({ ...n, id: n.id.slice(prefix.length), ...(n.parentId ? { parentId: n.parentId.slice(prefix.length) } : {}) }));
   const levelEdges = viewEdges
     .filter(e => !isBoundaryEdgeId(e.id, prefix))
     .map(e => ({
@@ -385,12 +447,23 @@ function updateHostPorts(
   return writeLevelBack(rootNodes, rootEdges, path.slice(0, -1), nextLevelNodes, level.edges);
 }
 
+/** The document with other ports on the subgraph node whose level is at `path`; unchanged at the root. */
+export function withHostPorts(
+  rootNodes: WorkflowNode[], rootEdges: WorkflowEdge[], path: string[], inputs: SubgraphPortView[], outputs: SubgraphPortView[],
+): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } {
+  return updateHostPorts(rootNodes, rootEdges, path, host => ({
+    node: { ...host, params: { ...host.params, input_ports: inputs, output_ports: outputs } },
+  }));
+}
+
 /**
  * Wire a boundary connection: Inputs panel port -> inner node slot (input), or
  * inner node output -> Outputs panel port (output). `portName` null means the
  * panel's '+' handle was used, so a new port is created (named in__N__S /
  * out__N__S, uniquified); otherwise the existing port keeps its name (parent
- * edges stay valid) and is re-pointed at the new inner slot.
+ * edges stay valid) and is re-pointed at the new inner slot. The port takes
+ * the slot over from the links inside, unless `keepInner`: a slot that gathers
+ * values takes the port's beside theirs.
  */
 export function wirePort(
   rootNodes: WorkflowNode[],
@@ -401,6 +474,7 @@ export function wirePort(
   innerNodeId: string,
   innerSlot: string,
   type = '*',
+  keepInner = false,
 ): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } {
   const key = direction === 'input' ? 'input_ports' : 'output_ports';
   return updateHostPorts(rootNodes, rootEdges, path, (host) => {
@@ -419,7 +493,7 @@ export function wirePort(
     };
     // A boundary wire claims the inner input slot: drop any real inner edge
     // still feeding it (outputs fan out, so only inputs need this).
-    const extraInnerEdgesFilter = direction === 'input'
+    const extraInnerEdgesFilter = direction === 'input' && !keepInner
       ? (edges: WorkflowEdge[]) => edges.filter(e => !(e.to.node === innerNodeId && e.to.input === innerSlot))
       : undefined;
     return { node, extraInnerEdgesFilter };

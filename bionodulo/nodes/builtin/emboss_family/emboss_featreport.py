@@ -29,8 +29,8 @@ class EmbossFeatreportNode(EmbossBase):
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/featreport.html"
-    PATH_INPUTS = ('sequence',)
-    REQUIRED_PATH_INPUTS = ('sequence',)
+    PATH_INPUTS = ('sequence', 'features')
+    REQUIRED_PATH_INPUTS = ('sequence', 'features')
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/featreport',
@@ -43,8 +43,8 @@ class EmbossFeatreportNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "features": ('STRING', {'description': 'features'}),
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'features': ("FILE", {"description": 'File with the feature table of the sequence (GFF, EMBL or GenBank features)'}),
             },
             "optional": {
 
@@ -53,12 +53,20 @@ class EmbossFeatreportNode(EmbossBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if inputs.get("features") is not None and not str(inputs["features"]).strip():
+            return "features is empty: link the file with the feature table"
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['featreport']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

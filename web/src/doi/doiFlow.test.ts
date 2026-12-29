@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Workflow } from '../types';
-import { runDoiFlow, type DoiFlowDeps, type DoiUploadRequest } from './doiFlow';
+import i18n from '../i18n';
+import { MAX_PDF_BYTES, runDoiFlow, type DoiFlowDeps, type DoiUploadRequest } from './doiFlow';
 import type { ObjectInfo } from '../types';
 
 const objectInfo = {
@@ -85,7 +86,6 @@ function makeHarness(fetchImpl: typeof fetch, signedIn = false): Harness {
     description: '',
     nodes: [],
     edges: [],
-    groups: [],
     outputs: {},
     parameters: [],
   };
@@ -107,11 +107,11 @@ function makeHarness(fetchImpl: typeof fetch, signedIn = false): Harness {
     renameActive: (name) => {
       wf = { ...wf, name };
     },
-    getWorkflow: () => wf,
+    assertTargetTabOpen: () => {},
     setWorkflow: (updater) => {
       wf = updater(wf);
     },
-    fitView: () => {},
+    frameWorkflow: () => {},
     setUploadRequest: (r) => {
       uploadReq = r;
     },
@@ -125,7 +125,7 @@ function makeHarness(fetchImpl: typeof fetch, signedIn = false): Harness {
       dismiss: () => {},
       guestBanner,
     },
-    t: ((key: string, opts?: Record<string, unknown>) => (opts?.defaultValue as string) || key) as DoiFlowDeps['t'],
+    t: i18n.getFixedT('en') as DoiFlowDeps['t'],
     fetchImpl,
     stageDelayMs: 0,
   };
@@ -165,6 +165,18 @@ describe('runDoiFlow', () => {
     ]);
     expect(h.guestBanner).toHaveBeenCalledOnce();
     expect(h.notices.at(-1)?.kind).toBe('success');
+  });
+
+  it('asks once to frame the tab, just before its last node is added', async () => {
+    const h = makeHarness(async () => jsonResponse(200, ANALYSIS_OK));
+    const nodesWhenAsked: number[] = [];
+    h.deps.frameWorkflow = () => { nodesWhenAsked.push(h.getWf().nodes.length); };
+
+    await runDoiFlow('10.1/x', h.deps);
+
+    // The summary note and the first node were there; the second is the last.
+    expect(nodesWhenAsked).toEqual([2]);
+    expect(h.getWf().nodes).toHaveLength(3);
   });
 
   it('asks for a PDF on closed access, then builds from the upload', async () => {
@@ -211,6 +223,39 @@ describe('runDoiFlow', () => {
     h.uploadReq!.onFile(new File(['pdf'], 'paper.pdf', { type: 'application/pdf' }));
     await flow;
     expect(h.getWf().nodes.map(node => node.type)).toContain('trim_galore');
+  });
+
+  it('refuses a PDF over 4 MB before sending it and takes another file', async () => {
+    const uploads: File[] = [];
+    const h = makeHarness((async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).includes('/ai/analyze')) return jsonResponse(409, { needsUpload: true, paper: { title: 'Closed Paper' } });
+      uploads.push((init!.body as FormData).get('file') as File);
+      return jsonResponse(200, ANALYSIS_OK);
+    }) as typeof fetch);
+    const flow = runDoiFlow('10.1/closed', h.deps);
+    await vi.waitFor(() => expect(h.uploadReq).not.toBeNull());
+    expect(h.uploadReq!.refusal).toBeUndefined();
+
+    h.uploadReq!.onFile(new File([new Uint8Array(MAX_PDF_BYTES + 1)], 'large.pdf'));
+    expect(uploads).toEqual([]);
+    expect(h.uploadReq).toMatchObject({ paperTitle: 'Closed Paper', refusal: 'PDF is too large (maximum 4 MB).' });
+
+    h.uploadReq!.onFile(new File([new Uint8Array(MAX_PDF_BYTES)], 'fits.pdf'));
+    await flow;
+    expect(uploads.map(file => file.name)).toEqual(['fits.pdf']);
+    expect(h.uploadReq).toBeNull();
+    expect(h.getWf().nodes.map(node => node.type)).toContain('trim_galore');
+  });
+
+  it('shows the website\'s own words when it finds the PDF too large', async () => {
+    const h = makeHarness(async url => String(url).includes('/ai/analyze')
+      ? jsonResponse(409, { needsUpload: true, paper: { title: 'Closed Paper' } })
+      : jsonResponse(413, { error: 'PDF is too large (maximum 3 MB).' }));
+    const flow = runDoiFlow('10.1/closed', h.deps);
+    await vi.waitFor(() => expect(h.uploadReq).not.toBeNull());
+    h.uploadReq!.onFile(new File(['pdf'], 'paper.pdf'));
+    await flow;
+    expect(h.notices.at(-1)?.message).toBe('PDF is too large (maximum 3 MB).');
   });
 
   it('surfaces a readable PDF extraction error without showing control characters', async () => {
@@ -434,7 +479,7 @@ describe('runDoiFlow', () => {
 
   it('does not report success if its target tab disappears before completion', async () => {
     const h = makeHarness(async () => jsonResponse(200, ANALYSIS_OK));
-    h.deps.getWorkflow = () => { throw new Error('DOI workflow tab was closed'); };
+    h.deps.assertTargetTabOpen = () => { throw new Error('DOI workflow tab was closed'); };
     await expect(runDoiFlow('10.1/x', h.deps)).rejects.toThrow('DOI workflow tab was closed');
     expect(h.notices.some(notice => notice.kind === 'success')).toBe(false);
   });

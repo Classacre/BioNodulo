@@ -1,22 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ObjectInfo, Workflow, WorkflowNode } from '../types';
-
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
 
 function node(partial: Partial<WorkflowNode> & Pick<WorkflowNode, 'id' | 'type'>): WorkflowNode {
   return {
@@ -38,7 +22,6 @@ function workflow(partial: Partial<Workflow>): Workflow {
     description: partial.description ?? '',
     nodes: partial.nodes ?? [],
     edges: partial.edges ?? [],
-    groups: partial.groups ?? [],
     outputs: partial.outputs ?? {},
     environment: partial.environment,
     dependencies: partial.dependencies,
@@ -47,18 +30,6 @@ function workflow(partial: Partial<Workflow>): Workflow {
 }
 
 describe('WorkflowDoctorModal i18n', () => {
-  beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
-  });
-
   it('renders empty-workflow findings from the active locale', async () => {
     const { default: WorkflowDoctorModal } = await import('../components/modals/WorkflowDoctorModal');
     const { setLanguage } = await import('../i18n');
@@ -77,9 +48,9 @@ describe('WorkflowDoctorModal i18n', () => {
     expect(screen.getByRole('dialog', { name: 'Doctor de flujo de trabajo' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Doctor de workflow' })).not.toBeInTheDocument();
     expect(screen.getByText('1 info')).toBeInTheDocument();
-    expect(screen.getByText('El flujo de trabajo esta vacio')).toBeInTheDocument();
+    expect(screen.getByText('El flujo de trabajo está vacío')).toBeInTheDocument();
     expect(screen.queryByText('El workflow esta vacio')).not.toBeInTheDocument();
-    expect(screen.getByText('Suelta una plantilla, arrastra un archivo desde el espacio de trabajo o abre la biblioteca de nodos para empezar.')).toBeInTheDocument();
+    expect(screen.getByText('Suelta una plantilla, arrastra un archivo desde Archivos o abre Nodos para empezar.')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Cerrar' }).length).toBeGreaterThan(0);
   });
 
@@ -109,7 +80,7 @@ describe('WorkflowDoctorModal i18n', () => {
 
     expect(screen.getByText('El flujo de trabajo se ve correcto')).toBeInTheDocument();
     expect(screen.queryByText('El workflow se ve correcto')).not.toBeInTheDocument();
-    expect(screen.getByText('No se encontraron incidencias. Todo esta conectado.')).toBeInTheDocument();
+    expect(screen.getByText('No se encontraron incidencias. Todo está conectado.')).toBeInTheDocument();
   });
 
   it('renders node diagnostics and jump action from the active locale', async () => {
@@ -153,7 +124,8 @@ describe('WorkflowDoctorModal i18n', () => {
     expect(screen.getByText('1 error')).toBeInTheDocument();
     expect(screen.getByText('2 advertencias')).toBeInTheDocument();
     expect(screen.getByText('1 info')).toBeInTheDocument();
-    expect(screen.getByText('Alinear reads: la entrada obligatoria "reads" no esta definida')).toBeInTheDocument();
+    // The input is named by its label, as the node shows it.
+    expect(screen.getByText('Alinear reads: la entrada obligatoria "Reads" no está definida')).toBeInTheDocument();
     expect(screen.getByText('Conecta una salida anterior o define un valor predeterminado en el editor del nodo.')).toBeInTheDocument();
     expect(screen.getByText('Alinear reads tiene salidas sin usar')).toBeInTheDocument();
     expect(screen.getByText('Conecta a un nodo posterior o elimina si es intencional.')).toBeInTheDocument();
@@ -163,7 +135,44 @@ describe('WorkflowDoctorModal i18n', () => {
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Ir' })[0]);
 
-    expect(onJumpToNode).toHaveBeenCalledWith('align');
+    expect(onJumpToNode).toHaveBeenCalledWith({ nodeId: 'align', path: undefined });
+  });
+
+  it('leaves frames, notes and subgraph nodes out, checks inside a subgraph, and counts a default as set', async () => {
+    const { default: WorkflowDoctorModal } = await import('../components/modals/WorkflowDoctorModal');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    const onJumpToNode = vi.fn();
+    const objectInfo: ObjectInfo = {
+      fastp: {
+        id: 'fastp', display_name: 'fastp', category: 'QC', output_node: true,
+        input_types: { required: { reads: { type: 'FASTQ' }, threads: { type: 'INT', default: 3 } } },
+      },
+    };
+    const inner = { nodes: [node({ id: 'trim', type: 'fastp' })], edges: [] };
+
+    render(
+      <WorkflowDoctorModal
+        workflow={workflow({
+          nodes: [
+            node({ id: 'frame', type: 'group', params: { title: 'Phase 1' } }),
+            node({ id: 'note', type: 'note', params: { text: 'Read me' } }),
+            node({ id: 'sub', type: 'subgraph', ui: { title: 'Trimming' }, params: { workflow: inner, input_ports: [], output_ports: [] } }),
+          ],
+        })}
+        objectInfo={objectInfo}
+        onClose={() => undefined}
+        onJumpToNode={onJumpToNode}
+      />,
+    );
+
+    expect(screen.queryByText(/unknown node type/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Threads/)).not.toBeInTheDocument();
+    expect(screen.getByText('1 error')).toBeInTheDocument();
+    expect(screen.getByText('fastp: required input "Reads" is unset')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Jump' }));
+    // A node inside a subgraph is reached at its own level, with the path of subgraphs that hold it.
+    expect(onJumpToNode).toHaveBeenCalledWith({ nodeId: 'trim', path: ['sub'] });
   });
 
   it('reports unknown workflow parameter references in node parameters', async () => {

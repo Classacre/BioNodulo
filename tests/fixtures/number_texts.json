@@ -1,0 +1,70 @@
+{
+  "workflow": {
+    "nodes": [
+      {
+        "id": "join",
+        "type": "flash",
+        "params": {
+          "forward": "r1.fastq",
+          "reverse": "r2.fastq",
+          "phred_offset": "50"
+        }
+      },
+      {
+        "id": "choice",
+        "type": "flash",
+        "params": {
+          "forward": "r1.fastq",
+          "reverse": "r2.fastq",
+          "phred_offset": "64"
+        }
+      },
+      {
+        "id": "off",
+        "type": "flash",
+        "params": {
+          "forward": "r1.fastq",
+          "reverse": "r2.fastq",
+          "phred_offset": "50"
+        },
+        "ui": {
+          "muted": true
+        }
+      },
+      {
+        "id": "joining",
+        "type": "subgraph",
+        "ui": {
+          "title": "Joining"
+        },
+        "params": {
+          "workflow": {
+            "nodes": [
+              {
+                "id": "inner",
+                "type": "flash",
+                "position": [
+                  0,
+                  0
+                ],
+                "params": {
+                  "forward": "r1.fastq",
+                  "reverse": "r2.fastq",
+                  "min_overlap": "ten"
+                }
+              }
+            ],
+            "edges": []
+          },
+          "input_ports": [],
+          "output_ports": []
+        }
+      }
+    ],
+    "edges": []
+  },
+  "warnings": [
+    "Subgraph 'joining': Node 'inner' (flash): 'min_overlap' holds a text where this step takes a number, and the step refuses it: the run will stop there, unless the workflow goes on after a failed step. Enter the number again.",
+    "Node 'join' (flash): 'phred_offset' holds a text where this step takes a number, and the step refuses it: the run will stop there, unless the workflow goes on after a failed step. Enter the number again."
+  ]
+}

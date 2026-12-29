@@ -7,7 +7,13 @@ from typing import Any
 
 from bionodulo.nodes.command_node import CommandNode
 
-from .adapter import path_value, validate_int, validate_run_id
+from .adapter import (
+    CELL_RANGER_ANNOTATION_FILES,
+    CELL_RANGER_REFERENCE_FILES,
+    path_value,
+    validate_int,
+    validate_run_id,
+)
 
 
 class CellRangerCountNode(CommandNode):
@@ -17,19 +23,8 @@ class CellRangerCountNode(CommandNode):
     # ``lib/python/cellranger/preflight.py``) discovers these files relative to
     # the supplied reference directory.  Keep the directory as one staged
     # artifact, but validate the native sibling layout once it is materialized.
-    REFERENCE_REQUIRED_FILES = (
-        "reference.json",
-        "fasta/genome.fa",
-        "star/chrLength.txt",
-        "star/chrNameLength.txt",
-        "star/chrName.txt",
-        "star/chrStart.txt",
-        "star/Genome",
-        "star/genomeParameters.txt",
-        "star/SA",
-        "star/SAindex",
-    )
-    REFERENCE_GTF_FILES = ("genes/genes.gtf", "genes/genes.gtf.gz")
+    REFERENCE_REQUIRED_FILES = CELL_RANGER_REFERENCE_FILES
+    REFERENCE_GTF_FILES = CELL_RANGER_ANNOTATION_FILES
 
     NODE_ID = "cellranger_count"
     DISPLAY_NAME = "Cell Ranger Count"
@@ -171,15 +166,19 @@ class CellRangerCountNode(CommandNode):
         return outputs
 
     @classmethod
-    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path], create_bam: bool) -> dict[str, Path]:
-        names = list(cls.RETURN_NAMES[:7])
-        if create_bam:
-            names.append("possorted_bam")
-        if len(planned_paths) != len(names):
-            raise RuntimeError(
-                f"Cell Ranger planned {len(planned_paths)} outputs; expected {len(names)}"
-            )
-        return dict(zip(names, planned_paths, strict=True))
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
+        """Name the files below ``outs`` by their names; the folder of the run is called what the person chose."""
+        names = {
+            "web_summary.html": "web_summary",
+            "metrics_summary.csv": "metrics_summary",
+            "filtered_feature_bc_matrix": "filtered_feature_bc_matrix",
+            "filtered_feature_bc_matrix.h5": "filtered_feature_bc_matrix_h5",
+            "raw_feature_bc_matrix": "raw_feature_bc_matrix",
+            "raw_feature_bc_matrix.h5": "raw_feature_bc_matrix_h5",
+            "possorted_genome_bam.bam": "possorted_bam",
+        }
+        run_dir, *files = planned_paths
+        return {"output_dir": run_dir, **{names[path.name]: path for path in files}}
 
     @classmethod
     def RESOLVE_BAM_INDEX(cls, run_dir: str | Path) -> Path:
@@ -280,12 +279,8 @@ class CellRangerCountNode(CommandNode):
         result = await super().run(**kwargs)
         if not isinstance(result, tuple):
             return result
-        create_bam = bool(kwargs.get("create_bam", False))
-        mapped = self.__class__.MAP_PLANNED_OUTPUTS(
-            [Path(path) for path in result],
-            create_bam,
-        )
-        if create_bam:
+        mapped = self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in result])
+        if "possorted_bam" in mapped:
             mapped["possorted_bam_index"] = self.__class__.RESOLVE_BAM_INDEX(
                 mapped["output_dir"]
             )

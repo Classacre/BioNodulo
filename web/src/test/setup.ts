@@ -1,5 +1,6 @@
 // Vitest setup — runs before every test file.
 import '@testing-library/jest-dom/vitest';
+import { afterEach } from 'vitest';
 
 // jsdom lacks ResizeObserver, which @xyflow/react (React Flow) and the canvas
 // host use to track element size. Provide a no-op polyfill so components that
@@ -29,3 +30,14 @@ if (typeof globalThis.DOMMatrixReadOnly === 'undefined') {
   }
   globalThis.DOMMatrixReadOnly = DOMMatrixReadOnlyStub as unknown as typeof DOMMatrixReadOnly;
 }
+
+// Every file shares jsdom's real Web Storage, so state written by one test must
+// not reach the next. The language is reset through the i18next instance rather
+// than ../i18n: several files mock react-i18next, which ../i18n imports, and
+// files that never touch i18n should not load the locales.
+afterEach(async () => {
+  localStorage.clear();
+  sessionStorage.clear();
+  const { default: i18next } = await import('i18next');
+  if (i18next.isInitialized && i18next.language !== 'en') await i18next.changeLanguage('en');
+});

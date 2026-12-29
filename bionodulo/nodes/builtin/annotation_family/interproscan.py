@@ -41,7 +41,13 @@ class InterProScanNode(CommandNode):
             "optional": {
                 "applications": ("STRING", {"default": "", "description": "e.g., Pfam,Gene3D,PANTHER"}),
                 "goterms": ("BOOLEAN", {"default": True}),
-                "iprlookup": ("BOOLEAN", {"default": True}),
+                "iprlookup": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "description": "Look up InterPro entries; always on when goterms or pathways is on",
+                    },
+                ),
                 "pathways": ("BOOLEAN", {"default": True}),
             },
             "hidden": {"output": ("STRING", {})},

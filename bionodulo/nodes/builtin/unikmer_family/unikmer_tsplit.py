@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.paths import file_name_refusal
+
 from .adapter import UnikmerBase
 
 
@@ -34,7 +36,7 @@ class UnikmerTsplitNode(UnikmerBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input k-mer file (.unik) or FASTA/Q file'}),
+                'input': ("FILE", {"description": 'Input k-mer file (.unik) with TaxIds'}),
 
             },
             "optional": {
@@ -43,6 +45,21 @@ class UnikmerTsplitNode(UnikmerBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        # unikmer names the files it makes after this prefix: it is part of one file name.
+        for name in ('out_prefix',):
+            value = inputs.get(name)
+            if value in (None, ""):
+                continue
+            refusal = file_name_refusal(name, str(value))
+            if refusal is not None:
+                return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from bionodulo.execution.engine.node_policy import cache_version
 from bionodulo.nodes.builtin.llm_family import ai_embedding, ai_sequence_classification
 from bionodulo.nodes.builtin.llm_family.ai_embedding import AIEmbeddingNode
 from bionodulo.nodes.builtin.llm_family.ai_sequence_classification import (
@@ -337,3 +338,77 @@ async def test_fine_tune_node_rejects_empty_training_data(tmp_path: Path) -> Non
             training_backend="dry_run",
             context=context(tmp_path),
         )
+
+
+@pytest.mark.asyncio
+async def test_embedding_refuses_dna_for_a_protein_model_and_a_layer_the_model_lacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail_local(*_args, **_kwargs):
+        raise RuntimeError("the model was reached")
+
+    monkeypatch.setattr(ai_embedding, "_local_transformer_embeddings", fail_local)
+    for molecule in ("dna", "rna"):
+        with pytest.raises(ValueError, match="protein language model"):
+            await AIEmbeddingNode().run(
+                input_data="ACGT",
+                embedding_model="esm2_t6_8M",
+                molecule_type=molecule,
+                fallback_backend="local",
+                context=context(tmp_path),
+            )
+    with pytest.raises(ValueError, match="esm2_t6_8M has 6 layers"):
+        await AIEmbeddingNode().run(
+            input_data="MTEYK",
+            embedding_model="esm2_t6_8M",
+            layer=20,
+            fallback_backend="auto",
+            context=context(tmp_path),
+        )
+    with pytest.raises(RuntimeError, match="the model was reached"):
+        await AIEmbeddingNode().run(
+            input_data="MTEYK",
+            embedding_model="esm2_t6_8M",
+            layer=6,
+            fallback_backend="auto",
+            context=context(tmp_path),
+        )
+
+
+def test_embedding_cache_version_separates_the_refused_dna_embeddings() -> None:
+    for node_class in (AIEmbeddingNode, EmbeddingGenerationNode):
+        assert node_class.CACHE_VERSION == "4.57.1-protein"
+        assert cache_version(node_class) != node_class.VERSION
+
+
+def test_embedding_texts_say_the_checkpoint_must_be_cached() -> None:
+    for node_class in (AIEmbeddingNode, EmbeddingGenerationNode):
+        assert "already be in the local Hugging Face cache" in node_class.DESCRIPTION
+        assert "protein" in node_class.INPUT_TYPES()["optional"]["molecule_type"][1]["description"]
+
+
+@pytest.mark.asyncio
+async def test_fine_tune_node_reports_no_invented_loss_and_writes_a_peft_config(tmp_path: Path) -> None:
+    training = tmp_path / "training.jsonl"
+    training.write_text('{"prompt": "Explain TP53", "response": "DNA damage response"}\n', encoding="utf-8")
+
+    result = await FineTuneLLMNode().run(
+        training_data=str(training),
+        base_model="distilgpt2",
+        epochs=1,
+        training_backend="dry_run",
+        context=context(tmp_path),
+    )
+    metrics = json.loads(Path(result["outputs"]["metrics_json"]).read_text(encoding="utf-8"))
+    adapter = json.loads((Path(result["outputs"]["model_path"]) / "adapter_config.json").read_text(encoding="utf-8"))
+
+    assert "estimated_train_loss" not in metrics
+    assert metrics["estimated_steps"] == 1
+    assert adapter["peft_type"] == "LORA"
+    assert "adapter_type" not in adapter
+    assert FineTuneLLMNode.CACHE_VERSION.startswith(f"{FineTuneLLMNode.VERSION}-")
+
+
+def test_fixture_classifier_text_tells_why_the_default_threshold_can_empty_it() -> None:
+    spec = AISequenceClassificationNode.INPUT_TYPES()["optional"]["confidence_threshold"][1]
+    assert "fixture" in spec["description"] and "below" in spec["description"]

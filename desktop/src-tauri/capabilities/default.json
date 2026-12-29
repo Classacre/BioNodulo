@@ -1,8 +1,21 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "IPC surface for the LOCAL wizard pages only. `local: true` means these permissions apply only while the window shows tauri:// content; once the main window navigates to the remote loopback backend, none of this applies, so the backend SPA cannot invoke Rust. Only `core:default` is granted — every plugin (opener/dialog/store) is used exclusively from guarded Rust commands, so we deliberately do NOT expose those plugin commands to the webview (that would let a page bypass the command-level allowlist checks).",
+  "description": "What the bundled pages (first run and local-execution setup, loading, error) may call. `local: true` and no `remote`: it applies only while the main window shows a page shipped inside the app, never to the editor, which the backend serves from a loopback origin and which has its own, shorter list in spa.json. `core:default` gives these pages Tauri's events (setup and startup progress). No plugin permission is granted: opener, dialog, store and updater are used only from Rust, behind the commands' own checks. Every `allow-*` entry names a command of src/command_list.rs.",
   "local": true,
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "allow-run-setup",
+    "allow-complete-setup",
+    "allow-get-startup-state",
+    "allow-get-python-logs",
+    "allow-retry-start",
+    "allow-repair-environment",
+    "allow-get-diagnostics",
+    "allow-show-logs",
+    "allow-get-local-execution-status",
+    "allow-setup-local-execution",
+    "allow-reset-local-execution"
+  ]
 }

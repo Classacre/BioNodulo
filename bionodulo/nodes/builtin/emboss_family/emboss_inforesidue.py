@@ -30,7 +30,7 @@ class EmbossInforesidueNode(EmbossBase):
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/inforesidue.html"
     PATH_INPUTS = ('aadata', 'mwdata')
-    REQUIRED_PATH_INPUTS = ('aadata',)
+    REQUIRED_PATH_INPUTS = ()
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/inforesidue',
@@ -44,9 +44,9 @@ class EmbossInforesidueNode(EmbossBase):
         return {
             "required": {
                 "code": ('STRING', {'default': 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'description': 'Amino acid residue code'}),
-                'aadata': ("FILE", {"description": 'Amino acids properties and molecular weight data file'}),
             },
             "optional": {
+                'aadata': ("FILE", {"description": 'Amino acids properties and molecular weight data file. Left empty, the table that comes with EMBOSS (Eamino.dat) is used'}),
                 'mwdata': ("FILE", {"description": 'Molecular weights data file'}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -57,8 +57,10 @@ class EmbossInforesidueNode(EmbossBase):
         command = ['inforesidue']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

@@ -43,23 +43,31 @@ class EmbossFuzztranNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
+                "pattern": ('STRING', {'description': 'Search pattern'}),
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "pattern": ('STRING', {'description': 'Search pattern'}),
-                "frame": ('STRING', {'options': ['1'], 'default': '1', 'description': 'Frame(s) to translate'}),
-                "table": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6', '9', '10', '11', '12', '13', '14', '15', '16', '21', '22', '23'], 'default': '0', 'description': 'Code to use'}),
+                "frame": ('STRING', {'options': ['1', '2', '3', 'F', '-1', '-2', '-3', 'R', '6'], 'option_labels': {'1': 'Forward 1', '2': 'Forward 2', '3': 'Forward 3', 'F': 'Forward three frames', '-1': 'Reverse 1', '-2': 'Reverse 2', '-3': 'Reverse 3', 'R': 'Reverse three frames', '6': 'All six frames'}, 'default': '1', 'description': 'Frame(s) to translate. Values: 1, 2, 3, F = Forward three frames, -1, -2, -3, R = Reverse three frames, 6 = All six frames. Take 6 when you do not know where the genes lie: a match in another frame is missed'}),
+                "table": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6', '9', '10', '11', '12', '13', '14', '15', '16', '21', '22', '23'], 'option_labels': {'0': 'Standard', '1': 'Standard (with alternative initiation codons)', '2': 'Vertebrate Mitochondrial', '3': 'Yeast Mitochondrial', '4': 'Mold, Protozoan, Coelenterate Mitochondrial and Mycoplasma/Spiroplasma', '5': 'Invertebrate Mitochondrial', '6': 'Ciliate Macronuclear and Dasycladacean', '9': 'Echinoderm Mitochondrial', '10': 'Euplotid Nuclear', '11': 'Bacterial', '12': 'Alternative Yeast Nuclear', '13': 'Ascidian Mitochondrial', '14': 'Flatworm Mitochondrial', '15': 'Blepharisma Macronuclear', '16': 'Chlorophycean Mitochondrial', '21': 'Trematode Mitochondrial', '22': 'Scenedesmus obliquus', '23': 'Thraustochytrium Mitochondrial'}, 'default': '0', 'description': 'Code to use. Values: 0 = Standard, 1 = Standard (with alternative initiation codons), 2 = Vertebrate Mitochondrial, 3 = Yeast Mitochondrial, ... NCBI Taxonomy names the code of every organism (11 for most bacteria); a wrong one gives a wrong translation without an error'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if inputs.get("pattern") is not None and not str(inputs["pattern"]).strip():
+            return "pattern is empty: type the pattern to search for"
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['fuzztran']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

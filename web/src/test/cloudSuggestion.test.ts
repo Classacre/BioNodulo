@@ -1,38 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// jsdom in this project ships no working localStorage, so tests supply one --
-// the same stub pattern the other suites use.
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 const notify = vi.fn();
 vi.mock('../state/notifications', () => ({ notify: (o: unknown) => notify(o) }));
+
+const shell = vi.hoisted(() => ({ status: null as Record<string, unknown> | Error | null }));
+vi.mock('../desktop/host', () => ({
+  isDesktop: () => shell.status !== null,
+  getLocalExecutionStatus: () => shell.status instanceof Error ? Promise.reject(shell.status) : Promise.resolve(shell.status),
+}));
 
 import { maybeSuggestCloud, resetCloudSuggestion } from '../utils/cloudSuggestion';
 
 /** Pretend to be the desktop shell with a given local-execution status. */
 function withDesktop(status: Record<string, unknown> | Error | null) {
-  (window as unknown as { __TAURI__?: unknown }).__TAURI__ = status
-    ? {
-        core: {
-          invoke: () =>
-            status instanceof Error ? Promise.reject(status) : Promise.resolve(status),
-        },
-      }
-    : undefined;
+  shell.status = status;
 }
 
 const RUNNING_LOCALLY = { requiresWsl: true, enabled: true, state: 'ready' };
@@ -40,12 +21,6 @@ const RUNNING_LOCALLY = { requiresWsl: true, enabled: true, state: 'ready' };
 describe('cloud suggestion', () => {
   beforeEach(() => {
     notify.mockClear();
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
-    Object.defineProperty(window, 'localStorage', {
-      value: localStorageStub,
-      configurable: true,
-    });
     resetCloudSuggestion();
     withDesktop(null);
   });

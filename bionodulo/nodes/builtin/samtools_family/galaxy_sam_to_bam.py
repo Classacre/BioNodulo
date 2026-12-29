@@ -8,6 +8,8 @@ from bionodulo.nodes.builtin._reference_sidecars import (
     validate_colocated_reference_index,
 )
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
+
 from .adapter import (
     SamtoolsCommandNode,
     GALAXY_ALIAS,
@@ -46,6 +48,7 @@ class GalaxySamToBamNode(SamtoolsCommandNode):
     CITATION_URLS = SAMTOOLS_GALAXY_CITATION_URLS
     CITATION_TEXT = SAMTOOLS_GALAXY_CITATION_TEXT
     VERSION = "2.1.5"
+    CACHE_VERSION = "2.1.5-pipefail"
     GIT_URL = TOOLS_IUC_GIT_URL
     GIT_COMMIT = TOOLS_IUC_GIT_COMMIT
     SHELL = True
@@ -71,6 +74,10 @@ class GalaxySamToBamNode(SamtoolsCommandNode):
         addthreads = str(_additional_threads(inputs))
         return [
             *setup,
+            "set",
+            "-o",
+            "pipefail",
+            "&&",
             "samtools",
             "view",
             "-b",
@@ -85,7 +92,7 @@ class GalaxySamToBamNode(SamtoolsCommandNode):
             "-O",
             "bam",
             "-@",
-            addthreads,
+            sort_threads(addthreads),
             "-m",
             _sort_memory(inputs),
             "-o",
@@ -152,7 +159,12 @@ class GalaxySamToBamNode(SamtoolsCommandNode):
                 "threads": ("INT", {"default": 1, "min": 1, "max": 64, "display": "slider"}),
                 "memory_mb": (
                     "INT",
-                    {"default": 768, "min": 1, "description": "Memory per sort thread in MB", "advanced": True},
+                    {
+                        "default": 768,
+                        "min": 1,
+                        "description": "Memory budget per thread in MB; samtools sort gets 75% of it, on at most 16 threads",
+                        "advanced": True,
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},

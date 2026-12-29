@@ -1,393 +1,228 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useSetAtom } from 'jotai';
+import { useMemo, useRef, useState } from 'react';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import { useEditorIdentity } from '../auth/identity';
 import Icon from '../components/ui/Icon';
-import type { AwarenessState, LivePresenceUser } from './types';
-import UserList from './UserList';
+import { Menu, type MenuItem } from '../components/ui/Menu';
+import { openPanel, toggleComments } from '../features/layout/layoutActions';
+import { openModal } from '../features/modals/modalRegistry';
+import { authUserAtom, cloudAccountAtom, cloudAccountReadyAtom, cloudConfigAtom, showAuthDialogAtom } from '../state/appAtoms';
 import {
-  showAuditAtom,
-  showCommentsAtom,
-  showInviteDialogAtom,
-  showShareDialogAtom,
-  showVersionsAtom,
-} from '../state/uiAtoms';
+  collabConnectionAtom, collabPresenceAtom, collabRoom, collabSessionAtom, collabUnansweredAtom, requestCollab,
+  useCollabShare,
+} from '../state/collabSession';
+import { useRoster } from './awarenessStore';
+import { COLLAB_TRANSPORT } from './config';
+import type { LivePresenceUser } from './types';
+import UserList from './UserList';
 
 interface CollabBadgeProps {
-  onToggleComments?: () => void;
-  enabled: boolean;
-  connected: boolean;
-  connecting: boolean;
-  activeUsers: AwarenessState[];
-  liveUsers?: LivePresenceUser[];
-  currentUserId?: string;
-  currentSessionId?: string;
+  /** The workflow on screen. */
   currentWorkflowId: string;
+  /** Names of the open workflows, for people who are in another one. */
   workflowNames?: Record<string, string>;
-  followingUserId: string | null;
-  isShared: boolean;
-  onFollow: (userId: string | null) => void;
-  onOpenSettings: () => void;
-  onCreateSession: () => void;
-  onJoinSession: () => void;
-  onLeaveSession: () => void;
-  hasJoinLink?: boolean;
-  shareLink?: string;
-  reconnectAttempt?: number;
-  error?: string | null;
-  offline?: boolean;
-  /** Cloud editor mode: relabel the badge "Cloud" (cyan) instead of "Offline". */
-  editorMode?: boolean;
-  /** Remaining team credits, shown beside the badge in cloud mode (null = hide). */
-  credits?: number | null;
-  /** Show the "Invite collaborator" action (signed into a BioNodulo account). */
-  canInvite?: boolean;
 }
 
-function getInitials(name: string): string {
-  return name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
+/** The colour of a state, from the palette (collab.css). */
+type BadgeTone = 'neutral' | 'accent' | 'progress' | 'warning' | 'live' | 'error';
+
+interface BadgeStatus {
+  tone: BadgeTone;
+  /** On the button. */
+  text: string;
+  /** In the tooltip and at the top of the menu. */
+  label: string;
+  pulse?: boolean;
 }
 
-const menuButtonStyle: React.CSSProperties = {
-  width: '100%',
-  display: 'flex',
-  alignItems: 'center',
-  gap: 8,
-  padding: '7px 8px',
-  border: 0,
-  borderRadius: 6,
-  background: 'transparent',
-  color: 'var(--text)',
-  fontSize: 12,
-  textAlign: 'left',
-  cursor: 'pointer',
-};
-
-const disabledMenuButtonStyle: React.CSSProperties = {
-  ...menuButtonStyle,
-  color: 'var(--muted)',
-  opacity: 0.55,
-  cursor: 'not-allowed',
-};
-
-const CollabBadge: React.FC<CollabBadgeProps> = ({
-  enabled,
-  onToggleComments,
-  connected,
-  connecting,
-  activeUsers,
-  liveUsers = [],
-  currentUserId,
-  currentSessionId,
-  currentWorkflowId,
-  workflowNames = {},
-  followingUserId,
-  isShared,
-  onFollow,
-  onOpenSettings,
-  onCreateSession,
-  onJoinSession,
-  onLeaveSession,
-  hasJoinLink = false,
-  shareLink = '',
-  reconnectAttempt = 0,
-  error = null,
-  offline = false,
-  editorMode = false,
-  credits = null,
-  canInvite = false,
-}) => {
+/**
+ * The collaboration button of the top bar and its menu. It says whether
+ * others are editing with you (never where runs execute) and, while a session
+ * is on, how it is doing: signing in, joining, waiting for an answer, ended
+ * by an error, offline, reconnecting, syncing or live; and, after it, that its
+ * host ended it. The dot carries the colour; the words stay in the text
+ * colour so they read in every palette.
+ */
+export default function CollabBadge({ currentWorkflowId, workflowNames = {} }: CollabBadgeProps) {
   const { t } = useTranslation();
-  const setShowInviteDialog = useSetAtom(showInviteDialogAtom);
-  const setShowShareDialog = useSetAtom(showShareDialogAtom);
-  const setShowComments = useSetAtom(showCommentsAtom);
-  const setShowVersions = useSetAtom(showVersionsAtom);
-  const setShowAudit = useSetAtom(showAuditAtom);
+  const { enabled, hasJoinLink, joinTarget, shareLink } = useCollabShare(currentWorkflowId);
+  const { connected, connecting, synced, offline, error, reconnectAttempt, sessionId } = useAtomValue(collabConnectionAtom);
+  const session = useAtomValue(collabSessionAtom);
+  const waitsForAnswer = useAtomValue(collabUnansweredAtom).includes(currentWorkflowId);
+  const authUser = useAtomValue(authUserAtom);
+  const signingIn = useAtomValue(showAuthDialogAtom);
+  const config = useAtomValue(cloudConfigAtom);
+  const editorMode = Boolean(config?.editorMode);
+  const credits = useAtomValue(cloudAccountAtom)?.credits.remaining ?? null;
+  // To the team, by e-mail: the website refuses it to a person who only gave a name.
+  const canInvite = useAtomValue(cloudAccountReadyAtom) && Boolean(authUser);
+  const identity = useEditorIdentity(currentWorkflowId);
+  const roster = useRoster();
+  const presence = useAtomValue(collabPresenceAtom);
   const [open, setOpen] = useState(false);
   const [usersOpen, setUsersOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  // The people list belongs to one opening of the menu and to one session: the
+  // menu opens plain the next time, so "Active users" always opens the list.
+  const closeMenu = () => {
+    setOpen(false);
+    setUsersOpen(false);
+  };
+  if (!enabled && usersOpen) setUsersOpen(false);
 
-  useEffect(() => {
-    if (!open) return;
-    const handler = (event: MouseEvent) => {
-      if (!dropdownRef.current?.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
+  // The people present in this room, live, and what the backend's list adds
+  // where there is one: each person's role and people in other rooms. That
+  // list is read every half minute, so someone who has just joined is known
+  // from the room first.
+  const users = useMemo<LivePresenceUser[]>(() => {
+    if (!enabled) return [];
+    const listed = new Set(presence.map(person => person.session_id));
+    const here: LivePresenceUser[] = [
+      { session_id: sessionId, user_id: identity.id, name: identity.name, color: identity.color, role: 'editor', workflow_id: currentWorkflowId },
+      ...roster.map(person => ({
+        session_id: person.sessionId, user_id: person.userId, name: person.name, color: person.color,
+        role: person.role ?? 'editor', workflow_id: person.workflowId,
+      })),
+    ];
+    return [...presence, ...here.filter(person => !listed.has(person.session_id))];
+  }, [presence, enabled, sessionId, identity, currentWorkflowId, roster]);
+  const userCount = Math.max(users.length, 1);
 
-  const status = useMemo(() => {
-    // Cloud editor: real-time collab is off, but the workflow IS backed by the
-    // cloud (DB persistence + Batch runs), so "Offline" is misleading. Show a
-    // cyan "Cloud" badge instead.
-    if (editorMode) {
-      return { color: '#06b6d4', text: t('collab.badgeCloud', { defaultValue: 'Cloud' }), label: t('collab.badgeCloudConnected', { defaultValue: 'Connected to BioNodulo Cloud' }) };
-    }
+  const status = useMemo<BadgeStatus>(() => {
     if (!enabled) {
-      if (hasJoinLink) {
-        return { color: '#0d9488', text: t('collab.badgeJoin'), label: t('collab.badgeLinkReady') };
-      }
-      return { color: '#64748b', text: t('collab.badgeLocal'), label: t('collab.badgeDisabled') };
+      if (session.endedByHost) return { tone: 'neutral', text: t('collab.badgeSessionEnded'), label: t('collab.badgeSessionEndedLabel') };
+      if (editorMode) return { tone: 'accent', text: t('collab.badgeCloud'), label: t('collab.badgeCloudConnected') };
+      if (hasJoinLink) return { tone: 'accent', text: t('collab.badgeJoin'), label: t('collab.badgeLinkReady') };
+      return { tone: 'neutral', text: t('collab.badgeOffline'), label: t('collab.badgeDisabled') };
     }
+    // Before a room can open: the person is asked who they are.
+    if (session.status === 'authPending' || signingIn) {
+      return { tone: 'progress', text: t('collab.badgeSigningIn'), label: t('collab.badgeSigningInLabel') };
+    }
+    if (session.status === 'joining') return { tone: 'progress', text: t('collab.badgeJoining'), label: t('collab.badgeJoiningLabel'), pulse: true };
+    if (waitsForAnswer) return { tone: 'warning', text: t('collab.badgeAnswerNeeded'), label: t('collab.badgeAnswerNeededLabel') };
+    const retrying = connecting || reconnectAttempt > 0;
+    // An error that nothing is retrying has ended the room: refused, or signed out.
+    if (error && !connected && !retrying) return { tone: 'error', text: t('collab.badgeOffline'), label: error };
+    // In the hosted editor nothing of a session is stored on this computer:
+    // what is written while the line is down waits in the page. The desktop
+    // keeps its own words, which are true there.
     if (offline && !connected) {
-      return { color: '#6366f1', text: t('collab.badgeLocal'), label: t('collab.badgeLocalChangesSaved') };
-    }
-    if (connected) {
-      return connecting
-        ? { color: '#f59e0b', text: t('collab.badgeSyncing'), label: t('collab.badgeSynchronizing') }
-        : { color: '#22c55e', text: t('collab.badgeLive'), label: t('collab.badgeConnected') };
-    }
-    if (connecting || reconnectAttempt > 0) {
       return {
-        color: '#f97316',
+        tone: 'neutral',
+        text: t('collab.badgeOffline'),
+        label: t(editorMode ? 'collab.badgeOfflineHosted' : 'collab.badgeLocalChangesSaved'),
+      };
+    }
+    if (retrying && !connected) {
+      return {
+        tone: 'warning',
         text: reconnectAttempt > 0
           ? t('collab.badgeReconnectingWithAttempt', { count: reconnectAttempt })
           : t('collab.badgeReconnecting'),
         label: t('collab.badgeReconnectingAttempt', { count: reconnectAttempt }),
+        pulse: true,
       };
     }
-    return { color: '#ef4444', text: t('collab.badgeOffline'), label: error || t('collab.badgeDisconnected') };
-  }, [editorMode, enabled, hasJoinLink, offline, connected, connecting, reconnectAttempt, error, t]);
+    if (connected && synced) return { tone: 'live', text: t('collab.badgeLiveCount', { count: userCount }), label: t('collab.badgeConnected') };
+    if (connected) return { tone: 'progress', text: t('collab.badgeSyncing'), label: t('collab.badgeSynchronizing') };
+    return { tone: 'error', text: t('collab.badgeOffline'), label: t('collab.badgeDisconnected') };
+  }, [
+    editorMode, enabled, hasJoinLink, offline, connected, connecting, synced, reconnectAttempt, error, userCount, t,
+    session.status, session.endedByHost, signingIn, waitsForAnswer,
+  ]);
 
-  const liveOtherUsers = liveUsers.filter(user => (
-    currentSessionId ? user.session_id !== currentSessionId : user.user_id !== currentUserId
-  ));
-  const followUsers = liveUsers.length > 0
-    ? liveOtherUsers
-    : activeUsers.map(user => ({
-        session_id: user.user.sessionId || user.user.id,
-        user_id: user.user.id,
-        name: user.user.name,
-        color: user.user.color,
-        role: user.user.role || 'editor',
-        workflow_id: user.user.workflowId || '',
-      })).filter(user => (
-        currentSessionId ? user.session_id !== currentSessionId : user.user_id !== currentUserId
-      ));
-  const userCount = liveUsers.length > 0 ? liveUsers.length : activeUsers.length + 1;
-  const followedUser = followingUserId
-    ? [...liveUsers, ...followUsers].find(user => user.session_id === followingUserId || user.user_id === followingUserId)
-    : null;
-
-  const closeThen = (action: () => void) => {
-    action();
-    setOpen(false);
-  };
+  // The app's own backend keeps an audit log of a room; the cloud room has
+  // none, so the menu does not offer it there.
+  const localRoom = COLLAB_TRANSPORT === 'local';
+  const items: MenuItem[] = [
+    {
+      key: 'status', kind: 'custom', render: () => (
+        <div className="collab-menu-status" data-tone={status.tone}>
+          <div className="collab-menu-status-line">
+            <span className="collab-menu-dot" />
+            {status.label}
+          </div>
+          {error && enabled && error !== status.label && <div className="collab-menu-note">{error}</div>}
+        </div>
+      ),
+    },
+    { key: 'status-sep', kind: 'separator' },
+    ...(waitsForAnswer && enabled ? [{
+      key: 'answer', icon: 'info', label: t('collab.badgeAnswerQuestion'), onClick: () => collabRoom.current?.askAgain(),
+    }] : []),
+    ...(canInvite ? [{ key: 'invite', icon: 'users', label: t('collab.inviteTitle'), onClick: () => openModal('invite') }] : []),
+    ...(enabled ? [
+      { key: 'share', icon: 'link', label: t('collab.shareDialogTitle'), onClick: () => openModal('share') },
+      {
+        key: 'users', icon: 'users', label: t('collab.badgeActiveUsers'), hint: String(userCount), keepOpen: true,
+        onClick: () => setUsersOpen(value => !value),
+      },
+    ] : [
+      { key: 'notice', kind: 'custom' as const, render: () => <div className="collab-menu-note">{t('collab.badgeOfflineNotice')}</div> },
+      // The links of a cloud workflow work, and are cancelled, whether or not this person is in a session.
+      ...(localRoom ? [] : [{ key: 'share', icon: 'link', label: t('collab.shareDialogTitle'), onClick: () => openModal('share') }]),
+      { key: 'create', icon: 'link', label: t('collab.badgeCreateLink'), onClick: () => requestCollab({ type: 'create' }) },
+      { key: 'join', icon: 'users', label: t('collab.badgeJoinCollaboration'), onClick: () => requestCollab({ type: 'join', target: joinTarget }) },
+    ]),
+    ...(usersOpen && enabled ? [{
+      key: 'user-list', kind: 'custom' as const, render: () => (
+        <UserList
+          users={users}
+          currentUserId={identity.id}
+          currentSessionId={sessionId}
+          currentWorkflowId={currentWorkflowId}
+          workflowNames={workflowNames}
+        />
+      ),
+    }] : []),
+    // Comments are kept with the workflow, in a session or not.
+    { key: 'comments', icon: 'comment', label: t('collab.commentsTitle'), onClick: toggleComments },
+    // So are versions; an MCP host has no way to them (the command's own rule).
+    { key: 'versions', icon: 'clock', commandId: 'workflow.versions' },
+    ...(localRoom ? [
+      { key: 'audit', icon: 'activity', label: t('collab.badgeAuditLog'), disabled: !enabled, onClick: () => openModal('audit') },
+    ] : []),
+    ...(enabled ? [{ key: 'stop', icon: 'circle', label: t('collab.badgeStopCollaboration'), onClick: () => requestCollab({ type: 'leave' }) }] : []),
+    { key: 'settings', icon: 'settings', label: t('collab.badgeSettings'), onClick: () => openPanel('settings') },
+    ...(enabled && shareLink ? [
+      { key: 'link-sep', kind: 'separator' as const },
+      { key: 'link', kind: 'custom' as const, render: () => <div className="collab-menu-link">{shareLink}</div> },
+    ] : []),
+  ];
 
   return (
-    <div ref={dropdownRef} style={{ position: 'relative', display: 'inline-flex' }}>
+    <>
       <button
+        ref={buttonRef}
+        type="button"
         className="collab-badge btn btn-sm"
-        onClick={() => setOpen(value => !value)}
-        title={isShared ? t('collab.badgeTitleShared', { status: status.label }) : t('collab.badgeTitle', { status: status.label })}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          border: `1px solid ${status.color}40`,
-          background: `${status.color}10`,
-          color: status.color,
-        }}
+        data-tone={status.tone}
+        onClick={() => (open ? closeMenu() : setOpen(true))}
+        title={t('collab.badgeTitle', { status: status.label })}
+        aria-haspopup="menu"
+        aria-expanded={open}
       >
-        <span
-          style={{
-            width: 7,
-            height: 7,
-            borderRadius: '50%',
-            backgroundColor: status.color,
-            display: 'inline-block',
-            boxShadow: `0 0 0 2px ${status.color}30`,
-            animation: connecting && enabled && !connected ? 'pulse 1.5s infinite' : undefined,
-          }}
-        />
-        <span style={{ fontSize: 11, fontWeight: 600 }}>{status.text}</span>
+        <span className={`collab-badge-dot ${status.pulse ? 'is-pulsing' : ''}`} />
+        <Icon name="users" size={13} />
+        <span className="collab-badge-label">{status.text}</span>
         {typeof credits === 'number' && (
-          <span
-            title={t('collab.badgeCreditsTitle', { defaultValue: 'Remaining cloud credits', count: credits })}
-            style={{
-              fontSize: 10,
-              fontWeight: 700,
-              background: `${status.color}20`,
-              padding: '1px 6px',
-              borderRadius: 8,
-            }}
-          >
-            {t('collab.badgeCredits', { defaultValue: '{{count}} credits', count: credits })}
-          </span>
-        )}
-        {enabled && userCount > 0 && (
-          <span style={{
-            fontSize: 10,
-            fontWeight: 700,
-            background: `${status.color}20`,
-            padding: '1px 5px',
-            borderRadius: 8,
-          }}>
-            {userCount}
+          <span className="collab-badge-credits" title={t('collab.badgeCreditsTitle', { count: credits })}>
+            {t('collab.badgeCredits', { count: credits })}
           </span>
         )}
         <Icon name="chevronDown" size={12} />
       </button>
-
       {open && (
-        <div
-          style={{
-            position: 'absolute',
-            top: '100%',
-            right: 0,
-            marginTop: 8,
-            width: 260,
-            background: 'var(--surface)',
-            border: '1px solid var(--border)',
-            borderRadius: 8,
-            boxShadow: '0 10px 30px rgba(0,0,0,0.25)',
-            zIndex: 250,
-            padding: 8,
-          }}
-        >
-          <div style={{ padding: '4px 6px 8px', borderBottom: '1px solid var(--border)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 700 }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: status.color }} />
-              {status.label}
-            </div>
-            {error && enabled && (
-              <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>{error}</div>
-            )}
-          </div>
-
-          <div style={{ padding: '8px 0', display: 'grid', gap: 2 }}>
-            {canInvite && (
-              <button style={menuButtonStyle} onClick={() => closeThen(() => setShowInviteDialog(true))}>
-                <Icon name="users" size={14} /> {t('collab.inviteTitle', { defaultValue: 'Invite collaborator' })}
-              </button>
-            )}
-            {!enabled && (
-              <div style={{ fontSize: 11, color: 'var(--muted)', padding: '4px 6px 8px' }}>
-                {t('collab.badgeOfflineNotice')}
-              </div>
-            )}
-            {!enabled && (
-              <>
-                <button style={menuButtonStyle} onClick={() => closeThen(onCreateSession)}>
-                  <Icon name="link" size={14} /> {t('collab.badgeCreateLink')}
-                </button>
-                <button style={menuButtonStyle} onClick={() => closeThen(onJoinSession)}>
-                  <Icon name="users" size={14} /> {t('collab.badgeJoinCollaboration')}
-                </button>
-              </>
-            )}
-            {enabled && (
-              <>
-                <button style={menuButtonStyle} onClick={() => closeThen(() => setShowShareDialog(true))}>
-                  <Icon name="link" size={14} /> {t('collab.shareDialogTitle')}
-                </button>
-                <button style={menuButtonStyle} onClick={() => setUsersOpen(value => !value)}>
-                  <Icon name="users" size={14} /> {t('collab.badgeActiveUsers')}
-                  <span style={{ marginLeft: 'auto', color: 'var(--muted)' }}>{userCount}</span>
-                  <Icon name={usersOpen ? 'chevronUp' : 'chevronDown'} size={12} />
-                </button>
-              </>
-            )}
-            {usersOpen && enabled && (
-              <UserList
-                users={liveUsers}
-                currentUserId={currentUserId}
-                currentSessionId={currentSessionId}
-                currentWorkflowId={currentWorkflowId}
-                workflowNames={workflowNames}
-                isOpen
-                embedded
-                onClose={() => setUsersOpen(false)}
-              />
-            )}
-            <button style={enabled ? menuButtonStyle : disabledMenuButtonStyle} onClick={() => closeThen(() => onToggleComments ? onToggleComments() : setShowComments(value => !value))} disabled={!enabled}>
-              <Icon name="comment" size={14} /> {t('collab.commentsTitle')}
-            </button>
-            <button style={enabled ? menuButtonStyle : disabledMenuButtonStyle} onClick={() => closeThen(() => setShowVersions(value => !value))} disabled={!enabled}>
-              <Icon name="clock" size={14} /> {t('collab.versionHistoryTitle')}
-            </button>
-            <button style={enabled ? menuButtonStyle : disabledMenuButtonStyle} onClick={() => closeThen(() => setShowAudit(value => !value))} disabled={!enabled}>
-              <Icon name="activity" size={14} /> {t('collab.badgeAuditLog')}
-            </button>
-            {enabled && (
-              <button style={menuButtonStyle} onClick={() => closeThen(onLeaveSession)}>
-                <Icon name="circle" size={14} /> {t('collab.badgeStopCollaboration')}
-              </button>
-            )}
-            <button style={menuButtonStyle} onClick={() => closeThen(onOpenSettings)}>
-              <Icon name="settings" size={14} /> {t('collab.badgeSettings')}
-            </button>
-          </div>
-
-          {enabled && shareLink && (
-            <div style={{ borderTop: '1px solid var(--border)', padding: '8px 6px', fontSize: 10, color: 'var(--muted)', wordBreak: 'break-all' }}>
-              {shareLink}
-            </div>
-          )}
-
-          {enabled && (
-            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 8 }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', padding: '0 6px 6px' }}>
-                {t('collab.badgeFollowViewport')}
-              </div>
-              {followedUser && (
-                <button style={menuButtonStyle} onClick={() => onFollow(null)}>
-                  <Icon name="eye" size={14} /> {t('collab.badgeStopFollowing', { name: followedUser.name })}
-                </button>
-              )}
-              {followUsers.length === 0 && (
-                <div style={{ fontSize: 11, color: 'var(--muted)', padding: '6px' }}>{t('collab.badgeNoOtherUsersActive')}</div>
-              )}
-              {followUsers.map(user => (
-                <button
-                  key={`${user.workflow_id}:${user.session_id}`}
-                  style={{
-                    ...menuButtonStyle,
-                    background: followingUserId === user.session_id ? 'var(--accent-soft, rgba(59, 130, 246, 0.15))' : 'transparent',
-                  }}
-                  onClick={() => closeThen(() => onFollow(user.session_id))}
-                >
-                  <span style={{
-                    width: 20,
-                    height: 20,
-                    borderRadius: '50%',
-                    background: user.color,
-                    color: '#fff',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: 8,
-                    fontWeight: 700,
-                  }}>
-                    {getInitials(user.name)}
-                  </span>
-                  <span style={{ minWidth: 0, display: 'grid', overflow: 'hidden' }}>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {user.name}
-                    </span>
-                    {user.workflow_id ? (
-                      <span style={{ fontSize: 10, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {workflowNames[user.workflow_id] || t('collab.badgeWorkflowFallback', { id: user.workflow_id.slice(0, 10) })}
-                      </span>
-                    ) : null}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <Menu
+          items={items}
+          anchorRef={buttonRef}
+          align="end"
+          label={t('collab.badgeTitle', { status: status.label })}
+          className="collab-menu"
+          onClose={closeMenu}
+        />
       )}
-
-      <style>{`
-        @keyframes pulse {
-          0% { opacity: 1; }
-          50% { opacity: 0.4; }
-          100% { opacity: 1; }
-        }
-      `}</style>
-    </div>
+    </>
   );
-};
-
-export default CollabBadge;
+}

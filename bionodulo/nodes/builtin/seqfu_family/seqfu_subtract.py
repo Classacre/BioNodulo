@@ -34,8 +34,8 @@ class SeqfuSubtractNode(SeqfuBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'file1': ('FILE', {"description": "Input file1"}),
-                'file2': ('FILE', {"description": "Input file2"}),
+                'file1': ("FILE", {"description": 'Input file1'}),
+                'file2': ("FILE", {"description": 'Input file2'}),
 
             },
             "optional": {

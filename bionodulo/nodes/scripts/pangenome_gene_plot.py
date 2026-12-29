@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import html
 from pathlib import Path
 
 
@@ -37,13 +38,14 @@ def write_svg(matrix_path: Path, output_path: Path) -> None:
     rows = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
         '<rect width="100%" height="100%" fill="#ffffff"/>',
-        '<text x="24" y="24" font-family="sans-serif" font-size="16" font-weight="700">Gene presence summary</text>',
+        '<text x="24" y="24" font-family="sans-serif" font-size="16" font-weight="700">'
+        f"Isolates per gene cluster (first {len(top_counts)} of {len(counts)} clusters)</text>",
     ]
     for index, (gene, count) in enumerate(top_counts):
         y = top_margin + index * (bar_height + row_gap)
         bar_width = int((width - left_margin - 60) * count / max_count)
         rows.extend([
-            f'<text x="24" y="{y + 11}" font-family="sans-serif" font-size="11" fill="#2f3a45">{gene[:24]}</text>',
+            f'<text x="24" y="{y + 11}" font-family="sans-serif" font-size="11" fill="#2f3a45">{html.escape(gene[:24])}</text>',
             f'<rect x="{left_margin}" y="{y}" width="{bar_width}" height="{bar_height}" fill="#328d7a"/>',
             f'<text x="{left_margin + bar_width + 8}" y="{y + 11}" font-family="sans-serif" font-size="11" fill="#2f3a45">{count}</text>',
         ])

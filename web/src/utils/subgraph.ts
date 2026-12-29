@@ -1,38 +1,38 @@
-// Subgraph extraction + write-back helpers.
+// Convert-to-subgraph and unpack helpers.
 //
 // A "subgraph" in BioNodulo is just a regular node whose type is `subgraph`
 // and whose `params.workflow` carries the embedded Workflow JSON. Its visible
 // input/output ports are computed from the edges that crossed the selection
-// boundary at extraction time, so the parent graph can keep connecting to
+// boundary at conversion time, so the parent graph can keep connecting to
 // the subgraph the same way it connected to the loose nodes before.
+//
+// Both actions can be made inside a subgraph. Its own ports lead to steps of
+// the level that is edited, so they are led on: to a port of the new node, or
+// back to the step the port of the unpacked node led to.
+//
+// The canvas loads this file with the first of the two actions.
 
-import type { Workflow, WorkflowEdge, WorkflowNode } from '../types';
+import { isFlagOn, withFlag } from '../components/canvas/model/nodeFlags';
+import type { WorkflowEdge, WorkflowNode } from '../types';
+import { isDrawingOnly } from './drawingOnly';
+import { idFromPlace, idKey, linkId, renameFolders, renameListed, stepListKey, type Level } from './stepIds';
+import {
+  getInnerWorkflow, getSubgraphPorts, resolveLevel, withHostPorts, writeLevelBack, type SubgraphPortView as SubgraphPort,
+} from './subgraphView';
 
 const PORT_DELIM = '__';
 
-export interface SubgraphPort {
-  /** Stable port name on the subgraph node, e.g. "in__qc__reads". */
-  name: string;
-  /** Data type carried through this port. */
-  type: string;
-  /** Inner node id that owns the original slot. */
-  innerNodeId: string;
-  /** Original slot name on the inner node. */
-  innerSlot: string;
+/** The ports of the subgraph whose level is edited; none at the root. */
+export interface HostPorts {
+  inputPorts: SubgraphPort[];
+  outputPorts: SubgraphPort[];
+  /** The names of the input ports that get a value. */
+  fed?: ReadonlySet<string>;
 }
 
-export interface ExtractionResult {
-  /** The brand-new subgraph node that replaces the selection. */
-  subgraphNode: WorkflowNode;
-  /** Updated parent nodes — selection removed, subgraph node inserted. */
-  nodes: WorkflowNode[];
-  /** Updated parent edges — internal edges removed, external edges retargeted. */
-  edges: WorkflowEdge[];
-  /** Groups that lived entirely inside the selection (moved into the subgraph). */
-  innerGroups: Workflow['groups'];
-  /** Groups left in the parent. */
-  outerGroups: Workflow['groups'];
-}
+const NO_PORTS: HostPorts = { inputPorts: [], outputPorts: [] };
+
+type Gathers = (nodeId: string, input: string) => boolean;
 
 interface InferredSlot {
   type: string;
@@ -66,292 +66,8 @@ function uniquePortName(base: string, used: Set<string>): string {
   return final;
 }
 
-/**
- * Extract the nodes identified by `selectedIds` from `parent` into a single
- * subgraph node. External connections become explicit ports on the new node.
- */
-export function extractSubgraph(
-  parent: Workflow,
-  selectedIds: string[],
-  subgraphName: string,
-  position: [number, number],
-): ExtractionResult {
-  const selected = new Set(selectedIds);
-  const selectedNodes = parent.nodes.filter(n => selected.has(n.id));
-  const externalIn: SubgraphPort[] = [];
-  const externalOut: SubgraphPort[] = [];
-  const portNames = new Set<string>();
-  const inEdgeRemap: Record<string, string> = {}; // originalEdgeId -> port name
-  const outEdgeRemap: Record<string, string> = {};
-
-  for (const edge of parent.edges) {
-    const fromSelected = selected.has(edge.from.node);
-    const toSelected = selected.has(edge.to.node);
-    if (fromSelected === toSelected) continue;
-    if (!fromSelected && toSelected) {
-      // External -> internal: create input port
-      const innerNode = parent.nodes.find(n => n.id === edge.to.node);
-      const portName = uniquePortName(`in_${edge.to.input}`, portNames);
-      externalIn.push({
-        name: portName,
-        type: findInputType(innerNode, edge.to.input),
-        innerNodeId: edge.to.node,
-        innerSlot: edge.to.input,
-      });
-      inEdgeRemap[edge.id] = portName;
-    } else {
-      // Internal -> external: create output port
-      const innerNode = parent.nodes.find(n => n.id === edge.from.node);
-      const portName = uniquePortName(`out_${edge.from.output}`, portNames);
-      externalOut.push({
-        name: portName,
-        type: findOutputType(innerNode, edge.from.output),
-        innerNodeId: edge.from.node,
-        innerSlot: edge.from.output,
-      });
-      outEdgeRemap[edge.id] = portName;
-    }
-  }
-
-  // Inner edges = edges fully inside the selection. They stay on the subgraph.
-  const innerEdges: WorkflowEdge[] = parent.edges.filter(e => selected.has(e.from.node) && selected.has(e.to.node));
-
-  // Group splits: a group is "inner" if every selected node it covers stays
-  // inside the selection and at least one selected node is inside its bbox.
-  const innerGroups: Workflow['groups'] = [];
-  const outerGroups: Workflow['groups'] = [];
-  for (const group of parent.groups) {
-    const gx1 = group.position[0];
-    const gy1 = group.position[1];
-    const gx2 = gx1 + group.width;
-    const gy2 = gy1 + group.height;
-    const nodesInGroup = parent.nodes.filter(n => (
-      n.position[0] >= gx1 && n.position[0] <= gx2
-      && n.position[1] >= gy1 && n.position[1] <= gy2
-    ));
-    const allInSelection = nodesInGroup.length > 0 && nodesInGroup.every(n => selected.has(n.id));
-    if (allInSelection) innerGroups.push(group);
-    else outerGroups.push(group);
-  }
-
-  const subgraphId = `subgraph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  const innerWorkflow: Workflow = {
-    version: '2.0',
-    app: 'bionodulo',
-    name: subgraphName,
-    description: '',
-    nodes: selectedNodes.map(n => ({ ...n })),
-    edges: innerEdges.map(e => ({ ...e })),
-    groups: innerGroups.map(g => ({ ...g })),
-    outputs: {},
-  };
-
-  // Synthetic node_info so the canvas can render the right number of slots.
-  const inputTypesRequired: Record<string, [string, Record<string, unknown>]> = {};
-  for (const port of externalIn) inputTypesRequired[port.name] = [port.type, { description: `${port.innerNodeId}.${port.innerSlot}` }];
-
-  const subgraphNode: WorkflowNode = {
-    id: subgraphId,
-    type: 'subgraph',
-    position,
-    params: {
-      workflow: innerWorkflow,
-      input_ports: externalIn,
-      output_ports: externalOut,
-    } as unknown as Record<string, unknown>,
-    node_info: {
-      id: 'subgraph',
-      display_name: subgraphName,
-      category: 'Subgraph',
-      input_types: { required: inputTypesRequired as never },
-      return_types: externalOut.map(p => p.type) as never,
-      return_names: externalOut.map(p => p.name) as never,
-    } as WorkflowNode['node_info'],
-    ui: {
-      title: subgraphName,
-      color: '#6366f1',
-      shape: 'card',
-    },
-  };
-
-  // Build the new parent nodes/edges.
-  const parentNodes = parent.nodes.filter(n => !selected.has(n.id)).concat(subgraphNode);
-  const parentEdges = parent.edges.flatMap<WorkflowEdge>(edge => {
-    const fromSelected = selected.has(edge.from.node);
-    const toSelected = selected.has(edge.to.node);
-    if (fromSelected && toSelected) return [];
-    if (!fromSelected && toSelected) {
-      const portName = inEdgeRemap[edge.id];
-      if (!portName) return [edge];
-      return [{
-        id: `e_${Date.now()}_${edge.id.slice(-6)}_in`,
-        from: edge.from,
-        to: { node: subgraphId, input: portName },
-      }];
-    }
-    if (fromSelected && !toSelected) {
-      const portName = outEdgeRemap[edge.id];
-      if (!portName) return [edge];
-      return [{
-        id: `e_${Date.now()}_${edge.id.slice(-6)}_out`,
-        from: { node: subgraphId, output: portName },
-        to: edge.to,
-      }];
-    }
-    return [edge];
-  });
-
-  return {
-    subgraphNode,
-    nodes: parentNodes,
-    edges: parentEdges,
-    innerGroups,
-    outerGroups,
-  };
-}
-
-/**
- * Write an edited inner workflow back into the parent subgraph node. We do
- * NOT touch the port shape on the subgraph node — adding/removing ports
- * requires re-extraction so the parent's edges stay consistent.
- *
- * Promoted widgets, if any, are baked back into the inner workflow before the
- * snapshot is saved so the parent's edits to surfaced widgets actually take
- * effect when the subgraph executes.
- */
-export function writeSubgraphBack(
-  parent: Workflow,
-  subgraphNodeId: string,
-  innerWorkflow: Workflow,
-): Workflow {
-  return {
-    ...parent,
-    nodes: parent.nodes.map(node => {
-      if (node.id !== subgraphNodeId) return node;
-      const promoted = (node.params?.promoted_widgets as PromotedWidget[] | undefined) ?? [];
-      const reconciledInner = applyPromotedToInner(innerWorkflow, node.params || {}, promoted);
-      return {
-        ...node,
-        params: {
-          ...(node.params || {}),
-          workflow: reconciledInner,
-        },
-      };
-    }),
-  };
-}
-
-export interface PromotedWidget {
-  /** Key on the subgraph node where the surfaced value lives. */
-  parentKey: string;
-  /** Inner node that owns the original widget. */
-  innerNodeId: string;
-  /** Inner parameter key. */
-  innerParamKey: string;
-  /** Label to show on the subgraph node. */
-  label: string;
-  /** Original spec (type + min/max/options/default) copied from the inner node. */
-  spec: unknown;
-}
-
-/**
- * Add a new promoted widget to a subgraph node so its inner control surfaces
- * directly on the parent. The subgraph node's `node_info.input_types.optional`
- * gets the new entry and the parent's `params[parentKey]` is seeded with the
- * current inner value.
- */
-export function promoteWidget(
-  parent: Workflow,
-  subgraphNodeId: string,
-  innerNodeId: string,
-  innerParamKey: string,
-  spec: unknown,
-  label?: string,
-): Workflow {
-  const subgraphNode = parent.nodes.find(n => n.id === subgraphNodeId);
-  if (!subgraphNode) return parent;
-  const innerWorkflow = subgraphNode.params?.workflow as Workflow | undefined;
-  if (!innerWorkflow) return parent;
-  const innerNode = innerWorkflow.nodes.find(n => n.id === innerNodeId);
-  if (!innerNode) return parent;
-
-  const existing = (subgraphNode.params?.promoted_widgets as PromotedWidget[] | undefined) ?? [];
-  const dup = existing.find(p => p.innerNodeId === innerNodeId && p.innerParamKey === innerParamKey);
-  if (dup) return parent;
-
-  const parentKey = uniquePortName(`promoted_${innerParamKey}`, new Set(existing.map(p => p.parentKey)));
-  const nextPromoted: PromotedWidget[] = [
-    ...existing,
-    {
-      parentKey,
-      innerNodeId,
-      innerParamKey,
-      label: label ?? `${innerNode.ui?.title || innerNode.type}.${innerParamKey}`,
-      spec,
-    },
-  ];
-  const seedValue = innerNode.params?.[innerParamKey];
-
-  // Synthesise a new input spec on the subgraph's node_info so the DOM widget
-  // overlay renders it. The spec carries the same shape as the inner one.
-  const optionalCurrent = (subgraphNode.node_info?.input_types?.optional || {}) as Record<string, unknown>;
-  const newOptional: Record<string, unknown> = {
-    ...optionalCurrent,
-    [parentKey]: spec,
-  };
-
-  return {
-    ...parent,
-    nodes: parent.nodes.map(node => {
-      if (node.id !== subgraphNodeId) return node;
-      return {
-        ...node,
-        params: {
-          ...(node.params || {}),
-          promoted_widgets: nextPromoted,
-          [parentKey]: seedValue,
-        },
-        node_info: {
-          ...(node.node_info || {}),
-          input_types: {
-            ...(node.node_info?.input_types || {}),
-            optional: newOptional as never,
-          },
-        } as WorkflowNode['node_info'],
-      };
-    }),
-  };
-}
-
-/**
- * Take the parent subgraph node's promoted values and write them into the
- * embedded inner workflow's inner nodes. Used on exit from a subgraph view so
- * the saved inner workflow reflects parent edits to promoted widgets.
- */
-export function applyPromotedToInner(
-  innerWorkflow: Workflow,
-  subgraphParams: Record<string, unknown>,
-  promoted: PromotedWidget[],
-): Workflow {
-  if (promoted.length === 0) return innerWorkflow;
-  return {
-    ...innerWorkflow,
-    nodes: innerWorkflow.nodes.map(node => {
-      const overrides = promoted.filter(p => p.innerNodeId === node.id);
-      if (overrides.length === 0) return node;
-      const nextParams = { ...(node.params || {}) };
-      for (const p of overrides) {
-        if (p.parentKey in subgraphParams) {
-          nextParams[p.innerParamKey] = subgraphParams[p.parentKey];
-        }
-      }
-      return { ...node, params: nextParams };
-    }),
-  };
-}
-
-export const SUBGRAPH_INPUT_PREFIX = `in${PORT_DELIM}`;
-export const SUBGRAPH_OUTPUT_PREFIX = `out${PORT_DELIM}`;
+const SUBGRAPH_INPUT_PREFIX = `in${PORT_DELIM}`;
+const SUBGRAPH_OUTPUT_PREFIX = `out${PORT_DELIM}`;
 
 // ---------------------------------------------------------------------------
 // Convert-to-subgraph / unpack (canvas context-menu actions).
@@ -364,9 +80,7 @@ export const SUBGRAPH_OUTPUT_PREFIX = `out${PORT_DELIM}`;
 // canvas renders handles for the ports. Boundary wiring lives ONLY in the
 // port entries — the inner workflow never contains boundary edges.
 
-export interface ConvertResult {
-  nodes: WorkflowNode[];
-  edges: WorkflowEdge[];
+export interface ConvertResult extends Level, HostPorts {
   subgraphId: string;
 }
 
@@ -389,18 +103,45 @@ function synthesizeSubgraphNodeInfo(
   } as WorkflowNode['node_info'];
 }
 
+/** The middle of the places of some nodes: where the subgraph node made of them goes. */
+function middleOf(nodes: readonly WorkflowNode[]): [number, number] {
+  const mean = (axis: 0 | 1) => Math.round(nodes.reduce((sum, node) => sum + node.position[axis], 0) / Math.max(1, nodes.length));
+  return [mean(0), mean(1)];
+}
+
+/** `node` with `id` added to the steps its setting lists when it lists one of `moved`, which are in the group `id` now. */
+function alsoListing(node: WorkflowNode, moved: ReadonlySet<string>, id: string): WorkflowNode {
+  const key = stepListKey(node);
+  const value = key && node.params[key];
+  const listed = Array.isArray(value) ? value.map(String) : String(value ?? '').split(',').map(item => item.trim());
+  if (!key || !listed.some(item => moved.has(item))) return node;
+  return { ...node, params: { ...node.params, [key]: Array.isArray(value) ? [...value, id] : `${value}, ${id}` } };
+}
+
 /**
  * Replace `selectedIds` (>= 2 nodes) in ONE level of a workflow with a single
  * 'subgraph' node. Boundary edges become port entries: one input port per
  * unique outside-source -> inside-target-slot pair, one output port per
  * unique inside-source-slot -> outside-target pair; the boundary edges are
  * retargeted onto the new node's handles.
+ *
+ * `held` are the ports of the subgraph this level is in. One that leads to a
+ * selected node gets a port of the new node to lead to. The engine lets a port
+ * of the level go before its links, and of several ports into one input that
+ * takes ONE value the last; so there the port that was a port stands last, and
+ * at an input that `gathers` values it stands first, as its value did.
+ *
+ * A Retry step that stays outside and lists a selected node lists the new node
+ * as well: that is the step it can try again. The name of the node inside stays
+ * in the list, so unpacking gives the list back as it was.
  */
 export function convertSelectionToSubgraph(
   nodes: WorkflowNode[],
   edges: WorkflowEdge[],
   selectedIds: string[],
   name: string,
+  held: HostPorts = NO_PORTS,
+  gathers: Gathers = () => false,
 ): ConvertResult | null {
   const selected = new Set(selectedIds);
   const selectedNodes = nodes.filter(n => selected.has(n.id));
@@ -448,21 +189,29 @@ export function convertSelectionToSubgraph(
     }
   }
 
-  // Centroid of the selection for the new node.
-  let cx = 0;
-  let cy = 0;
-  for (const n of selectedNodes) {
-    cx += n.position[0];
-    cy += n.position[1];
-  }
-  cx = Math.round(cx / selectedNodes.length);
-  cy = Math.round(cy / selectedNodes.length);
-
   const subgraphId = `subgraph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const leading: SubgraphPort[] = [];
+  const heldInputs = held.inputPorts.map(port => {
+    if (!selected.has(port.innerNodeId)) return port;
+    const portName = uniquePortName(`${SUBGRAPH_INPUT_PREFIX}${port.innerNodeId}${PORT_DELIM}${port.innerSlot}`, usedNames);
+    (gathers(port.innerNodeId, port.innerSlot) ? leading : inputPorts).push({ ...port, name: portName });
+    return { ...port, innerNodeId: subgraphId, innerSlot: portName };
+  });
+  inputPorts.unshift(...leading);
+  const heldOutputs = held.outputPorts.map(port => {
+    if (!selected.has(port.innerNodeId)) return port;
+    const portName = uniquePortName(`${SUBGRAPH_OUTPUT_PREFIX}${port.innerNodeId}${PORT_DELIM}${port.innerSlot}`, usedNames);
+    outputPorts.push({ ...port, name: portName });
+    return { ...port, innerNodeId: subgraphId, innerSlot: portName };
+  });
+
+  // Taken out of one frame together, the nodes leave their subgraph in it.
+  const frame = selectedNodes[0].parentId;
+  const inFrame = frame && !selected.has(frame) && selectedNodes.every(n => n.parentId === frame);
   const subgraphNode: WorkflowNode = {
     id: subgraphId,
     type: 'subgraph',
-    position: [cx, cy],
+    position: middleOf(selectedNodes),
     params: {
       workflow: {
         version: '2.0',
@@ -473,7 +222,6 @@ export function convertSelectionToSubgraph(
         edges: edges
           .filter(e => selected.has(e.from.node) && selected.has(e.to.node))
           .map(e => ({ ...e })),
-        groups: [],
         outputs: {},
       },
       input_ports: inputPorts,
@@ -481,9 +229,10 @@ export function convertSelectionToSubgraph(
     } as unknown as Record<string, unknown>,
     node_info: synthesizeSubgraphNodeInfo(name, inputPorts, outputPorts),
     ui: { title: name, color: '#6366f1', shape: 'card' },
+    ...(inFrame ? { parentId: frame } : {}),
   };
 
-  const nextNodes = nodes.filter(n => !selected.has(n.id)).concat(subgraphNode);
+  const nextNodes = nodes.filter(n => !selected.has(n.id)).map(n => alsoListing(n, selected, subgraphId)).concat(subgraphNode);
   const nextEdges = edges.flatMap<WorkflowEdge>(edge => {
     const fromSelected = selected.has(edge.from.node);
     const toSelected = selected.has(edge.to.node);
@@ -501,63 +250,236 @@ export function convertSelectionToSubgraph(
     return [edge];
   });
 
-  return { nodes: nextNodes, edges: nextEdges, subgraphId };
+  return { nodes: nextNodes, edges: nextEdges, inputPorts: heldInputs, outputPorts: heldOutputs, subgraphId };
+}
+
+export interface UnpackResult extends Level, HostPorts {
+  /** Links inside that were left out: a port fed the same input, and the run used its value. */
+  droppedLinks: number;
+  /** Links on this level that led to a port with no step behind it, or came from the subgraph's own folder. */
+  lostLinks: number;
+  /** The nodes that came out: the id each had inside to the one it has now. */
+  ids: Map<string, string>;
+}
+
+/** `node` without `id`, the subgraph that is gone, among the steps its setting lists; `steps` came out of it. */
+function listingUnpacked(node: WorkflowNode, id: string, steps: readonly string[]): WorkflowNode {
+  const key = stepListKey(node);
+  const value = key && node.params[key];
+  const listed = Array.isArray(value) ? value.map(item => String(item).trim()) : String(value ?? '').split(',').map(item => item.trim());
+  if (!key || !listed.includes(id)) return node;
+  // Beside the steps inside that it stood for, it goes; chosen by its own name, it meant every one of them.
+  const instead = listed.some(item => item !== id && steps.includes(item)) ? [] : steps;
+  const next = Array.isArray(value)
+    ? value.flatMap((item, index) => (listed[index] === id ? instead : [item]))
+    : String(value).split(',')
+      .flatMap(item => (item.trim() === id ? instead.map((step, index) => (index ? ` ${step}` : item.replace(id, () => step))) : [item]))
+      .join(',');
+  return { ...node, params: { ...node.params, [key]: next } };
 }
 
 /**
  * Inverse of convertSelectionToSubgraph: dissolve one subgraph node back into
  * its inner nodes/edges. Boundary edges are re-pointed at the inner slots the
- * port entries referenced; edges to ports without a mapping are dropped.
+ * port entries referenced, and so are the ports of the subgraph this level is
+ * in (`held`); edges to ports without a mapping are dropped and counted in
+ * `lostLinks`.
+ *
+ * The nodes come out around the place of the subgraph node: where they were
+ * when it has not moved, and beside the steps of its original when it is a copy.
+ * They keep their ids. Where a node of this level has the id of one that
+ * comes out (a file can hold copies of a subgraph made when its nodes kept
+ * their ids in every copy), that one gets another, and its links, the frame it
+ * holds and the settings that list it follow. The steps of a muted or bypassed
+ * subgraph come out muted or bypassed, and a value set on the subgraph node for
+ * a port that nothing feeds goes to the step behind the port.
+ *
+ * An inner slot keeps the order its values had in the run: those of the ports
+ * first, in the order of the ports, then those of the links inside. The places
+ * (`order`) of these links were given in two different lists, so they go, and
+ * inLinkOrder numbers the links as they stand here.
+ *
+ * A stored subgraph can hold both a port and a link inside into the same input
+ * that takes ONE value. The run used the port's value, so the inner link is
+ * left out and counted in `droppedLinks`: unpacking then runs on the same
+ * value as the subgraph did. `gathers` says whether an inner input takes
+ * several values; without it every inner link is kept, which is what the
+ * editor did before, so a caller that cannot tell loses nothing. The same goes
+ * for a link here into a port of the subgraph node that a port of `held` feeds
+ * as well. Where that port leads on to an input with a link inside, both stay:
+ * its value goes before the link here as it did there.
  */
 export function unpackSubgraph(
   nodes: WorkflowNode[],
   edges: WorkflowEdge[],
   subgraphId: string,
-): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } | null {
+  gathers: Gathers = () => true,
+  held: HostPorts = NO_PORTS,
+): UnpackResult | null {
   const host = nodes.find(n => n.id === subgraphId);
   if (!host || host.type !== 'subgraph') return null;
-  const inner = host.params?.workflow as { nodes?: WorkflowNode[]; edges?: WorkflowEdge[] } | undefined;
-  if (!inner || !Array.isArray(inner.nodes)) return null;
-  const innerNodes = inner.nodes;
-  const innerEdges = Array.isArray(inner.edges) ? inner.edges : [];
-  const innerIds = new Set(innerNodes.map(n => n.id));
+  const inner = getInnerWorkflow(host);
+  if (!inner) return null;
 
-  const inMap = new Map<string, { innerNodeId: string; innerSlot: string }>();
-  const outMap = new Map<string, { innerNodeId: string; innerSlot: string }>();
-  for (const raw of (host.params?.input_ports as unknown[]) ?? []) {
-    const p = raw as { name?: string; innerNodeId?: string; inner_node_id?: string; innerSlot?: string; inner_slot?: string };
-    const name = String(p?.name ?? '');
-    const innerNodeId = String(p?.innerNodeId ?? p?.inner_node_id ?? '');
-    const innerSlot = String(p?.innerSlot ?? p?.inner_slot ?? '');
-    if (name && innerNodeId && innerSlot) inMap.set(name, { innerNodeId, innerSlot });
+  const others = nodes.filter(n => n.id !== subgraphId);
+  const taken = new Set(others.map(n => idKey(n.id)));
+  // First the ones that keep theirs, so that no new id takes one of them.
+  const mustChange = inner.nodes.filter(n => taken.has(idKey(n.id)));
+  const ids = new Map(inner.nodes.map(n => [n.id, n.id]));
+  for (const n of inner.nodes) taken.add(idKey(n.id));
+  for (const n of mustChange) {
+    let id = idFromPlace(n.type, `${subgraphId}.${n.id}`);
+    while (taken.has(idKey(id))) id += '_2';
+    taken.add(idKey(id));
+    ids.set(n.id, id);
   }
-  for (const raw of (host.params?.output_ports as unknown[]) ?? []) {
-    const p = raw as { name?: string; innerNodeId?: string; inner_node_id?: string; innerSlot?: string; inner_slot?: string };
-    const name = String(p?.name ?? '');
-    const innerNodeId = String(p?.innerNodeId ?? p?.inner_node_id ?? '');
-    const innerSlot = String(p?.innerSlot ?? p?.inner_slot ?? '');
-    if (name && innerNodeId && innerSlot) outMap.set(name, { innerNodeId, innerSlot });
-  }
+  const nameOf = (id: string) => ids.get(id) ?? id;
+
+  /** The step and slot behind each port of the subgraph, by the port's name. */
+  const behind = (side: 'input_ports' | 'output_ports') => new Map(getSubgraphPorts(host, side)
+    .filter(port => port.innerSlot && ids.has(port.innerNodeId))
+    .map(port => [port.name, { node: nameOf(port.innerNodeId), slot: port.innerSlot }]));
+  const inMap = behind('input_ports');
+  const outMap = behind('output_ports');
+  const leadOn = (ports: SubgraphPort[], map: typeof inMap) => ports.map(port => {
+    if (port.innerNodeId !== subgraphId) return port;
+    // A port with no step behind it goes when the level is written back, and its links with it.
+    const to = map.get(port.innerSlot);
+    return to ? { ...port, innerNodeId: to.node, innerSlot: to.slot } : port;
+  });
 
   const nextEdges: WorkflowEdge[] = [];
+  let lostLinks = 0;
   for (const edge of edges) {
-    if (edge.from.node === subgraphId && edge.to.node === subgraphId) continue;
     if (edge.to.node === subgraphId) {
-      const target = inMap.get(edge.to.input);
-      if (!target || !innerIds.has(target.innerNodeId)) continue;
-      nextEdges.push({ ...edge, to: { node: target.innerNodeId, input: target.innerSlot } });
+      // The others are re-pointed below, port by port.
+      if (!inMap.has(edge.to.input)) lostLinks += 1;
       continue;
     }
     if (edge.from.node === subgraphId) {
       const source = outMap.get(edge.from.output);
-      if (!source || !innerIds.has(source.innerNodeId)) continue;
-      nextEdges.push({ ...edge, from: { node: source.innerNodeId, output: source.innerSlot } });
+      if (source) nextEdges.push({ ...edge, from: { node: source.node, output: source.slot } });
+      else lostLinks += 1;
       continue;
     }
     nextEdges.push(edge);
   }
-  nextEdges.push(...innerEdges.map(e => ({ ...e })));
+  const withoutPlace = ({ order: _place, ...edge }: WorkflowEdge): WorkflowEdge => edge;
+  const slotKey = (nodeId: string, slot: string) => `${nodeId}\u0000${slot}`;
+  const outranked = new Set(held.inputPorts.filter(port => port.innerNodeId === subgraphId && held.fed?.has(port.name)).map(port => port.innerSlot));
+  const fedByPort = new Set<string>();
+  let droppedLinks = 0;
+  for (const [name, { node, slot }] of inMap) {
+    for (const edge of edges) {
+      if (edge.to.node !== subgraphId || edge.to.input !== name || edge.from.node === subgraphId) continue;
+      if (outranked.has(name)) {
+        droppedLinks += 1;
+        continue;
+      }
+      nextEdges.push({ ...withoutPlace(edge), to: { node, input: slot } });
+      fedByPort.add(slotKey(node, slot));
+    }
+  }
+  const linkIds = new Set(nextEdges.map(edge => edge.id));
+  for (const edge of inner.edges) {
+    const from = { ...edge.from, node: nameOf(edge.from.node) };
+    const to = { ...edge.to, node: nameOf(edge.to.node) };
+    const alsoFed = fedByPort.has(slotKey(to.node, to.input));
+    if (alsoFed && !gathers(edge.to.node, edge.to.input)) {
+      droppedLinks += 1;
+      continue;
+    }
+    let id = edge.id;
+    if (linkIds.has(id)) id = linkId(from, to);
+    while (linkIds.has(id)) id += '_2';
+    linkIds.add(id);
+    nextEdges.push({ ...(alsoFed ? withoutPlace(edge) : edge), id, from, to });
+  }
 
-  const nextNodes = nodes.filter(n => n.id !== subgraphId).concat(innerNodes.map(n => ({ ...n })));
-  return { nodes: nextNodes, edges: nextEdges };
+  // Of the ports into one input the last with a value counts, and any link goes before a value.
+  const valueSet = new Map<string, Record<string, unknown>>();
+  for (const { name, innerNodeId, innerSlot } of getSubgraphPorts(host, 'input_ports')) {
+    const value = host.params[name];
+    const fed = edges.some(edge => edge.to.node === subgraphId && edge.to.input === name)
+      || held.inputPorts.some(port => port.innerNodeId === subgraphId && port.innerSlot === name);
+    if (value !== undefined && !fed) valueSet.set(innerNodeId, { ...valueSet.get(innerNodeId), [innerSlot]: value });
+  }
+  const flagged = (['muted', 'bypassed'] as const).filter(flag => isFlagOn(host, flag));
+  const middle = middleOf(inner.nodes);
+  const shift = [host.position[0] - middle[0], host.position[1] - middle[1]];
+  const steps = inner.nodes.filter(n => !isDrawingOnly(n)).map(n => nameOf(n.id));
+  const moved = shift.some(Boolean);
+  const framesIn = (level: WorkflowNode[]) => new Set(level.filter(n => n.type === 'group').map(n => n.id));
+  const own = framesIn(inner.nodes);
+  const outside = framesIn(others);
+  const out = inner.nodes.map(({ parentId, ...n }) => {
+    // A frame that comes out as well holds what it held inside. Of the frames
+    // here, a node goes back into the one it was in, or, when the subgraph node
+    // went elsewhere since or it was in none, into the one the subgraph node is in.
+    const frame = [
+      parentId && own.has(parentId) ? nameOf(parentId) : undefined,
+      moved ? undefined : parentId,
+      n.type === 'group' ? undefined : host.parentId,
+    ].find((id, place) => id && (place === 0 || outside.has(id)));
+    const step = isDrawingOnly(n) ? n : flagged.reduce<WorkflowNode>((flagless, flag) => withFlag(flagless, flag, true), renameListed(n, ids));
+    const set = valueSet.get(n.id);
+    return {
+      ...step,
+      ...(set ? { params: { ...step.params, ...set } } : {}),
+      id: nameOf(n.id),
+      position: [n.position[0] + shift[0], n.position[1] + shift[1]] as [number, number],
+      ...(frame ? { parentId: frame } : {}),
+    };
+  });
+  return {
+    nodes: [...others.map(n => listingUnpacked(n, subgraphId, steps)), ...out],
+    edges: nextEdges,
+    inputPorts: leadOn(held.inputPorts, inMap),
+    outputPorts: leadOn(held.outputPorts, outMap),
+    droppedLinks,
+    lostLinks,
+    ids,
+  };
+}
+
+const folderOf = (path: readonly string[], ...ids: string[]) => [...path, ...ids].join('/');
+
+/** The document with the edited level in it. `folders` leads from the folder a moved step had in a run to the one it has now, for the settings that name it so. */
+function writeBack(root: Level, path: string[], level: Level & HostPorts, folders: ReadonlyMap<string, string>): Level {
+  const led = withHostPorts(root.nodes, root.edges, path, level.inputPorts, level.outputPorts);
+  const { nodes, edges } = writeLevelBack(led.nodes, led.edges, path, level.nodes, level.edges);
+  return { nodes: renameFolders(nodes, folders), edges };
+}
+
+/** convertSelectionToSubgraph on the level at `path` of a whole workflow. */
+export function groupSteps(root: Level, path: string[], selectedIds: string[], name: string, gathers?: Gathers): (Level & { subgraphId: string }) | null {
+  const level = resolveLevel(root.nodes, root.edges, path);
+  const made = level && convertSelectionToSubgraph(level.nodes, level.edges, selectedIds, name, level, gathers);
+  if (!made) return null;
+  const folders = new Map(selectedIds.map(id => [folderOf(path, id), folderOf(path, made.subgraphId, id)]));
+  return { ...writeBack(root, path, made, folders), subgraphId: made.subgraphId };
+}
+
+/** The input ports of the subgraph at `path` that get a value: from a link on the level it is on, or through the ports of that level. */
+function fedPorts(root: Level, path: string[]): Set<string> {
+  const around = path.slice(0, -1);
+  const level = path.length ? resolveLevel(root.nodes, root.edges, around) : null;
+  if (!level) return new Set();
+  const id = path[path.length - 1];
+  const above = fedPorts(root, around);
+  return new Set([
+    ...level.edges.filter(edge => edge.to.node === id).map(edge => edge.to.input),
+    ...level.inputPorts.filter(port => port.innerNodeId === id && above.has(port.name)).map(port => port.innerSlot),
+  ]);
+}
+
+/** unpackSubgraph on the level at `path` of a whole workflow. */
+export function unpackSteps(
+  root: Level, path: string[], subgraphId: string, gathers?: Gathers,
+): (Level & Pick<UnpackResult, 'droppedLinks' | 'lostLinks'>) | null {
+  const level = resolveLevel(root.nodes, root.edges, path);
+  const out = level && unpackSubgraph(level.nodes, level.edges, subgraphId, gathers, { ...level, fed: fedPorts(root, path) });
+  if (!out) return null;
+  const folders = new Map([...out.ids].map(([was, id]) => [folderOf(path, subgraphId, was), folderOf(path, id)]));
+  return { ...writeBack(root, path, out, folders), droppedLinks: out.droppedLinks, lostLinks: out.lostLinks };
 }

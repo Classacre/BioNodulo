@@ -24,88 +24,8 @@ from bionodulo.nodes.semantic_contracts import (
     NodeSemanticContract,
     SemanticContractLibrary,
 )
-from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
-
-
-# --------------------------------------------------------------------------
-# Workflow helpers
-
-
-def _edge_endpoints(edge: dict[str, Any]) -> tuple[str, str, str, str] | None:
-    """Return (source_node, source_output, target_node, target_input)."""
-    source = edge.get("from") if isinstance(edge.get("from"), dict) else None
-    target = edge.get("to") if isinstance(edge.get("to"), dict) else None
-    if source is not None and target is not None:
-        return (
-            source.get("node", ""),
-            source.get("output", ""),
-            target.get("node", ""),
-            target.get("input", ""),
-        )
-    if "from_node" in edge or "fromNode" in edge:
-        return (
-            edge.get("from_node") or edge.get("fromNode") or "",
-            edge.get("from_output") or edge.get("fromOutput") or "",
-            edge.get("to_node") or edge.get("toNode") or "",
-            edge.get("to_input") or edge.get("toInput") or "",
-        )
-    source_node, target_node = edge_source(edge), edge_target(edge)
-    if source_node and target_node:
-        return source_node, edge_source_port(edge, ""), target_node, edge_target_port(edge, "")
-    return None
-
-
-def _topological_order(nodes: dict[str, dict[str, Any]], edges: list[dict[str, Any]]) -> list[str]:
-    """Kahn ordering over the node graph; cycles fall back to declaration order."""
-    incoming: dict[str, list[str]] = {node_id: [] for node_id in nodes}
-    for edge in edges:
-        endpoints = _edge_endpoints(edge)
-        if endpoints is None:
-            continue
-        source, _, target, _ = endpoints
-        if source in incoming and target in incoming:
-            incoming[target].append(source)
-    ready = [node_id for node_id, parents in incoming.items() if not parents]
-    order: list[str] = []
-    remaining = {node_id: set(parents) for node_id, parents in incoming.items()}
-    while ready:
-        node_id = ready.pop(0)
-        order.append(node_id)
-        for child, parents in remaining.items():
-            if node_id in parents:
-                parents.discard(node_id)
-                if not parents and child not in order and child not in ready:
-                    ready.append(child)
-    for node_id in nodes:  # cycle remnants keep declaration order
-        if node_id not in order:
-            order.append(node_id)
-    return order
-
-
-def _cycle_nodes(
-    nodes: dict[str, dict[str, Any]], edges: list[dict[str, Any]]
-) -> set[str]:
-    """Nodes that Kahn's algorithm never reaches (members of cycles)."""
-    remaining = {node_id: 0 for node_id in nodes}
-    children: dict[str, list[str]] = {node_id: [] for node_id in nodes}
-    for edge in edges:
-        endpoints = _edge_endpoints(edge)
-        if endpoints is None:
-            continue
-        source, _, target, _ = endpoints
-        if source in remaining and target in remaining:
-            remaining[target] += 1
-            children[source].append(target)
-    ready = [node_id for node_id, degree in remaining.items() if degree == 0]
-    emitted: set[str] = set()
-    while ready:
-        node_id = ready.pop()
-        emitted.add(node_id)
-        for child in children[node_id]:
-            remaining[child] -= 1
-            if remaining[child] == 0:
-                ready.append(child)
-    return set(nodes) - emitted
+from bionodulo.workflow.graph import Link, WorkflowGraph, edge_ref
+from bionodulo.workflow.ui_nodes import bypass_assignment, bypass_ports, is_ui_only, node_flag
 
 
 # --------------------------------------------------------------------------
@@ -287,112 +207,157 @@ def _find_detection(
     return min(rules, key=lambda rule: rule.cost) if rules else None
 
 
+def _bypassed_output_states(
+    graph: WorkflowGraph,
+    node_id: str,
+    incoming: list[tuple[Link, dict[str, str]]],
+) -> dict[str, dict[str, str]]:
+    """Return the state on each output a bypassed node fills.
+
+    The engine does not run a bypassed node: it hands each output one of the
+    incoming connections, chosen by the bypass rule, so that output carries the
+    connection's state unchanged and the other outputs carry nothing. The
+    node's declared ports come from its class (``node["_node_class"]`` when the
+    caller attached it, else the registry); without one no output is filled
+    here and the node's state stays unknown.
+    """
+    ports = bypass_ports(graph.nodes[node_id], graph.node_class(node_id), graph.input_types(node_id))
+
+    fed: dict[str, dict[str, str]] = {}
+    for link, state in incoming:
+        port = link.ref.target_port or ""
+        # Several edges into one port are passed on together: only what they
+        # agree on is known about the result.
+        fed[port] = (
+            {dimension: value for dimension, value in fed[port].items() if state.get(dimension) == value}
+            if port in fed
+            else dict(state)
+        )
+    return {output: dict(fed[source]) for output, source in bypass_assignment(ports, fed).items()}
+
+
+def _edge_id(edge: Any, fallback: str) -> str:
+    edge_id = edge.get("id") if isinstance(edge, dict) else getattr(edge, "id", None)
+    return fallback if edge_id is None else edge_id
+
+
 def check_workflow_semantics(
     workflow: dict[str, Any],
     library: SemanticContractLibrary | None = None,
     *,
     registry: Any | None = None,
+    graph: WorkflowGraph | None = None,
+    fed_inputs: frozenset[tuple[str, str]] | None = None,
 ) -> SemanticCheckResult:
-    """Propagate semantic state through the graph and check every edge."""
+    """Propagate semantic state through the graph and check every edge.
+
+    *graph* is the workflow already read (validation passes the one it
+    built); without it the workflow is read here, with *registry*. A muted
+    node and what it feeds are unknown. A bypassed node is checked as the
+    engine runs it: see :func:`_bypassed_output_states`. A parameter that a
+    link feeds has no known value here, whatever its field or its default
+    says: the run replaces both with what the link delivers. *fed_inputs* are
+    the inputs, as (node id, input), that a port of the subgraph around this
+    level fills: the same thing from one level up, so their fields are not
+    judged either. A link from a loop or try/catch body back into its control
+    node is the next round's state, not a cycle.
+    """
     if library is None:
         library = SemanticContractLibrary.bundled()
+    if graph is None:
+        graph = WorkflowGraph.read(workflow, registry)
+    fed = fed_inputs or frozenset()
     result = SemanticCheckResult()
-
-    nodes_raw = workflow.get("nodes", [])
-    if isinstance(nodes_raw, dict):
-        nodes = {node_id: (node if isinstance(node, dict) else {}) for node_id, node in nodes_raw.items()}
-    else:
-        nodes = {node["id"]: node for node in nodes_raw if isinstance(node, dict) and node.get("id")}
-    edges = [
-        edge if isinstance(edge, dict) else dict(edge)
-        for edge in workflow.get("edges", [])
-    ]
-
-    order = _topological_order(nodes, edges)
+    nodes = graph.nodes
     states: dict[str, dict[str, dict[str, str]]] = {}
 
     # A graph with cycles cannot be fully checked: nodes inside a cycle are
     # ordered by declaration, so some of their edges resolve out of order.
     # Warn instead of silently skipping.
-    cycle_nodes = _cycle_nodes(nodes, edges)
-    if cycle_nodes:
+    held_back = graph.cycle_nodes
+    if held_back:
         result.warnings.append(
             "graph contains a cycle through nodes "
-            + ", ".join(sorted(cycle_nodes))
+            + ", ".join(sorted(held_back))
             + "; edges inside the cycle are not contract-checked"
         )
-    for edge in edges:
-        endpoints = _edge_endpoints(edge)
-        if endpoints is None:
-            result.warnings.append(
-                f"edge {edge.get('id', '<unidentified>')} has an unrecognized"
-                " shape and was skipped"
-            )
-            continue
-        source, _, target, _ = endpoints
+    for edge in graph.unreadable_edges:
+        result.warnings.append(
+            f"edge {_edge_id(edge, '<unidentified>')} has an unrecognized"
+            " shape and was skipped"
+        )
+    for link in graph.links:
+        source, target = link.ref.source, link.ref.target
         if source == target:
             result.warnings.append(
-                f"edge {edge.get('id', source)} is a self-edge on node"
+                f"edge {_edge_id(link.edge, source)} is a self-edge on node"
                 f" '{source}' and was not contract-checked"
             )
         elif source not in nodes or target not in nodes:
             result.warnings.append(
-                f"edge {edge.get('id', source)} references a missing node"
+                f"edge {_edge_id(link.edge, source)} references a missing node"
                 f" ({source if source not in nodes else target}) and was skipped"
             )
 
     contracted_nodes: set[str] = set()
+    passed_through: set[str] = set()
     contract_review: dict[str, str] = {}
 
-    for node_id in order:
-        node = nodes.get(node_id, {})
-        node_type = node.get("type", "")
-        params = dict(node.get("params", {})) if isinstance(node.get("params"), dict) else {}
-        if isinstance(node.get("widgets"), dict):
-            params.update(node["widgets"])
-        contract = library.contract_for(node_type)
-        if node_type == "note":
+    for node_id in graph.order:
+        node = nodes[node_id]
+        node_type = graph.node_type(node_id)
+        if is_ui_only(node_type):
             states[node_id] = {}
             continue
-        metadata = node.get("meta") or {}
-        if node.get("muted") or node.get("bypassed") or metadata.get("muted") or metadata.get("bypassed"):
+        contract = library.contract_for(node_type)
+        muted = node_flag(node, "muted")
+        bypassed = not muted and node_flag(node, "bypassed")
+        if muted or bypassed:
             contract = None
-        if contract is not None and registry is not None:
-            node_class = registry.get_node(node_type) if hasattr(registry, "get_node") else registry.get(node_type)
-            if node_class is not None and hasattr(node_class, "INPUT_TYPES"):
-                for section in node_class.INPUT_TYPES().values():
-                    for name, spec in section.items():
-                        if isinstance(spec, (tuple, list)) and len(spec) > 1 and isinstance(spec[1], dict) and "default" in spec[1]:
-                            params.setdefault(name, spec[1]["default"])
+        # What the run hands the step where no link feeds it. The other branch
+        # is only reached for a muted, bypassed or uncontracted node, whose
+        # params no clause reads, so it keeps asking what the fields hold.
+        params = graph.values_with_defaults(node_id) if contract is not None else graph.values(node_id)
+        linked = {link.ref.target_port for link in graph.incoming.get(node_id, ())}
+        params = {
+            name: value for name, value in params.items()
+            if name not in linked and (node_id, name) not in fed
+        }
 
         # Resolve inbound states from predecessors that have been processed.
         # An edge whose source is not yet processed (cycle), whose output port
         # the producer does not declare, or whose producer has no contract is
         # surfaced as a warning or treated as fully-unknown state, never
         # silently dropped.
-        incoming: list[tuple[dict[str, Any], dict[str, str]]] = []
-        for edge in edges:
-            endpoints = _edge_endpoints(edge)
-            if endpoints is None:
-                continue
-            source, source_output, target, target_input = endpoints
-            if target != node_id or source not in states:
+        incoming: list[tuple[Link, dict[str, str]]] = []
+        for link in graph.incoming.get(node_id, ()):
+            source, source_output = link.ref.source, link.ref.source_port or ""
+            if source not in states:
                 continue
             source_states = states[source]
             if source not in contracted_nodes:
                 # Gradual: an uncontracted producer supplies unknown state,
-                # which the assumption check below reports per dimension.
-                incoming.append((edge, {}))
+                # which the assumption check below reports per dimension. A
+                # bypassed producer is not unknown: it hands on, unchanged,
+                # the state of the connection the engine passes to that output.
+                incoming.append((link, source_states.get(source_output, {}) if source in passed_through else {}))
                 continue
             output_state = source_states.get(source_output)
             if output_state is None:
                 result.warnings.append(
-                    f"edge {edge.get('id', source)} references output port"
+                    f"edge {_edge_id(link.edge, source)} references output port"
                     f" '{source_output}' which node '{source}' does not declare;"
                     " its state is unchecked"
                 )
                 continue
-            incoming.append((edge, output_state))
+            incoming.append((link, output_state))
+
+        if bypassed:
+            passed = _bypassed_output_states(graph, node_id, incoming)
+            if passed:
+                states[node_id] = passed
+                passed_through.add(node_id)
+                continue
 
         merged = _merge_states(
             [state for _, state in incoming], node_id, result
@@ -409,11 +374,7 @@ def check_workflow_semantics(
         contract_review[node_id] = contract.review_status
 
         # An assumption nobody feeds is unchecked; say so.
-        supplied_ports: set[str] = set()
-        for edge, _ in incoming:
-            endpoints = _edge_endpoints(edge)
-            if endpoints is not None:
-                supplied_ports.add(endpoints[3])
+        supplied_ports = {link.ref.target_port or "" for link, _ in incoming}
         for port, clauses in contract.inputs.items():
             if port in supplied_ports:
                 continue
@@ -425,11 +386,9 @@ def check_workflow_semantics(
                 )
 
         # Check assumptions on every incoming edge, with blame and coercions.
-        for edge, output_state in incoming:
-            endpoints = _edge_endpoints(edge)
-            if endpoints is None:
-                continue
-            source, _, _, target_input = endpoints
+        for link, output_state in incoming:
+            edge, source, target_input = link.edge, link.ref.source, link.ref.target_port or ""
+            edge_id = _edge_id(edge, f"{source}->{node_id}")
             clauses = contract.inputs.get(target_input, [])
             for template_clause in clauses:
                 clause = template_clause.resolve_required(params)
@@ -442,7 +401,7 @@ def check_workflow_semantics(
                 observed = output_state.get(clause.dimension)
                 accepted = clause.accepts(observed)
                 result.checks.append({
-                    "edge_id": edge.get("id", f"{source}->{node_id}"),
+                    "edge_id": edge_id,
                     "producer_node": source, "consumer_node": node_id,
                     "input_port": target_input, "dimension": clause.dimension,
                     "expected": clause.value if clause.operator == "eq" else list(clause.values),
@@ -459,7 +418,7 @@ def check_workflow_semantics(
                     if detection is not None:
                         result.suggestions.append(
                             SuggestedFix(
-                                edge_id=edge.get("id", f"{source}->{node_id}"),
+                                edge_id=edge_id,
                                 rule=detection,
                                 dimension=clause.dimension,
                                 from_value=UNKNOWN,
@@ -480,7 +439,7 @@ def check_workflow_semantics(
                     continue
                 required_description = clause.value or "|".join(clause.values)
                 violation = Violation(
-                    edge_id=edge.get("id", f"{source}->{node_id}"),
+                    edge_id=edge_id,
                     dimension=clause.dimension,
                     producer_node=source,
                     producer_guarantee=observed or "unknown",
@@ -517,10 +476,8 @@ def check_workflow_semantics(
         # Produce output states.
         node_states: dict[str, dict[str, str]] = {}
         port_states: dict[str, dict[str, str]] = {}
-        for edge, state in incoming:
-            endpoints = _edge_endpoints(edge)
-            if endpoints is not None:
-                port_states[endpoints[3]] = state
+        for link, state in incoming:
+            port_states[link.ref.target_port or ""] = state
         for output_port, guarantees in contract.outputs.items():
             if not guarantees:
                 node_states[output_port] = dict(merged)
@@ -591,10 +548,11 @@ def apply_suggestions(
         if target_index is None:
             continue
         edge = edges[target_index]
-        endpoints = _edge_endpoints(edge)
-        if endpoints is None:
+        ref = edge_ref(edge)
+        if ref is None:
             continue
-        source, source_output, target, target_input = endpoints
+        source, target = ref.source, ref.target
+        source_output, target_input = ref.source_port or "", ref.target_port or ""
         converter_id = f"auto_{suggestion.rule.converter_node_type}_{inserted + 1}"
         inserted += 1
         node_map[converter_id] = {

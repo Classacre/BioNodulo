@@ -1,0 +1,33 @@
+{
+  "allowed": true,
+  "caps": {
+    "allowedProfiles": [
+      "micro",
+      "small",
+      "medium",
+      "gpu"
+    ],
+    "allowsCustom": true,
+    "maxRamGb": 64,
+    "maxVcpu": 16
+  },
+  "creditPerSecond": 0.0035,
+  "creditsPerHour": 13,
+  "error": null,
+  "gpuCount": null,
+  "plan": "starter",
+  "ramGb": 16,
+  "rates": {
+    "creditPerGbSecond": 0.000195,
+    "creditPerVcpuSecond": 0.00127,
+    "gpu": {
+      "creditPerSecondPerGpu": 0.025,
+      "maxGpuCount": 4,
+      "maxRamGb": 256,
+      "maxVcpu": 64,
+      "minRamGb": 16,
+      "minVcpu": 4
+    }
+  },
+  "vcpu": 4
+}

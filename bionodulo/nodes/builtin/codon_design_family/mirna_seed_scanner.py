@@ -30,19 +30,25 @@ def scan_seed_hits(target: str, seeds: list[dict[str, Any]], context_length: int
         prefix_match = reverse_complement_rna(seed[:6])
         for offset in range(0, max(0, len(target) - SEED_LENGTH + 1)):
             full = target[offset:offset + SEED_LENGTH] == match
-            with_anchor = offset > 0 and target[offset - 1] == "A"
+            # The site is the reverse complement of the miRNA, so the A opposing
+            # miRNA position 1 follows the match in the target.
+            with_anchor = target[offset + SEED_LENGTH:offset + SEED_LENGTH + 1] == "A"
+            short_match = target[offset:offset + 6] == prefix_match and target[offset + 6:offset + 7] == "A"
+            # One base earlier the window would pair with miRNA position 8, which
+            # makes the same site an 8mer rather than a 7mer-A1.
+            pairs_position_8 = offset > 0 and target[offset - 1] == match[0]
             if full and with_anchor:
                 seed_type = "8mer"
-                start = offset - 1
-                end = offset + SEED_LENGTH
+                start = offset
+                end = offset + SEED_LENGTH + 1
             elif full:
                 seed_type = "7mer-m8"
                 start = offset
                 end = offset + SEED_LENGTH
-            elif with_anchor and target[offset:offset + 6] == prefix_match:
+            elif short_match and not pairs_position_8:
                 seed_type = "7mer-A1"
-                start = offset - 1
-                end = offset + 6
+                start = offset
+                end = offset + SEED_LENGTH
             else:
                 continue
             hits.append(
@@ -98,6 +104,7 @@ class MiRNASeedScannerNode(CodonDesignNode):
     """Scan one target sequence for TargetScan-style miRNA seed matches."""
 
     NODE_ID = "mirna_seed_scanner"
+    CACHE_VERSION = "1.0.0-anchor"
     DISPLAY_NAME = "miRNA Seed Scanner"
     DESCRIPTION = (
         "Scan one mRNA/3'UTR sequence for 7mer-m8, 7mer-A1, and 8mer seed matches per TargetScan "
@@ -119,10 +126,10 @@ class MiRNASeedScannerNode(CodonDesignNode):
     RETURN_NAMES = ("hits", "summary", "per_record", "per_record_json")
     OUTPUT_FILENAMES = ("mirna_seed_hits.tsv", "mirna_seed_summary.json", "per_record.tsv", "per_record.json")
     DOCUMENTATION_URL = "https://www.targetscan.org/"
-    CITATION_DOIS = ["10.1016/j.molcel.2005.07.016", "10.1016/j.molcel.2015.06.018"]
+    CITATION_DOIS = ["10.1016/j.cell.2004.12.035", "10.7554/eLife.05005"]
     CITATION_URLS = [
-        "https://doi.org/10.1016/j.molcel.2005.07.016",
-        "https://doi.org/10.1016/j.molcel.2015.06.018",
+        "https://doi.org/10.1016/j.cell.2004.12.035",
+        "https://doi.org/10.7554/eLife.05005",
     ]
     CITATION_TEXT = (
         "Conserved seed pairing, often flanked by adenosines, implies that over a third of human genes "

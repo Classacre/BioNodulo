@@ -34,7 +34,7 @@ class CsvtkCombNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": 'Input table file. csvtk comb reads it line by line, the header like the rows: blanks at the end of a line are lost, and it stops at a cell with a line break and at a line that starts with \'#\' and is not the first. csvtk writes the quotes of a table anew: every cell keeps its value, but "NA" becomes NA. It stops at a quote inside a cell, as in a GTF file, unless csvtk fix-quotes runs before it and csvtk del-quotes after it.'}),
 
             },
             "optional": {
@@ -48,8 +48,9 @@ class CsvtkCombNode(CsvtkBase):
                 ),
                 "ignore_case": ('BOOLEAN', {'description': 'ignore-case', 'default': False}),
                 "nat_sort": ('BOOLEAN', {'description': 'sort items in natural order', 'default': False}),
-                "number": ('INT', {'description': 'number of items in a combination, 0 for no limit, i.e., return all combinations (default 2)', 'default': ''}),
+                "number": ('INT', {'description': 'number of items in a combination; 0 gives one combination with all items of the row. An item that is there twice counts once, and an empty cell is none', 'default': 2}),
                 "sort": ('BOOLEAN', {'description': 'sort items in a combination', 'default': False}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

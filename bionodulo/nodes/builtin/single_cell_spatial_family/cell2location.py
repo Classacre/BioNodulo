@@ -33,7 +33,7 @@ class Cell2LocationNode(PythonScriptNode):
     GIT_URL = "https://github.com/BayraktarLab/cell2location.git"
     GIT_COMMIT = "20afdf2ddbd651434e664129547adb8a204044fc"
     SOURCE_TAG = "v0.1.5"
-    DOCUMENTATION_URL = "https://cell2location.readthedocs.io/en/latest/cell2location_tutorial.html"
+    DOCUMENTATION_URL = "https://cell2location.readthedocs.io/en/latest/notebooks/cell2location_tutorial.html"
     UPSTREAM_SOURCE = (
         "docs/notebooks/cell2location_tutorial.ipynb; "
         "cell2location/models/reference/_reference_model.py; "

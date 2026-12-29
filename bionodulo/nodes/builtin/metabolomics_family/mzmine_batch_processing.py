@@ -32,7 +32,7 @@ class MZmineBatchProcessingNode(MetabolomicsCommandNode):
     GIT_URL = "https://github.com/mzmine/mzmine.git"
     GIT_COMMIT = "d780c98fd0689fea47839d0a7975f259a80e5634"
     SOURCE_SHA256 = "d2c2a7037e7f4c333efad77aaa835830cabdda156769e95a4d613d2af145ca16"
-    DOCUMENTATION_URL = "https://mzmine.github.io/mzmine_documentation/commandline_tool.html"
+    DOCUMENTATION_URL = "https://mzmine.github.io/mzmine_documentation/latest/commandline_tool.html"
     SOURCE_URL = GIT_URL
     UPSTREAM_SOURCE = (
         "command-line argument table; mzmine-community/.../MZmineCore.java; Bioconda mzmine 4.7.29 recipe"

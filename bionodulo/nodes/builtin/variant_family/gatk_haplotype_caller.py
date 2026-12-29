@@ -71,7 +71,12 @@ class GatkHaplotypeCallerNode(GATKCommandNode):
                 ),
                 "stand_call_conf": (
                     "FLOAT",
-                    {"default": 30.0, "min": 0.0, "advanced": True},
+                    {
+                        "default": 30.0,
+                        "min": 0.0,
+                        "advanced": True,
+                        "description": "Used only when emit_ref_confidence is NONE; GVCF and BP_RESOLUTION set it to 0",
+                    },
                 ),
                 "min_base_quality": (
                     "INT",

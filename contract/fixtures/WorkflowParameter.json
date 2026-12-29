@@ -1,0 +1,6 @@
+{
+  "description": "Sample name",
+  "name": "sample",
+  "required": true,
+  "type": "STRING"
+}

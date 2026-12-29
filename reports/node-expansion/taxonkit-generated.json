@@ -78,7 +78,7 @@
         "verbose"
       ],
       "output_kind": "file",
-      "output_flag": "--out-file",
+      "output_flag": "",
       "source_sha256": "2ac733d9b09a8fa068afc6a3790f419cfe3090d79ef6f963bf30b6e7c4cc3ccb",
       "flags_renamed": {},
       "status": "generated",
@@ -111,8 +111,8 @@
         "threads",
         "verbose"
       ],
-      "output_kind": "file",
-      "output_flag": "--out-file",
+      "output_kind": "none",
+      "output_flag": "",
       "source_sha256": "057d6a19590024e7ab994e5cf0d95aab214efbc2d48b722f3dd04d917e0aa3cd",
       "flags_renamed": {},
       "status": "generated",

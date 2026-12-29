@@ -153,7 +153,7 @@ class _DebugContract(UtilityDevNode):
     LEGACY_NODE_ID = "debug"
     DISPLAY_NAME = "Debug"
     CATEGORY = "utils/dev"
-    DESCRIPTION = "Print any value to console for debugging - passes value through unchanged"
+    DESCRIPTION = "Print any value to console for debugging and pass it on as text"
     SEARCH_ALIASES = ["debug", "print", "log", "inspect", "trace", "console", "echo"]
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("value",)
@@ -206,7 +206,7 @@ class _BreakpointContract(UtilityDevNode):
     LEGACY_NODE_ID = "breakpoint"
     DISPLAY_NAME = "Breakpoint"
     CATEGORY = "utils/dev"
-    DESCRIPTION = "Pause execution to inspect values - resume, step over, or abort"
+    DESCRIPTION = "Print a value and pause for a set time"
     SEARCH_ALIASES = ["breakpoint", "pause", "inspect", "interactive", "stop", "halt"]
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("value",)
@@ -224,7 +224,10 @@ class _BreakpointContract(UtilityDevNode):
                 "enabled": ("BOOLEAN", {"default": True, "description": "Enable this breakpoint"}),
                 "label": ("STRING", {"default": "", "description": "Breakpoint label"}),
                 "condition": ("STRING", {"default": "", "description": "Only break if this string is in the value"}),
-                "timeout": ("INT", {"default": 300, "min": 0, "description": "Auto-resume after N seconds (0 = never)"}),
+                "timeout": (
+                    "INT",
+                    {"default": 300, "min": 0, "description": "Pause for N seconds, then go on (0 = do not pause)"},
+                ),
             },
             "hidden": {},
         }
@@ -280,7 +283,17 @@ class _DateTimeContract(UtilityDevNode):
             },
             "optional": {
                 "format_string": ("STRING", {"default": "%Y-%m-%d %H:%M:%S", "description": "strftime format pattern"}),
-                "date_string": ("STRING", {"default": "", "description": "Date string to parse"}),
+                "date_string": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "Date for the format and parse operations; the others do not read it. "
+                            "A slash date is read day first (03/04/2024 is 3 April), month first only "
+                            "when day first is no date"
+                        ),
+                    },
+                ),
                 "days": ("INT", {"default": 0, "description": "Number of days"}),
                 "timezone": (["local", "UTC"], {"default": "local", "description": "Timezone mode"}),
             },
@@ -366,7 +379,13 @@ class _TypeCastContract(UtilityDevNode):
                 "value": ("ANY", {"default": "", "description": "Value to convert"}),
             },
             "optional": {
-                "default_on_error": ("STRING", {"default": "", "description": "Default if conversion fails"}),
+                "default_on_error": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": "Default if conversion fails; a number when INT or FLOAT is asked for",
+                    },
+                ),
                 "encoding": ("STRING", {"default": "utf-8", "description": "File encoding"}),
                 "output_name": ("STRING", {"default": "type_cast.txt", "description": "Filename for FILE_FROM_STRING"}),
             },
@@ -391,6 +410,10 @@ class _TypeCastContract(UtilityDevNode):
         encoding = str(kwargs.get("encoding", "utf-8") or "utf-8")
 
         as_string = "" if value is None else str(value)
+        if target_type not in {"INT", "FLOAT"} and not self._is_number(default):
+            # The number outputs are by-products here: a text default is no reason to stop.
+            default = ""
+
         as_int = self._as_int(value, default)
         as_float = self._as_float(value, default)
         as_bool = _to_bool(value)
@@ -431,6 +454,14 @@ class _TypeCastContract(UtilityDevNode):
             raise ValueError(f"Unsupported target_type: {target_type}")
 
         return (as_string, as_int, as_float, as_bool, as_file)
+
+    @staticmethod
+    def _is_number(value: Any) -> bool:
+        try:
+            int(float(value))
+        except (TypeError, ValueError, OverflowError):
+            return False
+        return True
 
     @staticmethod
     def _as_int(value: Any, default: Any = "") -> int:

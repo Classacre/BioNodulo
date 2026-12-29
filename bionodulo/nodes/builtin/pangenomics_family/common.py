@@ -6,6 +6,7 @@ import errno
 import os
 import re
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,18 @@ def _non_negative_int(value: Any, name: str, default: int = 0) -> int | str:
     if value < 0:
         return f"{name} must be non-negative"
     return value
+
+
+def _safe_output_name(value: Any, fallback: str) -> str:
+    """The file name a person asked for, with its dots; ``fallback`` when there is none."""
+    name = re.sub(r"[^A-Za-z0-9_.-]+", "_", Path(str(value or "").strip()).name).strip("._-")
+    return name or fallback
+
+
+def _repeated_stems(paths: list[str], stem_of: Callable[[str], str]) -> list[str]:
+    """The names more than one of ``paths`` would get, in the order they first repeat."""
+    stems = [stem_of(path) for path in paths]
+    return list(dict.fromkeys(stem for position, stem in enumerate(stems) if stem in stems[:position]))
 
 
 def _safe_output_stem(value: Any, fallback: str) -> str:

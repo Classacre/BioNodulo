@@ -14,7 +14,7 @@ from .adapter import (
 )
 
 
-_INDEX_SIZE = re.compile(r"^[0-9]+(?:[KMGTP]i?B?|[kmgpt])?$", re.IGNORECASE)
+_INDEX_SIZE = re.compile(r"[0-9]+[KMG]?", re.IGNORECASE)
 
 
 class DoradoCorrectNode(DoradoCommandNode):
@@ -93,7 +93,7 @@ class DoradoCorrectNode(DoradoCommandNode):
             return "Input 'device' must be auto, cpu, cuda:all, cuda:auto, or cuda:<ids>"
         index_size = str(option_value(inputs, "index_size", "8G")).strip()
         if not _INDEX_SIZE.fullmatch(index_size):
-            return "Input 'index_size' must be an integer optionally followed by a size suffix"
+            return f"index_size '{index_size}' is not a size Dorado reads: write a whole number with K, M or G, such as 8G"
         for key in ("from_paf", "resume_from"):
             value = inputs.get(key)
             if value not in (None, "") and not path_value(value):

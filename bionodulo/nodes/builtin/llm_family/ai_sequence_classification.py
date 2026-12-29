@@ -101,6 +101,7 @@ class AISequenceClassificationNode(BaseNode):
     REQUIRED_CONDA_PACKAGES = ["numpy", "biopython", "torch", "transformers"]
     EXPERIMENTAL = True
     VERSION = TRANSFORMERS_VERSION
+    CACHE_VERSION = f"{TRANSFORMERS_VERSION}-unix-line-ends"
     DOCUMENTATION_URL = TRANSFORMERS_DOCUMENTATION_URL
     GIT_URL = TRANSFORMERS_SOURCE_URL
     GIT_COMMIT = TRANSFORMERS_SOURCE_COMMIT
@@ -147,7 +148,19 @@ class AISequenceClassificationNode(BaseNode):
                 ),
                 "batch_size": ("INT", {"default": 8, "min": 1, "max": 64}),
                 "max_length": ("INT", {"default": 1024, "min": 1, "max": 4096}),
-                "confidence_threshold": ("FLOAT", {"default": 0.5, "min": 0.0, "max": 1.0, "step": 0.05}),
+                "confidence_threshold": (
+                    "FLOAT",
+                    {
+                        "default": 0.5,
+                        "min": 0.0,
+                        "max": 1.0,
+                        "step": 0.05,
+                        "description": (
+                            "Drop predictions below this score. The fixture classifier spreads its score over four "
+                            "buckets, so its top score is often below 0.5: use a lower value with it"
+                        ),
+                    },
+                ),
                 "compute_device": ("STRING", {"default": "auto", "options": ["auto", "cpu", "cuda", "mps"]}),
                 "top_k": ("INT", {"default": 1, "min": 1, "max": 100}),
             },
@@ -240,7 +253,7 @@ class AISequenceClassificationNode(BaseNode):
             "disclaimer": disclaimer,
         }
 
-        json_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        json_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
         _write_classifications_csv(
             csv_path,
             filtered_predictions,
@@ -449,7 +462,7 @@ def _write_classifications_csv(
     scientific_prediction: bool | None,
 ) -> None:
     with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle)
+        writer = csv.writer(handle, lineterminator="\n")
         writer.writerow(
             [
                 "status",

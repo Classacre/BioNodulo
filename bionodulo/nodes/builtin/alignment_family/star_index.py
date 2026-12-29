@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
-from .star_adapter import STAR_INDEX_MARKERS, STARCommandNode, path_value
+from .star_adapter import STARCommandNode, path_value, star_genome_without_paths, unfinished_star_genome
 
 
 class STARIndexNode(STARCommandNode):
@@ -16,6 +16,8 @@ class STARIndexNode(STARCommandNode):
     RETURN_TYPES = ("INDEX_DIR",)
     RETURN_NAMES = ("index",)
     UPSTREAM_SOURCE = "source/Genome_genomeGenerate.cpp"
+    TOOL_VERSION_COMMAND = ("STAR", "--version")
+    TOOL_VERSION_PATTERN = r"^(\d+\.\S+)\s*$"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -89,24 +91,26 @@ class STARIndexNode(STARCommandNode):
         one every later run is most likely to stage instead of rebuilding.
         """
         if outputs:
-            index_dir = Path(outputs[0])
-            missing = [name for name in STAR_INDEX_MARKERS if not (index_dir / name).is_file()]
-            if missing:
-                raise RuntimeError(f"STAR index is incomplete; missing: {', '.join(missing)}")
+            unfinished = unfinished_star_genome(Path(outputs[0]))
+            if unfinished is not None:
+                raise RuntimeError(f"STAR index is incomplete; {unfinished}")
 
     @classmethod
-    def reference_cache_id(cls, inputs: dict[str, Any]) -> Optional[str]:
+    def SHARED_CHANGES(cls, inputs: dict[str, Any], node_out: Path) -> dict[str, bytes | None]:
+        return {f"index/{name}": text for name, text in star_genome_without_paths(node_out / "index").items()}
+
+    @classmethod
+    def reference_cache_id(cls, inputs: dict[str, Any], tool_version: Optional[str]) -> Optional[str]:
         from bionodulo.execution import reference_cache as _rc
 
         return _rc.compute_ref_id(
             "star",
-            [
-                _rc.file_identity(inputs.get("reference", "")),
-                _rc.file_identity(inputs.get("gtf", "")),
-                f"STAR{cls.VERSION}",
-                f"sa{inputs.get('genome_sa_index_nbases', 14)}",
-                f"oh{inputs.get('sjdb_overhang', 100)}",
-            ],
+            files=[inputs.get("reference"), inputs.get("gtf")],
+            tool_version=tool_version,
+            settings={
+                "genome_sa_index_nbases": inputs.get("genome_sa_index_nbases", 14),
+                "sjdb_overhang": inputs.get("sjdb_overhang", 100),
+            },
         )
 
 

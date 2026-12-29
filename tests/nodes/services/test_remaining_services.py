@@ -79,8 +79,14 @@ def test_cnvkit_commands_follow_upstream_optional_flag_semantics() -> None:
 
 
 @pytest.mark.asyncio
-async def test_s3_download_fails_if_aws_exits_zero_without_an_artifact(tmp_path: Path) -> None:
-    node = _node_class("s3_download")()
+async def test_s3_download_fails_if_aws_exits_zero_without_an_artifact(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    node_class = _node_class("s3_download")
+    node = node_class()
+    # Without the program the node downloads over HTTPS itself instead of running it.
+    module = importlib.import_module(node_class.__module__)
+    monkeypatch.setattr(module.shutil, "which", lambda name, *_args, **_kwargs: f"/usr/bin/{name}")
 
     async def fake_run_command(_command: list[str], cwd: str) -> dict[str, Any]:
         assert cwd == str(tmp_path / "s3_download")
@@ -90,7 +96,7 @@ async def test_s3_download_fails_if_aws_exits_zero_without_an_artifact(tmp_path:
         await node.run(
             bucket="analysis-bucket",
             key="runs/result.vcf.gz",
-            local_path=str(tmp_path / "result.vcf.gz"),
+            local_path="result.vcf.gz",
             context=SimpleNamespace(node_dir=tmp_path, run_command=fake_run_command),
         )
 
@@ -116,6 +122,11 @@ async def test_hpc_nodes_validate_and_fail_closed_without_an_adapter() -> None:
     )
     with pytest.raises(RuntimeError, match="configured context.hpc_adapter"):
         await status.run(job_id="1234", scheduler="slurm")
+
+
+@pytest.mark.parametrize("node_id", ["hpc_submit_job", "hpc_check_status"])
+def test_hpc_nodes_say_that_the_app_has_no_scheduler(node_id: str) -> None:
+    assert _node_class(node_id).DESCRIPTION.startswith("Not available in this app:")
 
 
 @pytest.mark.asyncio

@@ -5,8 +5,10 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
+from bionodulo.nodes.packed_files import packing_of
+from bionodulo.nodes.table_columns import UnpacksTablesNode
 
-class MashSketchNode(ToolsIUCCommandContract):
+class MashSketchNode(UnpacksTablesNode, ToolsIUCCommandContract):
     """Create Mash MinHash sketches from reads or assemblies."""
 
     NODE_ID = "mash_sketch"
@@ -39,6 +41,41 @@ class MashSketchNode(ToolsIUCCommandContract):
         return _safe_name(str(value or "input"))
 
     @classmethod
+    def _joined_reads(cls, inputs: dict[str, Any]) -> list[str]:
+        """The two read files that the step puts one behind the other; none for the other inputs."""
+        if str(inputs.get("reads_assembly_selector", inputs.get("mode", "reads"))) == "assembly":
+            return []
+        layout = str(inputs.get("reads_input_selector", "single"))
+        if layout == "paired":
+            return [str(inputs.get("reads_1", "")), str(inputs.get("reads_2", ""))]
+        if layout != "paired_collection":
+            return []
+        reads = inputs.get("reads", {})
+        if isinstance(reads, dict):
+            return [str(reads.get("forward", reads.get("reads_1", ""))), str(reads.get("reverse", reads.get("reads_2", "")))]
+        return [*_as_list(reads), "", ""][:2]
+
+    @classmethod
+    def refused_files(cls, inputs: dict[str, Any]) -> dict[Path, str]:
+        """mash reads two gzip files one behind the other, or two plain ones, but of a mixture only the first."""
+        reads = [Path(path) for path in cls._joined_reads(inputs)]
+        if not reads or not all(path.is_file() for path in reads):
+            return {}
+        packings = [packing_of(path) for path in reads]
+        if packings[0] == packings[1]:
+            return {}
+        named = [
+            f"{path.name} is {f'packed with {packing}' if packing else 'not packed'}"
+            for path, packing in zip(reads, packings, strict=True)
+        ]
+        return {
+            next(path for path, packing in zip(reads, packings, strict=True) if packing): (
+                f"{' and '.join(named)}. The step puts the two one behind the other, and mash then reads the first file only. "
+                "Give it two files that are packed in the same way, or two that are not packed"
+            )
+        }
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         mode = str(inputs.get("reads_assembly_selector", inputs.get("mode", "reads")))
@@ -52,21 +89,13 @@ class MashSketchNode(ToolsIUCCommandContract):
         else:
             reads_input = str(inputs.get("reads_input_selector", "single"))
             if reads_input == "paired":
-                read1 = str(inputs.get("reads_1", ""))
-                read2 = str(inputs.get("reads_2", ""))
+                read1, read2 = cls._joined_reads(inputs)
                 input_name = cls._linked_name(read1)
                 prelude = f"cat {shlex.quote(read1)} {shlex.quote(read2)} > {shlex.quote(input_name)}"
             elif reads_input == "paired_collection":
                 reads = inputs.get("reads", {})
-                if isinstance(reads, dict):
-                    read1 = str(reads.get("forward", reads.get("reads_1", "")))
-                    read2 = str(reads.get("reverse", reads.get("reads_2", "")))
-                    label = str(reads.get("name", read1 or "paired_reads"))
-                else:
-                    pair = _as_list(reads)
-                    read1 = pair[0] if pair else ""
-                    read2 = pair[1] if len(pair) > 1 else ""
-                    label = read1 or "paired_reads"
+                read1, read2 = cls._joined_reads(inputs)
+                label = str(reads.get("name", read1 or "paired_reads")) if isinstance(reads, dict) else read1 or "paired_reads"
                 input_name = cls._linked_name(label)
                 prelude = f"cat {shlex.quote(read1)} {shlex.quote(read2)} > {shlex.quote(input_name)}"
             else:
@@ -148,12 +177,12 @@ class MashSketchNode(ToolsIUCCommandContract):
             "required": {
                 "reads_assembly_selector": ("STRING", {"default": "reads", "options": ["reads", "assembly"], "description": "Sketch reads or assembly input"}),
                 "reads_input_selector": ("STRING", {"default": "single", "options": ["paired", "single", "paired_collection"], "description": "Read input layout"}),
+            },
+            "optional": {
                 "reads": ("FASTQ", {"description": "Single-end reads or paired collection"}),
                 "reads_1": ("FASTQ", {"description": "Forward reads for paired mode"}),
                 "reads_2": ("FASTQ", {"description": "Reverse reads for paired mode"}),
                 "assembly": ("FASTA", {"description": "Assembly FASTA for assembly mode"}),
-            },
-            "optional": {
                 "minimum_kmer_copies": ("INT", {"default": 1, "min": 1, "max": 1000, "description": "Minimum copies of each k-mer for read noise filtering"}),
                 "target_coverage": ("INT", {"default": "", "min": 0, "max": 500, "description": "Stop sketching when this estimated coverage is reached"}),
                 "genome_size": ("INT", {"default": "", "min": 1000, "description": "Genome size used for p-value calculations"}),

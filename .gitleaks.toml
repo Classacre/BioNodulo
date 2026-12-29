@@ -1,14 +1,89 @@
 # gitleaks configuration (audit remediation 2026-07).
+# Extends the default ruleset. The path allowlist names single files whose
+# findings are deliberate test values, never whole directories: a real key
+# committed anywhere else, a new test file included, still fails the scan.
+# Add a file here only after checking that every value it is flagged for is
+# made up.
 [extend]
 useDefault = true
 
 [allowlist]
-description = "Placeholders and non-secret sample values"
+description = "Placeholders and deliberate test values"
 paths = [
   '''\.env\.example$''',
-  '''(^|/)tests?/''',
-  '''(^|/)examples?/''',
+  # Masking tests: made-up credentials in every form the redaction handles.
+  '''^tests/test_secret_text_masking\.py$''',
+  '''^tests/test_command_mask_third_pass\.py$''',
+  # These two moved into tests/ai. The scan reads commits, not only the current
+  # files, so each entry matches the old place and the new one.
+  '''^tests/(ai/)?test_assistant_secret_masking\.py$''',
+  '''^tests/(ai/)?test_assistant_inline_secret_masking\.py$''',
+  '''^tests/execution/test_command_text_masking\.py$''',
+  '''^tests/execution/test_node_policy\.py$''',
+  '''^tests/execution/test_node_runner\.py$''',
+  '''^tests/execution/test_bypass_semantics\.py$''',
+  '''^tests/api/test_access_log_masking\.py$''',
+  '''^tests/ai/test_assistant_second_pass\.py$''',
+  '''^tests/contract/test_key_names\.py$''',
+  '''^tests/contract/test_inline_secret_text\.py$''',
+  '''^mcp/tests/test_desktop_discovery\.py$''',
+  '''^web/src/test/WorkflowOutline\.test\.tsx$''',
+  # Fixed signing secrets that only exist inside a test process.
+  '''^tests/api/test_blocking_work_off_loop\.py$''',
+  '''^tests/api/test_environment_routes\.py$''',
+  # Values a generic rule reads as keys: content hashes, a commit id and cache
+  # keys.
+  '''^tests/nodes/protein_database/test_alphafold_db_contract\.py$''',
+  '''^tests/nodes/services/test_remaining_services\.py$''',
+  '''^tests/test_run_report_null_cache_key\.py$''',
 ]
 regexes = [
   '''=\s*(<redacted>|placeholder|changeme|your-[a-z-]+|xxx+)''',
+  # The example room token of the contract: base64 of {"invite":"example"} and
+  # of the word "signature". The website carries the same generated copies.
+  '''^bns_eyJpbnZpdGUiOiJleGFtcGxlIn0\.c2lnbmF0dXJl$''',
+  # Names, not keys: an AnnData column, a browser storage key and a MetaPhlAn
+  # database.
+  '''^q05_cell_abundance_w_sf$''',
+  '''^bionodulo\.banner\.dismissed\.v1$''',
+  '''^mpa_vJun23_CHOCOPhlAnSGB_202403$''',
+  # The name of an argument: SecretSpec(secret_id="api_token", environment_variable=
+  # "API_TOKEN"), in the tests and a plan of July 2026. Only the history holds them.
+  '''^environment_variable=$''',
+  # Cache keys, which are content hashes: the one a step without inputs had
+  # before the environment became part of it, and an example in a masking test.
+  '''^7ecee88bda8da642657964ff73bce56a7d0eb7a2894b6f84c7a060c371fc8324$''',
+  '''^4db0d9e7ed0a503d972df385d04e255a89848ca70ee16c431dc749749c6c0011$''',
+  # The one a stored R Script step had before it could name R packages.
+  '''^4813bf9ed1004b03b16631a8739a2670032b699fe05b27a1bc27c5020b1864b9$''',
+  # Made-up sign-ins of the masking tests: "ada" with a password that says it
+  # is fake, and base64 of "user:pas".
+  '''^ada:Eq7fakeErr$''',
+  '''^dXNlcjpwYXN=$''',
+  # The same with "cccc3333", in the test of what the log rules hide.
+  '''^ada:cccc3333$''',
+  # Made-up keys that no service issued: "sk-live-" with the ten digits in
+  # order, typed into a step by the editor's tests, and the key that the tests
+  # of the ordinary values and of a bad registry address must not show again.
+  '''^sk-live-0123456789$''',
+  '''^Kq8Wj5xAbCdEf$''',
 ]
+
+# The lines below add exceptions to two default rules; they do not replace them.
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+description = "SHA-256 of a pinned upstream file, whose name holds a word like API or access"
+regexTarget = "line"
+regexes = [
+  '''\b[A-Z0-9_]+_SHA256 = "[0-9a-f]{64}"''',
+  '''"[\w/]+\.py": "[0-9a-f]{64}"''',
+]
+
+[[rules]]
+id = "curl-auth-user"
+[[rules.allowlists]]
+description = "The made-up sign-ins the desktop log mask is explained and tested with"
+condition = "AND"
+paths = ['''^desktop/src-tauri/src/log_mask\.rs$''']
+regexes = ['''^(alice|bob|carol):''']

@@ -1,24 +1,42 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
+import { useAtomValue } from 'jotai';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { Skeleton } from '../ui/Skeleton';
-import type { Workflow, WorkflowNode, WorkflowParameter } from '../../types';
+import { useComputeTerms } from '../../features/cloudRuns/computeRates';
+import { sheetBlockers, sheetSummary, type RefusedCell } from '../../features/issues/sheetGate';
+import { fieldOf, isLinked, linkedInputs, paramKeys, typedErrorText, typedTogether, type BulkField } from '../../features/modals/bulkParams';
+import { cloudConfigAtom, computeSpecAtom } from '../../state/appAtoms';
+import type { ObjectInfo, Workflow, WorkflowNode, WorkflowParameter } from '../../types';
+import { specCreditsPerHour, specLabel } from '../../utils/computeSpec';
+import { gathersLinks } from '../../utils/inputLinks';
+import { choiceText } from '../../utils/nodeLayout';
+import { isBlankValue } from '../../utils/paramValidation';
 import { coerceWorkflowParameterInput } from '../../utils/workflowParameters';
 import { logError } from '../../state/logging';
 import Dialog from '../ui/Dialog';
+import '../../i18n/locales/en-surfaces/batchSampleSheet';
 
 export interface SampleSheetRun {
   rowIndex: number;
   name: string;
   workflow: Workflow;
   parameters?: Record<string, unknown>;
+  /** The column that set a node's parameter, by "<node id>::<parameter>": what a refusal names. */
+  columns?: Record<string, string>;
+  /** The cells whose text is no value of what their column sets: the sheet is not sent while there is one. */
+  refused?: RefusedCell[];
 }
 
 interface BatchSampleSheetModalProps {
   workflow: Workflow;
+  /** The node catalogue, to check each row as it will run before anything is sent. */
+  objectInfo?: ObjectInfo;
   onClose: () => void;
-  onSubmit: (runs: SampleSheetRun[]) => void | Promise<void>;
+  /** Resolves to the ids of the runs started; none keeps the dialog and its sheet open. */
+  onSubmit: (runs: SampleSheetRun[]) => Promise<readonly string[]>;
 }
 
 interface ParsedSheet {
@@ -27,6 +45,7 @@ interface ParsedSheet {
   rows: string[][];
 }
 
+const NO_CATALOGUE: ObjectInfo = {};
 const MAX_PREVIEW_ROWS = 8;
 const SKIP_VALUE = '__skip__';
 const NAME_VALUE = '__name__';
@@ -47,52 +66,47 @@ function detectDelimiter(line: string): ',' | '\t' {
   return tabs > commas ? '\t' : ',';
 }
 
-function splitLineRespectingQuotes(line: string, delimiter: string): string[] {
-  const out: string[] = [];
-  let buf = '';
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        buf += '"';
-        i += 1;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (ch === delimiter && !inQuotes) {
-      out.push(buf);
-      buf = '';
-    } else {
-      buf += ch;
-    }
+/**
+ * The cells of a sheet, row by row. Double quotes around a whole cell enclose
+ * it: it can hold the delimiter, line breaks and, doubled, a quote. Any other
+ * quote is part of the text.
+ */
+function cellsOf(text: string, delimiter: ParsedSheet['delimiter']): string[][] {
+  const cell = new RegExp(` *"([^"]*(?:""[^"]*)*)" *(?=[${delimiter}\\n]|$)|[^${delimiter}\\n]*`, 'y');
+  const rows: string[][] = [[]];
+  for (let at = 0; at <= text.length; at += 1) {
+    cell.lastIndex = at;
+    const [whole, quoted] = cell.exec(text) ?? [''];
+    rows[rows.length - 1].push((quoted?.replace(/""/g, '"') ?? whole).trim());
+    at += whole.length;
+    if (text[at] === '\n') rows.push([]);
   }
-  out.push(buf);
-  return out.map(cell => cell.trim());
+  return rows;
 }
 
 function parseSheet(text: string): ParsedSheet | null {
-  const lines = text.replace(/\r\n?/g, '\n').split('\n').filter(line => line.trim().length > 0);
-  if (lines.length === 0) return null;
-  const delimiter = detectDelimiter(lines[0]);
-  const headers = splitLineRespectingQuotes(lines[0], delimiter);
-  if (headers.length === 0) return null;
-  const rows = lines.slice(1).map(line => splitLineRespectingQuotes(line, delimiter));
-  return { delimiter, headers, rows };
+  const sheet = text.replace(/\r\n?/g, '\n');
+  const delimiter = detectDelimiter(sheet.split('\n').find(line => line.trim()) ?? '');
+  // An empty line is no row; one of commas only is.
+  const [headers, ...rows] = cellsOf(sheet, delimiter).filter(row => row.some(Boolean) || (delimiter === ',' && row.length > 1));
+  return headers ? { delimiter, headers, rows } : null;
 }
 
-function coerceValue(raw: string, sample: unknown): unknown {
-  if (typeof sample === 'number') {
-    const n = Number(raw);
-    return Number.isFinite(n) ? n : raw;
-  }
-  if (typeof sample === 'boolean') {
-    const lower = raw.toLowerCase();
-    if (lower === 'true' || lower === '1' || lower === 'yes') return true;
-    if (lower === 'false' || lower === '0' || lower === 'no') return false;
-    return raw;
-  }
-  return raw;
+/**
+ * What a chosen mapping is kept under: the name of its column, so that it
+ * stays with it when a corrected sheet has its columns in another order. A
+ * name that is missing or stands there twice does not tell which column it is:
+ * such a choice holds only while the first row stays as it is.
+ */
+function columnKeys(headers: readonly string[]): string[] {
+  const names = headers.map(header => `:${header.toLowerCase()}`);
+  return names.map((name, index) => (isOneOfAKind(headers, index) ? name : JSON.stringify([index, ...names])));
+}
+
+/** Whether the name of a column tells it from the others. */
+function isOneOfAKind(headers: readonly string[], index: number): boolean {
+  const name = headers[index].toLowerCase();
+  return Boolean(name) && headers.every((header, other) => other === index || header.toLowerCase() !== name);
 }
 
 function nodeLabel(node: WorkflowNode): string {
@@ -108,57 +122,153 @@ function workflowParameterName(mapping: string): string | null {
   return mapping.slice(WORKFLOW_PARAMETER_PREFIX.length);
 }
 
-export default function BatchSampleSheetModal({ workflow, onClose, onSubmit }: BatchSampleSheetModalProps) {
+/**
+ * Whether an empty text is no answer for an input: the step needs it, nothing
+ * stands in for it, and it is no choice from a list (a blank can be one). The
+ * check for empty inputs passes a stored empty text, so an empty cell of such
+ * an input is left unset, which names it.
+ */
+function needsText({ spec, optional }: BulkField): boolean {
+  return spec !== undefined && !optional && spec.default === undefined && !spec.options?.length;
+}
+
+/**
+ * One run for each row of the sheet. A cell is read as a value of the input its
+ * column sets, by that input's declaration and together with the other cells
+ * of the row (features/modals/bulkParams.ts), never by what the workflow holds
+ * there. An empty cell unsets the parameter, as emptying its field does; of a
+ * workflow parameter it is no override. A cell beyond the last column is
+ * refused: a comma that is not in quotes has moved the values of the row.
+ */
+function runsOf(
+  { headers, rows }: ParsedSheet, columnMap: Record<number, string>, workflow: Workflow, objectInfo: ObjectInfo, namePrefix: string, t: TFunction,
+): SampleSheetRun[] {
+  const sheetColumns = headers.map((header, index) => ({
+    index, mapping: columnMap[index] ?? SKIP_VALUE, header: header || t('batchSampleSheet.columnFallback', { index: index + 1 }),
+  }));
+  const nameColumns = sheetColumns.filter(({ mapping }) => mapping === NAME_VALUE);
+  const parameterColumns = sheetColumns.flatMap(column => {
+    const parameter = workflow.parameters?.find(({ name }) => name === workflowParameterName(column.mapping));
+    return parameter ? [{ ...column, parameter }] : [];
+  });
+  const fieldColumns = new Map(workflow.nodes.map(node => [node.id, sheetColumns.flatMap(column => {
+    const [nodeId, key] = column.mapping.split('::');
+    return key && nodeId === node.id ? [{ ...column, field: fieldOf(node, key, objectInfo) }] : [];
+  })]));
+  const columns = Object.fromEntries([...fieldColumns.values()].flat().map(({ mapping, header }) => [mapping, header]));
+
+  return rows.map((row, rowIndex) => {
+    const refused = new Map<number, RefusedCell>();
+    const refuse = ({ index, header }: { index: number; header: string }, reason: string) => {
+      refused.set(index, { column: header, text: row[index] ?? '', reason });
+    };
+    const name = nameColumns.map(({ index }) => row[index] ?? '').filter(Boolean).pop() ?? `${namePrefix} ${rowIndex + 1}`;
+    const parameters: Record<string, unknown> = {};
+    for (const column of parameterColumns) {
+      try {
+        const value = coerceWorkflowParameterInput(column.parameter, row[column.index] ?? '');
+        if (value !== undefined) parameters[column.parameter.name] = value;
+      } catch (err) {
+        refuse(column, err instanceof Error ? err.message : String(err));
+      }
+    }
+    row.slice(headers.length).forEach((text, place) => {
+      const index = headers.length + place;
+      if (text) refuse({ index, header: t('batchSampleSheet.columnFallback', { index: index + 1 }) }, t('batchSampleSheet.extraCell'));
+    });
+    const nodes = workflow.nodes.map(node => {
+      const given = (fieldColumns.get(node.id) ?? []).map(column => ({ ...column, text: row[column.index] ?? '' }));
+      if (given.length === 0) return node;
+      const params = { ...node.params };
+      typedTogether(given).forEach((typed, position) => {
+        const { field, text } = given[position];
+        if (!('error' in typed)) params[field.key] = typed.value === '' && needsText(field) ? undefined : typed.value;
+        else if (isBlankValue(text)) params[field.key] = undefined;
+        else {
+          // Kept as written, so the check for empty inputs does not name the cell a second time.
+          params[field.key] = text;
+          refuse(given[position], `${field.title}: ${typedErrorText(t, typed.error, field.spec)}`);
+        }
+      });
+      return { ...node, params };
+    });
+    return {
+      rowIndex,
+      name,
+      workflow: { ...workflow, nodes, name },
+      parameters,
+      columns,
+      refused: [...refused].sort(([a], [b]) => a - b).map(([, cell]) => cell),
+    };
+  });
+}
+
+/** The machine every row runs on in the cloud and what it costs while it runs. A rate, not a total: nobody knows how long a run takes. */
+function SheetMachine({ count }: { count: number }) {
   const { t } = useTranslation();
+  const spec = useAtomValue(computeSpecAtom);
+  const { rates } = useComputeTerms();
+  const each = specCreditsPerHour(spec, rates);
+  return (
+    <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12 }}>
+      {t('batchSampleSheet.machine', {
+        count, machine: specLabel(spec, rates), each: each.toLocaleString(), all: (each * count).toLocaleString(),
+      })}
+    </p>
+  );
+}
+
+export default function BatchSampleSheetModal({ workflow, objectInfo = NO_CATALOGUE, onClose, onSubmit }: BatchSampleSheetModalProps) {
+  const { t } = useTranslation();
+  const runsInCloud = Boolean(useAtomValue(cloudConfigAtom)?.editorMode);
   const [rawText, setRawText] = useState('');
-  const [columnMap, setColumnMap] = useState<Record<number, string>>({});
+  // What the person chose for a column, by columnKeys; the other columns are matched by name.
+  const [chosenMap, setChosenMap] = useState<Readonly<Record<string, string>>>({});
   const [namePrefix, setNamePrefix] = useState(workflow.name || t('batchSampleSheet.defaultNamePrefix'));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The reason stands below the mapping, which a sheet with many columns pushes out of sight.
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (error) errorRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [error]);
 
   const parsed = useMemo(() => parseSheet(rawText), [rawText]);
+  // What a column can set. A run takes an input that a link feeds from the link, so a column cannot set it.
+  const settable = useMemo(() => {
+    const linked = linkedInputs({ edges: workflow.edges });
+    return workflow.nodes.map(node => ({ node, keys: [...paramKeys(node, objectInfo)].filter(key => !isLinked(linked, node, key)) }));
+  }, [workflow.nodes, workflow.edges, objectInfo]);
 
-  useEffect(() => {
-    if (!parsed) {
-      setColumnMap({});
-      return;
-    }
-    setColumnMap(prev => {
-      const next: Record<number, string> = {};
-      let nameAssigned = false;
-      parsed.headers.forEach((header, index) => {
-        const lower = header.toLowerCase();
-        if (prev[index]) {
-          next[index] = prev[index];
-          if (prev[index] === NAME_VALUE) nameAssigned = true;
-          return;
-        }
-        const workflowParameter = workflow.parameters?.find(parameter => parameter.name.toLowerCase() === lower);
-        if (workflowParameter) {
-          next[index] = workflowParameterMapping(workflowParameter);
-          return;
-        }
-        if (!nameAssigned && (lower === 'sample' || lower === 'name' || lower === 'sample_id' || lower === 'id')) {
-          next[index] = NAME_VALUE;
-          nameAssigned = true;
-          return;
-        }
-        const guess = workflow.nodes.find(node => {
-          const params = node.params || {};
-          return Object.keys(params).some(param => param.toLowerCase() === lower);
-        });
-        if (guess) {
-          const paramKey = Object.keys(guess.params || {}).find(param => param.toLowerCase() === lower);
-          if (paramKey) {
-            next[index] = `${guess.id}::${paramKey}`;
-            return;
-          }
-        }
-        next[index] = SKIP_VALUE;
-      });
-      return next;
+  // An emptied sheet starts over.
+  const empty = parsed === null;
+  useEffect(() => { if (empty) setChosenMap({}); }, [empty]);
+
+  const keys = useMemo(() => columnKeys(parsed?.headers ?? []), [parsed]);
+  const columnMap = useMemo(() => {
+    const next: Record<number, string> = {};
+    let nameAssigned = keys.some(key => chosenMap[key] === NAME_VALUE);
+    keys.forEach((columnKey, index) => {
+      if (chosenMap[columnKey]) {
+        next[index] = chosenMap[columnKey];
+        return;
+      }
+      const lower = parsed!.headers[index].toLowerCase();
+      const workflowParameter = workflow.parameters?.find(parameter => parameter.name.toLowerCase() === lower);
+      if (workflowParameter) {
+        next[index] = workflowParameterMapping(workflowParameter);
+        return;
+      }
+      if (!nameAssigned && (lower === 'sample' || lower === 'name' || lower === 'sample_id' || lower === 'id')) {
+        next[index] = NAME_VALUE;
+        nameAssigned = true;
+        return;
+      }
+      const named = settable.flatMap(({ node, keys: own }) => own.filter(key => key.toLowerCase() === lower).map(key => ({ node, key })));
+      // A step that stores the parameter goes before one that only could.
+      const guess = named.find(({ node, key }) => key in (node.params ?? {})) ?? named[0];
+      next[index] = guess ? `${guess.node.id}::${guess.key}` : SKIP_VALUE;
     });
-  }, [parsed, workflow.nodes, workflow.parameters]);
+    return next;
+  }, [parsed, keys, chosenMap, settable, workflow.parameters]);
 
   const paramOptions = useMemo(() => {
     const options: { value: string; label: string; group: string }[] = [];
@@ -169,10 +279,9 @@ export default function BatchSampleSheetModal({ workflow, onClose, onSubmit }: B
         group: 'workflow',
       });
     }
-    for (const node of workflow.nodes) {
+    for (const { node, keys } of settable) {
       const label = nodeLabel(node);
-      const params = node.params || {};
-      for (const param of Object.keys(params)) {
+      for (const param of keys) {
         options.push({
           value: `${node.id}::${param}`,
           label: t('batchSampleSheet.paramOptionLabel', { node: label, param }),
@@ -181,10 +290,42 @@ export default function BatchSampleSheetModal({ workflow, onClose, onSubmit }: B
       }
     }
     return options;
-  }, [t, workflow.nodes, workflow.parameters]);
+  }, [t, settable, workflow.parameters]);
+
+  /** What a person cannot know about the cells of a column: how to give several values, and what the step calls its choices. */
+  const columnHints = (mapping: string | undefined): string[] => {
+    const [nodeId, key] = (mapping ?? '').split('::');
+    const node = key ? workflow.nodes.find(({ id }) => id === nodeId) : undefined;
+    const spec = node && fieldOf(node, key, objectInfo).spec;
+    return [
+      ...(gathersLinks(spec) ? [t('batchSampleSheet.severalValues')] : []),
+      ...(spec?.option_labels && spec.options
+        ? [t('batchSampleSheet.choices', { options: spec.options.map(option => choiceText(spec, option)).join(', ') })] : []),
+    ];
+  };
+
+  const columnName = (index: number) => {
+    const headers = parsed?.headers ?? [];
+    const place = isOneOfAKind(headers, index) ? '' : t('batchSampleSheet.columnFallback', { index: index + 1 });
+    return `"${[headers[index], place].filter(Boolean).join(' ')}"`;
+  };
+  // Columns that set one thing between them: only the last would count, so the sheet is not sent.
+  const clashes = useMemo(() => {
+    const byTarget = new Map<string, number[]>();
+    for (const [index, target] of Object.entries(columnMap)) {
+      if (target !== SKIP_VALUE) byTarget.set(target, [...(byTarget.get(target) ?? []), Number(index)]);
+    }
+    return [...byTarget].filter(([, columns]) => columns.length > 1);
+  }, [columnMap]);
+  const clashText = (target: string, columns: readonly number[]) => t('batchSampleSheet.errors.sameTarget', {
+    columns: columns.map(columnName).join(', '),
+    target: target === NAME_VALUE ? t('batchSampleSheet.runName') : paramOptions.find(({ value }) => value === target)?.label ?? target,
+  });
 
   const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    // The browser reports no change when the same file is chosen again, as after a correction.
+    event.target.value = '';
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -193,55 +334,11 @@ export default function BatchSampleSheetModal({ workflow, onClose, onSubmit }: B
     reader.readAsText(file);
   };
 
-  const buildRuns = (): SampleSheetRun[] => {
-    if (!parsed) return [];
-    const runs: SampleSheetRun[] = [];
-    parsed.rows.forEach((row, rowIndex) => {
-      const overrides = new Map<string, Record<string, unknown>>();
-      const workflowParameterOverrides: Record<string, unknown> = {};
-      let rowName = `${namePrefix} ${rowIndex + 1}`;
-      parsed.headers.forEach((_, columnIndex) => {
-        const mapping = columnMap[columnIndex];
-        const rawValue = row[columnIndex] ?? '';
-        if (!mapping || mapping === SKIP_VALUE) return;
-        if (mapping === NAME_VALUE) {
-          if (rawValue.trim().length > 0) rowName = rawValue.trim();
-          return;
-        }
-        const parameterName = workflowParameterName(mapping);
-        if (parameterName) {
-          const parameter = workflow.parameters?.find(candidate => candidate.name === parameterName);
-          if (!parameter) return;
-          const value = coerceWorkflowParameterInput(parameter, rawValue);
-          if (value !== undefined) {
-            workflowParameterOverrides[parameter.name] = value;
-          }
-          return;
-        }
-        const [nodeId, paramKey] = mapping.split('::');
-        const node = workflow.nodes.find(candidate => candidate.id === nodeId);
-        if (!node) return;
-        const existing = overrides.get(nodeId) ?? {};
-        existing[paramKey] = coerceValue(rawValue, node.params?.[paramKey]);
-        overrides.set(nodeId, existing);
-      });
-
-      const nextNodes = workflow.nodes.map(node => {
-        const patch = overrides.get(node.id);
-        if (!patch) return node;
-        return { ...node, params: { ...(node.params || {}), ...patch } };
-      });
-      runs.push({
-        rowIndex,
-        name: rowName,
-        workflow: { ...workflow, nodes: nextNodes, name: rowName },
-        parameters: workflowParameterOverrides,
-      });
-    });
-    return runs;
-  };
-
-  const previewRuns = useMemo(() => parsed ? buildRuns().slice(0, MAX_PREVIEW_ROWS) : [], [parsed, columnMap, namePrefix, workflow]);
+  // The runs as they are sent: the preview shows the first of these same runs.
+  const runs = useMemo(() => (
+    parsed ? runsOf(parsed, columnMap, workflow, objectInfo, namePrefix, t) : []
+  ), [parsed, columnMap, workflow, objectInfo, namePrefix, t]);
+  const previewRuns = runs.slice(0, MAX_PREVIEW_ROWS);
   const mappedColumnCount = useMemo(() => (
     Object.values(columnMap).filter(value => value !== SKIP_VALUE).length
   ), [columnMap]);
@@ -259,11 +356,22 @@ export default function BatchSampleSheetModal({ workflow, onClose, onSubmit }: B
       setError(t('batchSampleSheet.errors.noMapping'));
       return;
     }
+    if (clashes.length > 0) {
+      setError(clashes.map(([target, columns]) => clashText(target, columns)).join('\n'));
+      return;
+    }
+    // A cell that is wrong or left empty is named here, where the sheet can be fixed.
+    const rows = sheetBlockers(runs, workflow, objectInfo).rows;
+    if (rows.length > 0) {
+      setError(sheetSummary(rows));
+      return;
+    }
     setError(null);
     setSubmitting(true);
     try {
-      await onSubmit(buildRuns());
-      onClose();
+      const started = await onSubmit(runs);
+      if (started.length > 0) onClose();
+      else setError(t('batchSampleSheet.errors.notStarted'));
     } catch (err) {
       logError('batchSampleSheet.submit', err);
       setError(t('console.actions.sampleSheetBatchFailed'));
@@ -340,13 +448,17 @@ export default function BatchSampleSheetModal({ workflow, onClose, onSubmit }: B
         {parsed && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <strong style={{ fontSize: 12, color: 'var(--text-muted)' }}>{t('batchSampleSheet.columnMapping')}</strong>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+            <p style={{ margin: 0, color: 'var(--muted)', fontSize: 12 }}>
+              {t('batchSampleSheet.emptyCells')}
+              {(workflow.parameters?.length ?? 0) > 0 && ` ${t('batchSampleSheet.emptyWorkflowCells')}`}
+            </p>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
               {parsed.headers.map((header, index) => (
                 <div key={`${header}-${index}`} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{header || t('batchSampleSheet.columnFallback', { index: index + 1 })}</span>
+                  <span style={{ fontSize: 11, color: 'var(--text-muted)', overflowWrap: 'anywhere' }}>{header || t('batchSampleSheet.columnFallback', { index: index + 1 })}</span>
                   <select
                     value={columnMap[index] ?? SKIP_VALUE}
-                    onChange={event => setColumnMap(prev => ({ ...prev, [index]: event.target.value }))}
+                    onChange={event => setChosenMap(prev => ({ ...prev, [keys[index]]: event.target.value }))}
                     style={INPUT_STYLE}
                   >
                     <option value={SKIP_VALUE}>{t('batchSampleSheet.skip')}</option>
@@ -355,6 +467,12 @@ export default function BatchSampleSheetModal({ workflow, onClose, onSubmit }: B
                       <option key={option.value} value={option.value}>{option.label}</option>
                     ))}
                   </select>
+                  {clashes.filter(([, columns]) => columns.includes(index)).map(([target, columns]) => (
+                    <span key={target} style={{ fontSize: 11, color: 'var(--danger, #dc3545)', overflowWrap: 'anywhere' }}>{clashText(target, columns)}</span>
+                  ))}
+                  {columnHints(columnMap[index]).map(hint => (
+                    <span key={hint} style={{ fontSize: 11, color: 'var(--muted)', overflowWrap: 'anywhere' }}>{hint}</span>
+                  ))}
                 </div>
               ))}
             </div>
@@ -375,7 +493,8 @@ export default function BatchSampleSheetModal({ workflow, onClose, onSubmit }: B
             </ol>
           </div>
         )}
-        {error && <div style={{ color: 'var(--danger, #dc3545)', fontSize: 12 }}>{error}</div>}
+        {runsInCloud && parsed && parsed.rows.length > 0 && <SheetMachine count={parsed.rows.length} />}
+        {error && <div ref={errorRef} role="alert" style={{ color: 'var(--danger, #dc3545)', fontSize: 12, whiteSpace: 'pre-line' }}>{error}</div>}
       </div>
     </Dialog>
   );

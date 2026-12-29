@@ -1,21 +1,16 @@
 from __future__ import annotations
 
+import gzip
+
+import pytest
+
 from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAGE_MIN_VERSIONS
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import builtin_node_class
 
 
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
-
-
-def test_platypus_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_platypus_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["platypus"]
     assert node_info["display_name"] == "Platypus"
@@ -23,7 +18,7 @@ def test_platypus_is_registered_for_frontend_discovery() -> None:
     assert node_info["description"].startswith("Call haplotype-based variants")
     assert node_info["output"] == ["VCF_GZ"]
     assert node_info["output_name"] == ["vcf"]
-    assert node_info["required_executables"] == ["Platypus.py"]
+    assert node_info["required_executables"] == ["platypus"]
     assert node_info["required_conda_packages"] == ["platypus-variant"]
     assert "haplotype" in node_info["search_aliases"]
     assert "small variant" in node_info["search_aliases"]
@@ -40,7 +35,7 @@ def test_platypus_is_registered_for_frontend_discovery() -> None:
 
 
 def test_platypus_renders_haplotype_calling_command() -> None:
-    node_class = _node_class("platypus")
+    node_class = builtin_node_class("platypus")
 
     cmd = node_class.render_command({
         "bam": "sample.bam",
@@ -54,7 +49,7 @@ def test_platypus_renders_haplotype_calling_command() -> None:
     })
 
     assert cmd == [
-        "Platypus.py",
+        "platypus",
         "callVariants",
         "--bamFiles=sample.bam",
         "--refFile=GRCh38.fa",
@@ -68,7 +63,7 @@ def test_platypus_renders_haplotype_calling_command() -> None:
 
 
 def test_platypus_supports_multiple_bams_and_plans_output() -> None:
-    node_class = _node_class("platypus")
+    node_class = builtin_node_class("platypus")
 
     cmd = node_class.render_command({
         "bam": ["tumor.bam", "normal.bam"],
@@ -78,24 +73,22 @@ def test_platypus_supports_multiple_bams_and_plans_output() -> None:
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
     assert cmd == [
-        "Platypus.py",
+        "platypus",
         "callVariants",
         "--bamFiles=tumor.bam,normal.bam",
         "--refFile=GRCh38.fa",
         "--output=/tmp/run/platypus/vcf.vcf.gz",
     ]
-    assert [str(path) for path in outputs] == ["/tmp/run/platypus/vcf.vcf.gz"]
+    assert [path.as_posix() for path in outputs] == ["/tmp/run/platypus/vcf.vcf.gz"]
 
 
 def test_platypus_dependency_metadata_is_available() -> None:
-    assert EXECUTABLE_TO_CONDA_PACKAGE["Platypus.py"] == "platypus-variant"
+    assert EXECUTABLE_TO_CONDA_PACKAGE["platypus"] == "platypus-variant"
     assert PACKAGE_MIN_VERSIONS["platypus-variant"] == ">=0.8.1"
 
 
-def test_deepvariant_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_deepvariant_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["deepvariant"]
     assert node_info["display_name"] == "DeepVariant"
@@ -120,7 +113,7 @@ def test_deepvariant_is_registered_for_frontend_discovery() -> None:
 
 
 def test_deepvariant_renders_small_variant_calling_command() -> None:
-    node_class = _node_class("deepvariant")
+    node_class = builtin_node_class("deepvariant")
 
     cmd = node_class.render_command({
         "bam": "sample.bam",
@@ -146,10 +139,8 @@ def test_deepvariant_renders_small_variant_calling_command() -> None:
     ]
 
 
-def test_clair3_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_clair3_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["clair3"]
     assert node_info["display_name"] == "Clair3"
@@ -183,7 +174,7 @@ def test_clair3_is_registered_for_frontend_discovery() -> None:
 
 
 def test_clair3_renders_long_read_variant_calling_command() -> None:
-    node_class = _node_class("clair3")
+    node_class = builtin_node_class("clair3")
 
     cmd = node_class.render_command({
         "bam": "sample.bam",
@@ -229,7 +220,7 @@ def test_clair3_renders_long_read_variant_calling_command() -> None:
 
 
 def test_clair3_omits_empty_optional_flags_and_plans_merge_output() -> None:
-    node_class = _node_class("clair3")
+    node_class = builtin_node_class("clair3")
 
     cmd = node_class.render_command({
         "bam": "sample.bam",
@@ -260,11 +251,11 @@ def test_clair3_omits_empty_optional_flags_and_plans_merge_output() -> None:
         "--model_path=/models/hifi",
         "--output=/tmp/run/clair3",
     ]
-    assert [str(path) for path in outputs] == ["/tmp/run/clair3/merge_output.vcf.gz"]
+    assert [path.as_posix() for path in outputs] == ["/tmp/run/clair3/merge_output.vcf.gz"]
 
 
 def test_clair3_rejects_unsupported_platform_and_non_positive_threads() -> None:
-    node_class = _node_class("clair3")
+    node_class = builtin_node_class("clair3")
 
     assert node_class.VALIDATE_INPUTS({
         "bam": "sample.bam",
@@ -288,7 +279,7 @@ def test_clair3_environment_metadata_is_declared() -> None:
 
 
 def test_deepvariant_uses_default_model_and_plans_output() -> None:
-    node_class = _node_class("deepvariant")
+    node_class = builtin_node_class("deepvariant")
 
     cmd = node_class.render_command({
         "bam": "sample.bam",
@@ -304,9 +295,22 @@ def test_deepvariant_uses_default_model_and_plans_output() -> None:
         "--reads=sample.bam",
         "--output_vcf=/tmp/run/deepvariant/vcf.vcf.gz",
     ]
-    assert [str(path) for path in outputs] == ["/tmp/run/deepvariant/vcf.vcf.gz"]
+    assert [path.as_posix() for path in outputs] == ["/tmp/run/deepvariant/vcf.vcf.gz"]
 
 
 def test_deepvariant_dependency_metadata_is_available() -> None:
     assert EXECUTABLE_TO_CONDA_PACKAGE["run_deepvariant"] == "deepvariant"
     assert PACKAGE_MIN_VERSIONS["deepvariant"] == ">=1.6.0"
+
+
+@pytest.mark.parametrize("record, stands_in", [("", True), ("chr1\t5\t.\tA\tG\t9\tPASS\t.\n", False)])
+def test_clair3_phasing_with_no_calls_returns_the_empty_call_set(tmp_path, record: str, stands_in: bool) -> None:
+    node_class = builtin_node_class("clair3")
+    outputs = node_class.PLAN_OUTPUTS({"enable_phasing": True}, tmp_path)
+    merged = outputs[0].with_name("merge_output.vcf.gz")
+    with gzip.open(merged, "wt", encoding="utf-8") as handle:
+        handle.write("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" + record)
+
+    assert node_class.REQUIRED_OUTPUT_PATHS({"enable_phasing": True}, outputs) == outputs
+    # Calls that Clair3 did not phase must still fail the step.
+    assert outputs[0].is_file() is stands_in

@@ -2,9 +2,16 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
+
+# The helper runs in the input folder, so the inputs go one folder further
+# down and under names the node chooses: an input cannot take the place of the
+# helper, of the configuration, or of a module the helper loads from there.
+STAGING_FOLDER = "data"
 
 class BellavistaPrepareNode(CommandNode):
     """Prepare BellaVista spatial transcriptomics inputs."""
@@ -49,8 +56,30 @@ class BellavistaPrepareNode(CommandNode):
         return str(inputs.get("technology", "MERSCOPE") or "MERSCOPE")
 
     @classmethod
-    def _staged_name(cls, path: Any) -> str:
-        return _safe_name(str(path))
+    def _staged_name(cls, role: str, path: Any) -> str:
+        """``data/<role><extensions of the input>``, relative to the input folder."""
+        suffix = "".join(Path(_safe_name(str(path))).suffixes)
+        return f"{STAGING_FOLDER}/{role}{suffix}"
+
+    @classmethod
+    def _image_names(cls, inputs: dict[str, Any]) -> list[tuple[str, str]]:
+        return [
+            (image, cls._staged_name(f"image_{index}", image))
+            for index, image in enumerate(_as_list(inputs.get("images")), start=1)
+        ]
+
+    @classmethod
+    def _helper(cls, inputs: dict[str, Any]) -> str:
+        return str(
+            helper_script(
+                cls.NODE_ID,
+                "bellavista.bash",
+                given=inputs.get("script_path"),
+                input_name="script_path",
+                output=inputs.get("output"),
+                error=NodeConfigError,
+            )
+        )
 
     @classmethod
     def _selected_genes(cls, inputs: dict[str, Any]) -> list[str]:
@@ -64,16 +93,22 @@ class BellavistaPrepareNode(CommandNode):
         plot_nuclear_seg = cls._bool(inputs, "plot_nuclear_seg", False)
         plot_all_genes = str(inputs.get("plot_all_genes", "Yes") or "Yes")
         input_files: dict[str, Any] = {
-            "images": [cls._staged_name(image) for image in _as_list(inputs.get("images"))],
+            "images": [staged for _, staged in cls._image_names(inputs)],
         }
         if plot_cell_seg:
-            input_files["cell_segmentation"] = cls._staged_name(inputs.get("cell_segmentation", ""))
+            input_files["cell_segmentation"] = cls._staged_name(
+                "cell_segmentation", inputs.get("cell_segmentation", "")
+            )
         if plot_nuclear_seg:
-            input_files["nuclear_segmentation"] = cls._staged_name(inputs.get("nuclear_segmentation", ""))
+            input_files["nuclear_segmentation"] = cls._staged_name(
+                "nuclear_segmentation", inputs.get("nuclear_segmentation", "")
+            )
         if cls._technology(inputs) == "MERSCOPE":
-            input_files["um_to_px_transform"] = "micron_to_mosaic_pixel_transform.csv"
+            input_files["um_to_px_transform"] = f"{STAGING_FOLDER}/micron_to_mosaic_pixel_transform.csv"
         if plot_transcripts:
-            input_files["transcript_filename"] = cls._staged_name(inputs.get("transcript_filename", ""))
+            input_files["transcript_filename"] = cls._staged_name(
+                "transcripts", inputs.get("transcript_filename", "")
+            )
         input_files["z_plane"] = int(inputs.get("z_plane", 0))
 
         visualization_parameters: dict[str, Any] = {
@@ -110,21 +145,37 @@ class BellavistaPrepareNode(CommandNode):
         out = _out(inputs)
         input_dir = f"{out}/input"
         config_path = f"{input_dir}/config.json"
+        helper = cls._helper(inputs)
+        input_files = cls._config_payload(inputs)["input_files"]
         commands = [
             f"export TIME_LIMIT_SECONDS={shlex.quote(str(inputs.get('timeout', 3600)))}",
             f"export BELLAVISTA_DIR={shlex.quote(f'{input_dir}/')}",
-            _shell_join(["mkdir", "-p", input_dir, f"{input_dir}/BellaVista_output"]),
+            _shell_join(
+                ["mkdir", "-p", input_dir, f"{input_dir}/BellaVista_output", f"{input_dir}/{STAGING_FOLDER}"]
+            ),
             _shell_join(["chmod", "-R", "777", f"{input_dir}/"]),
         ]
         if cls._bool(inputs, "plot_transcripts", True):
             commands.append(
-                _shell_join(["cp", str(inputs.get("transcript_filename", "")), f"{input_dir}/{cls._staged_name(inputs.get('transcript_filename', ''))}"])
+                _shell_join(
+                    [
+                        "cp",
+                        str(inputs.get("transcript_filename", "")),
+                        f"{input_dir}/{input_files['transcript_filename']}",
+                    ]
+                )
             )
-        for image in _as_list(inputs.get("images")):
-            commands.append(_shell_join(["cp", image, f"{input_dir}/{cls._staged_name(image)}"]))
+        for image, staged in cls._image_names(inputs):
+            commands.append(_shell_join(["cp", image, f"{input_dir}/{staged}"]))
         if cls._bool(inputs, "plot_cell_seg", True):
             commands.append(
-                _shell_join(["cp", str(inputs.get("cell_segmentation", "")), f"{input_dir}/{cls._staged_name(inputs.get('cell_segmentation', ''))}"])
+                _shell_join(
+                    [
+                        "cp",
+                        str(inputs.get("cell_segmentation", "")),
+                        f"{input_dir}/{input_files['cell_segmentation']}",
+                    ]
+                )
             )
         if cls._bool(inputs, "plot_nuclear_seg", False):
             commands.append(
@@ -132,13 +183,15 @@ class BellavistaPrepareNode(CommandNode):
                     [
                         "cp",
                         str(inputs.get("nuclear_segmentation", "")),
-                        f"{input_dir}/{cls._staged_name(inputs.get('nuclear_segmentation', ''))}",
+                        f"{input_dir}/{input_files['nuclear_segmentation']}",
                     ]
                 )
             )
         if cls._technology(inputs) == "MERSCOPE":
             commands.append(
-                _shell_join(["cp", str(inputs.get("um_to_px_transform", "")), f"{input_dir}/micron_to_mosaic_pixel_transform.csv"])
+                _shell_join(
+                    ["cp", str(inputs.get("um_to_px_transform", "")), f"{input_dir}/{input_files['um_to_px_transform']}"]
+                )
             )
         config_json = cls._config_json(inputs)
         commands.extend(
@@ -146,7 +199,7 @@ class BellavistaPrepareNode(CommandNode):
                 f"printf %s {shlex.quote(config_json)} > {shlex.quote(config_path)}",
                 _shell_join(["cat", config_path]),
                 _shell_join(["cp", config_path, f"{input_dir}/config_orig.json"]),
-                f"cd {shlex.quote(f'{input_dir}/')} && {_shell_join(['bash', str(inputs.get('script_path', 'bellavista.bash'))])}",
+                f"cd {shlex.quote(f'{input_dir}/')} && {_shell_join(['bash', helper])}",
                 f"cd {shlex.quote(out)} && {_shell_join(['tar', '-czf', f'{out}/bellavista.tar.gz', 'input/'])}",
             ]
         )

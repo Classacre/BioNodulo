@@ -13,16 +13,20 @@ import json
 from collections.abc import Mapping
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Any, Self
-from urllib.parse import urlsplit
 
 from pydantic import Field, StringConstraints, field_validator, model_validator
 
-from bionodulo.nodes.contract.artifacts import ArtifactId, ArtifactPort, Cardinality, _StrictFrozenModel
+from bionodulo.nodes.contract._common import validate_source_uri
+from bionodulo.nodes.contract.artifacts import (
+    ArtifactId,
+    ArtifactPort,
+    Cardinality,
+    StrictFrozenModel,
+)
+from bionodulo.nodes.contract.cwl_factories import DECLARATIVE_CWL_FACTORY
 from bionodulo.nodes.contract.environments import (
     EnvironmentSpec,
     PixiEnvironment,
-    PythonEnvironment,
-    REnvironment,
     Sha256Digest,
 )
 from bionodulo.nodes.contract.outputs import ExactCollector, OutputSpec, StdoutCollector
@@ -32,7 +36,6 @@ if TYPE_CHECKING:
     from bionodulo.nodes.contract.model import ExecutionKind, NodeSpec, RuntimeBinding
 
 
-DECLARATIVE_CWL_FACTORY = "bionodulo.nodes.declarative_cwl:DeclarativeCwlNode"
 CWL_ADAPTER_RESERVED_INPUT_IDS = frozenset({"context", "output_dir"})
 _MAX_TOKEN_BYTES = 4_096
 _MAX_BINDINGS = 1_024
@@ -76,7 +79,7 @@ def _validate_token(value: str, *, label: str, allow_whitespace: bool = True) ->
     return value
 
 
-class CwlInputBinding(_StrictFrozenModel):
+class CwlInputBinding(StrictFrozenModel):
     input_id: ArtifactId
     kind: CwlInputKind
     required: bool
@@ -103,7 +106,7 @@ class CwlInputBinding(_StrictFrozenModel):
         return self
 
 
-class CwlLiteralArgument(_StrictFrozenModel):
+class CwlLiteralArgument(StrictFrozenModel):
     value: Annotated[str, StringConstraints(min_length=1, max_length=_MAX_TOKEN_BYTES)]
     position: Annotated[int, Field(strict=True, ge=0, le=1_000_000)]
 
@@ -113,7 +116,7 @@ class CwlLiteralArgument(_StrictFrozenModel):
         return _validate_token(value, label="CWL literal argument")
 
 
-class CwlInvocation(_StrictFrozenModel):
+class CwlInvocation(StrictFrozenModel):
     source_uri: Annotated[str, StringConstraints(min_length=1, max_length=2_048)]
     # Hash of the parsed document's canonical JSON representation. This binds
     # execution semantics, but deliberately does not claim byte-for-byte source
@@ -132,16 +135,7 @@ class CwlInvocation(_StrictFrozenModel):
     @classmethod
     def _validate_source_uri(cls, value: str) -> str:
         _validate_token(value, label="CWL source URI", allow_whitespace=False)
-        parsed = urlsplit(value)
-        if parsed.scheme not in {"https", "file"}:
-            raise ValueError("CWL source URI must use https or file")
-        if parsed.scheme == "https" and not parsed.hostname:
-            raise ValueError("CWL https source URI requires a host")
-        if parsed.scheme == "file" and not parsed.path.startswith("/"):
-            raise ValueError("CWL file source URI must be absolute")
-        if parsed.username is not None or parsed.password is not None or parsed.fragment:
-            raise ValueError("CWL source URI must not contain credentials or a fragment")
-        return value
+        return validate_source_uri(value, label="CWL source URI")
 
     @field_validator("base_command")
     @classmethod
@@ -462,7 +456,7 @@ def _runtime_binding(
     # package environment. Container contracts remain modelled elsewhere, but
     # accepting one here before a container backend exists would overstate the
     # descriptor's executability.
-    if not isinstance(environment, (PixiEnvironment, PythonEnvironment, REnvironment)):
+    if not isinstance(environment, PixiEnvironment):
         raise CwlImportError("native CWL import currently requires a locked package environment")
     matching_probes = tuple(
         item
@@ -485,18 +479,9 @@ def _runtime_binding(
         raise CwlImportError(
             f"executable probe {probe.probe_id!r} for {executable_name!r} must declare a binary fingerprint"
         )
-    package = next((item for item in environment.packages if item.name == tool_id), None)
-    if package is not None:
-        return (
-            ExecutionKind.ARGV,
-            RuntimeBinding(
-                tool_id=tool_id,
-                tool_version=tool_version,
-                execution_kind=ExecutionKind.ARGV,
-                execution_factory=DECLARATIVE_CWL_FACTORY,
-                package_name=tool_id,
-            ),
-        )
+    # Bind the locked package when the environment requests the tool by name,
+    # otherwise the fingerprinted executable probe.
+    has_package = any(item.name == tool_id for item in environment.packages)
     return (
         ExecutionKind.ARGV,
         RuntimeBinding(
@@ -504,7 +489,8 @@ def _runtime_binding(
             tool_version=tool_version,
             execution_kind=ExecutionKind.ARGV,
             execution_factory=DECLARATIVE_CWL_FACTORY,
-            probe_id=probe.probe_id,
+            package_name=tool_id if has_package else None,
+            probe_id=None if has_package else probe.probe_id,
         ),
     )
 
@@ -520,7 +506,7 @@ def import_cwl(
     source_content_sha256: str | None = None,
     source_size_bytes: int | None = None,
 ) -> NodeSpec:
-    """Import one strict native CWL v1.2 ``CommandLineTool`` as a quarantined spec."""
+    """Import one strict native CWL v1.2 ``CommandLineTool`` as an unverified node contract."""
 
     from bionodulo.nodes.contract.model import (
         NodeIdentity,
@@ -528,11 +514,6 @@ def import_cwl(
         NodePresentation,
         NodeSpec,
     )
-    # Keep the catalog registry import behind the public import boundary.
-    # ``catalog.artifacts`` itself imports contract models during package
-    # initialisation, so importing it at module load time creates a cycle when
-    # callers discover artifact types before CWL support.
-    from bionodulo.nodes.catalog.artifacts import ARTIFACT_REGISTRY
 
     if type(document) is not dict:
         raise CwlImportError("CWL document must be an object")
@@ -567,12 +548,6 @@ def import_cwl(
     bindings.sort(key=lambda item: (item.position, item.input_id))
     literal_arguments = _parse_arguments(document.get("arguments"))
     outputs = _parse_outputs(document)
-    try:
-        file_type_registered = ARTIFACT_REGISTRY.is_type_compatible("artifact.file", "artifact.file")
-    except Exception as error:
-        raise CwlImportError("generic artifact.file type is not registered") from error
-    if not file_type_registered:
-        raise CwlImportError("generic artifact.file type is not registered")
 
     try:
         invocation = CwlInvocation(
@@ -635,6 +610,5 @@ __all__ = [
     "CwlInputKind",
     "CwlInvocation",
     "CwlLiteralArgument",
-    "DECLARATIVE_CWL_FACTORY",
     "import_cwl",
 ]

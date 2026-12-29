@@ -21,7 +21,6 @@ export interface SuggestedConnection {
 export interface NodeTypeMatch {
   /** Registry node type id, or 'note' when nothing matched. */
   type: string;
-  meta: NodeMetadata | null;
   /** True when the suggestion is prose-only (rendered as a note node). */
   fellBackToNote: boolean;
 }
@@ -40,14 +39,13 @@ function normalize(text: string): string {
  */
 export function matchToolToNodeType(
   name: string,
-  _category: string | undefined,
   objectInfo: ObjectInfo,
   nodeType?: string | null,
 ): NodeTypeMatch {
-  const note = (): NodeTypeMatch => ({ type: NOTE_NODE_TYPE, meta: objectInfo[NOTE_NODE_TYPE] ?? null, fellBackToNote: true });
+  const note = (): NodeTypeMatch => ({ type: NOTE_NODE_TYPE, fellBackToNote: true });
   if (nodeType !== undefined) {
     return typeof nodeType === 'string' && nodeType !== NOTE_NODE_TYPE && Object.prototype.hasOwnProperty.call(objectInfo, nodeType)
-      ? { type: nodeType, meta: objectInfo[nodeType], fellBackToNote: false }
+      ? { type: nodeType, fellBackToNote: false }
       : note();
   }
   const entries = Object.entries(objectInfo);
@@ -58,7 +56,7 @@ export function matchToolToNodeType(
     const matches = entries.filter(([type, meta]) =>
       normalize(type).replace(/ /g, '') === wantedCompact ||
       normalize(meta.display_name).replace(/ /g, '') === wantedCompact);
-    if (matches.length === 1) return { type: matches[0][0], meta: matches[0][1], fellBackToNote: false };
+    if (matches.length === 1) return { type: matches[0][0], fellBackToNote: false };
   }
   return note();
 }

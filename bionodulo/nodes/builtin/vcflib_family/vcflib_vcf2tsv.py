@@ -1,4 +1,4 @@
-"""``vcf2tsv ``: Converts VCF to per-allelle or per-genotype tab-delimited format, using null str.
+"""``vcf2tsv ``: Converts VCF to a tab-delimited table with one row per alternate allele, or with.
 
 Generated from the tool's own --help output in the pinned vcf2tsv 1.0.15 image.
 Help page SHA-256: eecdf0fb357dd063edcd09a8db29c2d60da01db37146d19e7c1133c3d388fb3d
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcf2tsvNode(VcflibBase):
-    """Converts VCF to per-allelle or per-genotype tab-delimited format, using null string to replace empty values in the table."""
+    """Converts VCF to a tab-delimited table with one row per alternate allele, or with genotypes one row per allele and sample. Empty values are written as """
 
     NODE_ID = 'vcflib_vcf2tsv'
     DISPLAY_NAME = 'vcf2tsv'
-    DESCRIPTION = 'Converts VCF to per-allelle or per-genotype tab-delimited format, using null string to replace empty values in the table.'
+    DESCRIPTION = 'Converts VCF to a tab-delimited table with one row per alternate allele, or with genotypes one row per allele and sample. Empty values are written as a dot.'
     SEARCH_ALIASES = ['vcf2tsv']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -37,7 +37,7 @@ class VcflibVcf2tsvNode(VcflibBase):
 
             },
             "optional": {
-
+                "genotypes": ('BOOLEAN', {'description': 'write one row per sample, with its genotype fields', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
         }

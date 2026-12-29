@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   subgraphNavAtom,
   enterSubgraphAtom,
-  exitSubgraphAtom,
   jumpToDepthAtom,
   resetSubgraphNavAtom,
   navStackFor,
@@ -17,12 +16,12 @@ describe('subgraph navigation stack', () => {
     expect(navStackFor(store.get(subgraphNavAtom), 'wf-1')).toEqual([]);
   });
 
-  it('pushes a level on enter and pops one on exit', () => {
+  it('pushes a level on enter and pops one when jumping to the parent depth', () => {
     const store = createStore();
     store.set(enterSubgraphAtom, { owner: 'wf-1', level: { nodeId: 'sub1', title: 'Sub 1' } });
     expect(navStackFor(store.get(subgraphNavAtom), 'wf-1')).toEqual([{ nodeId: 'sub1', title: 'Sub 1' }]);
 
-    store.set(exitSubgraphAtom, 'wf-1');
+    store.set(jumpToDepthAtom, { owner: 'wf-1', depth: 0 });
     expect(navStackFor(store.get(subgraphNavAtom), 'wf-1')).toEqual([]);
   });
 

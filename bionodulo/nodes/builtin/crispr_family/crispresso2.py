@@ -32,7 +32,7 @@ class CRISPRESSO2Node(CrisprCommandNode):
     VERSION = "2.3.4"
     GIT_URL = "https://github.com/pinellolab/CRISPResso2.git"
     GIT_COMMIT = CRISPRESSO2_COMMIT
-    DOCUMENTATION_URL = "https://docs.crispresso.com/suite/core.html"
+    DOCUMENTATION_URL = "https://docs.crispresso.com/latest/core/tool.html"
     CITATION_DOIS = ["10.1038/s41587-019-0032-3"]
     CITATION_URLS = ["https://doi.org/10.1038/s41587-019-0032-3"]
     CITATION_TEXT = "CRISPResso2 provides accurate and rapid genome editing sequence analysis."
@@ -54,6 +54,13 @@ class CRISPRESSO2Node(CrisprCommandNode):
         -1: "unexpected failure",
     }
     EXIT_SEMANTICS = "CRISPResso2 reports typed non-zero failures; only exit code 0 is accepted."
+    # The license of CRISPResso2 grants its use "for non-commercial research or academic purposes only"
+    # (https://raw.githubusercontent.com/pinellolab/CRISPResso2/v2.3.4/LICENSE.txt), so BioNodulo
+    # must not take money for running it: the cloud refuses it, a run on your own computer does not change.
+    NON_COMMERCIAL = (
+        "the General Hospital Corporation licenses for non-commercial research or academic purposes only, "
+        "and the cloud of BioNodulo is paid for"
+    )
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -160,12 +167,13 @@ class CRISPRESSO2Node(CrisprCommandNode):
             command.extend(["-r2", path_value(inputs["r2"])])
         if inputs.get("guide_seq") not in (None, ""):
             command.extend(["-g", str(inputs["guide_seq"])])
+        # Joined with "=": argparse reads a separate value that starts with a
+        # minus sign and is not a plain negative number, such as the documented
+        # list "-3,-17", as another option and stops.
         command.extend(
             [
-                "-wc",
-                str(inputs.get("quant_window_center", "-3")),
-                "-w",
-                str(inputs.get("quant_window_size", "1")),
+                f"--quantification_window_center={inputs.get('quant_window_center', '-3')}",
+                f"--quantification_window_size={inputs.get('quant_window_size', '1')}",
             ]
         )
         return command

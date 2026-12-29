@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { InputSpec, ObjectInfo, NodeMetadata } from '../../types';
 import { safeValidateObjectInfo } from '../../api/validators';
 import { apiGet, ApiError } from '../../api/client';
+import { takeObjectInfoRequest } from '../../api/objectInfoPrefetch';
 import { logError } from '../../state/logging';
 import { normalizeNodeKnowledge } from '../../utils/nodeKnowledge';
 
@@ -136,6 +137,9 @@ export function normalizeObjectInfo(data: unknown): ObjectInfo {
       description: raw.description ? String(raw.description) : undefined,
       search_aliases: Array.isArray(raw.search_aliases) ? raw.search_aliases.map(String) : [],
       input_types: normalizeInputs(raw.input),
+      older_inputs: raw.older_inputs as NodeMetadata['older_inputs'],
+      files_in_text: raw.files_in_text && typeof raw.files_in_text === 'object'
+        ? raw.files_in_text as NodeMetadata['files_in_text'] : undefined,
       return_types: Array.isArray(raw.output) ? raw.output.map(String) : [],
       return_names: Array.isArray(raw.output_name) ? raw.output_name.map(String) : [],
       output_node: Boolean(raw.output_node),
@@ -189,17 +193,18 @@ export function useObjectInfo() {
     if (!mounted.current) return;
     const epoch = ++requestEpoch.current;
     activeRequest.current?.cancel();
-    const controller = new AbortController();
+    // The first refresh takes over the request the start-up sent.
+    const request = takeObjectInfoRequest();
     let cancel!: () => void;
     let timer: ReturnType<typeof setTimeout>;
     const deadline = new Promise<never>((_resolve, reject) => {
       cancel = () => {
-        controller.abort();
+        request.abort();
         reject(new DOMException('Node registry request cancelled', 'AbortError'));
       };
       timer = setTimeout(() => {
         reject(new Error('Loading the node registry timed out. Retry the request.'));
-        controller.abort();
+        request.abort();
       }, OBJECT_INFO_TIMEOUT_MS);
     });
     activeRequest.current = { cancel };
@@ -207,9 +212,7 @@ export function useObjectInfo() {
     setLoading(true);
     setError(null);
     try {
-      const data = await Promise.race([
-        apiGet<unknown>('/object_info', { signal: controller.signal }), deadline,
-      ]);
+      const data = await Promise.race([request.response, deadline]);
       if (!isCurrent()) return;
       // Shape errors and empty responses must not erase a working registry.
       // Per-node normalization still accepts both supported metadata schemas.

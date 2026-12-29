@@ -2,6 +2,8 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+import re
+
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
@@ -13,7 +15,7 @@ class BinningRefinerNode(CommandNode):
     DISPLAY_NAME = "Binning refiner"
     REQUIRED_CONDA_PACKAGES = ["binning_refiner"]
     CATEGORY = "metagenomics"
-    DESCRIPTION = "Refine metagenome bins from one or more FASTA bin sets and report refined-bin membership and source lengths."
+    DESCRIPTION = "Refine metagenome bins from the FASTA bin sets of two or more binning tools and report refined-bin membership and source lengths."
     SEARCH_ALIASES = [
         BIONODULO_BUILTIN_ALIAS,
         "Binning refiner",
@@ -34,10 +36,13 @@ class BinningRefinerNode(CommandNode):
     CITATION_TEXT = "Binning_refiner improves genome bins through the combination of different binning programs."
     VERSION = "1.4.3"
     SHELL = True
+    RUN_IN_NODE_OUTPUT_DIR = True
+    BIN_SETS = ("input_bins", "input_bins_2", "input_bins_3", "input_bins_4")
 
     @classmethod
-    def _input_bins(cls, inputs: dict[str, Any]) -> list[str]:
-        return _as_list(inputs.get("input_bins", inputs.get("bins")))
+    def _bin_sets(cls, inputs: dict[str, Any]) -> list[list[str]]:
+        first = _as_list(inputs.get("input_bins", inputs.get("bins")))
+        return [bins for bins in (first, *(_as_list(inputs.get(name)) for name in cls.BIN_SETS[1:])) if bins]
 
     @classmethod
     def _element_identifiers(cls, inputs: dict[str, Any], input_bins: list[str]) -> list[str]:
@@ -48,31 +53,32 @@ class BinningRefinerNode(CommandNode):
         ]
 
     @classmethod
-    def _input_exts(cls, inputs: dict[str, Any], input_bins: list[str]) -> list[str]:
-        raw_exts = _as_list(inputs.get("input_exts", inputs.get("exts")))
-        exts: list[str] = []
-        for index, input_bin in enumerate(input_bins):
-            if index < len(raw_exts) and raw_exts[index]:
-                ext = raw_exts[index].lstrip(".")
-            else:
-                suffixes = "".join(Path(input_bin).suffixes).lstrip(".")
-                ext = suffixes or "fasta"
-            exts.append(ext)
-        return exts
+    def _staged_bins(cls, inputs: dict[str, Any]) -> list[tuple[str, str]]:
+        """Every bin with its place under the input folder: one folder per bin set, all bins named .fasta.
+
+        Binning_refiner stops without an error when a folder holds two extensions, and it splits the names of
+        joined bins at three underscores.
+        """
+        bin_sets = cls._bin_sets(inputs)
+        identifiers = iter(cls._element_identifiers(inputs, [path for bins in bin_sets for path in bins]))
+        staged: list[tuple[str, str]] = []
+        for number, bins in enumerate(bin_sets, start=1):
+            for path in bins:
+                name = re.sub(r"(\.(fasta|fas|fna|fa))?(\.gz)?$", "", next(identifiers), count=1, flags=re.IGNORECASE)
+                staged.append((path, f"bins_{number}/{re.sub('_{3,}', '__', name)}.fasta"))
+        return staged
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         input_dir = f"{out}/input_bin_dir"
-        bins_dir = f"{input_dir}/bins"
         output_root = f"{out}/refined_Binning_refiner_outputs"
-        input_bins = cls._input_bins(inputs)
-        identifiers = cls._element_identifiers(inputs, input_bins)
-        input_exts = cls._input_exts(inputs, input_bins)
-        commands = [_shell_join(["mkdir", "-p", bins_dir])]
-        for index, input_bin in enumerate(input_bins):
-            staged = f"{bins_dir}/{identifiers[index]}.{input_exts[index]}"
-            if input_exts[index].endswith(".gz") or input_exts[index].endswith("gz") or input_bin.endswith(".gz"):
+        exts = _as_list(inputs.get("input_exts", inputs.get("exts")))
+        folders = [f"{input_dir}/bins_{number}" for number in range(1, len(cls._bin_sets(inputs)) + 1)]
+        commands = [_shell_join(["mkdir", "-p", *folders])]
+        for index, (input_bin, name) in enumerate(cls._staged_bins(inputs)):
+            staged = f"{input_dir}/{name}"
+            if input_bin.lower().endswith(".gz") or (index < len(exts) and exts[index].endswith("gz")):
                 commands.append(f"gunzip -c {shlex.quote(input_bin)} > {shlex.quote(staged)}")
             else:
                 commands.append(_shell_join(["ln", "-s", input_bin, staged]))
@@ -100,22 +106,34 @@ class BinningRefinerNode(CommandNode):
                     "FASTA_LIST",
                     {
                         "multiple": True,
-                        "description": "Binned FASTA or FASTA.GZ files produced by metagenome binning tools",
+                        "description": "Bins (FASTA or FASTA.GZ) of the first binning tool",
                     },
                 ),
             },
             "optional": {
+                "input_bins_2": (
+                    "FASTA_LIST",
+                    {"multiple": True, "description": "Bins of the second binning tool, made from the same contigs"},
+                ),
+                "input_bins_3": (
+                    "FASTA_LIST",
+                    {"multiple": True, "description": "Bins of a third binning tool"},
+                ),
+                "input_bins_4": (
+                    "FASTA_LIST",
+                    {"multiple": True, "description": "Bins of a fourth binning tool"},
+                ),
                 "m": (
                     "INT",
                     {"default": 512, "min": 1, "description": "Minimum size in Kbp for a refined bin to be retained"},
                 ),
                 "element_identifiers": (
                     "STRING",
-                    {"default": [], "multiple": True, "advanced": True, "description": "Optional Galaxy collection element names"},
+                    {"default": [], "multiple": True, "advanced": True, "description": "Optional names of the bins, in the order of the bin sets"},
                 ),
                 "input_exts": (
                     "STRING",
-                    {"default": [], "multiple": True, "advanced": True, "description": "Optional datatype extensions for staged bins"},
+                    {"default": [], "multiple": True, "advanced": True, "description": "Optional file types of the bins, in the same order; one that ends in gz is unpacked"},
                 ),
             },
             "hidden": {"output": ("STRING", {})},
@@ -123,8 +141,19 @@ class BinningRefinerNode(CommandNode):
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        if not cls._input_bins(inputs):
+        bin_sets = cls._bin_sets(inputs)
+        if not bin_sets:
             return "at least one binned FASTA is required"
+        if len(bin_sets) < 2:
+            return (
+                "Binning_refiner compares the bins of at least two binning tools: connect the bins of each tool "
+                "to an input of its own (input_bins, input_bins_2, input_bins_3, input_bins_4)"
+            )
+        names: set[str] = set()
+        for path, name in cls._staged_bins(inputs):
+            if name in names:
+                return f"two bins of one binning tool are both named {Path(name).name}: rename {path} or set element_identifiers"
+            names.add(name)
         if int(inputs.get("m", 512)) < 1:
             return "minimum refined bin size must be >= 1 Kbp"
         return super().VALIDATE_INPUTS(inputs)

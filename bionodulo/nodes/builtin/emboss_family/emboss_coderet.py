@@ -43,7 +43,7 @@ class EmbossCoderetNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'seqall': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'seqall': ((("FASTA", "FILE")), {"description": 'DNA entries with their feature table (EMBL or GenBank); plain FASTA has none and gives empty sequence outputs'}),
             },
             "optional": {
 
@@ -56,8 +56,10 @@ class EmbossCoderetNode(EmbossBase):
         command = ['coderet']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

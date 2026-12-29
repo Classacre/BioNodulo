@@ -128,11 +128,11 @@ def test_ampvis2_variable_plots_use_image_ports_and_valid_ggsave_calls() -> None
     assert len(plot_nodes) == 12
     for node in plot_nodes:
         assert "PDF" not in node.RETURN_TYPES
-        command = node.render_command(
+        script = node.build_script(
             {"data": "ampvis.rds", "output": f"/work/{node.NODE_ID}"}
         )
-        assert "ggsave(" in command
-        assert re.search(r",\s*,", command) is None
+        assert "ggsave(" in script
+        assert re.search(r",\s*,", script) is None
 
 
 def test_named_conditional_outputs_are_mapped_without_position_guessing(tmp_path: Path) -> None:
@@ -180,6 +180,27 @@ def test_differential_abundance_outputs_follow_selected_analysis(tmp_path: Path)
     assert family.ANCOMBCNode.VALIDATE_INPUTS(
         {"phyloseq": "data.rds", "formula": "group", "struc_zero": True}
     ) == "group is required for structural-zero detection or the global test"
+
+
+def test_aldex2_script_names_the_features_and_passes_the_sample_summary() -> None:
+    script = (ASSET_DIR / "aldex2.R").read_text(encoding="utf-8")
+    assert "data.frame(feature = rownames(aldex_obj), aldex_obj, check.names = FALSE)" in script
+    assert "write.table(aldex_table," in script
+    assert "aldex.effect(aldex_clr_obj, include.sample.summary = include_sample_summary)" in script
+
+
+def test_ancombc_script_reads_numbers_as_numbers_and_no_group_as_null() -> None:
+    script = (ASSET_DIR / "ancombc.R").read_text(encoding="utf-8")
+    for name, kind in {"alpha": "double", "max_iter": "integer", "zero_cut": "double", "tol": "double"}.items():
+        assert re.search(rf'dest = "{name}", type = "{kind}"', script)
+    assert 'group <- if (is.null(opt$group) || opt$group == "") NULL else opt$group' in script
+    assert "group = group," in script
+    # write.csv2 writes a decimal comma.
+    assert "write.csv2" not in script
+    # ancombc returns the sampling fractions without the names of the samples.
+    assert (
+        'data.frame(samp_frac = ancombc_obj$samp_frac, row.names = colnames(ancombc_obj$feature_table))' in script
+    )
 
 
 def test_miniasm_accepts_fasta_or_fastq_and_bounds_ratio_parameters() -> None:
@@ -316,6 +337,24 @@ def test_adapter_removal_modes_publish_only_the_outputs_the_command_writes(tmp_p
         (
             {"input_type": "interleaved", "read1": "reads.fq", "interleaved_output": True},
             ("output_settings", "output_interleaved_truncated"),
+        ),
+        (
+            {"input_type": "interleaved", "read1": "reads.fq"},
+            ("output_settings", "output_forward_truncated", "output_reverse_truncated"),
+        ),
+        (
+            {"input_type": "pair", "read1": "r1.fq", "read2": "r2.fq", "collapse_conservatively": True},
+            (
+                "output_settings",
+                "output_forward_truncated",
+                "output_reverse_truncated",
+                "output_collapsed",
+                "output_collapsed_truncated",
+            ),
+        ),
+        (
+            {"input_type": "pair", "read1": "r1.fq", "read2": "r2.fq", "collapse": True, "combined_output": True},
+            ("output_settings", "output_forward_truncated", "output_reverse_truncated"),
         ),
     ]
     for inputs, expected in cases:

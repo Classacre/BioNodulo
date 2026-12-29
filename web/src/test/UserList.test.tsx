@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const apiMocks = vi.hoisted(() => ({
   apiDelete: vi.fn(),
@@ -14,38 +14,13 @@ const loggingMock = vi.hoisted(() => ({
 vi.mock('../api/client', () => apiMocks);
 vi.mock('../state/logging', () => loggingMock);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 describe('UserList i18n', () => {
   beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
     apiMocks.apiDelete.mockReset();
     apiMocks.apiGet.mockReset();
     apiMocks.apiPost.mockReset();
     loggingMock.logError.mockReset();
     localStorage.setItem('bionodulo_auth_token', 'test-token');
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('renders active users, roles, and access menu from the active locale', async () => {
@@ -78,32 +53,46 @@ describe('UserList i18n', () => {
             role: 'viewer',
             workflow_id: 'workflow-1',
           },
+          {
+            session_id: 'session-lin',
+            user_id: 'user-3',
+            name: 'Lin',
+            color: '#0d9488',
+            role: 'editor',
+            workflow_id: 'workflow-2',
+          },
         ]}
         currentUserId="owner-1"
         currentSessionId="session-owner"
         currentWorkflowId="workflow-1"
-        isOpen
-        onClose={() => undefined}
       />,
     );
 
     await waitFor(() => expect(screen.getByText('Mika (Tu)')).toBeInTheDocument());
 
-    expect(screen.getByText('Usuarios activos')).toBeInTheDocument();
-    expect(screen.getByTitle('Cerrar')).toBeInTheDocument();
+    // Rows of the menu, a group of menu items the arrow keys reach: no heading or close button of their own.
+    const group = screen.getByRole('group', { name: 'Usuarios activos' });
+    expect(group).toBeInTheDocument();
+    const people = within(group).getAllByRole('menuitem');
+    expect(people).toHaveLength(3);
+    // One's own row has nothing to manage: it is there to be read.
+    expect(people[0]).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByTitle('Cerrar')).not.toBeInTheDocument();
     expect(screen.getByText('Administrador')).toBeInTheDocument();
     expect(screen.getByText('Lector')).toBeInTheDocument();
-    expect(screen.getAllByText('Flujo de trabajo workflow-1')).toHaveLength(2);
-    expect(screen.queryByText('Workflow workflow-1')).not.toBeInTheDocument();
-    const manageAccess = screen.getByTitle('Gestionar acceso');
+    // Only someone in another workflow is said to be there.
+    expect(screen.getAllByText(/^En /)).toHaveLength(1);
+    expect(screen.getByText('En Flujo de trabajo workflow-2')).toBeInTheDocument();
+    expect(screen.queryByText('Workflow workflow-2')).not.toBeInTheDocument();
+    const manageAccess = screen.getAllByTitle('Gestionar acceso')[0];
     expect(manageAccess).toBeInTheDocument();
 
     fireEvent.click(manageAccess);
 
-    expect(screen.getByRole('button', { name: 'Hacer editor' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Hacer comentarista' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Hacer lector' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Expulsar usuario' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Hacer editor' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Hacer comentarista' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Hacer lector' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Expulsar usuario' })).toBeInTheDocument();
   });
 
   it('logs swallowed user-list API failures with stable scopes', async () => {
@@ -139,8 +128,6 @@ describe('UserList i18n', () => {
         currentUserId="owner-1"
         currentSessionId="session-owner"
         currentWorkflowId="workflow-1"
-        isOpen
-        onClose={() => undefined}
       />,
     );
 
@@ -156,14 +143,12 @@ describe('UserList i18n', () => {
         currentUserId="owner-1"
         currentSessionId="session-owner"
         currentWorkflowId="workflow-1"
-        isOpen
-        onClose={() => undefined}
       />,
     );
 
     await waitFor(() => expect(screen.getByTitle('Manage access')).toBeInTheDocument());
     fireEvent.click(screen.getByTitle('Manage access'));
-    fireEvent.click(screen.getByRole('button', { name: 'Make editor' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Make editor' }));
 
     await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('collab.userList.roleChange', roleError));
     expect(screen.getByText("Could not change Ada's role.")).toBeInTheDocument();
@@ -178,14 +163,12 @@ describe('UserList i18n', () => {
         currentUserId="owner-1"
         currentSessionId="session-owner"
         currentWorkflowId="workflow-1"
-        isOpen
-        onClose={() => undefined}
       />,
     );
 
     await waitFor(() => expect(screen.getByTitle('Manage access')).toBeInTheDocument());
     fireEvent.click(screen.getByTitle('Manage access'));
-    fireEvent.click(screen.getByRole('button', { name: 'Kick user' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Kick user' }));
 
     await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('collab.userList.remove', removeError));
     expect(screen.getByText('Could not remove Ada.')).toBeInTheDocument();

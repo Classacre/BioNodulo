@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import copy
 from pathlib import Path
 from typing import Any
@@ -7,11 +8,13 @@ from typing import Any
 import pytest
 
 from bionodulo.nodes.base import BaseNode
+from bionodulo.nodes.command_node import CommandNode
 from bionodulo.nodes.builtin.taxonomy_family.contracts import (
     NODE_EVIDENCE,
     TOOLS_IUC_GIT_COMMIT,
 )
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 EXPECTED_OUTPUTS = {
@@ -39,11 +42,7 @@ EXPECTED_OUTPUTS = {
     "krakentools_alpha_diversity": ("alpha_diversity.txt",),
     "krakentools_beta_diversity": ("beta_diversity.tsv",),
     "krakentools_combine_kreports": ("combined_kreport.tsv",),
-    "krakentools_extract_kraken_reads": (
-        "output_1.fasta.gz",
-        "output_2.fasta.gz",
-        "paired_reads",
-    ),
+    "krakentools_extract_kraken_reads": ("output_1.fasta.gz",),
     "krakentools_kreport2krona": ("krona_text.tsv",),
     "krakentools_kreport2mpa": ("metaphlan_profile.tsv",),
     "magicblast": ("output.bam",),
@@ -118,6 +117,7 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
     }
     inputs["output"] = f"/work/{node_class.NODE_ID}"
     overrides = {
+        "biom_add_metadata": {"sample_metadata_fp": "/inputs/sample_metadata.tsv"},
         "bmtagger": {"host_source": "cached", "reference": "/db/host"},
         "hybpiper": {
             "hybpiper_job": "assemble",
@@ -125,7 +125,7 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
             "paired_reverse": "/inputs/reads_2.fastq",
             "sample_name": "sample",
         },
-        "krakentools_extract_kraken_reads": {"taxid": "9606"},
+        "krakentools_extract_kraken_reads": {"taxid": "9606", "input_1": "/inputs/reads.fastq"},
         "magicblast": {"db_opts_selector": "histdb", "histdb": "/db/reference"},
         "taxonkit_name2taxid": {
             "data_source": "history",
@@ -168,7 +168,7 @@ def test_each_contract_validates_renders_and_plans_declared_outputs(node_id: str
     command = _command_text(node_class.render_command(inputs))
     assert command
     assert any(executable in command for executable in node_class.REQUIRED_EXECUTABLES)
-    assert _planned_relatives(node_class, inputs, tmp_path) == EXPECTED_OUTPUTS[node_id]
+    assert posix(_planned_relatives(node_class, inputs, tmp_path)) == EXPECTED_OUTPUTS[node_id]
 
 
 @pytest.mark.parametrize("node_id", sorted(NODE_EVIDENCE))
@@ -258,7 +258,7 @@ def test_representative_commands_preserve_documented_argument_order() -> None:
         }
     ) == (
         "magicblast -num_threads ${GALAXY_SLOTS:-6} -query <(gunzip -c reads.fastq.gz) -infmt fastq "
-        "-db /db/ref/blastdb -word_size 18 -gapopen 0 -gapextend 0 -penalty -4 -max_intron_length 500000 "
+        "-db /db/ref/blastdb -word_size 18 -gapopen 0 -gapextend 4 -penalty -4 -max_intron_length 500000 "
         "-validate_seqs true -limit_lookup true -max_db_word_count 30 -lookup_stride 0 -score 0 -splice true "
         "-reftype genome -no_unaligned -no_discordant -out /work/magicblast/output.tabular -outfmt tabular"
     )
@@ -306,7 +306,7 @@ def test_representative_commands_preserve_documented_argument_order() -> None:
     ) == (
         "tracy align --reference ref.fa --pratio 0.33 --kmer 17 --support 4 --maxindel 1000 --trim 0 "
         "--trimLeft 50 --trimRight 50 --linelimit 60 --gapopen -9 --gapext -3 --match 4 --mismatch -6 "
-        "--output /work/tracy_align sample.ab1"
+        "--outprefix /work/tracy_align/out sample.ab1"
     )
 
     assert classes["humann_regroup_table"].render_command(
@@ -346,3 +346,84 @@ def test_wrapper_declared_environment_conflicts_remain_explicit() -> None:
     magicblast = _node_classes()["magicblast"]
     assert "samtools==1.18" in magicblast.PACKAGE_CONSTRAINTS
     assert _node_classes()["taxonkit_name2taxid"].PACKAGE_CONSTRAINTS == ("taxonkit==0.20.0",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("node_id", "inputs", "expected"),
+    [
+        (
+            "tracy_align",
+            {"reference": "/d/r.fa", "optional_outputs": ["tabular"]},
+            {"report": "out.txt", "alignment": "out.align.fa", "stats": "out.abif"},
+        ),
+        (
+            "tracy_decompose",
+            {"genome": "/d/r.fa", "callVariants": True},
+            {
+                "allele1": "out.align1",
+                "allele2": "out.align2",
+                "both_alleles": "out.align3",
+                "variants": "out.bcf",
+            },
+        ),
+    ],
+)
+async def test_tracy_returns_each_file_on_its_own_port(
+    node_id: str,
+    inputs: dict[str, Any],
+    expected: dict[str, str],
+    builtin_registry: NodeRegistry,
+    tmp_path: Path,
+) -> None:
+    class Context:
+        node_dir = tmp_path
+
+        async def run_command(self, _command: str, **_options: Any) -> dict[str, Any]:
+            for name in expected.values():
+                (tmp_path / node_id / name).write_text("", encoding="utf-8")
+            return {"returncode": 0}
+
+    node = builtin_registry.get(node_id)
+    assert node is not None
+    result = await node().run(tracefile="/d/t.ab1", context=Context(), **inputs)
+
+    assert {port: Path(path).name for port, path in result["outputs"].items()} == expected
+
+
+@pytest.mark.parametrize(
+    ("library_type", "files", "ports"),
+    [
+        ("single", ("output_1.fasta.gz",), ["forward_reads"]),
+        (
+            "paired",
+            ("output_1.fasta.gz", "output_2.fasta.gz", "paired_reads"),
+            ["forward_reads", "reverse_reads", "paired_reads"],
+        ),
+    ],
+)
+def test_extract_kraken_reads_gives_each_result_to_the_port_of_its_name(
+    library_type: str,
+    files: tuple[str, ...],
+    ports: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    node_class = _node_classes()["krakentools_extract_kraken_reads"]
+    planned = node_class.PLAN_OUTPUTS({"library_type": library_type}, tmp_path)
+
+    async def finished(self: CommandNode, **kwargs: Any) -> tuple[str, ...]:
+        return tuple(str(path) for path in planned)
+
+    monkeypatch.setattr(CommandNode, "run", finished)
+    result = asyncio.run(node_class().run(library_type=library_type))
+
+    assert list(result["outputs"]) == ports
+    assert tuple(Path(path).name for path in result["outputs"].values()) == files
+
+
+def test_extract_kraken_reads_says_what_max_reads_and_the_pair_folder_mean() -> None:
+    inputs = _node_classes()["krakentools_extract_kraken_reads"].INPUT_TYPES()["optional"]
+
+    assert "in total" in inputs["max_reads"][1]["description"]
+    assert "named forward and reverse" in inputs["paired_collection"][1]["description"]

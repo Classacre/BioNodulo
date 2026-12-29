@@ -1,7 +1,10 @@
 import { useState } from 'react';
-import { act, renderHook } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CloudLogPersistence } from '../features/runs/CloudLogPersistence';
 import { cloudLogStorageKey, useCloudLogStorage, useCloudScopeReset } from '../hooks/cloud/useCloudLogStorage';
+import { logsAtom, setLogs } from '../state/logs';
 import type { LogEntry } from '../types';
 
 const entry = (message: string): LogEntry => ({ run_id: 'run', node_id: 'node', level: 'info', timestamp: '2026-10-16T00:00:00Z', message });
@@ -65,5 +68,19 @@ describe('cloud console ownership', () => {
     act(() => result.current.setRows(['team B run/output hash']));
     rerender({ scope: null });
     expect(result.current.rows).toEqual([]);
+  });
+
+  it('restores and saves the console buffer of the signed-in owner from a leaf that renders nothing', () => {
+    const key = cloudLogStorageKey('user', 'team')!;
+    localStorage.setItem(key, JSON.stringify([entry('before reload')]));
+    setLogs([entry('stale')]);
+    const view = render(<CloudLogPersistence storageKey={key} />);
+    expect(view.container).toBeEmptyDOMElement();
+    expect(getDefaultStore().get(logsAtom).map(log => log.message)).toEqual(['before reload']);
+    act(() => setLogs(previous => [...previous, entry('after reload')]));
+    act(() => vi.advanceTimersByTime(800));
+    expect(JSON.parse(localStorage.getItem(key)!).map((log: LogEntry) => log.message)).toEqual(['before reload', 'after reload']);
+    view.unmount();
+    setLogs([]);
   });
 });

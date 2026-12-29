@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
+from bionodulo.nodes.builtin._choice_names import WHICH_GENETIC_CODE
 from .adapter import (
     COMMON_FILTER_INPUTS,
     CoreBCFtoolsCommandNode,
@@ -33,6 +35,8 @@ class BCFtoolsCNVNode(CoreBCFtoolsCommandNode):
     OUTPUT_FILENAMES = ("results",)
     DOCUMENTATION_URL = "https://www.htslib.org/doc/bcftools.html#cnv"
     UPSTREAM_SOURCE = "vcfcnv.c"
+    OLDER_INPUTS = {"AF_file": OlderInput("af_file", ("TSV", {"default": ""}))}
+    CACHE_VERSION = "1.24-control-pair"
     REQUIRED_EXECUTABLES = ["bcftools", "python"]
     REQUIRED_CONDA_PACKAGES = ["bcftools", "htslib", "python", "numpy", "matplotlib"]
 
@@ -70,7 +74,6 @@ class BCFtoolsCNVNode(CoreBCFtoolsCommandNode):
                 "targets": COMMON_FILTER_INPUTS["targets"],
                 "targets_file": COMMON_FILTER_INPUTS["targets_file"],
                 "targets_overlap": COMMON_FILTER_INPUTS["targets_overlap"],
-                "AF_file": ("TSV", {"default": "", "advanced": True}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -102,6 +105,12 @@ class BCFtoolsCNVNode(CoreBCFtoolsCommandNode):
         control_settings = ("aberrant_control", "baf_dev_control", "lrr_dev_control")
         if not control and any(inputs.get(key) not in (None, "") for key in control_settings):
             return "control-specific HMM settings require control_sample"
+        for targets_key in ("targets", "targets_file"):
+            if inputs.get("af_file") and inputs.get(targets_key):
+                return (
+                    f"af_file cannot be combined with {targets_key}: bcftools cnv reads the allele "
+                    "frequencies as its targets, so leave one of them empty"
+                )
         if uses_regions(inputs):
             validation = validate_data_index(inputs)
             if validation is not True:
@@ -109,14 +118,16 @@ class BCFtoolsCNVNode(CoreBCFtoolsCommandNode):
         return True
 
     @classmethod
-    def _pair(cls, inputs: dict[str, Any], query_key: str, control_key: str) -> str:
+    def _pair(cls, inputs: dict[str, Any], query_key: str, control_key: str, default: float) -> str:
         query = inputs.get(query_key)
         control = inputs.get(control_key)
         if query in (None, "") and control in (None, ""):
             return ""
-        if control not in (None, ""):
-            return f"{'' if query in (None, '') else query},{control}"
-        return str(query)
+        if not str(inputs.get("control_sample") or "").strip():
+            return str(query)
+        # Both places are written: bcftools reads an empty query place as 0, and
+        # applies a lone deviation to the control sample as well.
+        return f"{default if query in (None, '') else query},{default if control in (None, '') else control}"
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -126,14 +137,14 @@ class BCFtoolsCNVNode(CoreBCFtoolsCommandNode):
         command = ["bcftools", "cnv", "--output-dir", str(cls.result_dir(inputs))]
         add_value(command, "--query-sample", inputs.get("query_sample"))
         add_value(command, "--control-sample", inputs.get("control_sample"))
-        add_value(command, "--AF-file", inputs.get("af_file") or inputs.get("AF_file"))
+        add_value(command, "--AF-file", inputs.get("af_file"))
         add_value(command, "--plot-threshold", inputs.get("plot_threshold"))
-        add_value(command, "--aberrant", cls._pair(inputs, "aberrant_query", "aberrant_control"))
+        add_value(command, "--aberrant", cls._pair(inputs, "aberrant_query", "aberrant_control", 1.0))
         add_value(command, "--optimize", inputs.get("optimize"))
         add_value(command, "--BAF-weight", inputs.get("baf_weight"))
-        add_value(command, "--BAF-dev", cls._pair(inputs, "baf_dev_query", "baf_dev_control"))
+        add_value(command, "--BAF-dev", cls._pair(inputs, "baf_dev_query", "baf_dev_control", 0.04))
         add_value(command, "--LRR-weight", inputs.get("lrr_weight"))
-        add_value(command, "--LRR-dev", cls._pair(inputs, "lrr_dev_query", "lrr_dev_control"))
+        add_value(command, "--LRR-dev", cls._pair(inputs, "lrr_dev_query", "lrr_dev_control", 0.2))
         add_value(command, "--LRR-smooth-win", inputs.get("lrr_smooth_win"))
         add_value(command, "--same-prob", inputs.get("same_prob"))
         add_value(command, "--err-prob", inputs.get("err_prob"))
@@ -159,6 +170,7 @@ class BCFtoolsCSQNode(CoreFixedVcfOutputNode):
     OUTPUT_FILENAME = "csq.vcf.gz"
     DOCUMENTATION_URL = "https://www.htslib.org/doc/bcftools.html#csq"
     UPSTREAM_SOURCE = "csq.c"
+    OLDER_INPUTS = {"annotation": OlderInput("gff_annot", ("GFF3", {"default": ""}))}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -173,10 +185,38 @@ class BCFtoolsCSQNode(CoreFixedVcfOutputNode):
                 "input_index": COMMON_FILTER_INPUTS["input_index"],
                 "ncsq": ("INT", {"default": None, "min": 1}),
                 "local_csq": ("BOOLEAN", {"default": False}),
-                "phase": ("STRING", {"default": "", "options": ["", "a", "m", "r", "R", "s"]}),
+                "phase": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", "a", "m", "r", "R", "s"],
+                        "option_labels": {
+                            "": "As r (default of BCFtools)",
+                            "a": "Taken as written: 0/1 is 0|1",
+                            "m": "All alleles on one haplotype: 0/1 is 1",
+                            "r": "Phased genotypes required: stop at another",
+                            "R": "Alternative alleles on both haplotypes: 0/1 is 1|1",
+                            "s": "Skipped",
+                        },
+                        "description": (
+                            "What to do with a heterozygous genotype that is not phased (0/1). Phase the file first "
+                            "when variants close together matter; m and s give consequences all the same, but may "
+                            "join variants of two haplotypes or leave some out"
+                        ),
+                    },
+                ),
                 "custom_tag": ("STRING", {"default": ""}),
                 "trim_protein_seq": ("INT", {"default": None, "min": 1}),
-                "genetic_code": ("STRING", {"default": ""}),
+                "genetic_code": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "NCBI number of the genetic code; empty is the standard code, 2 the one of vertebrate "
+                            f"mitochondria. {WHICH_GENETIC_CODE}"
+                        ),
+                    },
+                ),
                 "samples": ("STRING", {"default": ""}),
                 "samples_file": ("FILE", {"default": ""}),
                 "include": COMMON_FILTER_INPUTS["include"],
@@ -188,7 +228,6 @@ class BCFtoolsCSQNode(CoreFixedVcfOutputNode):
                 "targets_file": COMMON_FILTER_INPUTS["targets_file"],
                 "targets_overlap": COMMON_FILTER_INPUTS["targets_overlap"],
                 "threads": ("INT", {"default": 0, "min": 0}),
-                "annotation": ("GFF3", {"default": "", "advanced": True}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -198,12 +237,10 @@ class BCFtoolsCSQNode(CoreFixedVcfOutputNode):
         validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        for key in ("input_file", "reference"):
+        for key in ("input_file", "reference", "gff_annot"):
             validation = require_path(inputs, key)
             if validation is not True:
                 return validation
-        if not str(inputs.get("gff_annot") or inputs.get("annotation") or "").strip():
-            return "gff_annot must be non-empty"
         validation = validate_reference_index(inputs)
         if validation is not True:
             return validation
@@ -235,7 +272,7 @@ class BCFtoolsCSQNode(CoreFixedVcfOutputNode):
             "-f",
             str(inputs["reference"]),
             "-g",
-            str(inputs.get("gff_annot") or inputs.get("annotation")),
+            str(inputs["gff_annot"]),
         ]
         add_value(command, "--ncsq", inputs.get("ncsq"))
         add_flag(command, "--local-csq", inputs.get("local_csq"))

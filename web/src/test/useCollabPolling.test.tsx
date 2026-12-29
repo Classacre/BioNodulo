@@ -10,10 +10,11 @@ const apiMocks = vi.hoisted(() => ({
 
 const authMocks = vi.hoisted(() => ({
   getToken: vi.fn(),
+  ownSession: () => null,
 }));
 
 vi.mock('../api/client', () => apiMocks);
-vi.mock('../collab', () => authMocks);
+vi.mock('../auth/authStorage', () => authMocks);
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
 describe('useCollabPolling', () => {

@@ -7,6 +7,8 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.files_read import listed_in
+
 from .adapter import MLDesignNode, existing_file, node_output_dir, write_json_file
 
 MANIFEST_COLUMNS = (
@@ -31,11 +33,12 @@ def _sha256_file(path: Path) -> str:
 
 
 def _parse_fetch_date(text: str) -> str | None:
+    if len(text) != 10 or text[4] != "-" or text[7] != "-":
+        return None
     try:
         return dt.date.fromisoformat(text).isoformat()
     except ValueError:
         return None
-
 
 
 def _is_reference_only(row: dict[str, str]) -> bool:
@@ -72,13 +75,16 @@ class AccessionGateNode(MLDesignNode):
     """Validate an accession manifest TSV and optionally verify file hashes."""
 
     NODE_ID = "accession_gate"
+    CACHE_VERSION = "1.0.0-fetch-date"
     DISPLAY_NAME = "Accession Gate"
     DESCRIPTION = (
         "Validate a manifest TSV (columns accession, resolved_version, feature_used, fetch_date, "
         "sha256, file, notes): header present, at least one row, every row has non-empty accession, "
-        "sha256, and file, and fetch_date parses as YYYY-MM-DD. With require_files_exist (default "
-        "true) each file path is resolved (relative paths tried against base_dir when set, then the "
-        "manifest directory, then the working directory) and its sha256 recomputed and compared "
+        "sha256, and file, and fetch_date parses as YYYY-MM-DD. A reference-only row (sha256 starting "
+        "with not_downloaded, file n/a, or file an s3, http, https or ftp address) is accepted without "
+        "a file or hash check. With require_files_exist (default true) each file path is resolved "
+        "(a relative path is tried against base_dir when set, then the manifest directory, then the "
+        "working directory) and its sha256 recomputed and compared "
         "case-insensitively. base_dir exists so workspace-staged runs can pin the repo/workspace "
         "root regardless of the worker's working directory. Writes manifest_status.json with passed "
         "plus per-row results and returns all_pass; fail_closed (default true) raises when not "
@@ -132,6 +138,16 @@ class AccessionGateNode(MLDesignNode):
             if not isinstance(inputs.get(key, True), bool):
                 return f"Input '{key}' must be a boolean"
         return True
+
+    @classmethod
+    def OTHER_FILES_READ(cls, inputs: dict[str, Any]) -> list[str]:
+        """The files of the manifest, looked for where :func:`_resolve_file` looks for them."""
+        if not inputs.get("require_files_exist", True):
+            return []
+        manifest = str(inputs.get("manifest") or "").strip()
+        base_dir = str(inputs.get("base_dir") or "").strip()
+        bases = [str(Path(base_dir).expanduser())] if base_dir else []
+        return listed_in(manifest, *bases, Path(manifest).expanduser().parent, Path.cwd())
 
     async def run(self, **kwargs: Any) -> tuple[str, bool]:
         context = kwargs.pop("context", None)

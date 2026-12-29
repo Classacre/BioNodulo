@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from typing import Any, ClassVar
 
+from bionodulo.nodes.builtin._choice_names import REGION_OVERLAPS, WHICH_OVERLAP
 from bionodulo.nodes.command_node import CommandNode
 
 
@@ -231,15 +232,33 @@ def validate_data_indexes(
     return True
 
 
+_OVERLAP_NAMES = {**REGION_OVERLAPS, "pos": "Same as 0", "record": "Same as 1", "variant": "Same as 2"}
+
 COMMON_FILTER_INPUTS: dict[str, tuple[str, dict[str, Any]]] = {
     "include": ("STRING", {"default": "", "description": "Include-expression filter"}),
     "exclude": ("STRING", {"default": "", "description": "Exclude-expression filter"}),
     "regions": ("STRING", {"default": "", "description": "Comma-separated random-access regions"}),
     "regions_file": ("FILE", {"default": "", "description": "Random-access regions file"}),
-    "regions_overlap": ("STRING", {"default": "", "options": ["", "0", "1", "2", "pos", "record", "variant"]}),
+    "regions_overlap": (
+        "STRING",
+        {
+            "default": "",
+            "options": ["", "0", "1", "2", "pos", "record", "variant"],
+            "option_labels": {"": "As 1 (default of BCFtools)", **_OVERLAP_NAMES},
+            "description": f"Which records count as inside the regions. {WHICH_OVERLAP}",
+        },
+    ),
     "targets": ("STRING", {"default": "", "description": "Streaming targets"}),
     "targets_file": ("FILE", {"default": "", "description": "Streaming targets file"}),
-    "targets_overlap": ("STRING", {"default": "", "options": ["", "0", "1", "2", "pos", "record", "variant"]}),
+    "targets_overlap": (
+        "STRING",
+        {
+            "default": "",
+            "options": ["", "0", "1", "2", "pos", "record", "variant"],
+            "option_labels": {"": "As 0 (default of BCFtools)", **_OVERLAP_NAMES},
+            "description": f"Which records count as inside the targets. {WHICH_OVERLAP}",
+        },
+    ),
     "input_index": ("VCF_INDEX", {"default": "", "description": "Colocated TBI or CSI used for random access"}),
 }
 

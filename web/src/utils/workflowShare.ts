@@ -13,7 +13,8 @@
 //   - The hash is decoded once on first load; subsequent navigation doesn't
 //     re-trigger so editing the URL during a session is a no-op.
 
-import type { Workflow } from '../types';
+import { workflowForFile } from '../features/workflow/workflowFile';
+import type { ObjectInfo, Workflow } from '../types';
 
 const HASH_PREFIX = '#wf=';
 
@@ -41,14 +42,19 @@ function base64UrlToUtf8(input: string): string {
 }
 
 /**
- * Build a shareable absolute URL that encodes the workflow into the hash.
- * Returns null when serialization fails.
+ * Build a shareable absolute URL that encodes the workflow into the hash,
+ * without the passwords and keys typed into it; `leftOut` says whether there
+ * were any. Resolves to null when serialization fails, and rejects when the
+ * code that takes the passwords out cannot be loaded: there is no address then.
  */
-export function buildShareUrl(workflow: Workflow, baseUrl: string = window.location.origin + window.location.pathname): string | null {
+export async function buildShareUrl(
+  workflow: Workflow, objectInfo: ObjectInfo, baseUrl: string = window.location.origin + window.location.pathname,
+): Promise<{ url: string; leftOut: boolean } | null> {
+  const { withoutPasswords } = await import('../features/workflow/withoutPasswords');
   try {
-    const payload = JSON.stringify(workflow);
-    const encoded = utf8ToBase64Url(payload);
-    return `${baseUrl}${HASH_PREFIX}${encoded}`;
+    const { workflow: shared, places } = withoutPasswords(workflow, objectInfo);
+    const encoded = utf8ToBase64Url(JSON.stringify(workflowForFile(shared)));
+    return { url: `${baseUrl}${HASH_PREFIX}${encoded}`, leftOut: places.length > 0 };
   } catch {
     return null;
   }

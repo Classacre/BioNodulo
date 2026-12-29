@@ -48,11 +48,11 @@ def test_launcher_binds_only_native_static_scope_and_preserves_argv(
         "output": "output with spaces", "plot_format": plot_format, "threads": 8,
         "min_length": 200, "max_length": 50000, "show_n50": True,
     })
-    monkeypatch.setattr(sys, "argv", ["-c", *command[3:]])
+    monkeypatch.setattr(sys, "argv", ["-c", *command[4:]])
     with pytest.raises(SystemExit) as exit_info:
-        exec(command[2], {})
+        exec(command[3], {})
     assert exit_info.value.code == 17
-    assert seen_argv == ["NanoPlot", *command[3:]]
+    assert seen_argv == ["NanoPlot", *command[4:]]
     assert seen_argv[-3:] == ["--fastq", "a path/reads.fastq.gz", "literal;$(second).fastq.gz"]
     assert calls == [{"plotlyjs": str(bundle.resolve())}]
 
@@ -70,7 +70,7 @@ def test_launcher_refuses_missing_bundle_instead_of_using_legacy_cdn(
     monkeypatch.setitem(sys.modules, "kaleido.scopes.plotly", scope_module)
     command = NanoPlotQCNode.render_command({"fastq": "reads.fastq.gz"})
     with pytest.raises(RuntimeError, match="requires the installed Plotly.js bundle"):
-        exec(command[2], {})
+        exec(command[3], {})
 
 
 def test_renderer_revision_invalidates_existing_blank_plot_cache(tmp_path: Path) -> None:

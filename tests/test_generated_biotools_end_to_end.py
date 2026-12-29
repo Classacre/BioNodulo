@@ -21,13 +21,15 @@ import zipfile
 from fastapi.testclient import TestClient
 import pytest
 
-from bionodulo.nodes.contract.model import NodeSpec
+from bionodulo.nodes.contract.compiler import parse_catalog_entry
 from bionodulo.nodes.registry import NodeRegistry
 
 
 GENERATED = os.environ.get("BIONODULO_GENERATED_E2E_ROOT")
 CASES = os.environ.get("BIONODULO_GENERATED_E2E_CASES")
-pytestmark = pytest.mark.skipif(not (GENERATED and CASES), reason="real generated catalog and independent fixture manifest required")
+pytestmark = [pytest.mark.optin, pytest.mark.skipif(
+    not (GENERATED and CASES), reason="real generated catalog and independent fixture manifest required"
+)]
 
 
 def _cases():
@@ -217,7 +219,7 @@ def _stage_fixture(value, destination, before, *, kind=None, array=False):
 @pytest.mark.parametrize("case", _cases(), ids=lambda case: case["id"])
 def test_generated_descriptor_through_product_queue(case, tmp_path, monkeypatch):
     bundle = Path(GENERATED) / "catalog.json"
-    specs = [NodeSpec.model_validate_json(json.dumps(value)) for value in json.loads(bundle.read_text())["specs"]]
+    specs = [parse_catalog_entry(value) for value in json.loads(bundle.read_text())["specs"]]
     steps = case.get("steps", [{"id": "generated", "descriptor": case.get("descriptor"), "inputs": case.get("inputs", {})}])
     selected = {}
     for step in steps:
@@ -231,9 +233,9 @@ def test_generated_descriptor_through_product_queue(case, tmp_path, monkeypatch)
         "env_isolation": "auto", "max_workers": 1, "content_hashing": "strong",
     }}))
     for key, value in {
-        "BIONODULO_ROOT": str(root), "BIONODULO_EDITOR_MODE": "0", "BIONODULO_CLOUD_MODE": "0",
-        "BIONODULO_SESSION_TOKEN": "", "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "",
-        "BIONODULO_EXECUTION_BACKEND": "local", "BIONODULO_DECLARATIVE_CATALOG": str(bundle),
+        "BIONODULO_ROOT": str(root), "BIONODULO_EDITOR_MODE": "0",
+        "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "",
+        "BIONODULO_DECLARATIVE_CATALOG": str(bundle),
         "BIONODULO_CWL_ENVIRONMENTS": (Path(GENERATED) / "prefixes.json").read_text(),
         "BIONODULO_ALLOW_UNVERIFIED_CWL": "1", "LC_ALL": "C",
     }.items():

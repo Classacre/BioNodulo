@@ -23,11 +23,12 @@ class EmbossLindnaNode(EmbossBase):
     DESCRIPTION = 'Draw linear maps of DNA constructs'
     SEARCH_ALIASES = ["emboss", 'lindna']
     RETURN_TYPES = ('FILE',)
-    RETURN_NAMES = ('intersymbol',)
-    OUTPUT_FILENAMES = ('intersymbol.out',)
+    RETURN_NAMES = ('graphout',)
+    OUTPUT_FILENAMES = ('graphout.1.png',)
     REQUIRED_EXECUTABLES = ['lindna']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/lindna.html"
     PATH_INPUTS = ('infile',)
     REQUIRED_PATH_INPUTS = ('infile',)
@@ -49,19 +50,20 @@ class EmbossLindnaNode(EmbossBase):
                 "maxgroups": ('INT', {'min': 1, 'default': 20, 'description': 'Maximum number of groups'}),
                 "maxlabels": ('INT', {'min': 1, 'default': 10000, 'description': 'Maximum number of labels'}),
                 "ruler": ('BOOLEAN', {'default': True, 'description': 'Draw a ruler'}),
-                "blocktype": ('STRING', {'options': ['Open', 'Filled', 'Outline'], 'default': 'Filled', 'description': 'Type of blocks'}),
+                "blocktype": ('STRING', {'options': ['Open', 'Filled', 'Outline'], 'option_labels': {'Open': 'Open blocks', 'Filled': 'Filled blocks', 'Outline': 'Black border'}, 'default': 'Filled', 'description': 'Type of blocks. Values: Open = Open blocks, Filled = Filled blocks, Outline = Black border'}),
+                "intersymbol": ('STRING', {'options': ['Straight', 'Up', 'Down', 'No'], 'default': 'Straight', 'description': 'Type of junctions between blocks'}),
                 "intercolour": ('INT', {'min': 0, 'max': 15, 'default': 1, 'description': 'Colour of junctions between blocks (enter a colour number)'}),
                 "interticks": ('BOOLEAN', {'default': False, 'description': 'Horizontal junctions between ticks'}),
                 "gapsize": ('INT', {'min': 0, 'default': 0, 'description': 'Interval between ticks in the ruler'}),
                 "ticklines": ('BOOLEAN', {'default': False, 'description': "Vertical lines at the ruler's ticks"}),
-                "textheight": ('FLOAT', {'default': 1.0, 'description': 'Height of text multiplier'}),
-                "textlength": ('FLOAT', {'default': 1.0, 'description': 'Length of text multiplier'}),
-                "margin": ('FLOAT', {'default': 1.0, 'description': 'Width of left margin multiplier'}),
-                "tickheight": ('FLOAT', {'default': 1.0, 'description': 'Height of ticks multiplier'}),
-                "blockheight": ('FLOAT', {'default': 1.0, 'description': 'Height of blocks multilpier'}),
-                "rangeheight": ('FLOAT', {'default': 1.0, 'description': 'Height of range ends multiplier'}),
-                "gapgroup": ('FLOAT', {'default': 1.0, 'description': 'Space between groups mutliplier'}),
-                "postext": ('FLOAT', {'default': 1.0, 'description': 'Space between text and ticks, blocks, and ranges multiplier'}),
+                "textheight": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Height of text multiplier'}),
+                "textlength": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Length of text multiplier'}),
+                "margin": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Width of left margin multiplier'}),
+                "tickheight": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Height of ticks multiplier'}),
+                "blockheight": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Height of blocks multilpier'}),
+                "rangeheight": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Height of range ends multiplier'}),
+                "gapgroup": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Space between groups mutliplier'}),
+                "postext": ('FLOAT', {'min': 0.0, 'default': 1.0, 'description': 'Space between text and ticks, blocks, and ranges multiplier'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -71,13 +73,15 @@ class EmbossLindnaNode(EmbossBase):
         command = ['lindna']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = 'graphout'
         # A stdout-only program has no output qualifier at all; its planned file
         # is filled by the executor's stdout capture instead.
-        declared: list[str] = [] if False else list(['intersymbol'])
+        declared: list[str] = [] if False else list(['graphout'])
         for index, flag in enumerate(declared):
             if flag == graph_flag:
                 command.extend([f"-{flag}", "png", "-goutfile", str(output_dir / flag)])

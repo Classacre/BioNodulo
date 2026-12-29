@@ -1,4 +1,8 @@
-"""Opt-in app timeout must remove a running pinned-image container."""
+"""Opt-in app timeout must remove a running pinned-image container.
+
+Needs Linux Docker and BIONODULO_OCI_E2E_CATALOG, BIONODULO_OCI_E2E_RUNTIME
+and BIONODULO_OCI_E2E_EVIDENCE.
+"""
 
 from __future__ import annotations
 
@@ -15,14 +19,14 @@ from fastapi.testclient import TestClient
 
 from bionodulo.nodes.contract.cwl_oci import declared_docker_pull, import_cwl_oci, import_cwl_oci_spec
 from bionodulo.nodes.contract.environments import ExecutionPlatform
-from bionodulo.nodes.contract.model import NodeSpec
+from bionodulo.nodes.contract.compiler import parse_catalog_entry
 from bionodulo.nodes.registry import NodeRegistry
 
 
-pytestmark = pytest.mark.skipif(
+pytestmark = [pytest.mark.optin, pytest.mark.skipif(
     not os.environ.get("BIONODULO_OCI_E2E_CATALOG"),
     reason="explicit isolated OCI app runtime required",
-)
+)]
 
 
 def test_queue_timeout_removes_real_container(tmp_path: Path, monkeypatch) -> None:
@@ -37,7 +41,7 @@ def test_queue_timeout_removes_real_container(tmp_path: Path, monkeypatch) -> No
         if spec.get("cwl_oci", {}).get("source_docker_pull") == fixture_pull
     ]
     assert matching and len({spec["cwl_oci"]["image_platform"] for spec in matching}) == 1
-    base = NodeSpec.model_validate_json(json.dumps(matching[0]))
+    base = parse_catalog_entry(matching[0])
     assert base.cwl_oci is not None
     contract = import_cwl_oci(
         source_bytes, source_uri=source.resolve().as_uri(),
@@ -53,9 +57,9 @@ def test_queue_timeout_removes_real_container(tmp_path: Path, monkeypatch) -> No
         "env_isolation": "auto", "max_workers": 1, "content_hashing": "strong", "timeout_seconds": 6,
     }}))
     for key, value in {
-        "BIONODULO_ROOT": str(root), "BIONODULO_EDITOR_MODE": "0", "BIONODULO_CLOUD_MODE": "0",
-        "BIONODULO_SESSION_TOKEN": "", "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "",
-        "BIONODULO_EXECUTION_BACKEND": "local", "BIONODULO_DECLARATIVE_CATALOG": str(catalog),
+        "BIONODULO_ROOT": str(root), "BIONODULO_EDITOR_MODE": "0",
+        "BIONODULO_PROXY_SECRET": "", "BIONODULO_REDIS_URL": "",
+        "BIONODULO_DECLARATIVE_CATALOG": str(catalog),
         "BIONODULO_ALLOW_UNVERIFIED_CWL": "1", "BIONODULO_OCI_RUNTIME_CONFIG": str(runtime),
     }.items():
         monkeypatch.setenv(key, value)

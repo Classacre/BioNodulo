@@ -18,6 +18,7 @@ from .adapter import (
     validate_choice,
     write_table,
 )
+from .table_rows import table_mark
 
 
 class TransposeTableNode(PythonDataTransformNode):
@@ -37,6 +38,7 @@ class TransposeTableNode(PythonDataTransformNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("transposed_table",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/csv.html"
+    CACHE_VERSION = "2.0.0-cells-as-they-are"
     UPSTREAM_SOURCE = "Lib/csv.py; ordered dict insertion semantics"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
@@ -100,5 +102,5 @@ class TransposeTableNode(PythonDataTransformNode):
         ]
         output_delimiter, extension = output_delimiter_and_extension(kwargs.get("output_type", "AUTO"), table)
         output_path = node_output_dir(self, context) / f"{table.stem}.transposed{extension}"
-        write_table(output_path, output_fields, output_rows, output_delimiter)
+        write_table(output_path, output_fields, output_rows, output_delimiter, mark=table_mark(table))
         return (str(output_path),)

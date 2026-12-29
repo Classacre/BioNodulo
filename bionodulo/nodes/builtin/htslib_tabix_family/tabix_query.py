@@ -23,13 +23,13 @@ class TabixQueryNode(HtslibTabixBase):
         "interval",
         "htslib",
     ]
+    FILES_BESIDE = {"bgzf": (".tbi", ".csi")}
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("records",)
     OUTPUT_FILENAMES = ("records.tsv",)
     STDOUT_OUTPUT_INDEX = 0
-    DOCUMENTATION_URL = "https://www.htslib.org/doc/tabix.html"
     UPSTREAM_MANPAGE = "tabix.1"
-    UPSTREAM_SOURCE = "tabix.c"
+    UPSTREAM_SOURCE = "main.c"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

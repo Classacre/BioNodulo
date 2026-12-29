@@ -1,125 +1,160 @@
+import '../../styles/ux/shell.css';
+import { Fragment, memo, type ReactNode } from 'react';
+import { useAtomValue } from 'jotai';
+import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { Tooltip } from '../ui';
-import { useAtomValue, useSetAtom } from 'jotai';
-import { useTranslation } from 'react-i18next';
-import { usePanelRegistry } from '../../state/panels';
-import { useKeybindings } from '../../hooks/ui';
-import { consoleVisibleAtom } from '../../state/uiAtoms';
-import { authUserAtom, cloudConfigAtom } from '../../state/appAtoms';
-import { openDocs } from '../../utils/links';
-
-export type RailTab = 'data' | 'nodes' | 'templates' | 'environments' | 'runtimeArtifacts' | 'help' | 'console' | 'settings' | 'hpc' | 'user' | 'compute' | string | null;
-
-interface LeftRailProps {
-  panelsSuspended?: boolean;
-  active: RailTab;
-  onChange: (tab: RailTab) => void;
-}
+import HelpMenu from './HelpMenu';
+import RailMore from './RailMore';
+import { useCommandContext } from '../../commands/context';
+import { isCommandVisible, useCommands } from '../../commands/registry';
+import { useCommand } from '../../commands/useCommand';
+import { useConsole } from '../../features/layout/layoutActions';
+import { panelWaiting, shellLayoutAtom } from '../../features/layout/shellLayout';
+import { PANELS, railOrder, type PanelBadge, type PanelDescriptor } from '../../features/panels/panelRegistry';
+import { openPanelsAtom, railPinnedAtom } from '../../state/layoutAtoms';
 
 interface RailButtonProps {
+  /** The command the button runs; a command hidden in this editor renders no button. */
+  commandId: string;
   active: boolean;
+  /** The panel is open but out of sight for want of room: not pressed, and pressing it brings it back. */
+  waiting?: boolean;
   icon: string;
   label: string;
-  shortcut?: string;
-  onClick: () => void;
+  /** Writes the name under the icon. */
+  showLabel?: boolean;
+  /** The panel the button opens: where focus returns when that panel closes. */
+  panelId?: string;
+  badge?: ReactNode;
+  /** What the badge counts, in words: added to the button's name and tooltip. */
+  badgeLabel?: string;
 }
 
-function RailButton({ active, icon, label, shortcut, onClick }: RailButtonProps) {
-  const titleText = shortcut ? `${label} (${shortcut})` : label;
+function RailButton({ commandId, active, waiting = false, icon, label, showLabel = false, panelId, badge, badgeLabel }: RailButtonProps) {
+  const { t } = useTranslation();
+  const command = useCommand(commandId);
+  if (!command.visible) return null;
+  const { shortcut } = command;
+  const name = shortcut ? `${label} (${shortcut})` : label;
+  const said = [waiting ? t('panels.waitingHint') : '', badgeLabel ?? ''].filter(Boolean);
   return (
     <Tooltip
       placement="right"
       content={
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <span>{label}</span>
-          {shortcut && (
-            <kbd
-              style={{
-                fontFamily: 'JetBrains Mono, ui-monospace, monospace',
-                fontSize: 10,
-                padding: '1px 5px',
-                borderRadius: 3,
-                background: 'rgba(148,163,184,0.18)',
-                border: '1px solid rgba(148,163,184,0.35)',
-              }}
-            >
-              {shortcut}
-            </kbd>
-          )}
+        <span className="rail-tooltip">
+          <span>{[label, ...said].join('. ')}</span>
+          {shortcut && <kbd>{shortcut}</kbd>}
         </span>
       }
     >
       <button
-        className={`rail-btn ${active ? 'active' : ''}`}
-        onClick={onClick}
-        title={titleText}
-        aria-label={titleText}
+        className={`rail-btn ${showLabel ? 'has-label' : ''} ${active ? 'active' : ''}${waiting ? ' is-waiting' : ''}`}
+        onClick={() => { void command.run(); }}
+        aria-label={[name, ...said].join('. ')}
+        aria-pressed={active}
+        data-rail-panel={panelId}
         type="button"
       >
         <Icon name={icon} size={18} />
+        {showLabel && <span className="rail-btn-label" aria-hidden="true">{label}</span>}
+        {badge}
       </button>
     </Tooltip>
   );
 }
 
-export default function LeftRail({ active, onChange, panelsSuspended = false }: LeftRailProps) {
+function badgeElement(value: PanelBadge): ReactNode {
+  if (value === null || value === '') return null;
+  if (typeof value === 'object') return <span className="rail-badge" data-tone={value.tone} aria-hidden="true">{value.text}</span>;
+  return <span className="rail-badge" aria-hidden="true">{value}</span>;
+}
+
+/** A panel's button with the badge its descriptor's hook gives; mounted only for panels that have one. */
+function BadgedRailButton({ useBadge, ...button }: RailButtonProps & { useBadge: () => PanelBadge }) {
+  const value = useBadge();
+  const badgeLabel = value !== null && typeof value === 'object' ? value.label : undefined;
+  return <RailButton {...button} badge={badgeElement(value)} badgeLabel={badgeLabel} />;
+}
+
+function PanelButton({ panel, open, showLabel }: { panel: PanelDescriptor; open: boolean; showLabel?: boolean }) {
   const { t } = useTranslation();
-  const consoleVisible = useAtomValue(consoleVisibleAtom);
-  const setConsoleVisible = useSetAtom(consoleVisibleAtom);
-  const toggle = (tab: RailTab) => onChange(!panelsSuspended && active === tab ? null : tab);
-  const toggleConsole = () => {
-    const isVisible = consoleVisible || active === 'console';
-    setConsoleVisible(!isVisible);
-    onChange(isVisible ? null : 'console');
+  const layout = useAtomValue(shellLayoutAtom);
+  const waiting = open && panelWaiting(layout, panel.id);
+  const button: RailButtonProps = {
+    commandId: panel.commandId,
+    active: open && !waiting,
+    waiting,
+    icon: panel.icon,
+    label: t(panel.titleKey),
+    showLabel,
+    panelId: panel.id,
   };
-  const registered = usePanelRegistry();
-  const { getBinding } = useKeybindings();
-  // The cloud editor has no local host: the conda/pixi
-  // environment manager, runtime artifacts and the HPC/SLURM panel all depend
-  // on machine-local state the Lambda doesn't have. Hide them in editor mode.
-  const cloudConfig = useAtomValue(cloudConfigAtom);
-  const authUser = useAtomValue(authUserAtom);
-  const editorMode = cloudConfig?.editorMode ?? false;
-  // Signed in either by cloud-launch identity (/api/config) or a local Clerk
-  // sign-in (authUserAtom). Cloud-compute needs an account; the Account/user
-  // button is ALWAYS shown — it's the local sign-in entry point.
-  const signedIn = Boolean(cloudConfig?.user) || Boolean(authUser);
+  return panel.useBadge ? <BadgedRailButton {...button} useBadge={panel.useBadge} /> : <RailButton {...button} />;
+}
+
+const Separator = () => <div className="rail-sep" />;
+
+/** The groups drawn below the spacer, at the foot of the rail. */
+const BOTTOM_GROUPS: ReadonlySet<PanelDescriptor['group']> = new Set(['status', 'account']);
+
+/**
+ * The rail. At the top the panels a workflow is built with, then the panels
+ * of the More menu that are open or kept in the rail (a lone panel of More is
+ * a button instead), each named under its icon, and More itself. At the
+ * bottom Issues (while there are any), Help, the console and the account
+ * panels.
+ */
+function LeftRail({ panels = PANELS }: { panels?: readonly PanelDescriptor[] }) {
+  const { t } = useTranslation();
+  const openPanels = useAtomValue(openPanelsAtom);
+  const pinned = useAtomValue(railPinnedAtom);
+  const { open: consoleOpen } = useConsole();
+  const ctx = useCommandContext();
+  const commands = useCommands();
+
+  // A panel whose command is hidden here (host-only in the cloud editor,
+  // compute while signed out) has no button and no row in More.
+  const offered = railOrder(panels).filter(panel => {
+    const command = commands.find(candidate => candidate.id === panel.commandId);
+    return command !== undefined && isCommandVisible(command, ctx);
+  });
+  const primary = offered.filter(panel => panel.rail !== 'more');
+  const more = offered.filter(panel => panel.rail === 'more');
+  const button = (panel: PanelDescriptor, showLabel = false) => (
+    <PanelButton key={panel.id} panel={panel} open={openPanels.includes(panel.id)} showLabel={showLabel} />
+  );
+
+  // A More menu with one row would be a step for nothing: that panel gets its
+  // button instead. What is kept in the rail stays stored for when More has
+  // several rows again.
+  const moreButtons = more.length === 1
+    ? [button(more[0], true)]
+    : [
+        ...more.filter(panel => pinned.includes(panel.id) || openPanels.includes(panel.id)).map(panel => button(panel, true)),
+        ...(more.length > 0 ? [<RailMore key="more" panels={more} />] : []),
+      ];
+  const top = ([
+    ['work', primary.filter(panel => !BOTTOM_GROUPS.has(panel.group)).map(panel => button(panel, true))],
+    ['more', moreButtons],
+  ] satisfies [string, ReactNode[]][]).filter(([, buttons]) => buttons.length > 0);
 
   return (
     <nav className="left-rail">
-      <RailButton active={active === 'data'} icon="folder" label={t('panels.workspace')} shortcut={getBinding('rail.workspace') ?? undefined} onClick={() => toggle('data')} />
-      <RailButton active={active === 'nodes'} icon="nodes" label={t('panels.nodes')} shortcut={getBinding('rail.nodes') ?? undefined} onClick={() => toggle('nodes')} />
-      <RailButton active={active === 'templates'} icon="template" label={t('panels.templates')} shortcut={getBinding('rail.templates') ?? undefined} onClick={() => toggle('templates')} />
-      {!editorMode && (
-        <>
-          <div className="rail-sep" />
-          <RailButton active={active === 'environments'} icon="dna" label={t('panels.environment')} shortcut={getBinding('rail.environment') ?? undefined} onClick={() => toggle('environments')} />
-          <RailButton active={active === 'runtimeArtifacts'} icon="activity" label={t('panels.runtimeArtifacts')} onClick={() => toggle('runtimeArtifacts')} />
-          <RailButton active={active === 'hpc'} icon="server" label={t('panels.hpc')} shortcut={getBinding('rail.hpc') ?? undefined} onClick={() => toggle('hpc')} />
-        </>
-      )}
-      {registered.length > 0 && <div className="rail-sep" />}
-      {registered.map(panel => (
-        <RailButton
-          key={panel.id}
-          active={active === panel.id}
-          icon={panel.icon}
-          label={panel.title}
-          shortcut={panel.shortcutTitle}
-          onClick={() => toggle(panel.id)}
-        />
+      {top.map(([name, buttons], index) => (
+        <Fragment key={name}>
+          {index > 0 && <Separator />}
+          {buttons}
+        </Fragment>
       ))}
-      <div className="rail-sep" />
-      {/* Help is the docs site, not an in-app panel — open in a new tab. */}
-      <RailButton active={false} icon="help" label={t('panels.helpWiki')} shortcut={getBinding('rail.help') ?? undefined} onClick={() => openDocs()} />
-      <RailButton active={active === 'console' || consoleVisible} icon="console" label={t('panels.console')} shortcut={getBinding('rail.console') ?? undefined} onClick={toggleConsole} />
-      <div className="rail-sep" />
-      {signedIn && (
-        <RailButton active={active === 'compute'} icon="cpu" label={t('panels.compute', { defaultValue: 'Cloud compute' })} onClick={() => toggle('compute')} />
-      )}
-      {/* Account is always available — it's the local sign-in entry point. */}
-      <RailButton active={active === 'user'} icon="user" label={t('panels.account', { defaultValue: 'Account' })} onClick={() => toggle('user')} />
-      <RailButton active={active === 'settings'} icon="settings" label={t('panels.settings')} shortcut={getBinding('settings.toggle') ?? undefined} onClick={() => toggle('settings')} />
+      <div className="rail-spacer" />
+      {primary.filter(panel => panel.group === 'status').map(panel => button(panel))}
+      <HelpMenu />
+      <RailButton commandId="rail.console" active={consoleOpen} icon="console" label={t('panels.console')} />
+      {primary.filter(panel => panel.group === 'account').map(panel => button(panel))}
     </nav>
   );
 }
+
+// It reads all it shows from the layout, the commands and their context: a render of the shell does not draw it.
+export default memo(LeftRail);

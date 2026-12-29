@@ -38,7 +38,17 @@ class RSeQCRPKMSaturationNode(RSeQCCommandNode):
                 "refgene": ("BED", {"description": "Reference gene model in BED format"}),
             },
             "optional": {
-                "strand": ("STRING", {"default": "", "description": "RSeQC strand rule"}),
+                "strand": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "Strand rule of a stranded library, as RSeQC Infer Experiment prints it: 1++,1--,2+-,2-+ "
+                            "or 1+-,1-+,2++,2-- for pairs, ++,-- or +-,-+ for single reads. Leave it empty for an "
+                            "unstranded library"
+                        ),
+                    },
+                ),
                 "percentile_floor": ("INT", {"default": 5, "min": 0, "max": 100}),
                 "percentile_ceiling": ("INT", {"default": 100, "min": 0, "max": 100}),
                 "percentile_step": ("INT", {"default": 5, "min": 1, "max": 100}),

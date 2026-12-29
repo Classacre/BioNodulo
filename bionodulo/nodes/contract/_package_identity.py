@@ -1,10 +1,13 @@
-"""Pure standards-backed package identity validation."""
+"""Pure standards-backed package identity validation.
 
-from packaging.utils import InvalidName, InvalidWheelFilename, canonicalize_name, parse_wheel_filename
-from packaging.version import InvalidVersion, Version
+``packaging`` is imported inside each function: only PyPI wheels in a lock
+need it, and the contract models are imported on every catalog load.
+"""
 
 
 def validate_pypi_package_name(name: str) -> None:
+    from packaging.utils import InvalidName, canonicalize_name
+
     try:
         normalized_name = canonicalize_name(name, validate=True)
     except InvalidName as error:
@@ -14,6 +17,9 @@ def validate_pypi_package_name(name: str) -> None:
 
 
 def validate_pypi_wheel_identity(*, name: str, version: str, filename: str) -> None:
+    from packaging.utils import InvalidWheelFilename, parse_wheel_filename
+    from packaging.version import InvalidVersion, Version
+
     try:
         wheel_name, wheel_version, _, _ = parse_wheel_filename(filename)
     except InvalidWheelFilename as error:
@@ -33,6 +39,8 @@ def validate_pypi_wheel_identity(*, name: str, version: str, filename: str) -> N
 def parse_pypi_wheel_tags(filename: str) -> tuple[tuple[str, str, str], ...]:
     """Return normalized wheel tag triples through the standards-backed parser."""
 
+    from packaging.utils import InvalidWheelFilename, parse_wheel_filename
+
     try:
         _, _, _, tags = parse_wheel_filename(filename)
     except InvalidWheelFilename as error:
@@ -42,6 +50,8 @@ def parse_pypi_wheel_tags(filename: str) -> tuple[tuple[str, str, str], ...]:
 
 def parse_python_runtime_release(version: str) -> tuple[int, ...]:
     """Return the PEP 440 release tuple for a locked Python runtime version."""
+
+    from packaging.version import InvalidVersion, Version
 
     try:
         return Version(version).release

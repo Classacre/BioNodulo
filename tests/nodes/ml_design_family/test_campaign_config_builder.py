@@ -61,7 +61,9 @@ async def test_two_targets_two_seeds_make_four_ordered_rows(tmp_path: Path) -> N
     assert [meta["target_id"] for meta in config["targets_meta"]] == ["egfp", "luc"]
     assert config["targets_meta"][0]["n_codons"] == len(CDS_A) // 3
 
-    assert json.loads(Path(weights_path).read_text(encoding="utf-8")) == {"cai": 2.0, "gc": 1.0}
+    # weights.json is wired straight into multi_objective_scorer, which takes
+    # only scores_N keys.
+    assert json.loads(Path(weights_path).read_text(encoding="utf-8")) == {"scores_1": 2.0, "scores_3": 1.0}
 
     jsonl_rows = [json.loads(line) for line in Path(pairs_jsonl).read_text(encoding="utf-8").splitlines() if line.strip()]
     assert [row["pair_id"] for row in jsonl_rows] == [row["pair_id"] for row in rows]

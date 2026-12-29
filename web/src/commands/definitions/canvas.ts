@@ -1,0 +1,62 @@
+import type { CanvasActions, FlowPoint } from '../../components/canvas/canvasModel';
+import { COMMAND_GROUPS } from '../../state/commandPalette';
+import type { Command } from '../registry';
+
+/** What a canvas menu passes to the command of an item: what the menu was opened on. */
+export interface CanvasTarget {
+  nodeId?: string;
+  edgeId?: string;
+  /** The pointer, in flow coordinates. */
+  at?: FlowPoint;
+}
+
+type Group = Command['group'];
+
+function targetOf(args: unknown): CanvasTarget {
+  return typeof args === 'object' && args !== null ? args as CanvasTarget : {};
+}
+
+// The canvas context menu actions that only make sense for what the menu was
+// opened on, which a key press or a palette row cannot name, so they are left
+// out of both; a menu runs them with the target as argument. The editing
+// commands that act on the selection are in selection.ts.
+function menuCommand(id: string, titleKey: string, group: Group, act: (actions: CanvasActions, target: CanvasTarget) => void): Command {
+  return {
+    id,
+    titleKey,
+    group,
+    palette: false,
+    bindable: false,
+    run: (ctx, args) => {
+      const actions = ctx.canvas?.actions;
+      if (actions) act(actions, targetOf(args));
+    },
+  };
+}
+
+function nodeCommand(id: string, titleKey: string, group: Group, act: (actions: CanvasActions, nodeId: string) => void): Command {
+  return menuCommand(id, titleKey, group, (actions, { nodeId }) => {
+    if (nodeId) act(actions, nodeId);
+  });
+}
+
+const { Edit, View } = COMMAND_GROUPS;
+
+export const CANVAS_COMMANDS: Command[] = [
+  nodeCommand('canvas.viewLogs', 'canvas.menu.viewLogs', View, (actions, id) => actions.openLogs(id)),
+  nodeCommand('canvas.addComment', 'canvas.menu.addComment', Edit, (actions, id) => actions.openComments(id)),
+  nodeCommand('canvas.enterSubgraph', 'canvas.subgraphEnter', View, (actions, id) => actions.enterSubgraph(id)),
+  nodeCommand('canvas.selectGroupContents', 'canvas.group.selectContents', Edit, (actions, id) => actions.selectGroupContents(id)),
+  nodeCommand('canvas.deleteFrame', 'canvas.group.deleteFrame', Edit, (actions, id) => actions.deleteFrame(id)),
+  nodeCommand('canvas.deleteFrameAndContents', 'canvas.group.delete', Edit, (actions, id) => actions.deleteGroup(id)),
+  menuCommand('canvas.insertReroute', 'canvas.menu.insertReroute', Edit, (actions, { edgeId, at }) => {
+    if (edgeId && at) actions.insertReroute(edgeId, at);
+  }),
+  menuCommand('canvas.deleteEdge', 'canvas.menu.deleteConnection', Edit, (actions, { edgeId }) => {
+    if (edgeId) actions.removeEdge(edgeId);
+  }),
+  menuCommand('canvas.addReroute', 'canvas.menu.addReroute', Edit, (actions, { at }) => {
+    if (at) actions.addReroute(at);
+  }),
+  menuCommand('canvas.exportThumbnail', 'canvas.menu.exportThumbnail', View, actions => actions.exportThumbnail()),
+];

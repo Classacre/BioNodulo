@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkflowEdge, WorkflowNode } from '../types';
 import {
+  subgraphPortLabels,
   deriveView,
   writeViewBack,
   wirePort,
@@ -29,7 +30,7 @@ function subgraphNode(
     type: 'subgraph',
     position: [100, 100],
     params: {
-      workflow: { version: '2.0', app: 'bionodulo', name: id, description: '', nodes: inner.nodes, edges: inner.edges, groups: [], outputs: {} },
+      workflow: { version: '2.0', app: 'bionodulo', name: id, description: '', nodes: inner.nodes, edges: inner.edges, outputs: {} },
       input_ports: inputPorts,
       output_ports: outputPorts,
     },
@@ -92,6 +93,16 @@ describe('deriveView', () => {
     expect(inner!.to.node).toBe(`${prefix}innerY`);
 
     expect(boundaryEdgePort(boundaryIn!.id, prefix)).toEqual({ direction: 'input', portName: 'in__innerX__data' });
+  });
+
+  it('calls the ports of the boundary panels as the subgraph node outside does', () => {
+    const { nodes, edges } = makeRoot();
+    const view = deriveView(nodes, edges, ['sub1'])!;
+    const labels = (type: string) => (view.nodes.find(node => node.type === type)!.params.ports as { label: string }[]).map(port => port.label);
+    const host = nodes.find(node => node.id === 'sub1')!;
+    expect(labels(IO_INPUTS_TYPE)).toEqual([...subgraphPortLabels(host, 'input_ports', {}).values()]);
+    expect(labels(IO_INPUTS_TYPE)).toEqual(['Data']);
+    expect(labels(IO_OUTPUTS_TYPE)).toEqual(['Result']);
   });
 
   it('resolves nested paths through multiple subgraph levels', () => {
@@ -209,6 +220,15 @@ describe('boundary wiring (wirePort / unwirePort)', () => {
     expect(getSubgraphPorts(sub, 'output_ports').map(p => p.name)).toContain('out__innerX__result');
   });
 
+  it('a slot that gathers values takes the port beside the links inside', () => {
+    const { nodes, edges } = makeRoot();
+    const out = wirePort(nodes, edges, ['sub1'], 'input', null, 'innerY', 'data', '*', true);
+    const sub = out.nodes.find(n => n.id === 'sub1')!;
+    const innerEdges = (sub.params.workflow as { edges: WorkflowEdge[] }).edges;
+    expect(innerEdges.some(e => e.to.node === 'innerY' && e.to.input === 'data')).toBe(true);
+    expect(getSubgraphPorts(sub, 'input_ports').some(p => p.innerNodeId === 'innerY' && p.innerSlot === 'data')).toBe(true);
+  });
+
   it('unwirePort removes the port AND the parent edge referencing it', () => {
     const { nodes, edges } = makeRoot();
     const out = unwirePort(nodes, edges, ['sub1'], 'input', 'in__innerX__data');
@@ -244,5 +264,60 @@ describe('boundary wiring (wirePort / unwirePort)', () => {
 describe('panel handles', () => {
   it('exposes a stable + handle id for port creation', () => {
     expect(ADD_PORT_HANDLE).toBe('__add__');
+  });
+});
+
+describe('the names of the ports of a subgraph node', () => {
+  const host = (inputPorts: unknown[], outputPorts: unknown[] = []): WorkflowNode => ({
+    id: 'sg', type: 'subgraph', position: [0, 0],
+    params: {
+      workflow: { nodes: [
+        { id: 'ev_cm', type: 'trim', position: [0, 0], params: {}, ui: { title: 'Trim reads' } },
+        { id: 'qc', type: 'qc', position: [0, 0], params: {} },
+      ], edges: [] },
+      input_ports: inputPorts,
+      output_ports: outputPorts,
+    },
+  });
+  const catalogue = {
+    trim: { id: 'trim', display_name: 'Trim', category: 'qc', input_types: { required: { cds: { type: 'FILE', label: 'Coding sequences' }, reads: { type: 'FILE' } } } },
+    qc: { id: 'qc', display_name: 'FastQC', category: 'qc', input_types: { required: { reads: { type: 'FILE' } } } },
+  } as never;
+
+  it('are those of the inner ports they lead to, as their node names them', () => {
+    const labels = subgraphPortLabels(host([
+      { name: 'in__ev_cm__cds', type: 'FILE', innerNodeId: 'ev_cm', innerSlot: 'cds' },
+    ], [
+      { name: 'out__qc__report_dir', type: 'FILE', innerNodeId: 'qc', innerSlot: 'report_dir' },
+    ]), 'input_ports', catalogue);
+    expect(labels.get('in__ev_cm__cds')).toBe('Coding sequences');
+    const outputs = subgraphPortLabels(host([], [
+      { name: 'out__qc__report_dir', type: 'FILE', innerNodeId: 'qc', innerSlot: 'report_dir' },
+    ]), 'output_ports', catalogue);
+    expect(outputs.get('out__qc__report_dir')).toBe('Report dir');
+  });
+
+  it('add the inner node where two ports would read the same, and keep the stored name of a port whose node is gone', () => {
+    const labels = subgraphPortLabels(host([
+      { name: 'in__ev_cm__reads', type: 'FILE', innerNodeId: 'ev_cm', innerSlot: 'reads' },
+      { name: 'in__qc__reads', type: 'FILE', innerNodeId: 'qc', innerSlot: 'reads' },
+      { name: 'in__gone__x', type: 'FILE', innerNodeId: 'gone', innerSlot: 'x' },
+    ]), 'input_ports', catalogue);
+    expect([...labels.values()]).toEqual(['Reads (Trim reads)', 'Reads (FastQC)', 'in__gone__x']);
+  });
+
+  it('are the inner names also where the port leads on through a subgraph inside', () => {
+    const inner = host([
+      { name: 'in__ev_cm__cds', type: 'FILE', innerNodeId: 'ev_cm', innerSlot: 'cds' },
+      { name: 'in__ev_cm__reads', type: 'FILE', innerNodeId: 'ev_cm', innerSlot: 'reads' },
+      { name: 'in__qc__reads', type: 'FILE', innerNodeId: 'qc', innerSlot: 'reads' },
+    ]);
+    const outer: WorkflowNode = {
+      id: 'outer', type: 'subgraph', position: [0, 0],
+      params: { workflow: { nodes: [inner], edges: [] }, input_ports: ['cds', 'reads'].map(slot => (
+        { name: `in__sg__${slot}`, type: 'FILE', innerNodeId: 'sg', innerSlot: `in__ev_cm__${slot}` }
+      )), output_ports: [] },
+    };
+    expect([...subgraphPortLabels(outer, 'input_ports', catalogue).values()]).toEqual(['Coding sequences', 'Reads (Trim reads)']);
   });
 });

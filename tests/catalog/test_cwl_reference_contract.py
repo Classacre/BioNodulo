@@ -6,9 +6,9 @@ import pytest
 from pydantic import ValidationError
 
 from bionodulo.nodes.contract.artifacts import ArtifactContainer, Cardinality
-from bionodulo.nodes.contract.compiler import CatalogCompiler
+from bionodulo.nodes.contract.compiler import validate_specs
+from bionodulo.nodes.contract.cwl_factories import CWL_REFERENCE_FACTORY
 from bionodulo.nodes.contract.cwl_reference import (
-    CWL_REFERENCE_FACTORY,
     CwlReferenceContract,
     CwlReferenceImportError,
     import_cwl_reference,
@@ -150,12 +150,11 @@ def test_import_retains_exact_source_and_biotools_identity_without_release_evide
     assert spec.cwl_reference.biotools_accession == "seqtk"
     assert spec.cwl_reference.biotools_uri == "https://bio.tools/seqtk"
     assert spec.runtime_binding.package_name == "seqtk"
-    assert spec.evidence is None
-    assert spec.maturity is None
+    assert not {"evidence", "maturity", "retained_evidence", "secrets"} & set(spec.model_dump())
 
-    runtime = CatalogCompiler().compile((spec,)).runtime["nodes"][spec.identity.stable_id]
-    assert runtime["runtime_descriptor"]["kind"] == "cwl_reference_command_line_tool"
-    assert runtime["runtime_descriptor"]["reference"]["source_text"] == source
+    (validated,) = validate_specs((spec,)).specs
+    assert validated.cwl_reference is not None
+    assert validated.cwl_reference.source_text == source
 
 
 def test_multiline_upstream_prose_is_bounded_for_ui_without_changing_source() -> None:

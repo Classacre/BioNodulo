@@ -53,7 +53,15 @@ class JuicerNode(EpigenomicsCommandNode):
             "required": {
                 "fastq_dir": ("DIRECTORY", {"description": "Directory of paired *_R1*.fastq and *_R2*.fastq files, or a top directory containing fastq/"}),
                 "bwa_index": ("INDEX_DIR", {"description": "Complete BWA FASTA/index bundle"}),
-                "genome_id": ("STRING", {"description": "Genome label written into the .hic metadata"}),
+                "genome_id": (
+                    "STRING",
+                    {
+                        "description": (
+                            "Juicer genome ID (hg19, hg38, mm10 ...), used to find the motif set after loop calling; "
+                            "the .hic takes its genome from chrom_sizes"
+                        )
+                    },
+                ),
                 "chrom_sizes": ("FILE", {"description": "Chromosome sizes passed with -p"}),
                 "installation_dir": ("DIRECTORY", {"description": "Juicer parent directory used by -D"}),
                 "restriction_site": ("STRING", {"default": "none", "description": "Enzyme name such as MboI, or none"}),

@@ -48,6 +48,15 @@ describe('useFocusTrap', () => {
     expect(input).toHaveValue('ab');
   });
 
+  it('leaves focus where the dialog placed it on open', async () => {
+    render(<Harness />);
+    const input = screen.getByLabelText('email');
+    input.focus();
+    await flushTimers();
+
+    expect(input).toHaveFocus();
+  });
+
   it('invokes the latest escape handler', async () => {
     const first = vi.fn();
     const second = vi.fn();

@@ -12,10 +12,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.paths import step_path_refusal
+from bionodulo.nodes.builtin._generated_inputs import ExtraFiles
+
 from .adapter import SeqkitBase
 
 
-class SeqkitWatchNode(SeqkitBase):
+class SeqkitWatchNode(ExtraFiles, SeqkitBase):
     """monitoring and online histograms of sequence features"""
 
     NODE_ID = 'seqkit_watch'
@@ -23,9 +26,13 @@ class SeqkitWatchNode(SeqkitBase):
     SUBCOMMAND = 'watch'
     DESCRIPTION = 'monitoring and online histograms of sequence features'
     SEARCH_ALIASES = ['seqkit', 'watch']
-    RETURN_TYPES = ("FILE",)
-    RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('seqkit_watch.out',)
+    RETURN_TYPES = ("FILE", "FILE", "FILE")
+    RETURN_NAMES = ("output", "img", "records")
+    OUTPUT_FILENAMES = ('seqkit_watch.out', 'seqkit_watch.img', 'seqkit_watch.records.out')
+    STDOUT_OUTPUT_INDEX = 2
+    STDERR_OUTPUT_INDEX = 0
+    CACHE_VERSION = '2.13.0-histogram'
+    EXTRA_FILES = ('img',)
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -40,20 +47,38 @@ class SeqkitWatchNode(SeqkitBase):
             "optional": {
                 "bins": ('INT', {'description': 'number of histogram bins', 'default': -1}),
                 "delay": ('INT', {'description': 'sleep this many seconds after online plotting', 'default': 1}),
-                "dump": ('BOOLEAN', {'description': 'print histogram data to stderr instead of plotting', 'default': False}),
-                "fields": ('STRING', {'description': 'target fields, available values: ReadLen, MeanQual, GC, GCSkew (default "ReadLen")', 'default': ''}),
-                "img": ('STRING', {'description': 'save histogram to this PDF/image file', 'default': ''}),
-                "list_fields": ('BOOLEAN', {'description': 'print out a list of available fields', 'default': False}),
+                "dump": ('BOOLEAN', {'description': 'return the numbers of the histogram instead of a drawing', 'default': False}),
+                "fields": ('STRING', {'description': 'field to plot: ReadLen, MeanQual, GC or GCSkew. Of a list only the first is used', 'default': 'ReadLen'}),
+                "img": ('STRING', {'description': "save the histogram to this PDF or image file, returned as the output 'img'", 'default': ''}),
+                "list_fields": ('BOOLEAN', {'description': "only list the available fields, as the output 'records'", 'default': False}),
                 "log": ('BOOLEAN', {'description': 'log10(x+1) transform numeric values', 'default': False}),
-                "pass": ('BOOLEAN', {'description': 'pass through mode (write input to stdout)', 'default': False}),
+                "pass": ('BOOLEAN', {'description': "also return the input records, as the output 'records'", 'default': False}),
                 "print_freq": ('INT', {'description': 'print/report after this many records (-1 for print after EOF)', 'default': -1}),
-                "qual_ascii_base": ('INT', {'description': 'ASCII BASE, 33 for Phred+33', 'default': 33}),
+                "qual_ascii_base": ('INT', {'description': 'What the quality letters count from: 33 for Sanger and Illumina 1.8 and later, 64 for Illumina 1.3 to 1.7. FastQC names the encoding of a file; a wrong one shifts every quality value', 'default': 33}),
                 "quiet_mode": ('BOOLEAN', {'description': 'supress all plotting to stderr', 'default': False}),
                 "reset": ('BOOLEAN', {'description': 'reset histogram after every report', 'default': False}),
                 "validate_seq": ('BOOLEAN', {'description': 'validate bases according to the alphabet', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        # The help says seqkit writes a file or folder here: a name inside the step's
+        # own folder, never the folder itself.
+        for name in ('img',):
+            value = inputs.get(name)
+            if value in (None, ""):
+                continue
+            refusal = step_path_refusal(name, str(value))
+            if refusal is not None:
+                return refusal
+        if inputs.get("print_freq") == 0:
+            return "Input 'print_freq' is 0; use -1 for one report at the end, or 1 or more"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -64,7 +89,7 @@ class SeqkitWatchNode(SeqkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('sequence',):
+                if name in ('sequence', 'img'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -79,6 +104,8 @@ class SeqkitWatchNode(SeqkitBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
-        command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
+        command.extend(['--quiet'])
+        if inputs.get('img'):
+            command.extend(['--img', str(output_dir / str(inputs['img']))])
         command.append(str(inputs.get('sequence', "")))
         return command

@@ -1,24 +1,8 @@
 import { renderHook, act } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiPost, apiRequest } from '../api/client';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import type { Workflow } from '../types';
-
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
 
 vi.mock('../api/client', () => ({
   apiPost: vi.fn(),
@@ -35,114 +19,27 @@ beforeEach(() => {
   loggingMock.logError.mockReset();
 });
 
-describe('useWorkflow importWorkflow', () => {
-  beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
-    vi.mocked(apiPost).mockReset();
-  });
-
-  it('posts external workflow imports using the backend request contract', async () => {
-    const importedWorkflow = {
-      version: '2.0',
-      app: 'bionodulo',
-      name: 'Imported Nextflow Workflow',
-      description: '',
-      nodes: [],
-      edges: [],
-      groups: [],
-      outputs: {},
-    } as Workflow;
-    const nextflow = 'process fastqc { script: "fastqc reads.fastq" }';
-    vi.mocked(apiPost).mockResolvedValueOnce({ workflow: importedWorkflow });
-    const { result } = renderHook(() => useWorkflow());
-
-    let imported: Workflow | null = null;
-    await act(async () => {
-      imported = await result.current.importWorkflow(nextflow, 'nextflow');
-    });
-
-    expect(apiPost).toHaveBeenCalledWith('/workflow/import', {
-      source: 'nextflow',
-      content: nextflow,
-    });
-    expect(imported).toBe(importedWorkflow);
-  });
-
-  it('logs backend import failures before falling back to local JSON parsing', async () => {
-    const fallbackWorkflow = {
-      version: '2.0',
-      app: 'bionodulo',
-      name: 'Fallback JSON Workflow',
-      description: '',
-      nodes: [],
-      edges: [],
-      groups: [],
-      outputs: {},
-    } as Workflow;
-    const importError = new Error('converter unavailable');
-    vi.mocked(apiPost).mockRejectedValueOnce(importError);
-    const { result } = renderHook(() => useWorkflow());
-
-    let imported: Workflow | null = null;
-    await act(async () => {
-      imported = await result.current.importWorkflow(JSON.stringify(fallbackWorkflow), 'nextflow');
-    });
-
-    expect(imported?.name).toBe('Fallback JSON Workflow');
-    expect(loggingMock.logError).toHaveBeenCalledWith('workflow.import', importError);
-  });
-
-  it.each(['backend', 'json fallback'])('normalizes known input aliases during %s import without mutating the response', async path => {
-    const imported = {
-      version: '2.0', app: 'bionodulo', name: 'Legacy alignment', description: '',
-      nodes: [{ id: 'source', type: 'input_file', position: [0, 0], params: {} },
-        { id: 'sort', type: 'samtools_sort', position: [300, 0], params: {} }],
-      edges: [{ id: 'wire', from: { node: 'source', output: 'file' }, to: { node: 'sort', input: 'bam' } }],
-      groups: [], outputs: {},
-    } as Workflow;
-    if (path === 'backend') vi.mocked(apiPost).mockResolvedValueOnce({ workflow: imported });
-    else vi.mocked(apiPost).mockRejectedValueOnce(new Error('offline'));
-    const { result } = renderHook(() => useWorkflow());
-    let normalized: Workflow | null = null;
-    await act(async () => { normalized = await result.current.importWorkflow(JSON.stringify(imported), 'json'); });
-    expect(normalized!.edges).toEqual([{ ...imported.edges[0], to: { node: 'sort', input: 'alignment' } }]);
-    expect(imported.edges[0].to.input).toBe('bam');
-  });
-});
-
 describe('useWorkflow normalization', () => {
-  beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
-  });
-
   it('uses the active locale for newly-created empty workflow names', async () => {
     const { setLanguage } = await import('../i18n');
     await setLanguage('es');
 
     const { result } = renderHook(() => useWorkflow());
 
-    expect(result.current.activeWorkflow.name).toBe('Sin titulo');
+    expect(result.current.activeWorkflow.name).toBe('Sin título');
     expect(result.current.activeWorkflow.name).not.toBe('Untitled');
 
     act(() => {
       result.current.addTab();
     });
 
-    expect(result.current.activeWorkflow.name).toBe('Sin titulo');
-    expect(result.current.workflows.map(workflow => workflow.name)).toEqual(['Sin titulo', 'Sin titulo']);
+    // Numbered, so that two new tabs can be told apart in the strip and in Recently closed.
+    expect(result.current.activeWorkflow.name).toBe('Sin título (2)');
+    expect(result.current.workflows.map(workflow => workflow.name)).toEqual(['Sin título', 'Sin título (2)']);
   });
 
   it('normalizes legacy persisted workflows to an empty workflow parameter array', () => {
-    storage.set('bionodulo.local.workflows', JSON.stringify({
+    localStorage.setItem('bionodulo.local.workflows', JSON.stringify({
       workflows: [{
         id: 'legacy-wf',
         version: '2.0',
@@ -151,7 +48,6 @@ describe('useWorkflow normalization', () => {
         description: '',
         nodes: [],
         edges: [],
-        groups: [],
         outputs: {},
       }],
       activeIndex: 0,
@@ -163,46 +59,9 @@ describe('useWorkflow normalization', () => {
   });
 });
 
-describe('useWorkflow exportWorkflow', () => {
-  beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
-    vi.mocked(apiPost).mockReset();
-  });
-
-  it('rejects failed external workflow exports instead of returning mislabeled JSON', async () => {
-    const workflow = {
-      version: '2.0',
-      app: 'bionodulo',
-      name: 'QC workflow',
-      description: '',
-      nodes: [],
-      edges: [],
-      groups: [],
-      outputs: {},
-    } as Workflow;
-    vi.mocked(apiPost).mockRejectedValueOnce(new Error('converter unavailable'));
-    const { result } = renderHook(() => useWorkflow());
-
-    await expect(result.current.exportWorkflow(workflow, 'snakemake')).rejects.toThrow('converter unavailable');
-
-    expect(apiPost).toHaveBeenCalledWith('/workflow/export', {
-      workflow,
-      format: 'snakemake',
-    });
-  });
-});
-
 describe('useWorkflow resolve', () => {
   beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
     vi.mocked(apiPost).mockReset();
-  });
-
-  afterEach(() => {
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('logs swallowed manager resolve failures with a stable scope', async () => {
@@ -214,7 +73,6 @@ describe('useWorkflow resolve', () => {
       description: '',
       nodes: [],
       edges: [],
-      groups: [],
       outputs: {},
     } as Workflow;
     const resolveError = new Error('resolve unavailable');
@@ -235,16 +93,7 @@ describe('useWorkflow resolve', () => {
 
 describe('useWorkflow submitRun', () => {
   beforeEach(() => {
-    storage.clear();
-    vi.stubGlobal('localStorage', localStorageStub);
     vi.mocked(apiRequest).mockReset();
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
   });
 
   it('posts runtime workflow parameter overrides to the run API', async () => {
@@ -256,7 +105,6 @@ describe('useWorkflow submitRun', () => {
       description: '',
       nodes: [],
       edges: [],
-      groups: [],
       outputs: {},
       parameters: [
         { name: 'sample_id', type: 'STRING', required: true },
@@ -301,7 +149,6 @@ describe('useWorkflow submitRun', () => {
       description: '',
       nodes: [],
       edges: [],
-      groups: [],
       outputs: {},
       parameters: [
         { name: 'sample_id', type: 'STRING', required: true },
@@ -367,13 +214,12 @@ describe('useWorkflow submitRun', () => {
       description: '',
       nodes: [],
       edges: [],
-      groups: [],
       outputs: {},
     } as Workflow;
     vi.mocked(apiRequest).mockResolvedValueOnce(new Response(JSON.stringify({
       run_id: 'run-empty-name',
       status: 'pending',
-      workflow_name: 'Sin titulo',
+      workflow_name: 'Sin título',
       node_statuses: [],
       node_outputs: {},
       execution_plan: [],
@@ -391,7 +237,7 @@ describe('useWorkflow submitRun', () => {
       json: expect.objectContaining({
         workflow,
         workflow_id: 'wf-empty-name',
-        name: 'Sin titulo',
+        name: 'Sin título',
       }),
     });
   });

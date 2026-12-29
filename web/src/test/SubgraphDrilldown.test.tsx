@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useState, type RefObject } from 'react';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { WorkflowEdge, WorkflowNode } from '../types';
 import WorkflowCanvas from '../components/canvas/WorkflowCanvas';
+import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
+import { installTestCommands } from './helpers/commands';
 import { resetSubgraphNavAtom } from '../state/subgraphNav';
 import { getDefaultStore } from 'jotai';
 
@@ -35,7 +37,6 @@ function makeWorkflow() {
         edges: [
           { id: 'e-xy', from: { node: 'innerX', output: 'result' }, to: { node: 'innerY', input: 'data' } },
         ],
-        groups: [],
         outputs: {},
       },
       input_ports: [{ name: 'in__innerX__data', type: 'ANY', innerNodeId: 'innerX', innerSlot: 'data' }],
@@ -53,10 +54,11 @@ function makeWorkflow() {
   return { nodes, edges };
 }
 
-function CanvasHarness() {
+function CanvasHarness({ canvasRef }: { canvasRef: RefObject<WorkflowCanvasRef | null> }) {
   const [wf, setWf] = useState(makeWorkflow);
   return (
     <WorkflowCanvas
+      ref={canvasRef}
       nodes={wf.nodes}
       edges={wf.edges}
       objectInfo={{}}
@@ -65,8 +67,6 @@ function CanvasHarness() {
       onNodesChange={(nodes) => setWf(prev => ({ ...prev, nodes }))}
       onEdgesChange={(edges) => setWf(prev => ({ ...prev, edges }))}
       onPushHistory={() => {}}
-      onUndo={() => {}}
-      onRedo={() => {}}
       snapToGrid={false}
       showMinimap={false}
     />
@@ -79,16 +79,23 @@ describe('subgraph drill-down (canvas)', () => {
   });
 
   it('renders subgraph ports from params, enters on double-click, shows inner graph + IO panels, exits on Esc', async () => {
-    render(<CanvasHarness />);
+    // Escape is a command acting on the canvas the shell publishes.
+    const canvasRef: RefObject<WorkflowCanvasRef | null> = { current: null };
+    const commands = installTestCommands({ get canvas() { return canvasRef.current; } });
+    onTestFinished(commands.dispose);
+    render(<CanvasHarness canvasRef={canvasRef} />);
 
-    // Parent view: the subgraph node's handles come from its port entries.
+    // Parent view: the subgraph node's handles come from its port entries,
+    // named after the inner ports they lead to, not by their stored names.
     const subNode = await screen.findByText('My Sub');
     expect(subNode).toBeInTheDocument();
-    expect(screen.getByText('in__innerX__data')).toBeInTheDocument();
-    expect(screen.getByText('out__innerY__result')).toBeInTheDocument();
+    const subgraph = subNode.closest('.bio-node')!;
+    expect([...subgraph.querySelectorAll('.bio-node-port-label')].map(label => label.textContent)).toEqual(['Data', 'Result']);
+    expect(screen.queryByText('in__innerX__data')).toBeNull();
 
-    // Double-click the subgraph node body to enter it.
-    fireEvent.doubleClick(subNode);
+    // Double-click the subgraph node body to enter it (a double-click on the
+    // title renames it instead).
+    fireEvent.doubleClick(subNode.closest('.bio-node')!);
 
     // Breadcrumb shows the path; IO panels and inner nodes render.
     await screen.findByText('Root Workflow');

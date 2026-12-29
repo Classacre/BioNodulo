@@ -8,15 +8,15 @@ option_list <- list(
     make_option(c("--phyloseq"), action = "store", dest = "phyloseq", help = "File containing a phyloseq object"),
     make_option(c("--formula"), action = "store", dest = "formula", help = "Formula"),
     make_option(c("--p_adj_method"), action = "store", dest = "p_adj_method", help = "Method to adjust p-values"),
-    make_option(c("--zero_cut"), action = "store", dest = "zero_cut", type = "double", help = "Minimum taxa prevalence"),
+    make_option(c("--zero_cut"), action = "store", dest = "zero_cut", type = "double", help = "Taxa with this fraction of zeros or more are dropped"),
     make_option(c("--lib_cut"), action = "store", dest = "lib_cut", type = "integer", help = "Thrshold for filtering samples based on library sizes"),
     make_option(c("--group"), action = "store", dest = "group", help = "Name of the group variable in the metadata"),
     make_option(c("--struc_zero"), action = "store", dest = "struc_zero", help = "Detect structural zeros based on group"),
     make_option(c("--neg_lb"), action = "store", dest = "neg_lb", help = "Classify a taxon as a structural zero using its asymptotic lower bound"),
     make_option(c("--tol"), action = "store", dest = "tol", type = "double", help = "Iteration convergence tolerance for the E-M algorithm"),
-    make_option(c("--max_iter"), action = "store", dest = "max_iter", help = "Maximum number of iterations for the E-M algorithm"),
+    make_option(c("--max_iter"), action = "store", dest = "max_iter", type = "integer", help = "Maximum number of iterations for the E-M algorithm"),
     make_option(c("--conserve"), action = "store", dest = "conserve", help = "Use a conservative variance estimator for the test statistic"),
-    make_option(c("--alpha"), action = "store", dest = "alpha", help = "Level of significance"),
+    make_option(c("--alpha"), action = "store", dest = "alpha", type = "double", help = "Level of significance"),
     make_option(c("--global"), action = "store", dest = "global", help = "Perform global test"),
     make_option(c("--output_dir"), action = "store", dest = "output_dir", help = "Output directory")
 )
@@ -49,6 +49,9 @@ neg_lb <- get_boolean_value(opt$neg_lb)
 conserve <- get_boolean_value(opt$conserve)
 global <- get_boolean_value(opt$global)
 
+# ancombc takes any text as the name of a metadata column; no group is NULL.
+group <- if (is.null(opt$group) || opt$group == "") NULL else opt$group
+
 # Construct a phyloseq object.
 phyloseq_obj <- readRDS(opt$phyloseq)
 
@@ -59,7 +62,7 @@ ancombc_obj <- ancombc(
     p_adj_method = opt$p_adj_method,
     zero_cut = opt$zero_cut,
     lib_cut = opt$lib_cut,
-    group = opt$group,
+    group = group,
     struc_zero = struc_zero,
     neg_lb = neg_lb,
     tol = opt$tol,
@@ -74,7 +77,7 @@ res <- ancombc_obj$res
 # Write the outputs.
 write_data_frame(opt$output_dir, "feature_table.tabular", ancombc_obj$feature_table)
 write_data_frame(opt$output_dir, "zero_ind.tabular", ancombc_obj$zero_ind)
-write.csv2(ancombc_obj$samp_frac, file = get_file_path(opt$output_dir, "samp_frac.tabular"), row.names = FALSE, col.names = FALSE, sep = "\t")
+write_data_frame(opt$output_dir, "samp_frac.tabular", data.frame(samp_frac = ancombc_obj$samp_frac, row.names = colnames(ancombc_obj$feature_table)))
 write_data_frame(opt$output_dir, "resid.tabular", ancombc_obj$resid)
 write(ancombc_obj$delta_em, file = get_file_path(opt$output_dir, "delta_em.tabular"))
 write(ancombc_obj$delta_wls, file = get_file_path(opt$output_dir, "delta_wls.tabular"))

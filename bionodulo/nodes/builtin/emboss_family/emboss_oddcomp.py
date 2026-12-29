@@ -47,7 +47,7 @@ class EmbossOddcompNode(EmbossBase):
                 'infile': ("FILE", {"description": 'Program compseq output file'}),
             },
             "optional": {
-                "fullwindow": ('STRING', {'default': 'N', 'description': 'Set window size to length of current protein'}),
+                "fullwindow": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Set window size to length of current protein'}),
                 "window": ('INT', {'min': 10, 'default': 30, 'description': 'Window size to consider (e.g. 30 aa)'}),
                 "ignorebz": ('BOOLEAN', {'default': True, 'description': "Ignore the amino acids B and Z and just count them as 'Other'"}),
             },
@@ -59,8 +59,10 @@ class EmbossOddcompNode(EmbossBase):
         command = ['oddcomp']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

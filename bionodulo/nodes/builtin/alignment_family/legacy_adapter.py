@@ -17,7 +17,13 @@ def path_value(value: Any) -> str | None:
 
 
 def path_list(value: Any, *, mapping_keys: tuple[str, ...] = ()) -> list[str]:
-    """Normalize one path, an ordered collection, or a paired mapping."""
+    """Normalize one path, an ordered collection, or a paired mapping.
+
+    A single item that is itself a collection of exactly one path counts as that
+    path, because a FASTQ port hands one file over as a list of one. One level
+    only: an empty collection and a collection of two or more still give nothing,
+    so a caller that expects one file per side keeps refusing the rest.
+    """
     if isinstance(value, dict):
         values = [value.get(key) for key in mapping_keys]
     elif isinstance(value, (str, os.PathLike)):
@@ -29,6 +35,8 @@ def path_list(value: Any, *, mapping_keys: tuple[str, ...] = ()) -> list[str]:
 
     paths: list[str] = []
     for item in values:
+        if isinstance(item, (list, tuple)) and len(item) == 1:
+            item = item[0]
         path = path_value(item)
         if path is None:
             return []

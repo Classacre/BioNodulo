@@ -36,6 +36,7 @@ class CodonOptimizerNode(CodonDesignNode):
     """Recode one CDS with deterministic synonymous codon choices."""
 
     NODE_ID = "codon_optimizer"
+    CACHE_VERSION = "1.1.0-ccds"
     DISPLAY_NAME = "Codon Optimizer"
     DESCRIPTION = (
         "Deterministically recode a CDS using synonymous codons under uniform, CAI-maximizing, "
@@ -57,11 +58,11 @@ class CodonOptimizerNode(CodonDesignNode):
     RETURN_NAMES = ("optimized_cds", "metrics")
     OUTPUT_FILENAMES = ("optimized_cds.fasta", "metrics.json")
     DOCUMENTATION_URL = "https://www.nature.com/articles/s41586-023-06127-z"
-    CITATION_DOIS = ["10.1038/s41586-023-06127-z", "10.1093/nar/28.1.292"]
-    CITATION_URLS = ["https://doi.org/10.1038/s41586-023-06127-z", "https://doi.org/10.1093/nar/28.1.292"]
+    CITATION_DOIS = ["10.1038/s41586-023-06127-z", "10.1093/nar/gkx1031"]
+    CITATION_URLS = ["https://doi.org/10.1038/s41586-023-06127-z", "https://doi.org/10.1093/nar/gkx1031"]
     CITATION_TEXT = (
-        "Algorithm for optimized mRNA design improves stability and immunogenicity; codon usage "
-        "tabulated from international DNA sequence databases."
+        "Algorithm for optimized mRNA design improves stability and immunogenicity; the Consensus "
+        "coding sequence (CCDS) database, from which the usage table is counted."
     )
 
     @classmethod

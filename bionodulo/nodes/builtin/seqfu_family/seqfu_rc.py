@@ -1,4 +1,4 @@
-"""``seqfu rc``: Print the reverse complementary of sequences in files or sequences.
+"""``seqfu rc``: Reverse complement the sequences of a FASTA or FASTQ file.
 
 Generated from the tool's own --help output in the pinned seqfu seqfu 1.28.0 image.
 Help page SHA-256: 32b59df8cc6d46ac66c0c6e6167e23e5d9640e95cb6161e3690d2c3e8cf9eaa1
@@ -15,12 +15,12 @@ from .adapter import SeqfuBase
 
 
 class SeqfuRcNode(SeqfuBase):
-    """Print the reverse complementary of sequences in files or sequences"""
+    """Reverse complement the sequences of a FASTA or FASTQ file"""
 
     NODE_ID = 'seqfu_rc'
     DISPLAY_NAME = 'seqfu rc'
     SUBCOMMAND = 'rc'
-    DESCRIPTION = 'Print the reverse complementary of sequences in files or sequences'
+    DESCRIPTION = 'Reverse complement the sequences of a FASTA or FASTQ file'
     SEARCH_ALIASES = ['seqfu', 'rc']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -38,7 +38,7 @@ class SeqfuRcNode(SeqfuBase):
 
             },
             "optional": {
-                "seq_name": ('STRING', {'description': 'Sequence name if coming as string', 'default': 'dna'}),
+                "seq_name": ('STRING', {'description': 'Sequence name if coming as string. No effect: it names only sequences given as text, and this node reads a file.', 'default': 'dna'}),
                 "only_rev": ('BOOLEAN', {'description': 'Reverse, do not complement', 'default': False}),
                 "strip_comments": ('BOOLEAN', {'description': 'Remove sequence comments', 'default': False}),
             },
@@ -53,7 +53,7 @@ class SeqfuRcNode(SeqfuBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'seq_name'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):

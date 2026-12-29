@@ -47,7 +47,7 @@ class EmbossPrettyseqNode(EmbossBase):
             },
             "optional": {
                 "range": ('STRING', {'description': 'Range(s) to translate'}),
-                "table": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6', '9', '10', '11', '12', '13', '14', '15', '16', '21', '22', '23'], 'default': '0', 'description': 'Genetic code to use'}),
+                "table": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6', '9', '10', '11', '12', '13', '14', '15', '16', '21', '22', '23'], 'option_labels': {'0': 'Standard', '1': 'Standard (with alternative initiation codons)', '2': 'Vertebrate Mitochondrial', '3': 'Yeast Mitochondrial', '4': 'Mold, Protozoan, Coelenterate Mitochondrial and Mycoplasma/Spiroplasma', '5': 'Invertebrate Mitochondrial', '6': 'Ciliate Macronuclear and Dasycladacean', '9': 'Echinoderm Mitochondrial', '10': 'Euplotid Nuclear', '11': 'Bacterial', '12': 'Alternative Yeast Nuclear', '13': 'Ascidian Mitochondrial', '14': 'Flatworm Mitochondrial', '15': 'Blepharisma Macronuclear', '16': 'Chlorophycean Mitochondrial', '21': 'Trematode Mitochondrial', '22': 'Scenedesmus obliquus', '23': 'Thraustochytrium Mitochondrial'}, 'default': '0', 'description': 'Genetic code to use. Values: 0 = Standard, 1 = Standard (with alternative initiation codons), 2 = Vertebrate Mitochondrial, 3 = Yeast Mitochondrial, ... NCBI Taxonomy names the code of every organism (11 for most bacteria); a wrong one gives a wrong translation without an error'}),
                 "ruler": ('BOOLEAN', {'default': True, 'description': 'Add a ruler'}),
                 "plabel": ('BOOLEAN', {'default': True, 'description': 'Number translations'}),
                 "nlabel": ('BOOLEAN', {'default': True, 'description': 'Number DNA sequence'}),
@@ -61,8 +61,10 @@ class EmbossPrettyseqNode(EmbossBase):
         command = ['prettyseq']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

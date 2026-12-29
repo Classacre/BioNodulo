@@ -8,11 +8,14 @@
 // LRU is bounded at 50 entries; rendering is cheap but we don't want to keep
 // every template card's data URL alive forever.
 
-import type { Workflow } from '../types';
-import { renderWorkflowThumbnailPng } from '../utils/workflowThumbnail';
+import type { ObjectInfo, Workflow } from '../types';
+import { renderWorkflowThumbnailPng } from '../utils/workflowPicture';
 import { embedWorkflowInPngDataUrl } from '../utils/pngMetadata';
 
 const MAX_ENTRIES = 50;
+
+/** How large the gallery's largest thumbnail (104 x 118 px, covered) shows the 640 x 400 picture: too small for rows but on a picture of a node or two. */
+export const TEMPLATE_CARD_SHOWN_SCALE = 118 / 400;
 
 interface CachedThumb {
   /** PNG data URL with the workflow JSON embedded as a tEXt chunk. */
@@ -39,16 +42,19 @@ function touch(key: string, value: CachedThumb): void {
   }
 }
 
-/** Render + embed once per (templateId, workflow) pair; subsequent calls hit
- *  the LRU. Returns `null` if rendering fails. */
+/** Render + embed once per (templateId, workflow) pair, and once more when the
+ *  node catalogue (which colours and sizes the nodes) has arrived; subsequent
+ *  calls hit the LRU. Returns `null` if rendering fails. */
 export async function getOrRenderTemplateThumbnail(
   templateId: string,
   workflow: Workflow,
+  objectInfo?: ObjectInfo,
 ): Promise<{ dataUrl: string; objectUrl: string } | null> {
-  const cached = cache.get(templateId);
+  const key = objectInfo ? templateId : `${templateId} (without catalogue)`;
+  const cached = cache.get(key);
   if (cached) {
-    cache.delete(templateId);
-    cache.set(templateId, cached);
+    cache.delete(key);
+    cache.set(key, cached);
     if (!cached.objectUrl) {
       try {
         const blob = embedWorkflowInPngDataUrl(cached.dataUrl, workflow);
@@ -62,13 +68,13 @@ export async function getOrRenderTemplateThumbnail(
 
   // Cache miss: de-dupe concurrent renders for the same templateId so racing
   // callers share one render + one Blob URL (see `inflight` above).
-  const existing = inflight.get(templateId);
+  const existing = inflight.get(key);
   if (existing) return existing;
 
   const pending = (async () => {
     let dataUrl: string;
     try {
-      dataUrl = await renderWorkflowThumbnailPng(workflow);
+      dataUrl = await renderWorkflowThumbnailPng(workflow, { objectInfo, shownScale: TEMPLATE_CARD_SHOWN_SCALE });
     } catch {
       return null;
     }
@@ -80,18 +86,12 @@ export async function getOrRenderTemplateThumbnail(
       // Embedding failed; the rendered PNG without metadata is still usable as
       // a visual thumbnail.
     }
-    touch(templateId, { dataUrl, objectUrl });
+    touch(key, { dataUrl, objectUrl });
     return { dataUrl, objectUrl };
   })().finally(() => {
-    inflight.delete(templateId);
+    inflight.delete(key);
   });
 
-  inflight.set(templateId, pending);
+  inflight.set(key, pending);
   return pending;
-}
-
-/** Clear the cache (used by tests). */
-export function clearTemplateThumbnailCache(): void {
-  cache.forEach(entry => { if (entry.objectUrl) URL.revokeObjectURL(entry.objectUrl); });
-  cache.clear();
 }

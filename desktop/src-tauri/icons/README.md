@@ -1,12 +1,8 @@
 # App icons
 
-electron-builder expects these icon files here at package time:
-
-- `icon.icns` — macOS (1024×1024 source)
-- `icon.ico` — Windows (multi-resolution: 16–256px)
-- `icon.png` — Linux (512×512); electron-builder reads `assets/icons/` for the
-  Linux target and auto-generates the icon set.
-
-These binaries are not committed. Generate them from the brand source SVG with
-`electron-icon-builder` (or any icon toolchain) before a signed release build.
-Builds will still run for unsigned/dev artifacts using Electron's default icon.
+Generated from `desktop/assets/icons/icon.png` (1024x1024) with
+`npm run tauri -- icon assets/icons/icon.png`, run in `desktop/`, and committed.
+The bundle uses the five files listed under `bundle.icon` in `tauri.conf.json`;
+`icon.png` is kept as the full-size output. The command also writes Android,
+iOS and Windows Store sets (`android/`, `ios/`, `Square*Logo.png`,
+`StoreLogo.png`, `64x64.png`): delete them, no target here uses them.

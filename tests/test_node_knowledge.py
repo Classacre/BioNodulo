@@ -8,6 +8,7 @@ import pytest
 
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.knowledge import validate_knowledge
+from bionodulo.nodes.node_info import node_info
 from bionodulo.nodes.registry import NodeRegistry
 
 
@@ -43,10 +44,10 @@ class KnowledgeNode(BaseNode):
         return ()
 
 
-def test_knowledge_round_trips_through_node_metadata_and_registry_object_info() -> None:
+def test_knowledge_round_trips_through_node_info_and_registry_object_info() -> None:
     registry = NodeRegistry.create_isolated()
     registry.register(KnowledgeNode)
-    direct = KnowledgeNode.metadata()
+    direct = node_info(KnowledgeNode)
     listed = registry.object_info()[KnowledgeNode.NODE_ID]
     single = registry.object_info(KnowledgeNode.NODE_ID)
 
@@ -69,7 +70,7 @@ def test_absent_knowledge_does_not_change_existing_node_metadata() -> None:
 
     registry = NodeRegistry.create_isolated()
     registry.register(PlainNode)
-    assert "knowledge" not in PlainNode.metadata()
+    assert "knowledge" not in node_info(PlainNode)
     assert "knowledge" not in registry.object_info(PlainNode.NODE_ID)
 
 

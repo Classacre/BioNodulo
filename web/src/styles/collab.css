@@ -1,0 +1,402 @@
+/* Collaboration: remote cursors and selections, comment pins and threads on
+   the canvas, the top bar's collaboration menu, version history and the
+   session sign-in dialog. */
+
+/* Multiplayer cursors — positioned in flow coords via <ViewportPortal>, so the
+   translate() is world position and they pan/zoom with the graph. Above every
+   node, also one React Flow lifts while it is selected (z-index 1000 and up). */
+.collab-cursor {
+  position: absolute;
+  top: 0; left: 0;
+  pointer-events: none;
+  z-index: 2000;
+  display: flex; align-items: flex-start; gap: 2px;
+  will-change: transform;
+}
+.collab-cursor-arrow { display: block; }
+.collab-cursor-arrow path { fill: var(--collab-user-color); stroke: var(--surface); stroke-width: 1; }
+.collab-cursor-label {
+  margin-top: 12px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: var(--collab-user-color);
+  color: var(--collab-user-ink);
+  font-size: 10px; font-weight: 600; white-space: nowrap;
+  box-shadow: var(--shadow);
+}
+
+/* Remote collaborator's node selection outline (flow coords). */
+.collab-selection-ring {
+  position: absolute;
+  top: 0; left: 0;
+  pointer-events: none;
+  border: 2px solid var(--collab-sel-color, #6366f1);
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--collab-sel-color, #6366f1) 40%, transparent);
+  z-index: 5;
+}
+
+/* On-node comment pin (flow coords): an opaque coloured circle with the comment
+   count — amber while any comment is open, green once the thread is resolved.
+   Centred on the node's top-right corner. */
+/* Anchor sits exactly on the node's top-right corner and only positions; the
+   badge inside does the offsetting and the animating. Splitting them is what
+   lets the pin bounce without its keyframes overwriting the placement. */
+.collab-comment-anchor {
+  position: absolute;
+  top: 0; left: 0;
+  z-index: 7;
+  pointer-events: none;
+}
+
+.collab-comment-pin {
+  /* Float clear of the node rather than sitting on it: up and out from the
+     corner, so it reads as attached to the node without covering its header. */
+  position: absolute;
+  bottom: 10px;
+  left: -14px;
+  transform-origin: center;
+  min-width: 28px; height: 28px;
+  padding: 0 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 2px solid var(--surface);
+  border-radius: 999px;
+  /* Dark in every theme: the amber and the green are the same in each. */
+  color: #09201e;
+  font-size: 13px; font-weight: 800; line-height: 1; cursor: pointer;
+  /* A wider, softer shadow sells "hovering above" rather than "stuck on". */
+  box-shadow: 0 3px 10px rgba(0,0,0,0.45);
+  /* .react-flow__viewport is pointer-events:none — opt interactive overlays back in. */
+  pointer-events: all;
+}
+.collab-comment-pin.open { background: #f59e0b; }
+.collab-comment-pin.resolved { background: #22c55e; }
+/* Comments on steps inside a subgraph: hollow, so it reads as "in here", and
+   beside the subgraph's own pin when it has one. */
+.collab-comment-pin.inside { background: var(--surface); color: var(--text); border: 2px dashed #f59e0b; }
+.collab-comment-pin.inside.is-second { left: 20px; }
+.collab-comment-anchor.is-beside .collab-comment-pin { bottom: auto; top: 6px; left: 8px; }
+.collab-comment-anchor.is-beside .collab-comment-pin.is-second { top: 40px; }
+
+/* Unread: bounce until the thread is opened. Motion is the only thing that
+   reliably catches the eye on a canvas the user is panning around. */
+@keyframes collab-comment-bounce {
+  0%, 55%, 100% { transform: translateY(0); }
+  25%           { transform: translateY(-7px); }
+  40%           { transform: translateY(-3px); }
+}
+.collab-comment-pin.unread {
+  animation: collab-comment-bounce 1.4s ease-in-out infinite;
+  box-shadow: 0 3px 12px rgba(0,0,0,0.5), 0 0 0 3px rgba(239, 68, 68, 0.35);
+}
+
+/* Respect a user who has asked the OS for less motion: keep the ring, drop the
+   movement. */
+@media (prefers-reduced-motion: reduce) {
+  .collab-comment-pin.unread { animation: none; }
+}
+
+/* Drawn on the screen beside its node; NodeComments sets its place, width and
+   greatest height, and the thread scrolls inside it. */
+.collab-comment-popover {
+  position: fixed;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0,0,0,0.28);
+  z-index: 8;
+  display: flex; flex-direction: column;
+  font-size: 12px; color: var(--text);
+  pointer-events: all;
+}
+.collab-comment-popover-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 10px; border-bottom: 1px solid var(--border); font-weight: 600;
+}
+.collab-comment-popover-head button { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 12px; }
+.collab-comment-head-actions { display: inline-flex; align-items: center; gap: 6px; }
+.collab-comment-head-actions button { font-size: 11px; font-weight: 500; padding: 1px 4px; border-radius: 4px; }
+.collab-comment-head-actions button:hover { background: var(--surface-2, var(--border)); color: var(--text); }
+.collab-comment-thread { flex: 1 1 auto; min-height: 0; max-height: 240px; overflow-y: auto; padding: 6px 10px; display: flex; flex-direction: column; gap: 8px; }
+.collab-comment-empty { color: var(--muted); margin: 4px 0; }
+.collab-comment.resolved { opacity: 0.55; }
+.collab-comment-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.collab-comment-author { font-weight: 600; }
+.collab-comment-actions { display: inline-flex; gap: 2px; }
+.collab-comment-actions button { background: none; border: none; cursor: pointer; font-size: 11px; color: var(--muted); padding: 1px 3px; border-radius: 4px; }
+.collab-comment-actions button.danger:hover { color: #ef4444; }
+.collab-comment-body { white-space: pre-wrap; word-break: break-word; margin-top: 2px; }
+.collab-comment-reply { margin: 4px 0 0 10px; padding-left: 8px; border-left: 2px solid var(--border); }
+.collab-comment-compose { display: flex; gap: 4px; padding: 6px 10px; border-top: 1px solid var(--border); }
+.collab-comment-compose input { flex: 1 1 auto; min-width: 0; height: 24px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12px; }
+.collab-comment-compose button { flex: 0 0 auto; padding: 2px 10px; border: none; border-radius: 6px; background: var(--accent); color: var(--accent-contrast); font-size: 12px; cursor: pointer; }
+
+/* The collaboration button of the top bar and its menu. The state of the
+   session (data-tone) gives the dot its colour and the button a tint of it;
+   the words stay in the text colour. */
+.collab-badge, .collab-menu-status { --collab-state: var(--muted); }
+:is(.collab-badge, .collab-menu-status)[data-tone="accent"],
+:is(.collab-badge, .collab-menu-status)[data-tone="progress"] { --collab-state: var(--accent); }
+:is(.collab-badge, .collab-menu-status)[data-tone="warning"] { --collab-state: var(--warning); }
+:is(.collab-badge, .collab-menu-status)[data-tone="live"] { --collab-state: var(--success); }
+:is(.collab-badge, .collab-menu-status)[data-tone="error"] { --collab-state: var(--danger); }
+.btn.collab-badge {
+  display: flex; align-items: center; gap: 6px; color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--collab-state) 25%, transparent);
+  background: color-mix(in srgb, var(--collab-state) 6%, var(--surface));
+}
+.btn.collab-badge:hover { background: color-mix(in srgb, var(--collab-state) 12%, var(--surface)); }
+.collab-badge-dot {
+  display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--collab-state);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--collab-state) 19%, transparent);
+}
+.collab-badge-dot.is-pulsing { animation: pulse 1.5s infinite; }
+.collab-badge-label { font-size: 11px; font-weight: 600; }
+.collab-badge-credits {
+  padding: 1px 6px; border-radius: 8px; font-size: 10px; font-weight: 700;
+  background: color-mix(in srgb, var(--collab-state) 13%, transparent);
+}
+/* The menu never leaves the window: in a short one it scrolls. */
+.collab-menu { width: 270px; max-height: calc(100vh - 8px); overflow-y: auto; }
+.collab-menu-status { padding: 4px 9px 2px; }
+.collab-menu-status-line { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; }
+.collab-menu-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--collab-state); }
+.collab-menu-note { padding: 4px 9px 6px; color: var(--muted); font-size: 11px; line-height: 1.4; white-space: normal; }
+.collab-menu-status .collab-menu-note { padding: 4px 0 2px; }
+/* The room's address on one line, cut in its middle part; the whole address is its tooltip. */
+.collab-menu-link {
+  padding: 4px 9px; color: var(--muted); font-size: 10px; user-select: text;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* The people in the session, inside the menu: as tall as its rows, and at
+   most what leaves the rest of the menu on screen, but never less than two
+   rows, so a second person is never cut in half. */
+.collab-user-list {
+  display: flex; flex-direction: column; gap: 2px;
+  margin: 2px 6px 4px; padding: 4px;
+  border-radius: 8px; background: var(--surface-2);
+  max-height: max(104px, min(360px, calc(100vh - 450px)));
+  overflow-y: auto;
+}
+.collab-user-list-empty { padding: 6px; color: var(--muted); font-size: 12px; }
+.collab-user-list-error { padding: 4px 6px; color: var(--danger); font-size: 11px; }
+.collab-user { display: flex; flex-direction: column; border-radius: 7px; }
+.collab-user.is-here { background: var(--surface); }
+/* A person is a row of the menu (a menu item): the arrow keys reach it. */
+.collab-user-row {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 6px;
+  border: 0; border-radius: 7px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: default;
+}
+.collab-user-row[aria-haspopup] { cursor: pointer; }
+.collab-user-row[aria-haspopup]:hover { background: var(--surface); }
+.collab-user-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.collab-user-manage { display: inline-flex; flex: 0 0 auto; color: var(--muted); }
+.collab-user-avatar {
+  flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--collab-user-color, var(--muted));
+  color: var(--accent-contrast); font-size: 10px; font-weight: 700;
+}
+.collab-user-text { display: block; flex: 1 1 auto; min-width: 0; }
+.collab-user-name-line { display: flex; align-items: center; gap: 5px; }
+.collab-user-name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.collab-user-role {
+  flex: 0 0 auto; padding: 1px 6px; border-radius: 10px; font-size: 10px; font-weight: 700;
+  background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text-2);
+}
+.collab-user-where { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.collab-user-access { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 6px 6px 42px; }
+.collab-user-access .is-danger { color: var(--danger); }
+
+/* The versions (ux/versions.css), their comparison and the audit log: lists that fill their dialog edge to edge. */
+.collab-sheet > .modal-subheader { display: flex; justify-content: flex-end; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+.collab-sheet > .modal-body { padding: 0; display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+/* The two sheets sit where the docks sit, under the top bar and the tabs,
+   with the head and close button of a dock. */
+.modal-placement-side > .modal-content.collab-sheet {
+  margin-top: var(--shell-chrome-top);
+  height: calc(100% - var(--shell-chrome-top));
+  border-left: 1px solid var(--border);
+}
+.collab-sheet > .modal-header { padding: 12px 10px 10px 14px; }
+.collab-sheet .modal-close { width: 30px; height: 30px; border: 1px solid var(--border-2); background: var(--surface); font-size: 16px; }
+.collab-sheet-error {
+  padding: 8px 14px; font-size: 12px; color: var(--danger-text);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+.collab-sheet-empty { padding: 20px; text-align: center; font-size: 12px; color: var(--muted); }
+.collab-sheet .is-danger, .comments-drawer .is-danger, .share-links .is-danger { color: color-mix(in srgb, var(--danger) 80%, var(--text)); }
+/* Focus in the collaboration surfaces is the accent ring of the rest of the editor. */
+.collab-badge:focus-visible,
+:is(.collab-sheet, .share-dialog, .auth-dialog, .comments-drawer) :is(button, a, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+
+/* The audit log. */
+.audit-summary {
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px;
+  border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted);
+}
+.audit-filters {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.audit-filters .select-input, .audit-filters .text-input { width: 100%; min-width: 0; box-sizing: border-box; }
+.audit-date { display: grid; gap: 4px; font-size: 11px; color: var(--muted); }
+.audit-apply { grid-column: 2; justify-self: end; }
+.audit-table { flex: 1 1 auto; overflow-y: auto; }
+.audit-row {
+  display: flex; align-items: center; gap: 6px; padding: 6px 14px;
+  border-bottom: 1px solid var(--border); font-size: 11px;
+}
+.audit-row-head {
+  position: sticky; top: 0; background: var(--surface-2);
+  font-size: 10px; font-weight: 600; color: var(--muted);
+}
+.audit-time { flex: 0 0 104px; color: var(--muted); }
+.audit-user { flex: 0 0 64px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.audit-action-cell { flex: 0 0 86px; min-width: 0; }
+.audit-target { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.audit-action {
+  --audit-tone: var(--muted);
+  --audit-text: var(--audit-tone);
+  display: inline-block; max-width: 100%; padding: 1px 6px; border-radius: 4px;
+  font-size: 10px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: color-mix(in srgb, var(--audit-text) 70%, var(--text));
+  background: color-mix(in srgb, var(--audit-tone) 12%, transparent);
+}
+.audit-action[data-tone="added"] { --audit-tone: var(--success); --audit-text: var(--success-text); }
+.audit-action[data-tone="removed"] { --audit-tone: var(--danger); --audit-text: var(--danger-text); }
+.audit-action[data-tone="changed"] { --audit-tone: var(--accent); }
+.audit-action[data-tone="comment"] { --audit-tone: var(--warning); --audit-text: var(--warning-text); }
+.audit-pages {
+  display: flex; justify-content: space-between; align-items: center; padding: 8px 14px;
+  border-top: 1px solid var(--border); font-size: 11px; color: var(--muted);
+}
+
+/* The Share dialog. */
+.share-notice {
+  margin-bottom: 12px; padding: 9px 10px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); font-size: 12px;
+}
+.share-invite-row { display: flex; gap: 8px; margin-bottom: 16px; }
+.share-invite-row .text-input { flex: 1 1 auto; min-width: 0; }
+.share-section { margin-bottom: 12px; }
+.share-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.share-section-title { margin-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.share-section-head .share-section-title { margin-bottom: 0; }
+.share-link {
+  padding: 7px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2);
+  color: var(--muted); font-size: 11px; overflow-wrap: anywhere; user-select: text;
+}
+.share-hint { margin-top: 5px; font-size: 11px; color: var(--muted); }
+.share-list { display: flex; flex-direction: column; gap: 6px; }
+.share-entry {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px;
+  background: var(--surface-2); font-size: 12px;
+}
+.share-name { flex: 1 1 auto; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.share-role {
+  flex: none; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; text-transform: uppercase;
+  background: var(--surface-3); color: var(--text-2);
+}
+.share-role[data-role="owner"], .share-role[data-role="editor"] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+/* The links of a cloud workflow: a long name of a maker takes more lines, never the room of the button. */
+.share-links { margin: 0; padding: 0; list-style: none; }
+.share-link-text { flex: 1 1 auto; min-width: 0; }
+.share-link-maker { font-weight: 500; overflow-wrap: anywhere; }
+.share-link-left {
+  width: fit-content; margin-top: 3px; padding: 1px 6px; border: 1px solid var(--warning); border-radius: 4px;
+  color: var(--text); font-size: 11px; font-weight: 600;
+}
+.share-link-facts { display: flex; flex-wrap: wrap; gap: 0 10px; margin-top: 3px; font-size: 11px; color: var(--muted); }
+.share-links .btn { flex: none; }
+.share-links-problem { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text); }
+
+/* The comments dock. */
+.comments-drawer {
+  width: 320px; max-width: 100vw; display: flex; flex-direction: column;
+  background: var(--surface); border-left: 1px solid var(--border);
+}
+.comments-head {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 12px 10px 10px 14px; border-bottom: 1px solid var(--border);
+}
+.comments-title strong { font-size: 14px; }
+.comments-count { margin-left: 6px; font-size: 11px; color: var(--muted); }
+.comments-head-actions { display: flex; align-items: center; gap: 6px; }
+.comments-list { flex: 1 1 auto; overflow-y: auto; padding: 4px 0; }
+.comment-thread { padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.comment-thread.is-resolved, .comment-reply.is-resolved { opacity: 0.55; }
+.comment-head { display: flex; align-items: center; gap: 8px; }
+.comment-avatar {
+  flex: none; width: 24px; height: 24px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--collab-user-color, var(--muted)); font-size: 10px; font-weight: 700;
+}
+.comment-avatar.is-small { width: 18px; height: 18px; font-size: 8px; }
+.comment-who { flex: 1 1 auto; min-width: 0; }
+.comment-author { font-size: 12px; font-weight: 600; }
+.comment-time { margin-left: 6px; font-size: 11px; color: var(--muted); }
+.comment-body { margin-top: 4px; padding-left: 32px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comment-mention { color: var(--accent); font-weight: 600; }
+.comment-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; padding-left: 32px; }
+.comment-reply-form { display: flex; gap: 6px; margin-top: 6px; padding-left: 32px; }
+.comment-reply-buttons { display: flex; flex-direction: column; gap: 4px; }
+.comment-input { flex: 1 1 auto; width: 100%; min-height: 56px; resize: none; box-sizing: border-box; font-size: 12px; }
+.comment-reply { margin: 8px 0 0 32px; padding: 6px 10px; border-radius: 6px; background: var(--surface-2); }
+.comment-reply .comment-body { padding-left: 24px; font-size: 11px; line-height: 1.4; }
+.comment-reply-delete { margin-left: auto; }
+.comments-compose { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.comments-draft-target { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.comments-post { width: 100%; }
+
+/* The name asked for before a collaboration session: an ordinary dialog,
+   its actions in the footer. */
+.auth-dialog-form { display: flex; flex-direction: column; gap: 12px; }
+.auth-dialog-text { display: grid; gap: 8px; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.auth-dialog-text p { margin: 0; }
+.auth-dialog-field { display: grid; gap: 6px; color: var(--text); font-size: 12px; font-weight: 600; }
+.auth-dialog-field :is(.text-input, .select-input) { width: 100%; box-sizing: border-box; }
+.auth-dialog-error {
+  padding: 8px 12px; border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger-text); font-size: 12px; overflow-wrap: anywhere;
+}
+.auth-dialog-account { margin-right: auto; }
+
+.collab-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+.collab-mode-pill.online {
+  border-color: color-mix(in srgb, var(--success) 55%, var(--border));
+  background: color-mix(in srgb, var(--success) 13%, var(--surface));
+  color: var(--success-text);
+}
+.collab-settings-link {
+  max-width: min(320px, 38vw);
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.35;
+  word-break: break-all;
+}

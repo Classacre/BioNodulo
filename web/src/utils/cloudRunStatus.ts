@@ -1,18 +1,12 @@
-// Derive runs-drawer + canvas node state from a cloud run snapshot.
+// The words and node states the run list shows for a cloud run.
 //
-// Cloud dispatch workers report progress to the website API, which
-// persists a run-level status plus an accumulated plaintext log blob (the
-// per-node `nodeId` the worker sends is only published to the live SSE channel,
-// not stored as a queryable column). So when the editor SPA polls the run
-// snapshot, the log blob is the only durable record of per-node transitions.
-//
-// To make per-node state recoverable from that blob, run_worker.py tags each
-// node-level line with a trailing " [node:<id>]" marker (see _id_tag). We parse
-// those markers back into NodeStatus values, keyed directly by node id — no
-// fragile name->id matching, since the worker's labels and the SPA's titles can
-// diverge. The marker is stripped before the line is shown to the user.
+// A run's steps come from its event log (features/cloudRuns/cloudRunEvents.ts).
+// Workers older than step events only wrote them into the run's log text, one
+// sentence per transition tagged " [node:<id>]"; deriveCloudNodeStatuses reads
+// those. The tag is stripped before a line is shown.
 
-import type { CloudRunContext, NodeStatus, RunRecord, Workflow } from '../types';
+import type { RunSubmissionContext } from '@bionodulo/contract';
+import type { NodeStatus, RunRecord, Workflow } from '../types';
 
 /** Local submission evidence only; saved node IDs cannot prove an unchanged graph. */
 export function cloudRunWorkflowKey(workflow: Workflow): string {
@@ -35,7 +29,7 @@ export function canProjectCloudRunOntoWorkflow(run: RunRecord, workflow: Workflo
 }
 
 /** Reject malformed or unsupported metadata rather than trusting graph-shaped hints. */
-export function parseCloudRunContext(value: unknown): CloudRunContext | null {
+export function parseCloudRunContext(value: unknown): RunSubmissionContext | null {
   if (!value || typeof value !== 'object') return null;
   const context = value as Record<string, unknown>;
   if (context.schemaVersion !== 1
@@ -104,6 +98,9 @@ function doneStatus(word: string): NodeStatus['status'] {
 const SETTLED: ReadonlySet<NodeStatus['status']> = new Set(['completed', 'cached', 'skipped']);
 
 /**
+ * Legacy, for runs whose event log has no steps. Follow-up R-2: delete it when
+ * the pinned worker posts step events.
+ *
  * Parse a cloud run's accumulated log blob into a node-id -> status map. Later
  * lines win, so a node that started then completed ends as completed. Only
  * lines carrying a "[node:<id>]" marker contribute; everything else is ignored.
@@ -141,7 +138,8 @@ export function deriveCloudNodeStatuses(
  * Build the NodeStatus[] for a cloud run by overlaying log-derived statuses on
  * an execution-plan baseline of `pending`. On a terminal success any node not
  * explicitly seen is promoted to `completed` (the whole run succeeded); on a
- * terminal failure, still-running nodes become `error`. Legacy snapshots must
+ * terminal failure, still-running nodes become `error`; on a cancel, they
+ * become skipped because the run was cancelled. Legacy snapshots must
  * disable success inference: a run-level completion cannot establish an
  * unobserved per-node transition when the submitted plan is unknown.
  */
@@ -154,12 +152,15 @@ export function buildCloudNodeStatuses(
 ): NodeStatus[] {
   const terminalOk = inferTerminalSuccess && runStatus === 'completed';
   const failed = runStatus === 'error';
+  const cancelled = runStatus === 'cancelled';
   return executionPlan.map((nodeId): NodeStatus => {
     let status = derived.get(nodeId) ?? 'pending';
     if (terminalOk && status !== 'error' && !SETTLED.has(status)) {
       status = 'completed';
     } else if (failed && status === 'running') {
       status = 'error';
+    } else if (cancelled && status === 'running') {
+      return { node_id: nodeId, status: 'skipped', skip_reason: 'cancelled' };
     }
     const ns: NodeStatus = { node_id: nodeId, status };
     if (status === 'error' && errorMessage) ns.error = errorMessage;

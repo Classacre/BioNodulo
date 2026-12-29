@@ -1,23 +1,24 @@
 // Live multiplayer cursors, rendered the React Flow way: inside a <ViewportPortal>
 // using FLOW (world) coordinates, so each remote cursor pans and zooms with the
-// graph instead of being pinned to a screen pixel. Positions come from the collab
-// awareness state (cursor.worldX / worldY), published by the local client on
-// pointer move (see WorkflowCanvas.onPaneMouseMove).
+// graph instead of being pinned to a screen pixel. Positions come from the room's
+// presence (cursor.worldX / worldY), published by each client on pointer move
+// (see useCursorBroadcast in hooks/useCanvasPresence). This is the one component
+// that follows every pointer move of the other participants.
 import { ViewportPortal, useReactFlow } from '@xyflow/react';
-import type { AwarenessState } from '../../collab/types';
+import type { CSSProperties } from 'react';
+import { usePeers } from '../../collab/awarenessStore';
+import { textColorOn } from '../../utils/typeColors';
 
 interface CollabCursorsProps {
-  users: AwarenessState[];
   currentUserId: string;
 }
 
 // Not memoized: reads live node positions via rf.getNode() (for selection rings),
 // so it must re-render with the canvas as nodes move.
-export default function CollabCursors({ users, currentUserId }: CollabCursorsProps) {
+export default function CollabCursors({ currentUserId }: CollabCursorsProps) {
   const rf = useReactFlow();
-  // Guard against partial awareness states: a peer can broadcast a cursor before
-  // its `user` identity has propagated, so `u.user` may be undefined.
-  const others = users.filter(u => u.user && u.user.id !== currentUserId);
+  // The same person in another window is not drawn.
+  const others = usePeers().filter(u => u.user.id !== currentUserId);
   const cursors = others.filter(u =>
     u.cursor?.visible && Number.isFinite(u.cursor.worldX) && Number.isFinite(u.cursor.worldY),
   );
@@ -47,17 +48,17 @@ export default function CollabCursors({ users, currentUserId }: CollabCursorsPro
         <div
           key={`cursor-${u.user.sessionId || u.user.id}`}
           className="collab-cursor"
-          style={{ transform: `translate(${u.cursor!.worldX}px, ${u.cursor!.worldY}px)` }}
+          style={{
+            transform: `translate(${u.cursor!.worldX}px, ${u.cursor!.worldY}px)`,
+            // The person's own colour, and a text colour that reads on it.
+            '--collab-user-color': u.user.color,
+            '--collab-user-ink': textColorOn(u.user.color),
+          } as CSSProperties}
         >
-          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden style={{ display: 'block' }}>
-            <path
-              d="M2 2 L2 14 L5.5 10.5 L8 15.5 L10 14.5 L7.5 9.5 L12 9.5 Z"
-              fill={u.user.color}
-              stroke="#fff"
-              strokeWidth="1"
-            />
+          <svg className="collab-cursor-arrow" width="18" height="18" viewBox="0 0 18 18" aria-hidden>
+            <path d="M2 2 L2 14 L5.5 10.5 L8 15.5 L10 14.5 L7.5 9.5 L12 9.5 Z" />
           </svg>
-          <span className="collab-cursor-label" style={{ background: u.user.color }}>{u.user.name}</span>
+          <span className="collab-cursor-label">{u.user.name}</span>
         </div>
       ))}
     </ViewportPortal>

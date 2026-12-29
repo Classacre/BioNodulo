@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from bionodulo.environments import manifest as m
+from bionodulo.environments import pixi as m
 
 
 def test_windows_is_named_as_the_real_constraint() -> None:

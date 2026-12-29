@@ -10,6 +10,7 @@ from .adapter import (
     SAMTOOLS_CITATION_DOIS,
     SAMTOOLS_CITATION_TEXT,
     SAMTOOLS_CITATION_URLS,
+    _as_csv_list,
     _as_list,
     _flag_sum,
     validate_index_pairs,
@@ -33,6 +34,7 @@ class SamtoolsCoverageNode(SamtoolsCommandNode):
     CITATION_URLS = SAMTOOLS_CITATION_URLS
     CITATION_TEXT = SAMTOOLS_CITATION_TEXT
     VERSION = "1.23.1"
+    CACHE_VERSION = "1.23.1-ff0"
     OUTPUT_FILENAMES = ("coverage.txt",)
     UPSTREAM_MANPAGE = "doc/samtools-coverage.1"
     UPSTREAM_SOURCE = "coverage.c"
@@ -48,7 +50,8 @@ class SamtoolsCoverageNode(SamtoolsCommandNode):
         skipped_flags = _flag_sum(inputs.get("skipped_flags"))
         if required_flags:
             cmd.extend(["--rf", str(required_flags)])
-        if skipped_flags:
+        # --ff replaces the default filter, so 0 has to be sent too.
+        if _as_csv_list(inputs.get("skipped_flags")):
             cmd.extend(["--ff", str(skipped_flags)])
         # coverage.c does not implement -X: when a region is requested it
         # discovers the index beside each BAM.  VALIDATE_INPUTS therefore
@@ -115,15 +118,20 @@ class SamtoolsCoverageNode(SamtoolsCommandNode):
                     "STRING",
                     {
                         "default": "",
-                        "description": (
-                            "Require every listed SAM flag bit; reads with any mask bit unset are skipped"
-                        ),
+                        "description": "Include reads with at least one listed SAM flag",
                         "advanced": True,
                     },
                 ),
                 "skipped_flags": (
                     "STRING",
-                    {"default": "", "description": "Comma-separated SAM flags to exclude", "advanced": True},
+                    {
+                        "default": "",
+                        "description": (
+                            "Comma-separated SAM flags to exclude. The list replaces the default "
+                            "UNMAP,SECONDARY,QCFAIL,DUP; empty keeps the default and 0 excludes nothing"
+                        ),
+                        "advanced": True,
+                    },
                 ),
                 "max_depth": (
                     "INT",

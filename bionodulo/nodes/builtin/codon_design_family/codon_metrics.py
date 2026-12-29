@@ -29,6 +29,7 @@ class CodonMetricsNode(CodonDesignNode):
     """Compute CAI, GC frame content, Nc, and codon pair score for one CDS."""
 
     NODE_ID = "codon_metrics"
+    CACHE_VERSION = "1.1.0-ccds"
     DISPLAY_NAME = "Codon Metrics"
     DESCRIPTION = (
         "Compute codon-usage metrics for one CDS: CAI (Sharp & Li 1987), GC/GC1/GC2/GC3, sliding-window "
@@ -48,16 +49,16 @@ class CodonMetricsNode(CodonDesignNode):
     RETURN_TYPES = ("JSON", "TSV", "TSV", "JSON")
     RETURN_NAMES = ("metrics", "metrics_table", "per_record", "per_record_json")
     OUTPUT_FILENAMES = ("metrics.json", "metrics.tsv", "per_record.tsv", "per_record.json")
-    DOCUMENTATION_URL = "https://www.kazusa.or.jp/codon/"
-    CITATION_DOIS = ["10.1093/nar/15.3.1281", "10.1016/0378-1119(90)90491-9", "10.1093/nar/28.1.292"]
+    DOCUMENTATION_URL = "https://www.ncbi.nlm.nih.gov/projects/CCDS/CcdsBrowse.cgi"
+    CITATION_DOIS = ["10.1093/nar/15.3.1281", "10.1016/0378-1119(90)90491-9", "10.1093/nar/gkx1031"]
     CITATION_URLS = [
         "https://doi.org/10.1093/nar/15.3.1281",
         "https://doi.org/10.1016/0378-1119(90)90491-9",
-        "https://doi.org/10.1093/nar/28.1.292",
+        "https://doi.org/10.1093/nar/gkx1031",
     ]
     CITATION_TEXT = (
-        "The codon adaptation index; The 'effective number of codons' used in a gene; codon usage "
-        "tabulated from international DNA sequence databases."
+        "The codon adaptation index; The 'effective number of codons' used in a gene; the Consensus "
+        "coding sequence (CCDS) database, from which the usage table is counted."
     )
 
     @classmethod
@@ -66,11 +67,11 @@ class CodonMetricsNode(CodonDesignNode):
             "required": {
                 "cds": (
                     "STRING",
-                    {"multiline": True, "default": "", "description": "CDS sequence, or a path to a FASTA/plain CDS file"},
+                    {"multiline": True, "default": "", "description": "CDS sequence, or a path to a FASTA/plain CDS file; the records of a FASTA file are joined into one sequence for the overall metrics and each also gets a row in per_record"},
                 ),
             },
             "optional": {
-                "window": ("INT", {"default": 30, "min": 3, "max": 10000, "description": "Sliding window size for GC profiling"}),
+                "window": ("INT", {"default": 30, "min": 3, "max": 10000, "description": "Window size in nucleotides for GC profiling; the windows follow each other and do not overlap"}),
             },
             "hidden": {},
         }

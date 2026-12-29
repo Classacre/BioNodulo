@@ -33,9 +33,15 @@ class BBGToBigWigNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{BBG_TO_BIGWIG_CITATION_DOI}"]
     CITATION_TEXT = BBG_TO_BIGWIG_CITATION_TEXT
     VERSION = "0.1"
+    CACHE_VERSION = "0.1-gffend"
     SHELL = True
 
     GENOSRC_OPTIONS = ["indexed", "history"]
+    # GFF counts from 1 and includes the end; BED counts from 0 and leaves the end out.
+    GFF_TO_BED = (
+        '{sub(/\\r$/, "")} !/^#/ && $4 ~ /^[0-9]+$/ && $5 ~ /^[0-9]+$/ '
+        "{print $1, $4 - 1, $5, 0}"
+    )
     INPUT_FORMAT_OPTIONS = ["auto", "bam", "bed", "gff", "gff3"]
 
     @classmethod
@@ -71,9 +77,12 @@ class BBGToBigWigNode(CommandNode):
         if input_format in {"gff", "gff3"}:
             cmd.extend(
                 [
-                    "python",
-                    str(inputs.get("converter_script", "gff_to_bed_converter.py") or "gff_to_bed_converter.py"),
-                    "<",
+                    "awk",
+                    "-F",
+                    "\\t",
+                    "-v",
+                    "OFS=\\t",
+                    cls.GFF_TO_BED,
                     str(inputs.get("input1", "")),
                     ">",
                     "input2",
@@ -143,7 +152,9 @@ class BBGToBigWigNode(CommandNode):
                     {
                         "default": "history",
                         "options": cls.GENOSRC_OPTIONS,
-                        "description": "Whether chromosome lengths come from a built-in/indexed genome or history file",
+                        "description": (
+                            "No effect: the chromosome lengths are always read from chromfile, which you give"
+                        ),
                     },
                 ),
                 "input_format": (
@@ -159,7 +170,7 @@ class BBGToBigWigNode(CommandNode):
                     {
                         "default": "gff_to_bed_converter.py",
                         "advanced": True,
-                        "description": "Galaxy helper script that converts GFF/GFF3 to BED before coverage",
+                        "description": "No effect: the node converts GFF/GFF3 to BED itself",
                     },
                 ),
             },

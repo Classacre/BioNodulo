@@ -40,6 +40,15 @@ class ANNOVARNode(CommandNode):
 
     DEFAULT_PROTOCOL = "refGene,cytoBand,gnomad40_genome,clinvar_20220320"
     DEFAULT_OPERATION = "g,r,f,f"
+    # gnomAD releases that ANNOVAR distributes for hg38 only.
+    HG38_ONLY_PROTOCOLS = (
+        "gnomad30_genome",
+        "gnomad312_genome",
+        "gnomad40_exome",
+        "gnomad40_genome",
+        "gnomad41_exome",
+        "gnomad41_genome",
+    )
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -80,6 +89,16 @@ class ANNOVARNode(CommandNode):
             return "protocol and operation must contain the same non-zero number of entries"
         if any(operation not in {"g", "r", "f"} for operation in operations):
             return "operation entries must be one of: g, r, f"
+        if buildver == "hg19":
+            humandb = Path(str(inputs["humandb_dir"]))
+            for name in protocols:
+                # A table the user built for hg19 is in the humandb and may be used.
+                if name in cls.HG38_ONLY_PROTOCOLS and not (humandb / f"hg19_{name}.txt").is_file():
+                    other = name.replace(name.split("_")[0], "gnomad211")
+                    return (
+                        f"protocol '{name}' is distributed for hg38 only; for buildver hg19 use {other} "
+                        "in protocol, or choose buildver hg38"
+                    )
         return True
 
     @classmethod

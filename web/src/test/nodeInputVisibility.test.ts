@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NodeMetadata } from '../types';
-import { getVisibleInputSpecs, isNodeInputVisible } from '../utils/nodeInputVisibility';
+import { getVisibleInputSpecs, isNodeInputVisible, takesFreeText } from '../utils/nodeInputVisibility';
 
 const httpMeta: NodeMetadata = {
   id: 'http_request',
@@ -52,5 +52,32 @@ describe('node input visibility metadata', () => {
 
   it('treats inputs without displayOptions as visible', () => {
     expect(isNodeInputVisible('body_format', httpMeta.input_types?.optional?.body_format, httpMeta, {})).toBe(true);
+  });
+
+  it('goes by the default of a parameter that was cleared, as the run does', () => {
+    const bearer: NodeMetadata = {
+      ...httpMeta,
+      input_types: { optional: { ...httpMeta.input_types?.optional, auth_mode: { type: 'STRING', default: 'bearer' } } },
+    };
+    expect(getVisibleInputSpecs(bearer, { auth_mode: undefined }).optional).toHaveProperty('bearer_token');
+  });
+});
+
+describe('takesFreeText', () => {
+  const reference = { type: 'STRING_LIST', options: ['adapters', 'phix'], options_when: { source: ['keywords', 'both'] } };
+  const meta: NodeMetadata = {
+    id: 'filter', display_name: 'Filter', category: 'qc',
+    input_types: { optional: { source: { type: 'STRING', default: 'none' }, reference } },
+  };
+
+  it('is so with every value of the other input but the ones the options hold for', () => {
+    const free = (params: Record<string, unknown>) => takesFreeText(reference, meta, params);
+    expect([{}, { source: 'files' }, { source: 'keywords' }, { source: 'both' }, { source: undefined }].map(free))
+      .toEqual([true, true, false, false, true]);
+  });
+
+  it('never is where the options always hold', () => {
+    expect(takesFreeText({ type: 'STRING', options: ['a'] }, meta, {})).toBe(false);
+    expect(takesFreeText(undefined, meta, {})).toBe(false);
   });
 });

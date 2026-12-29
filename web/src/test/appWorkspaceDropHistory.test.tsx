@@ -1,103 +1,96 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { act, renderHook } from '@testing-library/react';
-import { useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import ts from 'typescript';
-import type { Workflow } from '../types';
+import { useRef, useState } from 'react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useMediaPaste } from '../features/canvasInput/useMediaPaste';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
+import { setLanguage } from '../i18n';
+import { toast } from '../state/notifications';
+import type { ObjectInfo, Workflow } from '../types';
 
-// Execute the actual production JSX callback, without booting unrelated App IO.
-function dropCallback(bindings: Record<string, unknown>): (event: unknown) => Promise<void> {
-  const source = ts.createSourceFile('App.tsx', readFileSync(resolve(__dirname, '../App.tsx'), 'utf8'),
-    ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  let callback: ts.Expression | undefined;
-  const visit = (node: ts.Node) => {
-    if (ts.isJsxOpeningElement(node) && node.tagName.getText(source) === 'div'
-      && node.attributes.properties.some(attribute => ts.isJsxAttribute(attribute)
-        && attribute.name.getText(source) === 'className'
-        && attribute.initializer && ts.isStringLiteral(attribute.initializer)
-        && attribute.initializer.text === 'main-canvas')) {
-      const attribute = node.attributes.properties.find(attribute => ts.isJsxAttribute(attribute)
-        && attribute.name.getText(source) === 'onDrop');
-      if (attribute && ts.isJsxAttribute(attribute) && attribute.initializer
-        && ts.isJsxExpression(attribute.initializer)) callback = attribute.initializer.expression;
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  if (!callback) throw new Error('Production canvas drop callback was not found');
-  const script = ts.transpileModule(`const callback = ${callback.getText(source)};`, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-  }).outputText;
-  return new Function(...Object.keys(bindings), `${script}\nreturn callback;`)(...Object.values(bindings));
-}
+const mocks = vi.hoisted(() => ({ apiPost: vi.fn() }));
+vi.mock('../api/client', async importOriginal => ({
+  ...await importOriginal<typeof import('../api/client')>(),
+  apiPost: mocks.apiPost,
+}));
+
+const inputFile = {
+  input_file: { id: 'input_file', display_name: 'Input File', category: 'io',
+    input_types: { required: { file: { type: 'STRING', default: '' } } }, return_types: ['FILE'] },
+} as unknown as ObjectInfo;
 
 function graph(): Workflow {
-  return { id: 'owned', name: 'Synthetic drop audit', app: 'bionodulo', version: '2.0',
-    nodes: ['A', 'C', 'note'].map((text, index) => ({ id: `n${index}`, type: 'string_format',
-      position: [index * 400, 0], params: { template: text }, ui: { title: text } })),
-    edges: [{ id: 'e1', from: { node: 'n0', output: 'text' }, to: { node: 'n1', input: 'template' } }],
-    groups: [], parameters: [{ name: 'threshold', type: 'number', default: 1 }], outputs: {} };
+  return { id: 'paste', name: 'Paste', app: 'bionodulo', version: '2.0', outputs: {},
+    nodes: [{ id: 'kept', type: 'debug', position: [0, 0], params: {} }], edges: [] };
 }
 
-function setup() {
-  const success = vi.fn();
-  const bridge = vi.fn();
-  const event = { preventDefault: vi.fn(), clientX: 120, clientY: 140,
-    dataTransfer: { getData: (type: string) => type === 'application/bionodulo-workspace-file' ? 'uploads/verified fixture.txt' : '' } };
-  const hook = renderHook(({ owner }) => {
+function paste(target: EventTarget, files: File[]): ClipboardEvent {
+  const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+  Object.defineProperty(event, 'clipboardData', {
+    value: { items: files.map(file => ({ kind: 'file', getAsFile: () => file })) },
+  });
+  target.dispatchEvent(event);
+  return event;
+}
+
+function setup(objectInfo: ObjectInfo = inputFile) {
+  return renderHook(() => {
     const [workflow, setWorkflow] = useState(graph);
-    const history = useOwnedWorkflowHistory({ owner, documentId: workflow.id!, workflow,
-      getViewport: () => ({ x: 0, y: 0, scale: 1 }),
-      apply: patch => { bridge(patch); setWorkflow(current => ({ ...current, ...patch })); } });
-    const drop = dropCallback({ objectInfo: { input_file: { id: 'input_file', display_name: 'Input file' } },
-      canvasRef: { current: { screenToFlowPosition: () => ({ x: 10, y: 20 }) } },
-      activeWorkflow: workflow, activeWorkflowRef: { current: workflow }, activeIndex: 0,
-      updateWorkflow: (_index: number, next: Workflow) => setWorkflow(next),
-      commitHistoryPatch: history.commitPatch, defaultsFor: () => ({ passthrough: 'kept' }),
-      appFileActionCopy: { fileTypeFallback: 'file', error: {}, toast: { fileDropped: 'File added' } },
-      toast: { success, warning: vi.fn() } });
-    const edit = () => {
-      const nodes = workflow.nodes.map((node, index) => index === 0 ? { ...node, params: { template: 'B' } } : node);
-      history.queuePatch({ nodes }); setWorkflow(current => ({ ...current, nodes }));
-    };
-    return { workflow, drop, edit, history };
-  }, { initialProps: { owner: {} } });
-  return { ...hook, success, bridge, event };
+    const history = useOwnedWorkflowHistory({
+      owner: 'owner', documentId: 'paste', workflow, getViewport: () => undefined,
+      apply: patch => setWorkflow(current => ({ ...current, ...patch })),
+    });
+    const activeWorkflowRef = useRef(workflow);
+    activeWorkflowRef.current = workflow;
+    useMediaPaste({ objectInfo, target: { activeWorkflowRef, commitHistoryPatch: history.commitPatch } });
+    return { workflow, history };
+  });
 }
 
-afterEach(() => vi.useRealTimers());
+// What a pasted file becomes loads with the first one.
+beforeAll(async () => { await import('../features/canvasInput/workspaceFileNodes'); });
+beforeEach(async () => {
+  await setLanguage('en');
+  mocks.apiPost.mockReset();
+});
+afterEach(() => { vi.restoreAllMocks(); });
 
-describe('actual Workspace file-drop history transaction', () => {
-  it.each([0, 350])('undoes only the drop after a pending/flushed edit (%i ms)', async delay => {
-    vi.useFakeTimers();
-    const { result, event, bridge } = setup();
-    act(() => result.current.edit());
-    if (delay) act(() => vi.advanceTimersByTime(delay));
-    await act(async () => { await result.current.drop(event); });
-    expect(result.current.workflow.nodes).toHaveLength(4);
-    expect(result.current.workflow.nodes[3]).toMatchObject({ type: 'input_file', position: [10, 20],
-      params: { file: 'uploads/verified fixture.txt', passthrough: 'kept' } });
+describe('pasting a file on the page', () => {
+  it('uploads it and adds an Input File node that reads it, as one undo step', async () => {
+    mocks.apiPost.mockResolvedValue({ path: 'uploads/cells.png', original_name: 'cells.png', content_type: 'image/png' });
+    const success = vi.spyOn(toast, 'success');
+    const { result } = setup();
+
+    let event: ClipboardEvent | undefined;
+    await act(async () => { event = paste(document.body, [new File(['x'], 'cells.png')]); });
+    await vi.waitFor(() => expect(result.current.workflow.nodes).toHaveLength(2));
+
+    expect(event!.defaultPrevented).toBe(true);
+    expect(mocks.apiPost).toHaveBeenCalledWith('/api/workspace/upload', undefined, { body: expect.any(FormData) });
+    expect(result.current.workflow.nodes[1]).toMatchObject({ type: 'input_file', params: { file: 'uploads/cells.png' }, ui: { title: 'cells.png' } });
+    expect(success).toHaveBeenCalledWith('Pasted file added', { message: 'cells.png (image/png)' });
     act(() => result.current.history.undo());
-    expect(result.current.workflow.nodes).toHaveLength(3);
-    expect(result.current.workflow.nodes.map(node => node.params.template)).toEqual(['B', 'C', 'note']);
-    act(() => result.current.history.redo());
-    expect(result.current.workflow.nodes).toHaveLength(4);
-    expect(result.current.workflow.edges).toEqual(graph().edges);
-    expect(result.current.workflow.parameters).toEqual(graph().parameters);
-    expect(bridge).toHaveBeenCalled();
-    act(() => result.current.history.undo());
-    act(() => result.current.history.undo());
-    expect(result.current.workflow.nodes.map(node => node.params.template)).toEqual(['A', 'C', 'note']);
+    expect(result.current.workflow.nodes.map(node => node.id)).toEqual(['kept']);
   });
 
-  it('rejects an old drop callback after owner replacement without a success notification', async () => {
-    const { result, rerender, event, success } = setup();
-    const oldDrop = result.current.drop;
-    rerender({ owner: {} });
-    await act(async () => { await oldDrop(event); });
-    expect(result.current.workflow.nodes).toHaveLength(3);
-    expect(success).not.toHaveBeenCalled();
+  it('leaves a paste into a text field to the field', async () => {
+    const { result } = setup();
+    const field = document.createElement('textarea');
+    document.body.append(field);
+    let event: ClipboardEvent | undefined;
+    await act(async () => { event = paste(field, [new File(['x'], 'notes.txt')]); });
+
+    expect(event!.defaultPrevented).toBe(false);
+    expect(mocks.apiPost).not.toHaveBeenCalled();
+    expect(result.current.workflow.nodes).toHaveLength(1);
+    field.remove();
+  });
+
+  it('says so, and uploads nothing, when the catalogue has no Input File node', async () => {
+    const warning = vi.spyOn(toast, 'warning');
+    setup({});
+    await act(async () => { paste(document.body, [new File(['x'], 'cells.png')]); });
+
+    expect(warning).toHaveBeenCalledOnce();
+    expect(mocks.apiPost).not.toHaveBeenCalled();
   });
 });

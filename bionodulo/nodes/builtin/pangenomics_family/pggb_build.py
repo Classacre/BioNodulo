@@ -39,7 +39,7 @@ class PGGBBuildNode(PGGBNode):
                     "FASTA",
                     {
                         "multiple": True,
-                        "description": "Two or more haplotype FASTA files in deterministic order",
+                        "description": "Two or more haplotype FASTA files in deterministic order; every sequence needs its own name over all files (sample#haplotype#contig is recommended)",
                     },
                 ),
                 "threads": parent["required"]["threads"],
@@ -87,12 +87,22 @@ class PGGBBuildNode(PGGBNode):
             shutil.rmtree(stage_root)
         stage_root.mkdir(parents=True)
         staged = stage_root / "input.fa"
+        file_of: dict[bytes, Path] = {}
         with staged.open("wb") as destination:
             for index, source in enumerate(fastas):
                 if index:
                     destination.write(b"\n")
                 handle_context = gzip.open(source, "rb") if source.name.lower().endswith(".gz") else source.open("rb")
                 with handle_context as handle:
-                    shutil.copyfileobj(handle, destination)
+                    for line in handle:
+                        if line.startswith(b">"):
+                            name = (line[1:].split(maxsplit=1) or [b""])[0]
+                            if name in file_of:
+                                raise ValueError(
+                                    f"sequence name {name.decode(errors='replace')!r} is in {file_of[name]} and again in "
+                                    f"{source}; PGGB needs a different name for every sequence, such as sample#1#chr1"
+                                )
+                            file_of[name] = source
+                        destination.write(line)
         inputs["input_fasta"] = str(staged)
         inputs["num_haplotypes"] = len(fastas)

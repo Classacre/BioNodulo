@@ -18,7 +18,7 @@ command runs and its declared output appears. Whether the biology is right needs
 an independent oracle.
 
 Usage:
-    python scripts/verify_emboss_nodes.py \
+    python -m scripts.verify_emboss_nodes \
         --manifest reports/node-expansion/emboss-generated.json \
         --nodes seqret,getorf,sixpack,... \
         --fixture tests/nodes/emboss_family/fixtures/dna.fasta \
@@ -33,18 +33,9 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-
-from bionodulo.nodes.registry import NodeRegistry  # noqa: E402
-
-WORK = "/work"
-
-
-def to_posix(argument: str) -> str:
-    return argument.replace("\\", "/") if ("\\" in argument and "work" in argument) else argument
+from bionodulo.nodes.registry import NodeRegistry
+from scripts._receipt_common import WORKDIR, docker_run, to_posix
 
 
 def main() -> None:
@@ -84,18 +75,18 @@ def main() -> None:
 
         out_dir = work / "out" / node_id
         out_dir.mkdir(parents=True, exist_ok=True)
-        inputs: dict = {"output": f"{WORK}/out/{node_id}"}
+        inputs: dict = {"output": f"{WORKDIR}/out/{node_id}"}
         # Fill only the inputs the program actually REQUIRES. Injecting the fixture
         # into every declared input made needle, water, matcher and stretcher fail:
         # their optional ``-datafile`` is a substitution matrix, not a sequence, and
         # handing it DNA produced "Unable to read matrix".
         required_names = set(record.get("required_params") or [])
         if args.input_port:
-            inputs[args.input_port] = f"{WORK}/{args.fixture.name}"
+            inputs[args.input_port] = f"{WORKDIR}/{args.fixture.name}"
         else:
             for name in record.get("input_files") or []:
                 if name in required_names:
-                    inputs[name] = f"{WORK}/{args.fixture.name}"
+                    inputs[name] = f"{WORKDIR}/{args.fixture.name}"
 
         # Supply a placeholder for required scalar parameters so the smoke test
         # exercises the command. A node that legitimately needs a user-supplied
@@ -129,12 +120,7 @@ def main() -> None:
             continue
 
         try:
-            completed = subprocess.run([
-                "docker", "run", "--rm", "--network", "none", "--cpus", "1", "--memory", "2048m",
-                "-v", f"{str(work.resolve()).replace(chr(92), '/')}:/work", "-w", WORK,
-                "--entrypoint", "sh", f"{args.image}@{args.digest}",
-                "-c", 'exec "$@"', "sh", *argv,
-            ], capture_output=True, text=True, timeout=args.timeout, check=False)
+            completed = docker_run(work, args.image, args.digest, argv, timeout=args.timeout)
         except subprocess.TimeoutExpired:
             # Some EMBOSS programs (taxgetdown, dbx*, cache*, embossupdate) fetch
             # remote reference data and simply hang with the network disabled.

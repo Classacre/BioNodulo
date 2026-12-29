@@ -61,9 +61,9 @@ class PGGBNode(PGGBCommandNode):
                 ),
                 "do_viz": (
                     "BOOLEAN",
-                    {"default": True, "description": "Render PGGB's default 1D and 2D diagnostics"},
+                    {"default": True, "description": "Render PGGB's default 1D and 2D diagnostics; the PNG files stay in the folder of this step"},
                 ),
-                "stats": ("BOOLEAN", {"default": False, "description": "Generate ODGI statistics (-S)"}),
+                "stats": ("BOOLEAN", {"default": False, "description": "Generate ODGI statistics (-S); the YAML files stay in the folder of this step"}),
             },
             "hidden": {"output": ("STRING", {})},
         }

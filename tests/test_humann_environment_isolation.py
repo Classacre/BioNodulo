@@ -9,8 +9,15 @@ neither package nor version -- so this needs a test, not a comment.
 
 from __future__ import annotations
 
+import tomllib
+
 from bionodulo.environments.manifest import workflow_to_environment_plan
+from bionodulo.environments.plan import manifest_text
 from bionodulo.nodes.builtin.humann_family.humann import HUMAnNNode
+from tests.support.builtin_registry import shared_builtin_registry
+
+
+PACKAGES = ("humann", "metaphlan", "python", "setuptools")
 
 
 def _plan(node_types: list[str]):
@@ -19,11 +26,7 @@ def _plan(node_types: list[str]):
             {"id": f"{node_type}_001", "type": node_type} for node_type in node_types
         ]
     }
-    from bionodulo.nodes.registry import NodeRegistry
-
-    registry = NodeRegistry()
-    registry.load_builtin_nodes()
-    return workflow_to_environment_plan(workflow, registry)
+    return workflow_to_environment_plan(workflow, shared_builtin_registry())
 
 
 def test_humann_declares_an_isolated_pixi_environment() -> None:
@@ -38,7 +41,7 @@ def test_humann_never_lands_in_the_same_environment_as_bowtie2() -> None:
 
     assert "bowtie2" in default, "the build node still needs a real bowtie2"
     assert "humann" not in default, "humann would clobber bowtie2 in a shared env"
-    assert named["humann"] == ("humann", "python")
+    assert named["humann"] == PACKAGES
 
 
 def test_humann_alone_still_gets_its_environment() -> None:
@@ -46,7 +49,28 @@ def test_humann_alone_still_gets_its_environment() -> None:
     plan = _plan(["humann"])
 
     assert plan.default_packages == ()
-    assert dict(plan.named_environments)["humann"] == ("humann", "python")
+    assert dict(plan.named_environments)["humann"] == PACKAGES
+
+
+def test_humann_gets_a_metaphlan_whose_version_it_can_read() -> None:
+    """HUMAnN 3.9 takes the version from the last line of ``metaphlan --version``.
+
+    From 4.1.2 on that line is about the databases, and every run stops with
+    "Can not call software version for metaphlan". The MetaPhlAn step beside it
+    keeps the release the app shares. MetaPhlAn 4.1.1 imports distutils, which
+    Python 3.12 has through setuptools only.
+    """
+    plan = _plan(["humann", "metaphlan"])
+    manifest = tomllib.loads(manifest_text(plan, ["linux-64"]))
+
+    assert manifest["feature"]["humann"]["dependencies"] == {
+        "humann": "3.9",
+        "metaphlan": "4.1.1",
+        "python": "3.12.*",
+        "setuptools": "80.10.2",
+    }
+    assert manifest["dependencies"]["metaphlan"] == "4.2.4"
+    assert manifest["environments"]["humann"] == {"features": ["humann"], "no-default-feature": True}
 
 
 def test_python_is_pinned_so_the_humann_build_matches_its_interpreter() -> None:

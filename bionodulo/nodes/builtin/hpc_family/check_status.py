@@ -20,7 +20,10 @@ class HPCCheckStatusNode(HPCAdapterNode):
 
     NODE_ID = "hpc_check_status"
     DISPLAY_NAME = "HPC Check Status"
-    DESCRIPTION = "Check a Slurm, PBS, or SGE job through a configured HPC adapter."
+    DESCRIPTION = (
+        "Not available in this app: no HPC scheduler can be set up, so a run stops with an error. "
+        "Made to check a Slurm, PBS, or SGE job through an adapter."
+    )
     SEARCH_ALIASES = ["hpc", "status", "check", "monitor", "job", "slurm", "pbs", "sge"]
     RETURN_TYPES = ("STRING", "JSON")
     RETURN_NAMES = ("status", "details")

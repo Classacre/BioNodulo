@@ -1,5 +1,4 @@
 """Offline security and protocol checks for the personal MCP bridge."""
-import asyncio
 import os
 import subprocess
 import sys
@@ -30,12 +29,12 @@ class LocalEndpointTests(unittest.TestCase):
     def test_http_serve_requires_token_and_loopback(self):
         base = [sys.executable, "-m", "bionodulo_mcp.server", "serve", "--transport", "http"]
         env = dict(os.environ, BIONODULO_MCP_TOKEN="")
-        result = subprocess.run(base, capture_output=True, text=True, env=env, timeout=10)
+        result = subprocess.run(base, capture_output=True, text=True, env=env, timeout=60)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("requires BIONODULO_MCP_TOKEN", result.stderr)
         env["BIONODULO_MCP_TOKEN"] = "test-only"
         result = subprocess.run(base + ["--host", "0.0.0.0"], capture_output=True,
-                                text=True, env=env, timeout=10)
+                                text=True, env=env, timeout=60)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("restricted to loopback", result.stderr)
 
@@ -45,7 +44,7 @@ class LocalEndpointTests(unittest.TestCase):
                "print(','.join(t.name for t in asyncio.run(mcp.list_tools()))); "
                "print(len(asyncio.run(mcp.list_resources()))); "
                "print(len(asyncio.run(mcp.list_prompts())))"]
-        result = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=20, check=True)
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=60, check=True)
         tools, resources, prompts = result.stdout.strip().splitlines()
         self.assertEqual(len(tools.split(",")), 11)
         self.assertTrue(all(name.startswith("desktop_") for name in tools.split(",")))

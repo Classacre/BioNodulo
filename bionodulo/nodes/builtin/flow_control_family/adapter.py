@@ -23,6 +23,10 @@ CPYTHON_TIME_DOCUMENTATION_URL = "https://docs.python.org/3.12/library/time.html
 CPYTHON_ASYNCIO_SOURCE_URL = f"https://github.com/python/cpython/blob/{CPYTHON_GIT_COMMIT}/Lib/asyncio/tasks.py"
 CPYTHON_TIME_SOURCE_URL = f"https://github.com/python/cpython/blob/{CPYTHON_GIT_COMMIT}/Modules/timemodule.c"
 
+# The shortest pause between two looks at a condition. A poll interval of 0 would
+# otherwise ask without a pause and keep the event loop from every other step.
+MIN_POLL_PAUSE_SECONDS = 0.005
+
 
 class FlowControlNode(BaseNode):
     """Pinned source identity shared by BioNodulo's native control nodes."""
@@ -170,7 +174,7 @@ def _split_error_types(value: Any) -> set[str]:
     return {item.strip().lower() for item in str(value or "").replace("\n", ",").split(",") if item.strip()}
 
 
-def _error_type(error: Any) -> str:
+def _error_prefix(error: Any) -> str:
     text = str(error or "").strip()
     if ":" in text:
         prefix = text.split(":", 1)[0].strip().lower()
@@ -183,9 +187,25 @@ def _error_type(error: Any) -> str:
     return "runtime"
 
 
+def _error_type(error: Any) -> str:
+    lowered = str(error or "").strip().lower()
+    head, colon, _rest = lowered.partition(":")
+    if colon and head.strip() in ("validation", "tool_error", "timeout", "oom", "runtime"):
+        return head.strip()
+    # The words the engine and tool nodes use for their own failures.
+    if lowered.startswith("command failed (exit"):
+        return "tool_error"
+    if lowered.startswith("input validation failed"):
+        return "validation"
+    if "timed out" in lowered:
+        return "timeout"
+    return _error_prefix(error)
+
+
 def _is_catchable(error: Any, catch_errors: Any) -> bool:
     allowed = _split_error_types(catch_errors)
-    return not allowed or _error_type(error) in allowed
+    # The words before the colon still count, so a name saved in a workflow keeps catching.
+    return not allowed or bool(allowed & {_error_type(error), _error_prefix(error)})
 
 
 class _IfConditionContract(FlowControlNode):
@@ -228,7 +248,7 @@ class _IfConditionContract(FlowControlNode):
                     ],
                     {"default": "boolean", "description": "Condition evaluation mode"},
                 ),
-                "compare_to": ("STRING", {"default": "", "description": "Comparison value"}),
+                "compare_to": ("STRING", {"default": "", "may_be_empty": True, "description": "Comparison value"}),
             },
             "optional": {
                 "invert": ("BOOLEAN", {"default": False}),
@@ -405,6 +425,7 @@ class _SwitchContract(FlowControlNode):
                     "STRING",
                     {
                         "default": "",
+                        "may_be_empty": True,
                         "multiline": True,
                         "description": "Comma- or newline-separated case values; map in order to output_1..output_N",
                     },
@@ -432,10 +453,22 @@ class _SwitchContract(FlowControlNode):
                     {
                         "default": "[]",
                         "multiline": True,
-                        "description": "Optional JSON rules with branch_index, match_type, and pattern/min/max fields",
+                        "description": (
+                            "Optional JSON rules with branch_index, match_type, and pattern/min/max fields. "
+                            "branch_index counts from 0 (0 is output_1)"
+                        ),
                     },
                 ),
-                "fallback": ("STRING", {"default": "last", "options": ["drop", "last", "error"]}),
+                "fallback": (
+                    "STRING",
+                    {
+                        "default": "last",
+                        "options": ["drop", "last", "error"],
+                        "description": (
+                            "For a value no rule matches: drop, error, or last (the last numbered output, not default)"
+                        ),
+                    },
+                ),
                 "match_mode": ("STRING", {"default": "first", "options": ["first", "all"]}),
                 "auto_numeric": ("BOOLEAN", {"default": True}),
             },
@@ -470,22 +503,45 @@ class _SwitchContract(FlowControlNode):
         branch_names = return_names[:-1]
         cases = _split_cases(str(kwargs.get("cases", "")))[: len(branch_names)]
 
-        matched_index: int | None = None
-        value_text = str(value)
-        value_cmp = value_text if case_sensitive else value_text.lower()
-        for idx, case in enumerate(cases):
-            case_cmp = case if case_sensitive else case.lower()
-            if value_cmp == case_cmp:
-                matched_index = idx
-                break
+        match_mode = self._choice(
+            str(kwargs.get("match_mode", "first") or "first"), "switch match_mode", ("first", "all")
+        )
+        fallback = self._choice(
+            str(kwargs.get("fallback", "last") or "last"), "switch fallback", ("drop", "last", "error")
+        )
+        auto_numeric = bool(kwargs.get("auto_numeric", True))
 
-        selected_name = "default" if matched_index is None else branch_names[matched_index]
+        selected_names: list[str] = []
+        for idx, case in enumerate(cases):
+            if self._case_matches(value, case, case_sensitive, auto_numeric):
+                selected_names.append(branch_names[idx])
+                if match_mode == "first":
+                    break
+
+        if not selected_names:
+            if fallback == "error":
+                raise ValueError(f"Switch value did not match any case: {value}")
+            if fallback != "drop":
+                selected_names = ["default"]
         outputs = {name: None for name in return_names}
-        outputs[selected_name] = passthrough
+        for name in selected_names:
+            outputs[name] = passthrough
         return {
             "outputs": outputs,
-            "inactive_outputs": [name for name in return_names if name != selected_name],
+            "inactive_outputs": [name for name in return_names if name not in selected_names],
         }
+
+    @staticmethod
+    def _case_matches(value: Any, case: str, case_sensitive: bool, auto_numeric: bool) -> bool:
+        value_text = str(value)
+        if (value_text if case_sensitive else value_text.lower()) == (case if case_sensitive else case.lower()):
+            return True
+        if not auto_numeric:
+            return False
+        try:
+            return _as_float(value) == _as_float(case)
+        except (TypeError, ValueError):
+            return False
 
     @classmethod
     def _return_names_for(cls, num_branches: Any) -> tuple[str, ...]:
@@ -684,7 +740,11 @@ class _TryCatchContract(FlowControlNode):
                     "STRING",
                     {
                         "default": "",
-                        "description": "Comma-separated error types to catch; empty catches all",
+                        "description": (
+                            "Comma-separated error types to catch; empty catches all. tool_error: a tool failed; "
+                            "timeout: a step ran too long; validation: a node refused its inputs. Another error is "
+                            "named by the words before the first colon of its message, or runtime without one"
+                        ),
                     },
                 ),
                 "retry_delay": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 300.0}),
@@ -1019,7 +1079,18 @@ class _MergeContract(FlowControlNode):
             ),
             "wait_mode": ("STRING", {"default": "all", "options": ["all", "any", "first_n"]}),
             "wait_n": ("INT", {"default": 1, "min": 1, "max": 10}),
-            "timeout": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 86400.0}),
+            "timeout": (
+                "FLOAT",
+                {
+                    "default": 0.0,
+                    "min": 0.0,
+                    "max": 86400.0,
+                    "description": (
+                        "Above 0 with wait_mode 'all': fail when a branch has no value. The node does not wait; "
+                        "the run reaches it once every branch feeding it has finished"
+                    ),
+                },
+            ),
             "ignore_none": ("BOOLEAN", {"default": True}),
         }
         for index in range(10):
@@ -1063,8 +1134,15 @@ class _MergeContract(FlowControlNode):
             )
 
         values = self._apply_wait_mode(values, wait_mode, wait_n)
-        non_none = [value for value in values if value is not None]
-        merged = self._merge_values(non_none, strategy)
+        kept = [value for value in values if value is not None]
+        if not ignore_none and strategy not in {"first_valid", "last_valid"}:
+            kept = values
+            if strategy == "zip":
+                # a branch without a value becomes a column of None, so the
+                # remaining branches stay in their own position
+                rows = max((len(self._as_sequence(value)) for value in kept if value is not None), default=0)
+                kept = [[None] * rows if value is None else value for value in kept]
+        merged = self._merge_values(kept, strategy)
         return {
             "outputs": {
                 "merged": merged,
@@ -1148,6 +1226,8 @@ class _DelayWaitContract(FlowControlNode):
     RETURN_TYPES = ("ANY", "BOOLEAN", "FLOAT")
     RETURN_NAMES = ("value", "condition_met", "actual_wait_seconds")
     REQUIRES_EXTERNAL_TOOLS = False
+    # What waits behind the wait may be whole only when it is over.
+    FILES_ONLY_NAMED = ("watch_path", "value")
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1165,16 +1245,37 @@ class _DelayWaitContract(FlowControlNode):
                             "process_complete",
                             "poll_url",
                         ],
+                        "description": "process_complete waits until watch_path (a lock or PID file) is gone",
                     },
                 ),
             },
             "optional": {
                 "delay_seconds": ("FLOAT", {"default": 5.0, "min": 0.0, "max": 86400.0}),
                 "target_time": ("STRING", {"default": ""}),
-                "watch_path": ("STRING", {"default": ""}),
+                "watch_path": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "File the file modes watch. For process_complete a lock or PID file that the process "
+                            "removes when it ends"
+                        ),
+                    },
+                ),
                 "poll_url": ("STRING", {"default": ""}),
                 "poll_interval": ("FLOAT", {"default": 5.0, "min": 0.0, "max": 3600.0}),
-                "max_wait": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 86400.0}),
+                "max_wait": (
+                    "FLOAT",
+                    {
+                        "default": 0.0,
+                        "min": 0.0,
+                        "max": 86400.0,
+                        "description": (
+                            "Longest time to wait, in seconds. Empty or 0 sets no limit: the step waits until the "
+                            "condition is met or the run is stopped"
+                        ),
+                    },
+                ),
                 "on_timeout": ("STRING", {"default": "error", "options": ["error", "pass_through"]}),
                 "value": ("ANY", {}),
             },
@@ -1291,7 +1392,7 @@ class _DelayWaitContract(FlowControlNode):
             sleep_for = poll_interval
             if max_wait > 0:
                 sleep_for = min(sleep_for, max(0.0, max_wait - elapsed))
-            await asyncio.sleep(max(0.0, sleep_for))
+            await asyncio.sleep(max(MIN_POLL_PAUSE_SECONDS, sleep_for))
 
     @staticmethod
     async def _poll_until_async(predicate: Any, poll_interval: float, max_wait: float) -> bool:
@@ -1305,7 +1406,7 @@ class _DelayWaitContract(FlowControlNode):
             sleep_for = poll_interval
             if max_wait > 0:
                 sleep_for = min(sleep_for, max(0.0, max_wait - elapsed))
-            await asyncio.sleep(max(0.0, sleep_for))
+            await asyncio.sleep(max(MIN_POLL_PAUSE_SECONDS, sleep_for))
 
     @staticmethod
     async def _url_available(url: str) -> bool:
@@ -1338,6 +1439,7 @@ class _SleepContract(FlowControlNode):
     RETURN_TYPES = ("BOOLEAN", "FLOAT", "ANY")
     RETURN_NAMES = ("done", "actual_wait_seconds", "value")
     REQUIRES_EXTERNAL_TOOLS = False
+    FILES_ONLY_NAMED = ("value",)
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1379,6 +1481,7 @@ class _WaitForContract(FlowControlNode):
     RETURN_TYPES = ("BOOLEAN", "FLOAT", "ANY")
     RETURN_NAMES = ("triggered", "actual_wait_seconds", "value")
     REQUIRES_EXTERNAL_TOOLS = False
+    FILES_ONLY_NAMED = ("path", "value")
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1396,7 +1499,18 @@ class _WaitForContract(FlowControlNode):
                 "path": ("STRING", {"default": "", "description": "Path for file_exists or file_not_exists"}),
                 "seconds": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 86400.0}),
                 "poll_interval": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 3600.0}),
-                "timeout": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 86400.0}),
+                "timeout": (
+                    "FLOAT",
+                    {
+                        "default": 0.0,
+                        "min": 0.0,
+                        "max": 86400.0,
+                        "description": (
+                            "Longest time to wait, in seconds. Empty or 0 sets no limit: the step waits until the "
+                            "condition is met or the run is stopped"
+                        ),
+                    },
+                ),
                 "on_timeout": ("STRING", {"default": "error", "options": ["error", "pass_through"]}),
                 "value": ("ANY", {}),
             },
@@ -1475,17 +1589,17 @@ class _WaitForContract(FlowControlNode):
         raise ValueError(f"Unsupported wait condition: {condition}")
 
     async def _poll_until(self, predicate: Any, poll_interval: float, timeout: float) -> bool:
-        waited = 0.0
+        started_at = time.monotonic()
         while True:
             if predicate():
                 return True
-            if timeout > 0 and waited >= timeout:
+            elapsed = time.monotonic() - started_at
+            if timeout > 0 and elapsed >= timeout:
                 raise asyncio.TimeoutError()
             sleep_for = poll_interval
             if timeout > 0:
-                sleep_for = min(sleep_for, max(0.0, timeout - waited))
-            await asyncio.sleep(max(0.0, sleep_for))
-            waited += sleep_for
+                sleep_for = min(sleep_for, max(0.0, timeout - elapsed))
+            await asyncio.sleep(max(MIN_POLL_PAUSE_SECONDS, sleep_for))
 
 
 class _BreakContinueContract(FlowControlNode):
@@ -1546,7 +1660,10 @@ class _CounterAccumulatorContract(FlowControlNode):
     LEGACY_NODE_ID = "counter_accumulator"
     DISPLAY_NAME = "Counter / Accumulator"
     CATEGORY = "flow_control"
-    DESCRIPTION = "Maintain a counter or accumulator across loop iterations using arithmetic or list operations."
+    DESCRIPTION = (
+        "Maintain a counter or accumulator across loop iterations using arithmetic or list operations. The output "
+        "value holds the counter; count is the loop pass number, counted from 0 (0 outside a loop)."
+    )
     SEARCH_ALIASES = ["counter", "accumulator", "index", "count", "sum", "tally", "running_total"]
     RETURN_TYPES = ("ANY", "INT", "ANY")
     RETURN_NAMES = ("value", "count", "accumulator")
@@ -1579,7 +1696,14 @@ class _CounterAccumulatorContract(FlowControlNode):
                 ),
             },
             "optional": {
-                "operand": ("ANY", {}),
+                "operand": (
+                    "ANY",
+                    {
+                        "description": (
+                            "Value the operation uses. Takes one link: of several, only the last that has a value counts"
+                        ),
+                    },
+                ),
                 "initial_value": ("ANY", {}),
                 "accumulator_key": ("STRING", {"default": "default"}),
                 "access_mode": (
@@ -1644,6 +1768,8 @@ class _CounterAccumulatorContract(FlowControlNode):
             return self._result(current, iteration, accumulator)
 
         new_value = self._apply_operation(operation, current, operand, initial_value)
+        if operation == "length":
+            return self._result(new_value, iteration, accumulator)
         accumulator[accumulator_key] = new_value
         self._save_accumulator(loop_state, accumulator)
         return self._result(new_value, iteration, accumulator)
@@ -1670,6 +1796,10 @@ class _CounterAccumulatorContract(FlowControlNode):
             return initial_value
         if operation in {"append", "prepend"}:
             return []
+        # min, max, multiply and divide start at the first operand; a 0 start
+        # would swallow every value these operations fold.
+        if operation in {"min", "max", "multiply", "divide"}:
+            return None
         return 0
 
     @classmethod
@@ -1685,6 +1815,8 @@ class _CounterAccumulatorContract(FlowControlNode):
         if operation == "multiply":
             return cls._number(current, 1) * cls._number(operand, 1)
         if operation == "divide":
+            if current is None:
+                return operand
             denominator = cls._number(operand, 1)
             if denominator == 0:
                 return current
@@ -1767,7 +1899,18 @@ class _ParallelForContract(FlowControlNode):
                 "gather": ("STRING", {"default": "all", "options": ["all", "any", "first", "sorted"]}),
                 "first_n": ("INT", {"default": 1, "min": 1, "max": 100}),
                 "sort_key": ("STRING", {"default": ""}),
-                "chunk_size": ("INT", {"default": 1, "min": 1, "max": 100}),
+                "chunk_size": (
+                    "INT",
+                    {
+                        "default": 1,
+                        "min": 1,
+                        "max": 100,
+                        "description": (
+                            "Items per pass, handed over as a list. A pass with a single item gets that item itself, "
+                            "also a short last one"
+                        ),
+                    },
+                ),
             },
             "hidden": {
                 "_parallel_results": ("ANY", {}),

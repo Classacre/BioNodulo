@@ -8,8 +8,8 @@ caused real template failures: list-command shell operators without SHELL,
 known-bad CLI flags, stdout/hash-named tools without PLAN_OUTPUTS, RETURN_TYPES/
 RETURN_NAMES mismatch, and in-process imports missing from the worker env.
 
-Because it also runs at template-save time, USER-authored nodes are held to the
-same contract — the whole point of the standard.
+It holds the builtin nodes to the standard. Nothing in the app runs the linter
+over a person's own nodes, or when a template is saved.
 """
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ import json
 import sys
 from collections.abc import Iterable
 from pathlib import Path
+
+from tests.support.builtin_registry import shared_builtin_registry
 
 ROOT = Path(__file__).resolve().parents[1]
 NODE_METADATA = ROOT / "bionodulo" / "nodes" / "node_metadata.json"
@@ -47,11 +49,7 @@ def _load_linter():
 
 def test_all_builtin_nodes_pass_static_conformance() -> None:
     linter = _load_linter()
-    from bionodulo.nodes.registry import NodeRegistry
-
-    registry = NodeRegistry()
-    registry.load_builtin_nodes()
-    nodes = dict(registry._nodes)
+    nodes = shared_builtin_registry().all()
 
     errors = []
     for nid, cls in sorted(nodes.items()):
@@ -73,15 +71,10 @@ def test_conformance_sweep_covers_every_advertised_node() -> None:
     Without this, a module that fails to import vanishes from the sweep and the
     gate reports success on a catalog it never inspected.
     """
-    from bionodulo.nodes.registry import NodeRegistry
-
-    registry = NodeRegistry()
-    registry.load_builtin_nodes()
-
     advertised = json.loads(NODE_METADATA.read_text(encoding="utf-8"))
     # Non-vacuity: an empty manifest would make this assertion meaningless.
     assert len(advertised) > 900, "node metadata manifest looks truncated"
-    missing = unswept_node_ids(advertised, registry._nodes)
+    missing = unswept_node_ids(advertised, shared_builtin_registry().all())
 
     assert not missing, (
         f"{len(missing)} advertised node(s) never reached the conformance sweep — "

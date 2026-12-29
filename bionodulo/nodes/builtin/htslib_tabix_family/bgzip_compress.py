@@ -25,8 +25,7 @@ class BgzipCompressNode(HtslibTabixBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("compressed",)
     OUTPUT_FILENAMES = ("compressed.gz",)
-    DOCUMENTATION_URL = "https://www.htslib.org/doc/bgzip.html"
-    UPSTREAM_MANPAGE = "bgzip.1"
+    UPSTREAM_MANPAGE = "tabix.1"
     UPSTREAM_SOURCE = "bgzip.c"
 
     @classmethod

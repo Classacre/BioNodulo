@@ -2,10 +2,35 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 
 
 _SCALAR_TYPES = {"STRING", "INT", "FLOAT", "BOOLEAN", "JSON"}
+# What a converter reads of a node's catalogue entry: its inputs, its outputs
+# and the name a person knows it by.
+_CATALOGUE_KEYS = ("input", "output", "output_name", "display_name")
+
+
+def with_catalogue_ports(workflow: dict[str, Any], catalogue: dict[str, Any]) -> dict[str, Any]:
+    """The workflow with the catalogue's ports on each node that carries none of its own.
+
+    A node added on the canvas carries its node_info; a saved workflow, an
+    import and the shipped templates store only the node's type and
+    parameters. Without its outputs such a node cannot be converted, so its
+    ports come from the catalogue entry of its type. The workflow given is
+    not changed.
+    """
+    nodes = workflow.get("nodes")
+    if not isinstance(nodes, list):
+        return workflow
+    filled: list[Any] = []
+    for node in nodes:
+        entry = catalogue.get(node.get("type")) if isinstance(node, dict) else None
+        if isinstance(entry, dict) and not node.get("node_info") and not node.get("outputs"):
+            node = {**node, "node_info": {key: entry[key] for key in _CATALOGUE_KEYS if key in entry}}
+        filled.append(node)
+    return {**workflow, "nodes": filled}
 
 
 def node_parameters(node: dict[str, Any]) -> dict[str, Any]:
@@ -39,16 +64,16 @@ def node_input_specs(node: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return result
 
 
-def node_input_ports(node: dict[str, Any]) -> dict[str, Any]:
+def node_input_ports(node: dict[str, Any], *, linked: Collection[str] = ()) -> dict[str, Any]:
+    """The node's data inputs, and the parameters named in *linked* (the ones a link goes into)."""
     explicit = node.get("inputs") or {}
     if not isinstance(explicit, dict):
         raise ValueError(f"Node {node.get('id')!r} inputs must be an object")
     result = dict(explicit)
-    promoted = (node.get("ui") or {}).get("promotedInputs") or []
     for name, spec in node_input_specs(node).items():
         kind = str(spec.get("type", "")).upper()
         interactive = kind in _SCALAR_TYPES or bool(spec.get("options"))
-        if not interactive or spec.get("forceInput") or spec.get("link") or name in promoted:
+        if not interactive or spec.get("forceInput") or spec.get("link") or name in linked:
             result.setdefault(name, {"type": kind})
     return result
 
@@ -108,7 +133,7 @@ def canonicalize_foreign_workflow(workflow: dict[str, Any]) -> dict[str, Any]:
             },
         })
     canonical_edges: list[dict[str, Any]] = []
-    from bionodulo.converter.edge_utils import edge_source, edge_source_port, edge_target, edge_target_port
+    from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 
     for edge in workflow.get("edges", []):
         source, target = str(edge_source(edge)), str(edge_target(edge))

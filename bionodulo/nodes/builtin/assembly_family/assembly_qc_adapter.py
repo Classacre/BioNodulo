@@ -42,7 +42,7 @@ class PlasClassNode(CommandNode):
             "--outfile",
             f"{_out(inputs)}/classification_scores.tsv",
             "--num_processes",
-            f"${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}",
+            str(inputs.get("threads", 1)),
         ]
 
     @classmethod
@@ -107,7 +107,7 @@ class PlasFlowNode(CommandNode):
 
     @classmethod
     def _is_gzipped_fasta(cls, input_path: Any) -> bool:
-        return Path(str(input_path or "")).suffixes[-2:] == [".fasta", ".gz"]
+        return str(input_path or "").lower().endswith(".gz")
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:

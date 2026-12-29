@@ -19,10 +19,13 @@ from urllib.parse import unquote, urlsplit
 import yaml  # type: ignore[import-untyped]
 
 from bionodulo.execution.subprocess_runner import run_subprocess
+from bionodulo.nodes._fsutil import coerce_local_file
+from bionodulo.nodes._fsutil import sha256_file as _sha256_file
 from bionodulo.nodes.base import BaseNode
+from bionodulo.nodes.contract._common import sha256_json
 from bionodulo.nodes.contract.artifacts import Cardinality
+from bionodulo.nodes.contract.cwl_factories import CWL_REFERENCE_FACTORY
 from bionodulo.nodes.contract.cwl_reference import (
-    CWL_REFERENCE_FACTORY,
     CwlReferenceContract,
     CwlReferenceInputMapping,
     CwlReferenceOutputMapping,
@@ -33,13 +36,11 @@ from bionodulo.nodes.contract.outputs import collect_outputs
 from bionodulo.nodes.declarative_cwl import (
     PROBE_TIMEOUT_SECONDS,
     _artifact_widget_type,
-    _canonical_digest,
     _configured_environment_roots,
     _execution_timeout,
     _host_execution_platform,
     _result_values,
     _safe_output_path,
-    _sha256_file,
     _validate_output_root,
     _value_widget,
 )
@@ -435,27 +436,6 @@ async def verify_reference_runtime(
             shutil.rmtree(log_dir)
 
 
-def _coerce_file(value: object, *, port_id: str) -> Path:
-    if isinstance(value, Mapping):
-        raw = value.get("path", value.get("location"))
-    else:
-        raw = value
-    if not isinstance(raw, (str, os.PathLike)):
-        raise ValueError(f"CWL File input {port_id!r} must be a path or File object")
-    text = os.fspath(raw)
-    if text.startswith("file://"):
-        parsed = urlsplit(text)
-        if parsed.netloc not in ("", "localhost"):
-            raise ValueError(f"CWL File input {port_id!r} has a nonlocal file URI")
-        text = unquote(parsed.path)
-    elif "://" in text:
-        raise ValueError(f"CWL File input {port_id!r} must use a local file location")
-    path = Path(text).expanduser().absolute()
-    if not path.is_file():
-        raise ValueError(f"CWL File input {port_id!r} is not an existing regular file: {path}")
-    return path
-
-
 def _coerce_directory(value: object, *, port_id: str) -> Path:
     if isinstance(value, Mapping):
         raw = value.get("path", value.get("location"))
@@ -515,7 +495,7 @@ def _directory_inventory(root: Path, *, label: str) -> tuple[tuple[dict[str, obj
 
     visit(root, Path(), 0)
     inventory = tuple(entries)
-    return inventory, _canonical_digest(inventory)
+    return inventory, sha256_json(inventory)
 
 
 def _file_format(value: object, *, port_id: str) -> str | None:
@@ -653,7 +633,7 @@ def _stage_secondary_files(
     staged: list[dict[str, str]] = []
     names: set[str] = set()
     for item in _explicit_secondary_values(value, port_id=port_id):
-        source = _coerce_file(item, port_id=f"{port_id}.secondaryFiles")
+        source = coerce_local_file(item, label=f"CWL File input {f'{port_id}.secondaryFiles'!r}")
         raw_basename = item.get("basename", source.name)
         if not isinstance(raw_basename, str) or raw_basename in ("", ".", ".."):
             raise ValueError(f"CWL File input {port_id!r} has an invalid secondary file basename")
@@ -715,7 +695,7 @@ def _stage_json_artifacts(
             index = counter[0]
             counter[0] += 1
             if artifact_class == "File":
-                source = _coerce_file(selected, port_id=f"{port_id}{logical_path}")
+                source = coerce_local_file(selected, label=f"CWL File input {f'{port_id}{logical_path}'!r}")
                 destination = staging_root / f"{index:06d}" / source.name
                 receipt = _stage_file(source, destination)
                 receipt.update({"port_id": port_id, "role": "nested_file", "json_path": logical_path})
@@ -813,10 +793,8 @@ def _build_job(
     for mapping in reference.input_mappings:
         value = inputs.get(mapping.port_id, _MISSING)
         if value is _MISSING or value is None:
-            if not mapping.nullable:
-                # Defaults are applied by cwltool; absence is valid when the
-                # corresponding ParameterSpec carries one.
-                continue
+            # Defaults are applied by cwltool; absence is valid when the
+            # corresponding ParameterSpec carries one.
             continue
         if mapping.kind not in {"file", "directory"}:
             parameter_value = _parameter_value(mapping, value)
@@ -850,7 +828,7 @@ def _build_job(
                     {"class": "Directory", "path": str(directory_destination), "basename": source_directory.name}
                 )
                 continue
-            source = _coerce_file(item, port_id=mapping.port_id)
+            source = coerce_local_file(item, label=f"CWL File input {mapping.port_id!r}")
             destination = staging_root / mapping.port_id / f"{index:04d}" / source.name
             receipt = _stage_file(source, destination)
             receipt["port_id"] = mapping.port_id
@@ -1085,7 +1063,7 @@ class CwlReferenceNode(BaseNode, abc.ABC):
                     values = value if mapping.array and isinstance(value, (list, tuple)) else (value,)
                     for item in values:  # type: ignore[union-attr]
                         if mapping.kind == "file":
-                            _coerce_file(item, port_id=mapping.port_id)
+                            coerce_local_file(item, label=f"CWL File input {mapping.port_id!r}")
                         else:
                             _coerce_directory(item, port_id=mapping.port_id)
                 else:
@@ -1097,7 +1075,7 @@ class CwlReferenceNode(BaseNode, abc.ABC):
     @classmethod
     def IS_CHANGED(cls, inputs: dict[str, Any]) -> str:
         environment = cls.CONTRACT_SPEC.environment
-        return _canonical_digest(
+        return sha256_json(
             {
                 "contract_digest": cls.CONTRACT_DIGEST,
                 "source_digest": cls.SOURCE_DIGEST,
@@ -1105,24 +1083,6 @@ class CwlReferenceNode(BaseNode, abc.ABC):
                 "inputs": json.loads(cls._serialize_inputs(inputs)),
             }
         )
-
-    @classmethod
-    def metadata(cls) -> dict[str, Any]:
-        metadata = super().metadata()
-        reference = _reference(cls.CONTRACT_SPEC)
-        metadata["runtime_descriptor"] = {
-            "profile": reference.profile,
-            "backend": reference.backend,
-            "contract_digest": cls.CONTRACT_DIGEST,
-            "source_uri": reference.source_uri,
-            "source_content_sha256": reference.source_content_sha256,
-            "source_size_bytes": reference.source_size_bytes,
-            "engine_version": reference.engine_version,
-            "primary_package": reference.primary_package,
-            "docker_hint_present": reference.docker_hint_present,
-            "unfulfilled_hints": list(reference.unfulfilled_hints),
-        }
-        return metadata
 
     async def run(self, **kwargs: Any) -> tuple[object, ...]:
         context = kwargs.pop("context", None)

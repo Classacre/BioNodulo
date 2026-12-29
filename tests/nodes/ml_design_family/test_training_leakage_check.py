@@ -100,6 +100,26 @@ async def test_training_fasta_input(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_rna_training_data_matches_dna_candidates(tmp_path: Path) -> None:
+    training = tmp_path / "training.tsv"
+    training.write_text(
+        f"name\tRNA.sequence\ntrain_1\t{TRAINING_SEQ.replace('T', 'U')}\n",
+        encoding="utf-8",
+    )
+    node = TrainingLeakageCheckNode()
+    summary_path, _ = await node.run(
+        candidates=_candidates_fasta(tmp_path),
+        training=str(training),
+        context=_context(tmp_path, "rna"),
+    )
+
+    summary = json.loads(Path(summary_path).read_text(encoding="utf-8"))
+    assert summary["exact_duplicates"] == 1
+    assert summary["ids_exact"] == ["E1"]
+    assert summary["max_kmer_containment"] == pytest.approx(1.0)
+
+
+@pytest.mark.asyncio
 async def test_missing_column_error(tmp_path: Path) -> None:
     node = TrainingLeakageCheckNode()
     with pytest.raises(ValueError, match="no 'design_seq' column"):

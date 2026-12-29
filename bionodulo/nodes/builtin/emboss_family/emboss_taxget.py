@@ -43,7 +43,7 @@ class EmbossTaxgetNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'taxons': ("FILE", {"description": 'Primary input file'}),
+                'taxons': ("FILE", {"description": 'Taxon to read: a query on the taxon database that comes with EMBOSS, such as taxon:9606, or a file of taxon records in NCBI format. A list of queries needs an @ in front of the file name.'}),
             },
             "optional": {
 
@@ -56,8 +56,10 @@ class EmbossTaxgetNode(EmbossBase):
         command = ['taxget']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

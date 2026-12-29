@@ -28,6 +28,7 @@ class EmbossWaterNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['water']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/water.html"
     PATH_INPUTS = ('asequence', 'bsequence', 'datafile')
     REQUIRED_PATH_INPUTS = ('asequence', 'bsequence')
@@ -47,8 +48,8 @@ class EmbossWaterNode(EmbossBase):
                 'bsequence': ((("FASTA", "FILE")), {"description": 'Input file'}),
             },
             "optional": {
-                "gapopen": ('FLOAT', {'description': 'Gap opening penalty'}),
-                "gapextend": ('FLOAT', {'description': 'Gap extension penalty'}),
+                "gapopen": ('FLOAT', {'min': 0.0, 'max': 100.0, 'description': 'Gap opening penalty'}),
+                "gapextend": ('FLOAT', {'min': 0.0, 'max': 10.0, 'description': 'Gap extension penalty'}),
                 "brief": ('BOOLEAN', {'default': True, 'description': 'Brief identity and similarity'}),
                 'datafile': ("FILE", {"description": 'Matrix file'}),
             },
@@ -60,8 +61,10 @@ class EmbossWaterNode(EmbossBase):
         command = ['water']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

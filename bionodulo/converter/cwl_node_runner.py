@@ -10,6 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from bionodulo.execution.engine.inputs import values_for_step
+from bionodulo.execution.engine.node_runner import normalize_result
 from bionodulo.nodes.registry import NodeRegistry
 
 
@@ -40,23 +42,23 @@ async def _run(node_type: str, output_dir: Path, inputs: dict[str, str]) -> int:
     if node_type not in SUPPORTED_NODE_TYPES:
         raise ValueError(f"Cannot execute unsupported CWL runner node type: {node_type}")
 
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_type)
+    node_class = NodeRegistry.create_isolated().get(node_type)
     if node_class is None:
         raise ValueError(f"Unknown BioNodulo node type: {node_type}")
 
     kwargs = _coerce_inputs(node_class, inputs)
     context = SimpleNamespace(node_dir=output_dir.resolve())
     raw = await node_class().run(context=context, **kwargs)
-    outputs = _normalize_result(raw, node_class)
-    _materialize_outputs(outputs, node_class, output_dir)
+    _materialize_outputs(normalize_result(raw, node_class)["outputs"], node_class, output_dir)
     return 0
 
 
 def _coerce_inputs(node_class: Any, inputs: dict[str, str]) -> dict[str, Any]:
     types = _input_types(node_class)
-    return {name: _coerce_value(value, types.get(name, "STRING")) for name, value in inputs.items()}
+    return {
+        name: _coerce_value(value, types.get(name, "STRING"))
+        for name, value in values_for_step(node_class, inputs).items()
+    }
 
 
 def _input_types(node_class: Any) -> dict[str, Any]:
@@ -68,7 +70,7 @@ def _input_types(node_class: Any) -> dict[str, Any]:
     return types
 
 
-def _coerce_value(value: str, type_name: Any) -> Any:
+def _coerce_value(value: Any, type_name: Any) -> Any:
     if isinstance(type_name, list):
         return value
     normalized = str(type_name).upper()
@@ -81,21 +83,6 @@ def _coerce_value(value: str, type_name: Any) -> Any:
     if normalized in {"JSON", "ANY"}:
         return json.loads(value)
     return value
-
-
-def _normalize_result(raw: Any, node_class: Any) -> dict[str, Any]:
-    if isinstance(raw, dict):
-        outputs = raw.get("outputs")
-        if not isinstance(outputs, dict):
-            raise ValueError("Node result dict must return an 'outputs' mapping")
-        return outputs
-    if isinstance(raw, tuple):
-        names = getattr(node_class, "RETURN_NAMES", ()) or ()
-        return {names[index] if index < len(names) else f"output_{index}": value for index, value in enumerate(raw)}
-    if raw is None:
-        raise ValueError("Node did not return outputs")
-    names = getattr(node_class, "RETURN_NAMES", ()) or ()
-    return {names[0] if names else "default": raw}
 
 
 def _materialize_outputs(outputs: dict[str, Any], node_class: Any, output_dir: Path) -> None:

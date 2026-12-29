@@ -66,10 +66,22 @@ EXPECTED_INPUT_TYPES = {
     "samtools_sort": {
         "required": {
             "alignment": (("SAM", "BAM"), {"description": "Input SAM or BAM alignment file"}),
-            "threads": THREADS_4,
+            "threads": (
+                "INT",
+                {"default": 4, "min": 1, "max": 64, "description": "CPU threads; samtools sort uses at most 16"},
+            ),
         },
         "optional": {
-            "memory_per_thread": ("STRING", {"default": "768M"}),
+            "memory_per_thread": (
+                "STRING",
+                {
+                    "default": "768M",
+                    "description": (
+                        "Memory for each thread, such as 768M or 2G. The app gives the step the cores of the machine, "
+                        "so the whole is up to 16 times this"
+                    ),
+                },
+            ),
         },
         "hidden": {"output": ("STRING", {})},
     },

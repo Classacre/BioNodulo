@@ -58,6 +58,8 @@ class _ABRicateContract(ABRicateContractNode):
         "megares",
         "ecoli_vf",
         "upec_expec_vf",
+        "bacmet2",
+        "victors",
     ]
 
     @classmethod
@@ -110,6 +112,9 @@ class _ABRicateContract(ABRicateContractNode):
             result = cls._percent_range(inputs, name, 80)
             if result is not True:
                 return result
+        min_dna_id = inputs.get("min_dna_id")
+        if min_dna_id is not None and str(min_dna_id) != "" and float(min_dna_id) == 0:
+            return "min_dna_id must be above 0; ABRicate does not run with a minimum identity of 0"
         return True
 
     @classmethod
@@ -136,7 +141,7 @@ class _ABRicateContract(ABRicateContractNode):
                 ),
                 "min_dna_id": (
                     "FLOAT",
-                    {"default": 80, "min": 0, "max": 100, "description": "Minimum nucleotide percent identity"},
+                    {"default": 80, "min": 0, "max": 100, "description": "Minimum nucleotide percent identity, above 0"},
                 ),
                 "min_cov": (
                     "FLOAT",
@@ -239,8 +244,20 @@ class _ABRicateSummaryContract(ABRicateContractNode):
     def _labels(cls, inputs: dict[str, Any], reports: list[str]) -> list[str]:
         labels = _as_list(inputs.get("abricate_report_labels"))
         if len(labels) != len(reports):
-            return [Path(report).name for report in reports]
+            return cls._distinct([_safe_element_identifier(report) for report in reports])
         return labels
+
+    @classmethod
+    def _distinct(cls, names: list[str]) -> list[str]:
+        """The names with a number behind each one that came before: report.tsv, report_2.tsv."""
+        distinct: list[str] = []
+        for name in names:
+            candidate, number = name, 2
+            while candidate in distinct or (candidate != name and candidate in names):
+                candidate = f"{Path(name).stem}_{number}{Path(name).suffix}"
+                number += 1
+            distinct.append(candidate)
+        return distinct
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -248,13 +265,14 @@ class _ABRicateSummaryContract(ABRicateContractNode):
         labels = cls._labels(inputs, reports)
         reports_dir = cls._reports_dir(inputs)
         commands = [f"mkdir -p {shlex.quote(reports_dir)}"]
-        for report, label in zip(reports, labels):
-            link_name = _safe_element_identifier(label)
+        link_names = [_safe_element_identifier(label) for label in labels]
+        for report, link_name in zip(reports, link_names):
             commands.append(
                 f"ln -sf {shlex.quote(report)} {shlex.quote(f'{reports_dir}/{link_name}')}"
             )
         commands.append(
-            f"cd {shlex.quote(reports_dir)} && abricate --summary '*' > {shlex.quote(cls._output_path(inputs))}"
+            f"cd {shlex.quote(reports_dir)} && {_shell_join(['abricate', '--summary', *link_names])} "
+            f"> {shlex.quote(cls._output_path(inputs))}"
         )
         return " && ".join(commands)
 
@@ -272,6 +290,10 @@ class _ABRicateSummaryContract(ABRicateContractNode):
         labels = _as_list(inputs.get("abricate_report_labels"))
         if labels and len(labels) != len(reports):
             return "abricate_report_labels must match the number of reports"
+        names = [_safe_element_identifier(label) for label in labels]
+        repeated = next((name for name in names if names.count(name) > 1), None)
+        if repeated is not None:
+            return f"abricate_report_labels must differ from each other; {repeated} stands for more than one report"
         return True
 
     @classmethod
@@ -289,7 +311,10 @@ class _ABRicateSummaryContract(ABRicateContractNode):
                     {
                         "default": [],
                         "multiple": True,
-                        "description": "Optional sample labels matching the report order; defaults to input filenames",
+                        "description": (
+                            "Optional sample labels matching the report order; defaults to input filenames, "
+                            "with a number behind a name that repeats (report.tsv, report_2.tsv)"
+                        ),
                     },
                 ),
             },

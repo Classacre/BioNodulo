@@ -20,6 +20,7 @@ class LLMDecisionNode(LiteLLMNode):
     REQUIRES_EXTERNAL_TOOLS = False
     REQUIRED_CONDA_PACKAGES = ["litellm"]
     EXPERIMENTAL = True
+    CACHE_VERSION = "1.87.1-labelcase"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -27,7 +28,7 @@ class LLMDecisionNode(LiteLLMNode):
             "required": {
                 "input_data": ("STRING", {"default": "", "multiline": True, "description": "Data to analyze"}),
                 "criteria": ("STRING", {"default": "", "multiline": True, "description": "Decision criteria"}),
-                "labels": ("STRING", {"default": "pass, fail", "description": "Comma-separated allowed labels"}),
+                "labels": ("STRING", {"default": "pass, fail", "description": "Comma-separated allowed labels. The label returned is spelled as written here; the model's answer is matched ignoring case"}),
             },
             "optional": {
                 "default_label": (
@@ -53,8 +54,9 @@ class LLMDecisionNode(LiteLLMNode):
 
     async def run(self, **kwargs: Any) -> tuple[str, bool, dict[str, Any]]:
         labels = _parse_labels(kwargs.get("labels"))
-        default_label = str(kwargs.get("default_label", "") or labels[-1]).strip().lower()
-        if default_label not in labels:
+        spelled = {label.lower(): label for label in reversed(labels)}
+        default_label = spelled.get(str(kwargs.get("default_label", "") or labels[-1]).strip().lower())
+        if default_label is None:
             raise ValueError("default_label must be one of labels")
 
         prompt = (
@@ -68,10 +70,10 @@ class LLMDecisionNode(LiteLLMNode):
         response = await call_llm(config, _messages(prompt=prompt, system_prompt=system_prompt), json_mode=True)
         parsed = safe_json_parse(response.content)
         raw_label = str(parsed.get("label", "")).strip().lower()
-        if raw_label in labels:
+        if raw_label in spelled:
             parsed.setdefault("matched", True)
-            parsed["label"] = raw_label
-            return (raw_label, True, parsed)
+            parsed["label"] = spelled[raw_label]
+            return (spelled[raw_label], True, parsed)
 
         reason = parsed.get("reason", response.content)
         return (
@@ -82,7 +84,7 @@ class LLMDecisionNode(LiteLLMNode):
 
 
 def _parse_labels(value: Any) -> list[str]:
-    labels = [label.strip().lower() for label in str(value or "").split(",") if label.strip()]
+    labels = [label.strip() for label in str(value or "").split(",") if label.strip()]
     if not labels:
         raise ValueError("labels must include at least one label")
     return labels

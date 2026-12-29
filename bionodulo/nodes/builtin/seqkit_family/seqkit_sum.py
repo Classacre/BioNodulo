@@ -26,6 +26,7 @@ class SeqkitSumNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_sum.out',)
+    CACHE_VERSION = '2.13.0-digest'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -40,11 +41,11 @@ class SeqkitSumNode(SeqkitBase):
             "optional": {
                 "all": ('BOOLEAN', {'description': 'show all information, including the sequences length and the number of sequences', 'default': False}),
                 "basename": ('BOOLEAN', {'description': 'only output basename of files', 'default': False}),
-                "circular": ('BOOLEAN', {'description': 'the file contains a single cicular genome sequence', 'default': False}),
-                "gap_letters": ('STRING', {'description': 'gap letters to delete with the flag -g/--remove-gaps', 'default': '- \\t.*'}),
-                "kmer_size": ('INT', {'description': 'k-mer size for processing circular genomes', 'default': 1000}),
+                "circular": ('BOOLEAN', {'description': 'the file contains a single circular genome sequence, DNA or RNA, of kmer_size bases or more', 'default': False}),
+                "gap_letters": ('STRING', {'description': 'gap letters to delete with the flag -g/--remove-gaps', 'default': '- \t.*'}),
+                "kmer_size": ('INT', {'description': 'k-mer size for processing circular genomes. The genome needs at least as many bases.', 'default': 1000}),
                 "remove_gaps": ('BOOLEAN', {'description': 'remove gap characters set in the option -G/gap-letters', 'default': False}),
-                "rna2dna": ('BOOLEAN', {'description': 'convert RNA to DNA', 'default': False}),
+                "rna2dna": ('BOOLEAN', {'description': 'convert RNA to DNA. The sequences are then read as DNA.', 'default': False}),
                 "single_strand": ('BOOLEAN', {'description': 'only consider the positive strand of a circular genome, e.g., ssRNA virus genomes', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -53,6 +54,8 @@ class SeqkitSumNode(SeqkitBase):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
+        inputs = dict(inputs)
+        inputs['gap_letters'] = str(inputs.get('gap_letters') or "").replace("\\t", "\t")
         command = ['seqkit', cls.SUBCOMMAND]
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).
@@ -75,5 +78,13 @@ class SeqkitSumNode(SeqkitBase):
                     continue
                 command.extend([token, str(value)])
         command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
+        if inputs.get("rna2dna"):
+            command.extend(["--seq-type", "dna"])
         command.append(str(inputs.get('sequence', "")))
         return command
+
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        super().VERIFY_OUTPUTS(inputs, outputs)
+        if outputs[0].stat().st_size == 0:
+            raise RuntimeError(f"seqkit sum wrote no digest: {cls.last_complaint(outputs)}")

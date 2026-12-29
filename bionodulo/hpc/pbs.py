@@ -70,7 +70,7 @@ class PBSBackend(HPCBackend):
     def _validate_arg(value: str) -> str:
         """Validate a caller-supplied qsub arg (dependency / extra_args element).
 
-        These flow from the /hpc/submit API body, so constrain them to safe
+        These reach the qsub command line as the caller gave them, so constrain them to safe
         characters and reject leading dashes that could smuggle extra options.
         """
         text = str(value)
@@ -166,27 +166,3 @@ class PBSBackend(HPCBackend):
             "C": "COMPLETED", "F": "FAILED", "S": "SUSPENDED", "U": "UNKNOWN",
         }
         return state_map.get(state.upper(), "UNKNOWN")
-
-    def generate_pbs_script(
-        self,
-        commands: list[str],
-        job_name: str = "bionodulo_job",
-        output_dir: str | Path = ".",
-        walltime: str | None = None,
-        cpus: int | None = None,
-        memory_mb: int | None = None,
-        queue: str | None = None,
-        email: str | None = None,
-        env_setup: list[str] | None = None,
-        modules: list[str] | None = None,
-        nodes: int | None = None,
-        account: str | None = None,
-    ) -> str:
-        """Generate a PBS batch job script."""
-        return self.generate_job_script(
-            commands=commands, job_name=job_name, output_dir=output_dir,
-            walltime=walltime or self.default_walltime, cpus=cpus or self.default_cpus,
-            memory_mb=memory_mb or self.default_memory_mb, queue=queue or self.queue,
-            email=email, env_setup=env_setup, modules=modules, scheduler="pbs",
-            nodes=nodes, account=account or self.account,
-        )

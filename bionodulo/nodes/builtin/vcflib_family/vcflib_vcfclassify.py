@@ -1,4 +1,4 @@
-"""``vcfclassify ``: Creates a new VCF where each variant is tagged by allele class: snp,.
+"""``vcfclassify ``: Creates a new VCF where each variant is tagged by allele class: snp, ts/tv, inde.
 
 Generated from the tool's own --help output in the pinned vcfclassify 1.0.15 image.
 Help page SHA-256: 76430be087a2cab14a78d2cb68b244bcbaf2ae291b2fd8b9f8e1efc492996489
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfclassifyNode(VcflibBase):
-    """Creates a new VCF where each variant is tagged by allele class: snp,"""
+    """Creates a new VCF where each variant is tagged by allele class: snp, ts/tv, indel, mnp"""
 
     NODE_ID = 'vcflib_vcfclassify'
     DISPLAY_NAME = 'vcfclassify'
-    DESCRIPTION = 'Creates a new VCF where each variant is tagged by allele class: snp,'
+    DESCRIPTION = 'Creates a new VCF where each variant is tagged by allele class: snp, ts/tv, indel, mnp'
     SEARCH_ALIASES = ['vcfclassify']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

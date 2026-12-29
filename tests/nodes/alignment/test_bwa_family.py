@@ -475,3 +475,18 @@ async def test_index_dir_adapter_rejects_partial_directory(tmp_path: Path) -> No
 
     with pytest.raises(ValueError, match="no complete sibling prefix"):
         await BWAIndexDirNode().run(index_dir=partial, output_dir=tmp_path / "run")
+
+
+def test_a_stored_full_analysis_type_still_runs_but_is_no_longer_offered(builtin_registry: Any) -> None:
+    node = builtin_registry.get("bwa_mem2")
+    inputs = {
+        "ref_file": "ref.fa",
+        "fastq_input1": "r1.fq",
+        "fastq_input2": "r2.fq",
+        "analysis_type_selector": "full",
+        "output": "/work/bwa_mem2",
+    }
+
+    assert "full" not in node.INPUT_TYPES()["optional"]["analysis_type_selector"][1]["options"]
+    assert node.VALIDATE_INPUTS(inputs) is True
+    assert "-x" not in node.render_command(inputs)

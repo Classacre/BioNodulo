@@ -1,4 +1,4 @@
-"""``vcfcheck ``: Validate integrity and identity of the VCF by verifying that the VCF.
+"""``vcfcheck ``: Validate integrity and identity of the VCF by verifying that the VCF record's RE.
 
 Generated from the tool's own --help output in the pinned vcfcheck 1.0.15 image.
 Help page SHA-256: ada16763fd24b829d9afd2686e6f0c30faff3987b848a41bb6441406f578f48d
@@ -11,15 +11,17 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import VcflibBase
 
 
 class VcflibVcfcheckNode(VcflibBase):
-    """Validate integrity and identity of the VCF by verifying that the VCF"""
+    """Validate integrity and identity of the VCF by verifying that the VCF record's REF matches a given reference file."""
 
     NODE_ID = 'vcflib_vcfcheck'
     DISPLAY_NAME = 'vcfcheck'
-    DESCRIPTION = 'Validate integrity and identity of the VCF by verifying that the VCF'
+    DESCRIPTION = "Validate integrity and identity of the VCF by verifying that the VCF record's REF matches a given reference file."
     SEARCH_ALIASES = ['vcfcheck']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -34,16 +36,25 @@ class VcflibVcfcheckNode(VcflibBase):
         return {
             "required": {
                 'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
-
+                "fasta_reference": ('STRING', {'description': 'FASTA reference file the REF alleles are compared with. Give the full path of the file.', 'default': ''}),
             },
             "optional": {
-                "fasta_reference": ('STRING', {'description': 'reference file to use to obtain primer sequences.', 'default': ''}),
                 "exclude_failures": ('BOOLEAN', {'description': "If a record fails, don't print it.  Otherwise do.", 'default': False}),
                 "keep_failures": ('BOOLEAN', {'description': 'Print if the record fails, otherwise not.', 'default': False}),
                 "ignore_case": ('BOOLEAN', {'description': 'Ignore case differences between FASTA reference and vcf.', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

@@ -2,10 +2,31 @@ import type { ReactNode } from 'react';
 import { useSyncExternalStore } from 'react';
 
 export type DialogTone = 'default' | 'danger' | 'warning' | 'success';
-export type DialogKind = 'alert' | 'confirm' | 'prompt';
+export type DialogKind = 'alert' | 'confirm' | 'prompt' | 'choice';
+
+/** One button of a choice dialog; its value is what the dialog resolves to. */
+export interface DialogChoice<T extends string = string> {
+  value: T;
+  label: string;
+  /** The one primary button, which has the focus when the dialog opens (the first choice when none says so). */
+  primary?: boolean;
+  danger?: boolean;
+}
+
+export interface ChoiceDialogOptions<T extends string = string> {
+  /** Plain text: it also names the dialog for assistive technology. */
+  title: string;
+  message: ReactNode;
+  /**
+   * In reading order, the primary one usually last as in a confirmation.
+   * Escape and any other dismissal resolve to null.
+   */
+  choices: readonly DialogChoice<T>[];
+}
 
 export interface DialogOptions {
-  title?: ReactNode;
+  /** Plain text: it also names the dialog for assistive technology. */
+  title?: string;
   message: ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
@@ -21,12 +42,14 @@ export interface PromptDialogOptions extends DialogOptions {
 export interface DialogRequest extends Required<Pick<DialogOptions, 'message'>> {
   id: string;
   kind: DialogKind;
-  title?: ReactNode;
+  title?: string;
   confirmLabel?: string;
   cancelLabel?: string;
   defaultValue?: string;
   inputLabel?: string;
   placeholder?: string;
+  /** A choice dialog's buttons. */
+  choices?: readonly DialogChoice[];
   tone: DialogTone;
   resolve: (value: boolean | string | null) => void;
 }
@@ -98,9 +121,31 @@ export function promptDialog(input: string | PromptDialogOptions): Promise<strin
   return enqueuePrompt(input);
 }
 
-export const alertAction = alertDialog;
-export const confirmAction = confirmDialog;
-export const promptAction = promptDialog;
+/**
+ * A question with more answers than yes and no ("Save", "Discard", "Cancel").
+ * Resolves to the value of the chosen button, or null when the dialog was
+ * dismissed without one, or closed by `moot` because nothing is left to ask.
+ */
+export function choiceDialog<T extends string>(options: ChoiceDialogOptions<T>, moot?: AbortSignal): Promise<T | null> {
+  const id = makeId();
+  const values = new Set<string>(options.choices.map(choice => choice.value));
+  moot?.addEventListener('abort', () => resolveDialog(id, null));
+  return new Promise(resolve => {
+    queue = [
+      ...queue,
+      {
+        id,
+        kind: 'choice',
+        title: options.title,
+        message: options.message,
+        choices: options.choices,
+        tone: 'default',
+        resolve: value => resolve(typeof value === 'string' && values.has(value) ? value as T : null),
+      },
+    ];
+    emit();
+  });
+}
 
 export function resolveDialog(id: string, value: boolean | string | null): void {
   const request = queue.find(dialog => dialog.id === id);
@@ -109,11 +154,6 @@ export function resolveDialog(id: string, value: boolean | string | null): void 
   queue = queue.filter(dialog => dialog.id !== id);
   request.resolve(value);
   emit();
-}
-
-export function dismissActiveDialog(): void {
-  const active = queue[0];
-  if (active) resolveDialog(active.id, false);
 }
 
 export function subscribeDialogs(listener: () => void): () => void {

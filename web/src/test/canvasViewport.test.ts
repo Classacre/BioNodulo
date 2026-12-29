@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_POSITION,
   newNodePosition,
-  setViewportCenterReader,
+  setCanvasPlacementReader,
+  type CanvasPlacementReader,
 } from '../state/canvasViewport';
 
 /**
@@ -13,45 +14,41 @@ import {
  * arrive where the user is looking.
  *
  * The screen-to-flow conversion itself is React Flow's `screenToFlowPosition`,
- * so what is left to test here is the fallback behaviour and the spread.
+ * so what is left to test here is the centre and the fallback behaviour.
+ * Keeping several additions apart is placement's job (placement.test.ts).
  */
-afterEach(() => setViewportCenterReader(null));
+afterEach(() => setCanvasPlacementReader(null));
+
+function reader(visible: ReturnType<CanvasPlacementReader['visibleRect']>): CanvasPlacementReader {
+  return { visibleRect: () => visible, occupiedRects: () => [], snapGrid: () => null };
+}
 
 describe('new node position', () => {
-  it('uses the canvas centre once the canvas has registered', () => {
-    setViewportCenterReader(() => [4000, 2000]);
+  it('is the centre of what the canvas shows once it has registered', () => {
+    setCanvasPlacementReader(reader({ x: 3800, y: 1900, width: 400, height: 200 }));
 
-    const [x, y] = newNodePosition();
+    expect(newNodePosition()).toEqual([4000, 2000]);
+  });
 
-    expect(x).toBeGreaterThan(3900);
-    expect(x).toBeLessThan(4100);
-    expect(y).toBeGreaterThan(1900);
-    expect(y).toBeLessThan(2100);
+  it('is the same point every time: no random spread', () => {
+    setCanvasPlacementReader(reader({ x: -100, y: -50, width: 200, height: 100 }));
+
+    const positions = new Set(Array.from({ length: 8 }, () => newNodePosition().join(',')));
+
+    expect([...positions]).toEqual(['0,0']);
   });
 
   it('falls back before the canvas mounts', () => {
-    const [x, y] = newNodePosition();
-
-    expect(x).toBeCloseTo(DEFAULT_POSITION[0], -2);
-    expect(y).toBeCloseTo(DEFAULT_POSITION[1], -2);
+    expect(newNodePosition()).toEqual(DEFAULT_POSITION);
   });
 
   it('falls back when the canvas has no size yet', () => {
     // A container measured before layout reports 0x0; placing a node at the
     // resulting NaN would lose it entirely.
-    setViewportCenterReader(() => null);
+    setCanvasPlacementReader(reader(null));
+    expect(newNodePosition()).toEqual(DEFAULT_POSITION);
 
-    const [x, y] = newNodePosition();
-
-    expect(Number.isFinite(x)).toBe(true);
-    expect(Number.isFinite(y)).toBe(true);
-  });
-
-  it('spreads repeated additions so they do not stack exactly', () => {
-    setViewportCenterReader(() => [0, 0]);
-
-    const positions = Array.from({ length: 8 }, () => newNodePosition().join(','));
-
-    expect(new Set(positions).size).toBeGreaterThan(1);
+    setCanvasPlacementReader(reader({ x: Number.NaN, y: 0, width: 10, height: 10 }));
+    expect(newNodePosition()).toEqual(DEFAULT_POSITION);
   });
 });

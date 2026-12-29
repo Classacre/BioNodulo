@@ -6,7 +6,7 @@ describe('duplicateWorkflow', () => {
   it('keeps copied edges connected while giving the cloud copy its own row identity', () => {
     const source: Workflow = {
       id: 'server-original', version: '2.0', app: 'bionodulo',
-      name: 'Original', description: '', outputs: {}, groups: [],
+      name: 'Original', description: '', outputs: {},
       cloudRequestId: 'old-request', cloudPending: true,
       nodes: [
         { id: 'input', type: 'input', position: [0, 0], params: {} },

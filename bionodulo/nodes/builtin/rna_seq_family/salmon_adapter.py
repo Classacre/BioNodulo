@@ -190,6 +190,8 @@ class SalmonIndexNode(_SalmonCommandNode):
     RETURN_NAMES = ("index",)
     UPSTREAM_SOURCE = "crates/salmon-index/src/lib.rs"
     INDEX_DIRECTORY = "index"
+    TOOL_VERSION_COMMAND = ("salmon", "--version")
+    TOOL_VERSION_PATTERN = r"^salmon (\S+)"
     INFO_FILENAME = "info.json"
     MIN_READABLE_INDEX_VERSION = 1
     REQUIRED_INDEX_FILES = (
@@ -281,25 +283,23 @@ class SalmonIndexNode(_SalmonCommandNode):
         ]
 
     @classmethod
-    def reference_cache_id(cls, inputs: dict[str, Any]) -> Optional[str]:
+    def reference_cache_id(cls, inputs: dict[str, Any], tool_version: Optional[str]) -> Optional[str]:
         from bionodulo.execution import reference_cache as _rc
 
-        transcripts = _path_list(inputs.get("transcripts"), "transcripts")
         return _rc.compute_ref_id(
             "salmon",
-            [
-                *(_rc.file_identity(path) for path in transcripts),
-                f"salmon-{cls.VERSION}",
-                f"k{inputs.get('kmer', 31)}",
-            ],
+            files=_path_list(inputs.get("transcripts"), "transcripts"),
+            tool_version=tool_version,
+            settings={"kmer": inputs.get("kmer", 31)},
         )
 
-    async def run(self, **kwargs: Any) -> Any:
-        result = await super().run(**kwargs)
-        validation = _validate_salmon_index(result[0])
-        if validation is not True:
-            raise RuntimeError(f"Salmon index output is invalid: {validation}")
-        return result
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Verify before the shared cache is written, not after run() returns."""
+        if outputs:
+            validation = _validate_salmon_index(outputs[0])
+            if validation is not True:
+                raise RuntimeError(f"Salmon index output is invalid: {validation}")
 
 
 class SalmonQuantNode(_SalmonCommandNode):
@@ -376,6 +376,26 @@ class SalmonQuantNode(_SalmonCommandNode):
                     {
                         "default": "A",
                         "options": list(cls.LIBRARY_TYPES),
+                        "option_labels": {
+                            "A": "Found out by Salmon",
+                            "IU": "Unstranded, pairs inward",
+                            "ISF": "Forward read 1, pairs inward",
+                            "ISR": "Reverse read 1, pairs inward",
+                            "OU": "Unstranded, pairs outward",
+                            "OSF": "Forward read 1, pairs outward",
+                            "OSR": "Reverse read 1, pairs outward",
+                            "MU": "Unstranded, pairs in one direction",
+                            "MSF": "Forward read 1, pairs in one direction",
+                            "MSR": "Reverse read 1, pairs in one direction",
+                            "U": "Unstranded single reads",
+                            "SF": "Forward single reads",
+                            "SR": "Reverse single reads",
+                        },
+                        "description": (
+                            "How the library was made: the direction of the two reads of a pair, and the strand. "
+                            "Leave A unless you know the kit; kits that use dUTP give ISR for pairs and SR for "
+                            "single reads"
+                        ),
                         "label": "Library Type",
                         "advanced": True,
                     },

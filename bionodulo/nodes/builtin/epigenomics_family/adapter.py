@@ -115,18 +115,10 @@ class SparseOutputEpigenomicsNode(EpigenomicsCommandNode):
     """Return only artifacts actually produced by an input-selected mode."""
 
     @classmethod
-    def MAP_PLANNED_OUTPUTS(
-        cls,
-        inputs: dict[str, Any],
-        planned_paths: list[Path],
-    ) -> dict[str, Path]:
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
         raise NotImplementedError
 
     async def run(self, **kwargs: Any) -> dict[str, Any]:
-        original_inputs = dict(kwargs)
         planned = await super().run(**kwargs)
-        mapped = self.__class__.MAP_PLANNED_OUTPUTS(
-            original_inputs,
-            [Path(path) for path in planned],
-        )
+        mapped = self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in planned])
         return {"outputs": {name: str(path) for name, path in mapped.items()}}

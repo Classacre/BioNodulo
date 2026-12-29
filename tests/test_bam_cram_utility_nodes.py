@@ -9,21 +9,12 @@ from bionodulo.nodes.builtin.bam_cram_utils_family.clip_overlap import BamUtilCl
 from bionodulo.nodes.builtin.bam_cram_utils_family.cramino import CraminoNode
 from bionodulo.nodes.builtin.bam_cram_utils_family.diff import BamUtilDiffNode
 from bionodulo.nodes.registry import NodeRegistry
-from scripts.gen_node_index import build_index
+from tests.support.builtin_registry import builtin_node_class
+from tests.support.paths import posix
 
 
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
-
-
-def test_bam_cram_utility_nodes_expose_bionodulo_builtin_metadata() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_bam_cram_utility_nodes_expose_bionodulo_builtin_metadata(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     expected = {
         "cramino": {
@@ -76,29 +67,15 @@ def test_bam_cram_utility_nodes_expose_bionodulo_builtin_metadata() -> None:
         assert "BioNodulo builtin" in node_info["search_aliases"]
 
 
-def test_bam_cram_utility_ids_have_focused_source_pinned_owners() -> None:
-    index = build_index()
-    expected = {
-        "cramino": (CraminoNode, "src/main.rs"),
-        "bamutil_clip_overlap": (BamUtilClipOverlapNode, "src/ClipOverlap.cpp"),
-        "bamutil_diff": (BamUtilDiffNode, "src/Diff.cpp"),
-    }
-
-    for node_id, (node_class, source) in expected.items():
-        assert index[node_id] == node_class.__module__
-        assert node_class.GIT_COMMIT in node_class.SOURCE_URL
-        assert node_class.UPSTREAM_SOURCE == source
-        assert node_class.SHELL is False
-
-    assert CraminoNode.CONDA_PACKAGE_CONSTRAINTS == {"cramino": "1.3.0"}
-    assert BamUtilClipOverlapNode.CONDA_PACKAGE_CONSTRAINTS == {"bamutil": "1.0.15"}
-    assert BamUtilDiffNode.CONDA_PACKAGE_CONSTRAINTS == {"bamutil": "1.0.15"}
+@pytest.mark.parametrize("node_id", ["cramino", "bamutil_clip_overlap", "bamutil_diff"])
+def test_bam_cram_utilities_run_without_a_shell(node_id: str) -> None:
+    assert builtin_node_class(node_id).SHELL is False
 
 
 def test_cramino_renders_optional_qc_outputs(tmp_path: Path) -> None:
-    node_class = _node_class("cramino")
+    node_class = builtin_node_class("cramino")
 
-    assert node_class.render_command(
+    assert posix(node_class.render_command(
         {
             "input_file": "reads.cram",
             "reference": "ref.fa",
@@ -114,7 +91,7 @@ def test_cramino_renders_optional_qc_outputs(tmp_path: Path) -> None:
             "scaled": True,
             "output": "/work/cramino",
         }
-    ) == [
+    )) == [
         "cramino",
         "reads.cram",
         "--threads",
@@ -151,9 +128,9 @@ def test_cramino_renders_optional_qc_outputs(tmp_path: Path) -> None:
 
 
 def test_bamutil_clip_overlap_renders_transform_command_and_outputs(tmp_path: Path) -> None:
-    node_class = _node_class("bamutil_clip_overlap")
+    node_class = builtin_node_class("bamutil_clip_overlap")
 
-    assert node_class.render_command(
+    assert posix(node_class.render_command(
         {
             "input": "aligned.bam",
             "storeOrig": "OC",
@@ -169,7 +146,7 @@ def test_bamutil_clip_overlap_renders_transform_command_and_outputs(tmp_path: Pa
             "params": True,
             "output": "/work/bamutil_clip_overlap",
         }
-    ) == [
+    )) == [
         "bam",
         "clipOverlap",
         "--in",
@@ -205,9 +182,9 @@ def test_bamutil_clip_overlap_renders_transform_command_and_outputs(tmp_path: Pa
 
 
 def test_bamutil_diff_renders_selective_sam_diff_command_and_outputs(tmp_path: Path) -> None:
-    node_class = _node_class("bamutil_diff")
+    node_class = builtin_node_class("bamutil_diff")
 
-    assert node_class.render_command(
+    assert posix(node_class.render_command(
         {
             "in1": "before.sam",
             "in2": "after.sam",
@@ -224,7 +201,7 @@ def test_bamutil_diff_renders_selective_sam_diff_command_and_outputs(tmp_path: P
             "output_as": "diff.sam",
             "output": "/work/bamutil_diff",
         }
-    ) == [
+    )) == [
         "bam",
         "diff",
         "--in1",
@@ -310,7 +287,7 @@ async def test_cramino_fake_execution_captures_native_stdout(tmp_path: Path) -> 
     context = Context()
     result = await CraminoNode().run(input_file="reads.bam", threads=2, context=context)
     expected = tmp_path / "run" / "cramino" / "metrics.txt"
-    assert result == (str(expected),)
+    assert result == (str(expected), str(expected.parent / "reads.arrow"), str(expected.parent / "histogram.txt"))
     assert context.command == ["cramino", "reads.bam", "--threads", "2", "--format", "text"]
     assert context.kwargs == {"env": None, "cwd": tmp_path / "run", "stdout_path": expected}
 
@@ -335,3 +312,19 @@ async def test_clip_overlap_fake_execution_captures_native_stderr(tmp_path: Path
     stats = tmp_path / "run" / "bamutil_clip_overlap" / "overlap_stats.txt"
     assert result == (str(clipped), str(stats))
     assert context.kwargs == {"env": None, "cwd": tmp_path / "run", "stderr_path": stats}
+
+
+@pytest.mark.parametrize(
+    ("inputs", "required"),
+    [
+        ({}, ["metrics.txt"]),
+        ({"arrow": True}, ["metrics.txt", "reads.arrow"]),
+        ({"histtype": "hist"}, ["metrics.txt", "histogram.txt"]),
+        ({"outfmt": "json", "arrow": True, "histtype": "hist_count"}, ["metrics.json", "reads.arrow", "histogram_counts.tsv"]),
+    ],
+)
+def test_cramino_requires_only_the_files_the_inputs_ask_for(tmp_path: Path, inputs: dict[str, Any], required: list[str]) -> None:
+    node_class = builtin_node_class("cramino")
+    planned = node_class.PLAN_OUTPUTS(inputs, tmp_path)
+    assert len(planned) == 3
+    assert [path.name for path in node_class.REQUIRED_OUTPUT_PATHS(inputs, planned)] == required

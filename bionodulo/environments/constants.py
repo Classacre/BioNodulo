@@ -1,9 +1,14 @@
 """Shared constants for BioNodulo environment management.
 
 Centralises executable → conda package and R package → conda package mappings
-to avoid duplication between manifest.py, diagnostics.py, and resolver.py.
+for the environment plan (plan.py) and the dependency resolver (resolver.py).
 """
 from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+
+from bionodulo.environments.tool_versions import TOOL_ENVIRONMENT_VERSIONS
 
 # Aliases for conda package names that nodes commonly declare under their
 # Python-import / pip name. The conda-forge/bioconda package name differs, so a
@@ -24,10 +29,14 @@ CONDA_PACKAGE_ALIASES: dict[str, str] = {
 
 
 def normalize_conda_package(name: str) -> str:
-    """Return the conda-forge/bioconda package name for a declared dependency."""
+    """Return the conda-forge/bioconda package name for a declared dependency.
+
+    Channel names are lower case. A manifest that holds one package in two
+    spellings (``CAT`` and ``cat``) is refused before it is solved.
+    """
     if not name:
         return name
-    base = name.strip()
+    base = name.strip().lower()
     return CONDA_PACKAGE_ALIASES.get(base, base)
 
 
@@ -70,13 +79,13 @@ EXECUTABLE_TO_CONDA_PACKAGE: dict[str, str] = {
     "vcftools": "vcftools",
     "vcfanno": "vcfanno",
     "rtg": "rtg-tools",
-    "Platypus.py": "platypus-variant",
+    "platypus": "platypus-variant",
     "run_deepvariant": "deepvariant",
     "run_clair3.sh": "clair3",
     "sniffles": "sniffles",
     "pbsv": "pbsv",
     "SURVIVOR": "survivor",
-    "cuteSV": "cute-sv",
+    "cuteSV": "cutesv",
     "svim": "svim",
     "smoove": "smoove",
     "delly": "delly",
@@ -111,7 +120,7 @@ EXECUTABLE_TO_CONDA_PACKAGE: dict[str, str] = {
     "bakta": "bakta",
     "emapper.py": "eggnog-mapper",
     "mafft": "mafft",
-    "clustalo": "clustal-omega",
+    "clustalo": "clustalo",
     "muscle": "muscle",
     "trimal": "trimal",
     "iqtree": "iqtree",
@@ -176,7 +185,9 @@ EXECUTABLE_TO_CONDA_PACKAGE: dict[str, str] = {
     "ln": "coreutils",
     "mkdir": "coreutils",
     "tee": "coreutils",
+    "perl": "perl",
     "python": "python",
+    "python3": "python",
     "snpEff": "snpeff",
     "java": "openjdk",
     "dot": "graphviz",
@@ -200,7 +211,7 @@ EXECUTABLE_TO_CONDA_PACKAGE: dict[str, str] = {
     "cactus": "cactus",
     "cactus-pangenome": "cactus",
     "hal2maf": "cactus",
-    "hal2vg": "cactus",
+    "hal2vg": "hal2vg",
     "hal2assemblyHub.py": "cactus",
     "panacus": "panacus",
     "panaroo": "panaroo",
@@ -212,6 +223,7 @@ EXECUTABLE_TO_CONDA_PACKAGE: dict[str, str] = {
     "bgzip": "htslib",
     "tabix": "htslib",
     "tar": "tar",
+    "unzip": "unzip",
     "Rscript": "r-base",
     "CopasiSE": "",
     "iBioSim": "",
@@ -221,6 +233,39 @@ EXECUTABLE_TO_CONDA_PACKAGE: dict[str, str] = {
     "RNAplfold": "viennarna",
     "RNAeval": "viennarna",
 }
+
+# Programs every machine that runs a step has outside the workflow's
+# environment. They are no packages: ``cat`` in bioconda is the Contig
+# Annotation Tool. A node that needs a certain version of one names its
+# package.
+SYSTEM_PROGRAMS: frozenset[str] = frozenset({
+    "awk", "bash", "cat", "chmod", "cut", "echo", "env", "find", "grep", "gunzip", "gzip", "head", "join",
+    "mktemp", "mv", "paste", "rm", "sed", "sh", "sort", "split", "tail", "touch", "tr", "uniq", "wc", "xargs",
+    "zcat",
+})
+
+_PACKAGE_NAME_RE = re.compile(r"[a-z0-9_][a-z0-9_.-]*")
+_SCRIPT_SUFFIXES = (".bash", ".jar", ".js", ".pl", ".py", ".r", ".rb", ".sh")
+
+
+def is_conda_package_name(name: str) -> bool:
+    """Whether *name* can be written into a manifest as the name of a conda package, and as nothing else."""
+    return _PACKAGE_NAME_RE.fullmatch(name) is not None
+
+
+def conda_package_for_program(program: str) -> str:
+    """The package to ask for when *program* is all that is known, or ``""`` for none.
+
+    ``EXECUTABLE_TO_CONDA_PACKAGE`` decides first. A program it does not list
+    counts as the package of its own name, unless that cannot be one: a
+    script (``combine.py``), a path, or a program of the system.
+    """
+    if program in EXECUTABLE_TO_CONDA_PACKAGE:
+        return EXECUTABLE_TO_CONDA_PACKAGE[program]
+    name = normalize_conda_package(program)
+    if name in SYSTEM_PROGRAMS or name.endswith(_SCRIPT_SUFFIXES) or not is_conda_package_name(name):
+        return ""
+    return name
 
 # Mapping of R packages to conda package names.
 R_PACKAGE_TO_CONDA_PACKAGE: dict[str, str] = {
@@ -251,8 +296,67 @@ R_PACKAGE_TO_CONDA_PACKAGE: dict[str, str] = {
     "tximport": "bioconductor-tximport",
 }
 
+# Packages of Bioconductor besides those in the table above: the ones steps of the
+# library use and a few common ones. For a script a person writes the name R knows.
+_BIOCONDUCTOR_PACKAGES = frozenset({
+    "aldex2", "amplican", "ancombc", "annotationdbi", "bionet", "brew3r.r", "cemitool", "clusterprofiler",
+    "genomicfeatures", "iranges", "msexperiment", "org.at.tair.db", "org.bt.eg.db", "org.dm.eg.db", "org.dr.eg.db",
+    "org.gg.eg.db", "org.hs.eg.db", "org.mm.eg.db", "org.rn.eg.db", "phyloseq", "s4vectors", "singlecellexperiment",
+    "variantannotation",
+})
+# They come with R itself and are in no channel.
+_PACKAGES_OF_R = frozenset({
+    "base", "compiler", "datasets", "graphics", "grdevices", "grid", "methods", "parallel", "splines", "stats", "stats4",
+    "tcltk", "tools", "utils",
+})
+_CONDA_PACKAGE_BY_R_NAME = {name.lower(): package for name, package in R_PACKAGE_TO_CONDA_PACKAGE.items()}
+_R_PACKAGE_RE = re.compile(r"[a-z][a-z0-9.]*[a-z0-9]")
+_R_CONDA_PACKAGE_RE = re.compile(r"(?:r|bioconductor)-[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?")
+
+
+def conda_packages_for_r(names: str) -> tuple[str, ...]:
+    """The conda packages of the R packages a person listed, separated by commas or blanks.
+
+    A name is the one R knows (``DESeq2``, ``data.table``) or that of the
+    conda package (``r-data.table``, ``bioconductor-deseq2``). A name of the
+    first kind the app does not know as a package of Bioconductor counts as
+    one of CRAN. Raises ``ValueError`` for a text that can be neither: the
+    names end up in the manifest of the workflow's environment.
+    """
+    packages: list[str] = []
+    for name in re.split(r"[\s,;]+", names.strip()):
+        lowered = name.lower()
+        if not lowered or lowered in _PACKAGES_OF_R:
+            continue
+        if _R_CONDA_PACKAGE_RE.fullmatch(lowered):
+            package = lowered
+        elif not _R_PACKAGE_RE.fullmatch(lowered):
+            raise ValueError(f"{name!r} is not the name of an R package")
+        elif lowered in _BIOCONDUCTOR_PACKAGES:
+            package = f"bioconductor-{lowered}"
+        else:
+            package = _CONDA_PACKAGE_BY_R_NAME.get(lowered, f"r-{lowered}")
+        if package not in packages:
+            packages.append(package)
+    return tuple(packages)
+
+
+def brings_r_package(name: str, packages: Iterable[str]) -> bool:
+    """Whether an environment with the conda *packages* has the R package a step names.
+
+    A name of ``R_PACKAGE_TO_CONDA_PACKAGE`` is always among them, and what
+    comes with R itself is no package. Any other name has to be there as its
+    conda package, which a step names itself.
+    """
+    lowered = name.strip().lower()
+    if name in R_PACKAGE_TO_CONDA_PACKAGE or lowered in _PACKAGES_OF_R:
+        return True
+    wanted = {lowered} if _R_CONDA_PACKAGE_RE.fullmatch(lowered) else {f"r-{lowered}", f"bioconductor-{lowered}"}
+    return not wanted.isdisjoint(packages)
+
+
 # Minimum version constraints for critical bioinformatics tools.
-# Used by generate_manifest() to ensure reproducible behaviour.
+# They are part of an environment's identity and of its manifest (plan.py).
 PACKAGE_MIN_VERSIONS: dict[str, str] = {
     "bwa": "0.7.19",
     "bwa-mem2": "2.3",
@@ -295,7 +399,7 @@ PACKAGE_MIN_VERSIONS: dict[str, str] = {
     "sniffles": ">=2.5.0",
     "pbsv": ">=2.10.0",
     "survivor": ">=1.0.7",
-    "cute-sv": ">=2.1.1",
+    "cutesv": "2.1.1",
     "svim": ">=2.0.0",
     "smoove": ">=0.2.8",
     "lumpy-sv": ">=0.3.1",
@@ -310,7 +414,7 @@ PACKAGE_MIN_VERSIONS: dict[str, str] = {
     "control-freec": ">=11.6",
     "ont-modkit": "0.4.3",
     "chopper": "0.9.2",
-    "pod5": "0.3.44",
+    "pod5": "0.3.49",
     "vienna-rna": ">=2.7.0",
     "viennarna": ">=2.7.0",
     "nanoplot": "1.44.1",
@@ -328,7 +432,7 @@ PACKAGE_MIN_VERSIONS: dict[str, str] = {
     "bakta": "1.9.4",
     "eggnog-mapper": "2.1.14",
     "mafft": "7.525",
-    "clustal-omega": ">=1.2.4",
+    "clustalo": ">=1.2.4",
     "muscle": "5.3",
     "trimal": "1.4.1",
     "iqtree": "2.3.4",
@@ -397,7 +501,7 @@ PACKAGE_MIN_VERSIONS: dict[str, str] = {
     "cami-amber": "2.0.7",
     "biobox_add_taxid": "1.2",
     "fargene": "0.1",
-    "metabat2": "2.18.23",
+    "metabat2": "2.18_23_gc869c52",
     "fastspar": "1.0.0",
     "ivar": "1.4.4",
     "gtdbtk": "2.7.2",
@@ -414,6 +518,13 @@ PACKAGE_MIN_VERSIONS: dict[str, str] = {
     "kraken": "1.1.1",
     "centrifuge": "1.0.4_beta",
     "beacon2-import": "2.2.4",
+    # Later releases no longer install the program the nodes start: pxf2bff,
+    # csv2xlsx and vcf2bff.pl (beacon2-ri-tools), Bandage (bandage_ng), CAT
+    # (cat), plasmidfinder.py (plasmidfinder).
+    "beacon2-ri-tools": "2.0.0",
+    "bandage_ng": "2022.09",
+    "cat": "5.2.3",
+    "plasmidfinder": "2.1.6",
     "anise_basil": "1.2.0",
     "anndata2ri": "1.3.2",
     "argnorm": "1.0.0",
@@ -423,26 +534,16 @@ PACKAGE_MIN_VERSIONS: dict[str, str] = {
     "bax2bam": "0.0.11",
     "berokka": "0.2.3",
     "bioconductor-cemitool": "1.34.0",
-    "bioconductor-singlecellexperiment": "1.24.0",
-    "bioconductor-org.hs.eg.db": "3.18.0",
-    "bioconductor-org.mm.eg.db": "3.18.0",
-    "bioconductor-org.dm.eg.db": "3.18.0",
-    "bioconductor-org.dr.eg.db": "3.18.0",
-    "bioconductor-org.rn.eg.db": "3.18.0",
-    "bioconductor-org.at.tair.db": "3.18.0",
-    "bioconductor-org.gg.eg.db": "3.18.0",
-    "bioconductor-org.bt.eg.db": "3.18.0",
     "cd-hit": "4.8.1",
     "celltypist": "1.7.1",
     "coreutils": "9.5",
     "datamash": "1.9",
-    "falco": "1.3.2",
+    "falco": "1.3.1",
     "gawk": "4.1.3",
     "gzip": "1.13",
     "loompy": "3.0.8",
     "mlst": "2.22.0",
-    "perl-bioperl": "1.7.2",
-    "r-matrix": "1.2-12",
+    "perl-bioperl": "1.7.8",
     "scipy": "1.14.0",
     "seqsero2": "1.3.2",
     "ucsc-bedgraphtobigwig": "455",
@@ -481,11 +582,17 @@ PACKAGE_MIN_VERSIONS: dict[str, str] = {
     "pggb": "0.7.4",
     "wfa2-lib": "==2.3.5",
     "cactus": "2.9.9",
+    "hal2vg": "1.1.8",
+    "gfaffix": "0.2.1",
+    "vcfbub": "0.1.1",
+    "clustalw": "2.1",
+    # EMBOSS eprimer3 writes the input format of primer3 1.
+    "primer3": "1.1.4",
     "panacus": "0.3.3",
     "panaroo": "1.5.0",
     "vg": "1.63.1",
     "minigraph": "0.21",
-    "vcflib": "1.0.9",
+    "vcflib": "1.0.15",
     "htslib": "1.23.1",
     "tar": ">=1.34",
     "scanpy": "1.12.2",
@@ -537,4 +644,79 @@ PACKAGE_BUILD_CONSTRAINTS: dict[str, str] = {
     # PGGB's wfmash also ships libwfa2.so.0, so the transitive library can
     # replace it. This exact official build was verified without AVX512.
     "wfa2-lib": "h9948957_3",
+}
+
+# Packages to take from one channel although an earlier channel has the name
+# too. conda-forge's only argparse is a build for Python 2.6.
+PACKAGE_CHANNELS: dict[str, str] = {
+    "argparse": "bioconda",
+}
+
+# Versions of the packages in one named Pixi environment that a node asks for
+# in its own ENVIRONMENT; they replace those of PACKAGE_MIN_VERSIONS there. For
+# tools that cannot be installed with the versions the other nodes share. The
+# versions are the ones the nodes' Galaxy wrappers name.
+CLASS_NAMED_ENVIRONMENT_VERSIONS: dict[str, dict[str, str]] = {
+    "anndata2ri": {"anndata": "0.10.9", "bioconductor-singlecellexperiment": "1.24.0", "r-base": "4.3.*"},
+    "annotatemyids": {
+        "bioconductor-org.at.tair.db": "3.18.0",
+        "bioconductor-org.bt.eg.db": "3.18.0",
+        "bioconductor-org.dm.eg.db": "3.18.0",
+        "bioconductor-org.dr.eg.db": "3.18.0",
+        "bioconductor-org.gg.eg.db": "3.18.0",
+        "bioconductor-org.hs.eg.db": "3.18.0",
+        "bioconductor-org.mm.eg.db": "3.18.0",
+        "bioconductor-org.rn.eg.db": "3.18.0",
+        "r-base": "4.3.*",
+    },
+    "b2btools": {"python": "3.9.*"},
+    "charts": {"r-base": "3.4.1", "r-getopt": "1.20.0", "r-matrix": "1.2-12"},
+    "circos": {
+        "bcbiogff": "0.6.6",
+        "biopython": "1.79",
+        "circos": "0.69.8",
+        "circos-tools": "0.23",
+        "pybigwig": "0.3.18",
+        "python": "3.10.*",
+    },
+    "cite-seq-count": {
+        "bzip2": "1.0.8",
+        "cite-seq-count": "1.4.4",
+        "expat": "2.5.0",
+        "levenshtein": "0.20.7",
+        "multiprocess": "0.70.14",
+        "numpy": "1.21.6",
+        "pandas": "0.25.3",
+        "pysam": "0.16.0",
+        "python": "3.7.12",
+        "python-levenshtein": "0.20.7",
+        "scipy": "1.7.3",
+        "umi_tools": "1.0.0",
+    },
+    # The report's script reads what these versions of bedtools and samtools
+    # print. With newer ones it ends without an error and gives wrong numbers.
+    "coverage-report": {
+        "bedtools": "2.17.0",
+        "libcurl": "7.87.0",
+        "openssl": "1.1.1w",
+        "perl-number-format": "1.76",
+        "r-base": "4.2.2",
+        "samtools": "0.1.18",
+        "tectonic": "0.12.0",
+    },
+    "hap-py": {"hap.py": "0.3.15", "samtools": "1.18"},
+    # HUMAnN 3.9 takes the version from the last line of `metaphlan --version`.
+    # From 4.1.2 on MetaPhlAn prints a line about its databases after it, and
+    # every HUMAnN run then ends with "Can not call software version".
+    "humann": {"metaphlan": "4.1.1"},
+    "hyphy-stasis": {"numpy": "1.26.4", "scipy": "1.13.1"},
+}
+
+# Every named environment, by the name the plan gives it: those a node asks for
+# itself and those a node is put in because of the version of its tool it names
+# (tool_versions). The two sets of names are disjoint, so neither loses an
+# entry here.
+ENVIRONMENT_PACKAGE_VERSIONS: dict[str, dict[str, str]] = {
+    **CLASS_NAMED_ENVIRONMENT_VERSIONS,
+    **TOOL_ENVIRONMENT_VERSIONS,
 }

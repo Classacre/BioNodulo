@@ -2,9 +2,11 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import file_name_refusal
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin._variant_assembly_contracts import pin_contract
+from bionodulo.nodes.command_node import NodeConfigError
 
 class CompleasmNode(CommandNode):
     """Assess genome assembly completeness with compleasm."""
@@ -25,11 +27,19 @@ class CompleasmNode(CommandNode):
     ]
     RETURN_TYPES = ("TSV", "TSV", "GFF", "FASTA", "TXT")
     RETURN_NAMES = ("full_table_busco", "full_table", "miniprot", "translated_protein", "summary")
+    OUTPUT_NAME_BY_BASENAME = {
+        "full_table_busco.tsv": "full_table_busco",
+        "full_table.tsv": "full_table",
+        "miniprot.gff": "miniprot",
+        "translated_protein.fasta": "translated_protein",
+        "summary.txt": "summary",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["compleasm"]
     DOCUMENTATION_URL = "https://github.com/huangnengCSU/compleasm"
-    CITATION_DOIS = ["10.1101/2023.06.03.543588"]
-    CITATION_URLS = [f"{DOI_URL}10.1101/2023.06.03.543588"]
-    CITATION_TEXT = "Compleasm: a faster and more accurate reimplementation of the BUSCO lineage assessment."
+    CITATION_DOIS = ["10.1093/bioinformatics/btad595"]
+    CITATION_URLS = [f"{DOI_URL}10.1093/bioinformatics/btad595"]
+    CITATION_TEXT = "compleasm: a faster and more accurate reimplementation of BUSCO."
     VERSION = "0.2.6"
     SHELL = True
 
@@ -56,7 +66,15 @@ class CompleasmNode(CommandNode):
         return str(inputs.get("lineage_dataset", inputs.get("lineage", "")) or "")
 
     @classmethod
+    def _lineage_refusal(cls, inputs: dict[str, Any]) -> str | None:
+        """The lineage names a link, a marker file and compleasm's folder in the step's output folder."""
+        return file_name_refusal("lineage_dataset", cls._lineage(inputs))
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        refusal = cls._lineage_refusal(inputs)
+        if refusal is not None:
+            raise NodeConfigError(refusal)
         out = _out(inputs)
         lineage = cls._lineage(inputs)
         galaxy_db = f"{out}/galaxy_db"
@@ -88,7 +106,7 @@ class CompleasmNode(CommandNode):
             "-l",
             lineage,
             "-t",
-            f"${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}",
+            str(inputs.get("threads", 1)),
         ]
         if inputs.get("specified_contigs"):
             cmd.extend(["--specified_contigs", str(inputs.get("specified_contigs"))])
@@ -146,6 +164,9 @@ class CompleasmNode(CommandNode):
             return "BUSCO database path is required"
         if not cls._lineage(inputs).strip():
             return "lineage_dataset is required"
+        refusal = cls._lineage_refusal(inputs)
+        if refusal is not None:
+            return refusal
         for output in cls._outputs(inputs):
             if output not in cls.OUTPUT_FILES:
                 return f"unknown compleasm output: {output}"

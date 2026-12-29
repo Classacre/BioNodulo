@@ -1,0 +1,427 @@
+[
+  {
+    "finding": "N1433",
+    "node": "cat_contigs",
+    "why": "no package provides tabpad.py, so the bare name ended every run with command not found",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/cat/tabpad.py",
+    "inputs": {
+      "contigs_fasta": "{tmp}/contigs.fa",
+      "database_folder": "{tmp}/db",
+      "taxonomy_folder": "{tmp}/tax"
+    },
+    "has": [
+      "python -I -c",
+      "cat_output.ORF2LCA.txt cat_output.contig2classification.txt"
+    ],
+    "lacks": [
+      "tabpad.py"
+    ]
+  },
+  {
+    "finding": "N1433",
+    "node": "cat_bins",
+    "why": "no package provides tabpad.py, so the bare name ended every run with command not found",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/cat/tabpad.py",
+    "inputs": {
+      "mags": [
+        "{tmp}/bin1.fa"
+      ],
+      "database_folder": "{tmp}/db",
+      "taxonomy_folder": "{tmp}/tax"
+    },
+    "has": [
+      "python -I -c",
+      "cat_output.ORF2LCA.txt cat_output.bin2classification.txt"
+    ],
+    "lacks": [
+      "tabpad.py"
+    ]
+  },
+  {
+    "finding": "N1433",
+    "node": "cat_bins",
+    "why": "no package provides tabpad.py, so the bare name ended every run with command not found",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/cat/tabpad.py",
+    "inputs": {
+      "mags": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fa"
+      ],
+      "database_folder": "{tmp}/db",
+      "taxonomy_folder": "{tmp}/tax"
+    },
+    "has": [
+      "python -I -c",
+      "*.ORF2LCA.txt *.bin2classification.txt"
+    ],
+    "lacks": [
+      "tabpad.py"
+    ]
+  },
+  {
+    "finding": "N1433",
+    "node": "cat_add_names",
+    "why": "no package provides tabpad.py, so the bare name ended every run with command not found",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/cat/tabpad.py",
+    "inputs": {
+      "input": "{tmp}/c.tsv",
+      "taxonomy_folder": "{tmp}/tax"
+    },
+    "has": [
+      "python -I -c",
+      "output_names.txt"
+    ],
+    "lacks": [
+      "tabpad.py"
+    ]
+  },
+  {
+    "finding": "N1433",
+    "node": "cat_summarise",
+    "why": "no package provides tabpad.py, so the bare name ended every run with command not found",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/cat/tabpad.py",
+    "inputs": {
+      "input": "{tmp}/c.tsv"
+    },
+    "has": [
+      "python -I -c",
+      "output_names_summary.txt"
+    ],
+    "lacks": [
+      "tabpad.py"
+    ]
+  },
+  {
+    "finding": "N1436",
+    "node": "cat_contigs",
+    "why": "a connected CAT prepare result did nothing: the folders had to be typed by hand",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/cat/macros.xml",
+    "inputs": {
+      "contigs_fasta": "{tmp}/contigs.fa",
+      "db_src": "history",
+      "cat_db": "{tmp}/prep/cat_db.txt"
+    },
+    "has": [
+      "--database_folder {tmp}/prep/CAT_database",
+      "--taxonomy_folder {tmp}/prep/taxonomy"
+    ]
+  },
+  {
+    "finding": "N1436",
+    "node": "cat_bins",
+    "why": "a connected CAT prepare result did nothing: the folders had to be typed by hand",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/cat/macros.xml",
+    "inputs": {
+      "mags": [
+        "{tmp}/bin1.fa"
+      ],
+      "db_src": "history",
+      "cat_db": "{tmp}/prep/cat_db.txt"
+    },
+    "has": [
+      "--database_folder {tmp}/prep/CAT_database",
+      "--taxonomy_folder {tmp}/prep/taxonomy"
+    ]
+  },
+  {
+    "finding": "N1437",
+    "node": "cat_contigs",
+    "why": "CAT stops when --top is not higher than --range",
+    "source": "https://raw.githubusercontent.com/MGXlab/CAT/v5.2.3/CAT_pack/check.py",
+    "inputs": {
+      "contigs_fasta": "{tmp}/contigs.fa",
+      "database_folder": "{tmp}/db",
+      "taxonomy_folder": "{tmp}/tax",
+      "set_diamond_opts": "yes",
+      "top": 10
+    },
+    "refuses": "top (10) must be higher than range (10)"
+  },
+  {
+    "finding": "N1437",
+    "node": "cat_bins",
+    "why": "CAT stops when --top is not higher than --range",
+    "source": "https://raw.githubusercontent.com/MGXlab/CAT/v5.2.3/CAT_pack/check.py",
+    "inputs": {
+      "mags": [
+        "{tmp}/bin1.fa"
+      ],
+      "database_folder": "{tmp}/db",
+      "taxonomy_folder": "{tmp}/tax",
+      "set_diamond_opts": "yes",
+      "top": 3
+    },
+    "refuses": "top (3) must be higher than range (5)"
+  },
+  {
+    "finding": "N1437",
+    "node": "cat_contigs",
+    "why": "CAT takes a fraction with two decimals only",
+    "source": "https://raw.githubusercontent.com/MGXlab/CAT/v5.2.3/CAT_pack/shared.py",
+    "inputs": {
+      "contigs_fasta": "{tmp}/contigs.fa",
+      "database_folder": "{tmp}/db",
+      "taxonomy_folder": "{tmp}/tax",
+      "fraction": 0.555
+    },
+    "refuses": "fraction 0.555"
+  },
+  {
+    "finding": "N1441",
+    "node": "kaiju",
+    "why": "kaijux and kaijup do not take -p or -X and stop with the usage text",
+    "source": "https://raw.githubusercontent.com/bioinformatics-centre/kaiju/55a0a14f454f86f09df6d424e39847d9ddc4ab7e/src/kaijup.cpp",
+    "inputs": {
+      "reads": "{tmp}/r.fq",
+      "reference_database": "{tmp}/db",
+      "task": "best_sequence",
+      "protein": true
+    },
+    "has": [
+      "kaijup\n",
+      "\n-x\n"
+    ],
+    "lacks": [
+      "\n-p\n",
+      "\n-X\n"
+    ]
+  },
+  {
+    "finding": "N1441",
+    "node": "kaiju",
+    "why": "kaijux and kaijup do not take -p or -X and stop with the usage text",
+    "source": "https://raw.githubusercontent.com/bioinformatics-centre/kaiju/55a0a14f454f86f09df6d424e39847d9ddc4ab7e/src/kaijux.cpp",
+    "inputs": {
+      "reads": "{tmp}/r.fq",
+      "reference_database": "{tmp}/db",
+      "task": "best_sequence",
+      "low_complexity": false
+    },
+    "refuses": "low_complexity"
+  },
+  {
+    "finding": "N1442",
+    "node": "kaiju",
+    "why": "-m is the minimum match length of MEM mode too; a changed value was dropped",
+    "source": "https://raw.githubusercontent.com/bioinformatics-centre/kaiju/55a0a14f454f86f09df6d424e39847d9ddc4ab7e/src/kaiju.cpp",
+    "inputs": {
+      "reads": "{tmp}/r.fq",
+      "reference_database": "{tmp}/db",
+      "mode": "mem",
+      "match_length": 20
+    },
+    "has": [
+      "-a\nmem\n-m\n20"
+    ],
+    "lacks": [
+      "\n-e\n",
+      "\n-s\n",
+      "\n-E\n"
+    ]
+  },
+  {
+    "finding": "N1443",
+    "node": "kaiju",
+    "why": "kaiju takes one file only for protein input",
+    "source": "https://raw.githubusercontent.com/bioinformatics-centre/kaiju/55a0a14f454f86f09df6d424e39847d9ddc4ab7e/src/kaiju.cpp",
+    "inputs": {
+      "input_type": "paired",
+      "reads_1": "{tmp}/r1.fq",
+      "reads_2": "{tmp}/r2.fq",
+      "reference_database": "{tmp}/db",
+      "protein": true
+    },
+    "refuses": "input_type=paired"
+  },
+  {
+    "finding": "N1443",
+    "node": "kaiju",
+    "why": "kaiju takes one file only for protein input",
+    "source": "https://raw.githubusercontent.com/bioinformatics-centre/kaiju/55a0a14f454f86f09df6d424e39847d9ddc4ab7e/src/kaijup.cpp",
+    "inputs": {
+      "input_type": "paired",
+      "reads_1": "{tmp}/r1.fq",
+      "reads_2": "{tmp}/r2.fq",
+      "reference_database": "{tmp}/db",
+      "protein": true,
+      "task": "best_sequence"
+    },
+    "refuses": "input_type=paired"
+  },
+  {
+    "finding": "N1444",
+    "node": "kaiju",
+    "why": "kaiju exits on -E 0",
+    "source": "https://raw.githubusercontent.com/bioinformatics-centre/kaiju/55a0a14f454f86f09df6d424e39847d9ddc4ab7e/src/kaiju.cpp",
+    "inputs": {
+      "reads": "{tmp}/r.fq",
+      "reference_database": "{tmp}/db",
+      "evalue": 0
+    },
+    "refuses": "evalue"
+  },
+  {
+    "finding": "N1450",
+    "node": "kaiju_add_taxon_names",
+    "why": "the program takes -r or -p, not both",
+    "source": "https://raw.githubusercontent.com/bioinformatics-centre/kaiju/55a0a14f454f86f09df6d424e39847d9ddc4ab7e/src/kaiju-addTaxonNames.cpp",
+    "inputs": {
+      "kaiju_table": "{tmp}/kaiju.tsv",
+      "reference_database": "{tmp}/db",
+      "rank": "genus",
+      "print_full_taxon_path": true
+    },
+    "refuses": "rank and print_full_taxon_path"
+  },
+  {
+    "finding": "N1451",
+    "node": "kaiju_merge_outputs",
+    "why": "without nodes.dmp the command held -t /nodes.dmp",
+    "source": "https://raw.githubusercontent.com/bioinformatics-centre/kaiju/55a0a14f454f86f09df6d424e39847d9ddc4ab7e/src/kaiju-mergeOutputs.cpp",
+    "inputs": {
+      "kaiju_table": "{tmp}/kaiju.tsv",
+      "kraken_table": "{tmp}/kraken.tsv"
+    },
+    "refuses": "reference_database"
+  },
+  {
+    "finding": "N1451",
+    "node": "kaiju_merge_outputs",
+    "why": "without nodes.dmp the command held -t /nodes.dmp",
+    "source": "https://raw.githubusercontent.com/bioinformatics-centre/kaiju/55a0a14f454f86f09df6d424e39847d9ddc4ab7e/src/kaiju-mergeOutputs.cpp",
+    "inputs": {
+      "kaiju_table": "{tmp}/kaiju.tsv",
+      "kraken_table": "{tmp}/kraken.tsv",
+      "conflict_mode": "lowest"
+    },
+    "refuses": "reference_database"
+  },
+  {
+    "finding": "N1448",
+    "node": "kaiju2krona",
+    "why": "-l is split at commas only: joined with dots no rank matched and each line was a bare count",
+    "source": "https://raw.githubusercontent.com/bioinformatics-centre/kaiju/55a0a14f454f86f09df6d424e39847d9ddc4ab7e/src/kaiju2krona.cpp",
+    "inputs": {
+      "kaiju_table": "{tmp}/kaiju.tsv",
+      "reference_database": "{tmp}/db",
+      "selected_ranks": [
+        "phylum",
+        "genus"
+      ]
+    },
+    "has": [
+      "-l\nphylum,genus"
+    ],
+    "lacks": [
+      "phylum.genus"
+    ]
+  },
+  {
+    "finding": "N1458",
+    "node": "krakentools_beta_diversity",
+    "why": "beta_diversity.py 1.2.1 crashes on the type simple",
+    "source": "https://raw.githubusercontent.com/jenniferlu717/KrakenTools/v1.2.1/DiversityTools/beta_diversity.py",
+    "inputs": {
+      "taxonomy_files": [
+        "{tmp}/a.txt",
+        "{tmp}/b.txt"
+      ],
+      "sample_type": "simple"
+    },
+    "refuses": "'simple'"
+  },
+  {
+    "finding": "N1463",
+    "node": "krakentools_beta_diversity",
+    "why": "with Krona input, level all counts the count column and every parent rank",
+    "source": "https://raw.githubusercontent.com/jenniferlu717/KrakenTools/v1.2.1/DiversityTools/beta_diversity.py",
+    "inputs": {
+      "taxonomy_files": [
+        "{tmp}/a.txt",
+        "{tmp}/b.txt"
+      ],
+      "sample_type": "krona"
+    },
+    "refuses": "level 'all'"
+  },
+  {
+    "finding": "N1453",
+    "node": "krakentools_extract_kraken_reads",
+    "why": "single input writes no second file, so the run was reported failed",
+    "source": "https://raw.githubusercontent.com/jenniferlu717/KrakenTools/v1.2.1/extract_kraken_reads.py",
+    "inputs": {
+      "input_1": "{tmp}/r1.fq",
+      "results": "{tmp}/kraken.tsv",
+      "taxid": "9606"
+    },
+    "files": [
+      "output_1.fasta.gz"
+    ]
+  },
+  {
+    "finding": "N1454",
+    "node": "krakentools_extract_kraken_reads",
+    "why": "the paired_reads folder was made and left empty",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/krakentools/extract_kraken_reads.xml",
+    "inputs": {
+      "input_1": "{tmp}/r1.fq",
+      "results": "{tmp}/kraken.tsv",
+      "taxid": "9606",
+      "library_type": "paired_collection",
+      "paired_collection": "{tmp}/pair"
+    },
+    "has": [
+      "paired_reads/forward.fasta.gz",
+      "paired_reads/reverse.fasta.gz"
+    ],
+    "files": [
+      "output_1.fasta.gz",
+      "output_2.fasta.gz",
+      "paired_reads"
+    ]
+  },
+  {
+    "finding": "N1454",
+    "node": "krakentools_extract_kraken_reads",
+    "why": "the paired_reads folder was made and left empty",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/krakentools/extract_kraken_reads.xml",
+    "inputs": {
+      "input_1": "{tmp}/r1.fq",
+      "results": "{tmp}/kraken.tsv",
+      "taxid": "9606",
+      "library_type": "paired",
+      "input_2": "{tmp}/r2.fq",
+      "fastq_output": true
+    },
+    "has": [
+      "paired_reads/forward.fastq.gz",
+      "paired_reads/reverse.fastq.gz"
+    ]
+  },
+  {
+    "finding": "N1456",
+    "node": "krakentools_extract_kraken_reads",
+    "why": "without the second file the tool wrote an empty reverse file and exit code 0",
+    "source": "https://raw.githubusercontent.com/jenniferlu717/KrakenTools/v1.2.1/extract_kraken_reads.py",
+    "inputs": {
+      "input_1": "{tmp}/r1.fq",
+      "results": "{tmp}/kraken.tsv",
+      "taxid": "9606",
+      "library_type": "paired"
+    },
+    "refuses": "input_2 is required"
+  },
+  {
+    "finding": "N1456",
+    "node": "krakentools_extract_kraken_reads",
+    "why": "without the second file the tool wrote an empty reverse file and exit code 0",
+    "source": "https://raw.githubusercontent.com/jenniferlu717/KrakenTools/v1.2.1/extract_kraken_reads.py",
+    "inputs": {
+      "input_1": "{tmp}/r1.fq",
+      "results": "{tmp}/kraken.tsv",
+      "taxid": "9606",
+      "library_type": "paired_collection"
+    },
+    "refuses": "paired_collection is required"
+  }
+]

@@ -21,7 +21,7 @@ Every container is run with ``--network none``. Docker is invoked through
 like POSIX paths and turns ``--entrypoint /bin/sh`` into a Windows path.
 
 Usage:
-    python scripts/dump_tool_help.py \
+    python -m scripts.dump_tool_help \
         --image quay.io/biocontainers/vcflib@sha256:838ddab3... \
         --binary vcflib --mode flat --out-dir artifacts/vcflib-help
 """

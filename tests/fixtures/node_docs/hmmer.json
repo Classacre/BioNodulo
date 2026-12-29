@@ -1,0 +1,88 @@
+[
+  {
+    "finding": "N0374",
+    "node": "hmmer_hmmbuild",
+    "why": "A DNA alignment run with the defaults was built as a protein model: --amino was always passed.",
+    "source": "https://raw.githubusercontent.com/EddyRivasLab/hmmer/9acd8b6758a0ca5d21db6d167e0277484341929b/documentation/man/hmmbuild.man.in",
+    "inputs": {"msafile": "{tmp}/dna.sto"},
+    "has": ["hmmbuild\n--fast", "profile.hmm\n{tmp}/dna.sto"],
+    "lacks": ["--amino", "--dna", "--rna"]
+  },
+  {
+    "finding": "N0375",
+    "node": "hmmer_hmmbuild",
+    "why": "A single-sequence DNA model got the protein gap probabilities.",
+    "source": "https://raw.githubusercontent.com/EddyRivasLab/hmmer/9acd8b6758a0ca5d21db6d167e0277484341929b/src/hmmbuild.c",
+    "inputs": {"msafile": "{tmp}/dna.sto", "input_format_select": "--dna", "single_sequence_scoring": "singlemx"},
+    "has": ["--dna", "--singlemx"],
+    "lacks": ["--popen", "--pextend"]
+  },
+  {
+    "finding": "N0376",
+    "node": "hmmer_nhmmer",
+    "why": "--w_beta was always passed, so the window length stored in an HMM query was thrown away.",
+    "source": "https://raw.githubusercontent.com/EddyRivasLab/hmmer/9acd8b6758a0ca5d21db6d167e0277484341929b/src/nhmmer.c",
+    "inputs": {"hmmfile": "{tmp}/query.hmm", "seqfile": "{tmp}/target.fa"},
+    "has": ["query.hmm"],
+    "lacks": ["--w_beta"]
+  },
+  {
+    "finding": "N0377",
+    "node": "hmmer_nhmmer",
+    "why": "An aligned FASTA query of several sequences stops nhmmer unless its format is named, and the node could not name it.",
+    "source": "https://raw.githubusercontent.com/EddyRivasLab/hmmer/9acd8b6758a0ca5d21db6d167e0277484341929b/src/nhmmer.c",
+    "inputs": {"hmmfile": "{tmp}/query.afa", "seqfile": "{tmp}/target.fa", "query_format": "afa"},
+    "has": ["--qformat\nafa"]
+  },
+  {
+    "finding": "N0378",
+    "node": "hmmer_nhmmscan",
+    "why": "w_beta and w_length were passed although nhmmscan 3.4 never uses them.",
+    "source": "https://raw.githubusercontent.com/EddyRivasLab/hmmer/9acd8b6758a0ca5d21db6d167e0277484341929b/src/nhmmscan.c",
+    "make": {
+      "models.hmm": "x",
+      "models.hmm.h3f": "x",
+      "models.hmm.h3i": "x",
+      "models.hmm.h3m": "x",
+      "models.hmm.h3p": "x",
+      "query.fa": ">q\nACGT\n"
+    },
+    "inputs": {
+      "hmmdb": "{tmp}/models.hmm",
+      "hmmdb_h3f": "{tmp}/models.hmm.h3f",
+      "hmmdb_h3i": "{tmp}/models.hmm.h3i",
+      "hmmdb_h3m": "{tmp}/models.hmm.h3m",
+      "hmmdb_h3p": "{tmp}/models.hmm.h3p",
+      "seqfile": "{tmp}/query.fa",
+      "w_beta": 0.001,
+      "w_length": 500
+    },
+    "has": ["nhmmscan\n-o", "query.fa"],
+    "lacks": ["--w_beta", "--w_length"]
+  },
+  {
+    "finding": "N0379",
+    "node": "hmmer_nhmmscan",
+    "why": "z was passed as -Z although no E-value of nhmmscan 3.4 changes with it.",
+    "source": "https://raw.githubusercontent.com/EddyRivasLab/hmmer/9acd8b6758a0ca5d21db6d167e0277484341929b/src/p7_pipeline.c",
+    "make": {
+      "models.hmm": "x",
+      "models.hmm.h3f": "x",
+      "models.hmm.h3i": "x",
+      "models.hmm.h3m": "x",
+      "models.hmm.h3p": "x",
+      "query.fa": ">q\nACGT\n"
+    },
+    "inputs": {
+      "hmmdb": "{tmp}/models.hmm",
+      "hmmdb_h3f": "{tmp}/models.hmm.h3f",
+      "hmmdb_h3i": "{tmp}/models.hmm.h3i",
+      "hmmdb_h3m": "{tmp}/models.hmm.h3m",
+      "hmmdb_h3p": "{tmp}/models.hmm.h3p",
+      "seqfile": "{tmp}/query.fa",
+      "z": 1000
+    },
+    "has": ["nhmmscan\n-o", "query.fa"],
+    "lacks": ["\n-Z\n"]
+  }
+]

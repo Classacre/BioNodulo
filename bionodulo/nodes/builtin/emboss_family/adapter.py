@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 from typing import Any, ClassVar
 
+from bionodulo.core.files_read import paths_in
 from bionodulo.nodes.command_node import CommandNode
 
 
@@ -71,9 +72,39 @@ class EmbossBase(CommandNode):
     OUTPUT_FILENAMES: ClassVar[tuple[str, ...]] = ()
     # EMBOSS qualifiers are single-dash; the primary data input is always
     # ``-sequence`` and the primary file output is ``-outseq`` (or stdout).
+    PATH_INPUTS: ClassVar[tuple[str, ...]] = ()
     REQUIRED_PATH_INPUTS: ClassVar[tuple[str, ...]] = ("sequence",)
     UPSTREAM_MANPAGE: ClassVar[str] = ""
     UPSTREAM_SOURCE: ClassVar[str] = ""
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        cls.FILES_IN_TEXT = dict.fromkeys(cls.PATH_INPUTS or cls.REQUIRED_PATH_INPUTS, "address")
+
+    @classmethod
+    def OTHER_FILES_READ(cls, inputs: dict[str, Any]) -> list[str]:
+        """The files a list of addresses names (``@list.txt``, ``list::list.txt``), one address on each line.
+
+        An address in a list may name another list.
+        """
+        files: list[str] = []
+        read: set[str] = set()
+        # Grows while it is walked: each list is read behind the one that names it.
+        texts = [str(inputs.get(name) or "") for name in cls.FILES_IN_TEXT]
+        for text in texts:
+            named = [piece for piece in map(str.strip, text.split(",")) if piece.startswith(("@", "list::"))]
+            for listing in (path for piece in named for path in paths_in(piece, "address")):
+                place = os.path.realpath(listing)
+                if place in read:
+                    continue  # a list can name itself, also by way of another one
+                read.add(place)
+                try:
+                    lines = Path(listing).read_text(encoding="utf-8", errors="replace").splitlines()
+                except (OSError, ValueError):
+                    continue
+                files += [path for line in lines for path in (line.strip(), *paths_in(line, "address"))]
+                texts += lines
+        return files
 
     @classmethod
     def output_dir(cls, inputs: dict[str, Any]) -> Path:
@@ -118,14 +149,15 @@ class EmbossBase(CommandNode):
                 value = inputs.get(name)
                 if value in (None, ""):
                     continue
-                if declared_type == "INT":
-                    if isinstance(value, bool) or not isinstance(value, int):
-                        return f"{name} must be an integer"
+                if declared_type == "INT" and (isinstance(value, bool) or not isinstance(value, int)):
+                    return f"{name} must be an integer"
+                if declared_type in ("INT", "FLOAT"):
+                    # EMBOSS itself only warns and goes on with the limit.
                     minimum = metadata.get("min")
                     maximum = metadata.get("max")
-                    if minimum is not None and value < minimum:
+                    if minimum is not None and not value >= minimum:
                         return f"{name} must be at least {minimum}"
-                    if maximum is not None and value > maximum:
+                    if maximum is not None and not value <= maximum:
                         return f"{name} must be at most {maximum}"
                 options = metadata.get("options")
                 if options and declared_type == "STRING" and value not in options:

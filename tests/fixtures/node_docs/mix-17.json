@@ -1,0 +1,130 @@
+[
+ {
+  "finding": "N1404",
+  "node": "taxonkit_create_taxdump",
+  "inputs": {
+   "input": "{tmp}/x.txt",
+   "gtdb": true
+  },
+  "has": [
+   "--out-dir\n{tmp}/run/taxonkit_create_taxdump/taxdump\n"
+  ],
+  "lacks": [
+   "--out-file"
+  ],
+  "files": [
+   "nodes.dmp",
+   "taxdump"
+  ],
+  "why": "The tool stops without an out folder, writes the taxonomy only there and never uses --out-file.",
+  "source": "https://raw.githubusercontent.com/shenwei356/taxonkit/v0.20.0/taxonkit/cmd/create-taxdump.go"
+ },
+ {
+  "finding": "N1404",
+  "node": "taxonkit_create_taxdump",
+  "inputs": {
+   "input": "{tmp}/x.txt",
+   "out_dir": "gtdb/r220"
+  },
+  "has": [
+   "--out-dir\n{tmp}/run/taxonkit_create_taxdump/gtdb/r220\n"
+  ],
+  "files": [
+   "nodes.dmp",
+   "r220"
+  ],
+  "why": "A folder name that is given is a folder inside the step's own folder.",
+  "source": "https://raw.githubusercontent.com/shenwei356/taxonkit/v0.20.0/taxonkit/cmd/create-taxdump.go"
+ },
+ {
+  "finding": "N1416",
+  "node": "taxonkit_reformat",
+  "inputs": {
+   "input": "{tmp}/x.txt",
+   "fill_miss_rank": true,
+   "miss_rank_repl_suffix": "none"
+  },
+  "has": [
+   "--miss-rank-repl-suffix\n\n"
+  ],
+  "lacks": [
+   "--miss-rank-repl-suffix\nnone",
+   "--miss-rank-repl-prefix"
+  ],
+  "why": "No suffix is an empty value, which an empty field cannot say: it means the default 'rank'.",
+  "source": "https://raw.githubusercontent.com/shenwei356/taxonkit/v0.20.0/taxonkit/cmd/reformat.go"
+ },
+ {
+  "finding": "N1416",
+  "node": "taxonkit_reformat",
+  "inputs": {
+   "input": "{tmp}/x.txt",
+   "fill_miss_rank": true,
+   "miss_rank_repl_prefix": "none"
+  },
+  "has": [
+   "--miss-rank-repl-prefix\n\n"
+  ],
+  "lacks": [
+   "--miss-rank-repl-prefix\nnone",
+   "--miss-rank-repl-suffix"
+  ],
+  "why": "No prefix is an empty value too.",
+  "source": "https://raw.githubusercontent.com/shenwei356/taxonkit/v0.20.0/taxonkit/cmd/reformat.go"
+ },
+ {
+  "finding": "N1417",
+  "node": "taxonkit_profile2cami",
+  "inputs": {
+   "input_file": "{tmp}/x.tsv",
+   "taxonomy": "{tmp}/tax",
+   "ranks": "species, genus"
+  },
+  "has": [
+   "--show-rank species,genus "
+  ],
+  "why": "--show-rank takes a list; a typed list of two ranks was refused.",
+  "source": "https://raw.githubusercontent.com/shenwei356/taxonkit/v0.20.0/taxonkit/cmd/profile2cami.go"
+ },
+ {
+  "finding": "N1422",
+  "node": "taxonkit_list",
+  "inputs": {
+   "input": "{tmp}/x.txt",
+   "ids": "9605",
+   "indent": "none"
+  },
+  "has": [
+   "--indent\n\n"
+  ],
+  "lacks": [
+   "--indent\nnone"
+  ],
+  "why": "An empty indent gives a flat list, and an emptied field gets the two spaces back.",
+  "source": "https://raw.githubusercontent.com/shenwei356/taxonkit/v0.20.0/taxonkit/cmd/list.go"
+ },
+ {
+  "finding": "N1423",
+  "node": "taxonkit_filter",
+  "inputs": {
+   "input": "{tmp}/x.txt",
+   "black_list": "-B \"no rank\" -B \"clade\""
+  },
+  "refuses": "no rank,clade",
+  "why": "The flag takes a comma list; typed options are one value the tool cannot read.",
+  "source": "https://raw.githubusercontent.com/shenwei356/taxonkit/v0.20.0/taxonkit/cmd/filter.go"
+ },
+ {
+  "finding": "N1425",
+  "node": "taxonkit_create_taxdump",
+  "inputs": {
+   "input": "{tmp}/x.txt",
+   "data_dir": "{tmp}/tax"
+  },
+  "lacks": [
+   "--data-dir"
+  ],
+  "why": "create-taxdump does not read a data directory.",
+  "source": "https://raw.githubusercontent.com/shenwei356/taxonkit/v0.20.0/taxonkit/cmd/util-cli.go"
+ }
+]

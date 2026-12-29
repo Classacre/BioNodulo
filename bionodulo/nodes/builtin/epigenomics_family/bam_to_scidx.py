@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
@@ -59,6 +61,14 @@ class BamToScidxNode(CommandNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        jar = helper_script(
+            cls.NODE_ID,
+            "BAMtoscIDX.jar",
+            given=inputs.get("jar_path"),
+            input_name="jar_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "ln",
             "-s",
@@ -73,7 +83,7 @@ class BamToScidxNode(CommandNode):
             "&&",
             "java",
             "-jar",
-            str(inputs.get("jar_path", "BAMtoscIDX.jar") or "BAMtoscIDX.jar"),
+            str(jar),
             "-b",
             "localbam.bam",
             "-i",
@@ -143,12 +153,24 @@ class BamToScidxNode(CommandNode):
                     {
                         "default": "1",
                         "options": cls.PROPER_MATE_PAIRING,
-                        "description": "Require proper mate-pairing when filtering by insert size",
+                        "option_labels": {"1": "Yes", "0": "No"},
+                        "description": (
+                            "Whether only reads in proper pairs count. Take 1 when you filter by insert size: "
+                            "otherwise single reads pass that filter"
+                        ),
                     },
                 ),
                 "read": (
                     "STRING",
-                    {"default": "0", "options": cls.READS, "description": "Read to output: 0 Read1, 1 Read2, or 2 combined"},
+                    {
+                        "default": "0",
+                        "options": cls.READS,
+                        "option_labels": {"0": "Read 1", "1": "Read 2", "2": "Both reads"},
+                        "description": (
+                            "Which reads are written. Read 1 is the usual choice for ChIP-exo data, for which this "
+                            "format was made"
+                        ),
+                    },
                 ),
                 "min_insert_size": ("INT", {"default": "", "min": 0, "description": "Minimum insert size to output"}),
                 "max_insert_size": ("INT", {"default": "", "min": 0, "description": "Maximum insert size to output"}),

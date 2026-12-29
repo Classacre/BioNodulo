@@ -5,7 +5,42 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode
+from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode
+
+def mcmc_settings_error(node_name: str, inputs: dict[str, Any]) -> str | None:
+    """The refusal of chain settings that B-STILL, FUBAR and FADE do not take with their MCMC methods.
+
+    The burn-in lies between 5 and 95 percent of the chain, and the samples fit into what is left.
+    """
+
+    def outside(key: str, default: int, label: str, low: int, high: int) -> str | None:
+        try:
+            if low <= int(inputs.get(key, default)) <= high:
+                return None
+        except (TypeError, ValueError):
+            pass
+        return f"{node_name} {label} must be between {low} and {high}"
+
+    if inputs.get("method") == "Metropolis-Hastings":
+        message = outside("chains", 5, "chains", 2, 20)
+        if message:
+            return message
+    message = outside("chain_length", 2000000, "chain length", 500000, 50000000)
+    if message:
+        return message
+    chain_length = int(inputs.get("chain_length", 2000000))
+    burn_in = inputs.get("burn_in", 1000000)
+    message = outside("burn_in", 1000000, "burn-in samples", chain_length // 20, chain_length * 95 // 100)
+    if message:
+        return f"{message} for a chain length of {chain_length}, not {burn_in}"
+    message = outside("samples", 100, "samples per chain", 50, 1000000)
+    if message:
+        return message
+    samples, left = int(inputs.get("samples", 100)), chain_length - int(burn_in)
+    if samples > left:
+        return f"{node_name} samples {samples} is more than the {left} steps left after the burn-in; use at most {left}"
+    return None
+
 
 class HyPhyBStillNode(ToolsIUCCommandContract):
     """Detect invariant or near-invariant codon sites with HyPhy B-STILL."""
@@ -54,14 +89,13 @@ class HyPhyBStillNode(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         input_name = cls._input_name(inputs)
-        commands: list[str] = []
+        commands: list[str] = [HYPHY_LIBRARY]
         if str(inputs.get("input_nhx", "")).strip():
             commands.append(_shell_join(["ln", "-s", str(inputs.get("input_nhx", "")), "input.nhx"]))
         commands.append(_shell_join(["ln", "-s", str(inputs.get("input_file", "")), input_name]))
 
         method = str(inputs.get("method", "Variational-Bayes") or "Variational-Bayes")
         cmd = [
-            "hyphy",
             "b-still",
             "--alignment",
             f"./{input_name}",
@@ -76,11 +110,11 @@ class HyPhyBStillNode(ToolsIUCCommandContract):
                 method,
             ]
         )
+        if method == "Metropolis-Hastings":
+            cmd.extend(["--chains", str(inputs.get("chains", 5))])
         if method != "Variational-Bayes":
             cmd.extend(
                 [
-                    "--chains",
-                    str(inputs.get("chains", 5)),
                     "--chain-length",
                     str(inputs.get("chain_length", 2000000)),
                     "--burn-in",
@@ -109,7 +143,7 @@ class HyPhyBStillNode(ToolsIUCCommandContract):
                 f"{out}/b_still_stdout.md",
             ]
         )
-        commands.append(_shell_join(cmd))
+        commands.append(f"{HYPHY} {_shell_join(cmd)}")
         return " && ".join(commands)
 
     @classmethod
@@ -164,33 +198,9 @@ class HyPhyBStillNode(ToolsIUCCommandContract):
             return f"Unsupported HyPhy-B-STILL zero-length branch handling: {kill_zero_lengths}"
 
         if method != "Variational-Bayes":
-            try:
-                chains = int(inputs.get("chains", 5))
-            except (TypeError, ValueError):
-                return "HyPhy-B-STILL chains must be between 2 and 20"
-            if chains < 2 or chains > 20:
-                return "HyPhy-B-STILL chains must be between 2 and 20"
-
-            try:
-                chain_length = int(inputs.get("chain_length", 2000000))
-            except (TypeError, ValueError):
-                return "HyPhy-B-STILL chain length must be between 500000 and 50000000"
-            if chain_length < 500000 or chain_length > 50000000:
-                return "HyPhy-B-STILL chain length must be between 500000 and 50000000"
-
-            try:
-                burn_in = int(inputs.get("burn_in", 1000000))
-            except (TypeError, ValueError):
-                return "HyPhy-B-STILL burn-in samples must be between 100000 and 1900000"
-            if burn_in < 100000 or burn_in > 1900000:
-                return "HyPhy-B-STILL burn-in samples must be between 100000 and 1900000"
-
-            try:
-                samples = int(inputs.get("samples", 100))
-            except (TypeError, ValueError):
-                return "HyPhy-B-STILL samples per chain must be between 50 and 1000000"
-            if samples < 50 or samples > 1000000:
-                return "HyPhy-B-STILL samples per chain must be between 50 and 1000000"
+            message = mcmc_settings_error("HyPhy-B-STILL", inputs)
+            if message:
+                return message
         return True
 
     @classmethod
@@ -226,7 +236,13 @@ class HyPhyBStillNode(ToolsIUCCommandContract):
                 ),
                 "chains": (
                     "INT",
-                    {"default": 5, "min": 2, "max": 20, "description": "Number of MCMC chains", "advanced": True},
+                    {
+                        "default": 5,
+                        "min": 2,
+                        "max": 20,
+                        "description": "Number of MCMC chains for Metropolis-Hastings (Collapsed-Gibbs runs one)",
+                        "advanced": True,
+                    },
                 ),
                 "chain_length": (
                     "INT",
@@ -242,9 +258,9 @@ class HyPhyBStillNode(ToolsIUCCommandContract):
                     "INT",
                     {
                         "default": 1000000,
-                        "min": 100000,
-                        "max": 1900000,
-                        "description": "Samples to use for burn-in",
+                        "min": 25000,
+                        "max": 47500000,
+                        "description": "Chain steps discarded as burn-in: 5 to 95 percent of chain_length",
                         "advanced": True,
                     },
                 ),
@@ -254,7 +270,7 @@ class HyPhyBStillNode(ToolsIUCCommandContract):
                         "default": 100,
                         "min": 50,
                         "max": 1000000,
-                        "description": "Samples to draw from each chain",
+                        "description": "Samples to draw from each chain, at most chain_length minus burn_in",
                         "advanced": True,
                     },
                 ),

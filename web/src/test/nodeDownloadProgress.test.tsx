@@ -4,9 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { nodeDownloadProgressAtom } from '../state/runAtoms';
 
 /**
- * The bar itself is a few lines of JSX inside BioNode, which needs a React Flow
- * provider to mount. These cover the part that actually carries the logic: the
- * progress state and the determinate/indeterminate decision.
+ * The bar itself (NodeDownloadBar) is mounted on a real canvas in
+ * canvasReconcile.test.tsx. These cover the part that actually carries the
+ * logic: the progress state and the determinate/indeterminate decision.
  */
 describe('node download progress', () => {
   it('starts empty so idle nodes render no bar', () => {

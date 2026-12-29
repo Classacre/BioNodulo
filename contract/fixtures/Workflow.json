@@ -1,0 +1,43 @@
+{
+  "app": "bionodulo",
+  "description": "FastQC on one FASTQ file.",
+  "edges": [
+    {
+      "from": {
+        "node": "reads",
+        "output": "file"
+      },
+      "id": "reads-fastqc",
+      "to": {
+        "input": "reads",
+        "node": "fastqc"
+      }
+    }
+  ],
+  "groups": [],
+  "name": "Read quality",
+  "nodes": [
+    {
+      "id": "reads",
+      "params": {
+        "path": "reads.fastq.gz"
+      },
+      "position": [
+        0,
+        80
+      ],
+      "type": "file_input"
+    },
+    {
+      "id": "fastqc",
+      "params": {},
+      "position": [
+        320,
+        80
+      ],
+      "type": "fastqc"
+    }
+  ],
+  "outputs": {},
+  "version": "2.0"
+}

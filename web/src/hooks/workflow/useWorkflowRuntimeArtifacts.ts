@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiGet, apiPost } from '../../api/client';
+import { claimEngineRun } from '../../features/runs/runSubmission';
 import { logError } from '../../state/logging';
 import {
-  safeValidateCheckpointManifestResponse,
-  safeValidatePauseRequestsResponse,
-  safeValidateResolveCheckpointResponse,
-  safeValidateResolvePauseRequestResponse,
-  safeValidateWorkflowTriggerEvaluationResponse,
-  safeValidateWorkflowTriggersResponse,
-  type ValidationResult,
-} from '../../api/validators';
+  validateCheckpointManifestResponse,
+  validatePauseRequestsResponse,
+  validateResolveCheckpointResponse,
+  validateResolvePauseRequestResponse,
+  validateWorkflowTriggerConfirmResponse,
+  validateWorkflowTriggerEvaluationResponse,
+  validateWorkflowTriggersResponse,
+} from '../../api/runtimeArtifactValidators';
 
 export interface CheckpointManifestResponse {
   exists: boolean;
@@ -82,7 +83,14 @@ export interface WorkflowTriggerRecord {
   target_workflow?: string;
   status?: string;
   payload?: Record<string, unknown>;
+  workflow?: unknown;
   events?: Array<Record<string, string>>;
+  /** The name of its record; confirming and removing go by it. */
+  name?: string;
+  /** Whether a person confirmed it as it is now. */
+  confirmed?: boolean;
+  /** What a confirmation stands for: sent back so that it holds for what was shown. */
+  fingerprint?: string;
   [key: string]: unknown;
 }
 
@@ -142,11 +150,6 @@ export interface ResolvePauseRequestResponse {
   pause_request: PauseRequestRecord;
 }
 
-function unwrapValidated<T>(result: ValidationResult<T>): T {
-  if (result.ok) return result.value;
-  throw result.error;
-}
-
 export function useWorkflowRuntimeArtifacts() {
   const [checkpointManifest, setCheckpointManifest] = useState<CheckpointManifestResponse | null>(null);
   const [pauseRequests, setPauseRequests] = useState<PauseRequestsResponse | null>(null);
@@ -166,9 +169,9 @@ export function useWorkflowRuntimeArtifacts() {
         apiGet<unknown>('/pause_requests'),
         apiGet<unknown>('/workflow_triggers'),
       ]);
-      setCheckpointManifest(unwrapValidated(safeValidateCheckpointManifestResponse(checkpointData)));
-      setPauseRequests(unwrapValidated(safeValidatePauseRequestsResponse(pauseData)));
-      setWorkflowTriggers(unwrapValidated(safeValidateWorkflowTriggersResponse(triggerData)));
+      setCheckpointManifest(validateCheckpointManifestResponse(checkpointData));
+      setPauseRequests(validatePauseRequestsResponse(pauseData));
+      setWorkflowTriggers(validateWorkflowTriggersResponse(triggerData));
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
       logError('runtimeArtifacts.refresh', error);
@@ -183,7 +186,13 @@ export function useWorkflowRuntimeArtifacts() {
     if (now) body.now = now;
     if (options?.submitRuns) body.submit_runs = true;
     const rawData = await apiPost<unknown>('/workflow_triggers/evaluate', body);
-    const data = unwrapValidated(safeValidateWorkflowTriggerEvaluationResponse(rawData));
+    const data = validateWorkflowTriggerEvaluationResponse(rawData);
+    // Submitting due triggers is this person's request: the runs it queued are theirs.
+    for (const submitted of data.submitted_runs) {
+      if (submitted.status === 'submitted' && typeof submitted.run_id === 'string' && submitted.run_id) {
+        void claimEngineRun(submitted.run_id);
+      }
+    }
     setTriggerEvaluation(data);
     return data;
   }, []);
@@ -195,17 +204,37 @@ export function useWorkflowRuntimeArtifacts() {
     if (input.checkpoint_name) params.set('checkpoint_name', input.checkpoint_name);
     const query = params.toString();
     const rawData = await apiGet<unknown>(`/checkpoints/resolve${query ? `?${query}` : ''}`);
-    const data = unwrapValidated(safeValidateResolveCheckpointResponse(rawData));
+    const data = validateResolveCheckpointResponse(rawData);
     setLastResolvedCheckpoint(data);
     return data;
   }, []);
 
   const resolvePauseRequest = useCallback(async (input: ResolvePauseRequestInput) => {
     const rawData = await apiPost<unknown>('/pause_requests/resolve', input);
-    const data = unwrapValidated(safeValidateResolvePauseRequestResponse(rawData));
+    const data = validateResolvePauseRequestResponse(rawData);
     setLastResolvedPauseRequest(data.pause_request);
     await refresh();
     return data.pause_request;
+  }, [refresh]);
+
+  /** Lets the trigger start its workflow each time it is due, as it was when `fingerprint` was read. */
+  const confirmWorkflowTrigger = useCallback(async (name: string, fingerprint: string) => {
+    try {
+      validateWorkflowTriggerConfirmResponse(await apiPost<unknown>('/workflow_triggers/confirm', { name, fingerprint }));
+      setTriggerEvaluation(null);
+    } finally {
+      // Also when a run has changed it since: the list then shows it as it is.
+      await refresh();
+    }
+  }, [refresh]);
+
+  const removeWorkflowTrigger = useCallback(async (name: string) => {
+    try {
+      await apiPost<unknown>('/workflow_triggers/remove', { name });
+      setTriggerEvaluation(null);
+    } finally {
+      await refresh();
+    }
   }, [refresh]);
 
   useEffect(() => {
@@ -223,6 +252,8 @@ export function useWorkflowRuntimeArtifacts() {
     error,
     refresh,
     evaluateWorkflowTriggers,
+    confirmWorkflowTrigger,
+    removeWorkflowTrigger,
     resolveCheckpoint,
     resolvePauseRequest,
   };

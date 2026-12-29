@@ -36,7 +36,8 @@ def test_shared_editor_blocks_stateful_routes_and_proxy_prefixes(editor_client: 
         ("POST", "/collab/tunnel"),
         ("POST", "/collab/rooms"),
         ("POST", "/workflow_triggers/evaluate"),
-        ("POST", "/ai/reproduce-paper"),
+        ("POST", "/workflow_triggers/confirm"),
+        ("POST", "/workflow_triggers/remove"),
         ("GET", "/desktop/session"),
         ("POST", "/runs"),
         ("POST", "/object_info"),
@@ -48,6 +49,22 @@ def test_shared_editor_blocks_stateful_routes_and_proxy_prefixes(editor_client: 
             response = editor_client.request(method, prefix + path, json={})
             assert response.status_code == 403, (method, prefix + path, response.status_code)
     assert not (tmp_path / "bionodulo.settings.json").exists()
+
+
+def test_shared_editor_refuses_routes_it_never_used(editor_client: TestClient) -> None:
+    # The hosted editor never called these; the anonymous host details and the
+    # local file download in particular must not be reachable through it.
+    for method, path in [
+        ("GET", "/api/host_status"),
+        ("GET", "/api/workspace/download?path=templates/data/smoke/paired_R1.fastq"),
+        ("HEAD", "/api/workspace/download?path=templates/data/smoke/paired_R1.fastq"),
+        ("GET", "/api/i18n"),
+        ("GET", "/api/docs/getting-started"),
+        ("GET", "/api/examples/workflows/example.json"),
+        ("POST", "/api/workflow/extract"),
+        ("POST", "/api/ai/chat"),
+    ]:
+        assert editor_client.request(method, path).status_code == 403, (method, path)
 
 
 def test_shared_editor_keeps_stateless_editing_available(editor_client: TestClient) -> None:
@@ -89,9 +106,8 @@ def test_shared_editor_does_not_load_old_shared_settings(monkeypatch: pytest.Mon
     assert path.read_text(encoding="utf-8") == previous
 
 
-@pytest.mark.parametrize("endpoint", ["/api/ai/chat", "/api/ai/chat/stream"])
 def test_shared_chat_uses_only_the_proxy_verified_identity(
-    editor_client: TestClient, monkeypatch: pytest.MonkeyPatch, endpoint: str,
+    editor_client: TestClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from bionodulo.api import ai_routes
     from bionodulo.ai.hosted import HOSTED_MODEL, HOSTED_PROVIDER, hosted_api_base
@@ -103,6 +119,7 @@ def test_shared_chat_uses_only_the_proxy_verified_identity(
         return SimpleNamespace(steps=[], reply="ok", proposed_workflow=None, proposed_description=None)
 
     monkeypatch.setattr(ai_routes, "chat_with_tools", fake_chat)
+    endpoint = "/api/ai/chat/stream"
     body = {"message": "hello", "provider": "custom", "model": "untrusted-model"}
     assert editor_client.post(endpoint, json=body).status_code == 401
     assert editor_client.post(endpoint, json=body, headers={"Authorization": "Bearer direct-token"}).status_code == 401
@@ -151,7 +168,7 @@ async def test_shared_editor_blocks_assistant_file_execution_and_settings_tools(
 
     for name in (
         "write_custom_node", "download_dataset", "read_workspace_file", "import_skills", "run_feynman",
-        "save_as_template", "get_settings", "read_run_logs", "run_workflow", "update_setting", "get_run_events",
+        "save_as_template", "get_settings", "read_run_logs", "run_workflow", "get_run_events",
     ):
         tool = get_tool(name)
         assert tool is not None

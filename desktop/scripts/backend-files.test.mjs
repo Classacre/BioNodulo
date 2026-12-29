@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { BACKEND_DIRECTORY_ENTRIES, BACKEND_ENTRIES, stageBackend } from "./backend-files.mjs";
+import { BACKEND_DIRECTORY_ENTRIES, BACKEND_ENTRIES, BUILD_ONLY_FILES, stageBackend } from "./backend-files.mjs";
 
 async function write(source, name) {
   const target = path.join(source, name);
@@ -27,6 +27,7 @@ async function fixture(t) {
     else await write(source, entry);
   }
   await write(source, "web/dist/index.html");
+  await write(source, "web/dist/third-party-licenses.md");
   return { source, assets, destination };
 }
 
@@ -36,9 +37,11 @@ test("staging preserves runtime assets and excludes local state", async t => {
     "bionodulo/nodes/generated/biotools_catalog.sqlite.gz",
     "bionodulo/environments/locks/tool/pixi.lock",
     "bionodulo/ai/bundled_skills/example/SKILL.md",
-    "web/dist/index.html", "templates/data/smoke/reads.fastq",
-    "templates/workflow.json", "docs/help/getting-started.md",
-    "examples/workflows/example.json",
+    "bionodulo/nodes/generated/semantic_contracts.json",
+    "bionodulo/nodes/generated/catalog.lock.json",
+    "bionodulo/licenses/tools-iuc.txt", "bionodulo/licenses/python/openssl-3.txt",
+    "web/dist/index.html", "web/dist/third-party-licenses.md", "templates/data/smoke/reads.fastq",
+    "templates/workflow.json",
   ];
   const required = [
     ...BACKEND_ENTRIES.filter(entry => !BACKEND_DIRECTORY_ENTRIES.has(entry)),
@@ -48,8 +51,11 @@ test("staging preserves runtime assets and excludes local state", async t => {
     ".env.local", "runs/run-1/result.json", "workspace/collab.db",
     "best_so_far/best.json", "reports/private.json", "docs/plan.md",
     "web/src/App.tsx", "web/node_modules/dependency/index.js",
-    "data/private.csv", "bionodulo/__pycache__/module.pyc", "bionodulo/.env",
+    "data/private.csv", "examples/workflows/example.json",
+    "bionodulo/__pycache__/module.pyc", "bionodulo/.env",
     "bionodulo/environments/locks/tool/.pixi/envs/default/bin/python",
+    "docs/help/getting-started.md",
+    ...BUILD_ONLY_FILES,
   ];
   for (const name of [...nestedRequired, ...excluded]) await write(source, name);
   await write(destination, "stale.txt");
@@ -66,6 +72,8 @@ test("staging preserves runtime assets and excludes local state", async t => {
 test("missing required input preserves an existing stage", async t => {
   const { source, assets, destination } = await fixture(t);
   await write(destination, "keep.txt");
+  await rm(path.join(source, "web", "dist", "third-party-licenses.md"));
+  await assert.rejects(stageBackend(source, destination, assets), /Missing backend asset: web\/dist\/third-party-licenses\.md/);
   await rm(path.join(source, "web", "dist", "index.html"));
   await assert.rejects(stageBackend(source, destination, assets), /Missing backend asset: web\/dist\/index\.html/);
   assert.equal(await readFile(path.join(destination, "keep.txt"), "utf8"), "keep.txt");
@@ -85,6 +93,14 @@ test("destination outside the assets root is rejected before removal", async t =
   await write(destination, "keep.txt");
   await assert.rejects(stageBackend(source, path.join(source, "bionodulo-backend"), assets), /destination must be/);
   assert.equal(await readFile(path.join(destination, "keep.txt"), "utf8"), "keep.txt");
+});
+
+test("every build-only exclusion names a file of this checkout", async () => {
+  // A renamed generated file would otherwise slip back into the installer.
+  const repo = fileURLToPath(new URL("../../", import.meta.url));
+  for (const entry of BUILD_ONLY_FILES) {
+    assert.ok((await lstat(path.join(repo, entry))).isFile(), entry);
+  }
 });
 
 test("every declared input exists in this checkout", async () => {

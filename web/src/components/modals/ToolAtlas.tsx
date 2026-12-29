@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react';
 import type { NodeMetadata, ObjectInfo } from '../../types';
 import { useNodeSearch } from '../../utils/nodeSearch';
+import { useFuzzyMatcher } from '../../features/nodeSearch/fuzzyMatcher';
 import { nodeCategoryDisplayLabel } from '../../utils/nodeCategories';
 import { safeKnowledgeUrl } from '../../utils/nodeKnowledge';
 import { buildToolGraphIndex, graphCoverage, isDeprecated, neighborId, relatedTools, toolCitationUrls, type RelationKind, type ToolRelation } from '../../utils/toolKnowledgeGraph';
 import { saveToFile } from '../../utils';
 import Dialog from '../ui/Dialog';
 import './ToolAtlas.css';
+import '../../i18n/locales/en-surfaces/toolAtlas';
 
 type AtlasNode = Node<{ label: string; subtitle: string; focus?: boolean }, 'atlas'>;
 function AtlasCard({ data }: NodeProps<AtlasNode>) {
@@ -50,6 +51,9 @@ export default function ToolAtlas({ objectInfo, onAddNode, onClose }: {
   }])), [index]);
   const searchResults = useNodeSearch(searchableNodes, query);
   const results = useMemo(() => searchResults.map(r => r.meta).filter(m => !category || (m.category || 'Other') === category), [searchResults, category]);
+  // Typo matches may still join the list: it does not say yet that nothing matches.
+  const hasQuery = query.trim() !== '';
+  const matching = useFuzzyMatcher(hasQuery) === 'loading' && hasQuery && results.length === 0;
   const categories = useMemo(() => [...index.categories.entries()].sort(([a], [b]) => a.localeCompare(b)), [index]);
   const focus = focusId ? index.nodes[focusId] : undefined;
   const relations = useMemo(() => focusId ? relatedTools(index, focusId) : [], [index, focusId]);
@@ -129,7 +133,7 @@ export default function ToolAtlas({ objectInfo, onAddNode, onClose }: {
     <button type="button" className="btn btn-sm" onClick={() => focusNode(neighborId(r, focusId!))}>{t('toolAtlas.explore')}</button>
   </li>;
 
-  return createPortal(<Dialog title={t('toolAtlas.title')} onClose={onClose} width={1440} maxHeight="94vh" className="tool-atlas" dismissOnBackdrop={false}>
+  return (<Dialog title={t('toolAtlas.title')} onClose={onClose} width={1440} maxHeight="94vh" className="tool-atlas" dismissOnBackdrop={false}>
     <div className="atlas-intro">
       <div><p>{t('toolAtlas.subtitle')}</p><div className="atlas-counts" aria-label={t('toolAtlas.coverage')}>
         <span><b>{coverage.nodes.toLocaleString()}</b> {t('toolAtlas.builtins')}</span>
@@ -146,18 +150,18 @@ export default function ToolAtlas({ objectInfo, onAddNode, onClose }: {
           <option value="">{t('toolAtlas.allCategories')}</option>
           {categories.map(([name, ids]) => <option key={name} value={name}>{labelCategory(name)} ({ids.length})</option>)}
         </select></label>
-        <div className="atlas-list-count" role="status">{t('toolAtlas.results', { count: results.length })}</div>
+        <div className="atlas-list-count" role="status">{matching ? null : t('toolAtlas.results', { count: results.length })}</div>
         <div className="atlas-results">
           {results.slice(page * 40, (page + 1) * 40).map(meta => <button type="button" key={meta.id} className={`atlas-result ${focusId === meta.id ? 'is-active' : ''}`} onClick={() => focusNode(meta.id)} aria-pressed={focusId === meta.id}>
             <strong>{meta.display_name}</strong><span>{labelCategory(meta.category)} · {meta.id}</span>
             {isDeprecated(meta) && <span>{t('toolAtlas.deprecated')}</span>}
           </button>)}
-          {results.length === 0 && <p>{t('toolAtlas.noResults')}</p>}
+          {results.length === 0 && !matching && <p>{t('toolAtlas.noResults')}</p>}
         </div>
         <div className="atlas-pagination">
-          <button className="btn btn-sm" disabled={!page} onClick={() => setPage(p => p - 1)}>{t('common.previous', 'Previous')}</button>
+          <button className="btn btn-sm" disabled={!page} onClick={() => setPage(p => p - 1)}>{t('common.previous')}</button>
           <span>{page + 1} / {Math.max(1, Math.ceil(results.length / 40))}</span>
-          <button className="btn btn-sm" disabled={(page + 1) * 40 >= results.length} onClick={() => setPage(p => p + 1)}>{t('common.next', 'Next')}</button>
+          <button className="btn btn-sm" disabled={(page + 1) * 40 >= results.length} onClick={() => setPage(p => p + 1)}>{t('common.next')}</button>
         </div>
       </aside>
       <main className="atlas-main">
@@ -199,9 +203,9 @@ export default function ToolAtlas({ objectInfo, onAddNode, onClose }: {
           </div>
           <div className="atlas-pagination">
             <span>{t('toolAtlas.neighbors', { shown: visibleIds.length, total: neighborIds.length })}</span>
-            <button className="btn btn-sm" disabled={actualNeighborsPage === 0} onClick={() => { setNeighborsPage(actualNeighborsPage - 1); setSelectedRelation(null); }}>{t('common.previous', 'Previous')}</button>
+            <button className="btn btn-sm" disabled={actualNeighborsPage === 0} onClick={() => { setNeighborsPage(actualNeighborsPage - 1); setSelectedRelation(null); }}>{t('common.previous')}</button>
             <span>{actualNeighborsPage + 1} / {neighborPageCount}</span>
-            <button className="btn btn-sm" disabled={actualNeighborsPage + 1 >= neighborPageCount} onClick={() => { setNeighborsPage(actualNeighborsPage + 1); setSelectedRelation(null); }}>{t('common.next', 'Next')}</button>
+            <button className="btn btn-sm" disabled={actualNeighborsPage + 1 >= neighborPageCount} onClick={() => { setNeighborsPage(actualNeighborsPage + 1); setSelectedRelation(null); }}>{t('common.next')}</button>
           </div>
           {selectedRelation && <section className="atlas-evidence" aria-label={t('toolAtlas.connectionEvidence')}>
             <h3>{relationName(selectedRelation.kind)}</h3>
@@ -223,5 +227,5 @@ export default function ToolAtlas({ objectInfo, onAddNode, onClose }: {
         </>}
       </main>
     </div>
-  </Dialog>, document.body);
+  </Dialog>);
 }

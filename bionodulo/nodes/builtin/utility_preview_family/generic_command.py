@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.files_read import paths_in
 from bionodulo.execution.subprocess_runner import run_subprocess
 from bionodulo.nodes.command_node import CommandNode
 
@@ -27,6 +28,7 @@ class GenericCommandNode(CommandNode):
     CATEGORY = "utils"
     DESCRIPTION = "Run a custom Bash command and capture stdout as a workflow artifact"
     SEARCH_ALIASES = ["shell", "command", "bash", "custom", "script"]
+    FILES_IN_TEXT = {"command": "words"}
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     REQUIRES_EXTERNAL_TOOLS = False
@@ -61,6 +63,12 @@ class GenericCommandNode(CommandNode):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def OTHER_FILES_READ(cls, inputs: dict[str, Any]) -> list[str]:
+        """The files the command names from the folder it works in."""
+        working_dir = path_value(inputs.get("working_dir"))
+        return [str(Path(working_dir) / word) for word in paths_in(inputs.get("command"), "words")] if working_dir else []
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:

@@ -11,15 +11,17 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import VcflibBase
 
 
 class VcflibVcfprimersNode(VcflibBase):
-    """For each VCF record, extract the flanking sequences, and write them to stdout as FASTA"""
+    """For each VCF record, extract the flanking sequences, and write them to stdout as FASTA records suitable for alignment."""
 
     NODE_ID = 'vcflib_vcfprimers'
     DISPLAY_NAME = 'vcfprimers'
-    DESCRIPTION = 'For each VCF record, extract the flanking sequences, and write them to stdout as FASTA'
+    DESCRIPTION = 'For each VCF record, extract the flanking sequences, and write them to stdout as FASTA records suitable for alignment.'
     SEARCH_ALIASES = ['vcfprimers']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -34,14 +36,24 @@ class VcflibVcfprimersNode(VcflibBase):
         return {
             "required": {
                 'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
-
+                "fasta_reference": ('STRING', {'description': 'reference file to use to obtain primer sequences. Give the full path of the file.', 'default': ''}),
+                "primer_length": ('STRING', {'description': 'The length of the primer sequences on each side of the variant', 'default': ''}),
             },
             "optional": {
-                "fasta_reference": ('STRING', {'description': 'reference file to use to obtain primer sequences', 'default': ''}),
-                "primer_length": ('STRING', {'description': 'The length of the primer sequences on each side of the variant', 'default': ''}),
+
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

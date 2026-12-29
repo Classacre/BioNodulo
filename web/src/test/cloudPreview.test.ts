@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { CloudRunOutput, RunRecord, Workflow } from '../types';
+import type { RunOutput } from '@bionodulo/contract';
+import type { RunRecord, Workflow } from '../types';
 import { cloudExecutedGraphOutput, cloudHtmlPreviewFallback, cloudOutputNodeId, cloudPreviewKind, deriveCloudNodeOutputs, parseCloudPreviewGraph, sandboxedCloudHtml, withoutCloudDownloadUrl } from '../utils/cloudPreview';
 
-const output = (node: string, name: string, run = 'run', team = 'team'): CloudRunOutput => ({ key: `${team}/${run}/${node}/tool/${name}`, name, size: 20, sha256: 'a'.repeat(64), url: 'https://signed.example/secret' });
+const output = (node: string, name: string, run = 'run', team = 'team'): RunOutput => ({ key: `${team}/${run}/${node}/tool/${name}`, name, size: 20, sha256: 'a'.repeat(64), url: 'https://signed.example/secret' });
 const workflow = { id: 'wf', nodes: [{ id: 'source', type: 'plot' }, { id: 'preview', type: 'image_preview' }], edges: [{ from: { node: 'source', output: 'image' }, to: { node: 'preview', input: 'file' } }] } as Workflow;
 const run = (id = 'run'): RunRecord => ({ run_id: id, workflow_id: 'wf', workflow_name: 'Test', status: 'completed', execution_plan: ['source', 'preview'], node_statuses: [], node_outputs: {}, previews: {}, artifacts: {}, start_time: '2026-10-16T01:00:00Z', options: { cloud: true }, cloud_outputs: [output('source', 'a.png', id), output('source', 'b.png', id)], cloud_preview_graph: parseCloudPreviewGraph(workflow) });
 

@@ -1,4 +1,4 @@
-"""``vcfrandom ``: Generate a random VCF file.
+"""``vcfrandom ``: Writes a small VCF file with nine random records of one sample, for tests..
 
 Generated from the tool's own --help output in the pinned vcfrandom 1.0.15 image.
 Help page SHA-256: 781348df7f9f0f3d7369e5a59c66b56fa3fb0e4327165aef4bbce7b51696ec42
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfrandomNode(VcflibBase):
-    """Generate a random VCF file"""
+    """Writes a small VCF file with nine random records of one sample, for tests."""
 
     NODE_ID = 'vcflib_vcfrandom'
     DISPLAY_NAME = 'vcfrandom'
-    DESCRIPTION = 'Generate a random VCF file'
+    DESCRIPTION = 'Writes a small VCF file with nine random records of one sample, for tests.'
     SEARCH_ALIASES = ['vcfrandom']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -33,11 +33,11 @@ class VcflibVcfrandomNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
+
 
             },
             "optional": {
-
+                "input": ('FILE', {'description': 'Not needed. No effect: vcfrandom reads no file.'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -65,5 +65,4 @@ class VcflibVcfrandomNode(VcflibBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
-        command.append(str(inputs.get('input', "")))
         return command

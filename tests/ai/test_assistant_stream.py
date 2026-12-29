@@ -62,7 +62,7 @@ async def test_truncated_tool_stream_never_runs_partial_call(monkeypatch: pytest
 
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=fake_acompletion))
     monkeypatch.setattr(assistant, "ALL_TOOLS", [SimpleNamespace(name="inspect")])
-    monkeypatch.setattr(assistant, "tool_available", lambda _name: True)
+    monkeypatch.setattr(assistant, "tool_available", lambda _name, _ctx: True)
     monkeypatch.setattr(assistant, "tools_to_openai_schema", lambda _tools: [])
     monkeypatch.setattr(assistant, "aexecute_tool", forbidden_execute)
     with pytest.raises(RuntimeError, match="ended before completion"):

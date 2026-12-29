@@ -56,9 +56,9 @@ async def test_format_converter_is_table_only_and_preserves_header_only_tables(t
 
 
 @pytest.mark.asyncio
-async def test_tsv_to_fasta_normalizes_ids_and_wraps_sequences(tmp_path: Path) -> None:
+async def test_tsv_to_fasta_normalizes_ids_wraps_sequences_and_keeps_small_letters(tmp_path: Path) -> None:
     table = tmp_path / "sequences.tsv"
-    write_table(table, [{"id": "sample one", "sequence": "ac gt ac"}])
+    write_table(table, [{"id": "sample one", "sequence": "ac GT nn"}])
     result = await TSVToFastaNode().run(
         context=SimpleNamespace(node_dir=tmp_path),
         table=str(table),
@@ -66,7 +66,7 @@ async def test_tsv_to_fasta_normalizes_ids_and_wraps_sequences(tmp_path: Path) -
         seq_column="sequence",
         line_width=4,
     )
-    assert Path(result[0]).read_text(encoding="utf-8") == ">sample_one\nACGT\nAC\n"
+    assert Path(result[0]).read_bytes() == b">sample_one\nacGT\nnn\n"
 
 
 @pytest.mark.asyncio
@@ -115,16 +115,16 @@ async def test_deduplicate_table_always_writes_retained_and_duplicate_artifacts(
 
 
 @pytest.mark.asyncio
-async def test_deduplicate_fasta_uses_uppercase_sequence_identity(tmp_path: Path) -> None:
+async def test_deduplicate_fasta_compares_in_capitals_and_keeps_the_letters_of_each_record(tmp_path: Path) -> None:
     fasta = tmp_path / "contigs.fasta"
-    fasta.write_text(">a\nacgt\n>b\nACGT\n>c\nTTAA\n", encoding="utf-8")
+    fasta.write_text(">a\nacGT\n>b\nACgt\n>c\nTTnnAA\n", encoding="utf-8")
     retained, duplicates = await DeduplicateNode().run(
         context=SimpleNamespace(node_dir=tmp_path),
         table=str(fasta),
         keep="first",
     )
-    assert Path(retained).read_text(encoding="utf-8") == ">a\nACGT\n>c\nTTAA\n"
-    assert Path(duplicates).read_text(encoding="utf-8") == ">b\nACGT\n"
+    assert Path(retained).read_bytes() == b">a\nacGT\n>c\nTTnnAA\n"
+    assert Path(duplicates).read_bytes() == b">b\nACgt\n"
 
 
 @pytest.mark.asyncio

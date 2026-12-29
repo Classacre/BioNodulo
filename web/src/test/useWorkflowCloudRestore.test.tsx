@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Workflow } from '../types';
+import type { ObjectInfo, Workflow } from '../types';
 import { cloudConfigAtom } from '../state/appAtoms';
 
 const website = vi.hoisted(() => ({
@@ -23,10 +23,13 @@ vi.mock('../api/website', async importOriginal => ({
 vi.mock('../state/openWorkflows', () => openTabs);
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
+import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
+import { learnOlderInputs } from '../features/workflow/olderInputs';
+import { setOlderInputs } from '../features/workflow/openWorkflow';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 
 function workflow(id: string): Workflow {
-  return { id, version: '2.0', app: 'bionodulo', name: id, description: '', nodes: [], edges: [], groups: [], outputs: {}, parameters: [] };
+  return { id, version: '2.0', app: 'bionodulo', name: id, description: '', nodes: [], edges: [], outputs: {}, parameters: [] };
 }
 
 const writeContext = { expectedUserId: 'user-a', expectedTeamId: 'team-a' };
@@ -34,10 +37,10 @@ const writeContext = { expectedUserId: 'user-a', expectedTeamId: 'team-a' };
 function cloudWrapper(userId = 'user-a', teamId = 'team-a', onStore?: (store: ReturnType<typeof createStore>) => void) {
   const store = createStore();
   store.set(cloudConfigAtom, {
-    cloudMode: false, editorMode: true,
+    editorMode: true,
     user: { id: userId, name: userId, email: `${userId}@example.test` },
-    team: { id: teamId, name: teamId }, plan: null,
-    credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+    team: { id: teamId, name: teamId },
+    accountUrl: null, clerkPublishableKey: null, oauth: null,
   });
   onStore?.(store);
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -94,7 +97,10 @@ describe('cloud workflow restoration', () => {
     expect(website.createCloudWorkflow).not.toHaveBeenCalled();
   });
 
-  it('normalizes legacy ports in memory on load without autosaving the remote document', async () => {
+  it.each(['before', 'after'])('moves a link into an older name of an input without saving the row, with the catalogue there %s the row', async when => {
+    const catalogue: ObjectInfo = {
+      samtools_view: { id: 'samtools_view', display_name: 'Samtools View', category: 'x', older_inputs: { sam: { now: 'alignment' } } },
+    };
     const original: Workflow = { ...workflow('legacy'),
       nodes: [{ id: 'source', type: 'input_file', position: [0, 0], params: {} },
         { id: 'view', type: 'samtools_view', position: [300, 0], params: {} }],
@@ -105,15 +111,24 @@ describe('cloud workflow restoration', () => {
     vi.useFakeTimers();
     try {
       const hook = renderHook(() => useWorkflow(), { wrapper: cloudWrapper() });
+      if (when === 'before') act(() => learnOlderInputs(catalogue, hook.result.current.normalizeAgain));
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(hook.result.current.cloudRestored).toBe(true);
+      if (when === 'after') {
+        expect(hook.result.current.activeWorkflow.edges[0].to.input).toBe('sam');
+        act(() => learnOlderInputs(catalogue, hook.result.current.normalizeAgain));
+      }
       expect(hook.result.current.activeWorkflow.edges[0].to.input).toBe('alignment');
+      expect(hook.result.current.dirtyIds.size).toBe(0);
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
       expect(website.saveCloudWorkflow).not.toHaveBeenCalled();
       expect(website.createCloudWorkflow).not.toHaveBeenCalled();
       expect(original.edges[0].to.input).toBe('sam');
       hook.unmount();
-    } finally { vi.useRealTimers(); }
+    } finally {
+      setOlderInputs(open => open);
+      vi.useRealTimers();
+    }
   });
 
   it('settles restoration after a guest cloud-create failure so local import can continue', async () => {
@@ -147,7 +162,7 @@ describe('cloud workflow restoration', () => {
     website.listCloudWorkflows.mockRejectedValue(new Error('temporary outage'));
     website.createCloudWorkflow.mockResolvedValue(workflow('created'));
     const { result } = renderHook(() => useWorkflow(), { wrapper: cloudWrapper() });
-    await waitFor(() => expect(result.current.cloudLoadError).toBe(true));
+    await waitFor(() => expect(result.current.cloudLoadError).toBeGreaterThan(0));
     await act(async () => { await result.current.newCloudWorkflow(); });
     const createdIndex = result.current.workflows.findIndex(wf => wf.id === 'created');
     expect(createdIndex).toBeGreaterThanOrEqual(0);
@@ -176,7 +191,7 @@ describe('cloud workflow restoration', () => {
   it('autosaves a server-backed DOI tab even when the initial restore failed', async () => {
     website.listCloudWorkflows.mockRejectedValue(new Error('temporary outage'));
     const { result } = renderHook(() => useWorkflow(), { wrapper: cloudWrapper() });
-    await waitFor(() => expect(result.current.cloudLoadError).toBe(true));
+    await waitFor(() => expect(result.current.cloudLoadError).toBeGreaterThan(0));
     act(() => result.current.addCloudWorkflow(workflow('doi-server')));
     const index = result.current.workflows.findIndex(wf => wf.id === 'doi-server');
     act(() => result.current.updateWorkflow(index, { name: 'Built from DOI' }));
@@ -238,7 +253,7 @@ describe('cloud workflow restoration', () => {
   it('creates a cloud row for a draft during a cloud listing outage', async () => {
     website.listCloudWorkflows.mockRejectedValue(new Error('temporary outage'));
     const { result } = renderHook(() => useWorkflow(), { wrapper: cloudWrapper() });
-    await waitFor(() => expect(result.current.cloudLoadError).toBe(true));
+    await waitFor(() => expect(result.current.cloudLoadError).toBeGreaterThan(0));
     act(() => result.current.addWorkflow(workflow('local-draft')));
     await waitFor(() => expect(website.createCloudWorkflow).toHaveBeenCalledWith('local-draft', expect.any(Object)));
     await waitFor(() => expect(result.current.workflows.some(wf => wf.id?.startsWith('server-'))).toBe(true));
@@ -409,8 +424,8 @@ describe('cloud workflow restoration', () => {
     website.listCloudWorkflows.mockResolvedValue([]);
     openTabs.readOpenWorkflows.mockReturnValue([]);
     const store = createStore();
-    store.set(cloudConfigAtom, { cloudMode: false, editorMode: true, user: null, team: null,
-      plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null });
+    store.set(cloudConfigAtom, { editorMode: true, user: null, team: null,
+      accountUrl: null, clerkPublishableKey: null, oauth: null });
     const Wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>;
     const { result } = renderHook(() => useWorkflow(), { wrapper: Wrapper });
     expect(website.listCloudWorkflows).not.toHaveBeenCalled();
@@ -429,8 +444,8 @@ describe('cloud workflow restoration', () => {
     website.listCloudWorkflows.mockResolvedValue([]);
     openTabs.readOpenWorkflows.mockReturnValue([]);
     const store = createStore();
-    store.set(cloudConfigAtom, { cloudMode: false, editorMode: true, user: null, team: null,
-      plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null });
+    store.set(cloudConfigAtom, { editorMode: true, user: null, team: null,
+      accountUrl: null, clerkPublishableKey: null, oauth: null });
     const Wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>;
     const { result } = renderHook(() => useWorkflow(), { wrapper: Wrapper });
     let draftId = '';
@@ -699,4 +714,176 @@ describe('cloud workflow restoration', () => {
       id: 'first', name: 'Queued revision',
     }), writeContext);
   }, 9000);
+});
+
+describe('the cloud editor while no account is known', () => {
+  const SIGNED_OUT_KEY = 'bionodulo.cloud.drafts.signed-out';
+  const ACCOUNT_KEY = 'bionodulo.cloud.drafts.user-a.team-a';
+  const storedNames = (key: string) => (JSON.parse(localStorage.getItem(key) || '[]') as Workflow[]).map(wf => wf.name);
+  const signedOut = { editorMode: true, user: null, team: null,
+    accountUrl: null, clerkPublishableKey: null, oauth: null };
+  const accountA = { user: { id: 'user-a', name: 'A', email: 'a@example.test' }, team: { id: 'team-a', name: 'A' } };
+
+  function editorWithoutAccount(config: typeof signedOut = signedOut) {
+    const store = createStore();
+    store.set(cloudConfigAtom, config);
+    const Wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>;
+    return { store, ...renderHook(() => useWorkflow(), { wrapper: Wrapper }) };
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.clearAllMocks();
+    openTabs.readOpenWorkflows.mockReturnValue([]);
+    openTabs.readOpenWorkflowRecord.mockImplementation(() => {
+      const ids = openTabs.readOpenWorkflows();
+      return ids === null ? null : { version: 1, openIds: ids, activeId: null };
+    });
+    website.listCloudWorkflows.mockReset();
+    website.listCloudWorkflows.mockResolvedValue([]);
+    website.getCloudWorkflow.mockReset();
+    website.createCloudWorkflow.mockReset();
+    website.createCloudWorkflow.mockImplementation(async (name: string, options: { clientRequestId: string; workflow: Workflow }) => ({
+      ...options.workflow, id: `server-${options.clientRequestId}`, name, cloudPending: false, cloudRequestId: undefined,
+    }));
+    website.saveCloudWorkflow.mockResolvedValue({});
+  });
+
+  it('keeps what is edited after the session ended in place, marks it unsaved, and adds it to the account on sign-in', async () => {
+    website.listCloudWorkflows.mockResolvedValue([{ id: 'shared' }]);
+    website.getCloudWorkflow.mockImplementation(async (id: string) => ({ ...workflow(id), name: 'Shared workflow' }));
+    openTabs.readOpenWorkflows.mockReturnValue(['shared']);
+    website.createCloudWorkflow.mockRejectedValueOnce(new Error('offline'));
+    let store!: ReturnType<typeof createStore>;
+    const { result } = renderHook(() => useWorkflow(), {
+      wrapper: cloudWrapper('user-a', 'team-a', value => { store = value; }),
+    });
+    await waitFor(() => expect(result.current.cloudRestored).toBe(true));
+    let draftId = '';
+    act(() => { draftId = result.current.addWorkflow({ ...workflow('local'), name: 'A draft' })!; });
+    await waitFor(() => expect(result.current.cloudSaveStates[draftId]?.phase).toBe('error'));
+    const signedIn = store.get(cloudConfigAtom)!;
+
+    act(() => store.set(cloudConfigAtom, { ...signedIn, user: null, team: null }));
+    expect(result.current.workflows.map(wf => wf.name)).toEqual(['Untitled']);
+    expect([...result.current.dirtyIds]).toEqual([]);
+    act(() => result.current.updateWorkflow(0, { name: 'Edited while signed out' }));
+    expect([...result.current.dirtyIds]).toEqual([result.current.workflows[0].id]);
+    expect(storedNames(SIGNED_OUT_KEY)).toEqual(['Edited while signed out']);
+    expect(website.createCloudWorkflow).toHaveBeenCalledTimes(1);
+
+    act(() => store.set(cloudConfigAtom, signedIn));
+    expect(result.current.workflows.map(wf => wf.name)).toEqual(['Shared workflow', 'A draft', 'Edited while signed out']);
+    expect(storedNames(ACCOUNT_KEY)).toEqual(['A draft', 'Edited while signed out']);
+    expect(localStorage.getItem(SIGNED_OUT_KEY)).toBeNull();
+    // It gets its row like any new draft; the draft that failed before still waits for its retry.
+    await waitFor(() => expect(result.current.workflows.map(wf => wf.name)
+      .filter((_, index) => result.current.workflows[index].id.startsWith('server-'))).toEqual(['Edited while signed out']));
+    expect(website.createCloudWorkflow.mock.calls.map(call => call[1].workflow.name)).toEqual(['A draft', 'Edited while signed out']);
+    expect(result.current.cloudSaveStates[draftId]?.phase).toBe('error');
+  });
+
+  it('adds an edit made before the account is known to the drafts already stored for that account', async () => {
+    const earlier = { ...workflow('earlier-draft'), name: 'Unsaved from last visit', cloudRequestId: '123e4567-e89b-42d3-a456-426614174000' };
+    localStorage.setItem(ACCOUNT_KEY, JSON.stringify([earlier]));
+    const { store, result } = editorWithoutAccount();
+    act(() => result.current.updateWorkflow(0, { name: 'Typed before sign-in resolved' }));
+
+    act(() => store.set(cloudConfigAtom, { ...signedOut, ...accountA }));
+    expect(storedNames(ACCOUNT_KEY)).toEqual(['Unsaved from last visit', 'Typed before sign-in resolved']);
+    await waitFor(() => expect(result.current.cloudRestored).toBe(true));
+    expect(result.current.workflows.map(wf => wf.name).sort()).toEqual(['Typed before sign-in resolved', 'Unsaved from last visit']);
+    await waitFor(() => expect(website.createCloudWorkflow.mock.calls.map(call => call[1].workflow.name).sort())
+      .toEqual(['Typed before sign-in resolved', 'Unsaved from last visit']));
+    expect(website.createCloudWorkflow.mock.calls.find(call => call[1].workflow.name === 'Unsaved from last visit')![1].clientRequestId)
+      .toBe(earlier.cloudRequestId);
+  });
+
+  it('opens what a signed-out visitor left in this browser, and hands it to the account that signs in', async () => {
+    localStorage.setItem(SIGNED_OUT_KEY, JSON.stringify([{ ...workflow('visitor-draft'), name: 'Made while signed out' }]));
+    localStorage.setItem(ACCOUNT_KEY, JSON.stringify([{ ...workflow('earlier-draft'), name: 'Unsaved from last visit' }]));
+    const { store, result } = editorWithoutAccount();
+    expect(result.current.workflows.map(wf => wf.name)).toEqual(['Made while signed out']);
+    expect([...result.current.dirtyIds]).toEqual(['visitor-draft']);
+
+    // Still signed out: a further edit is kept, and nothing is sent anywhere.
+    act(() => result.current.updateWorkflow(0, { description: 'more work' }));
+    expect(JSON.parse(localStorage.getItem(SIGNED_OUT_KEY)!)[0]).toMatchObject({ name: 'Made while signed out', description: 'more work' });
+    act(() => result.current.addTab());
+    expect([...result.current.dirtyIds]).toEqual(['visitor-draft']);
+    expect(storedNames(SIGNED_OUT_KEY)).toEqual(['Made while signed out']);
+    expect(website.createCloudWorkflow).not.toHaveBeenCalled();
+    expect(website.listCloudWorkflows).not.toHaveBeenCalled();
+
+    act(() => store.set(cloudConfigAtom, { ...signedOut, ...accountA }));
+    expect(storedNames(ACCOUNT_KEY)).toEqual(['Unsaved from last visit', 'Made while signed out']);
+    expect(localStorage.getItem(SIGNED_OUT_KEY)).toBeNull();
+    await waitFor(() => expect(result.current.cloudRestored).toBe(true));
+    expect(result.current.workflows.map(wf => wf.name).sort()).toEqual(['Made while signed out', 'Unsaved from last visit']);
+    expect(result.current.workflows.find(wf => wf.name === 'Made while signed out')!.description).toBe('more work');
+  });
+
+  it('does not treat the workflow a share-link guest follows as that visitor\'s unsaved work', () => {
+    const { store, result } = editorWithoutAccount();
+    const invite: CloudInviteSession = {
+      workflowId: 'shared-by-another-team', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
+      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, renewalToken: null, rowRevision: null, name: 'Guest',
+    };
+    act(() => {
+      result.current.updateWorkflow(0, { ...workflow('shared-by-another-team'), name: 'Their workflow', description: 'shared' });
+      store.set(cloudInviteSessionAtom, invite);
+    });
+    expect(result.current.activeWorkflow.name).toBe('Their workflow');
+    expect([...result.current.dirtyIds]).toEqual([]);
+    expect(localStorage.getItem(SIGNED_OUT_KEY)).toBeNull();
+  });
+
+  it('keeps a stored signed-out draft whose tab was taken over by a room the visitor follows', async () => {
+    localStorage.setItem(SIGNED_OUT_KEY, JSON.stringify([{ ...workflow('visitor-draft'), name: 'Made while signed out' }]));
+    const { store, result } = editorWithoutAccount();
+    expect(result.current.workflows.map(wf => wf.name)).toEqual(['Made while signed out']);
+    const invite: CloudInviteSession = {
+      workflowId: 'shared-by-another-team', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
+      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, renewalToken: null, rowRevision: null, name: 'Guest',
+    };
+    // The shared workflow is put into the tab that is on screen.
+    act(() => {
+      result.current.updateWorkflow(0, { ...workflow('shared-by-another-team'), name: 'Their workflow' });
+      store.set(cloudInviteSessionAtom, invite);
+    });
+    expect(result.current.workflows.map(wf => wf.name)).toEqual(['Their workflow']);
+    expect(storedNames(SIGNED_OUT_KEY)).toEqual(['Made while signed out']);
+    act(() => result.current.updateWorkflow(0, { description: 'edited in the room' }));
+    expect(storedNames(SIGNED_OUT_KEY)).toEqual(['Made while signed out']);
+
+    act(() => store.set(cloudConfigAtom, { ...signedOut, ...accountA }));
+    expect(storedNames(ACCOUNT_KEY)).toContain('Made while signed out');
+    expect(localStorage.getItem(SIGNED_OUT_KEY)).toBeNull();
+    await waitFor(() => expect(result.current.cloudRestored).toBe(true));
+    expect(result.current.workflows.map(wf => wf.name)).toContain('Made while signed out');
+  });
+
+  it('forgets a signed-out draft whose tab is closed', () => {
+    const { result } = editorWithoutAccount();
+    act(() => result.current.updateWorkflow(0, { name: 'Made while signed out' }));
+    expect(storedNames(SIGNED_OUT_KEY)).toEqual(['Made while signed out']);
+    act(() => result.current.closeTab(0));
+    expect(localStorage.getItem(SIGNED_OUT_KEY)).toBeNull();
+    expect([...result.current.dirtyIds]).toEqual([]);
+  });
+
+  it('does not show work as saved in the hosted build when its configuration could not be read', () => {
+    vi.stubEnv('VITE_EDITOR_API_BASE', 'https://editor.example.test');
+    try {
+      // What the editor falls back to when /api/config fails: no editor mode, no account.
+      const { result } = editorWithoutAccount({ ...signedOut, editorMode: false });
+      expect([...result.current.dirtyIds]).toEqual([]);
+      act(() => result.current.updateWorkflow(0, { name: 'Work in a broken session' }));
+      expect([...result.current.dirtyIds]).toEqual([result.current.workflows[0].id]);
+      expect(storedNames(SIGNED_OUT_KEY)).toEqual(['Work in a broken session']);
+      expect(localStorage.getItem('bionodulo.local.workflows')).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

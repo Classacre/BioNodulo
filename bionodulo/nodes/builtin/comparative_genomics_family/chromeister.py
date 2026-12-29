@@ -26,6 +26,15 @@ class ChromeisterNode(CommandNode):
     ]
     RETURN_TYPES = ("TXT", "IMAGE", "CSV", "TXT", "IMAGE", "TXT")
     RETURN_NAMES = ("matrix", "dotplot_png", "metainfo_csv", "events_txt", "events_png", "score")
+    OUTPUT_NAME_BY_BASENAME = {
+        "comparison_matrix.txt": "matrix",
+        "dotplot.png": "dotplot_png",
+        "comparison_metainfo.csv": "metainfo_csv",
+        "events.txt": "events_txt",
+        "events.png": "events_png",
+        "comparison_score.txt": "score",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["CHROMEISTER", "compute_score.R", "compute_score-nogrid.R", "detect_events.py"]
     DOCUMENTATION_URL = "https://github.com/estebanpw/chromeister"
     CITATION_DOIS = ["10.1038/s41598-019-46773-w"]

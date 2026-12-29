@@ -1,0 +1,194 @@
+[
+  {
+    "finding": "N0196",
+    "node": "bedtools_bamtobed",
+    "why": "With split and a tag in BED6 output BEDTools writes seven columns, so the alignment start was read as the start of every block.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/bamToBed/bamToBed.cpp",
+    "inputs": {"input": "{tmp}/a.bam", "split": true, "tag": "AS"},
+    "refuses": "tag cannot be combined with split"
+  },
+  {
+    "finding": "N0195",
+    "node": "bedtools_jaccard",
+    "why": "In jaccard -S takes + or -; a bare -S swallowed the next flag and kept only the minus strand.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/utils/Contexts/ContextJaccard.cpp",
+    "inputs": {"inputA": "{tmp}/a.bed", "inputB": "{tmp}/b.bed", "strand": "opposite", "split": true, "overlap": null, "overlap_b": null},
+    "refuses": "strand 'opposite'"
+  },
+  {
+    "finding": "N0195",
+    "node": "bedtools_jaccard",
+    "why": "Limiting the comparison to the forward strand is -S +, which the node did not offer.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/test/jaccard/test-jaccard.sh",
+    "inputs": {"inputA": "{tmp}/a.bed", "inputB": "{tmp}/b.bed", "strand": "forward", "split": true, "overlap": null, "overlap_b": null},
+    "has": ["\n-S\n+\n-split"]
+  },
+  {
+    "finding": "N0195",
+    "node": "bedtools_jaccard",
+    "why": "Limiting the comparison to the reverse strand is -S -, which the node did not offer.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/test/jaccard/test-jaccard.sh",
+    "inputs": {"inputA": "{tmp}/a.bed", "inputB": "{tmp}/b.bed", "strand": "reverse", "overlap": null, "overlap_b": null},
+    "has": ["\n-S\n-"]
+  },
+  {
+    "finding": "N0198",
+    "node": "bedtools_intersect",
+    "why": "A BAM as a made intersect write BAM into intersection.bed.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/utils/Contexts/ContextBase.cpp",
+    "inputs": {"a": "{tmp}/reads.bam", "b": "{tmp}/b.bed", "wo": true},
+    "has": ["\n-bed"]
+  },
+  {
+    "finding": "N0199",
+    "node": "bedtools_intersectbed",
+    "why": "-e without -F accepts every overlap, so the fraction of A filtered nothing.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/utils/FileRecordTools/Records/Record.cpp",
+    "inputs": {"inputA": "{tmp}/a.bed", "inputB": ["{tmp}/b.bed"], "overlap": 0.5, "either_fraction": true, "overlap_b": null},
+    "refuses": "'overlap_b' is required"
+  },
+  {
+    "finding": "N0199",
+    "node": "bedtools_fisher",
+    "why": "-e without -F accepts every overlap, so the fraction of A filtered nothing.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/utils/FileRecordTools/Records/Record.cpp",
+    "inputs": {"inputA": "{tmp}/a.bed", "inputB": "{tmp}/b.bed", "genome": "{tmp}/g.txt", "overlap": 0.5, "either_fraction": true, "overlap_b": null},
+    "refuses": "'overlap_b' is required"
+  },
+  {
+    "finding": "N0199",
+    "node": "bedtools_jaccard",
+    "why": "-e without -F accepts every overlap, so the fraction of A filtered nothing.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/utils/FileRecordTools/Records/Record.cpp",
+    "inputs": {"inputA": "{tmp}/a.bed", "inputB": "{tmp}/b.bed", "overlap": 0.5, "either_fraction": true, "overlap_b": null},
+    "refuses": "'overlap_b' is required"
+  },
+  {
+    "finding": "N0199",
+    "node": "bedtools_map",
+    "why": "-e without -F accepts every overlap, so the fraction of A filtered nothing.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/utils/FileRecordTools/Records/Record.cpp",
+    "inputs": {"inputA": "{tmp}/a.bed", "inputB": "{tmp}/b.bed", "overlap": 0.5, "either_fraction": true, "overlap_b": null},
+    "refuses": "'overlap_b' is required"
+  },
+  {
+    "finding": "N0199",
+    "node": "bedtools_subtractbed",
+    "why": "-e without -F accepts every overlap, so the fraction of A filtered nothing.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/utils/FileRecordTools/Records/Record.cpp",
+    "inputs": {"inputA": "{tmp}/a.bed", "inputB": "{tmp}/b.bed", "overlap": 0.5, "either_fraction": true, "overlap_b": null},
+    "refuses": "'overlap_b' is required"
+  },
+  {
+    "finding": "N0199",
+    "node": "bedtools_coveragebed",
+    "why": "-e without -F accepts every overlap, so the fraction of A filtered nothing.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/utils/FileRecordTools/Records/Record.cpp",
+    "inputs": {"inputA": "{tmp}/a.bed", "inputB": ["{tmp}/b.bed"], "overlap_a": 0.5, "a_or_b": true, "overlap_b": null},
+    "refuses": "overlap_b is required"
+  },
+  {
+    "finding": "N0203",
+    "node": "bedtools_intersectbed",
+    "why": "With -split BEDTools ignores -e and requires both fractions.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/utils/FileRecordTools/Records/BlockMgr.cpp",
+    "inputs": {"inputA": "{tmp}/a.bed", "inputB": ["{tmp}/b.bed"], "split": true, "overlap": 0.5, "overlap_b": 0.1, "either_fraction": true},
+    "refuses": "either_fraction cannot be combined with split"
+  },
+  {
+    "finding": "N0203",
+    "node": "bedtools_fisher",
+    "why": "With -split BEDTools ignores -e and requires both fractions.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/utils/FileRecordTools/Records/BlockMgr.cpp",
+    "inputs": {"inputA": "{tmp}/a.bed", "inputB": "{tmp}/b.bed", "genome": "{tmp}/g.txt", "split": true, "overlap": 0.5, "overlap_b": 0.1, "either_fraction": true},
+    "refuses": "either_fraction cannot be combined with split"
+  },
+  {
+    "finding": "N0203",
+    "node": "bedtools_jaccard",
+    "why": "With -split BEDTools ignores -e and requires both fractions.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/utils/FileRecordTools/Records/BlockMgr.cpp",
+    "inputs": {"inputA": "{tmp}/a.bed", "inputB": "{tmp}/b.bed", "split": true, "overlap": 0.5, "overlap_b": 0.1, "either_fraction": true},
+    "refuses": "either_fraction cannot be combined with split"
+  },
+  {
+    "finding": "N0203",
+    "node": "bedtools_map",
+    "why": "With -split BEDTools ignores -e and requires both fractions.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/utils/FileRecordTools/Records/BlockMgr.cpp",
+    "inputs": {"inputA": "{tmp}/a.bed", "inputB": "{tmp}/b.bed", "split": true, "overlap": 0.5, "overlap_b": 0.1, "either_fraction": true},
+    "refuses": "either_fraction cannot be combined with split"
+  },
+  {
+    "finding": "N0203",
+    "node": "bedtools_coveragebed",
+    "why": "With -split BEDTools ignores -e and requires both fractions.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/utils/FileRecordTools/Records/BlockMgr.cpp",
+    "inputs": {"inputA": "{tmp}/a.bed", "inputB": ["{tmp}/b.bed"], "split": true, "overlap_a": 0.5, "overlap_b": 0.1, "a_or_b": true},
+    "refuses": "a_or_b cannot be combined with split"
+  },
+  {
+    "finding": "N0201",
+    "node": "bedtools_multicovtbed",
+    "why": "With -split the read's fraction must be larger than -f, so 1 counted zero everywhere.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/multiBamCov/multiBamCov.cpp",
+    "inputs": {"input": "{tmp}/a.bed", "bams": ["{tmp}/a.bam"], "bam_indexes": ["{tmp}/a.bam.bai"], "split": true, "overlap": 1.0},
+    "refuses": "overlap=1 counts no read when split is on"
+  },
+  {
+    "finding": "N0197",
+    "node": "bedtools_shufflebed",
+    "why": "For BEDPE records -incl reads through a reader that was never opened.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/shuffleBed/shuffleBed.cpp",
+    "inputs": {"inputA": "{tmp}/a.bedpe", "genome": "{tmp}/g.txt", "bedpe": true, "include": "{tmp}/i.bed", "seed": null, "overlap": null},
+    "refuses": "bedpe cannot be combined with include"
+  },
+  {
+    "finding": "N0197",
+    "node": "bedtools_shufflebed",
+    "why": "BEDPE records are always drawn from the whole genome, so -chrom did nothing.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/shuffleBed/shuffleBed.cpp",
+    "inputs": {"inputA": "{tmp}/a.bedpe", "genome": "{tmp}/g.txt", "bedpe": true, "chrom": true, "seed": null, "overlap": null},
+    "refuses": "bedpe cannot be combined with chrom"
+  },
+  {
+    "finding": "N0197",
+    "node": "bedtools_shufflebed",
+    "why": "BEDPE records are always drawn from the whole genome, so -chromFirst did nothing.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/shuffleBed/shuffleBed.cpp",
+    "inputs": {"inputA": "{tmp}/a.bedpe", "genome": "{tmp}/g.txt", "bedpe": true, "chromfirst": true, "seed": null, "overlap": null},
+    "refuses": "bedpe cannot be combined with chromfirst"
+  },
+  {
+    "finding": "N0197",
+    "node": "bedtools_shufflebed",
+    "why": "Placed BEDPE records are never added to the excluded regions, so -noOverlapping did nothing.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/shuffleBed/shuffleBed.cpp",
+    "inputs": {"inputA": "{tmp}/a.bedpe", "genome": "{tmp}/g.txt", "bedpe": true, "no_overlap": true, "seed": null, "overlap": null},
+    "refuses": "bedpe cannot be combined with no_overlap"
+  },
+  {
+    "finding": "N0197",
+    "node": "bedtools_shufflebed",
+    "why": "BEDPE placement never looks at -allowBeyondChromEnd.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/shuffleBed/shuffleBed.cpp",
+    "inputs": {"inputA": "{tmp}/a.bedpe", "genome": "{tmp}/g.txt", "bedpe": true, "allow_beyond": true, "seed": null, "overlap": null},
+    "refuses": "bedpe cannot be combined with allow_beyond"
+  },
+  {
+    "finding": "N0197",
+    "node": "bedtools_shufflebed",
+    "why": "With -incl the -allowBeyondChromEnd setting has no effect.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/shuffleBed/shuffleBed.cpp",
+    "inputs": {"inputA": "{tmp}/a.bed", "genome": "{tmp}/g.txt", "include": "{tmp}/i.bed", "allow_beyond": true, "seed": null, "overlap": null},
+    "refuses": "allow_beyond cannot be combined with include"
+  },
+  {
+    "finding": "N0200",
+    "node": "bedtools_subtractbed",
+    "why": "-N without -f stops BEDTools with '-f must be in the range (0.0, 1.0]'.",
+    "source": "https://raw.githubusercontent.com/arq5x/bedtools2/705ccfdf2c9a77d71560c8adcece0663c2f5e18e/src/utils/Contexts/ContextSubtract.cpp",
+    "inputs": {"inputA": "{tmp}/a.bed", "inputB": "{tmp}/b.bed", "remove_if_overlap": "remove_feature_sum", "overlap": null, "overlap_b": null},
+    "refuses": "remove_feature_sum needs overlap"
+  }
+]

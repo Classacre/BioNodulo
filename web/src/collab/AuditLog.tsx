@@ -1,9 +1,11 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AuditEntry } from './types';
-import Icon from '../components/ui/Icon';
+import Dialog from '../components/ui/Dialog';
 import { apiGet, apiGetBlob } from '../api/client';
+import { collabHostOf } from '../api/remoteBase';
 import { logError } from '../state/logging';
+import '../i18n/locales/en-surfaces/collab';
 
 const API_BASE = 'api/collab';
 const PAGE_SIZE = 50;
@@ -14,24 +16,13 @@ interface AuditLogProps {
   onClose: () => void;
 }
 
-const ACTION_COLORS: Record<string, string> = {
-  node_create: '#22c55e',
-  node_delete: '#ef4444',
-  node_update: '#3b82f6',
-  node_move: '#8b5cf6',
-  edge_create: '#22c55e',
-  edge_delete: '#ef4444',
-  comment_create: '#f59e0b',
-  comment_resolve: '#10b981',
-  version_save: '#6366f1',
-  version_restore: '#8b5cf6',
-  share: '#ec4899',
-  join: '#06b6d4',
-  leave: '#94a3b8',
-};
-
-function getActionColor(action: string): string {
-  return ACTION_COLORS[action] || '#94a3b8';
+/** How an action is marked in the list: what it did to the workflow. */
+function actionTone(action: string): 'added' | 'removed' | 'changed' | 'comment' | 'people' {
+  if (action.endsWith('_create')) return 'added';
+  if (action.endsWith('_delete')) return 'removed';
+  if (action.startsWith('comment_')) return 'comment';
+  if (action === 'share' || action === 'join' || action === 'leave') return 'people';
+  return 'changed';
 }
 
 function formatDate(ts: string): string {
@@ -61,7 +52,7 @@ export default function AuditLog({ workflowId, isOpen, onClose }: AuditLogProps)
       if (filterTo) params.set('to_date', filterTo);
       const query = params.toString();
       const data = await apiGet<{ entries: AuditEntry[]; count: number }>(
-        `${API_BASE}/workflows/${workflowId}/audit${query ? `?${query}` : ''}`,
+        `${API_BASE}/workflows/${workflowId}/audit${query ? `?${query}` : ''}`, { collabHost: collabHostOf(workflowId) },
       );
       setEntries(data.entries ?? []);
       setError(null);
@@ -123,7 +114,7 @@ export default function AuditLog({ workflowId, isOpen, onClose }: AuditLogProps)
       if (filterTo) params.set('to_date', filterTo);
       const query = params.toString();
       const blob = await apiGetBlob(
-        `${API_BASE}/workflows/${workflowId}/audit/export${query ? `?${query}` : ''}`,
+        `${API_BASE}/workflows/${workflowId}/audit/export${query ? `?${query}` : ''}`, { collabHost: collabHostOf(workflowId) },
       );
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -140,90 +131,77 @@ export default function AuditLog({ workflowId, isOpen, onClose }: AuditLogProps)
   if (!isOpen) return null;
 
   return (
-    <div style={{
-      position: 'fixed', top: 0, right: 0, width: 320, height: '100vh',
-      background: 'var(--surface)', borderLeft: '1px solid var(--border)',
-      zIndex: 50, display: 'flex', flexDirection: 'column', transition: 'transform 0.2s ease',
-      boxShadow: '-4px 0 12px rgba(0,0,0,0.15)',
-    }}>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderBottom: '1px solid var(--border)' }}>
-        <strong style={{ fontSize: 14 }}>{t('collab.auditLogTitle')}</strong>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <button className="btn btn-xs" onClick={handleExportCsv} style={{ fontSize: 10 }}>{t('collab.auditExportCsv')}</button>
-          <button className="btn btn-icon btn-xs" onClick={onClose} title={t('common.close')}><Icon name="close" size={12} /></button>
-        </div>
-      </div>
+    <Dialog
+      title={t('collab.auditLogTitle')}
+      onClose={onClose}
+      placement="side"
+      width={340}
+      className="collab-sheet"
+      header={<button className="btn btn-sm" onClick={handleExportCsv}>{t('collab.auditExportCsv')}</button>}
+    >
 
-      {/* Summary stats */}
       {stats && (
-        <div style={{ display: 'flex', gap: 8, padding: '8px 14px', borderBottom: '1px solid var(--border)', fontSize: 10, color: 'var(--muted)' }}>
+        <div className="audit-summary">
           <span>{t('collab.auditActionsCount', { count: stats.total })}</span>
-          <span>•</span>
+          <span aria-hidden="true">·</span>
           <span>{t('collab.auditUsersCount', { count: stats.uniqueUsers })}</span>
-          <span>•</span>
+          <span aria-hidden="true">·</span>
           <span>{t('collab.auditTopAction', { action: actionLabel(stats.mostCommon?.[0] ?? ''), count: stats.mostCommon?.[1] ?? 0 })}</span>
         </div>
       )}
 
-      {/* Filters */}
-      <div style={{ padding: '8px 14px', borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <select value={filterUser} onChange={e => setFilterUser(e.target.value)} style={{ fontSize: 11, padding: '4px 6px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--surface-2)', color: 'var(--text)' }}>
+      <div className="audit-filters">
+        <select className="select-input" aria-label={t('collab.auditAllUsers')} value={filterUser} onChange={e => setFilterUser(e.target.value)}>
           <option value="">{t('collab.auditAllUsers')}</option>
           {uniqueUsers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
-        <select value={filterAction} onChange={e => setFilterAction(e.target.value)} style={{ fontSize: 11, padding: '4px 6px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--surface-2)', color: 'var(--text)' }}>
+        <select className="select-input" aria-label={t('collab.auditAllActions')} value={filterAction} onChange={e => setFilterAction(e.target.value)}>
           <option value="">{t('collab.auditAllActions')}</option>
           {uniqueActions.map(a => <option key={a} value={a}>{actionLabel(a)}</option>)}
         </select>
-        <div style={{ display: 'flex', gap: 4 }}>
-          <input type="date" value={filterFrom} onChange={e => setFilterFrom(e.target.value)} style={{ flex: 1, fontSize: 10, padding: '3px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--surface-2)', color: 'var(--text)' }} />
-          <input type="date" value={filterTo} onChange={e => setFilterTo(e.target.value)} style={{ flex: 1, fontSize: 10, padding: '3px', borderRadius: 4, border: '1px solid var(--border)', background: 'var(--surface-2)', color: 'var(--text)' }} />
-        </div>
-        <button className="btn btn-xs" onClick={fetchAudit} style={{ fontSize: 10 }}>{t('collab.auditApplyFilters')}</button>
+        <label className="audit-date">
+          {t('collab.auditFrom')}
+          <input type="date" className="text-input" value={filterFrom} onChange={e => setFilterFrom(e.target.value)} />
+        </label>
+        <label className="audit-date">
+          {t('collab.auditTo')}
+          <input type="date" className="text-input" value={filterTo} onChange={e => setFilterTo(e.target.value)} />
+        </label>
+        <button type="button" className="btn btn-sm audit-apply" onClick={fetchAudit}>{t('collab.auditApplyFilters')}</button>
       </div>
 
-      {error && <div style={{ padding: '8px 14px', fontSize: 11, color: '#ef4444', background: '#ef444410' }}>{error}</div>}
+      {error && <div className="collab-sheet-error" role="alert">{error}</div>}
 
-      {/* Table */}
-      <div style={{ flex: 1, overflowY: 'auto' }}>
-        {loading && entries.length === 0 && <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--muted)' }}>{t('collab.auditLoading')}</div>}
-        {entries.length === 0 && !loading && <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--muted)' }}>{t('collab.auditEmpty')}</div>}
-        {/* Table header */}
+      <div className="audit-table">
+        {loading && entries.length === 0 && <div className="collab-sheet-empty">{t('collab.auditLoading')}</div>}
+        {entries.length === 0 && !loading && <div className="collab-sheet-empty">{t('collab.auditEmpty')}</div>}
         {entries.length > 0 && (
-          <div style={{ display: 'flex', padding: '6px 14px', fontSize: 10, fontWeight: 600, color: 'var(--muted)', borderBottom: '1px solid var(--border)', background: 'var(--surface-2)', position: 'sticky', top: 0 }}>
-            <span style={{ width: 110, flexShrink: 0 }}>{t('collab.auditColumnTime')}</span>
-            <span style={{ width: 70, flexShrink: 0 }}>{t('collab.auditColumnUser')}</span>
-            <span style={{ width: 90, flexShrink: 0 }}>{t('collab.auditColumnAction')}</span>
-            <span style={{ flex: 1 }}>{t('collab.auditColumnTarget')}</span>
+          <div className="audit-row audit-row-head">
+            <span className="audit-time">{t('collab.auditColumnTime')}</span>
+            <span className="audit-user">{t('collab.auditColumnUser')}</span>
+            <span className="audit-action-cell">{t('collab.auditColumnAction')}</span>
+            <span className="audit-target">{t('collab.auditColumnTarget')}</span>
           </div>
         )}
         {paginated.map(entry => (
-          <div key={entry.id} style={{ display: 'flex', padding: '6px 14px', fontSize: 10, borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
-            <span style={{ width: 110, flexShrink: 0, color: 'var(--muted)' }}>{formatDate(entry.performed_at)}</span>
-            <span style={{ width: 70, flexShrink: 0, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{entry.user_name}</span>
-            <span style={{
-              width: 90, flexShrink: 0, fontWeight: 600,
-              color: getActionColor(entry.action), background: `${getActionColor(entry.action)}15`,
-              padding: '1px 6px', borderRadius: 4, fontSize: 9, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-            }}>
-              {actionLabel(entry.action)}
+          <div key={entry.id} className="audit-row">
+            <span className="audit-time">{formatDate(entry.performed_at)}</span>
+            <span className="audit-user">{entry.user_name}</span>
+            <span className="audit-action-cell">
+              <span className="audit-action" data-tone={actionTone(entry.action)}>{actionLabel(entry.action)}</span>
             </span>
-            <span style={{ flex: 1, paddingLeft: 8, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {targetTypeLabel(entry.target_type)}:{entry.target_id.slice(0, 12)}
-            </span>
+            <span className="audit-target">{targetTypeLabel(entry.target_type)}:{entry.target_id.slice(0, 12)}</span>
           </div>
         ))}
       </div>
 
-      {/* Pagination */}
       {entries.length > PAGE_SIZE && (
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 14px', borderTop: '1px solid var(--border)', fontSize: 11 }}>
-          <button className="btn btn-xs" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page <= 1} style={{ fontSize: 10 }}>{t('collab.auditPrevious')}</button>
-          <span style={{ color: 'var(--muted)' }}>{page} / {totalPages}</span>
-          <button className="btn btn-xs" onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page >= totalPages} style={{ fontSize: 10 }}>{t('collab.auditNext')}</button>
+        <div className="audit-pages">
+          <button type="button" className="btn btn-xs" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page <= 1}>{t('collab.auditPrevious')}</button>
+          <span>{page} / {totalPages}</span>
+          <button type="button" className="btn btn-xs" onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page >= totalPages}>{t('collab.auditNext')}</button>
         </div>
       )}
-    </div>
+    </Dialog>
   );
 }

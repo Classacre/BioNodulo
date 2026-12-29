@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
@@ -30,6 +32,11 @@ class ClusteringFromDistmatNode(CommandNode):
     ]
     RETURN_TYPES = ("PHYLOGENY_TREE", "TSV")
     RETURN_NAMES = ("clustering_dendrogram", "clustering_assignment")
+    OUTPUT_NAME_BY_BASENAME = {
+        "clustering_dendrogram.newick": "clustering_dendrogram",
+        "clustering_assignment.tsv": "clustering_assignment",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["python"]
     DOCUMENTATION_URL = "https://docs.scipy.org/doc/scipy/reference/cluster.hierarchy.html"
     CITATION_DOIS = [SCIPY_CITATION_DOI]
@@ -64,9 +71,17 @@ class ClusteringFromDistmatNode(CommandNode):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         assignment = cls._cluster_assignment(inputs)
+        script = helper_script(
+            cls.NODE_ID,
+            "clustering_from_distmat.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "clustering_from_distmat.py") or "clustering_from_distmat.py"),
+            str(script),
             str(inputs.get("distmat", "")),
             "result",
             "--method",

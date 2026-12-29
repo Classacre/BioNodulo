@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import UnikmerBase
 
 
@@ -24,8 +26,10 @@ class UnikmerDumpNode(UnikmerBase):
     SEARCH_ALIASES = ['unikmer', 'dump']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('unikmer_dump.out',)
+    OUTPUT_FILENAMES = ('unikmer_dump.unik',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '0.20.0-unik'
+    INPUT_RULES = (('only_one', 'canonical_only', 'hash'), ('needs', 'hashed', 'kmer_len'))
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/unikmer/'
     REQUIRED_EXECUTABLES = ['unikmer']
     REQUIRED_CONDA_PACKAGES = ['unikmer']
@@ -34,21 +38,31 @@ class UnikmerDumpNode(UnikmerBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input k-mer file (.unik) or FASTA/Q file'}),
+                'input': ("FILE", {"description": 'Text file with one k-mer per line, or k-mer and TaxId separated by a tab'}),
 
             },
             "optional": {
                 "canonical": ('BOOLEAN', {'description': 'save the canonical k-mers', 'default': False}),
                 "canonical_only": ('BOOLEAN', {'description': 'only save the canonical k-mers. This flag overides -K/--canonical', 'default': False}),
                 "hash": ('BOOLEAN', {'description': 'save hash of k-mer, automatically on for k>32. This flag overides global flag -c/--compact', 'default': False}),
-                "hashed": ('BOOLEAN', {'description': 'giving hash values of k-mers, This flag overides global flag -c/--compact', 'default': False}),
-                "kmer_len": ('INT', {'description': 'k-mer length', 'default': ''}),
+                "hashed": ('BOOLEAN', {'description': 'giving hash values of k-mers, This flag overides global flag -c/--compact. Needs kmer_len.', 'default': False}),
+                "kmer_len": ('INT', {'description': 'k-mer length. Only used with hashed.'}),
                 "sorted": ('BOOLEAN', {'description': 'input k-mers are sorted', 'default': False}),
                 "taxid": ('STRING', {'description': 'global taxid', 'default': ''}),
                 "unique": ('BOOLEAN', {'description': 'remove duplicate k-mers', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

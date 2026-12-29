@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.command_node import CommandNode
 
 
@@ -146,7 +147,7 @@ class SamblasterNode(CommandNode):
                 "sort",
                 "--no-PG",
                 "-@",
-                str(threads),
+                sort_threads(threads),
                 "-O",
                 "bam",
                 "-o",
@@ -179,7 +180,7 @@ class SamblasterNode(CommandNode):
             "-n",
             "--no-PG",
             "-@",
-            str(threads),
+            sort_threads(threads),
             "-O",
             "sam",
             "-o",

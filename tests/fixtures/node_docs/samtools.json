@@ -1,0 +1,277 @@
+[
+  {
+    "finding": "N0457",
+    "node": "samtools_slice_bam",
+    "why": "A region with thousands separators was cut at its commas, so the slice ran from the first position to the end of the contig and reported success.",
+    "source": "https://raw.githubusercontent.com/samtools/htslib/1.23.1/hts.c",
+    "inputs": {
+      "input_bam": "/d/a.bam",
+      "bam_index": "/d/a.bam.bai",
+      "slice_method": "manual",
+      "regions": [
+        "chr7:55,019,017-55,211,628"
+      ]
+    },
+    "has": [
+      "/d/a.bam.bai chr7:55,019,017-55,211,628 |"
+    ],
+    "lacks": [
+      "019 017",
+      " -M "
+    ]
+  },
+  {
+    "finding": "N0457",
+    "node": "samtools_slice_bam",
+    "why": "Several regions in one text are still split, and each keeps its thousands separators.",
+    "source": "https://raw.githubusercontent.com/samtools/htslib/1.23.1/hts.c",
+    "inputs": {
+      "input_bam": "/d/a.bam",
+      "bam_index": "/d/a.bam.bai",
+      "slice_method": "manual",
+      "regions": "chr1:1,000-2,000,chr2:5,000-6,000"
+    },
+    "has": [
+      "chr1:1,000-2,000 chr2:5,000-6,000 |"
+    ]
+  },
+  {
+    "finding": "N0472",
+    "node": "samtools_slice_bam",
+    "why": "Without -M a read that overlaps two of the regions was written twice.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/doc/samtools-view.1",
+    "inputs": {
+      "input_bam": "/d/a.bam",
+      "bam_index": "/d/a.bam.bai",
+      "slice_method": "manual",
+      "regions": [
+        "chr1:1-1000",
+        "chr1:1001-2000"
+      ]
+    },
+    "has": [
+      "-u -M -X /d/a.bam /d/a.bam.bai chr1:1-1000 chr1:1001-2000 |"
+    ]
+  },
+  {
+    "finding": "N0465",
+    "node": "samtools_slice_bam",
+    "why": "A first program of the pipe that failed on a cut-off input left a partial result that was reported as success.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/sam_view.c",
+    "inputs": {
+      "input_bam": "/d/a.bam",
+      "bam_index": "/d/a.bam.bai",
+      "slice_method": "manual",
+      "regions": [
+        "chr1:1-10"
+      ]
+    },
+    "has": [
+      "set -o pipefail && samtools "
+    ]
+  },
+  {
+    "finding": "N0465",
+    "node": "samtools_sam_to_bam",
+    "why": "A first program of the pipe that failed on a cut-off input left a partial result that was reported as success.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/sam_view.c",
+    "inputs": {
+      "input": "/d/a.sam",
+      "reference": "/d/ref.fa",
+      "reference_index": "/d/ref.fa.fai"
+    },
+    "has": [
+      "set -o pipefail && samtools "
+    ]
+  },
+  {
+    "finding": "N0465",
+    "node": "sam_to_bam",
+    "why": "A first program of the pipe that failed on a cut-off input left a partial result that was reported as success.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/sam_view.c",
+    "inputs": {
+      "input": "/d/a.sam",
+      "ref": "/d/ref.fa",
+      "ref_index": "/d/ref.fa.fai"
+    },
+    "has": [
+      "set -o pipefail && samtools "
+    ]
+  },
+  {
+    "finding": "N0465",
+    "node": "samtools_ampliconclip",
+    "why": "A first program of the pipe that failed on a cut-off input left a partial result that was reported as success.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/sam_view.c",
+    "inputs": {
+      "input_bam": "/d/a.bam",
+      "input_bed": "/d/primers.bed"
+    },
+    "has": [
+      "set -o pipefail && samtools "
+    ]
+  },
+  {
+    "finding": "N0465",
+    "node": "samtools_fastx",
+    "why": "A first program of the pipe that failed on a cut-off input left a partial result that was reported as success.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/sam_view.c",
+    "inputs": {
+      "input": "/d/a.bam"
+    },
+    "has": [
+      "set -o pipefail && samtools "
+    ]
+  },
+  {
+    "finding": "N0464",
+    "node": "samtools_consensus",
+    "why": "A preset sets neither the cutoff nor the priors, yet changing one of them was refused as overridden.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/bam_consensus.c",
+    "inputs": {
+      "input": "/d/a.bam",
+      "config": "hifi",
+      "cutoff": 20,
+      "use_mq": true,
+      "adjust_mq": false,
+      "nm_halo": 40,
+      "high_mq": 50,
+      "p_het": 0.01,
+      "p_indel": 0.001
+    },
+    "has": [
+      "--config\nhifi\n-C\n20\n--no-adj-MQ\n--NM-halo\n40\n--high-MQ\n50\n--P-het\n0.01\n--P-indel\n0.001\n"
+    ],
+    "lacks": [
+      "--low-MQ",
+      "--scale-MQ",
+      "--het-scale"
+    ]
+  },
+  {
+    "finding": "N0464",
+    "node": "samtools_consensus",
+    "why": "A preset sets neither the cutoff nor the priors, yet changing one of them was refused as overridden.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/bam_consensus.c",
+    "inputs": {
+      "input": "/d/a.bam",
+      "config": "ultima",
+      "cutoff": 20,
+      "use_mq": true,
+      "adjust_mq": false,
+      "nm_halo": 40,
+      "high_mq": 50,
+      "p_het": 0.01,
+      "p_indel": 0.001
+    },
+    "has": [
+      "--config\nultima\n-C\n20\n--no-adj-MQ\n--NM-halo\n40\n--high-MQ\n50\n--P-het\n0.01\n--P-indel\n0.001\n"
+    ],
+    "lacks": [
+      "--low-MQ",
+      "--scale-MQ",
+      "--het-scale"
+    ]
+  },
+  {
+    "finding": "N0464",
+    "node": "samtools_consensus",
+    "why": "Mapping qualities can be switched off with a preset too.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/bam_consensus.c",
+    "inputs": {
+      "input": "/d/a.bam",
+      "config": "hiseq",
+      "use_mq": false
+    },
+    "has": [
+      "--config\nhiseq\n--no-use-MQ\n"
+    ]
+  },
+  {
+    "finding": "N0464",
+    "node": "samtools_consensus",
+    "why": "The hiseq preset leaves the low MQ cap, the scales and the homopolymer correction alone, so they can be changed too.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/bam_consensus.c",
+    "inputs": {
+      "input": "/d/a.bam",
+      "config": "hiseq",
+      "low_mq": 3,
+      "scale_mq": 2.0,
+      "het_scale": 0.5,
+      "homopoly_fix": true
+    },
+    "has": [
+      "--config\nhiseq\n--low-MQ\n3\n--scale-MQ\n2.0\n--het-scale\n0.5\n-p\n"
+    ]
+  },
+  {
+    "finding": "N0459",
+    "node": "samtools_coverage",
+    "why": "0 switches the default read filter off, but nothing was sent and the filter stayed.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/coverage.c",
+    "inputs": {
+      "input_bams": [
+        "/d/a.bam"
+      ],
+      "skipped_flags": "0"
+    },
+    "has": [
+      "--ff\n0\n"
+    ]
+  },
+  {
+    "finding": "N0460",
+    "node": "samtools_mpileup",
+    "why": "0 switches the default read filter off, but nothing was sent and the filter stayed.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/doc/samtools-mpileup.1",
+    "inputs": {
+      "input_bams": [
+        "/d/a.bam"
+      ],
+      "skipped_flags": "0"
+    },
+    "has": [
+      "--ff\n0\n"
+    ]
+  },
+  {
+    "finding": "N0462",
+    "node": "samtools_ampliconclip",
+    "why": "samtools applies --strand with --both-ends too, but the two were refused together.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/bam_ampliconclip.c",
+    "inputs": {
+      "input_bam": "/d/a.bam",
+      "input_bed": "/d/primers.bed",
+      "strand": true,
+      "both_ends": true
+    },
+    "has": [
+      "--strand ",
+      "--both-ends "
+    ]
+  },
+  {
+    "finding": "N0468",
+    "node": "samtools_depth",
+    "why": "With -X and no region the header named the columns after the index files.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/bam2depth.c",
+    "inputs": {
+      "input_bams": [
+        "/d/a.bam",
+        "/d/b.bam"
+      ],
+      "bam_indexes": [
+        "/d/a.bam.bai",
+        "/d/b.bam.bai"
+      ],
+      "header": true
+    },
+    "has": [
+      "-H\n/d/a.bam\n/d/b.bam"
+    ],
+    "lacks": [
+      "-X",
+      ".bai"
+    ]
+  }
+]

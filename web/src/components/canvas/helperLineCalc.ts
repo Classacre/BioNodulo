@@ -2,7 +2,11 @@
 // example. Given the in-flight position change of the dragged node, it finds the
 // nearest edge/center alignment with any other node (within `distance` px) and
 // returns the guide-line coordinates plus a snapped position.
-import type { Node, NodePositionChange } from '@xyflow/react';
+//
+// It reads React Flow's internal node lookup, which already holds every node's
+// absolute position and measured size, so a drag frame allocates nothing per
+// node and grouped children align like any other node.
+import type { InternalNode, NodePositionChange } from '@xyflow/react';
 
 export interface HelperLinesResult {
   horizontal?: number;
@@ -12,62 +16,64 @@ export interface HelperLinesResult {
 
 export function getHelperLines(
   change: NodePositionChange,
-  nodes: Node[],
+  nodeLookup: ReadonlyMap<string, InternalNode>,
   distance = 5,
 ): HelperLinesResult {
-  const defaultResult: HelperLinesResult = { snapPosition: { x: undefined, y: undefined } };
-  const nodeA = nodes.find((n) => n.id === change.id);
-  if (!nodeA || !change.position) return defaultResult;
+  const result: HelperLinesResult = { snapPosition: { x: undefined, y: undefined } };
+  const nodeA = nodeLookup.get(change.id);
+  if (!nodeA || !change.position) return result;
 
+  // The change is in the dragged node's parent frame; compare in absolute
+  // coordinates and convert the snap back.
+  const offsetX = nodeA.internals.positionAbsolute.x - nodeA.position.x;
+  const offsetY = nodeA.internals.positionAbsolute.y - nodeA.position.y;
   const aW = nodeA.measured?.width ?? nodeA.width ?? 0;
   const aH = nodeA.measured?.height ?? nodeA.height ?? 0;
   const a = {
-    left: change.position.x,
-    right: change.position.x + aW,
-    top: change.position.y,
-    bottom: change.position.y + aH,
+    left: change.position.x + offsetX,
+    right: change.position.x + offsetX + aW,
+    top: change.position.y + offsetY,
+    bottom: change.position.y + offsetY + aH,
     width: aW,
     height: aH,
   };
 
   let vDist = distance;
   let hDist = distance;
+  let snapX: number | undefined;
+  let snapY: number | undefined;
 
-  return nodes
-    // Skip self and grouped children: in v12 a child's `position` is relative to
-    // its parent, so comparing it against the dragged node's absolute coords would
-    // produce phantom alignment lines. (The dragged node itself is top-level.)
-    .filter((n) => n.id !== nodeA.id && !n.parentId)
-    .reduce<HelperLinesResult>((result, nodeB) => {
-      const bW = nodeB.measured?.width ?? nodeB.width ?? 0;
-      const bH = nodeB.measured?.height ?? nodeB.height ?? 0;
-      const b = {
-        left: nodeB.position.x,
-        right: nodeB.position.x + bW,
-        top: nodeB.position.y,
-        bottom: nodeB.position.y + bH,
-      };
+  for (const nodeB of nodeLookup.values()) {
+    // Skip self, and the dragged node's own children, which move with it.
+    if (nodeB.id === nodeA.id || nodeB.parentId === nodeA.id || nodeB.hidden) continue;
+    const bW = nodeB.measured?.width ?? nodeB.width ?? 0;
+    const bH = nodeB.measured?.height ?? nodeB.height ?? 0;
+    const bLeft = nodeB.internals.positionAbsolute.x;
+    const bTop = nodeB.internals.positionAbsolute.y;
+    const b = { left: bLeft, right: bLeft + bW, top: bTop, bottom: bTop + bH };
 
-      // Vertical guides (align on X).
-      const leftLeft = Math.abs(a.left - b.left);
-      if (leftLeft < vDist) { result.snapPosition.x = b.left; result.vertical = b.left; vDist = leftLeft; }
-      const rightRight = Math.abs(a.right - b.right);
-      if (rightRight < vDist) { result.snapPosition.x = b.right - a.width; result.vertical = b.right; vDist = rightRight; }
-      const leftRight = Math.abs(a.left - b.right);
-      if (leftRight < vDist) { result.snapPosition.x = b.right; result.vertical = b.right; vDist = leftRight; }
-      const rightLeft = Math.abs(a.right - b.left);
-      if (rightLeft < vDist) { result.snapPosition.x = b.left - a.width; result.vertical = b.left; vDist = rightLeft; }
+    // Vertical guides (align on X).
+    const leftLeft = Math.abs(a.left - b.left);
+    if (leftLeft < vDist) { snapX = b.left; result.vertical = b.left; vDist = leftLeft; }
+    const rightRight = Math.abs(a.right - b.right);
+    if (rightRight < vDist) { snapX = b.right - a.width; result.vertical = b.right; vDist = rightRight; }
+    const leftRight = Math.abs(a.left - b.right);
+    if (leftRight < vDist) { snapX = b.right; result.vertical = b.right; vDist = leftRight; }
+    const rightLeft = Math.abs(a.right - b.left);
+    if (rightLeft < vDist) { snapX = b.left - a.width; result.vertical = b.left; vDist = rightLeft; }
 
-      // Horizontal guides (align on Y).
-      const topTop = Math.abs(a.top - b.top);
-      if (topTop < hDist) { result.snapPosition.y = b.top; result.horizontal = b.top; hDist = topTop; }
-      const bottomTop = Math.abs(a.bottom - b.top);
-      if (bottomTop < hDist) { result.snapPosition.y = b.top - a.height; result.horizontal = b.top; hDist = bottomTop; }
-      const bottomBottom = Math.abs(a.bottom - b.bottom);
-      if (bottomBottom < hDist) { result.snapPosition.y = b.bottom - a.height; result.horizontal = b.bottom; hDist = bottomBottom; }
-      const topBottom = Math.abs(a.top - b.bottom);
-      if (topBottom < hDist) { result.snapPosition.y = b.bottom; result.horizontal = b.bottom; hDist = topBottom; }
+    // Horizontal guides (align on Y).
+    const topTop = Math.abs(a.top - b.top);
+    if (topTop < hDist) { snapY = b.top; result.horizontal = b.top; hDist = topTop; }
+    const bottomTop = Math.abs(a.bottom - b.top);
+    if (bottomTop < hDist) { snapY = b.top - a.height; result.horizontal = b.top; hDist = bottomTop; }
+    const bottomBottom = Math.abs(a.bottom - b.bottom);
+    if (bottomBottom < hDist) { snapY = b.bottom - a.height; result.horizontal = b.bottom; hDist = bottomBottom; }
+    const topBottom = Math.abs(a.top - b.bottom);
+    if (topBottom < hDist) { snapY = b.bottom; result.horizontal = b.bottom; hDist = topBottom; }
+  }
 
-      return result;
-    }, defaultResult);
+  if (snapX !== undefined) result.snapPosition.x = snapX - offsetX;
+  if (snapY !== undefined) result.snapPosition.y = snapY - offsetY;
+  return result;
 }

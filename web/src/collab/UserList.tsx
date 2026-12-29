@@ -1,9 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../components/ui/Icon';
-import { getToken } from './auth';
+import { textColorOn } from '../utils/typeColors';
+import { COLLAB_TRANSPORT } from './config';
 import type { CollabRole, LivePresenceUser } from './types';
 import { apiDelete, apiGet, apiPost } from '../api/client';
+import { collabHostOf, collabToken, getCollabHost } from '../api/remoteBase';
 import { logError } from '../state/logging';
 
 interface ShareRecord {
@@ -19,32 +21,24 @@ interface UserListProps {
   currentSessionId?: string;
   currentWorkflowId: string;
   workflowNames?: Record<string, string>;
-  isOpen: boolean;
-  onClose: () => void;
-  embedded?: boolean;
 }
 
 function getInitials(name: string): string {
   return name.split(' ').map(word => word[0]).join('').toUpperCase().slice(0, 2);
 }
 
-const roleChipColors: Record<CollabRole, string> = {
-  owner: '#0f766e',
-  editor: '#2563eb',
-  commenter: '#7c3aed',
-  viewer: '#64748b',
-};
-
-const UserList: React.FC<UserListProps> = ({
+/**
+ * The people in the session, as rows of the collaboration menu: each with
+ * their role, and the workflow they are in when it is not the one on screen.
+ * The owner of a workflow can change a person's role or remove them there.
+ */
+export default function UserList({
   users,
   currentUserId,
   currentSessionId,
   currentWorkflowId,
   workflowNames = {},
-  isOpen,
-  onClose,
-  embedded = false,
-}) => {
+}: UserListProps) {
   const { t } = useTranslation();
   const [shares, setShares] = useState<Record<string, ShareRecord[]>>({});
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -52,11 +46,15 @@ const UserList: React.FC<UserListProps> = ({
   const workflows = useMemo(() => Array.from(new Set(users.map(user => user.workflow_id))), [users]);
 
   const fetchShares = useCallback(async () => {
-    const token = getToken();
+    // Roles and removal are kept by the app's own backend; the cloud room has no such records.
+    const token = COLLAB_TRANSPORT === 'local' ? collabToken() : null;
     if (!token) return;
-    const entries = await Promise.all(workflows.map(async workflowId => {
+    // A host on another machine is asked about the room joined there and no
+    // other: a tab of this person's own is not its business.
+    const asked = workflows.filter(workflowId => !getCollabHost() || collabHostOf(workflowId));
+    const entries = await Promise.all(asked.map(async workflowId => {
       try {
-        const data = await apiGet<{ shares?: ShareRecord[] }>(`/api/collab/shares/${workflowId}`);
+        const data = await apiGet<{ shares?: ShareRecord[] }>(`/api/collab/shares/${workflowId}`, { collabHost: collabHostOf(workflowId) });
         return [workflowId, data.shares ?? []] as const;
       } catch (err) {
         logError('collab.userList.refresh', err);
@@ -67,9 +65,8 @@ const UserList: React.FC<UserListProps> = ({
   }, [workflows]);
 
   useEffect(() => {
-    if (!isOpen) return;
     void fetchShares();
-  }, [fetchShares, isOpen]);
+  }, [fetchShares]);
 
   const currentRoles = useMemo(() => {
     const entries = Object.entries(shares).map(([workflowId, records]) => [
@@ -81,11 +78,11 @@ const UserList: React.FC<UserListProps> = ({
   const roleLabel = useCallback((role: CollabRole): string => t(`collab.role.${role}`), [t]);
 
   const mutateRole = async (user: LivePresenceUser, role: Exclude<CollabRole, 'owner'>) => {
-    const token = getToken();
+    const token = collabToken();
     if (!token) return;
     setError(null);
     try {
-      await apiPost('/api/collab/share', { workflow_id: user.workflow_id, user_id: user.user_id, role });
+      await apiPost('/api/collab/share', { workflow_id: user.workflow_id, user_id: user.user_id, role }, { collabHost: collabHostOf(user.workflow_id) });
     } catch (err) {
       logError('collab.userList.roleChange', err);
       setError(t('collab.userListRoleChangeError', { name: user.name }));
@@ -96,12 +93,12 @@ const UserList: React.FC<UserListProps> = ({
   };
 
   const kickUser = async (user: LivePresenceUser) => {
-    const token = getToken();
+    const token = collabToken();
     const share = shares[user.workflow_id]?.find(record => record.user_id === user.user_id);
     if (!token || !share) return;
     setError(null);
     try {
-      await apiDelete(`/api/collab/share/${share.id}`);
+      await apiDelete(`/api/collab/share/${share.id}`, { collabHost: collabHostOf(user.workflow_id) });
     } catch (err) {
       logError('collab.userList.remove', err);
       setError(t('collab.userListRemoveError', { name: user.name }));
@@ -111,116 +108,69 @@ const UserList: React.FC<UserListProps> = ({
     void fetchShares();
   };
 
-  if (!isOpen) return null;
-
+  // Inside the collaboration menu: a group of menu items, one per person, so
+  // the arrow keys go through the people as through the other rows. A person
+  // whose access this person manages opens the ways to change it; the others
+  // are there to be read.
   return (
-    <div className="collab-user-list" style={{
-      position: embedded ? 'relative' : 'fixed',
-      right: embedded ? undefined : 0,
-      top: embedded ? undefined : 0,
-      width: embedded ? '100%' : 340,
-      maxWidth: embedded ? undefined : 'calc(100vw - 48px)',
-      height: embedded ? 'min(360px, calc(100vh - 220px))' : '100vh',
-      overflow: 'hidden',
-      background: 'var(--surface)',
-      border: embedded ? '1px solid var(--border)' : undefined,
-      borderLeft: embedded ? '1px solid var(--border)' : '1px solid var(--border)',
-      borderRadius: embedded ? 8 : 0,
-      zIndex: embedded ? 1 : 265,
-      boxShadow: embedded ? 'none' : '-10px 0 32px rgba(0,0,0,0.18)',
-      display: 'flex',
-      flexDirection: 'column',
-    }}>
-      <div style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        padding: '12px 14px',
-        borderBottom: '1px solid var(--border)',
-        flexShrink: 0,
-      }}>
-        <strong style={{ fontSize: 13 }}>{t('collab.userListActiveUsers')}</strong>
-        <button className="btn btn-icon btn-xs" onClick={onClose} title={t('common.close')}>
-          <Icon name="close" size={12} />
-        </button>
-      </div>
-      <div style={{ padding: 12, overflowY: 'auto', flex: 1 }}>
-      {error ? <div style={{ color: 'var(--danger)', fontSize: 11, marginBottom: 8 }}>{error}</div> : null}
-      {users.length === 0 ? (
-        <div style={{ fontSize: 12, color: 'var(--muted)', padding: '8px 0' }}>{t('collab.userListNoLiveSessions')}</div>
-      ) : null}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {users.map(user => {
-          const itemKey = `${user.workflow_id}:${user.session_id}`;
-          const workflowRole = shares[user.workflow_id]?.find(share => share.user_id === user.user_id)?.role ?? user.role;
-          const canAdmin = currentRoles[user.workflow_id] === 'owner'
-            && user.user_id !== currentUserId
-            && workflowRole !== 'owner';
-          return (
-            <div key={itemKey} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 8, padding: 6, borderRadius: 7, background: user.workflow_id === currentWorkflowId ? 'var(--surface-2)' : 'transparent' }}>
-              <div style={{
-                width: 28,
-                height: 28,
-                borderRadius: '50%',
-                backgroundColor: user.color,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: 10,
-                fontWeight: 700,
-                color: '#fff',
-                flexShrink: 0,
-              }}>{getInitials(user.name)}</div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <span style={{ fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {user.name}{user.session_id === currentSessionId || (!currentSessionId && user.user_id === currentUserId) ? ` ${t('collab.userListYouSuffix')}` : ''}
+    <div className="collab-user-list" role="group" aria-label={t('collab.badgeActiveUsers')}>
+      {error ? <div className="collab-user-list-error" role="alert">{error}</div> : null}
+      {users.length === 0 ? <div className="collab-user-list-empty">{t('collab.userListNoLiveSessions')}</div> : null}
+      {users.map(user => {
+        const itemKey = `${user.workflow_id}:${user.session_id}`;
+        const workflowRole = shares[user.workflow_id]?.find(share => share.user_id === user.user_id)?.role ?? user.role;
+        const canAdmin = currentRoles[user.workflow_id] === 'owner'
+          && user.user_id !== currentUserId
+          && workflowRole !== 'owner';
+        const you = user.session_id === currentSessionId || (!currentSessionId && user.user_id === currentUserId);
+        const here = user.workflow_id === currentWorkflowId;
+        // The person's own colour, as on their cursor; the text on it is chosen to read.
+        const colors = { '--collab-user-color': user.color, color: textColorOn(user.color) } as CSSProperties;
+        return (
+          <div key={itemKey} className={`collab-user${here ? ' is-here' : ''}`}>
+            <button
+              type="button"
+              role="menuitem"
+              className="collab-user-row"
+              title={canAdmin ? t('collab.userListManageAccess') : undefined}
+              aria-haspopup={canAdmin ? 'true' : undefined}
+              aria-expanded={canAdmin ? menuFor === itemKey : undefined}
+              aria-disabled={canAdmin ? undefined : 'true'}
+              onClick={() => { if (canAdmin) setMenuFor(menuFor === itemKey ? null : itemKey); }}
+            >
+              <span className="collab-user-avatar" style={colors} aria-hidden="true">{getInitials(user.name)}</span>
+              <span className="collab-user-text">
+                <span className="collab-user-name-line">
+                  <span className="collab-user-name">
+                    {user.name}{you ? ` ${t('collab.userListYouSuffix')}` : ''}
                   </span>
-                  <span style={{ fontSize: 9, padding: '2px 5px', borderRadius: 10, background: `${roleChipColors[workflowRole]}20`, color: roleChipColors[workflowRole], fontWeight: 700 }}>
-                    {roleLabel(workflowRole)}
+                  <span className="collab-user-role">{roleLabel(workflowRole)}</span>
+                </span>
+                {!here ? (
+                  <span className="collab-user-where">
+                    {t('collab.userListInWorkflow', {
+                      name: workflowNames[user.workflow_id] || t('collab.userListWorkflowFallback', { id: user.workflow_id.slice(0, 12) }),
+                    })}
                   </span>
-                </div>
-                <div title={user.workflow_id} style={{ fontSize: 10, color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {workflowNames[user.workflow_id] || t('collab.userListWorkflowFallback', { id: user.workflow_id.slice(0, 12) })}
-                </div>
-              </div>
-              {canAdmin ? (
-                <button className="btn btn-icon btn-xs" title={t('collab.userListManageAccess')} onClick={() => setMenuFor(menuFor === itemKey ? null : itemKey)}>
-                  <Icon name="menu" size={13} />
-                </button>
-              ) : null}
-              {menuFor === itemKey ? (
-                <div style={{
-                  position: 'absolute',
-                  top: 38,
-                  right: 4,
-                  width: 144,
-                  zIndex: 2,
-                  border: '1px solid var(--border)',
-                  borderRadius: 7,
-                  background: 'var(--surface)',
-                  boxShadow: '0 8px 20px rgba(0,0,0,0.2)',
-                  padding: 5,
-                  display: 'grid',
-                  gap: 2,
-                }}>
-                  {(['editor', 'commenter', 'viewer'] as const).map(role => (
-                    <button key={role} className="btn btn-xs" onClick={() => void mutateRole(user, role)} style={{ justifyContent: 'flex-start' }}>
-                      {t('collab.userListMakeRole', { role: roleLabel(role).toLowerCase() })}
-                    </button>
-                  ))}
-                  <button className="btn btn-xs" onClick={() => void kickUser(user)} style={{ justifyContent: 'flex-start', color: 'var(--danger)' }}>
-                    {t('collab.userListKickUser')}
+                ) : null}
+              </span>
+              {canAdmin ? <span className="collab-user-manage" aria-hidden="true"><Icon name="more" size={13} /></span> : null}
+            </button>
+            {menuFor === itemKey ? (
+              <div className="collab-user-access" role="group" aria-label={t('collab.userListManageAccess')}>
+                {(['editor', 'commenter', 'viewer'] as const).map(role => (
+                  <button key={role} type="button" role="menuitem" className="btn btn-xs" onClick={() => void mutateRole(user, role)}>
+                    {t('collab.userListMakeRole', { role: roleLabel(role).toLowerCase() })}
                   </button>
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
-      </div>
+                ))}
+                <button type="button" role="menuitem" className="btn btn-xs is-danger" onClick={() => void kickUser(user)}>
+                  {t('collab.userListKickUser')}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
     </div>
   );
-};
-
-export default UserList;
+}

@@ -13,14 +13,8 @@ import pytest
 
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
+from tests.support.builtin_registry import builtin_node_class
+from tests.support.paths import posix
 
 
 def _context(tmp_path: Path, node_id: str = "node") -> SimpleNamespace:
@@ -47,10 +41,8 @@ def _cache_control_values(result: Any) -> tuple[Any, bool, str]:
     return result
 
 
-def test_workflow_enhancement_nodes_are_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_workflow_enhancement_nodes_are_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     expected = {
         "timer": ("Timer", ["passthrough", "elapsed_seconds", "start_time", "end_time"]),
@@ -81,11 +73,8 @@ def test_workflow_enhancement_nodes_are_registered_for_frontend_discovery() -> N
         assert node_info["required_executables"] == []
 
 
-def test_workflow_trigger_object_info_preserves_enum_choices_for_editor() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    node_info = registry.object_info("workflow_trigger")
+def test_workflow_trigger_object_info_preserves_enum_choices_for_editor(builtin_registry: NodeRegistry) -> None:
+    node_info = builtin_registry.object_info("workflow_trigger")
     trigger_type = node_info["input"]["required"]["trigger_type"]
     watch_event = node_info["input"]["optional"]["watch_event"]
 
@@ -101,14 +90,14 @@ def test_workflow_trigger_object_info_preserves_enum_choices_for_editor() -> Non
 
 def test_control_nodes_declare_always_run_executor_cache_policy() -> None:
     for node_id in ("checkpoint", "memoize", "cache_control", "retry", "pause_resume", "sub_workflow"):
-        assert getattr(_node_class(node_id), "EXECUTOR_CACHE_POLICY") == "always_run"
+        assert getattr(builtin_node_class(node_id), "EXECUTOR_CACHE_POLICY") == "always_run"
 
 
 @pytest.mark.asyncio
 async def test_timer_passes_value_and_records_timing_metadata(tmp_path: Path) -> None:
     context = _context(tmp_path, "timer-node")
 
-    passthrough, elapsed, start_info, end_info = await _node_class("timer")().run(
+    passthrough, elapsed, start_info, end_info = await builtin_node_class("timer")().run(
         input="reads.fastq.gz",
         label="qc phase",
         context=context,
@@ -132,7 +121,7 @@ async def test_timer_passes_value_and_records_timing_metadata(tmp_path: Path) ->
 
 @pytest.mark.asyncio
 async def test_resource_monitor_reports_stats_and_can_fail_on_thresholds(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    node_class = _node_class("resource_monitor")
+    node_class = builtin_node_class("resource_monitor")
     node = node_class()
     monkeypatch.setattr(
         node,
@@ -182,7 +171,7 @@ async def test_data_validator_accepts_valid_csv_and_writes_report(tmp_path: Path
     expected_sha = hashlib.sha256(source.read_bytes()).hexdigest()
     context = _context(tmp_path, "validator-node")
 
-    passthrough, passed, report, report_file, validated_fastq = await _node_class("data_validator")().run(
+    passthrough, passed, report, report_file, validated_fastq = await builtin_node_class("data_validator")().run(
         input=str(source),
         expected_format="csv",
         required_fields="sample,status",
@@ -209,7 +198,7 @@ async def test_data_validator_reports_failures_without_raising_when_configured(t
     source = tmp_path / "broken.fastq"
     source.write_text("@read1\nACGT\n+\n!!!!\n@read2\nACGT\n", encoding="utf-8")
 
-    passthrough, passed, report, report_file, validated_fastq = await _node_class("data_validator")().run(
+    passthrough, passed, report, report_file, validated_fastq = await builtin_node_class("data_validator")().run(
         input=str(source),
         expected_format="fastq",
         min_records=2,
@@ -235,13 +224,13 @@ async def test_data_validator_accepts_gzipped_fastq_and_vcf(tmp_path: Path) -> N
     with gzip.open(variants, "wt", encoding="utf-8") as handle:
         handle.write("##fileformat=VCFv4.3\n#CHROM\tPOS\tID\tREF\tALT\nchr1\t42\t.\tA\tG\n")
 
-    _, fastq_passed, fastq_report, _, validated_fastq = await _node_class("data_validator")().run(
+    _, fastq_passed, fastq_report, _, validated_fastq = await builtin_node_class("data_validator")().run(
         input=str(reads),
         expected_format="auto",
         min_records=2,
         context=_context(tmp_path, "validator-fastq-gz"),
     )
-    _, vcf_passed, vcf_report, _, validated_vcf_as_fastq = await _node_class("data_validator")().run(
+    _, vcf_passed, vcf_report, _, validated_vcf_as_fastq = await builtin_node_class("data_validator")().run(
         input=str(variants),
         expected_format="auto",
         min_records=1,
@@ -267,7 +256,7 @@ async def test_data_validator_streams_fastq_without_materializing_all_lines(
 ) -> None:
     reads = tmp_path / "reads.fastq"
     reads.write_text("@read1\nACGT\n+\n!!!!\n", encoding="utf-8")
-    node_class = _node_class("data_validator")
+    node_class = builtin_node_class("data_validator")
 
     def reject_materialization(path: Path) -> list[str]:
         raise AssertionError(f"whole-file line materialization attempted for {path}")
@@ -287,9 +276,10 @@ async def test_data_validator_streams_fastq_without_materializing_all_lines(
 @pytest.mark.asyncio
 async def test_data_validator_accepts_bgzf_bam_magic_without_warning(tmp_path: Path) -> None:
     source = tmp_path / "aligned.bam"
-    source.write_bytes(b"\x1f\x8b\x08\x04BGZF")
+    with gzip.open(source, "wb") as handle:
+        handle.write(b"BAM\1" + b"\x00" * 8)
 
-    _, passed, report, _, _ = await _node_class("data_validator")().run(
+    _, passed, report, _, _ = await builtin_node_class("data_validator")().run(
         input=str(source),
         expected_format="bam",
         context=_context(tmp_path, "validator-bam"),
@@ -303,13 +293,146 @@ async def test_data_validator_accepts_bgzf_bam_magic_without_warning(tmp_path: P
 
 
 @pytest.mark.asyncio
+async def test_data_validator_refuses_a_file_that_is_not_bam(tmp_path: Path) -> None:
+    sam = tmp_path / "aligned.bam"
+    sam.write_text("@HD\tVN:1.6\nr1\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\t!!!!\n", encoding="utf-8")
+    gzipped_reads = tmp_path / "reads.bam"
+    with gzip.open(gzipped_reads, "wt", encoding="utf-8") as handle:
+        handle.write("@read1\nACGT\n+\n!!!!\n")
+
+    _, sam_passed, sam_report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(sam),
+        expected_format="bam",
+        fail_on_error=False,
+        context=_context(tmp_path, "validator-sam"),
+    )
+    _, gz_passed, gz_report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(gzipped_reads),
+        expected_format="bam",
+        fail_on_error=False,
+        context=_context(tmp_path, "validator-bam-gz"),
+    )
+
+    assert sam_passed is False
+    assert "BAM" in "; ".join(json.loads(sam_report)["errors"])
+    assert gz_passed is False
+    assert "BAM" in "; ".join(json.loads(gz_report)["errors"])
+
+
+@pytest.mark.asyncio
+async def test_data_validator_requires_the_vcf_header_lines(tmp_path: Path) -> None:
+    source = tmp_path / "regions.vcf"
+    source.write_text("# regions of interest\nchr1\t10\t20\n", encoding="utf-8")
+
+    _, passed, report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(source),
+        expected_format="vcf",
+        fail_on_error=False,
+        context=_context(tmp_path, "validator-vcf-header"),
+    )
+
+    assert passed is False
+    assert "fileformat" in "; ".join(json.loads(report)["errors"])
+
+
+@pytest.mark.asyncio
+async def test_data_validator_counts_rows_of_a_gzipped_table(tmp_path: Path) -> None:
+    table = tmp_path / "samples.csv.gz"
+    with gzip.open(table, "wt", encoding="utf-8", newline="") as handle:
+        handle.write("sample,depth\nS1,30\nS2,18\n")
+    payload = tmp_path / "config.json.gz"
+    with gzip.open(payload, "wt", encoding="utf-8") as handle:
+        handle.write('{"sample": "S1", "depth": 30}')
+
+    _, table_passed, table_report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(table),
+        expected_format="auto",
+        required_fields="sample,depth",
+        min_records=2,
+        context=_context(tmp_path, "validator-csv-gz"),
+    )
+    _, payload_passed, payload_report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(payload),
+        expected_format="auto",
+        required_fields="sample",
+        context=_context(tmp_path, "validator-json-gz"),
+    )
+
+    parsed = json.loads(table_report)
+    assert table_passed is True
+    assert parsed["checks"]["column_count"] == 2
+    assert parsed["checks"]["row_count"] == 2
+    assert payload_passed is True
+    assert json.loads(payload_report)["checks"]["field_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_data_validator_min_records_counts_lines_of_text_and_names_what_it_cannot_count(
+    tmp_path: Path,
+) -> None:
+    notes = tmp_path / "notes.txt"
+    notes.write_text("one\ntwo\nthree\n", encoding="utf-8")
+    alignment = tmp_path / "aligned.bam"
+    with gzip.open(alignment, "wb") as handle:
+        handle.write(b"BAM\1" + b"\x00" * 8)
+
+    _, text_passed, _, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(notes),
+        expected_format="text",
+        min_records=3,
+        context=_context(tmp_path, "validator-text-records"),
+    )
+    _, bam_passed, bam_report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(alignment),
+        expected_format="bam",
+        min_records=1,
+        fail_on_error=False,
+        context=_context(tmp_path, "validator-bam-records"),
+    )
+
+    assert text_passed is True
+    assert bam_passed is False
+    assert "min_records" in "; ".join(json.loads(bam_report)["errors"])
+
+
+@pytest.mark.asyncio
+async def test_data_validator_checks_required_fields_of_yaml_and_refuses_other_formats(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "run.yaml"
+    config.write_text("sample: S1\ndepth: 30\n", encoding="utf-8")
+    sequences = tmp_path / "genes.fasta"
+    sequences.write_text(">gene1\nACGT\n", encoding="utf-8")
+
+    _, yaml_passed, yaml_report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(config),
+        expected_format="yaml",
+        required_fields="sample,missing_key",
+        fail_on_error=False,
+        context=_context(tmp_path, "validator-yaml-fields"),
+    )
+    _, fasta_passed, fasta_report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(sequences),
+        expected_format="fasta",
+        required_fields="sample",
+        fail_on_error=False,
+        context=_context(tmp_path, "validator-fasta-fields"),
+    )
+
+    assert yaml_passed is False
+    assert "missing_key" in "; ".join(json.loads(yaml_report)["errors"])
+    assert fasta_passed is False
+    assert "fields" in "; ".join(json.loads(fasta_report)["errors"])
+
+
+@pytest.mark.asyncio
 async def test_data_validator_validates_each_file_in_path_list(tmp_path: Path) -> None:
     read1 = tmp_path / "sample_R1.fastq"
     read2 = tmp_path / "sample_R2.fastq"
     read1.write_text("@r1\nACGT\n+\n!!!!\n@r2\nTGCA\n+\n!!!!\n", encoding="utf-8")
     read2.write_text("@r1\nAAAA\n+\n!!!!\n@r2\nCCCC\n+\n!!!!\n", encoding="utf-8")
 
-    passthrough, passed, report, report_file, validated_fastq = await _node_class("data_validator")().run(
+    passthrough, passed, report, report_file, validated_fastq = await builtin_node_class("data_validator")().run(
         input=[str(read1), str(read2)],
         expected_format="fastq",
         min_records=4,
@@ -337,7 +460,7 @@ async def test_data_validator_accepts_existing_directory_and_reports_contents(tm
     (source / "nested").mkdir()
     (source / "nested" / "taxo.k2d").write_bytes(b"taxonomy")
 
-    passthrough, passed, report, report_file, validated_fastq = await _node_class("data_validator")().run(
+    passthrough, passed, report, report_file, validated_fastq = await builtin_node_class("data_validator")().run(
         input=str(source),
         expected_format="directory",
         min_size_bytes=1,
@@ -362,7 +485,7 @@ async def test_data_validator_raises_on_failure_by_default(tmp_path: Path) -> No
     missing = tmp_path / "missing.vcf"
 
     with pytest.raises(RuntimeError, match="Data validation failed"):
-        await _node_class("data_validator")().run(input=str(missing), expected_format="vcf")
+        await builtin_node_class("data_validator")().run(input=str(missing), expected_format="vcf")
 
 
 @pytest.mark.asyncio
@@ -371,7 +494,7 @@ async def test_provenance_writes_w3c_record_with_context_and_custom_metadata(tmp
     context.node_type = "bwa_mem"
     context.params = {"threads": 8, "reference": "hg38.fa"}
 
-    passthrough, record_json, provenance_file = await _node_class("provenance")().run(
+    passthrough, record_json, provenance_file = await builtin_node_class("provenance")().run(
         input="aligned.bam",
         tool_name="BWA-MEM",
         tool_version="0.7.17",
@@ -385,7 +508,7 @@ async def test_provenance_writes_w3c_record_with_context_and_custom_metadata(tmp
     record = json.loads(record_json)
     file_record = json.loads(Path(provenance_file).read_text(encoding="utf-8"))
     assert passthrough == "aligned.bam"
-    assert record["@context"] == "https://www.w3.org/ns/prov.jsonld"
+    assert record["@context"]["@vocab"] == "http://www.w3.org/ns/prov#"
     assert record["@type"] == "Activity"
     assert record["wasAssociatedWith"]["name"] == "BWA-MEM"
     assert record["wasAssociatedWith"]["version"] == "0.7.17"
@@ -401,7 +524,7 @@ async def test_provenance_supports_cwlprov_and_native_standards(tmp_path: Path) 
     context.node_type = "fastqc"
     context.params = {"quality": "high"}
 
-    _, cwl_json, _ = await _node_class("provenance")().run(
+    _, cwl_json, _ = await builtin_node_class("provenance")().run(
         input={"fastq": "reads.fq"},
         tool_name="FastQC",
         standard="cwlprov",
@@ -413,15 +536,15 @@ async def test_provenance_supports_cwlprov_and_native_standards(tmp_path: Path) 
     assert cwl["step_id"] == "provenance-standards"
     assert cwl["tool"]["name"] == "FastQC"
 
-    _, fallback_json, _ = await _node_class("provenance")().run(
+    _, fallback_json, _ = await builtin_node_class("provenance")().run(
         input={"fastq": "reads.fq"},
         standard="w3c",
         context=context,
     )
     fallback = json.loads(fallback_json)
-    assert fallback["wasAssociatedWith"]["name"] == "fastqc"
+    assert fallback["wasAssociatedWith"]["name"] == "unknown"
 
-    _, native_json, _ = await _node_class("provenance")().run(
+    _, native_json, _ = await builtin_node_class("provenance")().run(
         input=["reads.fq", "report.html"],
         tool_name="FastQC",
         include_system_info=False,
@@ -436,7 +559,7 @@ async def test_provenance_supports_cwlprov_and_native_standards(tmp_path: Path) 
 
 @pytest.mark.asyncio
 async def test_provenance_records_invalid_custom_metadata_without_context() -> None:
-    passthrough, record_json, provenance_file = await _node_class("provenance")().run(
+    passthrough, record_json, provenance_file = await builtin_node_class("provenance")().run(
         input="variants.vcf",
         tool_name="bcftools",
         custom_metadata="{not json",
@@ -451,7 +574,7 @@ async def test_provenance_records_invalid_custom_metadata_without_context() -> N
 
 @pytest.mark.asyncio
 async def test_compare_results_checksum_and_exact_modes() -> None:
-    report_json, match, diff_file = await _node_class("compare_results")().run(
+    report_json, match, diff_file = await builtin_node_class("compare_results")().run(
         result_a={"sample": "S1", "variants": [3, 1, 2]},
         result_b={"variants": [3, 1, 2], "sample": "S1"},
         comparison_method="checksum",
@@ -465,7 +588,7 @@ async def test_compare_results_checksum_and_exact_modes() -> None:
     assert len(report["checksum_a"]) == 64
     assert report["checksum_a"] == report["checksum_b"]
 
-    report_json, match, _ = await _node_class("compare_results")().run(
+    report_json, match, _ = await builtin_node_class("compare_results")().run(
         result_a=["A", "B"],
         result_b=["B", "A"],
         comparison_method="exact",
@@ -483,7 +606,7 @@ async def test_compare_results_diff_writes_diff_file_and_honors_ignore_patterns(
     file_b.write_text("##date=2026-01-02\n#CHROM\tPOS\nchr1\t11\tG\n", encoding="utf-8")
     context = _context(tmp_path, "compare-node")
 
-    report_json, match, diff_file = await _node_class("compare_results")().run(
+    report_json, match, diff_file = await builtin_node_class("compare_results")().run(
         result_a=str(file_a),
         result_b=str(file_b),
         comparison_method="diff",
@@ -505,7 +628,7 @@ async def test_compare_results_diff_writes_diff_file_and_honors_ignore_patterns(
 
 @pytest.mark.asyncio
 async def test_compare_results_size_and_statistical_tolerance() -> None:
-    report_json, match, _ = await _node_class("compare_results")().run(
+    report_json, match, _ = await builtin_node_class("compare_results")().run(
         result_a="AAAA",
         result_b="AAAABB",
         comparison_method="size",
@@ -517,7 +640,7 @@ async def test_compare_results_size_and_statistical_tolerance() -> None:
     assert report["size_b"] == 6
     assert report["size_difference"] == 2
 
-    report_json, match, _ = await _node_class("compare_results")().run(
+    report_json, match, _ = await builtin_node_class("compare_results")().run(
         result_a=[1.0, 2.0, 3.0],
         result_b=[1.05, 1.95, 3.1],
         comparison_method="statistical",
@@ -532,7 +655,7 @@ async def test_compare_results_size_and_statistical_tolerance() -> None:
 @pytest.mark.asyncio
 async def test_compare_results_rejects_unknown_method() -> None:
     with pytest.raises(ValueError, match="Unsupported comparison method"):
-        await _node_class("compare_results")().run(
+        await builtin_node_class("compare_results")().run(
             result_a="A",
             result_b="B",
             comparison_method="side_by_side",
@@ -550,7 +673,7 @@ async def test_checkpoint_writes_compressed_snapshot_with_context_metadata(tmp_p
     }
     payload = {"report": "fastqc.html", "metrics": {"gc": 51.2}}
 
-    passthrough, checkpoint_file, info_json = await _node_class("checkpoint")().run(
+    passthrough, checkpoint_file, info_json = await builtin_node_class("checkpoint")().run(
         input=payload,
         checkpoint_name="post_qc",
         include_upstream_metadata=True,
@@ -585,7 +708,7 @@ async def test_checkpoint_writes_compressed_snapshot_with_context_metadata(tmp_p
 async def test_checkpoint_writes_uncompressed_snapshot_without_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 
-    passthrough, checkpoint_file, info_json = await _node_class("checkpoint")().run(
+    passthrough, checkpoint_file, info_json = await builtin_node_class("checkpoint")().run(
         input=["sample.bam", "sample.bai"],
         checkpoint_name="manual_checkpoint",
         include_upstream_metadata=True,
@@ -610,7 +733,7 @@ async def test_checkpoint_updates_manifest_for_resume_resolution(tmp_path: Path)
     context.node_type = "variant_annotation"
     payload = {"records": 12, "outputs": ["annotated.vcf"]}
 
-    passthrough, checkpoint_file, info_json = await _node_class("checkpoint")().run(
+    passthrough, checkpoint_file, info_json = await builtin_node_class("checkpoint")().run(
         input=payload,
         checkpoint_name="after_annotation",
         include_upstream_metadata=False,
@@ -640,7 +763,7 @@ async def test_checkpoint_updates_manifest_for_resume_resolution(tmp_path: Path)
     assert latest_by_run_node["resume_supported"] is True
     assert "downstream executor resume" in latest_by_run_node["note"]
     assert latest_by_run_node["size_bytes"] == checkpoint_path.stat().st_size
-    resolved = _node_class("checkpoint").resolve_checkpoint(
+    resolved = builtin_node_class("checkpoint").resolve_checkpoint(
         manifest_path=manifest_path,
         run_id="run-42",
         node_id="checkpoint-node",
@@ -653,7 +776,7 @@ async def test_memoize_hashes_inputs_and_records_cache_miss(tmp_path: Path) -> N
     context = _context(tmp_path, "memo-node")
     context.workspace_dir = tmp_path
 
-    output, input_hash, memo_info_json = await _node_class("memoize")().run(
+    output, input_hash, memo_info_json = await builtin_node_class("memoize")().run(
         input={"query": "ACGT", "params": {"evalue": 1e-5}},
         salt="blast-2.15.0",
         hash_algorithm="sha256",
@@ -672,20 +795,22 @@ async def test_memoize_hashes_inputs_and_records_cache_miss(tmp_path: Path) -> N
 
 @pytest.mark.asyncio
 async def test_memoize_returns_cached_data_on_repeated_hash(tmp_path: Path) -> None:
-    cache_dir = tmp_path / "memo-cache"
-    node = _node_class("memoize")()
+    context = SimpleNamespace(workspace_dir=tmp_path)
+    node = builtin_node_class("memoize")()
 
     first_output, first_hash, first_info_json = await node.run(
         input={"sample": "S1", "value": 42},
         salt="v1",
         hash_algorithm="blake2b",
-        cache_dir=str(cache_dir),
+        cache_dir="memo-cache",
+        context=context,
     )
     second_output, second_hash, second_info_json = await node.run(
         input={"value": 42, "sample": "S1"},
         salt="v1",
         hash_algorithm="blake2b",
-        cache_dir=str(cache_dir),
+        cache_dir="memo-cache",
+        context=context,
     )
 
     first_info = json.loads(first_info_json)
@@ -697,12 +822,13 @@ async def test_memoize_returns_cached_data_on_repeated_hash(tmp_path: Path) -> N
     assert second_info["status"] == "hit"
     assert second_info["cached_at"] is None
     assert second_info["cache_marker_found"] is True
+    assert second_info["cache_dir"] == str(tmp_path / "cache" / "named" / "memo-cache")
 
 
 @pytest.mark.asyncio
 async def test_memoize_rejects_unknown_hash_algorithm() -> None:
     with pytest.raises(ValueError, match="Unsupported hash algorithm"):
-        await _node_class("memoize")().run(
+        await builtin_node_class("memoize")().run(
             input="reads.fasta",
             hash_algorithm="sha1",
         )
@@ -712,7 +838,7 @@ async def test_memoize_rejects_unknown_hash_algorithm() -> None:
 async def test_cache_control_records_miss_then_hit_with_explicit_key(tmp_path: Path) -> None:
     context = _context(tmp_path, "cache-node")
     context.workspace_dir = tmp_path
-    node = _node_class("cache_control")()
+    node = builtin_node_class("cache_control")()
 
     output, cache_hit, cache_info_json = _cache_control_values(await node.run(
         input={"vcf": "variants.vcf"},
@@ -751,7 +877,7 @@ async def test_cache_control_run_scope_is_isolated_by_run_id(tmp_path: Path) -> 
     second_context = _context(tmp_path, "cache-run-2")
     second_context.workspace_dir = tmp_path
     second_context.run_id = "run-2"
-    node = _node_class("cache_control")()
+    node = builtin_node_class("cache_control")()
 
     _, first_hit, first_info_json = _cache_control_values(await node.run(
         input={"vcf": "variants.vcf"},
@@ -775,28 +901,30 @@ async def test_cache_control_run_scope_is_isolated_by_run_id(tmp_path: Path) -> 
     assert first_info["status"] == "miss"
     assert second_info["status"] == "miss"
     assert first_info["cache_key"] == second_info["cache_key"]
-    assert first_info["cache_dir"].endswith("cache/control/run/run-1")
-    assert second_info["cache_dir"].endswith("cache/control/run/run-2")
+    assert posix(first_info["cache_dir"]).endswith("cache/control/run/run-1")
+    assert posix(second_info["cache_dir"]).endswith("cache/control/run/run-2")
 
 
 @pytest.mark.asyncio
 async def test_cache_control_force_refresh_and_invalidation_fingerprint(tmp_path: Path) -> None:
-    cache_dir = tmp_path / "custom-cache"
-    node = _node_class("cache_control")()
+    context = SimpleNamespace(workspace_dir=tmp_path, run_id="run-1")
+    node = builtin_node_class("cache_control")()
 
     _, hit1, info1_json = _cache_control_values(await node.run(
         input="result-a",
         cache_key="align",
         invalidate_on_change="ref=hg38",
         cache_scope="global",
-        cache_dir=str(cache_dir),
+        cache_dir="custom-cache",
+        context=context,
     ))
     _, hit2, info2_json = _cache_control_values(await node.run(
         input="result-a",
         cache_key="align",
         invalidate_on_change="ref=hg19",
         cache_scope="global",
-        cache_dir=str(cache_dir),
+        cache_dir="custom-cache",
+        context=context,
     ))
     _, hit3, info3_json = _cache_control_values(await node.run(
         input="result-a",
@@ -804,7 +932,8 @@ async def test_cache_control_force_refresh_and_invalidation_fingerprint(tmp_path
         invalidate_on_change="ref=hg19",
         force_refresh=True,
         cache_scope="global",
-        cache_dir=str(cache_dir),
+        cache_dir="custom-cache",
+        context=context,
     ))
 
     info1 = json.loads(info1_json)
@@ -820,8 +949,8 @@ async def test_cache_control_force_refresh_and_invalidation_fingerprint(tmp_path
 
 @pytest.mark.asyncio
 async def test_cache_control_ttl_expiry_and_auto_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cache_dir = tmp_path / "ttl-cache"
-    node = _node_class("cache_control")()
+    context = SimpleNamespace(workspace_dir=tmp_path, run_id="run-1")
+    node = builtin_node_class("cache_control")()
     now = 1_000.0
     monkeypatch.setattr("bionodulo.nodes.builtin.workflow_enhancement.time.time", lambda: now)
 
@@ -829,7 +958,8 @@ async def test_cache_control_ttl_expiry_and_auto_key(tmp_path: Path, monkeypatch
         input={"sample": "S1"},
         cache_key="",
         ttl_seconds=10,
-        cache_dir=str(cache_dir),
+        cache_dir="ttl-cache",
+        context=context,
     ))
     first_info = json.loads(first_info_json)
     now = 1_020.0
@@ -837,7 +967,8 @@ async def test_cache_control_ttl_expiry_and_auto_key(tmp_path: Path, monkeypatch
         input={"sample": "S1"},
         cache_key="",
         ttl_seconds=10,
-        cache_dir=str(cache_dir),
+        cache_dir="ttl-cache",
+        context=context,
     ))
     second_info = json.loads(second_info_json)
 
@@ -851,7 +982,7 @@ async def test_cache_control_ttl_expiry_and_auto_key(tmp_path: Path, monkeypatch
 
 @pytest.mark.asyncio
 async def test_cache_control_hit_skips_downstream_output_branch(tmp_path: Path) -> None:
-    cache_control_node = _node_class("cache_control")
+    cache_control_node = builtin_node_class("cache_control")
 
     class RecordingNode:
         NODE_ID = "record"
@@ -880,7 +1011,7 @@ async def test_cache_control_hit_skips_downstream_output_branch(tmp_path: Path) 
                     "input": {"value": {"sample": "S1"}},
                     "cache_key": {"value": "sample-s1"},
                     "cache_scope": {"value": "global"},
-                    "cache_dir": {"value": str(tmp_path / "control-cache")},
+                    "cache_dir": {"value": "control-cache"},
                 },
                 "outputs": {"output": {}, "cache_hit": {}, "cache_info": {}},
             },
@@ -918,7 +1049,7 @@ async def test_notification_logs_message_without_webhook(tmp_path: Path) -> None
     context = _context(tmp_path, "notify-node")
     context.run_metadata = {"status": "completed", "outputs": {"report": "multiqc.html"}}
 
-    success, delivery_info_json = await _node_class("notification")().run(
+    success, delivery_info_json = await builtin_node_class("notification")().run(
         trigger="always",
         channel="log",
         message="QC complete",
@@ -937,7 +1068,7 @@ async def test_notification_logs_message_without_webhook(tmp_path: Path) -> None
 
 @pytest.mark.asyncio
 async def test_notification_webhook_skips_without_url() -> None:
-    success, delivery_info_json = await _node_class("notification")().run(
+    success, delivery_info_json = await builtin_node_class("notification")().run(
         trigger="always",
         channel="webhook",
         webhook_url="",
@@ -960,9 +1091,9 @@ async def test_notification_posts_resolved_secret_webhook(monkeypatch: pytest.Mo
         sent.append({"url": url, "payload": payload, "timeout": timeout})
         return {"status_code": 204, "body": ""}
 
-    monkeypatch.setattr(_node_class("notification"), "_post_json", fake_post)
+    monkeypatch.setattr(builtin_node_class("notification"), "_post_json", fake_post)
 
-    success, delivery_info_json = await _node_class("notification")().run(
+    success, delivery_info_json = await builtin_node_class("notification")().run(
         trigger="on_complete",
         channel="slack",
         webhook_url="",
@@ -991,9 +1122,9 @@ async def test_notification_sends_email_with_smtp_settings(monkeypatch: pytest.M
         sent.append({"settings": settings, "payload": payload, "timeout": timeout})
         return {"message_id": "smtp-123", "recipients": ["ops@example.test"]}
 
-    monkeypatch.setattr(_node_class("notification"), "_send_email", fake_send_email)
+    monkeypatch.setattr(builtin_node_class("notification"), "_send_email", fake_send_email)
 
-    success, delivery_info_json = await _node_class("notification")().run(
+    success, delivery_info_json = await builtin_node_class("notification")().run(
         trigger="on_error",
         channel="email",
         message="Variant workflow failed",
@@ -1035,7 +1166,7 @@ async def test_notification_email_skips_without_smtp_settings(monkeypatch: pytes
         if key.startswith("BIONODULO_SMTP_"):
             monkeypatch.delenv(key, raising=False)
 
-    success, delivery_info_json = await _node_class("notification")().run(
+    success, delivery_info_json = await builtin_node_class("notification")().run(
         trigger="always",
         channel="email",
         message="No SMTP",
@@ -1050,7 +1181,7 @@ async def test_notification_email_skips_without_smtp_settings(monkeypatch: pytes
 @pytest.mark.asyncio
 async def test_notification_rejects_unsupported_channel() -> None:
     with pytest.raises(ValueError, match="Unsupported notification channel"):
-        await _node_class("notification")().run(
+        await builtin_node_class("notification")().run(
             trigger="always",
             channel="sms",
             message="Hello",
@@ -1061,7 +1192,7 @@ async def test_notification_rejects_unsupported_channel() -> None:
 async def test_retry_records_policy_in_context_metadata_and_event(tmp_path: Path) -> None:
     context = _context(tmp_path, "retry-node")
 
-    passthrough, retry_log_json = await _node_class("retry")().run(
+    passthrough, retry_log_json = await builtin_node_class("retry")().run(
         input="reads.fastq.gz",
         max_retries=4,
         delay_seconds=2.5,
@@ -1088,7 +1219,7 @@ async def test_retry_records_policy_in_context_metadata_and_event(tmp_path: Path
 async def test_retry_writes_policy_file_when_context_exists(tmp_path: Path) -> None:
     context = _context(tmp_path, "retry-file")
 
-    _, retry_log_json = await _node_class("retry")().run(
+    _, retry_log_json = await builtin_node_class("retry")().run(
         input={"sample": "S1"},
         max_retries=0,
         delay_seconds=1,
@@ -1104,10 +1235,10 @@ async def test_retry_writes_policy_file_when_context_exists(tmp_path: Path) -> N
 @pytest.mark.asyncio
 async def test_retry_rejects_invalid_policy_values() -> None:
     with pytest.raises(ValueError, match="max_retries"):
-        await _node_class("retry")().run(input="x", max_retries=-1)
+        await builtin_node_class("retry")().run(input="x", max_retries=-1)
 
     with pytest.raises(ValueError, match="retry_on"):
-        await _node_class("retry")().run(input="x", retry_on="network")
+        await builtin_node_class("retry")().run(input="x", retry_on="network")
 
 
 @pytest.mark.asyncio
@@ -1132,7 +1263,7 @@ async def test_batch_submitter_writes_planned_workflows_without_queue(tmp_path: 
         ]
     )
 
-    job_ids_json, summary_json, batch_log = await _node_class("batch_submitter")().run(
+    job_ids_json, summary_json, batch_log = await builtin_node_class("batch_submitter")().run(
         workflow_template=workflow_template,
         param_matrix=param_matrix,
         scheduler="slurm",
@@ -1168,7 +1299,7 @@ async def test_batch_submitter_writes_planned_workflows_without_queue(tmp_path: 
 
 
 @pytest.mark.asyncio
-async def test_batch_submitter_submits_workflows_to_context_queue(tmp_path: Path) -> None:
+async def test_batch_submitter_submits_nothing_to_a_context_queue(tmp_path: Path) -> None:
     context = _context(tmp_path, "batch-queue")
     submitted: list[dict[str, Any]] = []
 
@@ -1179,7 +1310,7 @@ async def test_batch_submitter_submits_workflows_to_context_queue(tmp_path: Path
 
     context.queue = FakeQueue()
 
-    job_ids_json, summary_json, batch_log = await _node_class("batch_submitter")().run(
+    job_ids_json, summary_json, batch_log = await builtin_node_class("batch_submitter")().run(
         workflow_template=json.dumps(
             {
                 "name": "qc-{{sample}}",
@@ -1196,23 +1327,16 @@ async def test_batch_submitter_submits_workflows_to_context_queue(tmp_path: Path
 
     jobs = json.loads(job_ids_json)
     summary = json.loads(summary_json)
-    assert [job["job_id"] for job in jobs] == ["queued-1", "queued-2"]
-    assert [job["status"] for job in jobs] == ["queued", "queued"]
-    assert submitted[0]["workflow"]["name"] == "qc-S1"
-    assert submitted[1]["workflow"]["nodes"][0]["params"]["input"] == "s2.fq.gz"
-    assert submitted[0]["metadata"] == {
-        "source": "batch_submitter",
-        "parent_run_id": "run-1",
-        "parent_node_id": "batch-queue",
-        "batch_index": 0,
-        "scheduler": "local_queue",
-        "params": {"sample": "S1", "fastq": "s1.fq.gz"},
-    }
+    assert submitted == []
+    assert [job["status"] for job in jobs] == ["planned", "planned"]
+    planned = [json.loads(Path(job["workflow_file"]).read_text(encoding="utf-8")) for job in jobs]
+    assert planned[0]["name"] == "qc-S1"
+    assert planned[1]["nodes"][0]["params"]["input"] == "s2.fq.gz"
     assert summary["total"] == 2
-    assert summary["queued"] == 2
-    assert summary["planned"] == 0
+    assert summary["queued"] == 0
+    assert summary["planned"] == 2
     assert summary["failed"] == 0
-    assert summary["queue_submission_supported"] is True
+    assert summary["queue_submission_supported"] is False
     assert summary["hpc_submission_supported"] is False
     assert Path(batch_log).exists()
     assert context.events[0][0] == "batch_submitted"
@@ -1230,7 +1354,7 @@ async def test_batch_submitter_submits_workflows_to_context_hpc_backend(tmp_path
 
     context.hpc_backend = FakeHPCBackend()
 
-    job_ids_json, summary_json, batch_log = await _node_class("batch_submitter")().run(
+    job_ids_json, summary_json, batch_log = await builtin_node_class("batch_submitter")().run(
         workflow_template=json.dumps(
             {
                 "name": "align-{{sample}}",
@@ -1266,13 +1390,13 @@ async def test_batch_submitter_submits_workflows_to_context_hpc_backend(tmp_path
 @pytest.mark.asyncio
 async def test_batch_submitter_rejects_invalid_json_inputs() -> None:
     with pytest.raises(ValueError, match="workflow_template must be valid JSON"):
-        await _node_class("batch_submitter")().run(
+        await builtin_node_class("batch_submitter")().run(
             workflow_template="{not-json",
             param_matrix="[]",
         )
 
     with pytest.raises(ValueError, match="param_matrix must be a JSON array or object"):
-        await _node_class("batch_submitter")().run(
+        await builtin_node_class("batch_submitter")().run(
             workflow_template="{}",
             param_matrix='"not-a-matrix"',
         )
@@ -1287,9 +1411,9 @@ async def test_workflow_trigger_posts_webhook_payload(monkeypatch: pytest.Monkey
         sent.append({"url": url, "payload": payload, "timeout": timeout})
         return {"status_code": 202, "body": '{"queued": true}'}
 
-    monkeypatch.setattr(_node_class("workflow_trigger"), "_post_json", fake_post)
+    monkeypatch.setattr(builtin_node_class("workflow_trigger"), "_post_json", fake_post)
 
-    trigger_info_json, triggered = await _node_class("workflow_trigger")().run(
+    trigger_info_json, triggered = await builtin_node_class("workflow_trigger")().run(
         trigger_type="webhook",
         webhook_url="https://hooks.example.test/workflows/run",
         payload='{"sample": "S1"}',
@@ -1321,7 +1445,7 @@ async def test_workflow_trigger_records_schedule_intent(tmp_path: Path) -> None:
     context = _context(tmp_path, "trigger-schedule")
     context.workspace_dir = tmp_path
 
-    trigger_info_json, triggered = await _node_class("workflow_trigger")().run(
+    trigger_info_json, triggered = await builtin_node_class("workflow_trigger")().run(
         trigger_type="schedule",
         cron_expression="30 2 * * 1",
         timezone="Australia/Perth",
@@ -1358,7 +1482,7 @@ async def test_workflow_trigger_schedule_calculates_next_run_in_timezone(
     context = _context(tmp_path, "trigger-next-run")
     context.workspace_dir = tmp_path
 
-    trigger_info_json, triggered = await _node_class("workflow_trigger")().run(
+    trigger_info_json, triggered = await builtin_node_class("workflow_trigger")().run(
         trigger_type="schedule",
         cron_expression="30 2 * * 1",
         timezone="Australia/Perth",
@@ -1391,7 +1515,7 @@ async def test_workflow_trigger_schedule_due_resolver_lists_due_registrations(
 ) -> None:
     # 2026-06-05T01:45:00Z is Friday 09:45 in Australia/Perth.
     monkeypatch.setattr("bionodulo.nodes.builtin.workflow_enhancement.time.time", lambda: 1780623900.0)
-    node_class = _node_class("workflow_trigger")
+    node_class = builtin_node_class("workflow_trigger")
     context = _context(tmp_path, "trigger-due-run")
     context.workspace_dir = tmp_path
 
@@ -1427,21 +1551,21 @@ async def test_workflow_trigger_schedule_due_resolver_lists_due_registrations(
 @pytest.mark.asyncio
 async def test_workflow_trigger_schedule_rejects_invalid_cron_and_timezone() -> None:
     with pytest.raises(ValueError, match="cron_expression must have exactly 5 fields"):
-        await _node_class("workflow_trigger")().run(
+        await builtin_node_class("workflow_trigger")().run(
             trigger_type="schedule",
             cron_expression="0 2 * *",
             timezone="UTC",
         )
 
     with pytest.raises(ValueError, match="Unsupported timezone"):
-        await _node_class("workflow_trigger")().run(
+        await builtin_node_class("workflow_trigger")().run(
             trigger_type="schedule",
             cron_expression="0 2 * * *",
             timezone="Mars/Olympus",
         )
 
     with pytest.raises(ValueError, match="Invalid minute field"):
-        await _node_class("workflow_trigger")().run(
+        await builtin_node_class("workflow_trigger")().run(
             trigger_type="schedule",
             cron_expression="99 2 * * *",
             timezone="UTC",
@@ -1455,7 +1579,7 @@ async def test_workflow_trigger_records_file_watch_intent(tmp_path: Path) -> Non
     context = _context(tmp_path, "trigger-watch")
     context.workspace_dir = tmp_path
 
-    trigger_info_json, triggered = await _node_class("workflow_trigger")().run(
+    trigger_info_json, triggered = await builtin_node_class("workflow_trigger")().run(
         trigger_type="file_watch",
         watch_path=str(watch_dir),
         watch_event="create",
@@ -1483,7 +1607,7 @@ async def test_workflow_trigger_file_watch_polling_detects_created_files(tmp_pat
     watch_dir = tmp_path / "inbox"
     watch_dir.mkdir()
     (watch_dir / "existing.fastq").write_text("@old\nACGT\n+\n!!!!\n", encoding="utf-8")
-    node_class = _node_class("workflow_trigger")
+    node_class = builtin_node_class("workflow_trigger")
     context = _context(tmp_path, "trigger-watch-create")
     context.workspace_dir = tmp_path
 
@@ -1525,7 +1649,7 @@ async def test_workflow_trigger_file_watch_polling_detects_modified_files(tmp_pa
     watch_dir.mkdir()
     existing_file = watch_dir / "existing.fastq"
     existing_file.write_text("@old\nACGT\n+\n!!!!\n", encoding="utf-8")
-    node_class = _node_class("workflow_trigger")
+    node_class = builtin_node_class("workflow_trigger")
     context = _context(tmp_path, "trigger-watch-modify")
     context.workspace_dir = tmp_path
 
@@ -1557,7 +1681,7 @@ async def test_workflow_trigger_file_watch_polling_detects_deleted_files(tmp_pat
     watch_dir.mkdir()
     removed_file = watch_dir / "removed.fastq"
     removed_file.write_text("@old\nACGT\n+\n!!!!\n", encoding="utf-8")
-    node_class = _node_class("workflow_trigger")
+    node_class = builtin_node_class("workflow_trigger")
     context = _context(tmp_path, "trigger-watch-delete")
     context.workspace_dir = tmp_path
 
@@ -1590,7 +1714,7 @@ async def test_workflow_trigger_file_watch_polling_detects_moved_files(tmp_path:
     original_file = watch_dir / "original.fastq"
     moved_file = watch_dir / "renamed.fastq"
     original_file.write_text("@old\nACGT\n+\n!!!!\n", encoding="utf-8")
-    node_class = _node_class("workflow_trigger")
+    node_class = builtin_node_class("workflow_trigger")
     context = _context(tmp_path, "trigger-watch-move")
     context.workspace_dir = tmp_path
 
@@ -1622,7 +1746,7 @@ async def test_workflow_trigger_file_watch_polling_detects_moved_files(tmp_path:
 async def test_workflow_trigger_file_watch_polling_detects_deleted_watched_file(tmp_path: Path) -> None:
     watched_file = tmp_path / "single.fastq"
     watched_file.write_text("@old\nACGT\n+\n!!!!\n", encoding="utf-8")
-    node_class = _node_class("workflow_trigger")
+    node_class = builtin_node_class("workflow_trigger")
     context = _context(tmp_path, "trigger-watch-file-delete")
     context.workspace_dir = tmp_path
 
@@ -1651,17 +1775,17 @@ async def test_workflow_trigger_file_watch_polling_detects_deleted_watched_file(
 @pytest.mark.asyncio
 async def test_workflow_trigger_rejects_invalid_configuration() -> None:
     with pytest.raises(ValueError, match="Unsupported trigger_type"):
-        await _node_class("workflow_trigger")().run(trigger_type="email")
+        await builtin_node_class("workflow_trigger")().run(trigger_type="email")
 
     with pytest.raises(ValueError, match="payload must be valid JSON"):
-        await _node_class("workflow_trigger")().run(
+        await builtin_node_class("workflow_trigger")().run(
             trigger_type="webhook",
             webhook_url="https://hooks.example.test/run",
             payload="{not-json",
         )
 
     with pytest.raises(ValueError, match="Unsupported watch_event"):
-        await _node_class("workflow_trigger")().run(
+        await builtin_node_class("workflow_trigger")().run(
             trigger_type="file_watch",
             watch_path=str(Path.cwd()),
             watch_event="chmod",
@@ -1675,7 +1799,7 @@ async def test_pause_resume_records_review_request_and_passes_through_file_previ
     context = _context(tmp_path, "pause-node")
     context.workspace_dir = tmp_path
 
-    node_class = _node_class("pause_resume")
+    node_class = builtin_node_class("pause_resume")
     task = asyncio.create_task(
         node_class().run(
             input=str(source),
@@ -1719,7 +1843,7 @@ async def test_pause_resume_records_review_request_and_passes_through_file_previ
 def test_pause_resume_uses_file_backed_pause_state_store(tmp_path: Path) -> None:
     context = _context(tmp_path, "pause-store")
     context.workspace_dir = tmp_path
-    node_class = _node_class("pause_resume")
+    node_class = builtin_node_class("pause_resume")
     store = node_class.pause_store(context)
 
     pause_file = store.save({"run_id": "run-1", "node_id": "pause-store", "status": "waiting", "approved": True})
@@ -1741,7 +1865,7 @@ def test_pause_resume_uses_file_backed_pause_state_store(tmp_path: Path) -> None
 async def test_pause_resume_waits_for_approval_before_returning(tmp_path: Path) -> None:
     context = _context(tmp_path, "pause-node")
     context.workspace_dir = tmp_path
-    node_class = _node_class("pause_resume")
+    node_class = builtin_node_class("pause_resume")
 
     task = asyncio.create_task(
         node_class().run(
@@ -1779,7 +1903,7 @@ async def test_pause_resume_waits_for_approval_before_returning(tmp_path: Path) 
 async def test_pause_resume_rejection_fails_waiting_node(tmp_path: Path) -> None:
     context = _context(tmp_path, "pause-node")
     context.workspace_dir = tmp_path
-    node_class = _node_class("pause_resume")
+    node_class = builtin_node_class("pause_resume")
 
     task = asyncio.create_task(
         node_class().run(
@@ -1806,7 +1930,7 @@ async def test_pause_resume_rejection_fails_waiting_node(tmp_path: Path) -> None
 async def test_pause_resume_timeout_default_actions(tmp_path: Path) -> None:
     context = _context(tmp_path, "pause-approve")
 
-    output, approved, pause_info_json = await _node_class("pause_resume")().run(
+    output, approved, pause_info_json = await builtin_node_class("pause_resume")().run(
         input={"qc": "passed"},
         timeout_seconds=1,
         default_action="approve",
@@ -1822,7 +1946,7 @@ async def test_pause_resume_timeout_default_actions(tmp_path: Path) -> None:
     assert '"qc": "passed"' in pause_info["preview"]["text"]
 
     with pytest.raises(RuntimeError, match="Pause request rejected"):
-        await _node_class("pause_resume")().run(
+        await builtin_node_class("pause_resume")().run(
             input="needs review",
             timeout_seconds=1,
             default_action="reject",
@@ -1834,7 +1958,7 @@ async def test_pause_resume_timeout_default_actions(tmp_path: Path) -> None:
 async def test_pause_resume_resolver_updates_persisted_review_decision(tmp_path: Path) -> None:
     context = _context(tmp_path, "pause-review")
     context.workspace_dir = tmp_path
-    node_class = _node_class("pause_resume")
+    node_class = builtin_node_class("pause_resume")
 
     task = asyncio.create_task(
         node_class().run(
@@ -1880,7 +2004,7 @@ async def test_pause_resume_resolver_updates_persisted_review_decision(tmp_path:
 @pytest.mark.asyncio
 async def test_pause_resume_rejects_invalid_default_action() -> None:
     with pytest.raises(ValueError, match="Unsupported default_action"):
-        await _node_class("pause_resume")().run(
+        await builtin_node_class("pause_resume")().run(
             input="x",
             default_action="continue",
         )
@@ -1902,7 +2026,7 @@ async def test_sub_workflow_records_planned_execution_without_executor(tmp_path:
     context = _context(tmp_path, "sub-node")
     context.workspace_dir = tmp_path
 
-    outputs_json, metadata_file = await _node_class("sub_workflow")().run(
+    outputs_json, metadata_file = await builtin_node_class("sub_workflow")().run(
         workflow_path="nested.json",
         inputs='{"sample": "S1"}',
         target_nodes="multiqc, report",
@@ -1937,12 +2061,18 @@ async def test_sub_workflow_executes_when_context_executor_exists(tmp_path: Path
     context = _context(tmp_path, "sub-exec")
     context.workspace_dir = tmp_path
     context.api_secrets = {"token": "secret"}
-    context.cancel_event = object()
+    context.cancel_event = asyncio.Event()
+    context.force = True
     calls: list[dict[str, Any]] = []
 
     class FakeExecutor:
         async def execute(self, **kwargs: Any) -> dict[str, Any]:
             calls.append(kwargs)
+            # Its own event, which follows the one of the run around it and does not reach that one.
+            own = kwargs["cancel_event"]
+            assert own is not context.cancel_event and not own.is_set()
+            context.cancel_event.set()
+            assert own.is_set()
             return {
                 "status": "completed",
                 "outputs": {"report": "multiqc.html"},
@@ -1951,7 +2081,7 @@ async def test_sub_workflow_executes_when_context_executor_exists(tmp_path: Path
 
     context.executor = FakeExecutor()
 
-    outputs_json, metadata_file = await _node_class("sub_workflow")().run(
+    outputs_json, metadata_file = await builtin_node_class("sub_workflow")().run(
         workflow_path=str(workflow_path),
         inputs={"sample": "S2"},
         target_nodes="report",
@@ -1970,7 +2100,7 @@ async def test_sub_workflow_executes_when_context_executor_exists(tmp_path: Path
     assert calls[0]["workflow"]["name"] == "Nested Exec"
     assert calls[0]["options"]["target_nodes"] == ["report"]
     assert calls[0]["options"]["api_secrets"] == {"token": "secret"}
-    assert calls[0]["cancel_event"] is context.cancel_event
+    assert calls[0]["force"] is True
     assert context.events[0][0] == "sub_workflow_started"
     assert context.events[1][0] == "sub_workflow_completed"
 
@@ -1978,12 +2108,12 @@ async def test_sub_workflow_executes_when_context_executor_exists(tmp_path: Path
 @pytest.mark.asyncio
 async def test_sub_workflow_rejects_missing_or_invalid_inputs(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="Sub-workflow not found"):
-        await _node_class("sub_workflow")().run(workflow_path=str(tmp_path / "missing.json"))
+        await builtin_node_class("sub_workflow")().run(workflow_path=str(tmp_path / "missing.json"))
 
     workflow_path = tmp_path / "nested.json"
     workflow_path.write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="inputs must be valid JSON"):
-        await _node_class("sub_workflow")().run(
+        await builtin_node_class("sub_workflow")().run(
             workflow_path=str(workflow_path),
             inputs="{not-json",
         )

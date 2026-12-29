@@ -34,7 +34,20 @@ UCSC_GENOMES = (
     "ce11",
     "sacCer3",
 )
-UCSC_TRACKS = ("", "refGene", "knownGene", "snp151")
+UCSC_TRACKS = ("", "refGene", "knownGene", "snp151", "ncbiRefSeq")
+# Tracks that only some of the offered genomes have; refGene is in all but
+# sacCer3 and ncbiRefSeq in all of them.
+UCSC_TRACK_GENOMES = {
+    "knownGene": ("hg38", "hg19", "mm39", "mm10"),
+    "refGene": tuple(genome for genome in UCSC_GENOMES if genome != "sacCer3"),
+    "snp151": ("hg38", "hg19"),
+}
+
+
+def _track(genome: str, value: Any) -> str:
+    """The chosen track; an empty choice is a gene track that the genome has."""
+    default = "knownGene" if genome in UCSC_TRACK_GENOMES["knownGene"] else "ncbiRefSeq"
+    return str(value or default)
 
 
 def _node_output_dir(node: BaseNode, context: Any) -> Path:
@@ -116,7 +129,10 @@ class UCSCGenomeBrowserNode(BaseNode):
     NODE_ID = "ucsc_genome_browser"
     DISPLAY_NAME = "UCSC Genome Browser"
     CATEGORY = "api"
-    DESCRIPTION = "Fetch genome sequence and region annotations from the UCSC Genome Browser API."
+    DESCRIPTION = (
+        "Fetch genome sequence and region annotations from the UCSC Genome Browser API. The FASTA is written "
+        "in upper case; the JSON keeps UCSC's lower-case repeat marks."
+    )
     SEARCH_ALIASES = [
         "ucsc",
         "genome browser",
@@ -155,8 +171,26 @@ class UCSCGenomeBrowserNode(BaseNode):
             },
             "optional": {
                 "query_type": ("STRING", {"default": "sequence", "options": list(UCSC_QUERY_TYPES)}),
-                "track": ("STRING", {"default": "", "options": list(UCSC_TRACKS)}),
-                "max_items": ("INT", {"default": 1000, "min": 1, "max": 100000, "advanced": True}),
+                "track": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": list(UCSC_TRACKS),
+                        "description": "Empty: knownGene for hg38, hg19, mm39 and mm10, ncbiRefSeq for the other "
+                        "genomes. snp151 exists for hg38 and hg19 only",
+                    },
+                ),
+                "max_items": (
+                    "INT",
+                    {
+                        "default": 1000,
+                        "min": 1,
+                        "max": 100000,
+                        "advanced": True,
+                        "description": "Most items to return; this node stops at 100000, below the UCSC API's own "
+                        "limit",
+                    },
+                ),
             },
             "hidden": {},
         }
@@ -170,9 +204,11 @@ class UCSCGenomeBrowserNode(BaseNode):
         if query_type not in UCSC_QUERY_TYPES:
             return f"Unsupported UCSC query_type: {query_type}"
         if query_type == "genes_in_region":
-            track = str(inputs.get("track", "") or "knownGene")
+            track = _track(genome, inputs.get("track"))
             if track not in UCSC_TRACKS:
                 return f"Unsupported UCSC track: {track}"
+            if genome not in UCSC_TRACK_GENOMES.get(track, UCSC_GENOMES):
+                return f"UCSC has no {track} track for {genome}; leave track empty or choose ncbiRefSeq"
         raw_max_items = inputs.get("max_items", 1000)
         if raw_max_items is None or str(raw_max_items).strip() == "":
             raw_max_items = 1000
@@ -252,7 +288,7 @@ class UCSCGenomeBrowserNode(BaseNode):
             }
 
         if query_type == "genes_in_region":
-            track = str(kwargs.get("track", "knownGene") or "knownGene")
+            track = _track(genome, kwargs.get("track"))
             raw_max_items = kwargs.get("max_items", 1000)
             max_items = int(1000 if raw_max_items in (None, "") else raw_max_items)
             payload = await _request_json(

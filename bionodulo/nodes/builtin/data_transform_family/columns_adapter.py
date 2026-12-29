@@ -2,9 +2,17 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
+
+
+def _delimiter(inputs: dict[str, Any]) -> str:
+    """The field delimiter the helper script splits on: a typed backslash-t is a tab."""
+    return str(inputs.get("delimiter", "\\t") or "\\t").replace("\\t", "\t")
+
 
 class AddInputNameAsColumnNode(CommandNode):
     """Add the input dataset name as an appended or prepended tabular column."""
@@ -41,9 +49,17 @@ class AddInputNameAsColumnNode(CommandNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            "add_input_name_as_column.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "add_input_name_as_column.py")),
+            str(script),
             "--input",
             str(inputs.get("input", "")),
             "--label",
@@ -154,6 +170,7 @@ class ColumnRemoveByHeaderNode(CommandNode):
     CITATION_URLS = [COLUMN_REMOVE_BY_HEADER_CITATION_URL]
     CITATION_TEXT = COLUMN_REMOVE_BY_HEADER_CITATION_TEXT
     VERSION = "1.0"
+    CACHE_VERSION = "1.0-tab-delimiter"
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any]) -> str:
@@ -168,15 +185,23 @@ class ColumnRemoveByHeaderNode(CommandNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            "column_remove_by_header.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "column_remove_by_header.py") or "column_remove_by_header.py"),
+            str(script),
             "-i",
             str(inputs.get("input_tabular", "")),
             "-o",
             cls._output_path(inputs),
             "-d",
-            str(inputs.get("delimiter", "\\t") or "\\t"),
+            _delimiter(inputs),
         ]
         if inputs.get("keep_columns"):
             cmd.append("--keep")
@@ -221,7 +246,10 @@ class ColumnRemoveByHeaderNode(CommandNode):
                     "STRING",
                     {
                         "is_list": True,
-                        "description": "Header names to remove, or to keep when keep_columns is enabled",
+                        "description": (
+                            "Header names to remove, or to keep when keep_columns is enabled; "
+                            "write a non-ASCII letter or a backslash as an escape sequence such as \\xf6"
+                        ),
                     },
                 ),
             },
@@ -240,7 +268,7 @@ class ColumnRemoveByHeaderNode(CommandNode):
                         "description": "Leading characters to strip from the first header before comparison",
                     },
                 ),
-                "delimiter": ("STRING", {"default": "\\t", "description": "ASCII field delimiter"}),
+                "delimiter": ("STRING", {"default": "\\t", "description": "ASCII field delimiter; write \\t for a tab"}),
                 "script_path": (
                     "FILE",
                     {
@@ -279,6 +307,7 @@ class ColumnOrderHeaderSortNode(CommandNode):
     CITATION_URLS = [COLUMN_ORDER_HEADER_SORT_CITATION_URL]
     CITATION_TEXT = COLUMN_ORDER_HEADER_SORT_CITATION_TEXT
     VERSION = "0.0.1"
+    CACHE_VERSION = "0.0.1-tab-delimiter"
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any]) -> str:
@@ -286,13 +315,21 @@ class ColumnOrderHeaderSortNode(CommandNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            "column_order_header_sort.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "python",
-            str(inputs.get("script_path", "column_order_header_sort.py") or "column_order_header_sort.py"),
+            str(script),
             str(inputs.get("input_tabular", "")),
             cls._output_path(inputs),
-            str(inputs.get("delimiter", "\\t") or "\\t"),
-            str(inputs.get("key_column", 0)),
+            _delimiter(inputs),
+            str(inputs.get("key_column", 0)) if int(inputs.get("key_column", 0) or 0) else "None",
         ]
         return _shell_join(cmd)
 
@@ -336,7 +373,7 @@ class ColumnOrderHeaderSortNode(CommandNode):
                         "description": "Optional 1-based identifier column to keep leftmost; 0 disables it",
                     },
                 ),
-                "delimiter": ("STRING", {"default": "\\t", "description": "ASCII field delimiter"}),
+                "delimiter": ("STRING", {"default": "\\t", "description": "ASCII field delimiter; write \\t for a tab"}),
                 "script_path": (
                     "FILE",
                     {

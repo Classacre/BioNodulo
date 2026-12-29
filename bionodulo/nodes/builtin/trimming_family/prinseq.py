@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.older_inputs import OlderInput
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_amplicon_trimming_family.evidence import pin_contract
@@ -56,15 +57,16 @@ class PrinseqNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{PRINSEQ_CITATION_DOI}"]
     CITATION_TEXT = PRINSEQ_CITATION_TEXT
     VERSION = "0.20.4+galaxy2"
+    CACHE_VERSION = "0.20.4+galaxy2-outputs-by-name-paired-switch"
     SHELL = True
     RUN_IN_NODE_OUTPUT_DIR = True
 
+    # The switch this step had before it could take a paired collection.
+    OLDER_INPUTS = {"paired": OlderInput("input_mode", ("BOOLEAN", {"default": False}), words={True: "paired"})}
+
     @classmethod
     def _mode(cls, inputs: dict[str, Any]) -> str:
-        mode = str(inputs.get("input_mode", "") or "")
-        if mode:
-            return mode
-        return "paired" if inputs.get("paired", False) else "single"
+        return str(inputs.get("input_mode") or "single")
 
     @classmethod
     def _is_paired(cls, inputs: dict[str, Any]) -> bool:
@@ -254,6 +256,17 @@ class PrinseqNode(CommandNode):
                 return f"{source} must provide forward and reverse reads"
             if forward.endswith(".gz") != reverse.endswith(".gz"):
                 return "paired reads must use the same compression/file type"
+        if inputs.get("apply_filter_treatments", True):
+            if (inputs.get("lc_method") in (None, "")) != (inputs.get("lc_threshold") in (None, "")):
+                return "lc_method and lc_threshold work only together; set both or clear both"
+        if inputs.get("apply_trimming_treatments", True):
+            # A step of 0 never ends, and a window of 0 trims every read away.
+            for name in ("trim_qual_window", "trim_qual_step"):
+                value = inputs.get(name)
+                if value in (None, ""):
+                    continue
+                if not isinstance(value, int) or value < 1:
+                    return f"{name} must be a whole number of 1 or more"
         return True
 
     @classmethod
@@ -264,12 +277,10 @@ class PrinseqNode(CommandNode):
                 "input_mode": (
                     "STRING",
                     {
-                        "default": "single",
                         "options": ["single", "paired", "paired_collection"],
-                        "description": "Galaxy single, paired datasets, or paired collection mode",
+                        "description": "Single reads (the default), paired datasets, or a paired collection",
                     },
                 ),
-                "paired": ("BOOLEAN", {"default": False, "advanced": True, "description": "Legacy paired-mode switch"}),
                 "input_singles": ("FASTQ", {"default": "", "description": "Single-end FASTQ input"}),
                 "input_mate1": ("FASTQ", {"default": "", "description": "Paired-end mate 1 FASTQ"}),
                 "input_mate2": ("FASTQ", {"default": "", "description": "Paired-end mate 2 FASTQ"}),
@@ -305,8 +316,8 @@ class PrinseqNode(CommandNode):
                 "trim_qual_right": ("INT", {"default": 20, "min": 0, "max": 40, "description": "Right-end quality trimming threshold"}),
                 "trim_qual_type": ("STRING", {"default": "min", "options": ["min", "mean", "max", "sum"], "advanced": True}),
                 "trim_qual_rule": ("STRING", {"default": "lt", "options": ["lt", "gt", "et"], "advanced": True}),
-                "trim_qual_window": ("INT", {"default": 1, "min": 0, "advanced": True}),
-                "trim_qual_step": ("INT", {"default": 1, "min": 0, "advanced": True}),
+                "trim_qual_window": ("INT", {"default": 1, "min": 1, "advanced": True}),
+                "trim_qual_step": ("INT", {"default": 1, "min": 1, "advanced": True}),
                 "lc_method": ("STRING", {"default": "", "options": ["", "dust", "entropy"], "advanced": True}),
                 "lc_threshold": ("INT", {"default": "", "min": 0, "advanced": True}),
             },

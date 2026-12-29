@@ -10,14 +10,7 @@ import httpx
 import pytest
 
 from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
+from tests.support.builtin_registry import builtin_node_class
 
 
 def _adapter_module() -> Any:
@@ -26,11 +19,8 @@ def _adapter_module() -> Any:
     )
 
 
-def test_pdb_download_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    info = registry.object_info()
+def test_pdb_download_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["pdb_download"]["display_name"] == "PDB Download"
     assert info["pdb_download"]["category"] == "api"
@@ -39,29 +29,24 @@ def test_pdb_download_is_registered_for_frontend_discovery() -> None:
     assert info["pdb_retrieve"]["display_name"] == "PDB Retrieve"
     assert info["pdb_retrieve"]["category"] == "api"
     assert info["pdb_retrieve"]["output_name"] == expected_outputs
-    assert info["pdb_retrieve"]["input"]["optional"]["pdb_id"] == (
-        "STRING",
-        {"default": "", "advanced": True, "description": "Backward-compatible singular PDB ID"},
-    )
-    assert issubclass(registry.get("pdb_retrieve"), registry.get("pdb_download"))
+    assert info["pdb_retrieve"]["older_inputs"] == {"pdb_id": {"now": "pdb_ids", "default": ""}}
+    assert issubclass(builtin_registry.get("pdb_retrieve"), builtin_registry.get("pdb_download"))
 
 
-def test_pdb_download_advertises_format_as_string_options() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get("pdb_download")
+def test_pdb_download_advertises_format_as_string_options(builtin_registry: NodeRegistry) -> None:
+    node_class = builtin_registry.get("pdb_download")
     assert node_class is not None
 
     format_spec = node_class.INPUT_TYPES()["required"]["format"]
     assert format_spec == ("STRING", {"default": "cif", "options": ["cif", "mmcif", "pdb", "xml", "sf"]})
 
-    frontend_format = registry.object_info()["pdb_download"]["input"]["required"]["format"]
+    frontend_format = builtin_registry.object_info()["pdb_download"]["input"]["required"]["format"]
     assert frontend_format == ("STRING", {"default": "cif", "options": ["cif", "mmcif", "pdb", "xml", "sf"]})
 
 
 @pytest.mark.asyncio
 async def test_rcsb_requests_use_shared_http_client(monkeypatch: pytest.MonkeyPatch) -> None:
-    _node_class("pdb_download")
+    builtin_node_class("pdb_download")
     module = _adapter_module()
     calls: list[dict[str, Any]] = []
 
@@ -112,7 +97,7 @@ async def test_rcsb_downloads_use_shared_http_client(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    _node_class("pdb_download")
+    builtin_node_class("pdb_download")
     module = _adapter_module()
     calls: list[dict[str, Any]] = []
 
@@ -161,7 +146,7 @@ async def test_pdb_download_writes_structure_density_and_metadata(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("pdb_download")
+    node_class = builtin_node_class("pdb_download")
     module = _adapter_module()
     json_calls: list[str] = []
     download_calls: list[tuple[str, Path]] = []
@@ -249,7 +234,7 @@ async def test_pdb_download_accepts_mmcif_format_alias(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("pdb_download")
+    node_class = builtin_node_class("pdb_download")
     module = _adapter_module()
     download_calls: list[tuple[str, Path]] = []
 
@@ -279,11 +264,11 @@ async def test_pdb_download_accepts_mmcif_format_alias(
 
 
 @pytest.mark.asyncio
-async def test_pdb_retrieve_accepts_singular_pdb_id_alias(
+async def test_pdb_retrieve_takes_an_id_in_small_letters(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("pdb_retrieve")
+    node_class = builtin_node_class("pdb_retrieve")
     module = _adapter_module()
     download_calls: list[tuple[str, Path]] = []
 
@@ -295,7 +280,7 @@ async def test_pdb_retrieve_accepts_singular_pdb_id_alias(
     context = SimpleNamespace(node_dir=tmp_path)
 
     result = await node_class().run(
-        pdb_id="4hhb",
+        pdb_ids="4hhb",
         format="pdb",
         fetch_metadata=False,
         download_density=False,
@@ -326,7 +311,7 @@ async def test_pdb_retrieve_accepts_singular_pdb_id_alias(
 
 @pytest.mark.asyncio
 async def test_pdb_download_rejects_invalid_format() -> None:
-    node_class = _node_class("pdb_download")
+    node_class = builtin_node_class("pdb_download")
 
     with pytest.raises(ValueError, match="Unsupported PDB format"):
         await node_class().run(pdb_ids="4HHB", format="mtz")

@@ -1,0 +1,11 @@
+{
+  "cloud_missing_files": [],
+  "execution_node_ids": [
+    "reads",
+    "fastqc"
+  ],
+  "gpu_nodes": [],
+  "non_commercial_nodes": [],
+  "requires_gpu": false,
+  "reserved_node_types": []
+}

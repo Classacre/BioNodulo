@@ -170,7 +170,10 @@ class MiniasmNode(CommandNode):
                         "default": 0.08,
                         "min": 0,
                         "max": 1,
-                        "description": "Containment or overlap internal mapping threshold",
+                        "description": (
+                            "Minimal ratio of mapping length to mapping plus overhang length for a containment or overlap. "
+                            "0.08 is the Galaxy wrapper's value; miniasm's own default is 0.8"
+                        ),
                     },
                 ),
                 "max_gap_diff": (

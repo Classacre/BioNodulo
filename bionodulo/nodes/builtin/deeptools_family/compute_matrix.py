@@ -120,6 +120,13 @@ class DeepToolsComputeMatrixNode(DeepToolsCommandNode):
             and cls._mode_distance(inputs, "after_region", mode) == 0
         ):
             return "reference-point mode requires before_region or after_region to be positive"
+        bin_size = inputs.get("bin_size", 10)
+        lengths = {key: cls._mode_distance(inputs, key, mode) for key in ("before_region", "after_region")}
+        if mode == "scale-regions":
+            lengths["region_body_length"] = inputs.get("region_body_length", 1000)
+        for key, value in lengths.items():
+            if value % bin_size:
+                return f"{key} {value} is not a multiple of bin_size {bin_size}: computeMatrix needs a multiple of it"
         return True
 
     @classmethod

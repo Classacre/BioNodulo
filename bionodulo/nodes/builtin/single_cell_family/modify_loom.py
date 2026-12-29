@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script, script_folder_made
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
@@ -30,6 +32,12 @@ class ModifyLoomNode(CommandNode):
     ]
     RETURN_TYPES = ("LOOM", "DIRECTORY", "DIRECTORY")
     RETURN_NAMES = ("loomout", "layer_tsvs", "attribute_tsvs")
+    OUTPUT_NAME_BY_BASENAME = {
+        "converted.loom": "loomout",
+        "output": "layer_tsvs",
+        "attributes": "attribute_tsvs",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["python"]
     DOCUMENTATION_URL = "https://linnarssonlab.org/loompy/"
     CITATION_DOIS: list[str] = []
@@ -54,9 +62,17 @@ class ModifyLoomNode(CommandNode):
     def _file_type(cls, inputs: dict[str, Any]) -> str:
         return str(inputs.get("file_type", "ad") or "ad")
 
-    @staticmethod
-    def _script(inputs: dict[str, Any], key: str, default: str) -> str:
-        return str(inputs.get(key, default) or default)
+    @classmethod
+    def _script(cls, inputs: dict[str, Any], key: str, default: str) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            default,
+            given=inputs.get(key),
+            input_name=key,
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
+        return str(script)
 
     @classmethod
     def _import_script_body(cls, inputs: dict[str, Any]) -> str:
@@ -105,7 +121,15 @@ class ModifyLoomNode(CommandNode):
                 )
             )
         elif cls._file_type(inputs) == "ad":
-            commands.append(f"cat > modify_loom_import.py <<'PY'\n{cls._import_script_body(inputs)}\nPY\npython modify_loom_import.py")
+            # Python puts the folder of a script first on the module path, and before 3.11
+            # it ignores PYTHONSAFEPATH: the script gets a folder made for it that holds
+            # nothing else, never the step folder, where another step can write.
+            commands.append(
+                f"{script_folder_made('modify_loom_import')}"
+                "cat > \"$script_folder/modify_loom_import.py\" <<'PY' && "
+                'PYTHONSAFEPATH=1 python "$script_folder/modify_loom_import.py"\n'
+                f"{cls._import_script_body(inputs)}\nPY"
+            )
         else:
             cmd = [
                 "python",

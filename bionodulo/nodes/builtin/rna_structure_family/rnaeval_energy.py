@@ -52,7 +52,7 @@ class RNAevalEnergyNode(RNAStructureCommandNode):
     OUTPUT_FILENAMES = ("eval_stdout.txt", "energy.json")
     STDOUT_OUTPUT_INDEX = 0
     REQUIRED_EXECUTABLES = ["RNAeval"]
-    DOCUMENTATION_URL = "https://www.tbi.univie.ac.at/RNA/RNAeval.1.html"
+    DOCUMENTATION_URL = "https://www.tbi.univie.ac.at/RNA/"
     RUN_IN_NODE_OUTPUT_DIR = True
 
     @classmethod

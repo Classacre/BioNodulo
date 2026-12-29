@@ -1,0 +1,7 @@
+{
+  "anonymous": false,
+  "match": "exact",
+  "mcp_scope": "bionodulo:read",
+  "method": "POST",
+  "path": "/api/workflow/validate"
+}

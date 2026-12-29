@@ -1,0 +1,232 @@
+/* How a run shows in the chrome: the Run / Stop split button with its progress
+   bar and mode chip, the Runs button and the live-updates chip in the top bar.
+   The base split-button rules (.run-split-main, .run-split-toggle) and the
+   status island are in styles/shell.css. */
+
+.run-split-main {
+  position: relative;
+  /* Wide enough for both Run and Stop, so the controls beside it do not jump. */
+  min-width: 70px;
+}
+/* Room for the problem count on the corner (three digits and its ring, 2 px
+   clear of the label in every language), kept whether the count shows or
+   not, so the button keeps one width. */
+.run-split-button > .run-split-main {
+  padding-right: 23px;
+}
+/* Stop draws the right border that Run leaves to the seam (1 px), so its room
+   is 1 px less and Run becoming Stop moves nothing. */
+.run-split-button.is-running > .run-split-main {
+  padding-right: 22px;
+}
+/* The label is as wide as the longer of Run and Stop in this language: the
+   other word is drawn invisibly after it, so the button keeps its width. */
+.run-split-label {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+}
+.run-split-label::after {
+  content: attr(data-sizer);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+/* Only colours ease: the outline Stop gains must not animate the layout of the
+   split button and move the controls beside it. */
+.run-split-button > .btn {
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+/* The wrapper draws the keyboard ring around the whole split (shell.css), so
+   its parts draw none of their own: one ring, not two. */
+.run-split-button > .btn:focus-visible {
+  outline: none;
+}
+
+/* Stop: the same place as Run, outlined in the danger colour so a click there
+   is never mistaken for starting another run. */
+.run-split-button.is-running .run-split-main {
+  background: var(--surface);
+  color: var(--danger);
+  border: 1px solid var(--danger) !important;
+  overflow: hidden;
+}
+.run-split-button.is-running .run-split-main:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  color: var(--danger-text);
+}
+.run-split-button.is-running .run-split-toggle {
+  box-shadow: none !important;
+}
+
+/* 3 px along the bottom edge, inside the outline. */
+.run-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  overflow: hidden;
+  pointer-events: none;
+}
+.run-progress > span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+/* The plan is not known yet: a stripe moves instead of a made-up fraction. */
+.run-progress.is-indeterminate > span {
+  width: 35%;
+  animation: run-progress-sweep 1.4s ease-in-out infinite;
+}
+@keyframes run-progress-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(290%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .run-progress.is-indeterminate > span {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
+}
+
+/* How many problems stop a run: a count on the button's corner, so that it
+   coming and going does not change the button's width and move the controls
+   beside it. Its ring stays 3 px below the window's top edge (the button
+   starts 8 px down). The warning colour is the ring and a tint: the warning
+   tokens need dark text in some palettes and white in others, so the number
+   keeps the text colour on a fill close to the surface. */
+.run-blocked-mark {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warning) 22%, var(--surface));
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--warning);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* A mode that changes what Run does, between Run and the chevron. It shares
+   the split's surface, so the three parts still read as one control. */
+.run-mode-chip {
+  padding: 0 6px !important;
+  border-radius: 0 !important;
+  border-left: none !important;
+  border-right: none !important;
+  background: var(--accent);
+  border-color: var(--accent-dark);
+}
+.run-mode-chip:hover {
+  background: var(--accent-dark);
+}
+.run-split-button.is-running .run-mode-chip {
+  background: var(--surface);
+  border-color: var(--border-2);
+}
+.run-split-button.is-running .run-mode-chip:hover {
+  background: var(--surface-2);
+}
+.run-mode-chip-label {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 14px;
+  white-space: nowrap;
+}
+.run-split-button.is-running .run-mode-chip-label {
+  background: var(--surface-2);
+}
+/* Why a queue mode that is on leaves the open tab alone, under its choices in the run menu. */
+.run-split-menu-note {
+  max-width: 220px;
+  margin: 0;
+  padding: 4px 8px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.runs-button[aria-pressed="true"] {
+  background: var(--surface-2);
+  border-color: var(--accent);
+}
+.runs-button.is-waiting {
+  outline: 1px dashed var(--border-2);
+  outline-offset: -3px;
+}
+/* The count sits on the button's corner, out of its layout: the button keeps
+   one width and its label the middle, whatever the count. The side padding
+   keeps the widest count ("99+") and its ring 2 px clear of the label. */
+.topbar .runs-button {
+  position: relative;
+  padding-left: 22px;
+  padding-right: 22px;
+}
+.runs-button-badge[data-idle] {
+  visibility: hidden;
+}
+.runs-button-badge::after {
+  content: attr(data-count);
+}
+.runs-button-badge {
+  position: absolute;
+  top: -3px;
+  right: -6px;
+  box-shadow: 0 0 0 1.5px var(--surface);
+  pointer-events: none;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent-light);
+  color: var(--accent-dark);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.connection-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-2);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.connection-chip::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+.connection-chip[data-status="closed"]::before {
+  background: var(--danger);
+}

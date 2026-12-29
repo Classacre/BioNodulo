@@ -51,7 +51,6 @@ class PreseqCCurveNode(CommandNode):
         if inputs.get("verbose"):
             cmd.append("-v")
         cmd.extend(["-s", str(inputs.get("step_size", 1000))])
-        _add_if_value(cmd, "-l", inputs.get("max_read_len"))
         cmd.extend(["-o", f"{out}/complexity_curve.tsv"])
         return cmd
 
@@ -69,7 +68,17 @@ class PreseqCCurveNode(CommandNode):
                 "step_size": ("INT", {"default": 1000, "min": 100, "description": "Step size for complexity curve calculation"}),
             },
             "optional": {
-                "max_read_len": ("INT", {"default": "", "min": 1, "description": "Optional maximum read length to consider"}),
+                "max_read_len": (
+                    "INT",
+                    {
+                        "default": "",
+                        "min": 1,
+                        "description": (
+                            "Has no effect: preseq's -l only limits the joined length of paired-end reads, "
+                            "and this node counts single reads"
+                        ),
+                    },
+                ),
                 "verbose": ("BOOLEAN", {"default": False, "description": "Print verbose preseq diagnostics"}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -79,6 +88,7 @@ class PreseqLCExtrapNode(CommandNode):
     """Extrapolate sequencing-library yield curves with preseq lc_extrap."""
 
     LEGACY_NODE_ID = "preseq_lc_extrap"
+    CACHE_VERSION = "3.2.0-extrap"
     DISPLAY_NAME = "Preseq lc_extrap"
     REQUIRED_CONDA_PACKAGES = ["preseq"]
     CATEGORY = "qc"
@@ -121,9 +131,9 @@ class PreseqLCExtrapNode(CommandNode):
             cmd.append("-v")
         cmd.extend([
             "-e",
-            str(inputs.get("extrap_limit", 10000000)),
+            str(inputs.get("extrap_limit", 10_000_000_000)),
             "-s",
-            str(inputs.get("step_size", 100000)),
+            str(inputs.get("step_size", 1_000_000)),
             "-o",
             f"{out}/yield_extrapolation.tsv",
         ])
@@ -140,8 +150,21 @@ class PreseqLCExtrapNode(CommandNode):
         return {
             "required": {
                 "input_bam": ("BAM", {"description": "Coordinate-sorted BAM file"}),
-                "extrap_limit": ("INT", {"default": 10000000, "min": 1, "description": "Total reads to extrapolate to"}),
-                "step_size": ("INT", {"default": 100000, "min": 1, "description": "Step size for yield extrapolation"}),
+                "extrap_limit": (
+                    "INT",
+                    {
+                        "default": 10_000_000_000,
+                        "min": 1,
+                        "description": (
+                            "Total reads to extrapolate to; it must be more than the reads in the BAM, "
+                            "or nothing is extrapolated"
+                        ),
+                    },
+                ),
+                "step_size": (
+                    "INT",
+                    {"default": 1_000_000, "min": 1, "description": "Step size for yield extrapolation"},
+                ),
             },
             "optional": {
                 "verbose": ("BOOLEAN", {"default": False, "description": "Print verbose preseq diagnostics"}),

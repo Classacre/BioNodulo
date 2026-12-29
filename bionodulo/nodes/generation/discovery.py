@@ -19,10 +19,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from typing import Any, Iterator, Mapping
+from typing import Any, Iterator, Mapping, TypedDict
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import yaml
+
+from bionodulo.nodes._fsutil import atomic_write_bytes
+from bionodulo.nodes._strict_yaml import load_strict_yaml
 
 
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
@@ -33,18 +36,6 @@ _MAX_IUC_BLOB_BYTES = 8 * 1024 * 1024
 
 class DiscoveryError(ValueError):
     """Discovery input is malformed, unverified, or ambiguous."""
-
-
-class _UniqueSafeLoader(yaml.SafeLoader):
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[object, object]:
-        self.flatten_mapping(node)
-        value: dict[object, object] = {}
-        for key_node, value_node in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            if key in value:
-                raise DiscoveryError(f"duplicate YAML key in IUC metadata: {key!r}")
-            value[key] = self.construct_object(value_node, deep=deep)
-        return value
 
 
 def _canonical_bytes(value: object) -> bytes:
@@ -60,24 +51,11 @@ def _git_blob_object_id(content: bytes) -> str:
     return hashlib.sha1(header + content).hexdigest()  # noqa: S324 - Git SHA-1 object identity
 
 
-def _atomic_bytes(path: Path, content: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=".registry-discovery-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
-
-
 def write_discovery_summary(output: Path, summary: Mapping[str, object]) -> None:
     """Atomically publish the current combined discovery summary."""
 
     content = json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False).encode("utf-8") + b"\n"
-    _atomic_bytes(output / "summary.json", content)
+    atomic_write_bytes(output / "summary.json", content)
 
 
 def _safe_url(value: object) -> str | None:
@@ -306,8 +284,8 @@ def inventory_iuc_repository(root: Path, *, revision: str, source_url: str) -> I
                 )
                 if content is not None:
                     try:
-                        document = yaml.load(content.decode("utf-8"), Loader=_UniqueSafeLoader)
-                    except (DiscoveryError, UnicodeError, yaml.YAMLError):
+                        document = load_strict_yaml(content.decode("utf-8"))
+                    except (UnicodeError, yaml.YAMLError):
                         metadata_status = "content_invalid_metadata"
                     else:
                         name = document.get("name") if isinstance(document, Mapping) else None
@@ -387,7 +365,20 @@ def _iuc_match(url: str, inventory: IucInventory) -> tuple[IucRepository, ...]:
     return tuple(sorted(set(selected), key=lambda item: item.path))
 
 
-def discover_record(record: Mapping[str, Any], *, iuc: IucInventory | None = None) -> dict[str, object]:
+class DiscoveryRecord(TypedDict):
+    """One registry entry's audit record, written as a line of the discovery JSONL."""
+
+    schema_version: int
+    biotools_accession: str
+    biotools_uri: str
+    record_sha256: str
+    tool_types: list[str]
+    status: str
+    source_candidates: list[dict[str, object]]
+    gap_states: list[str]
+
+
+def discover_record(record: Mapping[str, Any], *, iuc: IucInventory | None = None) -> DiscoveryRecord:
     accession = record.get("biotoolsID")
     if not isinstance(accession, str) or not accession:
         raise DiscoveryError("bio.tools record has no accession")
@@ -523,7 +514,7 @@ def _verified_records(snapshot: Path, manifest: Mapping[str, Any]) -> Iterator[d
             count += 1
             yield value
     if digest.hexdigest() != expected_digest or count != expected_records:
-        raise DiscoveryError("registry snapshot digest or record count does not match its manifest")
+        raise DiscoveryError("registry snapshot SHA-256 digest or record count does not match its manifest")
 
 
 def verified_registry_accessions(snapshot: Path, manifest_path: Path) -> set[str]:
@@ -566,7 +557,7 @@ def write_iuc_inventory(inventory: IucInventory, output: Path) -> dict[str, obje
             + b"\n"
         )
     content = b"".join(lines)
-    _atomic_bytes(output, content)
+    atomic_write_bytes(output, content)
     all_descriptors = [
         item
         for repository in inventory.repositories
@@ -768,11 +759,11 @@ def discover_iuc_with_official_parser(
                         macro_relative = resolved.relative_to(stage).as_posix()
                     except ValueError as error:
                         raise DiscoveryError("official parser macro path escapes the pinned staging root") from error
-                    receipt = staged.get(macro_relative)
-                    if receipt is None or _sha256(resolved.read_bytes()) != receipt["sha256"]:
+                    macro_receipt = staged.get(macro_relative)
+                    if macro_receipt is None or _sha256(resolved.read_bytes()) != macro_receipt["sha256"]:
                         raise DiscoveryError(f"official parser used an unverified macro import: {macro_relative}")
-                    if receipt not in closure:
-                        closure.append(receipt)
+                    if macro_receipt not in closure:
+                        closure.append(macro_receipt)
                 selected_model = {
                     key: model.get(key)
                     for key in ("id", "name", "version", "profile", "inputs", "outputs", "stdio", "requirements")
@@ -833,8 +824,8 @@ def discover_iuc_with_official_parser(
 
         parser_content = b"".join(_canonical_bytes(item) + b"\n" for item in records)
         join_content = b"".join(_canonical_bytes(item) + b"\n" for item in joins)
-        _atomic_bytes(output / "galaxy-iuc-parser.jsonl", parser_content)
-        _atomic_bytes(output / "galaxy-iuc-xref-joins.jsonl", join_content)
+        atomic_write_bytes(output / "galaxy-iuc-parser.jsonl", parser_content)
+        atomic_write_bytes(output / "galaxy-iuc-xref-joins.jsonl", join_content)
         summary = {
             "schema_version": 1,
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -881,7 +872,7 @@ def discover_iuc_with_official_parser(
                 "records": len(joins),
             },
         }
-        _atomic_bytes(
+        atomic_write_bytes(
             output / "galaxy-iuc-parser-summary.json",
             json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False).encode("utf-8") + b"\n",
         )
@@ -983,6 +974,7 @@ def discover_registry(
 
 __all__ = [
     "DiscoveryError",
+    "DiscoveryRecord",
     "IucDescriptor",
     "IucInventory",
     "IucRepository",

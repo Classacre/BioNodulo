@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Optional
 
+from bionodulo.nodes.builtin.alignment_family.star_adapter import star_genome_without_paths, unfinished_star_genome
 from bionodulo.nodes.command_node import CommandNode
 
-from .adapter import path_value, validate_int
+from .adapter import CELL_RANGER_ANNOTATION_FILES, CELL_RANGER_REFERENCE_FILES, path_value, validate_int
 
 
 class CellRangerMkrefNode(CommandNode):
@@ -29,6 +31,8 @@ class CellRangerMkrefNode(CommandNode):
     DOCUMENTATION_URL = "https://www.10xgenomics.com/support/software/cell-ranger/9.0/analysis/inputs/cr-3p-references"
     RELEASE_NOTES_URL = "https://www.10xgenomics.com/support/software/cell-ranger/9.0/release-notes"
     UPSTREAM_SOURCE = "lib/rust/cr_wrap/src/mkref.rs; lib/rust/cr_wrap/src/mrp_args.rs"
+    TOOL_VERSION_COMMAND = ("cellranger", "--version")
+    TOOL_VERSION_PATTERN = r"^cellranger (\S+)"
     PACKAGE_CONSTRAINT = "external Cell Ranger 9.0.1 binary; unavailable from conda-forge and Bioconda"
     DISTRIBUTION = "Restricted 10x Genomics source/binary distribution; worker provisioning is external."
     ENVIRONMENT = {
@@ -116,16 +120,52 @@ class CellRangerMkrefNode(CommandNode):
         return command
 
     @classmethod
-    def reference_cache_id(cls, inputs: dict[str, Any]) -> Optional[str]:
-        from bionodulo.execution import reference_cache as reference_cache
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Verify before the shared cache is written, not after run() returns.
 
+        ``mkref`` writes reference.json last (build_gex_reference in
+        lib/python/cellranger/reference_builder.py), after the STAR genome.
+        """
+        if not outputs:
+            return
+        reference = Path(outputs[0])
+
+        def _written(name: str) -> bool:
+            return (reference / name).is_file() and (reference / name).stat().st_size > 0
+
+        unfinished = [name for name in CELL_RANGER_REFERENCE_FILES if not _written(name)]
+        if not any(_written(name) for name in CELL_RANGER_ANNOTATION_FILES):
+            unfinished.append(" or ".join(CELL_RANGER_ANNOTATION_FILES))
+        if unfinished:
+            raise RuntimeError(f"Cell Ranger reference is incomplete; missing or empty: {', '.join(unfinished)}")
+        try:
+            json.loads((reference / "reference.json").read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise RuntimeError(f"Cell Ranger reference is incomplete; reference.json is cut off: {exc}") from exc
+        unfinished_genome = unfinished_star_genome(reference / "star")
+        if unfinished_genome is not None:
+            raise RuntimeError(f"Cell Ranger reference is incomplete; its STAR genome: {unfinished_genome}")
+
+    @classmethod
+    def SHARED_CHANGES(cls, inputs: dict[str, Any], node_out: Path) -> dict[str, bytes | None]:
+        star = f"{inputs.get('genome_name', 'custom_ref')}/star"
+        return {f"{star}/{name}": text for name, text in star_genome_without_paths(node_out / star).items()}
+
+    @classmethod
+    def reference_cache_id(cls, inputs: dict[str, Any], tool_version: Optional[str]) -> Optional[str]:
+        from bionodulo.execution import reference_cache
+
+        fasta, gtf = path_value(inputs.get("fasta")), path_value(inputs.get("gtf"))
         return reference_cache.compute_ref_id(
             "cellranger",
-            [
-                reference_cache.file_identity(inputs.get("fasta", "")),
-                reference_cache.file_identity(inputs.get("gtf", "")),
-                str(inputs.get("genome_name", "custom_ref")),
-                str(inputs.get("ref_version", "") or ""),
-                f"cellranger-{cls.VERSION}",
-            ],
+            files=[fasta, gtf],
+            tool_version=tool_version,
+            settings={
+                "genome_name": inputs.get("genome_name", "custom_ref"),
+                "ref_version": str(inputs.get("ref_version", "") or "").strip(),
+                # mkref leaves out part of the suffix array until it fits in this memory.
+                "memory": inputs.get("memory", 16),
+                # The reference names the two files it was made from in its reference.json.
+                "file_names": [Path(fasta).name, Path(gtf).name],
+            },
         )

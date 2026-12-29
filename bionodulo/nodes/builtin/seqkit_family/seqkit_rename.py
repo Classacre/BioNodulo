@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.paths import step_path_refusal
+
 from .adapter import SeqkitBase
 
 
@@ -39,15 +41,31 @@ class SeqkitRenameNode(SeqkitBase):
             },
             "optional": {
                 "by_name": ('BOOLEAN', {'description': 'check duplication by full name instead of just id', 'default': False}),
-                "force": ('BOOLEAN', {'description': 'overwrite output directory', 'default': False}),
-                "multiple_outfiles": ('BOOLEAN', {'description': 'write results into separated files for multiple input files', 'default': False}),
-                "out_dir": ('STRING', {'description': 'output directory', 'default': 'renamed'}),
+                "force": ('BOOLEAN', {'description': 'overwrite output directory. No effect: seqkit reads it only with multiple_outfiles.', 'default': False}),
+                "multiple_outfiles": ('BOOLEAN', {'description': 'write results into separated files for multiple input files. No effect: the node takes one file, so there is nothing to split.', 'default': False}),
+                "out_dir": ('STRING', {'description': 'output directory. No effect: seqkit reads it only with multiple_outfiles.', 'default': 'renamed'}),
                 "rename_1st_rec": ('BOOLEAN', {'description': 'rename the first record as well', 'default': False}),
                 "separator": ('STRING', {'description': 'separator between original ID/name and the counter', 'default': '_'}),
-                "start_num": ('INT', {'description': 'starting count number for *duplicated* IDs/names, should be greater than zero (default 2)', 'default': ''}),
+                "start_num": ('INT', {'description': 'starting count number for *duplicated* IDs/names, should be greater than zero', 'default': 2}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        # The help says seqkit writes a file or folder here: a name inside the step's
+        # own folder, never the folder itself.
+        for name in ('out_dir',):
+            value = inputs.get(name)
+            if value in (None, ""):
+                continue
+            refusal = step_path_refusal(name, str(value))
+            if refusal is not None:
+                return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -58,7 +76,7 @@ class SeqkitRenameNode(SeqkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('sequence',):
+                if name in ('sequence', 'multiple_outfiles'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):

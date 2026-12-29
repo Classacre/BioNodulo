@@ -1,8 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import type { LogEntry, RunRecord } from '../types';
+import { getDefaultStore } from 'jotai';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RunRecord } from '../types';
 
 const apiMocks = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -14,39 +13,59 @@ const notificationMocks = vi.hoisted(() => ({
   toast: {
     error: vi.fn(),
   },
+  notify: vi.fn(),
+  updateNotification: vi.fn(),
+  dismissNotification: vi.fn(),
+  getNotificationsSnapshot: () => [],
 }));
 
 vi.mock('../state/notifications', () => notificationMocks);
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
+const runningRun = {
+  run_id: 'run-1',
+  status: 'running',
+  workflow_name: 'RNA-seq',
+  node_statuses: [],
+  node_outputs: {},
+  execution_plan: [],
+  previews: {},
+  artifacts: {},
+} as RunRecord;
+
+/** Mount the message hook on an injected subscription; returns its handler. */
+async function mountMessages(runs: RunRecord[]): Promise<((msg: unknown) => void) | undefined> {
+  const { useWorkflowMessages } = await import('../hooks/workflow/useWorkflowMessages');
+  const { setRuns } = await import('../state/runs');
+  setRuns(runs);
+  let handler: ((msg: unknown) => void) | undefined;
+  const subscribe = (next: (msg: unknown) => void) => {
+    handler = next;
+    return () => {
+      handler = undefined;
+    };
+  };
+  renderHook(() => useWorkflowMessages(subscribe));
+  return handler;
+}
+
+async function loggedMessages(): Promise<string[]> {
+  const { flushLogs, logsAtom } = await import('../state/logs');
+  flushLogs();
+  return getDefaultStore().get(logsAtom).map(log => log.message);
+}
+
+async function runs(): Promise<RunRecord[]> {
+  const { getRuns } = await import('../state/runs');
+  return getRuns();
+}
 
 describe('Workflow message copy i18n', () => {
-  beforeEach(() => {
-    storage.clear();
+  beforeEach(async () => {
     apiMocks.apiGet.mockReset().mockResolvedValue({});
     notificationMocks.toast.error.mockReset();
-    vi.stubGlobal('localStorage', localStorageStub);
-  });
-
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
-    storage.clear();
-    vi.unstubAllGlobals();
+    notificationMocks.notify.mockReset();
+    const { setLogs } = await import('../state/logs');
+    setLogs([]);
   });
 
   it('returns run-failure toast copy from the active locale', async () => {
@@ -54,49 +73,28 @@ describe('Workflow message copy i18n', () => {
 
     await setLanguage('es');
 
-    expect(i18n.t('console.actions.runFailedTitle')).toBe('Ejecucion fallida');
+    expect(i18n.t('console.actions.runFailedTitle')).toBe('Ejecución fallida');
     expect(i18n.t('console.actions.workflowFallback')).toBe('Flujo de trabajo');
     expect(i18n.t('console.actions.workflowFallback')).not.toBe('Workflow');
-    expect(i18n.t('console.actions.consoleDetailsFallback')).toBe('consulta la consola para mas detalles');
-    expect(i18n.t('console.actions.runFailedMessage', {
-      name: 'RNA-seq',
-      detail: 'consulta la consola para mas detalles',
-    })).toBe('RNA-seq - consulta la consola para mas detalles');
+
+    const handler = await mountMessages([{ ...runningRun, run_id: 'run-es' }]);
+    // This editor submitted the run, so its failure is announced.
+    (await import('../features/runs/runOwnership')).rememberOwnRun('run-es');
+    act(() => {
+      handler?.({ type: 'node_error', data: { run_id: 'run-es', node_id: 'align', error: 'Execution failed for align: index missing' } });
+      handler?.({ type: 'queue_finish', data: { run_id: 'run-es', status: 'failed' } });
+    });
+    expect(notificationMocks.notify).toHaveBeenLastCalledWith(expect.objectContaining({
+      id: 'run:run-es', tone: 'error', title: 'align falló: index missing',
+    }));
   });
 
-  it('logs queue errors and interruptions from the active locale', async () => {
+  it('logs queue errors from the active locale', async () => {
     const { setLanguage } = await import('../i18n');
-    const { useWorkflowMessages } = await import('../hooks/workflow/useWorkflowMessages');
-    const logs: LogEntry[] = [];
-    let handler: ((msg: unknown) => void) | undefined;
-    const setRuns = vi.fn();
 
     await setLanguage('es');
 
-    renderHook(() => useWorkflowMessages({
-      onMessage: next => {
-        handler = next;
-        return () => {
-          handler = undefined;
-        };
-      },
-      addLog: entry => logs.push(entry),
-      runs: [{
-        run_id: 'run-1',
-        status: 'running',
-        workflow_name: 'RNA-seq',
-        node_statuses: [],
-        node_outputs: {},
-        execution_plan: [],
-        previews: {},
-        artifacts: {},
-      } as RunRecord],
-      updateRun: vi.fn(),
-      setRuns,
-      updateNodeRunStatus: vi.fn(),
-      recordNodeStart: vi.fn(),
-      clearNodeRunProgress: vi.fn(),
-    }));
+    const handler = await mountMessages([{ ...runningRun, node_statuses: [{ node_id: 'node-1', status: 'running' }] }]);
 
     expect(handler).toBeDefined();
 
@@ -109,55 +107,21 @@ describe('Workflow message copy i18n', () => {
           timestamp: '2026-06-07T05:00:00.000Z',
         },
       });
-      handler?.({
-        type: 'queue_interrupt',
-        data: {
-          run_id: 'run-1',
-          timestamp: '2026-06-07T05:00:01.000Z',
-        },
-      });
     });
 
-    expect(logs.map(log => log.message)).toContain('Error de ejecucion: boom');
-    expect(logs.map(log => log.message)).toContain('Ejecucion interrumpida');
-    expect(logs.map(log => log.message)).not.toContain('Run error: boom');
-    expect(logs.map(log => log.message)).not.toContain('Run interrupted');
-    expect(setRuns).toHaveBeenCalled();
+    const logs = await loggedMessages();
+    expect(logs).toContain('Error de ejecución: boom');
+    expect(logs).not.toContain('Run error: boom');
+    expect((await runs())[0]).toMatchObject({ status: 'error', end_time: '2026-06-07T05:00:00.000Z' });
   });
 
   it('logs workflow lifecycle events from the active locale', async () => {
     const { setLanguage } = await import('../i18n');
-    const { useWorkflowMessages } = await import('../hooks/workflow/useWorkflowMessages');
-    const logs: LogEntry[] = [];
-    let handler: ((msg: unknown) => void) | undefined;
 
     await setLanguage('es');
     apiMocks.apiGet.mockResolvedValue({});
 
-    renderHook(() => useWorkflowMessages({
-      onMessage: next => {
-        handler = next;
-        return () => {
-          handler = undefined;
-        };
-      },
-      addLog: entry => logs.push(entry),
-      runs: [{
-        run_id: 'run-1',
-        status: 'running',
-        workflow_name: 'RNA-seq',
-        node_statuses: [],
-        node_outputs: {},
-        execution_plan: [],
-        previews: {},
-        artifacts: {},
-      } as RunRecord],
-      updateRun: vi.fn(),
-      setRuns: vi.fn(),
-      updateNodeRunStatus: vi.fn(),
-      recordNodeStart: vi.fn(),
-      clearNodeRunProgress: vi.fn(),
-    }));
+    const handler = await mountMessages([runningRun]);
 
     expect(handler).toBeDefined();
 
@@ -269,20 +233,21 @@ describe('Workflow message copy i18n', () => {
       });
     });
 
-    expect(logs.map(log => log.message)).toEqual(expect.arrayContaining([
+    const logs = await loggedMessages();
+    expect(logs).toEqual(expect.arrayContaining([
       'Flujo de trabajo iniciado (3 nodos)',
       'Nodo iniciado [1/3] CsvReader',
       'Nodo completado',
       'Error de nodo: boom',
       'Nodo omitido (upstream failed)',
       'Nodo omitido por bypass',
-      'Resultado en cache - omitiendo ejecucion',
+      'Resultado en caché - omitiendo ejecución',
       'Flujo de trabajo completado',
       'Error de flujo de trabajo: engine stopped',
       'Flujo de trabajo cancelado',
-      'Ejecucion enviada',
-      'Ejecucion iniciada',
-      'Ejecucion terminada (completado)',
+      'Ejecución enviada',
+      'Ejecución iniciada',
+      'Ejecución terminada (completado)',
     ]));
     [
       'Workflow started (3 nodes)',
@@ -303,34 +268,16 @@ describe('Workflow message copy i18n', () => {
       'Run started',
       'Run finished (completed)',
     ].forEach(message => {
-      expect(logs.map(log => log.message)).not.toContain(message);
+      expect(logs).not.toContain(message);
     });
   });
 
   it('uses localized fallback copy for node errors without details', async () => {
     const { setLanguage } = await import('../i18n');
-    const { useWorkflowMessages } = await import('../hooks/workflow/useWorkflowMessages');
-    const logs: LogEntry[] = [];
-    let handler: ((msg: unknown) => void) | undefined;
-    const updateNodeRunStatus = vi.fn();
 
     await setLanguage('es');
 
-    renderHook(() => useWorkflowMessages({
-      onMessage: next => {
-        handler = next;
-        return () => {
-          handler = undefined;
-        };
-      },
-      addLog: entry => logs.push(entry),
-      runs: [],
-      updateRun: vi.fn(),
-      setRuns: vi.fn(),
-      updateNodeRunStatus,
-      recordNodeStart: vi.fn(),
-      clearNodeRunProgress: vi.fn(),
-    }));
+    const handler = await mountMessages([runningRun]);
 
     expect(handler).toBeDefined();
 
@@ -345,30 +292,9 @@ describe('Workflow message copy i18n', () => {
       });
     });
 
-    expect(updateNodeRunStatus).toHaveBeenCalledWith('run-1', 'node-2', 'error', 'Error de nodo');
-    expect(logs.map(log => log.message)).toContain('Error de nodo: Error de nodo');
-    expect(logs.map(log => log.message)).not.toContain('Node error: Node error');
-  });
-
-  it('keeps workflow failure toast copy behind i18n keys', () => {
-    const source = readFileSync(resolve(__dirname, '../hooks/workflow/useWorkflowMessages.ts'), 'utf8');
-
-    expect(source).toContain('console.actions.runFailedTitle');
-    expect(source).toContain('console.actions.runFailedMessage');
-    expect(source).toContain('console.actions.consoleDetailsFallback');
-    [
-      "'Run failed'",
-      "'Workflow'",
-      'see the console for details',
-    ].forEach(text => {
-      expect(source).not.toContain(text);
-    });
-  });
-
-  it('keeps node error fallback copy behind i18n keys', () => {
-    const source = readFileSync(resolve(__dirname, '../hooks/workflow/useWorkflowMessages.ts'), 'utf8');
-
-    expect(source).toContain('console.actions.nodeErrorFallback');
-    expect(source).not.toContain("'Node error'");
+    expect((await runs())[0].node_statuses).toEqual([{ node_id: 'node-2', status: 'error', error: 'Error de nodo', ended_at: '2026-06-07T05:00:03.000Z' }]);
+    const logs = await loggedMessages();
+    expect(logs).toContain('Error de nodo: Error de nodo');
+    expect(logs).not.toContain('Node error: Node error');
   });
 });

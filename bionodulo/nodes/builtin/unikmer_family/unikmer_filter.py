@@ -24,8 +24,9 @@ class UnikmerFilterNode(UnikmerBase):
     SEARCH_ALIASES = ['unikmer', 'filter']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('unikmer_filter.out',)
+    OUTPUT_FILENAMES = ('unikmer_filter.unik',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '0.20.0-unik'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/unikmer/'
     REQUIRED_EXECUTABLES = ['unikmer']
     REQUIRED_CONDA_PACKAGES = ['unikmer']
@@ -34,7 +35,7 @@ class UnikmerFilterNode(UnikmerBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input k-mer file (.unik) or FASTA/Q file'}),
+                'input': ("FILE", {"description": 'Input k-mer file (.unik)'}),
 
             },
             "optional": {

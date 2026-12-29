@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import helper_script
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
@@ -12,6 +14,7 @@ class B2BToolsSingleSequenceNode(CommandNode):
     NODE_ID = "b2btools_single_sequence"
     DISPLAY_NAME = "b2bTools: Biophysical predictors for single sequences"
     REQUIRED_CONDA_PACKAGES = ["b2btools"]
+    ENVIRONMENT = {"type": "pixi", "name": "b2btools"}
     CATEGORY = "proteomics"
     DESCRIPTION = "Predict protein biophysical properties from amino-acid FASTA sequences."
     SEARCH_ALIASES = [
@@ -67,6 +70,14 @@ class B2BToolsSingleSequenceNode(CommandNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        script = helper_script(
+            cls.NODE_ID,
+            "script.py",
+            given=inputs.get("script_path"),
+            input_name="script_path",
+            output=inputs.get("output"),
+            error=NodeConfigError,
+        )
         cmd = [
             "mkdir",
             "-p",
@@ -74,7 +85,7 @@ class B2BToolsSingleSequenceNode(CommandNode):
             cls._plots_dir(inputs),
             "&&",
             "python",
-            str(inputs.get("script_path", "script.py") or "script.py"),
+            str(script),
             "--file",
             str(inputs.get("input", "")),
             "--output",
@@ -124,10 +135,23 @@ class B2BToolsSingleSequenceNode(CommandNode):
                 "agmata": ("BOOLEAN", {"default": True, "description": "Predict beta-aggregation-prone regions"}),
                 "plot": ("BOOLEAN", {"default": False, "description": "Plot predicted values for each sequence"}),
                 "plot_all": ("BOOLEAN", {"default": False, "description": "Plot all sequences together for each predicted value"}),
-                "highlight": ("BOOLEAN", {"default": False, "description": "Highlight known biophysical regions on plots"}),
+                "highlight": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Has no effect: the 3.0.5 script always draws the known regions on its plots",
+                    },
+                ),
                 "script_path": (
                     "FILE",
-                    {"default": "script.py", "advanced": True, "description": "Path to the Galaxy b2bTools helper script"},
+                    {
+                        "default": "script.py",
+                        "advanced": True,
+                        "description": (
+                            "Path to the Galaxy b2bTools helper script of wrapper 3.0.5+galaxy0 "
+                            "(tools-iuc commit 8eb66da1); newer scripts do not accept --dynamine"
+                        ),
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},

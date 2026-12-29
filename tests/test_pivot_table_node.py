@@ -8,14 +8,7 @@ from typing import Any
 import pytest
 
 from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
+from tests.support.builtin_registry import builtin_node_class
 
 
 def _context(tmp_path: Path, name: str) -> SimpleNamespace:
@@ -36,10 +29,8 @@ def _read_table(path: str | Path, delimiter: str = "\t") -> list[dict[str, str]]
         return list(csv.DictReader(fh, delimiter=delimiter))
 
 
-def test_pivot_table_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_pivot_table_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["pivot_table"]["display_name"] == "Pivot Table"
     assert info["pivot_table"]["category"] == "data_transform"
@@ -50,10 +41,8 @@ def test_pivot_table_is_registered_for_frontend_discovery() -> None:
     assert output_type[1]["options"] == ["AUTO", "CSV", "TSV"]
 
 
-def test_reshape_table_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_reshape_table_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["reshape_table"]
     assert node_info["display_name"] == "Reshape Table"
@@ -90,7 +79,7 @@ async def test_pivot_wide_reshapes_long_tsv_with_fill_value(tmp_path: Path) -> N
         {"gene": "TP53", "sample": "S1", "count": "3"},
     ])
 
-    result = await _node_class("pivot_table")().run(
+    result = await builtin_node_class("pivot_table")().run(
         table=str(table),
         operation="pivot_wide",
         index_column="gene",
@@ -112,7 +101,7 @@ async def test_pivot_wide_reshapes_long_tsv_with_fill_value(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
-async def test_pivot_table_accepts_spec_api_with_multiple_index_columns(tmp_path: Path) -> None:
+async def test_pivot_table_takes_several_index_columns(tmp_path: Path) -> None:
     table = tmp_path / "expression.tsv"
     _write_table(table, [
         {"gene": "BRCA1", "condition": "case", "sample": "S1", "count": "10"},
@@ -120,12 +109,12 @@ async def test_pivot_table_accepts_spec_api_with_multiple_index_columns(tmp_path
         {"gene": "BRCA1", "condition": "control", "sample": "S1", "count": "3"},
     ])
 
-    result = await _node_class("pivot_table")().run(
+    result = await builtin_node_class("pivot_table")().run(
         table=str(table),
         operation="pivot_wide",
-        index_columns="gene,condition",
-        columns_column="sample",
-        values_column="count",
+        index_column="gene,condition",
+        names_from="sample",
+        values_from="count",
         fill_value="0",
         output_type="TSV",
         context=_context(tmp_path, "pivot-spec-api"),
@@ -147,12 +136,12 @@ async def test_melt_long_reshapes_wide_tsv_to_long_rows(tmp_path: Path) -> None:
         {"gene": "TP53", "S1": "3", "S2": "8"},
     ])
 
-    result = await _node_class("pivot_table")().run(
+    result = await builtin_node_class("pivot_table")().run(
         table=str(table),
         operation="melt_long",
         id_columns="gene",
         value_columns="S1,S2",
-        variable_name="sample",
+        var_name="sample",
         value_name="count",
         output_type="TSV",
         context=_context(tmp_path, "melt-long"),
@@ -179,7 +168,7 @@ async def test_pivot_table_agg_sums_duplicate_long_values(tmp_path: Path) -> Non
         {"gene": "BRCA1", "sample": "S2", "count": "5"},
     ])
 
-    result = await _node_class("pivot_table")().run(
+    result = await builtin_node_class("pivot_table")().run(
         table=str(table),
         operation="pivot_table_agg",
         index_column="gene",
@@ -223,7 +212,7 @@ async def test_pivot_table_agg_supports_planned_functions(
         {"gene": "BRCA1", "sample": "S2", "count": "5"},
     ])
 
-    result = await _node_class("pivot_table")().run(
+    result = await builtin_node_class("pivot_table")().run(
         table=str(table),
         operation="pivot_table_agg",
         index_column="gene",
@@ -250,7 +239,7 @@ async def test_pivot_table_auto_output_type_preserves_csv_input_format(tmp_path:
         {"gene": "TP53", "sample": "S1", "count": "3"},
     ], delimiter=",")
 
-    result = await _node_class("pivot_table")().run(
+    result = await builtin_node_class("pivot_table")().run(
         table=str(table),
         operation="pivot_wide",
         index_column="gene",
@@ -278,7 +267,7 @@ async def test_reshape_table_long_direction_melts_wide_tsv(tmp_path: Path) -> No
         {"gene": "TP53", "S1": "3", "S2": "8"},
     ])
 
-    result = await _node_class("reshape_table")().run(
+    result = await builtin_node_class("reshape_table")().run(
         table=str(table),
         direction="long",
         id_vars="gene",
@@ -311,7 +300,7 @@ async def test_reshape_table_wide_direction_pivots_long_tsv(tmp_path: Path) -> N
         {"gene": "TP53", "sample": "S1", "count": "3"},
     ])
 
-    result = await _node_class("reshape_table")().run(
+    result = await builtin_node_class("reshape_table")().run(
         table=str(table),
         direction="wide",
         id_vars="gene",
@@ -339,9 +328,38 @@ async def test_reshape_table_rejects_unknown_direction(tmp_path: Path) -> None:
     _write_table(table, [{"gene": "BRCA1", "S1": "10"}])
 
     with pytest.raises(ValueError, match="Unsupported reshape direction: sideways"):
-        await _node_class("reshape_table")().run(
+        await builtin_node_class("reshape_table")().run(
             table=str(table),
             direction="sideways",
             id_vars="gene",
             context=_context(tmp_path, "reshape-invalid"),
+        )
+
+
+@pytest.mark.asyncio
+async def test_melt_long_names_the_variable_column_from_var_name(tmp_path: Path) -> None:
+    table = tmp_path / "wide.tsv"
+    _write_table(table, [{"id": "a", "x": "1", "y": "2"}])
+    node = builtin_node_class("pivot_table")
+
+    result = await node().run(
+        table=str(table), operation="melt_long", id_columns="id", var_name="gene",
+        context=_context(tmp_path, "var-name"),
+    )
+    assert list(_read_table(result[0])[0]) == ["id", "gene", "value"]
+    result = await node().run(
+        table=str(table), operation="melt_long", id_columns="id", var_name="",
+        context=_context(tmp_path, "no-name"),
+    )
+    assert list(_read_table(result[0])[0]) == ["id", "variable", "value"]
+
+
+@pytest.mark.asyncio
+async def test_reshape_table_long_without_id_vars_names_its_own_input(tmp_path: Path) -> None:
+    table = tmp_path / "wide.tsv"
+    _write_table(table, [{"id": "a", "x": "1"}])
+
+    with pytest.raises(ValueError, match="id_vars is required when direction is long"):
+        await builtin_node_class("reshape_table")().run(
+            table=str(table), direction="long", id_vars="", context=_context(tmp_path, "no-id")
         )

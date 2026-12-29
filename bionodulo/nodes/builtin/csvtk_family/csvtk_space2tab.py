@@ -34,7 +34,7 @@ class CsvtkSpace2tabNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char. Quotes are taken for text, so a blank between two of them divides the columns too."}),
 
             },
             "optional": {
@@ -43,10 +43,11 @@ class CsvtkSpace2tabNode(CsvtkBase):
                     {
                         "default": "tab",
                         "options": ["tab", "comma"],
-                        "description": "Input delimiter",
+                        "description": "Input delimiter. No effect: every line is split at spaces and tabs, and the output has tabs.",
                     },
                 ),
-                "buffer_size": ('STRING', {'description': 'size of buffer, supported unit: K, M, G. You need increase the value when "bufio.Scanner: token too long" error reported (default "1G")', 'default': ''}),
+                "buffer_size": ('STRING', {'description': 'size of buffer, supported unit: K, M, G. You need increase the value when "bufio.Scanner: token too long" error reported', 'default': '1G'}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one no line starts with, such as $, to keep the lines that start with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -81,3 +82,5 @@ class CsvtkSpace2tabNode(CsvtkBase):
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('table', "")))
         return command
+
+    HANDS_ON_CELLS = False

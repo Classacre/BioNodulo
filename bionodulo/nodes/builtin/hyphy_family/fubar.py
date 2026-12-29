@@ -5,8 +5,8 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode
-from .b_still import HyPhyBStillNode
+from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode
+from .b_still import HyPhyBStillNode, mcmc_settings_error
 
 class HyPhyFUBARNode(ToolsIUCCommandContract):
     """Detect pervasive site-level selection with HyPhy FUBAR."""
@@ -58,7 +58,7 @@ class HyPhyFUBARNode(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         input_name = cls._input_name(inputs)
-        commands: list[str] = []
+        commands: list[str] = [HYPHY_LIBRARY]
         if str(inputs.get("input_nhx", "")).strip():
             commands.append(_shell_join(["ln", "-s", str(inputs.get("input_nhx", "")), "input.nhx"]))
         commands.append(_shell_join(["ln", "-s", str(inputs.get("input_file", "")), input_name]))
@@ -66,7 +66,6 @@ class HyPhyFUBARNode(ToolsIUCCommandContract):
 
         method = str(inputs.get("method", "Variational-Bayes") or "Variational-Bayes")
         cmd = [
-            "hyphy",
             "fubar",
             "--alignment",
             f"./{input_name}",
@@ -81,11 +80,11 @@ class HyPhyFUBARNode(ToolsIUCCommandContract):
                 method,
             ]
         )
+        if method == "Metropolis-Hastings":
+            cmd.extend(["--chains", str(inputs.get("chains", 5))])
         if method != "Variational-Bayes":
             cmd.extend(
                 [
-                    "--chains",
-                    str(inputs.get("chains", 5)),
                     "--chain-length",
                     str(inputs.get("chain_length", 2000000)),
                     "--burn-in",
@@ -108,7 +107,7 @@ class HyPhyFUBARNode(ToolsIUCCommandContract):
                 f"{out}/fubar_stdout.md",
             ]
         )
-        commands.append(_shell_join(cmd))
+        commands.append(f"{HYPHY} {_shell_join(cmd)}")
         return " && ".join(commands)
 
     @classmethod
@@ -153,15 +152,9 @@ class HyPhyFUBARNode(ToolsIUCCommandContract):
         if kill_zero_lengths not in cls.KILL_ZERO_LENGTHS:
             return f"Unsupported HyPhy-FUBAR zero-length branch handling: {kill_zero_lengths}"
         if method != "Variational-Bayes":
-            for key, default, label, low, high in [
-                ("chains", 5, "chains", 2, 20),
-                ("chain_length", 2000000, "chain length", 500000, 50000000),
-                ("burn_in", 1000000, "burn-in samples", 100000, 1900000),
-                ("samples", 100, "samples per chain", 50, 1000000),
-            ]:
-                message = cls._validate_int_range(inputs.get(key, default), label, low, high)
-                if message:
-                    return message
+            message = mcmc_settings_error("HyPhy-FUBAR", inputs)
+            if message:
+                return message
         return True
 
     @classmethod
@@ -214,7 +207,13 @@ class HyPhyFUBARNode(ToolsIUCCommandContract):
                 ),
                 "chains": (
                     "INT",
-                    {"default": 5, "min": 2, "max": 20, "description": "Number of MCMC chains", "advanced": True},
+                    {
+                        "default": 5,
+                        "min": 2,
+                        "max": 20,
+                        "description": "Number of MCMC chains for Metropolis-Hastings (Collapsed-Gibbs runs one)",
+                        "advanced": True,
+                    },
                 ),
                 "chain_length": (
                     "INT",
@@ -230,9 +229,9 @@ class HyPhyFUBARNode(ToolsIUCCommandContract):
                     "INT",
                     {
                         "default": 1000000,
-                        "min": 100000,
-                        "max": 1900000,
-                        "description": "Samples to use for burn-in",
+                        "min": 25000,
+                        "max": 47500000,
+                        "description": "Chain steps discarded as burn-in: 5 to 95 percent of chain_length",
                         "advanced": True,
                     },
                 ),
@@ -242,7 +241,7 @@ class HyPhyFUBARNode(ToolsIUCCommandContract):
                         "default": 100,
                         "min": 50,
                         "max": 1000000,
-                        "description": "Samples to draw from each chain",
+                        "description": "Samples to draw from each chain, at most chain_length minus burn_in",
                         "advanced": True,
                     },
                 ),

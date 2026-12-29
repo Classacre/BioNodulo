@@ -17,6 +17,7 @@ from bionodulo.nodes.builtin.rna_seq_family.salmon import (
     SalmonIndexNode,
     SalmonQuantNode,
 )
+from tests.support.paths import posix, posix_command
 
 
 def _fake_context(tmp_path: Path, materialize: Callable[[list[str] | str, dict[str, Any]], None]):
@@ -582,7 +583,7 @@ def test_featurecounts_uses_threads_and_enforces_documented_constraints(tmp_path
         "R": True,
     }
     assert FeatureCountsNode.VALIDATE_INPUTS(inputs) is True
-    command = FeatureCountsNode.render_command({**inputs, "output": str(tmp_path / "featurecounts")})
+    command = posix_command(FeatureCountsNode.render_command({**inputs, "output": str(tmp_path / "featurecounts")}))
     assert "-T 6" in command
     assert "${GALAXY_SLOTS:-2}" not in command
     assert "-p --countReadPairs" in command
@@ -590,8 +591,8 @@ def test_featurecounts_uses_threads_and_enforces_documented_constraints(tmp_path
     assert "-O --fraction" in command
     assert "--byReadGroup" in command
     assert "cut -f 1,7- body.txt" in command
-    assert f"-R BAM --Rpath {tmp_path / 'featurecounts'}" in command
-    assert f"{tmp_path / 'featurecounts' / 'reads.bam.featureCounts.bam'}" in command
+    assert posix(f"-R BAM --Rpath {tmp_path / 'featurecounts'}") in command
+    assert posix(f"{tmp_path / 'featurecounts' / 'reads.bam.featureCounts.bam'}") in command
     assert "*.featureCounts.bam" not in command
     assert "fraction requires" in str(FeatureCountsNode.VALIDATE_INPUTS({**inputs, "multifeat": ""}))
     assert "requires only_both_ends" in str(FeatureCountsNode.VALIDATE_INPUTS({**inputs, "only_both_ends": False}))
@@ -723,8 +724,8 @@ async def test_featurecounts_fake_execution_maps_every_optional_output_combinati
     )
     expected = {name: str(path) for name, path in FeatureCountsNode.MAP_PLANNED_OUTPUTS(planned).items()}
     assert result == {"outputs": expected}
-    assert expected["counts"].endswith("/counts.tsv")
-    assert expected["summary"].endswith("/summary.tsv")
+    assert posix(expected["counts"]).endswith("/counts.tsv")
+    assert posix(expected["summary"]).endswith("/summary.tsv")
     assert ("feature_lengths" in expected) is include_feature_lengths
     assert ("annotated_bam" in expected) is annotate_bam
     assert ("junction_counts" in expected) is count_junctions

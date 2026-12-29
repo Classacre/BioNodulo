@@ -1,7 +1,12 @@
+import { OMITTED_URL_MARKS } from '@bionodulo/contract';
 import { redactSecrets } from '../utils/redaction';
+import { redactInlineSecrets } from '../utils/secretText';
+
+const [PARTS_OMITTED, URL_OMITTED] = OMITTED_URL_MARKS;
 
 /** Context contains the draft, never run download URLs or upload responses.
- * Also strip credentials/query signatures from URLs a user pasted into nodes. */
+ * A value under a secret's name and a credential inside any other value are masked; an http address keeps only its
+ * host and path. */
 export function contextDraft(value: unknown): unknown {
   const clean = (item: unknown): unknown => {
     if (typeof item === 'string')
@@ -13,9 +18,9 @@ export function contextDraft(value: unknown): unknown {
           url.password = '';
           url.search = '';
           url.hash = '';
-          return privateParts ? `${url.href} [URL credentials/query omitted]` : text;
+          return privateParts ? `${url.href} ${PARTS_OMITTED}` : text;
         } catch {
-          return '[invalid URL omitted]';
+          return URL_OMITTED;
         }
       });
     if (Array.isArray(item)) return item.map(clean);
@@ -23,5 +28,5 @@ export function contextDraft(value: unknown): unknown {
       return Object.fromEntries(Object.entries(item).map(([key, value]) => [key, clean(value)]));
     return item;
   };
-  return clean(redactSecrets(value));
+  return clean(redactInlineSecrets(redactSecrets(value)));
 }

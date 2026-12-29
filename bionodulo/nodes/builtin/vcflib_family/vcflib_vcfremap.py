@@ -11,20 +11,23 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import VcflibBase
 
 
 class VcflibVcfremapNode(VcflibBase):
-    """For each alternate allele, attempt to realign against the reference with lowered gap open penalty."""
+    """For each alternate allele, attempt to realign against the reference with lowered gap open penalty. The output is a report for reading: alignments and """
 
     NODE_ID = 'vcflib_vcfremap'
     DISPLAY_NAME = 'vcfremap'
-    DESCRIPTION = 'For each alternate allele, attempt to realign against the reference with lowered gap open penalty.'
+    DESCRIPTION = 'For each alternate allele, attempt to realign against the reference with lowered gap open penalty. The output is a report for reading: alignments and CIGAR strings stand between the VCF records, so other steps cannot read it as a VCF file.'
     SEARCH_ALIASES = ['vcfremap']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_vcfremap.out',)
     STDOUT_OUTPUT_INDEX = 0
+    FLAG_TOKENS = {'repeat_gap_extend': '-R'}
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['vcfremap']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -34,22 +37,31 @@ class VcflibVcfremapNode(VcflibBase):
         return {
             "required": {
                 'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
-
+                "reference": ('STRING', {'description': 'FASTA reference file. Give the full path of the file.', 'default': ''}),
             },
             "optional": {
                 "ref_window_size": ('STRING', {'description': 'align using this many bases flanking each side of the reference allele', 'default': ''}),
                 "alt_window_size": ('STRING', {'description': 'align using this many flanking bases from the reference around each alternate allele', 'default': ''}),
-                "reference": ('STRING', {'description': 'FASTA reference file, required with -i and -u', 'default': ''}),
                 "match_score": ('STRING', {'description': 'match score for SW algorithm', 'default': ''}),
                 "mismatch_score": ('STRING', {'description': 'mismatch score for SW algorithm', 'default': ''}),
                 "gap_open_penalty": ('STRING', {'description': 'gap open penalty for SW algorithm', 'default': ''}),
                 "gap_extend_penalty": ('STRING', {'description': 'gap extension penalty for SW algorithm', 'default': ''}),
                 "entropy_gap_open": ('BOOLEAN', {'description': 'use entropy scaling for the gap open penalty', 'default': False}),
                 "repeat_gap_extend": ('STRING', {'description': 'penalize non-repeat-unit gaps in repeat sequence', 'default': ''}),
-                "adjust_vcf": ('STRING', {'description': 'supply a new cigar as TAG in the output VCF', 'default': ''}),
+                "adjust_vcf": ('STRING', {'description': 'print each record a second time, adjusted, with its new CIGAR in an INFO field of this name', 'default': ''}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

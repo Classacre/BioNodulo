@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import operator
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Callable
 
 from .adapter import (
+    COMMENT_LINES,
     DELIMITER_MODES,
     OUTPUT_TYPES,
     PythonDataTransformNode,
@@ -16,11 +18,23 @@ from .adapter import (
     node_output_dir,
     output_delimiter_and_extension,
     path_value,
-    read_table,
+    read_checked_table,
     split_fields,
     validate_choice,
-    write_table,
 )
+from .table_rows import Row
+
+
+# Columns a message names: a wide table would fill the step with its header.
+_NAMED_COLUMNS = 12
+
+
+def _no_such_column(column: str, columns: Sequence[str]) -> str:
+    """What to tell somebody who named *column* for a table with *columns*: the names it has, as they are written."""
+    has = ", ".join(columns[:_NAMED_COLUMNS])
+    if len(columns) > _NAMED_COLUMNS:
+        has += f" and {len(columns) - _NAMED_COLUMNS} more"
+    return f"Column {column!r} not found in table. The table has: {has}"
 
 
 FILTER_OPERATORS = (
@@ -72,6 +86,7 @@ class FilterRowsNode(PythonDataTransformNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("filtered_table",)
     DOCUMENTATION_URL = "https://docs.python.org/3.12/library/re.html"
+    CACHE_VERSION = "2.0.0-strict-numbers"
     UPSTREAM_SOURCE = "Lib/csv.py; Lib/re; built-in string and float comparisons"
     PRODUCT_ORIGIN_COMMIT = "3e6970cfcdac1ac2c452aa94f5190ba61ba3ce6d"
     EXIT_SEMANTICS = (
@@ -83,10 +98,10 @@ class FilterRowsNode(PythonDataTransformNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "table": ("FILE", {"description": "CSV or TSV table with a header row"}),
+                "table": ("FILE", {"description": f"CSV or TSV table with a header row. {COMMENT_LINES}"}),
                 "column": ("STRING", {"description": "Column to test"}),
                 "operator": (list(FILTER_OPERATORS), {"default": "equals"}),
-                "value": ("STRING", {"default": "", "description": "Comparison value"}),
+                "value": ("STRING", {"default": "", "may_be_empty": True, "description": "Comparison value"}),
             },
             "optional": {
                 "delimiter": (list(DELIMITER_MODES), {"default": "auto"}),
@@ -146,29 +161,32 @@ class FilterRowsNode(PythonDataTransformNode):
 
         table = Path(path_value(kwargs["table"])).expanduser()
         delimiter = delimiter_for(kwargs.get("delimiter", "auto"), table)
-        fieldnames, rows = read_table(table, delimiter)
+        whole = read_checked_table(table, delimiter)
+        fieldnames = whole.columns
         column = str(kwargs["column"]).strip()
         if column not in fieldnames:
-            raise ValueError(f"Column {column!r} not found in table")
+            raise ValueError(_no_such_column(column, fieldnames))
         column_2 = str(kwargs.get("column_2", "") or "").strip()
         operator_2 = str(kwargs.get("operator_2", "") or "")
         if operator_2 and column_2 not in fieldnames:
-            raise ValueError(f"Column {column_2!r} not found in table")
+            raise ValueError(_no_such_column(column_2, fieldnames))
 
         logical_op = str(kwargs.get("logical_op", "AND") or "AND")
         case_sensitive = bool(kwargs.get("case_sensitive", True))
         invert = bool(kwargs.get("invert", False))
-        filtered: list[dict[str, str]] = []
-        for row in rows:
+        place = fieldnames.index(column)
+        place_2 = fieldnames.index(column_2) if operator_2 else 0
+        filtered: list[Row] = []
+        for row in whole.rows:
             passed = self.matches(
-                row.get(column, ""),
+                row.cells[place],
                 str(kwargs.get("operator", "equals")),
                 str(kwargs.get("value", "")),
                 case_sensitive,
             )
             if operator_2:
                 second = self.matches(
-                    row.get(column_2, ""),
+                    row.cells[place_2],
                     operator_2,
                     str(kwargs.get("value_2", "")),
                     case_sensitive,
@@ -181,7 +199,7 @@ class FilterRowsNode(PythonDataTransformNode):
 
         output_delimiter, extension = output_delimiter_and_extension(kwargs.get("output_type", "AUTO"), table)
         output_path = node_output_dir(self, context) / f"{table.stem}.filtered{extension}"
-        write_table(output_path, fieldnames, filtered, output_delimiter)
+        whole.write(output_path, filtered, output_delimiter)
         return (str(output_path),)
 
     @staticmethod

@@ -1,8 +1,9 @@
 import type { TFunction } from 'i18next';
+import { contrastRatio, darkAccentTints, TEXT_CONTRAST, textColorOn, textOnOwnTint } from '../utils/typeColors';
 
 export type PaletteMode = 'light' | 'dark';
 
-// 66-token design system. Tokens are organised into semantic groups so a
+// 72-token design system. Tokens are organised into semantic groups so a
 // palette author can override a base value (e.g. `accent`) and the derived
 // states (`accent-hover`, `accent-active`, `accent-soft`) get filled in by
 // `completePalette()` without requiring per-state hand-tuning. Authors who
@@ -55,6 +56,14 @@ export type PaletteToken =
   | 'warning-border'
   | 'success-border'
   | 'info-border'
+  // Status as text on a tint of itself (4)
+  | 'danger-text'
+  | 'warning-text'
+  | 'success-text'
+  | 'info-text'
+  // Danger fill: its text, and the fill under the pointer (2)
+  | 'danger-contrast'
+  | 'danger-hover'
   // Focus / interaction (5)
   | 'focus-ring'
   | 'focus-ring-soft'
@@ -101,6 +110,7 @@ export const ALL_PALETTE_TOKENS: PaletteToken[] = [
   'danger', 'warning', 'success', 'info',
   'danger-soft', 'warning-soft', 'success-soft', 'info-soft',
   'danger-border', 'warning-border', 'success-border', 'info-border',
+  'danger-text', 'warning-text', 'success-text', 'info-text', 'danger-contrast', 'danger-hover',
   'focus-ring', 'focus-ring-soft', 'selection-bg', 'selection-fg', 'highlight',
   'minimap-bg', 'minimap-fg', 'minimap-mask',
   'edge-default', 'edge-hover', 'edge-selected', 'grid-line', 'grid-dot',
@@ -126,6 +136,9 @@ export interface ThemePalette {
   // is no separate global light/dark toggle — Light and Dark are just two
   // palettes like any other.
   mode?: PaletteMode;
+  // The built-in palette this one is a copy of: the stylesheet rules of that
+  // palette (styles/fluorescence.css) hold for the copy too.
+  base?: string;
 }
 
 export type PaletteThemeMode = PaletteMode | null;
@@ -135,81 +148,83 @@ const CUSTOM_STORAGE_KEY = 'bionodulo.customPalettes';
 const listeners = new Set<() => void>();
 let paletteRevision = 0;
 
+// Token sets that several palettes, or both modes of one, have in common. Only
+// the set of a palette's own mode is ever applied, so a palette with a single
+// look names the same set for both. Never change one in place.
+const LIGHT_TOKENS: PaletteTokens = {
+  canvas: '#eef3f4', surface: '#ffffff', 'surface-2': '#f3f6f7', 'surface-3': '#e8edef',
+  text: '#1d2930', 'text-2': '#334155', 'text-link': '#0f766e',
+  border: '#d9e1e5', 'border-2': '#c4cdd3',
+  accent: '#0d9488', 'accent-light': '#ccfbf1', 'accent-dark': '#0f766e',
+  danger: '#dc2626', warning: '#f59e0b', success: '#16a34a', info: '#2563eb',
+  'minimap-bg': 'rgba(255,255,255,0.9)',
+};
+
+const DARK_TOKENS: PaletteTokens = {
+  canvas: '#0f172a', surface: '#1e293b', 'surface-2': '#334155', 'surface-3': '#475569',
+  text: '#f1f5f9', 'text-2': '#cbd5e1',
+  border: '#475569', 'border-2': '#64748b',
+  accent: '#2dd4bf', 'accent-light': '#134e4a', 'accent-dark': '#5eead4',
+  danger: '#f87171', warning: '#fbbf24', success: '#4ade80', info: '#60a5fa',
+  'minimap-bg': 'rgba(15,23,42,0.9)',
+};
+
+// The ground and the four dyes of the website and the launch film: letters
+// glowing on petrol. Status colours are the dyes a sequencer gives T, G, A and C.
+const FLUORESCENCE_TOKENS: PaletteTokens = {
+  canvas: '#09201e', surface: '#0f2d2a', 'surface-2': '#163a36', 'surface-3': '#1f4a45',
+  text: '#e6f3ee', 'text-2': '#b9d0c9', 'text-3': '#a9c2ba', 'text-muted': '#9db8b0',
+  border: '#25504a', 'border-2': '#376a62',
+  accent: '#7fe0d0', 'accent-light': '#14443f', 'accent-dark': '#a9ece0',
+  danger: '#ff9478', warning: '#ffc65c', success: '#66df9d', info: '#8fb2ff',
+  'text-inverse': '#09201e', 'code-bg': '#071917', 'code-comment': '#9db8b0', 'tooltip-bg': '#061513',
+  'minimap-bg': 'rgba(9,32,30,0.9)',
+};
+
 export const BUILT_IN_PALETTES: ThemePalette[] = [
   {
     id: 'light',
     name: 'Light',
-    description: 'Bright neutral BioNodulo palette.',
+    description: 'Bright neutral BioNodulo theme.',
     descriptionKey: 'palettes.descriptions.light',
     mode: 'light',
     canvasPattern: 'dots',
     preview: ['#0d9488', '#eef3f4', '#ffffff'],
-    light: {
-      canvas: '#eef3f4', surface: '#ffffff', 'surface-2': '#f3f6f7', 'surface-3': '#e8edef',
-      text: '#1d2930', 'text-2': '#334155',
-      border: '#d9e1e5', 'border-2': '#c4cdd3',
-      accent: '#0d9488', 'accent-light': '#ccfbf1', 'accent-dark': '#0f766e',
-      danger: '#dc2626', warning: '#f59e0b', success: '#16a34a', info: '#2563eb',
-      'minimap-bg': 'rgba(255,255,255,0.9)',
-    },
-    dark: {
-      canvas: '#eef3f4', surface: '#ffffff', 'surface-2': '#f3f6f7', 'surface-3': '#e8edef',
-      text: '#1d2930', 'text-2': '#334155',
-      border: '#d9e1e5', 'border-2': '#c4cdd3',
-      accent: '#0d9488', 'accent-light': '#ccfbf1', 'accent-dark': '#0f766e',
-      danger: '#dc2626', warning: '#f59e0b', success: '#16a34a', info: '#2563eb',
-      'minimap-bg': 'rgba(255,255,255,0.9)',
-    },
+    light: LIGHT_TOKENS,
+    dark: LIGHT_TOKENS,
   },
   {
     id: 'dark',
     name: 'Dark',
-    description: 'Dark neutral BioNodulo palette.',
+    description: 'Dark neutral BioNodulo theme.',
     descriptionKey: 'palettes.descriptions.dark',
     mode: 'dark',
     canvasPattern: 'dots',
     preview: ['#2dd4bf', '#0f172a', '#1e293b'],
-    light: {
-      canvas: '#0f172a', surface: '#1e293b', 'surface-2': '#334155', 'surface-3': '#475569',
-      text: '#f1f5f9', 'text-2': '#cbd5e1',
-      border: '#475569', 'border-2': '#64748b',
-      accent: '#2dd4bf', 'accent-light': '#134e4a', 'accent-dark': '#5eead4',
-      danger: '#f87171', warning: '#fbbf24', success: '#4ade80', info: '#60a5fa',
-      'minimap-bg': 'rgba(15,23,42,0.9)',
-    },
-    dark: {
-      canvas: '#0f172a', surface: '#1e293b', 'surface-2': '#334155', 'surface-3': '#475569',
-      text: '#f1f5f9', 'text-2': '#cbd5e1',
-      border: '#475569', 'border-2': '#64748b',
-      accent: '#2dd4bf', 'accent-light': '#134e4a', 'accent-dark': '#5eead4',
-      danger: '#f87171', warning: '#fbbf24', success: '#4ade80', info: '#60a5fa',
-      'minimap-bg': 'rgba(15,23,42,0.9)',
-    },
+    light: DARK_TOKENS,
+    dark: DARK_TOKENS,
+  },
+  {
+    id: 'fluorescence',
+    name: 'Fluorescence',
+    description: 'Glowing on dark petrol, like a stained slide.',
+    descriptionKey: 'palettes.descriptions.fluorescence',
+    mode: 'dark',
+    canvasPattern: 'dots',
+    preview: ['#7fe0d0', '#09201e', '#0f2d2a'],
+    light: FLUORESCENCE_TOKENS,
+    dark: FLUORESCENCE_TOKENS,
   },
   {
     id: 'bionodulo',
     name: 'BioNodulo',
-    description: 'Default teal workbench palette.',
+    description: 'Default teal workbench theme.',
     descriptionKey: 'palettes.descriptions.bionodulo',
     mode: 'light',
     canvasPattern: 'dots',
     preview: ['#0d9488', '#eef3f4', '#1d2930'],
-    light: {
-      canvas: '#eef3f4', surface: '#ffffff', 'surface-2': '#f3f6f7', 'surface-3': '#e8edef',
-      text: '#1d2930', 'text-2': '#334155',
-      border: '#d9e1e5', 'border-2': '#c4cdd3',
-      accent: '#0d9488', 'accent-light': '#ccfbf1', 'accent-dark': '#0f766e',
-      danger: '#dc2626', warning: '#f59e0b', success: '#16a34a', info: '#2563eb',
-      'minimap-bg': 'rgba(255,255,255,0.9)',
-    },
-    dark: {
-      canvas: '#0f172a', surface: '#1e293b', 'surface-2': '#334155', 'surface-3': '#475569',
-      text: '#f1f5f9', 'text-2': '#cbd5e1',
-      border: '#475569', 'border-2': '#64748b',
-      accent: '#2dd4bf', 'accent-light': '#134e4a', 'accent-dark': '#5eead4',
-      danger: '#f87171', warning: '#fbbf24', success: '#4ade80', info: '#60a5fa',
-      'minimap-bg': 'rgba(15,23,42,0.9)',
-    },
+    light: LIGHT_TOKENS,
+    dark: DARK_TOKENS,
   },
   {
     id: 'clinical',
@@ -239,7 +254,7 @@ export const BUILT_IN_PALETTES: ThemePalette[] = [
   {
     id: 'field',
     name: 'Field Station',
-    description: 'Outdoor / field-research green palette.',
+    description: 'Outdoor / field-research green theme.',
     descriptionKey: 'palettes.descriptions.field',
     mode: 'light',
     canvasPattern: 'mesh',
@@ -404,6 +419,16 @@ export function upsertCustomPalette(palette: ThemePalette): void {
   notify();
 }
 
+/**
+ * The id a theme made in Settings is saved under: from the name typed for it,
+ * else from a fixed word, never from the shown default name, which changes
+ * with the language (one unnamed theme is the same entry in every language).
+ */
+export function customPaletteId(typedName: string, now = Date.now()): string {
+  const words = typedName.trim() || 'custom theme';
+  return `custom-${words.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || now}`;
+}
+
 export function removeCustomPalette(id: string): void {
   customPalettes = customPalettes.filter(p => p.id !== id);
   persistCustomPalettes();
@@ -417,9 +442,9 @@ export function getBuiltInPalettes(): ThemePalette[] {
 }
 
 // Derive missing tokens from base values. The mapping intentionally sticks to
-// CSS color-mix() / rgba() so palette authors don't need to carry 66 hex
-// values per mode — only the ~16 semantic anchors. Anything explicitly set on
-// the palette wins.
+// CSS color-mix() / rgba() so palette authors don't need to carry a hex
+// value for every token of a mode — only the ~16 semantic anchors. Anything
+// explicitly set on the palette wins.
 function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: PaletteTokens): Record<PaletteToken, string> {
   const fb = fallback ?? {};
   const accent = base.accent ?? fb.accent ?? '#0d9488';
@@ -435,12 +460,25 @@ function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: Palette
     `color-mix(in srgb, ${c} ${100 - pct}%, ${with_})`;
   const alpha = (c: string, a: number) =>
     `color-mix(in srgb, ${c} ${Math.round(a * 100)}%, transparent)`;
+  // White or near-black, whichever reads better on the accent fill.
+  const accentText = textColorOn(accent);
+  // On the danger fill the palette's own inverse text, unless it is too faint there.
+  const inverse = base['text-inverse'] ?? (isDark ? '#0f172a' : '#ffffff');
+  const dangerText = base['danger-contrast'] ?? (contrastRatio(inverse, danger) < TEXT_CONTRAST ? textColorOn(danger) : inverse);
+  const darkTints = isDark ? darkAccentTints(accent) : null;
+
+  // The steps of a surface lead away from the canvas: darker on a light
+  // palette, lighter on a dark one. A palette that gives its own surface
+  // gets steps of that surface, not the fallback's, which belong to another.
+  const away = isDark ? 'white' : 'black';
+  const surfaceStep = (token: 'surface-2' | 'surface-3', pct: number) =>
+    base[token] ?? (base.surface ? mix(surface, pct, away) : fb[token] ?? mix(surface, pct, away));
 
   const out: Record<PaletteToken, string> = {
     canvas,
     surface,
-    'surface-2': base['surface-2'] ?? fb['surface-2'] ?? mix(surface, 5),
-    'surface-3': base['surface-3'] ?? fb['surface-3'] ?? mix(surface, 12),
+    'surface-2': surfaceStep('surface-2', isDark ? 10 : 4),
+    'surface-3': surfaceStep('surface-3', isDark ? 20 : 9),
     'surface-overlay': base['surface-overlay'] ?? alpha(surface, 0.92),
     'surface-elevated': base['surface-elevated'] ?? mix(surface, 3, 'white'),
     'surface-sunken': base['surface-sunken'] ?? mix(surface, 6, 'black'),
@@ -449,21 +487,25 @@ function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: Palette
     'text-2': base['text-2'] ?? mix(text, 18),
     'text-3': base['text-3'] ?? mix(text, 32),
     'text-muted': base['text-muted'] ?? mix(text, 50),
-    'text-inverse': base['text-inverse'] ?? (isDark ? '#0f172a' : '#ffffff'),
-    'text-link': base['text-link'] ?? accent,
+    'text-inverse': inverse,
+    'text-link': base['text-link'] ?? textOnOwnTint(accent, surface, text),
     border: base.border ?? (isDark ? '#475569' : '#d9e1e5'),
     'border-2': base['border-2'] ?? (isDark ? '#64748b' : '#c4cdd3'),
     'border-strong': base['border-strong'] ?? mix(text, 70),
     'border-subtle': base['border-subtle'] ?? alpha(text, 0.08),
     divider: base.divider ?? alpha(text, 0.12),
     accent,
-    'accent-light': base['accent-light'] ?? mix(accent, 60, 'white'),
-    'accent-dark': base['accent-dark'] ?? mix(accent, 25, 'black'),
-    'accent-hover': base['accent-hover'] ?? mix(accent, 12, isDark ? 'white' : 'black'),
+    // A tint behind accent text and that text: on a dark palette the tint is
+    // dark and the text light, as the built-in dark palettes have them.
+    'accent-light': base['accent-light'] ?? darkTints?.tint ?? mix(accent, 60, isDark ? 'black' : 'white'),
+    'accent-dark': base['accent-dark'] ?? darkTints?.text ?? mix(accent, 25, isDark ? 'white' : 'black'),
+    // Under the pointer an accent fill moves away from its text colour, so the
+    // text stays as readable as on the plain fill.
+    'accent-hover': base['accent-hover'] ?? mix(accent, 12, accentText === '#ffffff' ? 'black' : 'white'),
     'accent-active': base['accent-active'] ?? mix(accent, 24, 'black'),
     'accent-soft': base['accent-soft'] ?? alpha(accent, 0.16),
     'accent-soft-2': base['accent-soft-2'] ?? alpha(accent, 0.08),
-    'accent-contrast': base['accent-contrast'] ?? '#ffffff',
+    'accent-contrast': base['accent-contrast'] ?? accentText,
     danger,
     warning,
     success,
@@ -476,6 +518,12 @@ function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: Palette
     'warning-border': base['warning-border'] ?? alpha(warning, 0.4),
     'success-border': base['success-border'] ?? alpha(success, 0.4),
     'info-border': base['info-border'] ?? alpha(info, 0.4),
+    'danger-text': base['danger-text'] ?? textOnOwnTint(danger, surface, text),
+    'warning-text': base['warning-text'] ?? textOnOwnTint(warning, surface, text),
+    'success-text': base['success-text'] ?? textOnOwnTint(success, surface, text),
+    'info-text': base['info-text'] ?? textOnOwnTint(info, surface, text),
+    'danger-contrast': dangerText,
+    'danger-hover': base['danger-hover'] ?? mix(danger, 12, textColorOn(dangerText) === '#ffffff' ? 'white' : 'black'),
     'focus-ring': base['focus-ring'] ?? alpha(accent, 0.5),
     'focus-ring-soft': base['focus-ring-soft'] ?? alpha(accent, 0.25),
     'selection-bg': base['selection-bg'] ?? alpha(accent, 0.3),
@@ -508,15 +556,18 @@ function deriveTokens(base: PaletteTokens, mode: PaletteMode, fallback?: Palette
 }
 
 export function completePalette(palette: ThemePalette): { id: string; name: string; description: string; descriptionKey?: string; preview: string[]; light: Record<PaletteToken, string>; dark: Record<PaletteToken, string>; canvasPattern: CanvasPattern } {
-  const base = BUILT_IN_PALETTES[0];
+  // What a palette leaves out comes from a built-in palette of the same
+  // mode: Light's own dark set repeats its light colours.
+  const lightBase = BUILT_IN_PALETTES.find(p => p.id === 'light');
+  const darkBase = BUILT_IN_PALETTES.find(p => p.id === 'dark');
   return {
     id: palette.id,
     name: palette.name,
     description: palette.description,
     descriptionKey: palette.descriptionKey,
     preview: palette.preview,
-    light: deriveTokens(palette.light, 'light', base?.light),
-    dark: deriveTokens(palette.dark, 'dark', base?.dark),
+    light: deriveTokens(palette.light, 'light', lightBase?.light),
+    dark: deriveTokens(palette.dark, 'dark', darkBase?.dark),
     canvasPattern: palette.canvasPattern ?? 'none',
   };
 }
@@ -542,6 +593,8 @@ export function applyPalette(id = activePaletteId, mode?: PaletteMode, target?: 
   Object.entries(tokens).forEach(([token, value]) => {
     if (value) root.style.setProperty(`--${token}`, value, 'important');
   });
+  // From the colour, not the mode: a theme saved as light can have a dark surface.
+  root.toggleAttribute('data-dark-surface', textColorOn(tokens.surface) === '#ffffff');
 
   // Drive the light/dark class from the palette's mode so component CSS and the
   // canvas renderer (which reads `.dark`) stay in sync with the applied tokens.
@@ -554,7 +607,7 @@ export function applyPalette(id = activePaletteId, mode?: PaletteMode, target?: 
     root.style.colorScheme = isDark ? 'dark' : 'light';
   }
 
-  root.dataset.palette = palette.id;
+  root.dataset.palette = raw.base ?? raw.id;
   root.dataset.canvasPattern = palette.canvasPattern || 'none';
   return raw;
 }
@@ -563,6 +616,7 @@ export function clearPaletteOverrides(target?: HTMLElement): void {
   if (typeof document === 'undefined') return;
   const root = target ?? document.documentElement;
   ALL_PALETTE_TOKENS.forEach(token => root.style.removeProperty(`--${token}`));
+  root.removeAttribute('data-dark-surface');
   delete root.dataset.palette;
 }
 

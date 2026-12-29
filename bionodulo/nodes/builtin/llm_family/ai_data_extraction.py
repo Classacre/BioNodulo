@@ -42,6 +42,7 @@ class AIDataExtractionNode(LiteLLMNode):
     REQUIRES_EXTERNAL_TOOLS = False
     REQUIRED_CONDA_PACKAGES = ["litellm"]
     EXPERIMENTAL = True
+    CACHE_VERSION = "1.87.1-unix-line-ends"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -51,6 +52,7 @@ class AIDataExtractionNode(LiteLLMNode):
                     "STRING",
                     {
                         "default": "",
+                        "may_be_empty": True,
                         "multiline": True,
                         "description": "Unstructured text to extract entities from",
                     },
@@ -73,8 +75,17 @@ class AIDataExtractionNode(LiteLLMNode):
                 "custom_entities": ("STRING", {"default": "", "multiline": True}),
                 "input_file": ("FILE", {"description": "Optional text file to read instead of input_text"}),
                 "output_format": ("STRING", {"default": "both", "options": ["json", "csv", "both"]}),
-                "include_context": ("BOOLEAN", {"default": True}),
-                "normalize_ids": ("BOOLEAN", {"default": True}),
+                "include_context": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "description": "Ask for the surrounding text of each entity. The CSV keeps its context column, empty when off",
+                    },
+                ),
+                "normalize_ids": (
+                    "BOOLEAN",
+                    {"default": True, "description": "Ask for database ids (normalized_id, mondo_id, HGNC, ClinVar, MONDO and so on)"},
+                ),
                 "provider": (["openai", "anthropic", "openrouter", "litellm", "custom"], {"default": "openai"}),
                 "model": ("STRING", {"default": "", "description": "Provider model name"}),
                 "api_key": ("STRING", {"default": "", "password": True, "description": "Optional API key override"}),
@@ -136,7 +147,7 @@ class AIDataExtractionNode(LiteLLMNode):
         if extraction_schema == "custom":
             payload["custom_entities"] = [entity["name"] for entity in custom_entities]
 
-        json_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        json_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
         _write_extraction_csv(csv_path, entities)
         require_artifacts(json_path, csv_path)
 
@@ -229,7 +240,7 @@ def _read_data_extraction_text(input_text: Any, input_file: Any) -> str:
 
 
 def _data_extraction_source_text_length(text: str) -> int:
-    return len(text) + 2 if text else 0
+    return len(text)
 
 
 def _parse_custom_entities(value: str) -> list[dict[str, str]]:
@@ -272,12 +283,15 @@ def _data_extraction_prompt(
     normalize_ids: bool,
 ) -> str:
     schema = _data_extraction_schema(extraction_schema, custom_entities)
+    left_out = set() if include_context else {"context"}
+    if not normalize_ids:
+        left_out |= {"normalized_id", "mondo_id"}
     entity_lines = []
     for entity in schema.get("entities", []):
         name = str(entity.get("name", "entity")).strip()
         entity_type = str(entity.get("type", "list")).strip()
         if entity_type == "list":
-            fields = ", ".join(str(field) for field in entity.get("fields", ["value"]))
+            fields = ", ".join(str(field) for field in entity.get("fields", ["value"]) if field not in left_out)
             description = str(entity.get("description", "") or "").strip()
             suffix = f" ({description})" if description else ""
             entity_lines.append(f"- {name}: list of objects with fields {fields}{suffix}")
@@ -309,7 +323,7 @@ def _data_extraction_prompt(
 
 def _write_extraction_csv(path: Path, entities: dict[str, Any]) -> None:
     with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle)
+        writer = csv.writer(handle, lineterminator="\n")
         writer.writerow(["entity_type", "field", "value", "context"])
         for row in _flatten_extraction_rows(entities):
             writer.writerow(row)

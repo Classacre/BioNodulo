@@ -19,6 +19,7 @@ class OpenvaccinePrepareNode(MLDesignNode):
     """Summarize per-nt degradation arrays as k_deg / t_half per molecule and arm."""
 
     NODE_ID = "openvaccine_prepare"
+    CACHE_VERSION = "1.0.0-rdatarm"
     DISPLAY_NAME = "OpenVaccine Prepare"
     DESCRIPTION = (
         "Prepares OpenVaccine RYOS degradation measurements for the design loop. "
@@ -73,6 +74,10 @@ class OpenvaccinePrepareNode(MLDesignNode):
         if bool(json_path) == bool(rdat_path):
             raise ValueError("Provide exactly one of 'json_path' or 'rdat_path'")
         arms = self._arms(kwargs.get("arms", DEFAULT_ARMS))
+        if rdat_path and arms == self._arms(DEFAULT_ARMS):
+            # An RDAT file carries reactivity only; the default arms are the
+            # degradation arms of the JSON form.
+            arms = [RDAT_ARM]
 
         molecules, missing_counts = self._from_json(json_path, arms) if json_path else self._from_rdat(rdat_path, arms)
         # Public datasets carry duplicate construct IDs (RYOS alone has 8), and

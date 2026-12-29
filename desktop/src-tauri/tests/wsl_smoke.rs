@@ -6,9 +6,11 @@
 //! reachable from Windows.
 //!
 //! Ignored by default because it needs a real Windows host with WSL2, takes
-//! several minutes, and downloads a Linux userland. CI runs it explicitly:
+//! several minutes, downloads a Linux userland, and works on the distribution
+//! named `BioNodulo`: never run it on a computer where the app is in use.
+//! CI runs it explicitly, one test at a time:
 //!
-//!     cargo test --test wsl_smoke -- --ignored --nocapture
+//!     cargo test --test wsl_smoke -- --ignored --nocapture --test-threads=1
 //!
 //! It exists because two bugs shipped that no unit test could have caught: a
 //! Windows path handed to the Linux interpreter, and an environment set on
@@ -21,58 +23,103 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use app_lib::wsl;
+use app_lib::wsl::{self, SetupEvent, SetupPhase, WslReadiness};
+
+/// What these tests record as the installed dependency set; the app records
+/// the hash of the bundled backend's manifest and its own version.
+const STAMP: &str = "5a0c0ffee5a0c0ffee5a0c0ffee5a0c0ffee5a0c0ffee5a0c0ffee5a0c0ffee0";
 
 /// Repository root: this crate is at desktop/src-tauri.
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .canonicalize()
-        .expect("repository root")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").canonicalize().expect("repository root")
+}
+
+fn scratch() -> PathBuf {
+    let data = std::env::temp_dir().join("bionodulo-wsl-smoke");
+    std::fs::create_dir_all(&data).expect("scratch directory");
+    data
 }
 
 fn wsl_command() -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new("wsl.exe");
-    use std::os::windows::process::CommandExt;
     cmd.creation_flags(0x0800_0000);
     cmd
 }
 
-#[tokio::test]
-#[ignore = "needs a Windows host with WSL2; run with --ignored"]
-async fn the_backend_starts_inside_the_distribution_and_answers() {
-    let root = repo_root();
-    let data = std::env::temp_dir().join("bionodulo-wsl-smoke");
-    std::fs::create_dir_all(&data).expect("scratch directory");
-
-    // 1. Provision. Skipped when a previous run already left the distribution
-    //    in place, so re-running locally is cheap.
-    match wsl::runtime::readiness().await {
-        wsl::WslReadiness::Ready => eprintln!("[smoke] distribution already present"),
-        state => {
-            assert!(
-                !matches!(
-                    state,
-                    wsl::WslReadiness::NotInstalled | wsl::WslReadiness::RebootRequired
-                ),
-                "WSL2 is not usable on this machine: {}",
-                state.message()
-            );
-            wsl::runtime::provision(&data, |m| eprintln!("[smoke] {m}"))
-                .await
-                .expect("provision the distribution");
-        }
-    }
-
-    // 2. Install the engine from the Windows-side checkout, exactly as the app
-    //    does from its resources directory.
-    wsl::runtime::install_backend(&root, |m| eprintln!("[smoke] {m}"))
+/// Run `script` in the distribution and return what it printed.
+async fn in_distribution(script: &str) -> (bool, String) {
+    let output = wsl_command()
+        .args(wsl::exec_args("/", "sh", &["-lc".to_string(), script.to_string()]))
+        .output()
         .await
-        .expect("install the engine");
+        .expect("run a command in the distribution");
+    (output.status.success(), String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
 
-    // 3. Launch the backend through the same argument builder the app uses.
-    let port = wsl::MIN_FORWARDED_PORT;
+/// Set local execution up the way the app does, from the Windows-side
+/// checkout instead of the resources directory. Returns the phases it went
+/// through.
+async fn set_up() -> Vec<SetupPhase> {
+    let mut phases = Vec::new();
+    let mut report = |event: SetupEvent<'_>| match event {
+        SetupEvent::Phase { phase, label, .. } => {
+            if phases.last() != Some(&phase) {
+                eprintln!("[smoke] {label}");
+                phases.push(phase);
+            }
+        }
+        SetupEvent::Log(line) => eprintln!("[smoke]   {line}"),
+    };
+    wsl::runtime::provision(&scratch(), &mut report).await.expect("provision the distribution");
+    wsl::runtime::install_backend(&repo_root(), STAMP, &mut report).await.expect("install the engine");
+    phases
+}
+
+async fn assert_wsl_is_usable() {
+    let state = wsl::runtime::readiness(false, true).await.state;
+    assert!(
+        !matches!(
+            state,
+            WslReadiness::NotInstalled | WslReadiness::NotAnswering | WslReadiness::RebootRequired
+        ),
+        "WSL2 is not usable on this machine: {}",
+        state.message()
+    );
+}
+
+/// What one start of the backend showed.
+struct Look {
+    /// Whether it answered on loopback from Windows within the time.
+    reached: bool,
+    /// The local addresses it listened on, in the hexadecimal form of
+    /// `/proc/net/tcp` and `/proc/net/tcp6`.
+    listening_on: Vec<String>,
+    /// The addresses of the distribution itself that took a connection from
+    /// Windows, out of those that were tried.
+    own_addresses: Vec<String>,
+    open_addresses: Vec<String>,
+}
+
+/// The local addresses of the sockets that listen on `port` in what
+/// `/proc/net/tcp` and `/proc/net/tcp6` hold.
+fn listeners_in(table: &str, port: u16) -> Vec<String> {
+    const LISTEN: &str = "0A";
+    let wanted = format!("{port:04X}");
+    table
+        .lines()
+        .filter_map(|line| {
+            let columns: Vec<&str> = line.split_whitespace().collect();
+            let (address, port) = columns.get(1)?.rsplit_once(':')?;
+            (port == wanted && columns.get(3) == Some(&LISTEN)).then(|| address.to_string())
+        })
+        .collect()
+}
+
+/// Launch the backend through the same argument builder the app uses, on the
+/// address the app gives it, wait until it answers on loopback from Windows,
+/// look at who else could reach it, and stop it the way the app does.
+async fn launch_and_look(port: u16) -> Look {
+    let root = repo_root();
     let workdir = wsl::to_wsl_path(&root).expect("translate the repository path");
     let script = wsl::to_wsl_path(&root.join("main.py")).expect("translate the entry script");
     let argv = wsl::backend_argv(
@@ -81,7 +128,7 @@ async fn the_backend_starts_inside_the_distribution_and_answers() {
         &script,
         &[
             "--host".into(),
-            "0.0.0.0".into(),
+            wsl::BIND_HOST.into(),
             "--port".into(),
             port.to_string(),
             "--project-root".into(),
@@ -90,9 +137,11 @@ async fn the_backend_starts_inside_the_distribution_and_answers() {
         &[
             ("PYTHONPATH".into(), workdir.clone()),
             ("PYTHONUNBUFFERED".into(), "1".into()),
+            ("PYTHONPYCACHEPREFIX".into(), wsl::pycache_path()),
             ("VIRTUAL_ENV".into(), wsl::venv_path()),
-            ("BIONODULO_HOST".into(), "0.0.0.0".into()),
+            ("BIONODULO_HOST".into(), wsl::BIND_HOST.into()),
             ("BIONODULO_PORT".into(), port.to_string()),
+            ("BIONODULO_ALLOWED_HOSTS".into(), "localhost".into()),
             ("BIONODULO_CORS_ALLOW_LOOPBACK".into(), "1".into()),
         ],
     );
@@ -104,19 +153,11 @@ async fn the_backend_starts_inside_the_distribution_and_answers() {
         .spawn()
         .expect("spawn the backend");
 
-    // 4. Reachable from Windows. This is the assertion that matters: a backend
-    //    bound only to loopback inside the VM would pass every unit test and
-    //    still be invisible here.
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(3))
-        .build()
-        .expect("http client");
-    let vm_ip = wsl::runtime::vm_ip().await;
-    let urls = wsl::candidate_urls(port, vm_ip.as_deref());
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(3)).build().expect("http client");
 
     let deadline = Instant::now() + Duration::from_secs(180);
-    let mut reached = None;
-    while Instant::now() < deadline && reached.is_none() {
+    let mut reached = false;
+    while Instant::now() < deadline && !reached {
         if let Ok(Some(status)) = child.try_wait() {
             let output = child.wait_with_output().await.expect("collect output");
             panic!(
@@ -125,22 +166,119 @@ async fn the_backend_starts_inside_the_distribution_and_answers() {
                 String::from_utf8_lossy(&output.stderr),
             );
         }
-        for base in &urls {
-            if let Ok(response) = client.get(format!("{base}/api/health")).send().await {
-                if response.status().is_success() {
-                    reached = Some(base.clone());
-                    break;
-                }
-            }
+        if let Ok(response) = client.get(format!("http://127.0.0.1:{port}/api/health")).send().await {
+            reached = response.status().is_success();
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
-    let _ = child.kill().await;
-    let reached = reached.unwrap_or_else(|| {
-        panic!("backend never answered on any of {urls:?}");
-    });
-    eprintln!("[smoke] backend answered on {reached}");
+    let (_, table) = in_distribution("cat /proc/net/tcp /proc/net/tcp6 2>/dev/null").await;
+    let listening_on = listeners_in(&table, port);
+    let (_, addresses) = in_distribution("hostname -I").await;
+    let own_addresses: Vec<String> = addresses
+        .split_whitespace()
+        .filter(|address| address.parse::<std::net::Ipv4Addr>().is_ok())
+        .map(str::to_string)
+        .collect();
+    let mut open_addresses = Vec::new();
+    for address in &own_addresses {
+        let connecting = tokio::net::TcpStream::connect((address.as_str(), port));
+        if matches!(tokio::time::timeout(Duration::from_secs(5), connecting).await, Ok(Ok(_))) {
+            open_addresses.push(address.clone());
+        }
+    }
+
+    // Stop it the way the app does. Killing wsl.exe alone can leave the Linux
+    // process running, holding the port and the VM.
+    wsl::runtime::stop_backend(&mut child, port, Duration::from_secs(10)).await;
+    let (still_there, leftover) =
+        in_distribution(&format!("pgrep -a -f '{}'", wsl::backend_pattern(port))).await;
+    assert!(!still_there, "a backend process outlived the stop:\n{leftover}");
+    Look { reached, listening_on, own_addresses, open_addresses }
+}
+
+/// This is the run that decides whether the app may listen on loopback alone:
+/// no unit test can say whether Windows hands `127.0.0.1` through to it.
+#[tokio::test]
+#[ignore = "needs a Windows host with WSL2; run with --ignored"]
+async fn the_backend_answers_on_loopback_from_windows_and_nowhere_else() {
+    assert_wsl_is_usable().await;
+    set_up().await;
+
+    let port = wsl::MIN_FORWARDED_PORT;
+    let look = launch_and_look(port).await;
+
+    // Reachable from Windows. This is the assertion that matters: a backend
+    // nobody can reach from the host would pass every unit test.
+    assert!(look.reached, "loopback forwarding did not reach the backend on 127.0.0.1:{port}");
+    eprintln!("[smoke] the engine was reached from Windows over 127.0.0.1:{port}");
+
+    // 127.0.0.1 in the byte order of the kernel's table.
+    assert_eq!(look.listening_on, ["0100007F"], "the backend listens on more than loopback");
+    assert!(!look.own_addresses.is_empty(), "the distribution named no address of its own to try");
+    assert!(
+        look.open_addresses.is_empty(),
+        "the backend also answers on the distribution's own address: {:?}",
+        look.open_addresses
+    );
+    eprintln!("[smoke] it does not answer on the distribution's own address {:?}", look.own_addresses);
+
+    // The interpreter kept its compiled modules where the app told it to.
+    let (compiled, _) = in_distribution(&format!("test -d {}", wsl::pycache_path())).await;
+    assert!(compiled, "no bytecode cache at {}", wsl::pycache_path());
+}
+
+/// Needs no WSL: the reader of the kernel's table of sockets.
+#[test]
+fn only_listening_sockets_on_the_port_count() {
+    let table = "  sl  local_address rem_address   st tx_queue rx_queue\n\
+                 0: 0100007F:206C 00000000:0000 0A 00000000:00000000\n\
+                 1: 0100007F:206C 0100007F:C350 01 00000000:00000000\n\
+                 2: 00000000:206D 00000000:0000 0A 00000000:00000000\n\
+                 0: 00000000000000000000000000000000:206C 0:0000 0A 00000000:00000000\n";
+    assert_eq!(listeners_in(table, 8300), ["0100007F", "00000000000000000000000000000000"]);
+    assert_eq!(listeners_in(table, 8301), ["00000000"]);
+}
+
+#[tokio::test]
+#[ignore = "needs a Windows host with WSL2; run with --ignored"]
+async fn setting_up_again_keeps_the_distribution_and_fails_nothing() {
+    assert_wsl_is_usable().await;
+    set_up().await;
+    let (wrote, _) = in_distribution(&format!("echo kept > {}/.smoke-kept", wsl::linux_workspace())).await;
+    assert!(wrote, "could not write into the workspace");
+
+    let phases = set_up().await;
+
+    assert!(
+        !phases.contains(&SetupPhase::Download) && !phases.contains(&SetupPhase::Import),
+        "a registered distribution was fetched or imported again: {phases:?}"
+    );
+    let (_, kept) = in_distribution(&format!("cat {}/.smoke-kept", wsl::linux_workspace())).await;
+    assert_eq!(kept, "kept", "the workspace did not survive a second setup");
+    assert!(!wsl::import_archive(&scratch()).exists(), "the archive was kept next to the disk image");
+
+    let readiness = wsl::runtime::readiness(true, true).await;
+    assert_eq!(readiness.state, WslReadiness::Ready);
+    assert_eq!(readiness.stamp.as_deref(), Some(STAMP));
+}
+
+#[tokio::test]
+#[ignore = "needs a Windows host with WSL2; run with --ignored"]
+async fn a_removed_venv_is_reported_and_setup_brings_it_back() {
+    assert_wsl_is_usable().await;
+    set_up().await;
+
+    let (removed, _) = in_distribution(&format!("rm -rf {}", wsl::venv_path())).await;
+    assert!(removed, "could not remove the venv");
+    let readiness = wsl::runtime::readiness(true, true).await;
+    assert_eq!(readiness.state, WslReadiness::EngineMissing);
+    assert_eq!(readiness.stamp, None);
+
+    let phases = set_up().await;
+    assert!(phases.contains(&SetupPhase::System), "the venv was not created again: {phases:?}");
+    assert!(!phases.contains(&SetupPhase::Import), "{phases:?}");
+    assert_eq!(wsl::runtime::readiness(true, true).await.state, WslReadiness::Ready);
 }
 
 #[tokio::test]
@@ -149,20 +287,14 @@ async fn the_workspace_is_writable_and_lives_on_ext4() {
     // A workspace silently landing on /mnt/c would still work, just ~10x
     // slower on every file operation -- the kind of regression nobody notices
     // until a run takes all afternoon.
+    assert_wsl_is_usable().await;
+    set_up().await;
     let script = format!(
         "set -e; mkdir -p {0}; touch {0}/.probe; df --output=fstype {0} | tail -1",
         wsl::linux_workspace()
     );
-    let output = wsl_command()
-        .args(wsl::exec_args("/", "sh", &["-lc".to_string(), script]))
-        .output()
-        .await
-        .expect("run the probe");
+    let (ok, fstype) = in_distribution(&script).await;
 
-    assert!(output.status.success(), "probe failed: {output:?}");
-    let fstype = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    assert!(
-        fstype.contains("ext4"),
-        "workspace is on {fstype:?}, expected ext4"
-    );
+    assert!(ok, "probe failed: {fstype}");
+    assert!(fstype.contains("ext4"), "workspace is on {fstype:?}, expected ext4");
 }

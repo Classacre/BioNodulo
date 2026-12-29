@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
 from bionodulo.nodes.base import BaseNode
 
 from .adapter import (
@@ -71,13 +72,17 @@ class GEOQueryNode(BaseNode):
     NODE_ID = "geo_query"
     DISPLAY_NAME = "GEO Query"
     CATEGORY = "databases"
-    DESCRIPTION = "Search or retrieve GEO series, sample, and platform metadata through Entrez GDS."
+    DESCRIPTION = (
+        "Search or retrieve GEO series, sample, and platform metadata through Entrez GDS. "
+        "The sample_table output lists the matched GEO records themselves, so a series or platform query gives one row for that series or platform."
+    )
     SEARCH_ALIASES = ["geo", "gene expression omnibus", "metadata", "series", "sample", "gds"]
     RETURN_TYPES = ("JSON", "TSV")
     RETURN_NAMES = ("geo_metadata", "sample_table")
     REQUIRES_EXTERNAL_TOOLS = False
     EXPERIMENTAL = True
     VERSION = NCBI_EUTILS_REVISION
+    CACHE_VERSION = f"{NCBI_EUTILS_REVISION}-older-type-input"
     DOCUMENTATION_URL = "https://www.ncbi.nlm.nih.gov/geo/info/geo_paccess.html"
     SOURCE_URL = NCBI_EUTILS_DOCUMENTATION_URL
     SOURCE_REVISION = NCBI_EUTILS_REVISION
@@ -86,6 +91,12 @@ class GEOQueryNode(BaseNode):
     EXIT_SEMANTICS = (
         "Invalid local inputs fail before submission; ESearch or ESummary HTTP and transport errors are fatal."
     )
+
+    OLDER_INPUTS = {
+        "accession": OlderInput("query", ("STRING", {"default": ""})),
+        "search_query": OlderInput("query", ("STRING", {"default": ""})),
+        "dataset_type": OlderInput("query_type", ("STRING", {"default": ""})),
+    }
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -98,28 +109,20 @@ class GEOQueryNode(BaseNode):
                 "max_results": ("INT", {"default": 10, "min": 1, "max": 10000}),
                 "email": ("STRING", {"default": "", "advanced": True}),
                 "api_key": ("STRING", {"default": "", "advanced": True}),
-                "accession": (
-                    "STRING",
-                    {"default": "", "advanced": True, "description": "Backward-compatible accession input"},
-                ),
-                "search_query": (
-                    "STRING",
-                    {"default": "", "advanced": True, "description": "Backward-compatible search input"},
-                ),
-                "dataset_type": (
-                    "STRING",
-                    {"default": "", "options": list(GEO_QUERY_TYPES), "advanced": True},
-                ),
             },
             "hidden": {},
         }
 
     @classmethod
+    def _query_type(cls, inputs: dict[str, Any]) -> str:
+        return str(inputs.get("query_type", "") or "series").lower()
+
+    @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        query_type = str(inputs.get("query_type", "") or inputs.get("dataset_type", "") or "series").lower()
+        query_type = cls._query_type(inputs)
         if query_type not in GEO_QUERY_TYPES:
             return f"Input 'query_type' must be one of: {', '.join(GEO_QUERY_TYPES)}"
-        query = str(inputs.get("query", "") or inputs.get("accession", "") or inputs.get("search_query", "")).strip()
+        query = str(inputs.get("query", "") or "").strip()
         if not query:
             return "Input 'query' must be non-empty"
         max_results = inputs.get("max_results", 10)
@@ -135,8 +138,8 @@ class GEOQueryNode(BaseNode):
         if validation is not True:
             raise ValueError(str(validation))
 
-        query_type = str(kwargs.get("query_type", "") or kwargs.get("dataset_type", "") or "series").lower()
-        query = str(kwargs.get("query", "") or kwargs.get("accession", "") or kwargs.get("search_query", "")).strip()
+        query_type = self._query_type(kwargs)
+        query = str(kwargs["query"]).strip()
         term = query if query_type == "search" else f"{query}[ACCN] AND {GEO_ENTRY_TYPES[query_type]}[ETYP]"
         email = resolve_email(kwargs.get("email", ""))
         api_key = resolve_api_key(kwargs.get("api_key", ""), context)

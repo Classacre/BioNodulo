@@ -3,6 +3,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -34,7 +35,6 @@ from bionodulo.nodes.builtin.wrapped_beacon_ucsc_family.adapter import (
     GFFCOMPARE_GIT_COMMIT,
     GFFREAD_GIT_COMMIT,
     HEINZ_GIT_COMMIT,
-    KENT_357_GIT_COMMIT,
     KENT_482_GIT_COMMIT,
     KENT_490_GIT_COMMIT,
     PUBLIC_UCSC_DB_CONFIG,
@@ -42,6 +42,7 @@ from bionodulo.nodes.builtin.wrapped_beacon_ucsc_family.adapter import (
     TOOLS_IUC_GIT_COMMIT,
     asset_path,
 )
+from tests.support.paths import posix, posix_command
 
 
 EXPECTED_IDS = {
@@ -96,7 +97,6 @@ SPECIAL_RUNTIME_COMMITS = {
     "heinz_scoring": TOOLS_IUC_GIT_COMMIT,
     "heinz_bum": BIONET_GIT_COMMIT,
     "brew3r_r": TOOLS_IUC_GIT_COMMIT,
-    "gtftobed12": KENT_357_GIT_COMMIT,
     "gffread": GFFREAD_GIT_COMMIT,
     "gffcompare": GFFCOMPARE_GIT_COMMIT,
     "ucsc_mafgene": KENT_490_GIT_COMMIT,
@@ -269,8 +269,10 @@ def test_vcf2bff_canonicalizer_removes_runtime_identity_and_is_deterministic(tmp
             },
         },
     }
+    # vcf2bff.pl writes a JSON array, one record per line, and leaves a comma behind
+    # the last record when it skipped the last variant.
     with gzip.open(source, "wt", encoding="utf-8") as handle:
-        handle.write(json.dumps(record) + "\n")
+        handle.write("[\n" + json.dumps(record) + ",\n" + json.dumps(record) + ",\n\n]\n")
     outputs = [tmp_path / "first.json", tmp_path / "second.json"]
     for output in outputs:
         subprocess.run(
@@ -278,8 +280,8 @@ def test_vcf2bff_canonicalizer_removes_runtime_identity_and_is_deterministic(tmp
             check=True,
         )
     assert outputs[0].read_bytes() == outputs[1].read_bytes()
-    normalized = json.loads(outputs[0].read_text().strip())
-    assert normalized["_info"]["vcf2bff"] == {"version": "2.0.0"}
+    normalized = json.loads(outputs[0].read_text())
+    assert [item["_info"]["vcf2bff"] for item in normalized] == [{"version": "2.0.0"}] * 2
 
 
 @pytest.mark.parametrize(
@@ -309,11 +311,12 @@ def test_database_backed_ucsc_nodes_use_an_isolated_home_and_pinned_default_conf
     node_class: type,
     inputs: dict[str, Any],
 ) -> None:
-    command = node_class.render_command({**inputs, "output": f"/work/{node_class.NODE_ID}"})
-    assert str(PUBLIC_UCSC_DB_CONFIG) in command
+    command = posix_command(node_class.render_command({**inputs, "output": f"/work/{node_class.NODE_ID}"}))
+    config = posix(str(PUBLIC_UCSC_DB_CONFIG))
+    assert config in command
     assert "ucsc-home/.hg.conf" in command
     assert "HOME=" in command
-    assert "ucsc_db_connection.conf" not in command.replace(str(PUBLIC_UCSC_DB_CONFIG), "")
+    assert "ucsc_db_connection.conf" not in command.replace(config, "")
 
 
 def test_maffrag_precreates_an_empty_valid_artifact_for_no_alignment_results() -> None:
@@ -472,7 +475,7 @@ def test_option_rich_chain_and_maf_filters_follow_source_argument_order() -> Non
         {
             "in_net": "input.net",
             "syn_filter": "filtersyn",
-            "syntype": "-chimpSyn",
+            "syntype": "-nonsyn",
             "minSynScore": 10,
             "minSynSize": 20,
             "minSynAli": 30,
@@ -481,6 +484,71 @@ def test_option_rich_chain_and_maf_filters_follow_source_argument_order() -> Non
         }
     )
     assert net_command == (
-        "netFilter input.net -chimpSyn -minSynScore=10 -minSynSize=20 "
+        "netFilter input.net -nonsyn -minSynScore=10 -minSynSize=20 "
         "-minSynAli=30 -minGap=40 > /work/netfilter/out.ucsc.net"
     )
+
+
+def _gene_row(name: str, chrom: str, start: int, end: int) -> str:
+    return f"{name}\t{chrom}\t+\t{start}\t{end}\t{start}\t{end}\t1\t{start},\t{end},\n"
+
+
+@pytest.mark.parametrize(
+    "selection,expected",
+    [
+        ({"selection_type": "single", "gene_name": "TP53"}, ["TP53", "TP53b"]),
+        ({"selection_type": "chrom", "chrom": "chr13"}, ["BRCA2"]),
+        ({"selection_type": "list", "gene_list": "BRCA2\nTP53\n"}, ["BRCA2", "TP53", "TP53b"]),
+        ({"selection_type": "bed", "gene_beds": "chr13\t500\t900\tBRCA2\n"}, ["BRCA2"]),
+        ({"selection_type": "single", "gene_name": "MYC"}, None),
+        ({"selection_type": "chrom", "chrom": "chr9"}, None),
+        ({"selection_type": "list", "gene_list": "TP53\nMYC\n"}, None),
+        ({"selection_type": "bed", "gene_beds": "chr13\t501\t900\tBRCA2\n"}, None),
+        ({"selection_type": "bed", "gene_beds": "chr13\t500\tBRCA2\n"}, None),
+    ],
+)
+def test_mafgene_hands_the_tool_only_the_chosen_genes(
+    selection: dict[str, str], expected: list[str] | None, tmp_path: Path
+) -> None:
+    if shutil.which("awk") is None:
+        pytest.skip("needs awk")
+    rows = {
+        "TP53": _gene_row("TP53", "chr17", 100, 400),
+        "BRCA2": _gene_row("BRCA2", "chr13", 500, 900),
+        "TP53b": _gene_row("TP53", "chr17", 120, 380),
+    }
+    genes = tmp_path / "genes.gp"
+    genes.write_text("".join(rows.values()), encoding="utf-8", newline="\n")
+    inputs = {**selection, "genepred_file": genes.as_posix()}
+    for name in ("gene_list", "gene_beds"):
+        if name in inputs:
+            chosen = tmp_path / name
+            chosen.write_text(inputs[name], encoding="utf-8", newline="\n")
+            inputs[name] = chosen.as_posix()
+
+    result = subprocess.run(UcscMafGeneNode._gene_filter(inputs), capture_output=True, text=True, check=False)
+
+    if expected is None:
+        assert result.returncode == 1
+        assert result.stderr.strip()
+    else:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [rows[name].rstrip("\n") for name in expected]
+
+
+@pytest.mark.parametrize(
+    "node_class,name,says",
+    [
+        (family.FaToVcfNode, "maskSites", "only records with FILTER = mask are used"),
+        (family.MafToAxtNode, "querySeq", "every name that begins with it is taken"),
+        (family.MafToAxtNode, "targetSeq", "every name that begins with it is taken"),
+        (family.GtfToBed12Node, "allErrors", "before failing"),
+        (family.UcscMafFilterNode, "componentFilter", "at least one of the components"),
+        (family.UcscMafFilterNode, "speciesFilter", "at least one of the species"),
+        (FaSplitNode, "count", "gap: largest piece size in bases"),
+    ],
+)
+def test_input_texts_say_what_the_tool_does(node_class: type, name: str, says: str) -> None:
+    schema = node_class.INPUT_TYPES()
+    inputs = {**schema.get("required", {}), **schema.get("optional", {})}
+    assert says in inputs[name][1]["description"]

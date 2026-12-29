@@ -30,6 +30,7 @@ class HMMERNhmmerNode(HMMERContractNode):
 
     NODE_ID = "hmmer_nhmmer"
     VERSION = HMMER_VERSION
+    CACHE_VERSION = "3.4-window"
     DISPLAY_NAME = "HMMER nhmmer"
     CATEGORY = "annotation"
     DESCRIPTION = "Search a DNA model, alignment, or sequence against a nucleotide sequence database."
@@ -72,9 +73,32 @@ class HMMERNhmmerNode(HMMERContractNode):
                 "STRING",
                 {"default": "", "options": ["", "--dna", "--rna"], "description": "Optional query alphabet assertion"},
             ),
+            "query_format": (
+                "STRING",
+                {
+                    "default": "",
+                    "options": ["", "afa", "fasta", "stockholm"],
+                    "description": (
+                        "Format of an alignment or sequence query: afa for aligned FASTA, fasta for unaligned "
+                        "sequences; leave empty for an HMM or to let nhmmer detect it"
+                    ),
+                },
+            ),
             "nonull2": ("BOOLEAN", {"default": False, "advanced": True}),
             "z": ("FLOAT", {"default": "", "min": 0, "description": "Database size in megabases", "advanced": True}),
-            "w_beta": ("FLOAT", {"default": 1e-7, "min": 0, "max": 1, "advanced": True}),
+            "w_beta": (
+                "FLOAT",
+                {
+                    "default": "",
+                    "min": 0,
+                    "max": 1,
+                    "advanced": True,
+                    "description": (
+                        "Tail mass that sets the window length; empty keeps the length stored in an HMM, "
+                        "or uses 1e-7 for alignment and sequence queries"
+                    ),
+                },
+            ),
             "w_length": ("INT", {"default": "", "min": 4, "advanced": True}),
             "strand": (
                 "STRING",
@@ -109,7 +133,7 @@ class HMMERNhmmerNode(HMMERContractNode):
             return "Input 'popen' must be at least 0 and less than 0.5"
         if not 0 <= float(inputs.get("pextend", 0.75)) < 1:
             return "Input 'pextend' must be at least 0 and less than 1"
-        w_beta = inputs.get("w_beta", 1e-7)
+        w_beta = inputs.get("w_beta")
         if w_beta not in (None, "") and not 0 <= float(w_beta) <= 1:
             return "Input 'w_beta' must be between 0 and 1"
         return True
@@ -139,13 +163,14 @@ class HMMERNhmmerNode(HMMERContractNode):
             command.append(str(inputs["input_format_select"]))
         add_boolean_flags(command, inputs, (("nonull2", "--nonull2"),))
         add_value(command, "-Z", inputs.get("z"))
-        add_value(command, "--w_beta", inputs.get("w_beta", 1e-7))
+        add_value(command, "--w_beta", inputs.get("w_beta"))
         add_value(command, "--w_length", inputs.get("w_length"))
         strand = str(inputs.get("strand", "both"))
         if strand != "both":
             command.append(f"--{strand}")
         add_value(command, "--cpu", inputs.get("threads", 2))
         add_value(command, "--seed", inputs.get("seed", 42))
+        add_value(command, "--qformat", inputs.get("query_format"))
         command.extend([str(inputs["hmmfile"]), str(inputs["seqfile"])])
         return command
 

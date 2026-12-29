@@ -9,6 +9,27 @@ from bionodulo.nodes.builtin._assembly_typing_contracts import (
 )
 
 
+# Shovill and Snippy paste these values into shell command lines of their own
+# (Perl system() with one string), after our shell has passed them on intact:
+# a value may hold option words and plain values only, nothing that shell reads.
+_OPTION_WORDS_RE = re.compile(r"[A-Za-z0-9_.,:=/+ -]*")
+_OPTION_WORDS = "letters, digits, spaces and . , : = / + - _"
+# A read group ID is also one unquoted word of Snippy's bcftools command.
+_READ_GROUP_RE = re.compile(r"[A-Za-z0-9_.,:=/+][A-Za-z0-9_.,:=/+-]*")
+_KMERS_RE = re.compile(r"[0-9]+(?:,[0-9]+)*")
+
+
+def _pasted_value_problem(name: str, value: Any, pattern: re.Pattern[str], allowed: str, tool: str) -> str | None:
+    """Why ``value`` of input ``name`` cannot be pasted into ``tool``'s own shell command, or None."""
+    text = str(value if value is not None else "")
+    if not text.strip(" ") or pattern.fullmatch(text.strip(" ")):
+        return None
+    return (
+        f"Input '{name}' may hold only {allowed}, because {tool} passes it to a shell command of its own; "
+        f"got {text!r}"
+    )
+
+
 class RavenContractNode(ToolsIUCCommandContract):
     GIT_COMMIT = TOOLS_IUC_GIT_COMMIT
     SOURCE_URL = f"https://github.com/galaxyproject/tools-iuc/tree/{TOOLS_IUC_GIT_COMMIT}/tools/raven"
@@ -307,6 +328,20 @@ class _ShovillContract(ShovillContractNode):
     ASSEMBLERS = ["skesa", "megahit", "velvet", "spades"]
     NOCORR_OPTIONS = ["no_correction", "yes_correction"]
 
+    #: The graph each assembler leaves behind, by the name shovill gives it.
+    #: bin/shovill 1.4.2 lines 408-419 take the one file matching
+    #: ``$asmdir/*.{gfa,fastg,LastGraph}`` and move it to ``<assembler>.<ext>``:
+    #: spades writes assembly_graph_with_scaffolds.gfa, megahit contigs.fastg
+    #: (line 321) and velvet LastGraph. Line 419 says an assembler may write no
+    #: graph at all, and skesa (lines 296-309) is such an assembler, so a skesa
+    #: run leaves nothing for the ``skesa_gfa`` output of the Galaxy wrapper.
+    GRAPH_BY_ASSEMBLER: dict[str, str | None] = {
+        "spades": "spades.gfa",
+        "megahit": "megahit.fastg",
+        "velvet": "velvet.LastGraph",
+        "skesa": None,
+    }
+
     @classmethod
     def _format_value(cls, inputs: dict[str, Any], key: str, default: str) -> str:
         value = inputs.get(key, default)
@@ -427,17 +462,18 @@ class _ShovillContract(ShovillContractNode):
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        out = Path(output_dir) / cls.NODE_ID / "out"
-        out.mkdir(parents=True, exist_ok=True)
+        node_dir = Path(output_dir) / cls.NODE_ID
+        node_dir.mkdir(parents=True, exist_ok=True)
+        # Shovill makes its output folder itself and stops when there is one.
+        out = node_dir / "out"
         outputs: list[Path] = []
         if inputs.get("log", True):
             outputs.append(out / "shovill.log")
         outputs.append(out / "contigs.fa")
         assembler = cls._format_value(inputs, "assembler", "spades")
-        if assembler == "skesa":
-            outputs.append(out / "skesa.gfa")
-        else:
-            outputs.append(out / "spades.gfa")
+        graph = cls.GRAPH_BY_ASSEMBLER.get(assembler, "spades.gfa")
+        if graph is not None:
+            outputs.append(out / graph)
         if cls._format_value(inputs, "nocorr", "no_correction") == "yes_correction" and inputs.get("keepfiles"):
             outputs.append(out / "shovill.bam")
         return outputs
@@ -486,6 +522,13 @@ class _ShovillContract(ShovillContractNode):
                 return result
         if not str(inputs.get("namefmt", "contig%05d") or "").strip():
             return "namefmt is required"
+        for name, pattern, allowed in (
+            ("opts", _OPTION_WORDS_RE, _OPTION_WORDS),
+            ("kmers", _KMERS_RE, "whole numbers separated by commas, such as 31,51,71"),
+        ):
+            problem = _pasted_value_problem(name, inputs.get(name, ""), pattern, allowed, "Shovill")
+            if problem is not None:
+                return problem
         return True
 
     @classmethod
@@ -748,7 +791,8 @@ class _SnippyContract(SnippyContractNode):
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
-        (out / "out").mkdir(parents=True, exist_ok=True)
+        # Not the folder "out": cp -r would put the results into a folder below it.
+        out.mkdir(parents=True, exist_ok=True)
         outputs: list[Path] = []
         selected = set(cls._selected_outputs(inputs))
         for selection in cls.OUTPUT_SELECTIONS:
@@ -824,6 +868,13 @@ class _SnippyContract(SnippyContractNode):
         invalid_outputs = [selection for selection in cls._selected_outputs(inputs) if selection not in cls.OUTPUT_SELECTIONS]
         if invalid_outputs:
             return f"outputs values must be one of: {', '.join(cls.OUTPUT_SELECTIONS)}"
+        for name, pattern, allowed in (
+            ("rgid", _READ_GROUP_RE, "letters, digits and . , : = / + - _ (no space, not starting with '-')"),
+            ("bwaopt", _OPTION_WORDS_RE, _OPTION_WORDS),
+        ):
+            problem = _pasted_value_problem(name, inputs.get(name, ""), pattern, allowed, "Snippy")
+            if problem is not None:
+                return problem
         return True
 
     @classmethod

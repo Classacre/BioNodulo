@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -96,17 +97,17 @@ class KronaBuildTaxonomyNode(MetagenomicsCommandNode):
             raise ValueError(str(validation))
         # PLAN_OUTPUTS places taxonomy.tab under <node dir>/taxonomy, and the
         # runner passes that node directory as `output`.
-        taxonomy_dir = cls.output_dir(inputs) / "taxonomy"
-        source = Path(path_value(inputs["taxdump"]))
+        taxonomy_dir = shlex.quote(str(cls.output_dir(inputs) / "taxonomy"))
+        source = shlex.quote(str(Path(path_value(inputs["taxdump"]))))
         # The extractor reads names.dmp/nodes.dmp from the directory it is given,
         # so an archive input is unpacked next to where taxonomy.tab will land.
         # `tar -m` matches upstream's taxonomy.make and avoids clock-skew warnings.
         return (
-            f'set -e; mkdir -p "{taxonomy_dir}"; '
-            f'if [ -d "{source}" ]; then cp -rf "{source}"/. "{taxonomy_dir}"/; '
-            f'else tar -xmf "{source}" -C "{taxonomy_dir}"; fi; '
+            f"set -e; mkdir -p {taxonomy_dir}; "
+            f"if [ -d {source} ]; then cp -rf {source}/. {taxonomy_dir}/; "
+            f"else tar -xmf {source} -C {taxonomy_dir}; fi; "
             f'perl "$(dirname "$(command -v ktImportTaxonomy)")"/../opt/krona/scripts/extractTaxonomy.pl '
-            f'"{taxonomy_dir}"'
+            f"{taxonomy_dir}"
         )
 
     @classmethod

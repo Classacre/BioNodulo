@@ -7,6 +7,9 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.older_inputs import OlderInput
+from bionodulo.nodes.builtin._choice_names import WHICH_STRAND
+from bionodulo.nodes.builtin._samtools_sort import sort_threads
 from bionodulo.nodes.builtin._wrapped_tool_utils import (
     BIONODULO_BUILTIN_ALIAS,
     DOI_URL,
@@ -86,6 +89,7 @@ class FeatureCountsNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{FEATURECOUNTS_CITATION_DOI}"]
     CITATION_TEXT = FEATURECOUNTS_CITATION_TEXT
     VERSION = "2.1.1"
+    CACHE_VERSION = "2.1.1-aliases"
     SOURCE_URL = "https://sourceforge.net/projects/subread/files/subread-2.1.1/subread-2.1.1-source.tar.gz/download"
     SOURCE_SHA256 = "6392d7c66831cdd767e58251892a79a51b6fab8ed0ba9671ad5e85ff1ab01eaa"
     UPSTREAM_CLI_SOURCE = "src/readSummary.c"
@@ -106,6 +110,8 @@ class FeatureCountsNode(CommandNode):
     ANNO_SELECT_OPTIONS = ["builtin", "cached", "history"]
     FORMAT_OPTIONS = ["tabdel_short", "tabdel_medium", "tabdel_full"]
     STRAND_OPTIONS = ["0", "1", "2"]
+    # src/readSummary.c, help of -s.
+    STRAND_NAMES = {"0": "Unstranded", "1": "Forward stranded", "2": "Reversely stranded"}
     PAIRED_END_OPTIONS = ["single_end", "PE_individual", "PE_fragments"]
     MULTIFEAT_OPTIONS = ["", "-M", "-O", "-O -M"]
     JUNCTION_OPTIONS = ["", "-J"]
@@ -113,16 +119,22 @@ class FeatureCountsNode(CommandNode):
     READ_REDUCTION_OPTIONS = ["", "--read2pos 5", "--read2pos 3"]
     BUILTIN_GENOME_OPTIONS = ["hg38", "hg19", "mm10", "mm9"]
 
+    OLDER_INPUTS = {
+        "bam": OlderInput("alignment", ("BAM", {"default": ""})),
+        "gtf": OlderInput("reference_gene_sets", ("GFF_GTF", {"default": ""})),
+        "annotation": OlderInput("reference_gene_sets", ("GFF_GTF", {})),
+        "strandness": OlderInput("strand_specificity", ("STRING", {"default": "0"})),
+        "feature_type": OlderInput("gff_feature_type", ("STRING", {"default": ""})),
+        "attribute": OlderInput("gff_feature_attribute", ("STRING", {"default": ""})),
+    }
+
     @classmethod
     def _alignment(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("alignment") or inputs.get("bam") or "")
+        return str(inputs.get("alignment") or "")
 
     @classmethod
     def _annotation_file(cls, inputs: dict[str, Any]) -> str:
-        # Executor/widget defaults include an empty canonical field even for
-        # older graphs carrying gtf/annotation. Do not let that empty default
-        # hide the actual annotation supplied by the workflow.
-        return str(inputs.get("reference_gene_sets") or inputs.get("gtf") or inputs.get("annotation") or "")
+        return str(inputs.get("reference_gene_sets") or "")
 
     @classmethod
     def _cached_annotation_file(cls, inputs: dict[str, Any]) -> str:
@@ -130,17 +142,19 @@ class FeatureCountsNode(CommandNode):
 
     @classmethod
     def _anno_select(cls, inputs: dict[str, Any]) -> str:
-        if inputs.get("gtf") or inputs.get("annotation"):
-            return str(inputs.get("anno_select", "history"))
         return str(inputs.get("anno_select", "history"))
 
     @classmethod
+    def _strand(cls, inputs: dict[str, Any]) -> str:
+        return str(inputs.get("strand_specificity") or "0")
+
+    @classmethod
     def _feature_type(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("gff_feature_type", inputs.get("feature_type", "exon")))
+        return str(inputs.get("gff_feature_type") or "exon")
 
     @classmethod
     def _feature_attribute(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("gff_feature_attribute", inputs.get("attribute", "gene_id")))
+        return str(inputs.get("gff_feature_attribute") or "gene_id")
 
     @staticmethod
     def _flag_value(inputs: dict[str, Any], key: str, flag: str) -> str:
@@ -171,7 +185,7 @@ class FeatureCountsNode(CommandNode):
                 "-T",
                 str(inputs.get("threads", 1)),
                 "-s",
-                str(inputs.get("strand_specificity", inputs.get("strandness", "0"))),
+                cls._strand(inputs),
                 "-Q",
                 str(inputs.get("mapping_quality", 0)),
             ]
@@ -185,8 +199,8 @@ class FeatureCountsNode(CommandNode):
                 cmd.extend(flag.split())
         if anno_select != "builtin":
             cmd.extend(["-t", cls._feature_type(inputs), "-g", cls._feature_attribute(inputs)])
-            if inputs.get("summarization_level"):
-                cmd.append("-f")
+        if inputs.get("summarization_level"):
+            cmd.append("-f")
         multifeat = str(inputs.get("multifeat", ""))
         if multifeat:
             cmd.extend(multifeat.split())
@@ -282,7 +296,7 @@ class FeatureCountsNode(CommandNode):
         if str(inputs.get("count_exon_exon_junction_reads", "")) == "-J":
             commands.append(f"{sed_sample} output.jcounts > {shlex.quote(f'{out}/junction_counts.tsv')}")
         if inputs.get("R"):
-            threads = str(inputs.get("threads", 1))
+            threads = sort_threads(inputs.get("threads", 1))
             assignment_bam = str(Path(out) / f"{label}.featureCounts.bam")
             commands.append(
                 f"samtools sort --no-PG -o {shlex.quote(f'{out}/annotated.bam')} "
@@ -355,9 +369,10 @@ class FeatureCountsNode(CommandNode):
         format_value = str(inputs.get("format", "tabdel_short"))
         if format_value not in cls.FORMAT_OPTIONS:
             return f"format must be one of: {', '.join(cls.FORMAT_OPTIONS)}"
-        strand = str(inputs.get("strand_specificity", inputs.get("strandness", "0")))
+        strand = cls._strand(inputs)
         if strand not in cls.STRAND_OPTIONS:
-            return f"strand_specificity must be one of: {', '.join(cls.STRAND_OPTIONS)}"
+            named = ", ".join(f"{value} = {name}" for value, name in cls.STRAND_NAMES.items())
+            return f"strand_specificity must be one of: {named}"
         paired_end_status = str(inputs.get("paired_end_status", "single_end"))
         if paired_end_status not in cls.PAIRED_END_OPTIONS:
             return f"paired_end_status must be one of: {', '.join(cls.PAIRED_END_OPTIONS)}"
@@ -469,7 +484,15 @@ class FeatureCountsNode(CommandNode):
                     "STRING",
                     {"default": "tabdel_short", "options": cls.FORMAT_OPTIONS, "description": "Counts table format"},
                 ),
-                "strand_specificity": ("STRING", {"default": "0", "options": cls.STRAND_OPTIONS}),
+                "strand_specificity": (
+                    "STRING",
+                    {
+                        "default": "0",
+                        "options": cls.STRAND_OPTIONS,
+                        "option_labels": cls.STRAND_NAMES,
+                        "description": f"Strand of the library. {WHICH_STRAND}. A wrong choice gives wrong counts without an error",
+                    },
+                ),
                 "include_feature_length_file": ("BOOLEAN", {"default": False}),
                 "gff_feature_type": ("STRING", {"default": "exon", "description": "GFF feature type filter"}),
                 "gff_feature_attribute": (
@@ -481,8 +504,22 @@ class FeatureCountsNode(CommandNode):
                     "STRING",
                     {"default": "single_end", "options": cls.PAIRED_END_OPTIONS, "advanced": True},
                 ),
-                "only_both_ends": ("BOOLEAN", {"default": False, "advanced": True}),
-                "exclude_chimerics": ("BOOLEAN", {"default": False, "advanced": True}),
+                "only_both_ends": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "advanced": True,
+                        "description": "Count only pairs with both ends mapped; used when read pairs are counted",
+                    },
+                ),
+                "exclude_chimerics": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "advanced": True,
+                        "description": "Leave out pairs whose ends map apart; used when read pairs are counted",
+                    },
+                ),
                 "check_distance": ("BOOLEAN", {"default": False, "advanced": True}),
                 "minimum_fragment_length": ("INT", {"default": 50, "min": 0, "advanced": True}),
                 "maximum_fragment_length": ("INT", {"default": 600, "min": 1, "advanced": True}),
@@ -490,7 +527,24 @@ class FeatureCountsNode(CommandNode):
                 "splitonly": ("STRING", {"default": "", "options": cls.SPLITONLY_OPTIONS, "advanced": True}),
                 "primary": ("BOOLEAN", {"default": False, "advanced": True}),
                 "ignore_dup": ("BOOLEAN", {"default": False, "advanced": True}),
-                "multifeat": ("STRING", {"default": "", "options": cls.MULTIFEAT_OPTIONS, "advanced": True}),
+                "multifeat": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": cls.MULTIFEAT_OPTIONS,
+                        "option_labels": {
+                            "": "Neither: such reads are not counted",
+                            "-M": "Multi-mapped reads too",
+                            "-O": "Overlapping features too",
+                            "-O -M": "Both",
+                        },
+                        "description": (
+                            "Which reads that fit more than one place are counted too. Leave it empty to compare the "
+                            "expression of genes: otherwise one read adds to several of them"
+                        ),
+                        "advanced": True,
+                    },
+                ),
                 "fraction": ("BOOLEAN", {"default": False, "advanced": True}),
                 "count_exon_exon_junction_reads": (
                     "STRING",
@@ -507,16 +561,11 @@ class FeatureCountsNode(CommandNode):
                 "R": ("BOOLEAN", {"default": False, "advanced": True}),
                 "read_extension_5p": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "read_extension_3p": ("INT", {"default": 0, "min": 0, "advanced": True}),
-                "gtf": ("GFF_GTF", {"default": "", "description": "Compatibility alias for history annotation"}),
-                "bam": ("BAM", {"default": "", "description": "Compatibility alias for alignment"}),
                 "threads": (
                     "INT",
                     {"default": 1, "min": 1, "max": 64, "display": "slider"},
                 ),
                 "count_read_pairs": ("BOOLEAN", {"default": False, "advanced": True}),
-                "feature_type": ("STRING", {"default": "", "advanced": True}),
-                "attribute": ("STRING", {"default": "", "advanced": True}),
-                "strandness": ("STRING", {"default": "0", "options": cls.STRAND_OPTIONS, "advanced": True}),
             },
             "hidden": {"output": ("STRING", {})},
         }

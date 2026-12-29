@@ -5,9 +5,12 @@ import abc
 import json
 import hashlib
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, ClassVar, Optional, Union
 
+from bionodulo.core.files_read import TEXT_SHAPES, text_shapes
+from bionodulo.core.older_inputs import OlderInput, refuse_unusable_names
 from bionodulo.nodes.types import file_extension_for
 
 
@@ -58,14 +61,28 @@ class BaseNode(abc.ABC):
     REPLACED_BY: ClassVar[str] = ""
     MIGRATIONS: ClassVar[list[dict[str, Any]]] = []
     ENVIRONMENT: ClassVar[dict[str, Any]] = {}
+    # What the licence of the program this step starts forbids being paid for, as the end of "a program that ...";
+    # empty for a step whose tools may be used for money. A run of such a step on BioNodulo's own paid cloud
+    # would be BioNodulo selling the use of somebody else's program: the website refuses it, and the editor
+    # says so before the run. On the computer of the person who runs it nothing changes: the licence is theirs
+    # to keep (bionodulo/workflow/validation.py, preflight_facts).
+    NON_COMMERCIAL: ClassVar[str] = ""
+    # Why the node runs on Linux only, as the end of "because ..."; empty for one that runs wherever its tools do.
+    # On a Mac its packages are left out of the workflow's environment and the engine refuses to start it.
+    LINUX_ONLY: ClassVar[str] = ""
     GIT_URL: ClassVar[str] = ""  # Required for custom nodes: source repository
     GIT_COMMIT: ClassVar[str] = ""  # Optional: pinned commit hash
-    _SUBCLASSES: ClassVar[list[type[BaseNode]]] = []
-
-    def __init_subclass__(cls, **kwargs: Any) -> None:
-        super().__init_subclass__(**kwargs)
-        if abc.ABC not in cls.__bases__:
-            BaseNode._SUBCLASSES.append(cls)
+    # The files a node reads that no input is the path of, so that a change of
+    # one is noticed; see bionodulo/core/files_read.py for the shapes and endings.
+    # Inputs that hold a path inside a longer text, each with the shape of the text.
+    FILES_IN_TEXT: ClassVar[dict[str, str]] = {}
+    # Inputs next to whose file the node reads others, each with their endings.
+    FILES_BESIDE: ClassVar[dict[str, tuple[str, ...]]] = {}
+    # Inputs whose file the node only names, watches or hands on and never opens. It may be one that is still being
+    # written, so nobody asks whether it is whole.
+    FILES_ONLY_NAMED: ClassVar[tuple[str, ...]] = ()
+    # Names an input had before, which saved workflows may hold; see bionodulo/core/older_inputs.py.
+    OLDER_INPUTS: ClassVar[dict[str, OlderInput]] = {}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -79,15 +96,19 @@ class BaseNode(abc.ABC):
         for category in ("required", "optional"):
             for name, spec in input_types.get(category, {}).items():
                 type_name = spec[0] if isinstance(spec, (list, tuple)) else spec
+                options = spec[1] if isinstance(spec, (list, tuple)) and len(spec) > 1 else None
                 value = inputs.get(name)
+                # An input declared multiple takes a list, whose items keep to the rule of a single value.
+                several = isinstance(options, dict) and options.get("multiple") is True
+                numbers = value if several and isinstance(value, (list, tuple)) else (value,)
                 if category == "required" and value is None:
                     return f"Required input '{name}' is missing"
                 if value is not None:
                     if type_name == "BOOLEAN" and not isinstance(value, bool):
                         return f"Input '{name}' must be a boolean"
-                    if type_name == "INT" and not isinstance(value, int):
+                    if type_name == "INT" and not all(isinstance(number, int) for number in numbers):
                         return f"Input '{name}' must be an integer"
-                    if type_name == "FLOAT" and not isinstance(value, (int, float)):
+                    if type_name == "FLOAT" and not all(isinstance(number, (int, float)) for number in numbers):
                         return f"Input '{name}' must be a number"
         return True
 
@@ -98,7 +119,12 @@ class BaseNode(abc.ABC):
         return hashlib.sha256(serialized.encode()).hexdigest()[:16]
 
     @classmethod
-    def reference_cache_id(cls, inputs: dict[str, Any]) -> Optional[str]:
+    def OTHER_FILES_READ(cls, inputs: dict[str, Any]) -> Iterable[str | Path]:
+        """Further files the node reads with these *inputs*, such as those a sheet lists; one that is not there is ignored."""
+        return ()
+
+    @classmethod
+    def reference_cache_id(cls, inputs: dict[str, Any], tool_version: Optional[str]) -> Optional[str]:
         """Opt-in shared reference-data cache (perf §15 #3).
 
         Override in nodes that BUILD a large reusable reference (STAR/kraken/
@@ -106,6 +132,12 @@ class BaseNode(abc.ABC):
         enabled (REFERENCE_CACHE_BUCKET set), CommandNode.run stages a pre-built
         artifact from the shared store instead of rebuilding, and publishes a
         freshly-built one for later runs. Default None = node builds normally.
+
+        Make the id with ``reference_cache.compute_ref_id`` from every file the
+        reference is made from, ``tool_version`` (what the tool that runs says
+        of itself, see ``CommandNode.TOOL_VERSION_COMMAND``; None when that is
+        not known) and every setting that changes the result. It reads the
+        files whole, so it is called in a worker thread.
         """
         return None
 
@@ -119,46 +151,6 @@ class BaseNode(abc.ABC):
             ext = file_extension_for(ret_type)
             paths.append(output_dir / cls.NODE_ID / f"{name}{ext}")
         return paths
-
-    @classmethod
-    def metadata(cls) -> dict[str, Any]:
-        """Return complete metadata dictionary for UI discovery."""
-        metadata = {
-            "node_id": cls.NODE_ID,
-            "display_name": cls.DISPLAY_NAME or cls.NODE_ID,
-            "category": cls.CATEGORY,
-            "description": cls.DESCRIPTION,
-            "search_aliases": cls.SEARCH_ALIASES,
-            "return_types": list(cls.RETURN_TYPES),
-            "return_names": list(cls.RETURN_NAMES),
-            "function": cls.FUNCTION,
-            "output_node": cls.OUTPUT_NODE,
-            "experimental": cls.EXPERIMENTAL,
-            "requires_external_tools": cls.REQUIRES_EXTERNAL_TOOLS,
-            "requires_gpu": cls.REQUIRES_GPU,
-            "required_executables": cls.REQUIRED_EXECUTABLES,
-            "required_conda_packages": cls.REQUIRED_CONDA_PACKAGES,
-            "required_r_packages": cls.REQUIRED_R_PACKAGES,
-            "documentation_url": cls.DOCUMENTATION_URL,
-            "citation_dois": list(cls.CITATION_DOIS),
-            "citation_urls": list(cls.CITATION_URLS),
-            "citation_text": cls.CITATION_TEXT,
-            "version": cls.VERSION,
-            "deprecated": cls.DEPRECATED,
-            "deprecation_message": cls.DEPRECATION_MESSAGE,
-            "replaced_by": cls.REPLACED_BY,
-            "lifecycle": cls.lifecycle_metadata(),
-            "versioning": cls.versioning_metadata(),
-            "environment": cls.ENVIRONMENT,
-            "git_url": cls.GIT_URL,
-            "git_commit": cls.GIT_COMMIT,
-            "input_types": cls.INPUT_TYPES(),
-        }
-        if cls.KNOWLEDGE is not None:
-            from bionodulo.nodes.knowledge import validate_knowledge
-
-            metadata["knowledge"] = validate_knowledge(cls.KNOWLEDGE, node_id=cls.NODE_ID)
-        return metadata
 
     @classmethod
     def lifecycle_metadata(cls) -> dict[str, Any]:
@@ -187,6 +179,14 @@ class BaseNode(abc.ABC):
             from bionodulo.nodes.knowledge import validate_knowledge
 
             validate_knowledge(cls.KNOWLEDGE, node_id=cls.NODE_ID)
+        for name, shape in text_shapes(cls).items():
+            if shape not in TEXT_SHAPES:
+                raise ValueError(
+                    f"{cls.NODE_ID or cls.__name__}.FILES_IN_TEXT[{name!r}] must be one of: {', '.join(TEXT_SHAPES)}"
+                )
+        refuse_unusable_names(cls)
+        if not isinstance(cls.LINUX_ONLY, str):
+            raise ValueError(f"{cls.NODE_ID or cls.__name__}.LINUX_ONLY must be a text that says why")
         if not isinstance(cls.VERSION, str) or not cls.VERSION:
             raise ValueError(f"{cls.NODE_ID or cls.__name__}.VERSION must be a non-empty string")
         if not isinstance(cls.PREVIOUS_VERSIONS, list) or not all(

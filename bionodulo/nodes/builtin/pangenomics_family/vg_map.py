@@ -31,6 +31,7 @@ class VGMapNode(PangenomicsCommandContract):
         "variation in the reference."
     )
     VERSION = "1.62.0"
+    CACHE_VERSION = "1.63.1-progress"
     SHELL = True
     SIDECAR_POLICY = (
         "Classic vg map loads the GCSA LCP array from <gcsa_index>.lcp; "
@@ -65,6 +66,8 @@ class VGMapNode(PangenomicsCommandContract):
             return "min_identity must be a number"
         if not 0 <= float(min_identity) <= 1:
             return "min_identity must be between 0 and 1"
+        if mapper == "giraffe" and min_identity > 0:
+            return "min_identity works with mapper=map only, vg giraffe has no identity filter; set it to 0 or use mapper=map"
         return True
 
     @classmethod
@@ -127,7 +130,8 @@ class VGMapNode(PangenomicsCommandContract):
                 cmd.extend(["-f", reads2])
             if float(inputs.get("min_identity", 0.0) or 0.0) > 0:
                 cmd.extend(["--min-ident", str(inputs["min_identity"])])
-        if inputs.get("progress"):
+        # In vg map -p prints the fragment model in place of the alignments.
+        if mapper == "giraffe" and inputs.get("progress"):
             cmd.append("-p")
         cmd.extend([">", str(out_dir / "gam_alignment.gam")])
         cmd.extend(["&&", "test", "-s", str(out_dir / "gam_alignment.gam")])
@@ -159,8 +163,17 @@ class VGMapNode(PangenomicsCommandContract):
                     "FILE",
                     {"description": "Exact <gcsa_index>.lcp sidecar required by vg map"},
                 ),
-                "min_identity": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05}),
-                "progress": ("BOOLEAN", {"default": False}),
+                "min_identity": (
+                    "FLOAT",
+                    {
+                        "default": 0.0,
+                        "min": 0.0,
+                        "max": 1.0,
+                        "step": 0.05,
+                        "description": "Keep alignments with at least this identity (vg map only)",
+                    },
+                ),
+                "progress": ("BOOLEAN", {"default": False, "description": "Show progress (vg giraffe only)"}),
             },
             "hidden": {
                 "output": ("STRING", {}),

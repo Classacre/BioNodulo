@@ -7,21 +7,56 @@
 // Heavy Python *dependencies* are NOT bundled — they're installed at first run
 // into a per-user venv via uv (keeps the installer ~thin, ComfyUI pattern).
 //
-// Run this once per build machine before electron-builder. Idempotent.
+// Run this once per build machine before `tauri build`. Idempotent.
 import { mkdir, rm, chmod, copyFile, readdir } from "node:fs/promises";
-import { existsSync, createWriteStream } from "node:fs";
+import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import { downloadVerified, pinnedSha256 } from "./verified-download.mjs";
+import { tarCommand } from "./tar-command.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
 
-const PY_VERSION = process.env.BIONODULO_PY_VERSION || "3.12.8";
-const UV_VERSION = process.env.BIONODULO_UV_VERSION || "0.5.11";
+const PY_VERSION = process.env.BIONODULO_PY_VERSION || "3.12.16";
+// Not 0.14: it takes certificates from the system store on Windows and macOS
+// and lets more inherited variables change `uv pip`.
+const UV_VERSION = process.env.BIONODULO_UV_VERSION || "0.13.17";
 // python-build-standalone release tag matching the Python version above.
-const PBS_TAG = process.env.BIONODULO_PBS_TAG || "20241219";
+const PBS_TAG = process.env.BIONODULO_PBS_TAG || "20261215";
+
+// SHA-256 of every archive this script may fetch, by release and file name,
+// one per operating system and architecture that has a published build. Both
+// tools end up inside the installer, so a file that does not match fails the
+// build. A version override needs its checksums added here first.
+//
+// uv publishes `<asset>.sha256` next to each asset of a release.
+const UV_SHA256 = {
+  "0.13.17": {
+    "uv-x86_64-pc-windows-msvc.zip": "36f0b1614657755db8782842a627bc56f293a6275cfc5d14fa2d62b215646a55",
+    "uv-x86_64-apple-darwin.tar.gz": "eb37547e938896bcaa35fb0d7e52b41cb5f62cf4e41f5ea5cc676216e8ef25ff",
+    "uv-aarch64-apple-darwin.tar.gz": "12d7e5283a4107716389940d8b7b9eff3e5e8152edf3cf51b26d3a7b6736b4ab",
+    "uv-x86_64-unknown-linux-gnu.tar.gz": "aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c",
+    "uv-aarch64-unknown-linux-gnu.tar.gz": "2eefc2d3869caf3d37b709ac7c06b5edf41fedae286a0c0d98f62ee20f8980b4",
+  },
+};
+// python-build-standalone publishes one `SHA256SUMS` file per release.
+const PBS_SHA256 = {
+  "20261215": {
+    "cpython-3.12.16+20261215-x86_64-pc-windows-msvc-install_only.tar.gz":
+      "b5bd28026facbca690b9bd546d98e638a1fa9351298de0896f0d31073c4e7a81",
+    "cpython-3.12.16+20261215-x86_64-apple-darwin-install_only.tar.gz":
+      "b97d29d167d50b9e266b853edfcf8a2ff7923fb063cdf72c7e8f62e4ea9fc2f6",
+    "cpython-3.12.16+20261215-aarch64-apple-darwin-install_only.tar.gz":
+      "8f49cf65aeaf5f9e412ba809c8fd298bdd062e51995dcbe68fc566d70495ead4",
+    "cpython-3.12.16+20261215-x86_64-unknown-linux-gnu-install_only.tar.gz":
+      "bcf13b51a5db1de95ae4e72498c0d46f14dd79a7fee55b58cb7f4166687b9093",
+    "cpython-3.12.16+20261215-aarch64-unknown-linux-gnu-install_only.tar.gz":
+      "71bdb4f0109369e12e46517eaf12b0b665164afa7742845e7bca9344ae66e7ae",
+  },
+};
 
 function osKey() {
   if (process.platform === "win32") return "windows";
@@ -60,20 +95,7 @@ function pythonAsset() {
   }
 }
 
-async function download(url, dest) {
-  console.log(`[prepare-python] downloading ${url}`);
-  const res = await fetch(url, { redirect: "follow" });
-  if (!res.ok) throw new Error(`download failed ${res.status} for ${url}`);
-  await mkdir(path.dirname(dest), { recursive: true });
-  const file = createWriteStream(dest);
-  const reader = res.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    file.write(Buffer.from(value));
-  }
-  await new Promise((resolve, reject) => file.end((err) => (err ? reject(err) : resolve())));
-}
+const log = (message) => console.log(`[prepare-python] ${message}`);
 
 function runCmd(cmd, args, cwd) {
   return new Promise((resolve, reject) => {
@@ -85,19 +107,8 @@ function runCmd(cmd, args, cwd) {
 
 async function extract(archivePath, destDir) {
   await mkdir(destDir, { recursive: true });
-  if (archivePath.endsWith(".zip")) {
-    if (process.platform === "win32") {
-      await runCmd("powershell", [
-        "-NoProfile",
-        "-Command",
-        `Expand-Archive -Force -LiteralPath '${archivePath}' -DestinationPath '${destDir}'`,
-      ]);
-    } else {
-      await runCmd("unzip", ["-o", archivePath, "-d", destDir]);
-    }
-  } else {
-    await runCmd("tar", ["-xzf", archivePath, "-C", destDir]);
-  }
+  // Neither PowerShell nor the bare name "tar" on Windows: see tar-command.mjs.
+  await runCmd(...tarCommand({ archivePath, destDir }));
 }
 
 async function prepareUv() {
@@ -108,7 +119,12 @@ async function prepareUv() {
     return;
   }
   const tmp = path.join(os.tmpdir(), `uv-${Date.now()}-${url}`);
-  await download(`https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${url}`, tmp);
+  await downloadVerified(
+    `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${url}`,
+    tmp,
+    pinnedSha256(UV_SHA256, UV_VERSION, url),
+    { log }
+  );
   const extractDir = path.join(os.tmpdir(), `uv-extract-${Date.now()}`);
   await extract(tmp, extractDir);
 
@@ -133,9 +149,11 @@ async function preparePython() {
     return;
   }
   const tmp = path.join(os.tmpdir(), `py-${Date.now()}.tar.gz`);
-  await download(
+  await downloadVerified(
     `https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_TAG}/${asset}`,
-    tmp
+    tmp,
+    pinnedSha256(PBS_SHA256, PBS_TAG, asset),
+    { log }
   );
   await mkdir(destDir, { recursive: true });
   // install_only archives extract a top-level `python/` dir; flatten it.
@@ -193,26 +211,37 @@ async function findFilesBy(dir, pred) {
   return out;
 }
 
-// Subtrees the headless FastAPI backend never needs: GUI toolkits (Tk/Tcl/Tix —
-// there is no libtk runtime and no DISPLAY, so tkinter cannot function anyway),
+// Files the headless FastAPI backend never needs: GUI toolkits (Tk and Tcl),
 // the curses terminfo DB, dev/legacy tooling (idle, 2to3, lib2to3, turtledemo),
 // help() data, and ensurepip (uv `--seed` provides pip from its own wheels).
 // Best-effort: paths absent on a given OS layout are skipped (rm force). Covers
 // both the linux/macos (`lib/`, lowercase) and Windows (`Lib/`, `tcl/`) layouts.
+// The _tkinter extension and the Tcl/Tk libraries it links to go together: an
+// AppImage build fails on a library that cannot be found.
 const PRUNE_UNUSED = [
   // linux / macos layout
   "lib/python3.12/turtledemo",
   "lib/python3.12/idlelib",
   "lib/python3.12/lib2to3",
   "lib/python3.12/tkinter",
+  "lib/python3.12/lib-dynload/_tkinter.cpython-312-x86_64-linux-gnu.so",
+  "lib/python3.12/lib-dynload/_tkinter.cpython-312-aarch64-linux-gnu.so",
+  "lib/python3.12/lib-dynload/_tkinter.cpython-312-darwin.so",
+  // On Linux _dbm holds Berkeley DB, whose license also asks for a way to its source. Nothing here uses it;
+  // the module of macOS uses the library of the system.
+  "lib/python3.12/lib-dynload/_dbm.cpython-312-x86_64-linux-gnu.so",
+  "lib/python3.12/lib-dynload/_dbm.cpython-312-aarch64-linux-gnu.so",
   "lib/python3.12/ensurepip",
   "lib/python3.12/pydoc_data",
-  "lib/tcl8.6",
-  "lib/tcl8",
-  "lib/tk8.6",
-  "lib/Tix8.4.3",
-  "lib/itcl4.2.2",
-  "lib/thread2.8.7",
+  "lib/tcl9.0",
+  "lib/tcl9",
+  "lib/tk9.0",
+  "lib/itcl4.3.9",
+  "lib/thread3.0.7",
+  "lib/libtcl9.0.so",
+  "lib/libtcl9tk9.0.so",
+  "lib/libtcl9.0.dylib",
+  "lib/libtcl9tk9.0.dylib",
   "share/man",
   "share/terminfo",
   "bin/idle3",

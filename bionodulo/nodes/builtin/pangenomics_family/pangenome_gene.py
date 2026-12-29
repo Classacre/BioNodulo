@@ -5,7 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import _positive_int, _split_path_list
+from bionodulo.core.files_read import listed_in
+from bionodulo.nodes.scripts import script_path
+
+from .common import _positive_int, _repeated_stems, _split_path_list
 from .evidence import PangenomicsCommandContract
 
 
@@ -35,14 +38,24 @@ class PangenomeGeneNode(PangenomicsCommandContract):
     )
 
     _CLEAN_MODES = {"strict", "moderate", "sensitive"}
+    _ANNOTATION_SUFFIXES = {".gff", ".gff3", ".gbk", ".gb", ".gbff"}
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation
-        if not _split_path_list(inputs.get("annotations")):
+        annotations = _split_path_list(inputs.get("annotations"))
+        if not annotations:
             return "At least one GFF annotation is required"
+        if len(annotations) == 1 and Path(annotations[0]).suffix.lower() in cls._ANNOTATION_SUFFIXES:
+            return "annotations needs at least two files, because Panaroo reads a single one as a list of paths"
+        repeated = _repeated_stems(annotations, lambda path: Path(path).stem)
+        if repeated:
+            return (
+                f"annotations holds more than one file named {', '.join(repeated)}, and Panaroo names each isolate "
+                "after its file; give every annotation its own file name (in Prokka: its own prefix)"
+            )
         clean_mode = str(inputs.get("clean_mode", "strict") or "strict")
         if clean_mode not in cls._CLEAN_MODES:
             return f"Unsupported Panaroo clean mode: {clean_mode}"
@@ -56,6 +69,14 @@ class PangenomeGeneNode(PangenomicsCommandContract):
         if not 0 <= core_threshold <= 1:
             return "Core threshold must be between 0 and 1"
         return True
+
+    @classmethod
+    def OTHER_FILES_READ(cls, inputs: dict[str, Any]) -> list[str]:
+        """The annotation files a text file lists, which Panaroo reads in place of a single annotation file."""
+        annotations = _split_path_list(inputs.get("annotations"))
+        if len(annotations) != 1 or Path(annotations[0]).suffix.lower() in cls._ANNOTATION_SUFFIXES:
+            return []
+        return listed_in(annotations[0])
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -93,8 +114,8 @@ class PangenomeGeneNode(PangenomicsCommandContract):
             str(presence_matrix),
             "&&",
             "python",
-            "-m",
-            "bionodulo.nodes.scripts.pangenome_gene_plot",
+            # By its path: "python -m" would look for the module in the working folder first.
+            str(script_path("pangenome_gene_plot.py")),
             "--input",
             str(presence_matrix),
             "--output",
@@ -122,13 +143,22 @@ class PangenomeGeneNode(PangenomicsCommandContract):
             "required": {
                 "annotations": (
                     "GFF",
-                    {"multiple": True, "description": "One or more Prokka-style GFF3 annotation files"},
+                    {"multiple": True, "description": "Two or more Prokka-style GFF3 annotation files with different names, or one text file that lists their paths"},
                 ),
             },
             "optional": {
                 "clean_mode": ("STRING", {"default": "strict", "options": ["strict", "moderate", "sensitive"]}),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 64, "display": "slider"}),
-                "core_threshold": ("FLOAT", {"default": 0.95, "min": 0.0, "max": 1.0, "step": 0.01}),
+                "core_threshold": (
+                    "FLOAT",
+                    {
+                        "default": 0.95,
+                        "min": 0.0,
+                        "max": 1.0,
+                        "step": 0.01,
+                        "description": "No effect on the two outputs: Panaroo uses it only for a core gene alignment, which this node does not make",
+                    },
+                ),
                 "remove_invalid_genes": ("BOOLEAN", {"default": False}),
                 "merge_paralogs": ("BOOLEAN", {"default": False}),
             },

@@ -46,7 +46,7 @@ class EmbossMwfilterNode(EmbossBase):
                 'infile': ("FILE", {"description": 'Molecular weights file'}),
             },
             "optional": {
-                "tolerance": ('FLOAT', {'default': 50.0, 'description': 'Ppm tolerance'}),
+                "tolerance": ('FLOAT', {'default': 50.0, 'description': 'Tolerance in whole ppm; the program drops the decimals'}),
                 "showdel": ('BOOLEAN', {'default': False, 'description': 'Output deleted mwts'}),
                 'datafile': ("FILE", {"description": 'Molecular weight standards data file'}),
             },
@@ -54,12 +54,21 @@ class EmbossMwfilterNode(EmbossBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        tolerance = inputs.get("tolerance")
+        if isinstance(tolerance, (int, float)) and not (tolerance >= 0 and float(tolerance).is_integer()):
+            return f"tolerance must be a whole number of ppm, 0 or more, not {tolerance}: the program drops the decimals"
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['mwfilter']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

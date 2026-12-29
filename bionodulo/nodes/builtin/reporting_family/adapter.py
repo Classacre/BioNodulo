@@ -74,7 +74,7 @@ def _sniff_delimiter(path: Path, handle: Any) -> str:
         return max(counts, key=counts.get) if any(counts.values()) else ","
 
 
-def read_table_rows(path: Path, *, max_body_rows: int) -> tuple[list[str], list[list[str]]]:
+def read_table_rows(path: Path, *, max_body_rows: int | None) -> tuple[list[str], list[list[str]]]:
     with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as handle:
         delimiter = _sniff_delimiter(path, handle)
         reader = csv.reader(handle, delimiter=delimiter)
@@ -107,8 +107,47 @@ def theme_tokens(theme: str) -> dict[str, str]:
     raise ValueError(f"Unsupported report theme: {theme}")
 
 
+MISSING_HEADING = "Missing results"
+
+
+def missing_lines(context: Any) -> list[str]:
+    """One line for each step whose result did not reach the report, by its title, with the reason."""
+    results = getattr(context, "missing_results", None) or ()
+    return list(dict.fromkeys(result.line() for result in results if result.why))
+
+
+def with_gaps(value: Any, context: Any, name: str) -> tuple[Any, int | None]:
+    """The values of the gathering input *name* with None in the place of each that did not arrive.
+
+    Names that a person gave the files go by position, so a missing one keeps
+    its place. The number says how many of the values stand where they would in
+    the complete list: after a step that would have handed on a list, nobody
+    knows how many are missing. None when all do.
+    """
+    gaps = [result for result in getattr(context, "missing_results", None) or () if result.input == name]
+    if not gaps or (isinstance(value, str) and value and not any(gap.why or gap.place for gap in gaps)):
+        # Nothing is missing, or the field is used in the place of a link whose step made nothing.
+        return value, None
+    if value is None or value == "":
+        values = []
+    else:
+        values = list(value) if isinstance(value, (list, tuple)) else [value]
+    known: int | None = None
+    for gap in gaps:
+        values.insert(gap.place, None)
+        if known is None and not gap.one_place:
+            known = gap.place
+    return values, known
+
+
 class ReportingNode(BaseNode):
-    """Native reporting base pinned to its product and CPython authorities."""
+    """Native reporting base pinned to its product and CPython authorities.
+
+    A report is made from the results that did arrive when a step before it is
+    muted or on a branch that was not taken, and names what is missing.
+    """
+
+    MADE_FROM_WHAT_ARRIVED = True
 
     CATEGORY = "reporting"
     REQUIRES_EXTERNAL_TOOLS = False

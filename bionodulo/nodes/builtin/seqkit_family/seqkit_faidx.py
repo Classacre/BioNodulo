@@ -26,6 +26,7 @@ class SeqkitFaidxNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_faidx.out',)
+    CACHE_VERSION = '2.13.0-new-index'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -34,16 +35,16 @@ class SeqkitFaidxNode(SeqkitBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'sequence': ("FILE", {"description": 'Input FASTA/FASTQ file'}),
+                'sequence': ("FILE", {"description": 'Input FASTA file, not compressed'}),
 
             },
             "optional": {
                 "full_head": ('BOOLEAN', {'description': 'print full header line instead of just ID. New fasta index file ending with .seqkit.fai will be created', 'default': False}),
-                "ignore_case": ('BOOLEAN', {'description': 'ignore case', 'default': False}),
+                "ignore_case": ('BOOLEAN', {'description': 'ignore case. Only used with region_file.', 'default': False}),
                 "immediate_output": ('BOOLEAN', {'description': 'print output immediately, do not use write buffer', 'default': False}),
-                "region_file": ('STRING', {'description': 'file containing a list of regions', 'default': ''}),
-                "update_faidx": ('BOOLEAN', {'description': 'update the fasta index file if it exists. Use this if you are not sure whether the fasta file changed', 'default': False}),
-                "use_regexp": ('BOOLEAN', {'description': 'IDs are regular expression. But subseq region is not supported here.', 'default': False}),
+                "region_file": ('STRING', {'description': 'file containing a list of regions. Without it the result is the FASTA index. Give the full path of the file.', 'default': ''}),
+                "update_faidx": ('BOOLEAN', {'description': 'update the fasta index file if it exists. Use this if you are not sure whether the fasta file changed. No effect: the step always makes a new index in its own folder.', 'default': False}),
+                "use_regexp": ('BOOLEAN', {'description': 'IDs are regular expression. But subseq region is not supported here. Only used with region_file.', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -57,7 +58,7 @@ class SeqkitFaidxNode(SeqkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('sequence',):
+                if name in ('sequence', 'update_faidx'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -73,5 +74,21 @@ class SeqkitFaidxNode(SeqkitBase):
                     continue
                 command.extend([token, str(value)])
         command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
+        if inputs.get("region_file"):
+            command, inputs = cls.with_its_own_index(command, inputs)
+        else:
+            # The index is the result, so the link stands in the folder of the results.
+            command, inputs = cls.with_its_own_index(command[:-2], inputs, output_dir)
         command.append(str(inputs.get('sequence', "")))
         return command
+
+    PACKED_TABLES = ("region_file",)
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        planned = super().PLAN_OUTPUTS(inputs, output_dir)
+        if inputs.get("region_file"):
+            return planned
+        # The result is then the index, named as faidx names it.
+        suffix = ".seqkit.fai" if inputs.get("full_head") else ".fai"
+        return [planned[0].with_name(f"{Path(str(inputs.get('sequence') or '')).name}{suffix}")]

@@ -1,0 +1,75 @@
+// The node selection, and what collaborators see of this user: the selection
+// and the pointer, written into the open room's presence (nothing happens
+// when no room is open).
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useReactFlow, type OnSelectionChangeParams } from '@xyflow/react';
+import { useSetAtom } from 'jotai';
+import { hasAwareness, setLocalCursor, setLocalSelection } from '../../../collab/awarenessStore';
+import { editableTarget } from '../../../commands/keybindingService';
+import { publishSelection } from '../../../features/inspector/inspectorState';
+import { selectedNodeIdAtom } from '../../../state/uiAtoms';
+
+/**
+ * A press on the canvas (not in one of its fields) ends a text selection left
+ * elsewhere on the page, a line of the log say, as Firefox does by itself:
+ * Ctrl+C leaves a text selection to the browser, so a stale one would be
+ * copied instead of the nodes. Text just selected is still copied while the
+ * user stays where they selected it.
+ */
+export function endOutsideTextSelection(event: React.PointerEvent<HTMLElement>): void {
+  const host = event.currentTarget;
+  // React passes on presses inside a menu or dialog drawn into a portal.
+  if (!(event.target instanceof Node) || !host.contains(event.target) || editableTarget(event.target)) return;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.anchorNode || host.contains(selection.anchorNode)) return;
+  selection.removeAllRanges();
+}
+
+export function useCanvasSelection() {
+  const setSelectedNodeId = useSetAtom(selectedNodeIdAtom);
+  // Reactive selection (for the multi-select toolbar); the ref mirror is for
+  // callbacks that need the latest value without re-binding.
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectedIdsRef = useRef<Set<string>>(new Set());
+  const selectedLinkIdsRef = useRef<Set<string>>(new Set());
+  const onSelectionChange = useCallback((params: OnSelectionChangeParams) => {
+    const idList = params.nodes.map(n => n.id);
+    const ids = new Set(idList);
+    selectedIdsRef.current = ids;
+    selectedLinkIdsRef.current = new Set(params.edges.map(edge => edge.id));
+    setSelectedIds(idList);
+    setSelectedNodeId(ids.size === 1 ? idList[0] : null);
+    publishSelection(idList);
+    setLocalSelection({ nodeIds: idList, box: null });
+  }, [setSelectedNodeId]);
+  return { selectedIds, selectedIdsRef, selectedLinkIdsRef, onSelectionChange };
+}
+
+// The pointer is published in flow (world) coordinates, throttled to one update
+// per animation frame so pointer moves do not flood the network. With no room
+// open nothing is done at all.
+export function useCursorBroadcast() {
+  const rf = useReactFlow();
+  const cursorRafRef = useRef<number | null>(null);
+  const pendingCursorRef = useRef<{ x: number; y: number } | null>(null);
+  const onMouseMove = useCallback((e: React.MouseEvent) => {
+    if (!hasAwareness()) return;
+    pendingCursorRef.current = { x: e.clientX, y: e.clientY };
+    if (cursorRafRef.current != null) return;
+    cursorRafRef.current = requestAnimationFrame(() => {
+      cursorRafRef.current = null;
+      const p = pendingCursorRef.current;
+      if (!p) return;
+      const world = rf.screenToFlowPosition({ x: p.x, y: p.y });
+      setLocalCursor({ x: p.x, y: p.y, visible: true, worldX: world.x, worldY: world.y });
+    });
+  }, [rf]);
+  const onMouseLeave = useCallback(() => {
+    if (cursorRafRef.current != null) { cancelAnimationFrame(cursorRafRef.current); cursorRafRef.current = null; }
+    setLocalCursor({ x: 0, y: 0, visible: false });
+  }, []);
+  useEffect(() => () => {
+    if (cursorRafRef.current != null) cancelAnimationFrame(cursorRafRef.current);
+  }, []);
+  return { onMouseMove, onMouseLeave };
+}

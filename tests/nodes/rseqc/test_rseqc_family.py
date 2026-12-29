@@ -11,6 +11,7 @@ from bionodulo.environments.constants import PACKAGE_MIN_VERSIONS
 from bionodulo.nodes.builtin.rseqc_family.adapter import RSeQCCommandNode
 from bionodulo.nodes.registry import NodeRegistry
 from scripts.gen_node_index import build_index
+from tests.support.paths import posix
 
 
 OUTPUT = "/work/node"
@@ -267,7 +268,7 @@ def test_rseqc_source_order_argv(
 ) -> None:
     node_class = registry.get(node_id)
     assert node_class is not None
-    assert node_class.render_command({**inputs, "output": OUTPUT}) == expected
+    assert posix(node_class.render_command({**inputs, "output": OUTPUT})) == expected
 
 
 @pytest.mark.parametrize(("node_id", "inputs", "_expected"), CASES, ids=[case[0] for case in CASES])
@@ -461,12 +462,12 @@ def test_tin_uses_node_directory_for_cwd_relative_source_outputs(registry: NodeR
     assert node_class.RETURN_TYPES == ("DIRECTORY",)
     assert node_class.render_command(
         {
-            "inputs": ["a.bam", "b.bam"],
+            "input": ["a.bam", "b.bam"],
             "bam_indexes": ["a.bam.bai", "b.bam.bai"],
             "refgene": "genes.bed",
-            "minCov": 12,
-            "samplesize": 80,
-            "subtractbackground": True,
+            "min_cov": 12,
+            "sample_size": 80,
+            "subtract_background": True,
         }
     ) == ["tin.py", "-i", "a.bam,b.bam", "-r", "genes.bed", "-c", "12", "-n", "80", "-s"]
 
@@ -523,3 +524,9 @@ def test_rseqc_ids_are_owned_by_focused_modules() -> None:
     assert set(rseqc) == {case[0] for case in CASES}
     assert all(module.startswith("bionodulo.nodes.builtin.rseqc_family.") for module in rseqc.values())
     assert "bionodulo.nodes.builtin.wrapped_rseqc" not in set(rseqc.values())
+
+
+@pytest.mark.parametrize("node_id", ["rseqc_bam2wig", "rseqc_fpkm_count"])
+def test_mapq_says_that_it_only_acts_with_skip_multi_hits(registry: NodeRegistry, node_id: str) -> None:
+    description = registry.get(node_id).INPUT_TYPES()["optional"]["mapq"][1]["description"]
+    assert "only with skip_multi_hits" in description

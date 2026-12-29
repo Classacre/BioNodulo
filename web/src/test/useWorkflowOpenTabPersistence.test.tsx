@@ -1,14 +1,10 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
-import { Provider, createStore } from 'jotai';
+import { Provider, createStore, useAtom } from 'jotai';
 import type { ReactNode } from 'react';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Workflow } from '../types';
-import { cloudConfigAtom } from '../state/appAtoms';
+import { cloudConfigAtom, requestedWorkflowIdAtom } from '../state/appAtoms';
 import { readOpenWorkflowRecord, writeOpenWorkflows } from '../state/openWorkflows';
-import { useCollabRoomTarget } from '../hooks/collab/useCollabRoomTarget';
 
 const website = vi.hoisted(() => ({
   listCloudWorkflows: vi.fn(), getCloudWorkflow: vi.fn(),
@@ -21,49 +17,40 @@ vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() { return storage.size; },
-  clear: () => storage.clear(),
-  getItem: key => storage.get(key) ?? null,
-  key: index => Array.from(storage.keys())[index] ?? null,
-  removeItem: key => { storage.delete(key); },
-  setItem: (key, value) => { storage.set(key, String(value)); },
-};
 const scope = 'user-a.team-a';
 const key = `bionodulo.workflows.open.${scope}`;
 
 function workflow(id: string): Workflow {
   return { id, version: '2.0', app: 'bionodulo', name: id, description: '',
     nodes: [{ id: `node-${id}`, type: 'input_string', position: [0, 0], params: {} }],
-    edges: [], groups: [], outputs: {}, parameters: [] };
+    edges: [], outputs: {}, parameters: [] };
 }
 
 function cloudWrapper() {
   const store = createStore();
   store.set(cloudConfigAtom, {
-    editorMode: true, cloudMode: false,
+    editorMode: true,
     user: { id: 'user-a', name: 'User', email: 'user@example.test' },
     team: { id: 'team-a', name: 'Team' },
-    plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+    accountUrl: null, clerkPublishableKey: null, oauth: null,
   });
   return { store, wrapper: ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider> };
 }
 
 beforeEach(() => {
-  storage.clear();
   vi.clearAllMocks();
-  Object.defineProperty(window, 'localStorage', { value: localStorageStub, configurable: true });
-  vi.stubGlobal('localStorage', localStorageStub);
   window.history.replaceState({}, '', '/');
   website.getCloudWorkflow.mockImplementation(async (id: string) => workflow(id));
   website.saveCloudWorkflow.mockResolvedValue({});
-  website.submitCloudRun.mockResolvedValue({ runId: 'test-run', dashboardUrl: '/runs/test-run' });
+  website.submitCloudRun.mockResolvedValue({ runId: 'test-run', status: 'queued' });
 });
 
 function useEditorIdentity() {
   const editor = useWorkflow();
-  return { ...editor, ...useCollabRoomTarget(editor.activeWorkflow.id) };
+  // A room opens for the workflow on screen only once the workflow that was asked for is the one on screen.
+  const [requestedWorkflowId, setRequestedWorkflowId] = useAtom(requestedWorkflowIdAtom);
+  const requestedWorkflowPending = Boolean(requestedWorkflowId && editor.activeWorkflow.id !== requestedWorkflowId);
+  return { ...editor, requestedWorkflowId, setRequestedWorkflowId, requestedWorkflowPending };
 }
 
 describe('App navigation and explicit collaboration identity', () => {
@@ -88,7 +75,7 @@ describe('App navigation and explicit collaboration identity', () => {
       expect.objectContaining({ id: 'new-variant', name: 'New template' }),
       { expectedUserId: 'user-a', expectedTeamId: 'team-a' },
     );
-    expect(website.submitCloudRun).toHaveBeenCalledWith('new-variant', undefined, undefined, undefined);
+    expect(website.submitCloudRun).toHaveBeenCalledWith('new-variant', undefined, undefined, undefined, undefined);
     expect(website.saveCloudWorkflow.mock.calls.every(([saved]) => saved.id === 'new-variant')).toBe(true);
     expect(hook.result.current.workflows.map(item => item.id)).toEqual(['startup-assembly', 'opened-other', 'new-variant']);
     expect(hook.result.current.workflows[0].nodes[0].id).toBe('node-startup-assembly');
@@ -175,38 +162,6 @@ describe('App navigation and explicit collaboration identity', () => {
     expect(hook.result.current.activeWorkflow.id).toBe('another-document');
     expect(hook.result.current.requestedWorkflowPending).toBe(true);
   });
-
-  it('prevents App effects from assigning a different room/document ID to an existing workflow', () => {
-    const source = readFileSync(resolve(__dirname, '../App.tsx'), 'utf8');
-    const app = ts.createSourceFile('App.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-    const violations: number[] = [];
-    const visit = (node: ts.Node) => {
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'useEffect') {
-        const inspect = (child: ts.Node) => {
-          if (ts.isCallExpression(child) && ts.isIdentifier(child.expression) && child.expression.text === 'updateWorkflow') {
-            const patch = child.arguments[1];
-            if (patch && ts.isObjectLiteralExpression(patch) && patch.properties.some(property => (
-              ts.isPropertyAssignment(property) && property.name.getText(app) === 'id'
-            ))) {
-              let parent: ts.Node | undefined = child.parent;
-              let onlyMissingId = false;
-              while (parent && parent !== node) {
-                if (ts.isIfStatement(parent) && parent.expression.getText(app) === '!activeWorkflow.id') onlyMissingId = true;
-                parent = parent.parent;
-              }
-              if (!onlyMissingId) violations.push(app.getLineAndCharacterOfPosition(child.getStart(app)).line + 1);
-            }
-          }
-          ts.forEachChild(child, inspect);
-        };
-        if (node.arguments[0]) inspect(node.arguments[0]);
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(app);
-    expect(violations).toEqual([]);
-    expect(source).toContain('useCollabRoomTarget(activeWorkflowId)');
-  });
 });
 afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); });
 
@@ -245,7 +200,7 @@ describe('real cloud open-tab persistence', () => {
   });
 
   it('reads a legacy array and records its restored selection in the versioned format', async () => {
-    storage.set(key, JSON.stringify(['a', 'b']));
+    localStorage.setItem(key, JSON.stringify(['a', 'b']));
     website.listCloudWorkflows.mockResolvedValue([{ id: 'a' }, { id: 'b' }]);
     const hook = renderHook(() => useWorkflow(), cloudWrapper());
     await waitFor(() => expect(hook.result.current.cloudRestored).toBe(true));
@@ -326,18 +281,20 @@ describe('real cloud open-tab persistence', () => {
 
   it('preserves the full remembered record after a partial fetch failure and later manual open', async () => {
     writeOpenWorkflows(['loaded', 'temporarily-unavailable'], scope, 'temporarily-unavailable');
-    const before = storage.get(key);
+    const before = localStorage.getItem(key);
     website.listCloudWorkflows.mockResolvedValue([{ id: 'loaded' }, { id: 'temporarily-unavailable' }, { id: 'manual' }]);
     website.getCloudWorkflow.mockImplementation(async (id: string) => {
       if (id === 'temporarily-unavailable') throw new Error('temporary fetch failure');
       return workflow(id);
     });
     const hook = renderHook(() => useWorkflow(), cloudWrapper());
-    await waitFor(() => expect(hook.result.current.cloudLoadError).toBe(true));
-    expect(storage.get(key)).toBe(before);
+    await waitFor(() => expect(hook.result.current.cloudLoadError).toBeGreaterThan(0));
+    expect(localStorage.getItem(key)).toBe(before);
     await act(async () => { await hook.result.current.openCloudWorkflow('manual'); });
     expect(hook.result.current.activeWorkflow.id).toBe('manual');
-    expect(storage.get(key)).toBe(before);
+    expect(localStorage.getItem(key)).toBe(before);
+    // A workflow that opened ends the failure the editor said.
+    expect(hook.result.current.cloudLoadError).toBe(0);
   });
 
   it('records a fast explicit new tab after restore failure without discarding unavailable IDs', async () => {
@@ -345,7 +302,7 @@ describe('real cloud open-tab persistence', () => {
     website.listCloudWorkflows.mockRejectedValueOnce(new Error('temporary list failure'));
     website.createCloudWorkflow.mockResolvedValueOnce(workflow('created'));
     const hook = renderHook(() => useWorkflow(), cloudWrapper());
-    await waitFor(() => expect(hook.result.current.cloudLoadError).toBe(true));
+    await waitFor(() => expect(hook.result.current.cloudLoadError).toBeGreaterThan(0));
     await act(async () => { await hook.result.current.newCloudWorkflow(); });
     expect(hook.result.current.activeWorkflow.id).toBe('created');
     expect(readOpenWorkflowRecord(scope)).toEqual({

@@ -1,13 +1,14 @@
 import { act, renderHook } from '@testing-library/react';
 import { useLayoutEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useOwnedWorkflowHistory, useOwnershipEpoch } from '../hooks/workflow/useOwnedWorkflowHistory';
+import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
+import { useOwnershipEpoch } from '../state/ownership';
 import type { Workflow } from '../types';
 
 function graph(id: string, label: string): Workflow {
   return { id, name: label, version: '2.0', app: 'bionodulo', description: '',
     nodes: [{ id: label, type: 'string', position: { x: 0, y: 0 }, params: { value: label } }],
-    edges: [], groups: [], parameters: [], outputs: {} };
+    edges: [], parameters: [], outputs: {} };
 }
 
 describe('workflow history ownership', () => {
@@ -34,6 +35,31 @@ describe('workflow history ownership', () => {
     rerender({ ...props, workflow: { ...edited, ...apply.mock.lastCall![0] } });
     act(() => result.current.redo());
     expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: edited.nodes }));
+  });
+
+  it('says whether there is a step to go back to or forward to, also for an edit still waiting for its step', () => {
+    const { result, rerender, props } = setup();
+    // A document nobody has edited has nothing to undo or redo.
+    expect(result.current.canUndo()).toBe(false);
+    expect(result.current.canRedo()).toBe(false);
+
+    const edited = graph('doc-a', 'edited A');
+    act(() => { result.current.queuePatch({ nodes: edited.nodes }); });
+    rerender({ ...props, workflow: edited });
+    // Undo works before the 350 ms flush, so the menu must offer it then.
+    expect(result.current.canUndo()).toBe(true);
+    expect(result.current.canRedo()).toBe(false);
+
+    act(() => vi.advanceTimersByTime(350));
+    expect(result.current.canUndo()).toBe(true);
+    act(() => result.current.undo());
+    expect(result.current.canUndo()).toBe(false);
+    expect(result.current.canRedo()).toBe(true);
+
+    // A new edit after an undo cuts off the redo.
+    const other = graph('doc-a', 'other A');
+    act(() => { result.current.queuePatch({ nodes: other.nodes }); });
+    expect(result.current.canRedo()).toBe(false);
   });
 
   it('commits a pending graph after 350 ms and deduplicates identical edits', () => {

@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { ApiError, apiGet, apiPost } from '../api/client';
-import { clearToken, fetchToken, generateGuestName, getAuthUser, initAuth, isAuthTokenError, setAuthSession } from '../collab/auth';
+import { clearToken, getAuthUser, setAuthSession } from '../auth/authStorage';
+import { fetchToken, generateGuestName, initAuth, isAuthTokenError } from '../auth/guestAuth';
 
 const apiMocks = vi.hoisted(() => {
   class MockApiError extends Error {
@@ -28,42 +27,20 @@ const apiMocks = vi.hoisted(() => {
 
 vi.mock('../api/client', () => apiMocks);
 
-const storage = new Map<string, string>();
-const fakeStorage: Storage = {
-  get length() {
-    return storage.size;
-  },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => {
-    storage.delete(key);
-  },
-  setItem: (key: string, value: string) => {
-    storage.set(key, String(value));
-  },
-};
-
 function jwtWithExp(expSeconds: number): string {
   const payload = btoa(JSON.stringify({ exp: expSeconds })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   return `header.${payload}.signature`;
 }
 
-describe('collab/auth', () => {
+describe('guest sign-in', () => {
   beforeEach(() => {
-    vi.stubGlobal('localStorage', fakeStorage);
-    storage.clear();
     clearToken();
     vi.mocked(apiGet).mockReset();
     vi.mocked(apiPost).mockReset();
   });
 
-  afterEach(async () => {
-    const { setLanguage } = await import('../i18n');
-    await setLanguage('en');
+  afterEach(() => {
     clearToken();
-    storage.clear();
-    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -105,21 +82,6 @@ describe('collab/auth', () => {
     expect(isAuthTokenError(new Error('Auth failed'))).toBe(false);
   });
 
-  it('keeps auth token fallback errors out of low-level English messages', () => {
-    const source = readFileSync(resolve(__dirname, '../collab/auth.ts'), 'utf8');
-
-    [
-      'Auth failed',
-      'Auth response missing token',
-      "'Anonymous'",
-      '`Guest ',
-      "'Azure'",
-      "'Phoenix'",
-    ].forEach(text => {
-      expect(source).not.toContain(text);
-    });
-  });
-
   it('uses locale copy for missing authenticated user names', async () => {
     const { default: i18n, setLanguage } = await import('../i18n');
     await setLanguage('es');
@@ -131,8 +93,8 @@ describe('collab/auth', () => {
 
     await expect(initAuth()).resolves.toBe(true);
 
-    expect(i18n.t('collab.authAnonymousName')).toBe('Anonimo');
-    expect(getAuthUser()).toEqual(expect.objectContaining({ id: 'user-2', name: 'Anonimo' }));
+    expect(i18n.t('collab.authAnonymousName')).toBe('Anónimo');
+    expect(getAuthUser()).toEqual(expect.objectContaining({ id: 'user-2', name: 'Anónimo' }));
   });
 
   it('generates guest names from the active locale', async () => {
@@ -144,8 +106,8 @@ describe('collab/auth', () => {
       adjective: i18n.t('collab.guestAdjectives.azure'),
       noun: i18n.t('collab.guestNouns.phoenix'),
       number: 1000,
-    })).toBe('Invitado AzulFenix1000');
-    expect(generateGuestName()).toBe('Invitado AzulFenix1000');
+    })).toBe('Invitado AzulFénix1000');
+    expect(generateGuestName()).toBe('Invitado AzulFénix1000');
   });
 
   it('clears invalid stored tokens when auth validation returns an API error', async () => {

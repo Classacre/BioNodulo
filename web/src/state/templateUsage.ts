@@ -49,24 +49,12 @@ export function recordTemplateUse(templateId: string): void {
   writeMap(map);
 }
 
-export function getTemplateUsageCount(templateId: string): number {
-  return readMap()[templateId]?.count ?? 0;
-}
-
-export function getTemplateLastUsed(templateId: string): number {
-  return readMap()[templateId]?.lastUsed ?? 0;
-}
-
 /**
  * Return the full usage map. Suitable for one-time reads in a useMemo —
  * subscribe via `subscribeTemplateUsage` if the consumer needs live updates.
  */
 export function getTemplateUsageMap(): UsageMap {
   return readMap();
-}
-
-export function clearTemplateUsage(): void {
-  writeMap({});
 }
 
 export function subscribeTemplateUsage(listener: Listener): () => void {

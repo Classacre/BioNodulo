@@ -60,7 +60,7 @@
       "type": "r_plot",
       "position": [
         440,
-        612
+        690
       ],
       "params": {
         "data_csv": "",
@@ -83,7 +83,7 @@
       "type": "r_dataframe_builder",
       "position": [
         80,
-        435
+        480
       ],
       "params": {
         "x_column": "Mean_Expression",
@@ -102,7 +102,7 @@
       "type": "r_plot",
       "position": [
         800,
-        194
+        239
       ],
       "params": {
         "data_csv": "",
@@ -125,7 +125,7 @@
       "type": "input_file",
       "position": [
         80,
-        779
+        880
       ],
       "params": {
         "file": "templates/data/smoke/heatmap_data.csv"

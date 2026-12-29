@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode
+from .absrel import HyPhyABSRELNode, SITE_LIST_NOTE, hyphy_library, hyphy_start, site_list_argument, site_list_error
 
 class HyPhyCFELNode(ToolsIUCCommandContract):
     """Compare site-wise selective pressures among branch sets with HyPhy Contrast-FEL."""
@@ -28,14 +28,15 @@ class HyPhyCFELNode(ToolsIUCCommandContract):
         "site-wise selection",
         "phylogenetics",
     ]
-    RETURN_TYPES = ("JSON", "TEXT")
-    RETURN_NAMES = ("cfel_output", "cfel_md_report")
+    RETURN_TYPES = ("JSON", "TEXT", "JSON")
+    RETURN_NAMES = ("cfel_output", "cfel_md_report", "intermediate_fits")
     REQUIRED_EXECUTABLES = ["HYPHYMPI", "mpirun"]
     DOCUMENTATION_URL = "http://www.hyphy.org/methods/other/contrast-fel/"
     CITATION_DOIS = HYPHY_CFEL_CITATION_DOIS
     CITATION_URLS = [f"{DOI_URL}{doi}" for doi in HYPHY_CFEL_CITATION_DOIS]
     CITATION_TEXT = HYPHY_CFEL_CITATION_TEXT
     VERSION = "2.5.96"
+    CACHE_VERSION = "2.5.96-thresholds-sitelist"
     SHELL = True
     GENETIC_CODES = HyPhyABSRELNode.GENETIC_CODES
     INPUT_EXTENSIONS = HyPhyABSRELNode.INPUT_EXTENSIONS
@@ -71,7 +72,7 @@ class HyPhyCFELNode(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         input_name = cls._input_name(inputs)
-        commands: list[str] = []
+        commands: list[str] = [hyphy_library("HYPHYMPI")]
         if str(inputs.get("input_nhx", "")).strip():
             commands.append(_shell_join(["ln", "-s", str(inputs.get("input_nhx", "")), "input.nhx"]))
         commands.append(_shell_join(["ln", "-s", str(inputs.get("input_file", "")), input_name]))
@@ -91,14 +92,16 @@ class HyPhyCFELNode(ToolsIUCCommandContract):
                 str(inputs.get("srv", "Yes") or "Yes"),
                 "--permutations",
                 cls._bool_yes_no(inputs.get("permutations", False)),
-                "--pvalue",
+                "--p-value",
                 str(inputs.get("pvalue", 0.05)),
-                "--qvalue",
+                "--q-value",
                 str(inputs.get("qvalue", 0.2)),
             ]
         )
-        _add_if_value(cmd, "--limit-to-sites", inputs.get("limit_to_sites"))
-        _add_if_value(cmd, "--save-lf-for-sites", inputs.get("save_lf_for_sites"))
+        for flag, key in (("--limit-to-sites", "limit_to_sites"), ("--save-lf-for-sites", "save_lf_for_sites")):
+            sites = site_list_argument(inputs.get(key))
+            if sites != "null":
+                cmd.extend([flag, sites])
         if cls._bool_yes_no(inputs.get("intermediate_fits", False)) == "Yes":
             cmd.extend(["--intermediate-fits", f"{out}/intermediate_fits.json"])
         cmd.extend(
@@ -111,14 +114,18 @@ class HyPhyCFELNode(ToolsIUCCommandContract):
                 f"{out}/cfel_stdout.md",
             ]
         )
-        commands.append(f"{cls._mpirun_prefix(inputs.get('threads', 4))} HYPHYMPI contrast-fel {_shell_join(cmd)}")
+        launcher = f"{cls._mpirun_prefix(inputs.get('threads', 4))} "
+        commands.append(f"{hyphy_start('HYPHYMPI', launcher=launcher)} contrast-fel {_shell_join(cmd)}")
         return " && ".join(commands)
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        return [out / "cfel_output.json", out / "cfel_stdout.md"]
+        outputs = [out / "cfel_output.json", out / "cfel_stdout.md"]
+        if cls._bool_yes_no(inputs.get("intermediate_fits", False)) == "Yes":
+            outputs.append(out / "intermediate_fits.json")
+        return outputs
 
     @staticmethod
     def _validate_unit_float(value: Any, message: str) -> str | None:
@@ -159,6 +166,10 @@ class HyPhyCFELNode(ToolsIUCCommandContract):
             return "HyPhy-CFEL threads must be a positive integer"
         if threads < 1:
             return "HyPhy-CFEL threads must be a positive integer"
+        for key in ("limit_to_sites", "save_lf_for_sites"):
+            message = site_list_error("HyPhy-CFEL", key, inputs.get(key))
+            if message:
+                return message
         return True
 
     @classmethod
@@ -214,11 +225,17 @@ class HyPhyCFELNode(ToolsIUCCommandContract):
                 ),
                 "limit_to_sites": (
                     "STRING",
-                    {"default": "", "description": "Comma/range list of 1-based sites to analyze"},
+                    {
+                        "default": "",
+                        "description": f"Comma-separated 1-based sites to analyze (no ranges). {SITE_LIST_NOTE}",
+                    },
                 ),
                 "save_lf_for_sites": (
                     "STRING",
-                    {"default": "", "description": "Comma/range list of sites for likelihood-function snapshots"},
+                    {
+                        "default": "",
+                        "description": f"Comma-separated sites to save likelihood functions for (no ranges). {SITE_LIST_NOTE}",
+                    },
                 ),
                 "intermediate_fits": (
                     "BOOLEAN",

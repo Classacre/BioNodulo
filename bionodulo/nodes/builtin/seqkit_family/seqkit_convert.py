@@ -26,6 +26,7 @@ class SeqkitConvertNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_convert.out',)
+    FLAG_TOKENS = {'thresh_illumina1_5_frac': '--thresh-illumina1.5-frac'}
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -34,16 +35,17 @@ class SeqkitConvertNode(SeqkitBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'sequence': ("FILE", {"description": 'Input FASTA/FASTQ file'}),
+                'sequence': ("FILE", {"description": 'Input FASTQ file'}),
 
             },
             "optional": {
                 "dry_run": ('BOOLEAN', {'description': 'dry run', 'default': False}),
                 "force": ('BOOLEAN', {'description': 'for Illumina-1.8+ -> Sanger, truncate scores > 40 to 40', 'default': False}),
-                "from": ('STRING', {'description': "source quality encoding. if not given, we'll guess it", 'default': ''}),
+                "from": ('STRING', {'description': "source quality encoding: sanger, solexa, illumina-1.3+, illumina-1.5+ or illumina-1.8+. if not given, we'll guess it", 'default': ''}),
                 "nrecords": ('INT', {'description': 'number of records for guessing quality encoding', 'default': 1000}),
-                "thresh_B_in_n_most_common": ('INT', {'description': "threshold of 'B' in top N most common quality for guessing Illumina 1.5. (default 2) (default 0.1)", 'default': ''}),
-                "to": ('STRING', {'description': 'target quality encoding', 'default': 'Sanger'}),
+                "thresh_B_in_n_most_common": ('INT', {'description': "threshold of 'B' in top N most common quality for guessing Illumina 1.5.", 'default': 2}),
+                "thresh_illumina1_5_frac": ('FLOAT', {'description': 'threshold of faction of Illumina 1.5 in the leading N records', 'default': 0.1}),
+                "to": ('STRING', {'description': 'target quality encoding: sanger, solexa, illumina-1.3+, illumina-1.5+ or illumina-1.8+', 'default': 'Sanger'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

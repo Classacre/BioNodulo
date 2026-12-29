@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.core.paths import python_code_start
+
 from .adapter import (
     LongReadCommandNode,
     option_value,
@@ -51,6 +53,10 @@ class NanoPlotQCNode(LongReadCommandNode):
     RETURN_NAMES = ("qc_report", "qc_stats")
     OUTPUT_FILENAMES = ("NanoPlot-report.html", "NanoStats.txt")
     REQUIRED_EXECUTABLES = ["NanoPlot"]
+    # "python -c" puts the working folder first on the module path, where another
+    # step can leave a module: PYTHONSAFEPATH=1 leaves it out from Python 3.11 on,
+    # python_code_start's code on every version.
+    ENV_VARS = {"PYTHONSAFEPATH": "1"}
     # python-kaleido is pinned to 0.2.1 because nanoplotter imports
     # `kaleido.scopes.plotly`, which kaleido 1.x removed. bioconda's nanoplot
     # 1.44.1 does not declare that ceiling, so a free solver installs 1.3 and
@@ -108,8 +114,22 @@ class NanoPlotQCNode(LongReadCommandNode):
                     "STRING",
                     {"default": "png", "options": list(cls.PLOT_FORMATS)},
                 ),
-                "max_length": ("INT", {"default": None, "min": 0}),
-                "min_length": ("INT", {"default": None, "min": 0}),
+                "max_length": (
+                    "INT",
+                    {
+                        "default": None,
+                        "min": 0,
+                        "description": "Hide longer reads in the length plots only; NanoStats.txt still counts them",
+                    },
+                ),
+                "min_length": (
+                    "INT",
+                    {
+                        "default": None,
+                        "min": 0,
+                        "description": "Hide shorter reads in the length plots only; NanoStats.txt still counts them",
+                    },
+                ),
                 "loglength": ("BOOLEAN", {"default": False}),
                 "show_n50": ("BOOLEAN", {"default": False}),
                 "tsv_stats": ("BOOLEAN", {"default": False}),
@@ -177,4 +197,4 @@ class NanoPlotQCNode(LongReadCommandNode):
         key, paths = selected
         command.append(cls.INPUT_FLAGS[key])
         command.extend(paths)
-        return ["python", "-c", _NANOPLOT_DRIVER, *command[1:]]
+        return [*python_code_start(_NANOPLOT_DRIVER), *command[1:]]

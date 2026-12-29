@@ -1,0 +1,857 @@
+{
+ "written_by": "scripts/check_node_environments.py --write-names",
+ "checked": "2026-12-27",
+ "platform": "linux-64",
+ "tools": {
+  "abritamr": {
+   "1.3.0": {}
+  },
+  "accelerate": {
+   "1.14.0": {}
+  },
+  "alphagenome": {
+   "0.6.1": {}
+  },
+  "amas": {
+   "1.0": {}
+  },
+  "ampligone": {
+   "2.0.1": {}
+  },
+  "anise_basil": {
+   "1.2.0": {}
+  },
+  "anndata": {
+   "0.10.9": {},
+   "0.11.4": {}
+  },
+  "anndata2ri": {
+   "1.3.2": {}
+  },
+  "argnorm": {
+   "1.0.0": {}
+  },
+  "argparse": {
+   "1.4.0": {}
+  },
+  "artic": {
+   "1.7.3": {}
+  },
+  "astral-tree": {
+   "5.7.8": {}
+  },
+  "augustus": {
+   "3.5.0": {}
+  },
+  "autobigs-cli": {
+   "0.6.2": {}
+  },
+  "awscli": {
+   "2.36.2": {}
+  },
+  "b2btools": {
+   "3.0.5": {}
+  },
+  "bakta": {
+   "1.9.4": {}
+  },
+  "barcode_splitter": {
+   "0.18.4": {}
+  },
+  "baredsc": {
+   "1.1.3": {}
+  },
+  "baysor": {
+   "0.7.1": {}
+  },
+  "bbmap": {
+   "39.08": {}
+  },
+  "bcbiogff": {
+   "0.6.4": {},
+   "0.6.6": {}
+  },
+  "bcftools": {
+   "1.24": {}
+  },
+  "bctools": {
+   "0.2.2": {}
+  },
+  "beacon2-import": {
+   "2.2.4": {}
+  },
+  "bedops": {
+   "2.4.42": {}
+  },
+  "bellerophon": {
+   "1.0": {}
+  },
+  "biapy": {
+   "3.6.8": {}
+  },
+  "bigscape": {
+   "1.1.9": {
+    "distutils": "bigscape/bigscape.py"
+   }
+  },
+  "binette": {
+   "1.2.1": {}
+  },
+  "binning_refiner": {
+   "1.4.3": {}
+  },
+  "biobox_add_taxid": {
+   "1.2": {}
+  },
+  "bioconductor-phyloseq": {
+   "1.50.0": {}
+  },
+  "biofilm": {
+   "0.0.113": {}
+  },
+  "biom-format": {
+   "2.1.17": {}
+  },
+  "biopython": {
+   "1.77": {},
+   "1.79": {},
+   "1.81": {},
+   "1.87": {},
+   "1.85": {},
+   "1.80": {}
+  },
+  "biscot": {
+   "2.3.3": {}
+  },
+  "blast": {
+   "2.17.0": {}
+  },
+  "bowtie2": {
+   "2.5.5": {}
+  },
+  "bracken": {
+   "3.1": {}
+  },
+  "busco": {
+   "5.8.0": {}
+  },
+  "bwameth": {
+   "0.2.9": {}
+  },
+  "bx-python": {
+   "0.7.1": {
+    "pkg_resources": "bin/aggregate_scores_in_intervals.py",
+    "sre_constants": "bx_extras/pyparsing.py"
+   }
+  },
+  "cactus": {
+   "2.9.9": {}
+  },
+  "cami-amber": {
+   "2.0.7": {}
+  },
+  "cat": {
+   "5.2.3": {}
+  },
+  "celltypist": {
+   "1.7.1": {}
+  },
+  "centrifuge": {
+   "1.0.4_beta": {
+    "imp": "bin/centrifuge-inspect"
+   }
+  },
+  "checkm-genome": {
+   "1.2.5": {}
+  },
+  "checkm2": {
+   "1.1.0": {
+    "distutils": "tensorflow/__init__.py of tensorflow-base"
+   }
+  },
+  "cherri": {
+   "0.7": {
+    "distutils": "sklearn/utils/fixes.py of scikit-learn"
+   }
+  },
+  "chewbbaca": {
+   "3.3.10": {}
+  },
+  "chira": {
+   "1.4.3": {}
+  },
+  "chopin2": {
+   "1.0.9.post1": {}
+  },
+  "chromeister": {
+   "1.5.a": {}
+  },
+  "cialign": {
+   "1.1.4": {}
+  },
+  "circexplorer2": {
+   "2.3.8": {}
+  },
+  "cite-seq-count": {
+   "1.4.4": {
+    "distutils": "pandas/compat/numpy/__init__.py of pandas",
+    "pkg_resources": "cite_seq_count/__main__.py"
+   }
+  },
+  "clair3": {
+   "2.0.1": {
+    "distutils": "bin/preprocess/CheckEnvs.py"
+   }
+  },
+  "cnvkit": {
+   "0.9.12": {}
+  },
+  "cnvnator": {
+   "0.4.1": {}
+  },
+  "colabfold": {
+   "1.5.5": {
+    "distutils": "tensorflow/__init__.py of tensorflow-base"
+   }
+  },
+  "comebin": {
+   "1.0.4": {
+    "distutils": "joblib/backports.py of joblib",
+    "pkg_resources": "checkm/checkmData.py of checkm-genome"
+   }
+  },
+  "compleasm": {
+   "0.2.6": {}
+  },
+  "cooler": {
+   "0.10.2": {}
+  },
+  "cooltools": {
+   "0.7.0": {}
+  },
+  "crispresso2": {
+   "2.3.4": {}
+  },
+  "crossmap": {
+   "0.7.3": {}
+  },
+  "cutadapt": {
+   "5.2": {}
+  },
+  "cutesv": {
+   "2.1.1": {}
+  },
+  "cyvcf2": {
+   "0.31.4": {}
+  },
+  "datasets": {
+   "4.4.1": {}
+  },
+  "deeptools": {
+   "3.5.6": {}
+  },
+  "drep": {
+   "3.6.2": {}
+  },
+  "eggnog-mapper": {
+   "2.1.14": {
+    "distutils": "eggnogmapper/common.py"
+   }
+  },
+  "eukrep": {
+   "0.6.7": {
+    "pkg_resources": "EukRep/EukRep.py"
+   }
+  },
+  "evidencemodeler": {
+   "2.1.0": {}
+  },
+  "export2graphlan": {
+   "0.20": {
+    "distutils": "matplotlib/__init__.py of matplotlib-base"
+   }
+  },
+  "fargene": {
+   "0.1": {
+    "distutils": "fargene_analysis/fargene_analysis.py"
+   }
+  },
+  "flye": {
+   "2.9.6": {}
+  },
+  "fragpipe": {
+   "24.0": {}
+  },
+  "freebayes": {
+   "1.3.10": {}
+  },
+  "freyja": {
+   "2.0.1": {}
+  },
+  "gamma": {
+   "2.2": {}
+  },
+  "gatk4": {
+   "4.6.2.0": {}
+  },
+  "graphlan": {
+   "1.1.3": {
+    "distutils": "matplotlib/__init__.py of matplotlib-base"
+   }
+  },
+  "gtdbtk": {
+   "2.7.2": {}
+  },
+  "hap.py": {
+   "0.3.15": {
+    "distutils": "pandas/compat/__init__.py of pandas",
+    "pipes": "bin/pre.py"
+   }
+  },
+  "hisat2": {
+   "2.2.2": {}
+  },
+  "hmmer": {
+   "3.4": {}
+  },
+  "htseq": {
+   "2.1.2": {}
+  },
+  "humann": {
+   "3.9": {}
+  },
+  "hybpiper": {
+   "2.1.6": {
+    "pkg_resources": "hybpiper/assemble.py"
+   }
+  },
+  "interproscan": {
+   "5.59_91.0": {}
+  },
+  "kaptive": {
+   "2.0.6": {}
+  },
+  "kleborate": {
+   "2.3.2": {
+    "distutils": "kleborate/__main__.py",
+    "pkg_resources": "kleborate/__main__.py"
+   }
+  },
+  "kraken2": {
+   "2.17.1": {}
+  },
+  "krakentools": {
+   "1.2.1": {}
+  },
+  "levenshtein": {
+   "0.20.7": {}
+  },
+  "litellm": {
+   "1.87.1": {}
+  },
+  "lofreq": {
+   "2.1.5": {}
+  },
+  "loompy": {
+   "3.0.8": {}
+  },
+  "lumpy-sv": {
+   "0.3.1": {}
+  },
+  "macs2": {
+   "2.2.9.1": {}
+  },
+  "mageck": {
+   "0.5.9.5": {}
+  },
+  "manta": {
+   "1.6.0": {}
+  },
+  "medaka": {
+   "2.0.1": {
+    "distutils": "medaka/__init__.py",
+    "pkg_resources": "medaka/common.py"
+   }
+  },
+  "megahit": {
+   "1.1.3": {},
+   "1.2.9": {}
+  },
+  "metabat2": {
+   "2.18_23_gc869c52": {}
+  },
+  "metaphlan": {
+   "4.2.4": {},
+   "4.1.1": {
+    "distutils": "metaphlan/metaphlan.py"
+   }
+  },
+  "mono": {
+   "6.12.0.199": {}
+  },
+  "msfragger": {
+   "4.2": {}
+  },
+  "multiprocess": {
+   "0.70.14": {}
+  },
+  "multiqc": {
+   "1.33": {}
+  },
+  "nanoplot": {
+   "1.44.1": {}
+  },
+  "numpy": {
+   "1.21.6": {},
+   "1.26.4": {},
+   "2.4.4": {},
+   "2.3.5": {}
+  },
+  "panacus": {
+   "0.3.3": {}
+  },
+  "panaroo": {
+   "1.5.0": {}
+  },
+  "pandas": {
+   "0.25.3": {
+    "distutils": "pandas/compat/_optional.py"
+   },
+   "2.3.3": {}
+  },
+  "peft": {
+   "0.18.0": {}
+  },
+  "pggb": {
+   "0.7.4": {}
+  },
+  "plasclass": {
+   "0.1.1": {
+    "distutils": "joblib/backports.py of joblib"
+   }
+  },
+  "plasflow": {
+   "1.1.0": {
+    "distutils": "pandas/compat/__init__.py of pandas",
+    "imghdr": "tensorflow/tensorboard/backend/handler.py",
+    "imp": "tensorflow/python/framework/load_library.py"
+   }
+  },
+  "plasmidfinder": {
+   "2.1.6": {
+    "distutils": "bin/plasmidfinder.py"
+   }
+  },
+  "platypus-variant": {
+   "0.8.1": {}
+  },
+  "pod5": {
+   "0.3.49": {}
+  },
+  "psutil": {
+   "7.2.2": {}
+  },
+  "py-graphviz": {
+   "0.4.10": {}
+  },
+  "pybigtools": {
+   "0.2.5": {}
+  },
+  "pybigwig": {
+   "0.3.18": {},
+   "0.3.24": {}
+  },
+  "pysam": {
+   "0.16.0": {},
+   "0.23.3": {}
+  },
+  "pysbol3": {
+   "1.1": {
+    "pkg_resources": "pyshacl/extras/__init__.py of pyshacl"
+   }
+  },
+  "python-bioext": {
+   "0.21.10": {}
+  },
+  "python-igraph": {
+   "1.0.0": {}
+  },
+  "python-kaleido": {
+   "0.2.1": {}
+  },
+  "pytorch": {
+   "2.15.0": {}
+  },
+  "quast": {
+   "5.3.0": {
+    "distutils": "quast_libs/qconfig.py"
+   }
+  },
+  "r-hdf5r": {
+   "1.3.16": {}
+  },
+  "recentrifuge": {
+   "1.16.1": {}
+  },
+  "rseqc": {
+   "5.0.3": {}
+  },
+  "scanpy": {
+   "1.11.5": {},
+   "1.12.2": {}
+  },
+  "scipy": {
+   "1.13.1": {},
+   "1.14.0": {},
+   "1.7.3": {}
+  },
+  "seqfu": {
+   "1.28.0": {}
+  },
+  "seqsero2": {
+   "1.3.2": {
+    "distutils": "bin/SeqSero2_package.py"
+   }
+  },
+  "six": {
+   "1.16.0": {}
+  },
+  "sniffles": {
+   "2.5.3": {}
+  },
+  "snippy": {
+   "4.6.0": {}
+  },
+  "snpeff": {
+   "5.2": {}
+  },
+  "spades": {
+   "4.2.0": {}
+  },
+  "squidpy": {
+   "1.8.2": {}
+  },
+  "staramr": {
+   "0.12.3": {}
+  },
+  "strelka": {
+   "2.9.10": {}
+  },
+  "stringtie": {
+   "3.0.3": {}
+  },
+  "svim": {
+   "2.0.0": {}
+  },
+  "svtyper": {
+   "0.7.1": {
+    "pkg_resources": "python-scripts/svtyper"
+   }
+  },
+  "taxpasta": {
+   "0.7.0": {}
+  },
+  "transformers": {
+   "4.57.1": {}
+  },
+  "trimmomatic": {
+   "0.40": {}
+  },
+  "trimns_vgp": {
+   "1.0": {}
+  },
+  "umi_tools": {
+   "1.0.0": {}
+  },
+  "unicycler": {
+   "0.5.1": {}
+  },
+  "vcflib": {
+   "1.0.15": {}
+  },
+  "viennarna": {
+   "2.8.0": {}
+  },
+  "viramp-hub": {
+   "0.1.0": {}
+  }
+ },
+ "not_started": {
+  "b2btools": {
+   "b2bTools/nmr/shiftCrypt/shiftcrypt_pkg/autoenchoder_standalone_version.py": "a stand-alone copy of the model that nothing imports"
+  },
+  "baysor": {
+   "lib/baysor/share/julia/artifacts/": "tools that came along with its Julia libraries (npm, gtest), which Baysor does not start"
+  },
+  "bx-python": {
+   "easy_install.py": "the package brings a copy of setuptools",
+   "setuptools/": "the package brings a copy of setuptools",
+   "pkg_resources": "the package brings a copy of setuptools"
+  },
+  "clair3": {
+   "bin/pypy3.11/": "PyPy with its own library"
+  },
+  "crispresso2": {
+   "CRISPResso2/setupLocal.py": "builds the package"
+  },
+  "drep": {
+   "python-scripts/ScaffoldLevel_dRep.py": "a separate program that no step starts"
+  },
+  "humann": {
+   "bin/bowtie2-inspect": "a copy of Bowtie 2's program, which HUMAnN does not start"
+  },
+  "lofreq": {
+   "bin/lofreq2_indel_ovlp.py": "a separate program that nothing in the package starts",
+   "bin/lofreq2_vcfplot.py": "the program of lofreq vcfplot, which no step starts"
+  },
+  "numpy": {
+   "numpy/distutils/": "builds other packages"
+  },
+  "pytorch": {
+   "torch/utils/cpp_extension.py": "builds extensions of PyTorch"
+  },
+  "recentrifuge": {
+   "python-scripts/retest": "tests the package"
+  },
+  "scipy": {
+   "scipy/_build_utils/": "builds SciPy",
+   "scipy/sparse/generate_sparsetools.py": "builds SciPy",
+   "scipy/special/_testutils.py": "tests SciPy"
+  },
+  "strelka": {
+   "share/strelka-2.9.10-2/share/deNovoQualityScore/": "a separate program that no step starts"
+  }
+ },
+ "without_python": [
+  "abricate",
+  "abyss",
+  "adapterremoval",
+  "aegean",
+  "allegro",
+  "angsd",
+  "arriba",
+  "art",
+  "bamutil",
+  "bandage_ng",
+  "barrnap",
+  "bash",
+  "bax2bam",
+  "bayescan",
+  "beacon2-ri-tools",
+  "beagle",
+  "bedtools",
+  "berokka",
+  "bioconductor-aldex2",
+  "bioconductor-amplican",
+  "bioconductor-ancombc",
+  "bioconductor-biocparallel",
+  "bioconductor-bionet",
+  "bioconductor-biostrings",
+  "bioconductor-brew3r.r",
+  "bioconductor-camera",
+  "bioconductor-cemitool",
+  "bioconductor-deseq2",
+  "bioconductor-dss",
+  "bioconductor-msexperiment",
+  "bioconductor-org.at.tair.db",
+  "bioconductor-org.bt.eg.db",
+  "bioconductor-org.dm.eg.db",
+  "bioconductor-org.dr.eg.db",
+  "bioconductor-org.gg.eg.db",
+  "bioconductor-org.hs.eg.db",
+  "bioconductor-org.mm.eg.db",
+  "bioconductor-org.rn.eg.db",
+  "bioconductor-rtracklayer",
+  "bioconductor-singlecellexperiment",
+  "bioconductor-tximport",
+  "bioconductor-xcms",
+  "bismark",
+  "blat",
+  "bmtagger",
+  "breseq",
+  "bubblewrap",
+  "bwa",
+  "bwa-mem2",
+  "bzip2",
+  "canu",
+  "cas-offinder",
+  "cawlign",
+  "cd-hit",
+  "chopper",
+  "chromap",
+  "circos",
+  "circos-tools",
+  "clustalo",
+  "clustalw",
+  "comet-ms",
+  "control-freec",
+  "coreutils",
+  "cramino",
+  "csvtk",
+  "das_tool",
+  "datamash",
+  "delly",
+  "diamond",
+  "eastr-cpp",
+  "emboss",
+  "ensembl-vep",
+  "exonerate",
+  "expat",
+  "falco",
+  "fastani",
+  "fastp",
+  "fastqc",
+  "fastspar",
+  "fasttree",
+  "filtlong",
+  "flash",
+  "fonts-conda-ecosystem",
+  "fraggenescan",
+  "gawk",
+  "genomescope2",
+  "gfaffix",
+  "gffcompare",
+  "gffread",
+  "gnuplot",
+  "graphviz",
+  "grep",
+  "gridss",
+  "gzip",
+  "hal2vg",
+  "heinz",
+  "htslib",
+  "hyphy",
+  "iqtree",
+  "ivar",
+  "kaiju",
+  "kallisto",
+  "kraken",
+  "krona",
+  "libcurl",
+  "mafft",
+  "magicblast",
+  "maker",
+  "mash",
+  "mashmap",
+  "matplotlib",
+  "maxbin2",
+  "maxquant",
+  "methyldackel",
+  "minia",
+  "miniasm",
+  "minigraph",
+  "minimap2",
+  "mlst",
+  "mmseqs2",
+  "modeltest-ng",
+  "moreutils",
+  "mosdepth",
+  "mummer4",
+  "muscle",
+  "mzmine",
+  "ncbi-amrfinderplus",
+  "nonpareil",
+  "odgi",
+  "ont-modkit",
+  "openjdk",
+  "openms",
+  "openssl",
+  "parallel",
+  "pbsv",
+  "pear",
+  "percolator",
+  "perl",
+  "perl-bioperl",
+  "perl-number-format",
+  "phyml",
+  "preseq",
+  "primer3",
+  "prinseq",
+  "prodigal",
+  "prokka",
+  "python-levenshtein",
+  "qualimap",
+  "quicktree",
+  "r-ampvis2",
+  "r-ashr",
+  "r-base",
+  "r-data.table",
+  "r-getopt",
+  "r-ggplot2",
+  "r-jsonlite",
+  "r-matrix",
+  "r-optparse",
+  "r-pheatmap",
+  "r-qgraph",
+  "r-qqman",
+  "r-readr",
+  "r-seurat",
+  "rapidnj",
+  "rasusa",
+  "raven-assembler",
+  "raxml",
+  "raxml-ng",
+  "red",
+  "rjchallis-assembly-stats",
+  "roary",
+  "rtg-tools",
+  "sage-proteomics",
+  "salmon",
+  "samblaster",
+  "samtools",
+  "sed",
+  "seqkit",
+  "seqtk",
+  "shovill",
+  "smoove",
+  "sra-tools",
+  "star",
+  "subread",
+  "survivor",
+  "tabix",
+  "tar",
+  "taxonkit",
+  "tectonic",
+  "tracy",
+  "trim-galore",
+  "trimal",
+  "ucsc-axtchain",
+  "ucsc-axttomaf",
+  "ucsc-bedgraphtobigwig",
+  "ucsc-chainantirepeat",
+  "ucsc-chainnet",
+  "ucsc-chainprenet",
+  "ucsc-chainsort",
+  "ucsc-chainswap",
+  "ucsc-fasplit",
+  "ucsc-fatotwobit",
+  "ucsc-fatovcf",
+  "ucsc-genepredtobed",
+  "ucsc-gtftogenepred",
+  "ucsc-mafaddirows",
+  "ucsc-mafcoverage",
+  "ucsc-maffetch",
+  "ucsc-maffilter",
+  "ucsc-maffrag",
+  "ucsc-maffrags",
+  "ucsc-mafgene",
+  "ucsc-maftoaxt",
+  "ucsc-netchainsubset",
+  "ucsc-netfilter",
+  "ucsc-netsyntenic",
+  "ucsc-nettoaxt",
+  "ucsc-pslreps",
+  "ucsc-pslsort",
+  "ucsc-twobittofa",
+  "ucsc-wigtobigwig",
+  "unikmer",
+  "unzip",
+  "vcfanno",
+  "vcfbub",
+  "vcftools",
+  "vg",
+  "vsearch",
+  "wfa2-lib",
+  "zip"
+ ]
+}

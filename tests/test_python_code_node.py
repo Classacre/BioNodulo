@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,15 +11,7 @@ import pytest
 
 from bionodulo.execution.subprocess_runner import CommandExecutionError
 from bionodulo.nodes.builtin import python_code
-from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
+from tests.support.builtin_registry import builtin_node_class
 
 
 def _context(tmp_path: Path, name: str) -> SimpleNamespace:
@@ -31,40 +25,6 @@ def _require_bwrap() -> None:
         pytest.skip("bubblewrap is required for Python Code node sandbox tests")
 
 
-def test_python_code_reports_sandbox_prerequisite_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    paths = {
-        "bwrap": "/usr/bin/bwrap",
-        "newuidmap": "/usr/bin/newuidmap",
-        "newgidmap": None,
-    }
-
-    monkeypatch.setattr(python_code.shutil, "which", lambda executable: paths[executable])
-
-    assert python_code.sandbox_prerequisite_status() == {
-        "bwrap": {
-            "available": True,
-            "path": "/usr/bin/bwrap",
-            "required": True,
-            "auto_installable": False,
-            "description": "Bubblewrap sandbox executable",
-        },
-        "newuidmap": {
-            "available": True,
-            "path": "/usr/bin/newuidmap",
-            "required": True,
-            "auto_installable": False,
-            "description": "User namespace UID mapping helper for bubblewrap",
-        },
-        "newgidmap": {
-            "available": False,
-            "path": None,
-            "required": True,
-            "auto_installable": False,
-            "description": "User namespace GID mapping helper for bubblewrap",
-        },
-    }
-
-
 @pytest.mark.asyncio
 async def test_python_code_appends_missing_uidmap_prerequisites_to_sandbox_failures(
     monkeypatch: pytest.MonkeyPatch,
@@ -75,7 +35,7 @@ async def test_python_code_appends_missing_uidmap_prerequisites_to_sandbox_failu
         "newuidmap": None,
         "newgidmap": None,
     }
-    node = _node_class("python_code")()
+    node = builtin_node_class("python_code")()
 
     async def fail_sandbox(_context, _command, out_dir: Path, _timeout_seconds: int) -> dict[str, object]:
         stderr_path = out_dir / "stderr.log"
@@ -103,7 +63,7 @@ async def test_python_code_uses_the_workflow_python_to_launch_its_sandbox(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node = _node_class("python_code")()
+    node = builtin_node_class("python_code")()
     context = _context(tmp_path, "workflow-env")
     context.env_prefix = tmp_path / "pixi-env"
     captured: dict[str, object] = {}
@@ -135,10 +95,89 @@ async def test_python_code_uses_the_workflow_python_to_launch_its_sandbox(
     assert result == {"ok": True}
 
 
+class Launcher:
+    """The sandbox launcher's own code on a made-up Python installation, up to the start of bwrap."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.python_root = (tmp_path / "a python").resolve()
+        executable = self.python_root / "bin" / "python3"
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+        self.work_dir = tmp_path / "step"
+        self.work_dir.mkdir()
+        self.code: dict[str, object] = {"__name__": "sandbox_launcher"}
+        exec(compile(python_code.LAUNCHER_SOURCE, "sandbox_launcher.py", "exec"), self.code)
+        self.started: list[list[str]] = []
+        monkeypatch.setattr(sys, "base_prefix", str(self.python_root))
+        monkeypatch.setattr(sys, "_base_executable", str(executable), raising=False)
+        monkeypatch.setattr(sys, "argv", ["sandbox_launcher.py", str(self.work_dir)])
+        monkeypatch.setattr(shutil, "which", lambda _executable: "/usr/bin/bwrap")
+        monkeypatch.setattr("os.execv", lambda _program, command: self.started.append(command))
+
+    def command(self, library: Path | None) -> list[str]:
+        self.code["_loaded_libpython"] = lambda: library
+        self.code["main"]()  # type: ignore[operator]
+        return self.started.pop()
+
+
+@pytest.fixture
+def launcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Launcher:
+    return Launcher(tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("folder", ["lib", "lib64"])
+def test_the_sandbox_names_the_folder_of_a_shared_python_library_and_changes_nothing_else(
+    launcher: Launcher, folder: str
+) -> None:
+    built_in = launcher.command(None)
+    shared = launcher.command(launcher.python_root / folder / "libpython3.12.so.1.0")
+
+    added = ["--setenv", "LD_LIBRARY_PATH", f"/python/{folder}"]
+    at = shared.index("LD_LIBRARY_PATH") - 1
+    assert shared[at : at + 3] == added
+    assert shared[:at] + shared[at + 3 :] == built_in
+    assert at > shared.index("--clearenv")
+    assert "LD_LIBRARY_PATH" not in built_in
+
+
+def test_a_python_library_the_sandbox_does_not_show_is_named_in_one_sentence(
+    launcher: Launcher, tmp_path: Path
+) -> None:
+    library = tmp_path / "elsewhere" / "libpython3.12.so.1.0"
+
+    with pytest.raises(RuntimeError) as raised:
+        launcher.command(library)
+
+    assert launcher.started == []
+    assert str(library) in str(raised.value)
+    assert "\n" not in str(raised.value)
+
+
+def test_a_python_library_in_a_system_folder_the_sandbox_shows_needs_nothing(
+    launcher: Launcher, tmp_path: Path
+) -> None:
+    setting = launcher.code["_library_setting"]
+    system = (tmp_path / "usr" / "lib").resolve()
+    library = system / "x86_64-linux-gnu" / "libpython3.12.so.1.0"
+
+    assert setting(library, launcher.python_root, [system]) == []  # type: ignore[operator]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="asks the Linux loader")
+def test_the_launcher_sees_whether_this_python_runs_from_a_shared_library(launcher: Launcher) -> None:
+    name = f"libpython{sys.version_info.major}.{sys.version_info.minor}"
+    needs = subprocess.run(["ldd", sys.executable], capture_output=True, text=True, check=True).stdout
+
+    library = launcher.code["_loaded_libpython"]()  # type: ignore[operator]
+
+    assert (library is not None) == (name in needs)
+    assert library is None or (library.is_file() and library.name.startswith(name))
+
+
 @pytest.mark.asyncio
 async def test_python_code_node_executes_json_inputs_in_bwrap(tmp_path: Path) -> None:
     _require_bwrap()
-    node = _node_class("python_code")()
+    node = builtin_node_class("python_code")()
 
     result_json, result, stdout = await node.run(
         code="""
@@ -162,7 +201,7 @@ output = {"sample_count": len(inputs["samples"]), "total": total}
 @pytest.mark.asyncio
 async def test_python_code_node_allows_numpy_but_blocks_network_by_namespace(tmp_path: Path) -> None:
     _require_bwrap()
-    node = _node_class("python_code")()
+    node = builtin_node_class("python_code")()
 
     _result_json, result, _stdout = await node.run(
         code="""
@@ -190,7 +229,7 @@ async def test_python_code_node_blocks_host_file_reads(tmp_path: Path) -> None:
     _require_bwrap()
     secret = tmp_path / "host-secret.txt"
     secret.write_text("top-secret", encoding="utf-8")
-    node = _node_class("python_code")()
+    node = builtin_node_class("python_code")()
 
     result_json, result, _stdout = await node.run(
         code=f"""
@@ -211,7 +250,7 @@ except Exception as exc:
 @pytest.mark.asyncio
 async def test_python_code_node_times_out_long_running_code(tmp_path: Path) -> None:
     _require_bwrap()
-    node = _node_class("python_code")()
+    node = builtin_node_class("python_code")()
 
     with pytest.raises(TimeoutError, match="timed out after 1 second"):
         await node.run(

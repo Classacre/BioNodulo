@@ -173,7 +173,8 @@ def test_pheatmap_uses_native_filename_output_and_explicit_annotation(tmp_path) 
     assert PheatmapNode.render_command(inputs)[0:2] == ["Rscript", "--vanilla"]
     assert 'annotation_data <- read.csv(' in script
     assert 'annotation_col = annotation_data' in script
-    assert f'filename = "{outputs[0]}"' in script
+    # An R string writes a backslash the way JSON does.
+    assert f"filename = {json.dumps(str(outputs[0]))}" in script
     assert "width = 9.0" in script
     assert "height = 7.0" in script
     assert "readr" not in script
@@ -235,6 +236,37 @@ async def test_dataframe_builder_writes_rectangular_csv_and_rejects_truncation(t
         "y_values": "4,5",
     })
     assert "same number" in str(invalid)
+
+
+@pytest.mark.asyncio
+async def test_dataframe_builder_reads_a_column_pasted_one_value_per_line(tmp_path) -> None:
+    outputs = await DataFrameBuilderNode().run(
+        x_column="sample",
+        x_values='A\r\n"B\nsecond line"\r\nC\r\n',
+        y_column="reads",
+        y_values="10,20\n30",
+        context=SimpleNamespace(node_dir=tmp_path),
+    )
+    with open(outputs[0], newline="", encoding="utf-8") as handle:
+        assert list(csv.reader(handle)) == [
+            ["sample", "reads"],
+            ["A", "10"],
+            ["B\nsecond line", "20"],
+            ["C", "30"],
+        ]
+
+
+def test_pheatmap_says_what_width_and_height_measure() -> None:
+    optional = PheatmapNode.INPUT_TYPES()["optional"]
+    for name, pixels in (("width", 2400), ("height", 1800)):
+        description = optional[name][1]["description"]
+        assert "300 dpi" in description and str(pixels) in description
+
+
+def test_r_plot_heatmap_runs_with_a_value_column() -> None:
+    inputs = {"data_csv": "stats.csv", "plot_type": "heatmap", "x_axis": "x", "y_axis": "y"}
+    assert RPlotNode.VALIDATE_INPUTS({**inputs, "color_column": "value"}) is True
+    assert RPlotNode.VALIDATE_INPUTS({**inputs, "custom_script": "png(BIONODULO_PLOT_PNG)"}) is True
 
 
 def test_r_plot_uses_data_pronoun_and_pixel_dimensions(tmp_path) -> None:

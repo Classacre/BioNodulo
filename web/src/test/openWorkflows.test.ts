@@ -1,23 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-// jsdom here ships no working localStorage; the suites stub it.
-const storage = new Map<string, string>();
-const localStorageStub: Storage = {
-  get length() { return storage.size; },
-  clear: () => storage.clear(),
-  getItem: (key: string) => storage.get(key) ?? null,
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  removeItem: (key: string) => { storage.delete(key); },
-  setItem: (key: string, value: string) => { storage.set(key, String(value)); },
-};
+import { describe, expect, it } from 'vitest';
+import { stubThrowingStorage } from './helpers/storage';
 
 import { MAX_OPEN_WORKFLOWS, readOpenWorkflowRecord, readOpenWorkflows, writeOpenWorkflows } from '../state/openWorkflows';
-
-beforeEach(() => {
-  storage.clear();
-  vi.stubGlobal('localStorage', localStorageStub);
-  Object.defineProperty(window, 'localStorage', { value: localStorageStub, configurable: true });
-});
 
 /**
  * Reopening the editor kept restoring tabs the user had closed. The first
@@ -80,55 +64,53 @@ describe('open workflow tabs', () => {
     const ids = Array.from({ length: 17 }, (_, i) => `w${i}`);
     writeOpenWorkflows(ids, 'user-a.team-a', 'w16');
     expect(readOpenWorkflowRecord('user-a.team-a')).toEqual({ version: 1, openIds: ids, activeId: 'w16' });
-    expect(JSON.parse(storage.get('bionodulo.workflows.open.user-a.team-a')!)).toEqual({
+    expect(JSON.parse(localStorage.getItem('bionodulo.workflows.open.user-a.team-a')!)).toEqual({
       version: 1, openIds: ids, activeId: 'w16',
     });
   });
 
   it('accepts legacy arrays without assigning an invented selection or migrating on read', () => {
     const legacy = JSON.stringify(['a', 'b']);
-    storage.set('bionodulo.workflows.open', legacy);
+    localStorage.setItem('bionodulo.workflows.open', legacy);
     expect(readOpenWorkflowRecord()).toEqual({ version: 1, openIds: ['a', 'b'], activeId: null });
-    expect(storage.get('bionodulo.workflows.open')).toBe(legacy);
+    expect(localStorage.getItem('bionodulo.workflows.open')).toBe(legacy);
   });
 
   it('rejects malformed IDs and a selection outside the open set', () => {
-    storage.set('bionodulo.workflows.open', JSON.stringify({
+    localStorage.setItem('bionodulo.workflows.open', JSON.stringify({
       version: 1, openIds: ['a', '', ' ', null, false, 'x'.repeat(257), 'a', 'b'], activeId: 'outside',
     }));
     expect(readOpenWorkflowRecord()).toEqual({ version: 1, openIds: ['a', 'b'], activeId: null });
   });
 
   it('does not parse oversized records or unknown future formats as open sessions', () => {
-    storage.set('bionodulo.workflows.open', JSON.stringify({ version: 2, openIds: ['a'] }));
+    localStorage.setItem('bionodulo.workflows.open', JSON.stringify({ version: 2, openIds: ['a'] }));
     expect(readOpenWorkflowRecord()).toBeNull();
-    storage.set('bionodulo.workflows.open', ' '.repeat(65537));
+    localStorage.setItem('bionodulo.workflows.open', ' '.repeat(65537));
     expect(readOpenWorkflowRecord()).toBeNull();
   });
 
   it('performs no reads or writes for a blocked scope', () => {
     writeOpenWorkflows(['guest'], null, 'guest');
     expect(readOpenWorkflowRecord(null)).toBeNull();
-    expect(storage.size).toBe(0);
+    expect(localStorage.length).toBe(0);
   });
 
   it('falls back to recent work when storage is unusable', () => {
     // Returning [] here would show an empty editor and read as lost work.
-    const broken = { ...localStorageStub, getItem: () => { throw new Error('denied'); } } as Storage;
-    Object.defineProperty(window, 'localStorage', { value: broken, configurable: true });
+    stubThrowingStorage('getItem');
 
     expect(readOpenWorkflows()).toBeNull();
   });
 
   it('falls back when the stored value is corrupt', () => {
-    storage.set('bionodulo.workflows.open', '{not json');
+    localStorage.setItem('bionodulo.workflows.open', '{not json');
 
     expect(readOpenWorkflows()).toBeNull();
   });
 
   it('survives a write failing', () => {
-    const broken = { ...localStorageStub, setItem: () => { throw new Error('denied'); } } as Storage;
-    Object.defineProperty(window, 'localStorage', { value: broken, configurable: true });
+    stubThrowingStorage('setItem');
 
     expect(() => writeOpenWorkflows(['a'])).not.toThrow();
   });

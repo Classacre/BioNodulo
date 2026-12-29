@@ -39,7 +39,7 @@ class SiriusFormulaIDNode(MetabolomicsCommandNode):
     VERSION = "5.8.6"
     GIT_URL = "https://github.com/sirius-ms/sirius.git"
     GIT_COMMIT = "03af898a944ada6527bbbabd8f85e2e00c6c4d5b"
-    DOCUMENTATION_URL = "https://v5.docs.sirius-ms.io/cli/"
+    DOCUMENTATION_URL = "https://boecker-lab.github.io/docs.sirius.github.io/cli/"
     SOURCE_URL = GIT_URL
     UPSTREAM_SOURCE = (
         "sirius_cli/.../CLIRootOptions.java; InputFilesOptions.java; "
@@ -157,6 +157,9 @@ class SiriusFormulaIDNode(MetabolomicsCommandNode):
             command.extend(["--ions-enforced", ions_enforced])
         if inputs.get("run_zodiac", True):
             command.append("zodiac")
+        # structure and canopus are subcommands of the fingerprint step only.
+        if inputs.get("run_structure", False) or inputs.get("run_canopus", False):
+            command.append("fingerprint")
         if inputs.get("run_structure", False):
             command.append("structure")
             structure_database = str(inputs.get("structure_database", "") or "").strip()

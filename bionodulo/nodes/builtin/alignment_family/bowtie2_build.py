@@ -20,6 +20,8 @@ class Bowtie2BuildNode(Bowtie2CommandNode):
     RETURN_NAMES = ("index",)
     REQUIRED_EXECUTABLES = ["bowtie2-build"]
     UPSTREAM_WRAPPER = "bowtie2-build"
+    TOOL_VERSION_COMMAND = ("bowtie2-build", "--version")
+    TOOL_VERSION_PATTERN = r"bowtie2-build\S* version (\S+)"
     UPSTREAM_SOURCE = "bt2_build.cpp"
     SOURCE_PATHS = ("MANUAL.markdown", "bowtie2-build", "bt2_build.cpp")
     SOURCE_URLS = bowtie2_source_urls(*SOURCE_PATHS)
@@ -92,13 +94,12 @@ class Bowtie2BuildNode(Bowtie2CommandNode):
             )
 
     @classmethod
-    def reference_cache_id(cls, inputs: dict[str, Any]) -> Optional[str]:
+    def reference_cache_id(cls, inputs: dict[str, Any], tool_version: Optional[str]) -> Optional[str]:
         from bionodulo.execution import reference_cache as _rc
 
         return _rc.compute_ref_id(
             "bowtie2",
-            [
-                _rc.file_identity(inputs.get("reference", "")),
-                f"bowtie2-{cls.VERSION}",
-            ],
+            files=[inputs.get("reference")],
+            tool_version=tool_version,
+            settings={},
         )

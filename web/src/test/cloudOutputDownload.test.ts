@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CloudRunOutput } from '../types';
+import type { RunOutput } from '@bionodulo/contract';
 import { openVerifiedCloudDownload } from '../utils/cloudOutputDownload';
 
 const runtime = vi.hoisted(() => ({ current: null as { openLink: ReturnType<typeof vi.fn> } | null }));
 vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => runtime.current }));
-const output: CloudRunOutput = { key: 'team/run/report.html', name: 'report.html', size: 3 * 1024 * 1024, sha256: 'a'.repeat(64), url: 'https://storage.example/report?signature=fresh' };
+const output: RunOutput = { key: 'team/run/report.html', name: 'report.html', size: 3 * 1024 * 1024, sha256: 'a'.repeat(64), url: 'https://storage.example/report?signature=fresh' };
 
 describe('verified cloud attachment navigation', () => {
   beforeEach(() => { runtime.current = null; });

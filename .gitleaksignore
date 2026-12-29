@@ -1,4 +1,7 @@
-# Public bio.tools accession "covid-19-scenarios", retained verbatim from the
-# verified registry snapshot. This exact historical finding is an identifier,
-# not a credential. Do not exclude the report or other accession values.
+# Line 51 of reports/registry-toolbox/api-coverage.json holds the public
+# bio.tools accession "covid-19-scenarios", retained verbatim from the verified
+# registry snapshot. The generic-api-key rule reads the field name accession as
+# "access" and the hyphenated name as a token. This exact historical finding is
+# an identifier, not a credential. Do not exclude the report or other accession
+# values.
 62b485146a03bf1ef56ebd036c9ca9be92e7040b:reports/registry-toolbox/api-coverage.json:generic-api-key:51

@@ -177,7 +177,7 @@ CHERRI_CITATION_TEXT = (
     "interactions with a trained model."
 )
 
-CHIRA_DOCUMENTATION_URL = "https://github.com/BackofenLab/ChiRA"
+CHIRA_DOCUMENTATION_URL = "https://github.com/pavanvidem/chira"
 
 CHIRA_CITATION_DOI = "10.1093/gigascience/giaa158"
 
@@ -253,13 +253,11 @@ BEROKKA_CITATION_URL = "https://github.com/tseemann/berokka"
 
 BEROKKA_CITATION_TEXT = "Berokka: Faster Trim, circularise and orient long read bacterial genome assemblies."
 
-BAX2BAM_CITATION_URL = "https://github.com/pacificbiosciences/bax2bam/"
+BAX2BAM_CITATION_URL = "https://bioconda.github.io/recipes/bax2bam/README.html"
 
 BAX2BAM_CITATION_TEXT = "bax2bam converts the legacy PacBio basecall format (bax.h5) into BAM."
 
-BAM_TO_SCIDX_CITATION_URL = (
-    "http://www.huck.psu.edu/content/research/independent-centers-excellence/center-for-eukaryotic-gene-regulation"
-)
+BAM_TO_SCIDX_CITATION_URL = "https://github.com/galaxyproject/tools-iuc/tree/main/tools/bam_to_scidx"
 
 BAM_TO_SCIDX_CITATION_TEXT = (
     "Convert BAM data to ScIdx, the Strand-specific coordinate count format used by ChIP-exo tools."
@@ -649,16 +647,21 @@ def _bcftools_convert_from_outputs(inputs: dict[str, Any], output_dir: str | Pat
 
 AMRFINDERPLUS_ORGANISMS = [
     "Acinetobacter_baumannii",
+    "Bordetella_pertussis",
     "Burkholderia_cepacia",
+    "Burkholderia_mallei",
     "Burkholderia_pseudomallei",
     "Campylobacter",
     "Citrobacter_freundii",
     "Clostridioides_difficile",
+    "Corynebacterium_diphtheriae",
+    "Enterobacter_asburiae",
     "Enterobacter_cloacae",
     "Enterococcus_faecalis",
     "Enterococcus_faecium",
     "Escherichia",
-    "Klebsiella_aerogenes",
+    "Haemophilus_influenzae",
+    "Helicobacter_pylori",
     "Klebsiella_oxytoca",
     "Klebsiella_pneumoniae",
     "Neisseria_gonorrhoeae",
@@ -667,11 +670,14 @@ AMRFINDERPLUS_ORGANISMS = [
     "Salmonella",
     "Serratia_marcescens",
     "Staphylococcus_aureus",
+    "Staphylococcus_epidermidis",
     "Staphylococcus_pseudintermedius",
     "Streptococcus_agalactiae",
     "Streptococcus_pneumoniae",
     "Streptococcus_pyogenes",
     "Vibrio_cholerae",
+    "Vibrio_parahaemolyticus",
+    "Vibrio_vulnificus",
 ]
 
 AMRFINDERPLUS_ANNOTATION_FORMATS = [
@@ -679,6 +685,7 @@ AMRFINDERPLUS_ANNOTATION_FORMATS = [
     "genbank",
     "microscope",
     "patric",
+    "pgap",
     "prokka",
     "pseudomonasdb",
     "rast",

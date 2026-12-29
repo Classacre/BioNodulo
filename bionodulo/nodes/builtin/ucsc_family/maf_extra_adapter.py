@@ -200,7 +200,13 @@ class MafToAxtNode(CommandNode):
         return {
             "required": {
                 "in_maf": ("FILE", {"description": "UCSC MAF multiple-alignment file to convert"}),
-                "querySeq": ("STRING", {"description": "Sequence name to use as the query sequence"}),
+                "querySeq": (
+                    "STRING",
+                    {
+                        "description": "Start of the query sequence name; every name that begins with it is taken "
+                        "('mm10' takes all mm10 chromosomes, 'mm10.chr1' also takes mm10.chr10 to chr19)"
+                    },
+                ),
             },
             "optional": {
                 "tarSeq": (
@@ -213,7 +219,11 @@ class MafToAxtNode(CommandNode):
                 ),
                 "targetSeq": (
                     "STRING",
-                    {"default": "", "description": "Target sequence name used when tarSeq is customTar"},
+                    {
+                        "default": "",
+                        "description": "Start of the target sequence name when tarSeq is customTar; every name that "
+                        "begins with it is taken ('hg38.chr1' also takes hg38.chr10 to chr19)",
+                    },
                 ),
                 "stripDb": (
                     "BOOLEAN",

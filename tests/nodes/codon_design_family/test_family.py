@@ -16,9 +16,27 @@ from bionodulo.nodes.builtin.codon_design_family import (
     MiRNASeedScannerNode,
     UTRFeatureBuilderNode,
 )
-from bionodulo.nodes.builtin.codon_design_family.adapter import CodonDesignNode, translate_cds
+from bionodulo.nodes.builtin.codon_design_family.adapter import (
+    HUMAN_CODON_USAGE,
+    CodonDesignNode,
+    translate_cds,
+)
 from bionodulo.nodes.registry import NodeRegistry
 from scripts.gen_node_index import build_index
+
+
+
+def test_human_codon_usage_holds_the_counted_fractions() -> None:
+    """A sample of the table counted from the NCBI Consensus CDS set (release 24)."""
+    counted = {
+        "ACA": 0.293, "ACG": 0.110, "AGC": 0.237, "AGG": 0.208, "CAA": 0.272, "CAC": 0.568,
+        "CAG": 0.728, "CAT": 0.432, "CCA": 0.286, "CCC": 0.312, "CCG": 0.109, "CGC": 0.174,
+        "CGT": 0.081, "CTA": 0.073, "CTG": 0.388, "GAC": 0.519, "GAT": 0.481, "GCA": 0.238,
+        "GCC": 0.392, "GGG": 0.244, "GGT": 0.166, "GTC": 0.233, "GTG": 0.453, "GTT": 0.190,
+        "TAC": 0.542, "TAT": 0.458, "TCC": 0.209, "TGC": 0.529, "TGT": 0.471,
+    }
+
+    assert {codon: HUMAN_CODON_USAGE[codon] for codon in counted} == counted
 
 
 FAMILY_IDS = ("codon_optimizer", "codon_metrics", "immune_motif_scanner", "mirna_seed_scanner", "utr_feature_builder")
@@ -247,7 +265,8 @@ async def test_immune_motif_scanner_accepts_custom_motif_lists(tmp_path: Path) -
 async def test_mirna_seed_scanner_classifies_targetscan_site_types(tmp_path: Path) -> None:
     seed_file = tmp_path / "seeds.tsv"
     seed_file.write_text("mirna_id\tseed\tweight\nlet-7a\tGAGGTAG\t2.0\nmiR-1\tGTATGAA\t1.0\n", encoding="utf-8")
-    target = "GG" + "CUACCUC" + "AA" + "ACUACCUC" + "AA" + "AUACCUC" + "GG"
+    # TargetScan: the A that pairs with miRNA position 1 follows the match.
+    target = "GG" + "CUACCUCA" + "GG" + "CUACCUCG" + "GG" + "GUACCUCA" + "GG"
     result = await MiRNASeedScannerNode().run(context=context_at(tmp_path), target=target, seed_file=str(seed_file))
     hits_tsv = Path(result[0]).read_text(encoding="utf-8").splitlines()
     header = hits_tsv[0].split("\t")
@@ -256,7 +275,9 @@ async def test_mirna_seed_scanner_classifies_targetscan_site_types(tmp_path: Pat
     let7 = [row for row in rows if row["mirna_id"] == "let-7a"]
     assert {row["seed_type"] for row in let7} == {"7mer-m8", "8mer", "7mer-A1"}
     eight_mer = next(row for row in let7 if row["seed_type"] == "8mer")
-    assert eight_mer["site"] == "ACUACCUC"
+    assert eight_mer["site"] == "CUACCUCA"
+    seven_a1 = next(row for row in let7 if row["seed_type"] == "7mer-A1")
+    assert seven_a1["site"] == "UACCUCA"
     assert int(eight_mer["end"]) - int(eight_mer["start"]) == 7
     summary = json.loads(Path(result[1]).read_text(encoding="utf-8"))
     assert summary["hit_count"] == len(rows)
@@ -423,6 +444,29 @@ async def test_utr_feature_builder_per_record_rows_for_multi_record_utr_fasta(tm
     assert [entry["id"] for entry in payload] == ["cand_0000", "cand_0001"]
     features = json.loads(Path(result[0]).read_text(encoding="utf-8"))
     assert features["five_utr"]["length_nt"] == 19
+
+
+@pytest.mark.asyncio
+async def test_utr_feature_builder_gives_no_kozak_or_uorf_for_a_three_prime_utr(tmp_path: Path) -> None:
+    result = await UTRFeatureBuilderNode().run(context=context_at(tmp_path), three_utr="AUUUAUUUAGCC")
+    header, rows = _read_tsv(result[1])
+    assert header == ["id", "kozak", "uorf_count", "gc", "length"]
+    assert len(rows) == 1
+    assert rows[0]["kozak"] == "" and rows[0]["uorf_count"] == ""
+    assert int(rows[0]["length"]) == 12
+    assert UTRFeatureBuilderNode.CACHE_VERSION.startswith("1.0.0-")
+
+
+def test_citation_dois_are_those_of_the_papers_named() -> None:
+    assert "10.1016/j.immuni.2005.06.008" in ImmuneMotifScannerNode.CITATION_DOIS
+    assert "10.1016/j.immuni.2005.06.015" not in ImmuneMotifScannerNode.CITATION_DOIS
+    assert MiRNASeedScannerNode.CITATION_DOIS == ["10.1016/j.cell.2004.12.035", "10.7554/eLife.05005"]
+    assert MiRNASeedScannerNode.CITATION_URLS == [f"https://doi.org/{doi}" for doi in MiRNASeedScannerNode.CITATION_DOIS]
+
+
+def test_codon_metrics_says_its_windows_do_not_overlap() -> None:
+    window = CodonMetricsNode.INPUT_TYPES()["optional"]["window"][1]["description"]
+    assert "do not overlap" in window
 
 
 def test_codon_design_ids_are_owned_by_focused_modules() -> None:

@@ -43,9 +43,13 @@ def _sequence_input_text(value: Any) -> str:
 
 
 def _clean_sequence(value: Any) -> str:
-    sequence = "".join(
-        line.strip() for line in _sequence_input_text(value).splitlines() if line.strip() and not line.startswith(">")
-    )
+    lines = [line.strip() for line in _sequence_input_text(value).splitlines() if line.strip()]
+    if any(line.startswith(">") for line in lines[1:]):
+        raise ValueError(
+            "InterProScan takes one protein sequence, but this FASTA holds more than one; "
+            "give one sequence, or run the node once for each"
+        )
+    sequence = "".join(line for line in lines if not line.startswith(">"))
     sequence = re.sub(r"\s+", "", sequence).upper()
     if sequence and not re.fullmatch(r"[A-Z*.-]+", sequence):
         raise ValueError("InterProScan sequence contains unsupported characters")
@@ -144,6 +148,7 @@ class InterProScanNode(BaseNode):
     """Submit one protein sequence to EMBL-EBI InterProScan 5."""
 
     NODE_ID = "interpro_scan"
+    CACHE_VERSION = "5-onesequence"
     DISPLAY_NAME = "InterProScan"
     CATEGORY = "api"
     DESCRIPTION = "Submit a protein sequence to EMBL-EBI InterProScan 5 and retrieve JSON results."
@@ -165,7 +170,7 @@ class InterProScanNode(BaseNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "sequence": ("STRING", {"default": "", "multiline": True, "description": "Raw protein sequence, FASTA text, or FASTA file path"}),
+                "sequence": ("STRING", {"default": "", "multiline": True, "description": "One protein sequence: raw, as FASTA text, or as the path of a FASTA file"}),
                 "email": ("STRING", {"default": "", "description": "Valid contact email required by EMBL-EBI"}),
             },
             "optional": {

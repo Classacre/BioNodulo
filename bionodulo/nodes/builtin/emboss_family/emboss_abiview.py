@@ -9,6 +9,7 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
@@ -22,12 +23,13 @@ class EmbossAbiviewNode(EmbossBase):
     CATEGORY = "emboss"
     DESCRIPTION = 'Display the trace in an ABI sequencer file'
     SEARCH_ALIASES = ["emboss", 'abiview']
-    RETURN_TYPES = ('FILE',)
-    RETURN_NAMES = ('outseq',)
-    OUTPUT_FILENAMES = ('outseq.out',)
+    RETURN_TYPES = ('FILE', 'FILE', 'DIRECTORY')
+    RETURN_NAMES = ('outseq', 'graph', 'graph_pages')
+    OUTPUT_FILENAMES = ('outseq.out', 'graph.1.png', 'graph_pages')
     REQUIRED_EXECUTABLES = ['abiview']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-graph'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/abiview.html"
     PATH_INPUTS = ('infile',)
     REQUIRED_PATH_INPUTS = ('infile',)
@@ -46,29 +48,44 @@ class EmbossAbiviewNode(EmbossBase):
                 'infile': ("FILE", {"description": 'ABI sequencing trace file'}),
             },
             "optional": {
-                "startbase": ('INT', {'min': 0, 'default': 0, 'description': 'First base to report or display'}),
+                "startbase": ('INT', {'min': 0, 'default': 0, 'description': 'First base to report or display. Changes the plot only; the sequence output always starts at the first base'}),
                 "endbase": ('INT', {'default': 0, 'description': 'Last base to report or display'}),
-                "separate": ('BOOLEAN', {'default': False, 'description': 'Separate the trace graphs for the 4 bases'}),
-                "yticks": ('BOOLEAN', {'default': False, 'description': 'Display y-axis ticks'}),
-                "sequence": ('BOOLEAN', {'default': True, 'description': 'Display the sequence on the graph'}),
-                "window": ('INT', {'default': 40, 'description': 'Sequence display window size'}),
-                "bases": ('STRING', {'default': 'GATC', 'description': 'Base graphs to be displayed'}),
+                "separate": ('BOOLEAN', {'default': False, 'description': 'Separate the trace graphs for the 4 bases. Changes the plot only'}),
+                "yticks": ('BOOLEAN', {'default': False, 'description': 'Display y-axis ticks. Changes the plot only'}),
+                "sequence": ('BOOLEAN', {'default': True, 'description': 'Display the sequence on the graph. Changes the plot only'}),
+                "window": ('INT', {'default': 40, 'description': 'Number of bases drawn on each page of the plot'}),
+                "bases": ('STRING', {'default': 'GATC', 'description': 'Base graphs to be displayed. Changes the plot only'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        """The files that must be there. One the settings may leave out, such as a plot, is not."""
+        return [path for path in outputs if path.name not in ('graph.1.png', 'graph_pages')]
+
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put every page the program drew into ``graph_pages``."""
+        folder = next(path for path in outputs if path.name == "graph_pages")
+        for page in folder.parent.glob("graph.*.png"):
+            folder.mkdir(exist_ok=True)
+            (folder / page.name).write_bytes(page.read_bytes())
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['abiview']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = 'graph'
         # A stdout-only program has no output qualifier at all; its planned file
         # is filled by the executor's stdout capture instead.
-        declared: list[str] = [] if False else list(['outseq'])
+        declared: list[str] = [] if False else list(['outseq', 'graph'])
         for index, flag in enumerate(declared):
             if flag == graph_flag:
                 command.extend([f"-{flag}", "png", "-goutfile", str(output_dir / flag)])

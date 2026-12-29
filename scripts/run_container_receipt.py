@@ -21,7 +21,7 @@ the output is scientifically correct (that needs an independent oracle), or that
 the cloud queue provisions an identical environment.
 
 Usage:
-    python scripts/run_container_receipt.py \
+    python -m scripts.run_container_receipt \
         --node samtools_sort \
         --image quay.io/biocontainers/samtools:1.23.1--ha83d96e_0 \
         --digest sha256:23cda33a3a42125872766df9aaf1d2db67cdb8c85314b793465188435af31ba6 \
@@ -32,7 +32,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -40,24 +39,8 @@ import shutil
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-
-from bionodulo.nodes.registry import NodeRegistry  # noqa: E402
-
-CONTAINER_WORKDIR = "/work"
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from bionodulo.nodes.registry import NodeRegistry
+from scripts._receipt_common import WORKDIR, docker_run, sha256_file, to_posix, utc_now
 
 
 def docker(args: list[str], *, timeout: int = 900) -> subprocess.CompletedProcess:
@@ -100,10 +83,10 @@ def run(node_id: str, image: str, digest: str, fixture: Path, input_key: str,
                               "sha256": sha256_file(p)} for p in files if p.is_file())
 
     inputs: dict[str, object] = json.loads(inputs_json) if inputs_json else {}
-    inputs[input_key] = f"{CONTAINER_WORKDIR}/{fixture.name}"
+    inputs[input_key] = f"{WORKDIR}/{fixture.name}"
     # Mirror CommandNode.run: PLAN_OUTPUTS receives the base output directory,
     # while render_command receives its node-specific child.
-    inputs["output"] = f"{CONTAINER_WORKDIR}/out/{node_id}"
+    inputs["output"] = f"{WORKDIR}/out/{node_id}"
 
     planned = node_class.PLAN_OUTPUTS(inputs, out_dir)
     # The node renders its own argv. On this host `pathlib.Path` is a WindowsPath,
@@ -114,31 +97,21 @@ def run(node_id: str, image: str, digest: str, fixture: Path, input_key: str,
     rendered: list[str] = []
     path_rewrites: list[dict[str, str]] = []
     for argument in rendered_raw:
-        if "\\" in argument and CONTAINER_WORKDIR.lstrip("/") in argument:
-            rewritten = argument.replace("\\", "/")
+        rewritten = to_posix(argument)
+        if rewritten != argument:
             path_rewrites.append({"rendered_on_host": argument, "used_in_container": rewritten})
-            rendered.append(rewritten)
-        else:
-            rendered.append(argument)
+        rendered.append(rewritten)
     if extra_argv:
         rendered = [*rendered, *extra_argv]
 
-    started = now()
-    docker_args = [
-        "run", "--rm", "--network", "none",
-        "--cpus", "1", "--memory", "2048m",
-        "-v", f"{str(work.resolve()).replace(chr(92), '/')}:/work", "-w", CONTAINER_WORKDIR,
-        "--entrypoint", "sh", f"{image}@{digest}",
-        "-c", 'exec "$@"', "sh", *rendered,
-    ]
-    result = subprocess.run(["docker", *docker_args], capture_output=True,
-                            timeout=900, check=False)
+    started = utc_now()
+    result = docker_run(work, image, digest, rendered, timeout=900, text=False)
     stdout_path = work / "stdout.bin"
     if result.stdout:
         stdout_path.write_bytes(result.stdout)
         if node_class.STDOUT_OUTPUT_INDEX is not None:
             planned[node_class.STDOUT_OUTPUT_INDEX].write_bytes(result.stdout)
-    completed = now()
+    completed = utc_now()
 
     missing_outputs = [str(path) for path in planned if not path.exists()]
     output_verification_error = None
@@ -173,7 +146,7 @@ def run(node_id: str, image: str, digest: str, fixture: Path, input_key: str,
             "image_digest_expected": digest,
             "image_digest_observed_after_run": digest_after,
             "digest_stable": digest_after == f"{image.split(':')[0]}@{digest}" or digest_after == digest,
-            "container_workdir": CONTAINER_WORKDIR,
+            "container_workdir": WORKDIR,
             "network": "none",
             "cpus": 1,
             "memory": "2048m",

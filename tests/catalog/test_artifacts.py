@@ -1,4 +1,3 @@
-import importlib
 import json
 import os
 import subprocess
@@ -9,8 +8,9 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from bionodulo.nodes.catalog.artifacts import ARTIFACT_REGISTRY, ARTIFACT_TYPES
 from bionodulo.nodes.contract.artifacts import (
+    ARTIFACT_REGISTRY,
+    ARTIFACT_TYPES,
     ArtifactContainer,
     ArtifactPort,
     ArtifactRegistry,
@@ -254,25 +254,23 @@ def test_artifact_registry_copy_rejects_mutable_and_invalid_graph_updates() -> N
         registry.model_copy(update={"types": multi_cycle})
 
 
-def test_nested_constructed_artifact_is_revalidated_by_registry() -> None:
+def test_constructed_artifact_data_is_validated_when_it_is_used_as_data() -> None:
     invalid = ArtifactType.model_construct(
         type_id="BAD",
         container=ArtifactContainer.FILE,
-        parents=[],
+        parents=(),
         accepted_sources=(),
         extensions=(),
     )
 
+    # model_construct is a trusted-only escape hatch: an instance is taken as
+    # it is, but its data and every copy with an update are validated.
     with pytest.raises(ValidationError):
-        ArtifactRegistry(types=(invalid,))
-
-    constructed_registry = ArtifactRegistry.model_construct(types=(invalid,))
-    with pytest.raises(ValidationError):
-        ArtifactRegistry.model_validate(constructed_registry)
+        ArtifactRegistry.model_validate({"types": (invalid.model_dump(mode="python"),)})
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         with pytest.raises(ValidationError):
-            invalid.model_copy()
+            invalid.model_copy(update={"extensions": ()})
     assert caught == []
 
 
@@ -645,17 +643,6 @@ def compatibility_registry() -> ArtifactRegistry:
     )
 
 
-def artifact_port(
-    artifact_type: str,
-    cardinality: Cardinality = Cardinality.ONE,
-) -> ArtifactPort:
-    return ArtifactPort(
-        port_id="port",
-        artifact_type=artifact_type,
-        cardinality=cardinality,
-    )
-
-
 @pytest.mark.parametrize(
     ("source_type", "target_type"),
     (
@@ -715,74 +702,6 @@ def test_type_compatibility_fails_closed_for_unknown_ids(
 
     assert type(caught.value) is UnknownArtifactTypeError
     assert str(caught.value) == message
-
-
-CARDINALITY_CASES = (
-    (Cardinality.ONE, Cardinality.ONE, True),
-    (Cardinality.ONE, Cardinality.OPTIONAL_ONE, True),
-    (Cardinality.ONE, Cardinality.MANY, True),
-    (Cardinality.ONE, Cardinality.NONEMPTY_MANY, True),
-    (Cardinality.OPTIONAL_ONE, Cardinality.ONE, False),
-    (Cardinality.OPTIONAL_ONE, Cardinality.OPTIONAL_ONE, True),
-    (Cardinality.OPTIONAL_ONE, Cardinality.MANY, True),
-    (Cardinality.OPTIONAL_ONE, Cardinality.NONEMPTY_MANY, False),
-    (Cardinality.MANY, Cardinality.ONE, False),
-    (Cardinality.MANY, Cardinality.OPTIONAL_ONE, False),
-    (Cardinality.MANY, Cardinality.MANY, True),
-    (Cardinality.MANY, Cardinality.NONEMPTY_MANY, False),
-    (Cardinality.NONEMPTY_MANY, Cardinality.ONE, False),
-    (Cardinality.NONEMPTY_MANY, Cardinality.OPTIONAL_ONE, False),
-    (Cardinality.NONEMPTY_MANY, Cardinality.MANY, True),
-    (Cardinality.NONEMPTY_MANY, Cardinality.NONEMPTY_MANY, True),
-)
-
-
-@pytest.mark.parametrize(
-    ("source_cardinality", "target_cardinality", "expected"),
-    CARDINALITY_CASES,
-)
-def test_all_cardinality_compatibility_pairs(
-    source_cardinality: Cardinality,
-    target_cardinality: Cardinality,
-    expected: bool,
-) -> None:
-    registry = compatibility_registry()
-
-    assert (
-        registry.is_cardinality_compatible(source_cardinality, target_cardinality)
-        is expected
-    )
-
-
-@pytest.mark.parametrize(
-    ("source_type", "source_cardinality", "target_type", "target_cardinality", "expected"),
-    (
-        ("report.html", Cardinality.ONE, "file.text", Cardinality.ONE, True),
-        ("report.html", Cardinality.MANY, "file.text", Cardinality.ONE, False),
-        ("file.text", Cardinality.ONE, "report.html", Cardinality.ONE, False),
-    ),
-)
-def test_can_connect_requires_type_and_cardinality_compatibility(
-    source_type: str,
-    source_cardinality: Cardinality,
-    target_type: str,
-    target_cardinality: Cardinality,
-    expected: bool,
-) -> None:
-    source = artifact_port(source_type, source_cardinality)
-    target = artifact_port(target_type, target_cardinality)
-
-    assert compatibility_registry().can_connect(source, target) is expected
-
-
-def test_can_connect_fails_closed_for_an_unknown_port_type() -> None:
-    source = artifact_port("missing.source")
-    target = artifact_port("artifact.file")
-
-    with pytest.raises(UnknownArtifactTypeError) as caught:
-        compatibility_registry().can_connect(source, target)
-
-    assert str(caught.value) == "unknown source artifact type ID: missing.source"
 
 
 def test_seed_catalog_contains_exactly_five_explicit_types() -> None:
@@ -863,35 +782,9 @@ def test_registry_serialization_contains_only_declared_type_state() -> None:
     assert tuple(ArtifactRegistry.model_json_schema()["properties"]) == ("types",)
 
 
-def test_contract_package_reexports_artifact_symbols() -> None:
-    contract = importlib.import_module("bionodulo.nodes.contract")
-
-    assert contract.ArtifactContainer is ArtifactContainer
-    assert contract.ArtifactPort is ArtifactPort
-    assert contract.ArtifactRegistry is ArtifactRegistry
-    assert contract.ArtifactType is ArtifactType
-    assert contract.Cardinality is Cardinality
-
-
-def test_catalog_artifacts_imports_without_a_catalog_initializer() -> None:
-    catalog_artifacts = importlib.import_module("bionodulo.nodes.catalog.artifacts")
-
-    assert catalog_artifacts.ARTIFACT_TYPES is ARTIFACT_TYPES
-    assert catalog_artifacts.ARTIFACT_REGISTRY is ARTIFACT_REGISTRY
-
-
-@pytest.mark.parametrize(
-    "module_name",
-    (
-        "bionodulo.nodes.contract.artifacts",
-        "bionodulo.nodes.catalog.artifacts",
-    ),
-)
-def test_artifact_imports_do_not_load_or_register_legacy_nodes(
-    module_name: str,
-) -> None:
+def test_artifact_imports_do_not_load_or_register_legacy_nodes() -> None:
     result = run_fresh_python(
-        f"""
+        """
 import importlib
 import sys
 
@@ -899,52 +792,10 @@ legacy_modules = (
     "bionodulo.nodes.base",
     "bionodulo.nodes.command_node",
     "bionodulo.nodes.registry",
-    "bionodulo.nodes.schema_api",
 )
-importlib.import_module({module_name!r})
+importlib.import_module("bionodulo.nodes.contract.artifacts")
 loaded = tuple(name for name in legacy_modules if name in sys.modules)
 assert loaded == (), loaded
-
-from bionodulo.nodes.base import BaseNode
-
-assert BaseNode._SUBCLASSES == [], BaseNode._SUBCLASSES
-"""
-    )
-
-    assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-
-
-def test_legacy_node_package_exports_resolve_lazily_on_demand() -> None:
-    result = run_fresh_python(
-        """
-import sys
-
-import bionodulo.nodes as nodes
-
-legacy_modules = (
-    "bionodulo.nodes.base",
-    "bionodulo.nodes.command_node",
-    "bionodulo.nodes.registry",
-    "bionodulo.nodes.schema_api",
-)
-assert tuple(name for name in legacy_modules if name in sys.modules) == ()
-assert nodes.__all__ == ["BaseNode", "CommandNode", "NodeRegistry", "io", "ui"]
-assert not hasattr(nodes, "ArtifactType")
-
-from bionodulo.nodes import BaseNode, CommandNode, NodeRegistry, io, ui
-
-assert BaseNode.__module__ == "bionodulo.nodes.base"
-assert CommandNode.__module__ == "bionodulo.nodes.command_node"
-assert NodeRegistry.__module__ == "bionodulo.nodes.registry"
-assert io.__module__ == "bionodulo.nodes.schema_api"
-assert ui.__module__ == "bionodulo.nodes.schema_api"
-assert CommandNode in BaseNode._SUBCLASSES
-assert all(name in sys.modules for name in legacy_modules)
-assert nodes.BaseNode is BaseNode
-assert nodes.CommandNode is CommandNode
-assert nodes.NodeRegistry is NodeRegistry
-assert nodes.io is io
-assert nodes.ui is ui
 """
     )
 

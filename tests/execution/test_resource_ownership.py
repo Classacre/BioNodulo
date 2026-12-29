@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-import bionodulo.execution.arq_executor as arq_executor
 import bionodulo.execution.hpc_job_runner as hpc_job_runner
-from bionodulo.execution.executor import WorkflowExecutor
 
 
 class _Cache:
@@ -23,83 +20,14 @@ class _Cache:
         self.closed = True
 
 
-def test_arq_replacement_closes_local_cache_after_adapter_initializes(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    events: list[str] = []
-    cache = _Cache(tmp_path / "cache", events)
-    executor = SimpleNamespace(workspace_dir=tmp_path / "workspace", cache=cache)
-    wrapped = object()
+def _builder(events: list[str], executor: Any) -> Any:
+    def build_executor(workspace: Path, **kwargs: Any) -> Any:
+        events.append("build")
+        executor.workspace = workspace
+        assert kwargs == {"cache_dir": workspace / "cache"}
+        return executor
 
-    def create_adapter(**kwargs: Any) -> object:
-        events.append("adapter-init")
-        assert kwargs == {
-            "workspace_dir": tmp_path / "workspace",
-            "cache_dir": tmp_path / "cache",
-        }
-        assert not cache.closed
-        return wrapped
-
-    monkeypatch.setenv(arq_executor.ARQ_BACKEND_ENV, "arq")
-    monkeypatch.setattr(arq_executor, "ArqWorkflowExecutor", create_adapter)
-
-    result = arq_executor.maybe_wrap_with_arq(executor)
-
-    assert result is wrapped
-    assert cache.closed
-    assert events == ["adapter-init", "cache-close"]
-
-
-def test_arq_initialization_failure_retains_local_cache_ownership(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    events: list[str] = []
-    cache = _Cache(tmp_path / "cache", events)
-    executor = SimpleNamespace(workspace_dir=tmp_path / "workspace", cache=cache)
-
-    def fail_adapter(**_kwargs: Any) -> object:
-        events.append("adapter-init")
-        raise RuntimeError("adapter failed")
-
-    monkeypatch.setenv(arq_executor.ARQ_BACKEND_ENV, "arq")
-    monkeypatch.setattr(arq_executor, "ArqWorkflowExecutor", fail_adapter)
-
-    with pytest.raises(RuntimeError, match="adapter failed"):
-        arq_executor.maybe_wrap_with_arq(executor)
-
-    assert not cache.closed
-    assert events == ["adapter-init"]
-
-
-def test_arq_replacement_closes_actual_local_sqlite_connection(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The ownership transfer closes the real diskcache SQLite handle.
-
-    This covers adapter construction and cache ownership only; the lazy ARQ
-    adapter does not connect to Redis until execution begins.
-    """
-    executor = WorkflowExecutor(
-        workspace_dir=tmp_path / "workspace",
-        cache_dir=tmp_path / "cache",
-    )
-    connection = executor.cache._metadata._local.con
-    assert connection.execute("SELECT 1").fetchone() == (1,)
-    monkeypatch.setenv(arq_executor.ARQ_BACKEND_ENV, "arq")
-
-    try:
-        wrapped = arq_executor.maybe_wrap_with_arq(executor)
-
-        assert isinstance(wrapped, arq_executor.ArqWorkflowExecutor)
-        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
-            connection.execute("SELECT 1")
-    finally:
-        # Safe if the ownership transfer already closed it, and guarantees
-        # cleanup if construction or an assertion above fails.
-        executor.cache.close()
+    return build_executor
 
 
 @pytest.mark.asyncio
@@ -110,14 +38,8 @@ async def test_hpc_runner_closes_cache_after_success(
     events: list[str] = []
     cache = _Cache(tmp_path / "workspace" / "cache", events)
 
-    class Registry:
-        def load_builtin_nodes(self) -> None:
-            events.append("registry-load")
-
     class Executor:
-        def __init__(self, **kwargs: Any) -> None:
-            events.append("executor-init")
-            assert kwargs["cache_dir"] == tmp_path / "workspace" / "cache"
+        def __init__(self) -> None:
             self.cache = cache
 
         async def execute(self, **kwargs: Any) -> dict[str, Any]:
@@ -125,14 +47,10 @@ async def test_hpc_runner_closes_cache_after_success(
             assert kwargs["run_id"] == "run-1"
             return {"status": "completed"}
 
+    executor = Executor()
     workflow_path = tmp_path / "workflow.json"
     workflow_path.write_text('{"nodes": [], "edges": []}', encoding="utf-8")
-    monkeypatch.setattr(
-        hpc_job_runner,
-        "NodeRegistry",
-        SimpleNamespace(create_isolated=lambda: Registry()),
-    )
-    monkeypatch.setattr(hpc_job_runner, "WorkflowExecutor", Executor)
+    monkeypatch.setattr(hpc_job_runner, "build_executor", _builder(events, executor))
 
     result = await hpc_job_runner._execute(
         SimpleNamespace(
@@ -143,8 +61,9 @@ async def test_hpc_runner_closes_cache_after_success(
     )
 
     assert result == {"status": "completed"}
+    assert executor.workspace == tmp_path / "workspace"
     assert cache.closed
-    assert events == ["registry-load", "executor-init", "execute", "cache-close"]
+    assert events == ["build", "execute", "cache-close"]
 
 
 @pytest.mark.asyncio
@@ -155,13 +74,8 @@ async def test_hpc_runner_closes_cache_and_preserves_execution_failure(
     events: list[str] = []
     cache = _Cache(tmp_path / "workspace" / "cache", events)
 
-    class Registry:
-        def load_builtin_nodes(self) -> None:
-            events.append("registry-load")
-
     class Executor:
-        def __init__(self, **_kwargs: Any) -> None:
-            events.append("executor-init")
+        def __init__(self) -> None:
             self.cache = cache
 
         async def execute(self, **_kwargs: Any) -> dict[str, Any]:
@@ -170,12 +84,7 @@ async def test_hpc_runner_closes_cache_and_preserves_execution_failure(
 
     workflow_path = tmp_path / "workflow.json"
     workflow_path.write_text('{"nodes": [], "edges": []}', encoding="utf-8")
-    monkeypatch.setattr(
-        hpc_job_runner,
-        "NodeRegistry",
-        SimpleNamespace(create_isolated=lambda: Registry()),
-    )
-    monkeypatch.setattr(hpc_job_runner, "WorkflowExecutor", Executor)
+    monkeypatch.setattr(hpc_job_runner, "build_executor", _builder(events, Executor()))
 
     with pytest.raises(RuntimeError, match="workflow failed"):
         await hpc_job_runner._execute(
@@ -187,4 +96,34 @@ async def test_hpc_runner_closes_cache_and_preserves_execution_failure(
         )
 
     assert cache.closed
-    assert events == ["registry-load", "executor-init", "execute", "cache-close"]
+    assert events == ["build", "execute", "cache-close"]
+
+
+@pytest.mark.asyncio
+async def test_hpc_runner_keeps_its_cache_in_the_job_workspace_whatever_the_project_root_says(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    monkeypatch.setenv("BIONODULO_PROJECT_ROOT", str(elsewhere))
+    workspace = tmp_path / "workspace"
+    workflow_path = tmp_path / "workflow.json"
+    workflow_path.write_text('{"nodes": [], "edges": []}', encoding="utf-8")
+    built: list[Any] = []
+    build_executor = hpc_job_runner.build_executor
+
+    def keep(workspace: Path, **kwargs: Any) -> Any:
+        built.append(build_executor(workspace, **kwargs))
+        return built[-1]
+
+    monkeypatch.setattr(hpc_job_runner, "build_executor", keep)
+
+    result = await hpc_job_runner._execute(
+        SimpleNamespace(workflow=str(workflow_path), workspace=str(workspace), run_id="cache-home")
+    )
+
+    assert result["status"] == "completed"
+    assert built[0].settings.project_root == elsewhere.resolve()
+    assert built[0].cache.cache_dir == workspace / "cache"
+    assert (workspace / "cache").is_dir()
+    assert not (elsewhere / "cache").exists()

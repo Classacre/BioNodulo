@@ -26,8 +26,9 @@ class EmbossEmmaNode(EmbossBase):
     RETURN_NAMES = ('outseq', 'dendoutfile')
     OUTPUT_FILENAMES = ('outseq.out', 'dendoutfile.out')
     REQUIRED_EXECUTABLES = ['emma']
-    REQUIRED_CONDA_PACKAGES = ["emboss"]
+    REQUIRED_CONDA_PACKAGES = ["emboss", "clustalw"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-limits'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/emma.html"
     PATH_INPUTS = ('sequence', 'dendfile', 'pairwisedatafile', 'mamatrixfile')
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -46,22 +47,22 @@ class EmbossEmmaNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "onlydend": ('STRING', {'default': 'N', 'description': 'Only produce dendrogram file'}),
-                "dendreuse": ('STRING', {'default': 'N', 'description': 'Do alignment using an old dendrogram'}),
-                "slowalign": ('STRING', {'default': 'Y', 'description': 'Do you want to carry out slow pairwise alignment'}),
-                "pwmatrix": ('STRING', {'options': ['b'], 'default': 'b', 'description': 'Select matrix'}),
-                "pwdnamatrix": ('STRING', {'options': ['i'], 'default': 'i', 'description': 'Select matrix'}),
-                "matrix": ('STRING', {'options': ['b'], 'default': 'b', 'description': 'Select matrix'}),
-                "dnamatrix": ('STRING', {'options': ['i'], 'default': 'i', 'description': 'Select matrix'}),
-                "pwgapopen": ('FLOAT', {'default': 10.0, 'description': 'Slow pairwise alignment: gap opening penalty'}),
-                "pwgapextend": ('FLOAT', {'default': 0.1, 'description': 'Slow pairwise alignment: gap extension penalty'}),
+                "onlydend": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Only produce dendrogram file'}),
+                "dendreuse": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Do alignment using an old dendrogram'}),
+                "slowalign": ('STRING', {'options': ['Y', 'N'], 'default': 'Y', 'description': 'Do you want to carry out slow pairwise alignment'}),
+                "pwmatrix": ('STRING', {'options': ['b', 'p', 'g', 'i', 'o'], 'option_labels': {'b': 'blosum', 'p': 'pam', 'g': 'gonnet', 'i': 'id', 'o': 'own'}, 'default': 'b', 'description': 'Select matrix. Values: b = blosum, p = pam, g = gonnet, i = id, o = own. For proteins. blosum and gonnet are newer and more sensitive than pam; id counts identical residues only'}),
+                "pwdnamatrix": ('STRING', {'options': ['i', 'c', 'o'], 'option_labels': {'i': 'iub', 'c': 'clustalw', 'o': 'own'}, 'default': 'i', 'description': 'Select matrix. Values: i = iub, c = clustalw, o = own. For nucleotides. iub and clustalw score mismatches and ambiguity codes each in their own way, so keep one for alignments you compare'}),
+                "matrix": ('STRING', {'options': ['b', 'p', 'g', 'i', 'o'], 'option_labels': {'b': 'blosum', 'p': 'pam', 'g': 'gonnet', 'i': 'id', 'o': 'own'}, 'default': 'b', 'description': 'Select matrix. Values: b = blosum, p = pam, g = gonnet, i = id, o = own. For proteins. blosum and gonnet are newer and more sensitive than pam; id counts identical residues only'}),
+                "dnamatrix": ('STRING', {'options': ['i', 'c', 'o'], 'option_labels': {'i': 'iub', 'c': 'clustalw', 'o': 'own'}, 'default': 'i', 'description': 'Select matrix. Values: i = iub, c = clustalw, o = own. For nucleotides. iub and clustalw score mismatches and ambiguity codes each in their own way, so keep one for alignments you compare'}),
+                "pwgapopen": ('FLOAT', {'min': 0.0, 'default': 10.0, 'description': 'Slow pairwise alignment: gap opening penalty'}),
+                "pwgapextend": ('FLOAT', {'min': 0.0, 'default': 0.1, 'description': 'Slow pairwise alignment: gap extension penalty'}),
                 "ktup": ('INT', {'min': 0, 'max': 4, 'description': 'Fast pairwise alignment: similarity scores: K-Tuple size'}),
                 "gapw": ('INT', {'min': 0, 'description': 'Fast pairwise alignment: similarity scores: gap penalty'}),
                 "topdiags": ('INT', {'min': 0, 'description': 'Fast pairwise alignment: similarity scores: number of diagonals to be considered'}),
                 "window": ('INT', {'min': 0, 'description': 'Fast pairwise alignment: similarity scores: diagonal window size'}),
                 "nopercent": ('BOOLEAN', {'default': False, 'description': 'Fast pairwise alignment: similarity scores: suppresses percentage score'}),
-                "gapopen": ('FLOAT', {'default': 10.0, 'description': 'Multiple alignment: Gap opening penalty'}),
-                "gapextend": ('FLOAT', {'default': 5.0, 'description': 'Multiple alignment: Gap extension penalty'}),
+                "gapopen": ('FLOAT', {'min': 0.0, 'default': 10.0, 'description': 'Multiple alignment: Gap opening penalty'}),
+                "gapextend": ('FLOAT', {'min': 0.0, 'default': 5.0, 'description': 'Multiple alignment: Gap extension penalty'}),
                 "endgaps": ('BOOLEAN', {'default': True, 'description': 'Use end gap separation penalty'}),
                 "gapdist": ('INT', {'min': 0, 'default': 8, 'description': 'Gap separation distance'}),
                 "norgap": ('BOOLEAN', {'default': False, 'description': 'No residue specific gaps'}),
@@ -69,19 +70,31 @@ class EmbossEmmaNode(EmbossBase):
                 "nohgap": ('BOOLEAN', {'default': False, 'description': 'No hydrophilic gaps'}),
                 "maxdiv": ('INT', {'min': 0, 'max': 100, 'default': 30, 'description': 'Cut-off to delay the alignment of the most divergent sequences'}),
                 'dendfile': ("FILE", {"description": 'Dendrogram (tree file) from clustalw file (optional)'}),
-                'pairwisedatafile': ("FILE", {"description": 'Comparison matrix file (optional)'}),
-                'mamatrixfile': ("FILE", {"description": 'Comparison matrix file (optional)'}),
+                'pairwisedatafile': ("FILE", {"description": "Your own matrix for the pairwise alignments (needed for 'o'); used whenever it is given"}),
+                'mamatrixfile': ("FILE", {"description": "Your own matrix for the multiple alignment (needed for 'o'); used whenever it is given"}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        for name in ("pwmatrix", "pwdnamatrix"):
+            if inputs.get(name) == "o" and not inputs.get("pairwisedatafile"):
+                return f"{name} 'o' is your own matrix: give it in pairwisedatafile, or choose another matrix"
+        for name in ("matrix", "dnamatrix"):
+            if inputs.get(name) == "o" and not inputs.get("mamatrixfile"):
+                return f"{name} 'o' is your own matrix: give it in mamatrixfile, or choose another matrix"
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['emma']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

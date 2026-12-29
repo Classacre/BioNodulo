@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 async function waitForEditor(page: Page) {
   // Cold Vite imports can outlast a business assertion's normal five seconds.
@@ -7,7 +8,7 @@ async function waitForEditor(page: Page) {
 
 // UI/API contracts only: every request is intercepted, so no compute is started.
 const config = {
-  editorMode: true, cloudMode: false,
+  editorMode: true,
   user: { id: 'u-audit', name: 'Audit', email: 'audit@example.test' },
   team: { id: 'team-audit', name: 'Audit team' },
   accountUrl: null, clerkPublishableKey: null,
@@ -25,65 +26,68 @@ const focused = workflow('wf-focused', 'Focused workflow', ['run-second']);
 const running = workflow('wf-running', 'Current saved graph', ['run-second']);
 running.definition.nodes[0].params.file = 'https://example.test/edited-data.tsv';
 
-test('reload restores an active cloud run without resubmitting or borrowing the focused graph', async ({ context, page }) => {
+const objectInfo = {
+  input_file: { id: 'input_file', display_name: 'Input File', category: 'Input', input_types: { required: { file: { type: 'STRING' } } }, return_types: ['FILE'], return_names: ['file'] },
+};
+
+/** The signed-in cloud editor, with the focused workflow saved for the team. */
+const signedIn = {
+  '/config': config,
+  '/me': { success: true, data: { ...config.user, team: config.team } },
+  '/workflows': { success: true, data: [focused] },
+  '/workflows/wf-focused': { success: true, data: focused },
+  '/object_info': objectInfo,
+};
+
+const runsButton = (page: Page) => page.getByRole('button', { name: /^Runs/ });
+
+test('reload restores an active cloud run without resubmitting or borrowing the focused graph', async ({ editorHost, page }) => {
   test.setTimeout(60_000); // Three full editor reloads, including cold Vite imports.
-  await context.addInitScript(() => {
-    localStorage.setItem('bionodulo.language', 'en');
-    localStorage.setItem('bionodulo.settings', JSON.stringify({
-      'bionodulo.getting_started.dismissed': true, 'bionodulo.getting_started.show_on_startup': false,
-    }));
-  });
   let submissions = 0;
   let snapshotRequests = 0;
   let savedGraphFetches = 0;
   let runStatus: 'running' | 'failed' = 'running';
-  await page.route(url => url.pathname.startsWith('/api/'), async route => {
-    const request = route.request();
-    const url = new URL(request.url());
-    const path = url.pathname;
-    let body: unknown = {};
-    if (path === '/api/config') body = config;
-    else if (path === '/api/me') body = { success: true, data: { ...config.user, team: config.team } };
-    else if (path === '/api/workflows') body = { success: true, data: [focused] };
-    else if (path === '/api/workflows/wf-focused') body = { success: true, data: focused };
-    else if (path === '/api/workflows/wf-running') { savedGraphFetches += 1; body = { success: true, data: running }; }
-    else if (path === '/api/object_info') body = {
-      input_file: { id: 'input_file', display_name: 'Input File', category: 'Input', input_types: { required: { file: { type: 'STRING' } } }, return_types: ['FILE'], return_names: ['file'] },
-    };
-    else if (path === '/api/runs' && request.method() === 'POST') { submissions += 1; body = { success: false, error: 'Unexpected submission' }; }
-    else if (path === '/api/runs' && url.searchParams.get('view') === 'summary') body = { success: true, data: [{
-      id: 'restored-run', workflowId: running.id, workflowName: 'Submitted workflow', status: runStatus,
-      createdAt: '2026-10-14T00:00:00Z', startedAt: '2026-10-14T00:00:01Z',
-      completedAt: runStatus === 'failed' ? '2026-10-14T00:00:05Z' : null, durationMs: null, creditsUsed: null,
-    }, {
-      id: 'older-run', workflowId: focused.id, workflowName: 'Older completed workflow', status: 'completed',
-      createdAt: '2026-07-30T00:00:00Z', startedAt: '2026-07-30T00:00:01Z',
-      completedAt: '2026-07-30T00:00:05Z', durationMs: 4000, creditsUsed: 1,
-    }] };
-    else if (path === '/api/runs/restored-run') {
+  editorHost.api({
+    ...signedIn,
+    '/workflows/wf-running': () => { savedGraphFetches += 1; return { success: true, data: running }; },
+    '/runs': (request: Request) => {
+      if (request.method() === 'POST') { submissions += 1; return { success: false, error: 'Unexpected submission' }; }
+      if (new URL(request.url()).searchParams.get('view') !== 'summary') return {};
+      return { success: true, data: [{
+        id: 'restored-run', workflowId: running.id, workflowName: 'Submitted workflow', status: runStatus,
+        createdAt: '2026-10-14T00:00:00Z', startedAt: '2026-10-14T00:00:01Z',
+        completedAt: runStatus === 'failed' ? '2026-10-14T00:00:05Z' : null, durationMs: null, creditsUsed: null,
+      }, {
+        id: 'older-run', workflowId: focused.id, workflowName: 'Older completed workflow', status: 'completed',
+        createdAt: '2026-07-30T00:00:00Z', startedAt: '2026-07-30T00:00:01Z',
+        completedAt: '2026-07-30T00:00:05Z', durationMs: 4000, creditsUsed: 1,
+      }] };
+    },
+    '/runs/restored-run': () => {
       snapshotRequests += 1;
-      body = { id: 'restored-run', workflowId: running.id, status: runStatus,
+      return { id: 'restored-run', workflowId: running.id, status: runStatus,
         workflowContext: { schemaVersion: 1, workflowName: 'Submitted workflow', executionNodeIds: ['run-first', 'run-second'] },
         logs: '[2026-10-14T00:00:02Z] INFO: node input_file completed [node:run-first]\n[2026-10-14T00:00:03Z] INFO: node input_file started [node:run-second]'
           + (runStatus === 'failed' ? '\n[2026-10-14T00:00:04Z] ERROR: Prior input failed [node:run-second]' : ''),
         errorMessage: runStatus === 'failed' ? 'Prior input failed' : null,
         creditsUsed: null, durationMs: null, completedAt: null };
-    }
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    },
   });
 
-  await page.goto('/');
+  await editorHost.open();
   await waitForEditor(page);
-  await expect(page.getByRole('button', { name: 'Queue: 1', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Queue: 1', exact: true }).click();
+  // The restored run belongs to another workflow: it is counted on the Runs
+  // button, and the open tab's Run button stays Run.
+  await expect(page.getByRole('button', { name: 'Runs, 1 active', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Runs, 1 active', exact: true }).click();
   await expect(page.locator('.runs-drawer .queue-run-name').first()).toHaveText('Submitted workflow');
   await expect(page.locator('.runs-drawer .queue-run-meta').first()).toContainText(/1\s*\/\s*2/);
   await expect(page.locator('.bio-node[data-node-id="run-second"]')).toBeVisible();
   await expect(page.locator('.bio-node[data-node-id="run-second"]')).not.toHaveAttribute('data-status', 'running');
   await page.reload();
   await waitForEditor(page);
-  await expect(page.getByRole('button', { name: 'Queue: 1', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Queue: 1', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Runs, 1 active', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Runs, 1 active', exact: true }).click();
   await expect(page.locator('.runs-drawer .queue-run-card')).toHaveCount(2);
   await expect(page.locator('.runs-drawer .queue-run-meta').first()).toContainText(/1\s*\/\s*2/);
   expect(snapshotRequests).toBeGreaterThanOrEqual(2);
@@ -94,14 +98,14 @@ test('reload restores an active cloud run without resubmitting or borrowing the 
   runStatus = 'failed';
   await page.reload();
   await waitForEditor(page);
-  await expect(page.getByRole('button', { name: 'Queue: 0', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Queue: 0', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Runs', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Runs', exact: true }).click();
   await expect(page.locator('.runs-drawer .history-run-card .queue-run-name')).toHaveText([
     'Submitted workflow', 'Older completed workflow',
   ]);
   await page.locator('.history-run-card').filter({ hasText: 'Submitted workflow' })
     .getByRole('button', { name: 'Open workflow', exact: true }).click();
-  await expect(page.locator('.workflow-tabs').getByRole('button', { name: 'Current saved graph', exact: true })).toBeVisible();
+  await expect(page.locator('.workflow-tabs').getByRole('tab', { name: 'Current saved graph', exact: true })).toBeVisible();
   await expect(page.locator('.bio-node[data-node-id="run-second"]')).toBeVisible();
   await expect(page.locator('.bio-node[data-node-id="run-second"]')).not.toHaveAttribute('data-status', 'error');
   await expect(page.locator('.bio-node[data-node-id="run-second"]')).not.toContainText('Prior input failed');
@@ -113,96 +117,120 @@ test('reload restores an active cloud run without resubmitting or borrowing the 
   await expect(page.getByRole('button', { name: 'Delete run from history', exact: true })).toHaveCount(0);
 });
 
-test('legacy cloud progress uses observed IDs without loading the current saved graph', async ({ context, page }) => {
-  await context.addInitScript(() => localStorage.setItem('bionodulo.settings', JSON.stringify({
-    'bionodulo.getting_started.dismissed': true, 'bionodulo.getting_started.show_on_startup': false,
-  })));
+test('legacy cloud progress uses observed IDs without loading the current saved graph', async ({ editorHost, page }) => {
   let savedGraphFetches = 0;
-  await page.route(url => url.pathname.startsWith('/api/'), async route => {
-    const path = new URL(route.request().url()).pathname;
-    let body: unknown = {};
-    if (path === '/api/config') body = config;
-    else if (path === '/api/me') body = { success: true, data: { ...config.user, team: config.team } };
-    else if (path === '/api/workflows') body = { success: true, data: [focused] };
-    else if (path === '/api/workflows/wf-focused') body = { success: true, data: focused };
-    else if (path === '/api/workflows/wf-running') { savedGraphFetches += 1; body = { success: true, data: running }; }
-    else if (path === '/api/runs') body = { success: true, data: [{
+  editorHost.api({
+    ...signedIn,
+    '/workflows/wf-running': () => { savedGraphFetches += 1; return { success: true, data: running }; },
+    '/runs': { success: true, data: [{
       id: 'legacy-run', workflowId: running.id, workflowName: null, status: 'running',
       createdAt: '2026-10-14T00:00:00Z', startedAt: null, completedAt: null, durationMs: null, creditsUsed: null,
-    }] };
-    else if (path === '/api/runs/legacy-run') body = {
+    }] },
+    '/runs/legacy-run': {
       id: 'legacy-run', workflowId: running.id, status: 'running', workflowContext: null,
       logs: '[2026-10-14T00:00:02Z] INFO: node input_file started [node:observed-only]',
       errorMessage: null, creditsUsed: null, durationMs: null, completedAt: null,
-    };
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    },
   });
-  await page.goto('/');
+  await editorHost.open();
   await waitForEditor(page);
-  await expect(page.getByRole('button', { name: 'Queue: 1', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Queue: 1', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Runs, 1 active', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Runs, 1 active', exact: true }).click();
   await expect(page.locator('.runs-drawer .queue-run-meta')).toContainText('0/1 observed nodes');
   await expect(page.locator('.runs-drawer .queue-run-name')).toHaveText('Cloud run legacy-run');
   expect(savedGraphFetches).toBe(0);
 });
 
-test('does not request team run summaries before a signed-in team identity exists', async ({ page }) => {
-  await page.addInitScript(() => {
-    localStorage.setItem('bionodulo.language', 'en');
-    localStorage.setItem('bionodulo.settings', JSON.stringify({
-      'bionodulo.getting_started.dismissed': true, 'bionodulo.getting_started.show_on_startup': false,
-    }));
+test('a run whose worker reports its steps is followed by its event log, never by its log text', async ({ editorHost, page }) => {
+  editorHost.beforeLoad(target => target.clock.install());
+  const asked: string[] = [];
+  const events: Array<{ seq: number; type: string; payload: unknown; createdAt: string }> = [];
+  const post = (type: string, payload: unknown) => events.push({ seq: events.length + 1, type, payload, createdAt: new Date().toISOString() });
+  let ended = false;
+  post('node_start', { node_id: 'run-second', node_type: 'input_file', progress: '1/1', scope: 'outer' });
+  editorHost.api({
+    ...signedIn,
+    '/runs': { success: true, data: [{
+      id: 'step-run', workflowId: focused.id, workflowName: 'Focused workflow', status: 'running', mine: true,
+      createdAt: '2026-10-14T00:00:00Z', startedAt: null, completedAt: null, durationMs: null, creditsUsed: null,
+    }] },
+    '/runs/step-run/events': (request: Request) => {
+      const { search, searchParams } = new URL(request.url());
+      asked.push(search);
+      const following = events.filter(event => event.seq > Number(searchParams.get('after_seq')));
+      return { success: true, data: { events: following, nextAfterSeq: events.length, truncated: false } };
+    },
+    '/runs/step-run': (request: Request) => {
+      asked.push(new URL(request.url()).search);
+      return { id: 'step-run', workflowId: focused.id, status: ended ? 'failed' : 'running', logsLength: 5_000_000,
+        workflowContext: { schemaVersion: 1, workflowName: 'Focused workflow', executionNodeIds: ['run-second'] },
+        errorMessage: ended ? 'no such file' : null, creditsUsed: null, durationMs: null, completedAt: null };
+    },
+  });
+  await editorHost.open();
+  // The open tab's run is this person's, so its Run button starts as Stop.
+  await expect(page.locator('button.run-split-main')).toHaveText('Stop', { timeout: 20_000 });
+  await expect.poll(() => asked).toEqual(['?after_seq=0&limit=500', '?logs=none', '?after_seq=1&limit=500']);
+
+  post('node_error', { node_id: 'run-second', error: 'no such file', scope: 'outer' });
+  ended = true;
+  asked.length = 0;
+  await page.clock.fastForward(10_001);
+  await expect(page.locator('.island-peek-title')).toContainText('failed: no such file');
+  await expect(page.locator('button.run-split-main')).toHaveText('Run');
+  expect(asked).toEqual(['?logs=none', '?after_seq=1&limit=500']);
+});
+
+test('does not request team run summaries before a signed-in team identity exists', async ({ editorHost, page }) => {
+  editorHost.beforeLoad(target => target.addInitScript(() => {
     const log = [{ run_id: 'previous-team-run', node_id: 'old-node', level: 'info',
       message: 'PREVIOUS_TEAM_PRIVATE_LOG', timestamp: '2026-10-16T00:00:00Z' }];
     localStorage.setItem('bionodulo.cloud.logs', JSON.stringify(log));
     localStorage.setItem('bionodulo.cloud.logs.u-audit.team-audit', JSON.stringify(log));
-  });
+  }));
+  // Signed out: the identity endpoint refuses.
+  editorHost.beforeLoad(target => target.route(url => url.pathname === '/api/me', route => route.fulfill({
+    status: 401, contentType: 'application/json', body: '{}',
+  })));
   let summaryRequests = 0;
-  await page.route(url => url.pathname.startsWith('/api/'), async route => {
-    const url = new URL(route.request().url());
-    if (url.pathname === '/api/runs' && url.searchParams.get('view') === 'summary') summaryRequests += 1;
-    const body = url.pathname === '/api/config' ? { ...config, user: null, team: null } : {};
-    await route.fulfill({ status: url.pathname === '/api/me' ? 401 : 200, contentType: 'application/json', body: JSON.stringify(body) });
+  editorHost.api({
+    '/config': { ...config, user: null, team: null },
+    '/runs': (request: Request) => {
+      if (new URL(request.url()).searchParams.get('view') === 'summary') summaryRequests += 1;
+      return {};
+    },
   });
-  await page.goto('/');
+  await editorHost.open();
   await waitForEditor(page);
   await expect(page.getByRole('button', { name: /^Run workflow/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Queue: 0', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Runs', exact: true })).toBeVisible();
   expect(summaryRequests).toBe(0);
   await page.locator('nav.left-rail').getByRole('button', { name: /^Console/ }).click();
   await expect(page.locator('.bottom-console')).not.toContainText('PREVIOUS_TEAM_PRIVATE_LOG');
   await expect(page.locator('.bottom-console')).not.toContainText('previous-team-run');
 });
 
-test('restores only the authenticated user and team log cache across reloads', async ({ context, page }) => {
-  await context.addInitScript(() => {
-    localStorage.setItem('bionodulo.language', 'en');
-    localStorage.setItem('bionodulo.settings', JSON.stringify({
-      'bionodulo.getting_started.dismissed': true, 'bionodulo.getting_started.show_on_startup': false,
-    }));
+test('restores only the authenticated user and team log cache across reloads', async ({ editorHost, page }) => {
+  editorHost.beforeLoad(target => target.addInitScript(() => {
     const log = (message: string) => JSON.stringify([{ run_id: 'cached-run', node_id: 'cached-node', level: 'info', message, timestamp: '2026-10-16T00:00:00Z' }]);
     localStorage.setItem('bionodulo.cloud.logs', log('UNATTRIBUTED_LEGACY_LOG'));
     localStorage.setItem('bionodulo.cloud.logs.other-user.team-audit', log('OTHER_USER_PRIVATE_LOG'));
     localStorage.setItem('bionodulo.cloud.logs.u-audit.team-audit', log('CURRENT_TEAM_A_LOG'));
     localStorage.setItem('bionodulo.cloud.logs.u-audit.team-other', log('CURRENT_TEAM_B_LOG'));
-  });
+  }));
   let currentTeam = config.team;
-  await page.route(url => url.pathname.startsWith('/api/'), async route => {
-    const path = new URL(route.request().url()).pathname;
-    let body: unknown = {};
-    if (path === '/api/config') body = { ...config, team: currentTeam };
-    else if (path === '/api/me') body = { success: true, data: { ...config.user, team: currentTeam } };
-    else if (path === '/api/workflows') body = { success: true, data: [focused] };
-    else if (path === '/api/workflows/wf-focused') body = { success: true, data: focused };
-    else if (path === '/api/runs') body = { success: true, data: [] };
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  editorHost.api({
+    ...signedIn,
+    '/config': () => ({ ...config, team: currentTeam }),
+    '/me': () => ({ success: true, data: { ...config.user, team: currentTeam } }),
+    '/runs': { success: true, data: [] },
   });
   const openConsole = async () => {
     await waitForEditor(page);
     await page.locator('nav.left-rail').getByRole('button', { name: /^Console/ }).click();
     await page.locator('.bottom-console').getByRole('button', { name: 'Expand All', exact: true }).click();
   };
-  await page.goto('/');
+  await editorHost.open();
   await openConsole();
   await expect(page.locator('.bottom-console')).toContainText('CURRENT_TEAM_A_LOG');
   for (const marker of ['CURRENT_TEAM_B_LOG', 'OTHER_USER_PRIVATE_LOG', 'UNATTRIBUTED_LEGACY_LOG'])
@@ -215,62 +243,97 @@ test('restores only the authenticated user and team log cache across reloads', a
   await expect(page.locator('.bottom-console')).not.toContainText('OTHER_USER_PRIVATE_LOG');
 });
 
-test('timed-out admission reconciles the server run and never submits twice when its response arrives late', async ({ context, page }) => {
+test('timed-out admission reconciles the server run and never submits twice when its response arrives late', async ({ editorHost, page }) => {
   test.setTimeout(60_000);
-  await context.addInitScript(() => {
-    localStorage.setItem('bionodulo.language', 'en');
-    localStorage.setItem('bionodulo.settings', JSON.stringify({
-      'bionodulo.getting_started.dismissed': true, 'bionodulo.getting_started.show_on_startup': false,
-    }));
-  });
-  await page.clock.install();
+  editorHost.beforeLoad(target => target.clock.install());
   let submissions = 0;
   let summaryRequests = 0;
   let finishResponse: (() => void) | undefined;
-  await page.route(url => url.pathname.startsWith('/api/'), async route => {
-    const request = route.request();
-    const path = new URL(request.url()).pathname;
-    let body: unknown = {};
-    if (path === '/api/config') body = config;
-    else if (path === '/api/me') body = { success: true, data: { ...config.user, team: config.team } };
-    else if (path === '/api/workflows') body = { success: true, data: [focused] };
-    else if (path === '/api/workflows/wf-focused') body = { success: true, data: focused };
-    else if (path === '/api/object_info') body = {
-      input_file: { id: 'input_file', display_name: 'Input File', category: 'Input', input_types: { required: { file: { type: 'STRING' } } }, return_types: ['FILE'], return_names: ['file'] },
-    };
-    else if (path === '/api/workflow/validate') body = { valid: true, errors: [] };
-    else if (path === '/api/runs' && request.method() === 'POST') {
-      submissions += 1;
-      await new Promise<void>(resolve => { finishResponse = resolve; });
-      await route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ success: true, data: { runId: 'admitted-run' } }) }).catch(() => {});
-      return;
-    } else if (path === '/api/runs') {
+  // The server admitted the run while the request was out; the page clock starts at the real time.
+  const admittedAt = new Date().toISOString();
+  // The submission answers only after the editor has given up on it, and the
+  // request may be gone by then.
+  editorHost.beforeLoad(target => target.route(url => url.pathname === '/api/runs', async route => {
+    if (route.request().method() !== 'POST') { await route.fallback(); return; }
+    submissions += 1;
+    await new Promise<void>(resolve => { finishResponse = resolve; });
+    await route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ success: true, data: { runId: 'admitted-run' } }) }).catch(() => {});
+  }));
+  editorHost.api({
+    ...signedIn,
+    '/workflow/validate': { valid: true, errors: [] },
+    '/runs': () => {
       summaryRequests += 1;
-      body = { success: true, data: submissions ? [{
+      return { success: true, data: submissions ? [{
         id: 'admitted-run', workflowId: focused.id, workflowName: 'Actual submitted name', status: 'queued',
-        createdAt: '2026-10-16T00:00:00Z', startedAt: null, completedAt: null, durationMs: null, creditsUsed: null,
+        createdAt: admittedAt, startedAt: null, completedAt: null, durationMs: null, creditsUsed: null,
+        // The website says the caller submitted it: only then is a lost submission's run claimed.
+        mine: true,
       }] : [] };
-    } else if (path === '/api/runs/admitted-run') body = {
+    },
+    '/runs/admitted-run': {
       id: 'admitted-run', workflowId: focused.id, status: 'queued', logs: '',
       workflowContext: { schemaVersion: 1, workflowName: 'Actual submitted name', executionNodeIds: ['run-second'] },
       errorMessage: 'Worker scheduling failed; cleanup is pending', creditsUsed: null, durationMs: null, completedAt: null,
-    };
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    },
   });
-  await page.goto('/');
+  await editorHost.open();
   await waitForEditor(page);
   await expect.poll(() => summaryRequests).toBe(1);
   await page.getByRole('button', { name: /^Run workflow/ }).click();
   await expect.poll(() => submissions).toBe(1);
   await page.clock.fastForward(180_001);
-  await expect(page.getByRole('button', { name: /^Run workflow/ })).toBeEnabled();
+  // The run the server did admit is found as this editor's, and the button follows it: Stop,
+  // usable, never stuck waiting for the lost answer.
+  await expect(page.locator('button.run-split-main')).toHaveText('Stop');
+  await expect(page.locator('button.run-split-main')).toBeEnabled();
   await expect(page.locator('.island-peek-title')).toContainText('Run submission outcome unknown');
   await expect(page.locator('.island-peek-line')).toContainText('Check run history before submitting again.');
-  await expect(page.getByRole('button', { name: 'Queue: 1', exact: true })).toBeVisible();
+  await expect(runsButton(page)).toHaveAccessibleName('Runs, 1 active');
+  await runsButton(page).click();
   await expect(page.locator('.runs-drawer .queue-run-name')).toHaveText('Actual submitted name');
   expect(summaryRequests).toBeGreaterThanOrEqual(2);
   finishResponse?.(); // Original request settles after the client has timed out.
   await page.clock.fastForward(120_001);
   await expect(page.locator('.runs-drawer .queue-run-card')).toHaveCount(1);
+  expect(submissions).toBe(1);
+});
+
+test('a cloud run that fails before its first node ends with one failure toast that leads to the reason', async ({ editorHost, page }) => {
+  let submissions = 0;
+  editorHost.beforeLoad(target => target.route(url => url.pathname === '/api/runs', async route => {
+    if (route.request().method() !== 'POST') { await route.fallback(); return; }
+    submissions += 1;
+    await route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ success: true, data: { runId: 'failing-run' } }) });
+  }));
+  editorHost.api({
+    ...signedIn,
+    '/workflow/validate': { valid: true, errors: [] },
+    '/runs': { success: true, data: [] },
+    '/runs/failing-run': {
+      id: 'failing-run', workflowId: focused.id, status: 'failed', logs: '',
+      workflowContext: { schemaVersion: 1, workflowName: 'Focused workflow', executionNodeIds: ['run-second'] },
+      errorMessage: 'Worker refused the release attestation', creditsUsed: null, durationMs: null,
+      completedAt: '2026-10-16T00:00:05Z',
+    },
+  });
+  await editorHost.open();
+  await waitForEditor(page);
+  await page.getByRole('button', { name: /^Run workflow/ }).click();
+  await expect.poll(() => submissions).toBe(1);
+
+  await expect(page.locator('.island-peek-title')).toContainText('Focused workflow failed: Worker refused the release attestation');
+  // Nothing opened by itself: the toast is the way to the reason.
+  await expect(page.locator('.bottom-console')).toHaveCount(0);
+  await expect(page.getByRole('complementary', { name: 'Runs' })).toHaveCount(0);
+  await expect(page.locator('button.run-split-main')).toHaveText('Run');
+  await page.locator('.island-notification-actions').getByRole('button', { name: 'Show log', exact: true }).click();
+  // The console opens under the canvas with the run's log; the message has done its part and closes,
+  // rather than lie over the canvas the console just made shorter.
+  await expect(page.locator('.bottom-console')).toBeVisible();
+  await expect(page.locator('.island-peek-title')).toHaveCount(0);
+  await expect(page.locator('.bottom-console .island')).toHaveCount(0);
+  // The console opens on that run's lines: nothing has to be expanded first.
+  await expect(page.locator('.bottom-console')).toContainText('Worker refused the release attestation');
   expect(submissions).toBe(1);
 });

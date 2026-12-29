@@ -11,12 +11,14 @@ import json
 import math
 import struct
 import zlib
+from array import array
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.builtin._sidecar_staging import stage_reference_bundle
+from bionodulo.nodes.builtin.visualization_family.chart_text import INK, PictureText
 
 
 SUPPORTED_IMAGE_FORMATS = ("png", "svg")
@@ -135,7 +137,7 @@ class VisualizationNode(BaseNode):
                             return f"Input '{name}' must be a number"
                         if not math.isfinite(value):
                             return f"Input '{name}' must be finite"
-                    elif type_spec in {"FILE", "BAI"} and not str(value).strip():
+                    elif section == "required" and type_spec in {"FILE", "BAI"} and not str(value).strip():
                         return f"Input '{name}' must be a non-empty path"
                     elif type_spec == "STRING" and not isinstance(value, str):
                         return f"Input '{name}' must be a string"
@@ -282,6 +284,7 @@ class VCFRecord:
     quality: float | None
     depth: float | None
     svtype: str | None
+    identifier: str = "."
 
 
 @dataclass(frozen=True)
@@ -932,32 +935,39 @@ def _read_manhattan_points(
         pos_index = column_index[pos_column]
         pvalue_index = column_index[pvalue_column]
         snp_index = column_index.get(snp_column) if snp_column else None
-        points: list[ManhattanPoint] = []
+        found: list[tuple[str, float, float, str]] = []
 
         for row_number, row in enumerate(reader, start=2):
             if not row or all(not cell.strip() for cell in row):
                 continue
             position = _parse_float(row[pos_index] if pos_index < len(row) else None)
             pvalue = _parse_float(row[pvalue_index] if pvalue_index < len(row) else None)
-            if position is None or pvalue is None or pvalue <= 0:
+            if position is None or pvalue is None:
                 continue
+            if pvalue < 0:
+                raise ValueError(f"Row {row_number} of '{pvalue_column}' holds {pvalue:g}: a p-value is not negative")
             chromosome = _normalise_chromosome(row[chr_index] if chr_index < len(row) else "")
             snp = ""
             if snp_index is not None and snp_index < len(row):
                 snp = row[snp_index].strip()
-            points.append(
-                ManhattanPoint(
-                    chromosome=chromosome,
-                    position=position,
-                    pvalue=pvalue,
-                    neg_log_p=-math.log10(pvalue),
-                    snp=snp or f"row_{row_number}",
-                )
-            )
+            found.append((chromosome, position, pvalue, snp or f"row_{row_number}"))
 
-    if not points:
-        raise ValueError(f"No numeric positive rows found for columns '{pos_column}' and '{pvalue_column}'")
-    return points
+    if not found:
+        raise ValueError(f"No numeric rows found for columns '{pos_column}' and '{pvalue_column}'")
+    # A p-value of 0 has underflowed: draw it one unit above the strongest point
+    # that did not, so that it stays the highest.
+    positive = [pvalue for _, _, pvalue, _ in found if pvalue > 0]
+    zero_height = 1 - math.log10(min(positive)) if positive else 300.0
+    return [
+        ManhattanPoint(
+            chromosome=chromosome,
+            position=position,
+            pvalue=pvalue,
+            neg_log_p=-math.log10(pvalue) if pvalue > 0 else zero_height,
+            snp=snp,
+        )
+        for chromosome, position, pvalue, snp in found
+    ]
 
 
 def _read_ma_rows(
@@ -1005,8 +1015,12 @@ def _read_ma_rows(
             mean = _parse_float(row[mean_index] if mean_index < len(row) else None)
             logfc = _parse_float(row[logfc_index] if logfc_index < len(row) else None)
             pvalue = _parse_float(row[pvalue_index] if pvalue_index < len(row) else None)
-            if mean is None or logfc is None or pvalue is None or mean <= 0:
+            if mean is None or logfc is None or mean <= 0:
                 continue
+            if pvalue is None:
+                # DESeq2 leaves padj empty for many low-count genes; its own
+                # plotMA still draws them, as not significant.
+                pvalue = 1.0
             if gene_index is not None and gene_index < len(row):
                 gene = row[gene_index].strip()
             else:
@@ -1026,16 +1040,15 @@ def _classify_points(
     logfc_threshold: float,
     pvalue_threshold: float,
 ) -> list[VolcanoPoint]:
+    # A p-value of 0 has underflowed: draw it one unit above the strongest point
+    # that did not, so that it stays the highest. A floor as a p-value cannot do
+    # that, because a value below it is drawn higher than the zero.
     positive_pvalues = [pvalue for _, _, pvalue in rows if pvalue > 0]
-    if positive_pvalues:
-        floor = max(min(positive_pvalues) * 0.1, 1e-300)
-    else:
-        floor = 1e-300
+    zero_height = 1 - math.log10(min(positive_pvalues)) if positive_pvalues else 300.0
 
     points: list[VolcanoPoint] = []
     for gene, logfc, pvalue in rows:
-        plot_pvalue = pvalue if pvalue > 0 else floor
-        neg_log_p = -math.log10(plot_pvalue)
+        neg_log_p = -math.log10(pvalue) if pvalue > 0 else zero_height
         if logfc > logfc_threshold and pvalue < pvalue_threshold:
             regulation = "Up"
         elif logfc < -logfc_threshold and pvalue < pvalue_threshold:
@@ -1240,8 +1253,8 @@ def _colour_map(up_color: str, down_color: str, ns_color: str) -> dict[str, str]
     return {"Up": up_color, "Down": down_color, "NS": ns_color}
 
 
-def _categorical_palette(values: list[str]) -> dict[str, str]:
-    palette = [
+def _categorical_palette(values: list[str], palette: str = "") -> dict[str, str]:
+    colours = [
         "#2563EB",
         "#DC2626",
         "#16A34A",
@@ -1252,13 +1265,16 @@ def _categorical_palette(values: list[str]) -> dict[str, str]:
         "#4D7C0F",
     ]
     categories = sorted({value or "Unlabelled" for value in values})
-    return {category: palette[index % len(palette)] for index, category in enumerate(categories)}
+    if palette and palette.strip().lower() != "default":
+        return {category: _line_colour(palette, index) for index, category in enumerate(categories)}
+    return {category: colours[index % len(colours)] for index, category in enumerate(categories)}
 
 
 def _scatter_color_data(
     points: list[ScatterPoint],
     *,
     color_column: str,
+    palette: str = "",
 ) -> tuple[str, dict[str, str] | None, tuple[float, float] | None]:
     if not color_column:
         return "none", None, None
@@ -1267,7 +1283,7 @@ def _scatter_color_data(
     if all(value is not None for value in numeric_values) and len(set(values)) > 8:
         numbers = [float(value) for value in numeric_values if value is not None]
         return "numeric", None, (min(numbers), max(numbers))
-    return "categorical", _categorical_palette(values), None
+    return "categorical", _categorical_palette(values, palette), None
 
 
 def _scatter_point_color(
@@ -1359,6 +1375,45 @@ def _bar_value_range(rows: list[BarDatum]) -> tuple[float, float]:
     return (low - pad, high + pad)
 
 
+#: The basic colour names of the CSS specification, for charts that take a
+#: colour as free text.
+BASIC_COLOUR_NAMES: dict[str, str] = {
+    "aqua": "#00FFFF",
+    "black": "#000000",
+    "blue": "#0000FF",
+    "fuchsia": "#FF00FF",
+    "gray": "#808080",
+    "green": "#008000",
+    "grey": "#808080",
+    "lime": "#00FF00",
+    "maroon": "#800000",
+    "navy": "#000080",
+    "olive": "#808000",
+    "purple": "#800080",
+    "red": "#FF0000",
+    "silver": "#C0C0C0",
+    "teal": "#008080",
+    "white": "#FFFFFF",
+    "yellow": "#FFFF00",
+}
+BAR_PALETTE_NAMES = frozenset({"steelblue", "default", "tab10", "set1", "set2"})
+
+
+def _paler(color: str, steps: int) -> str:
+    """The shade a later group gets of one chosen colour."""
+    if steps <= 0:
+        return color
+    factor = min(0.6, 0.18 * steps)
+    channels = tuple(int(round(value + (255 - value) * factor)) for value in _hex_to_rgb(color))
+    return "#{:02X}{:02X}{:02X}".format(*channels)
+
+
+def _bar_colour_name(color: Any) -> str:
+    """The hex value of a colour a person may write as a name, or '' if unknown."""
+    text = str(color or "").strip()
+    return _normalise_hex_color(text, "") or BASIC_COLOUR_NAMES.get(text.lower(), "")
+
+
 def _bar_colour(color: str, group_index: int) -> str:
     default_palette = [
         "#2563EB",
@@ -1368,12 +1423,12 @@ def _bar_colour(color: str, group_index: int) -> str:
         "#EA580C",
         "#0891B2",
     ]
-    normalized = _normalise_hex_color(color, "")
-    if normalized:
-        return normalized
-    if color.lower() in {"steelblue", "default", "tab10", "set1", "set2"}:
+    if str(color or "").strip().lower() in BAR_PALETTE_NAMES:
         return default_palette[group_index % len(default_palette)]
-        return default_palette[group_index % len(default_palette)]
+    chosen = _bar_colour_name(color)
+    if chosen:
+        return _paler(chosen, group_index)
+    return default_palette[group_index % len(default_palette)]
 
 
 def _line_colour(palette: str, series_index: int) -> str:
@@ -1459,25 +1514,99 @@ def _scale_heatmap_matrix(matrix: HeatmapMatrix, scale: str) -> HeatmapMatrix:
     raise ValueError(f"Unsupported heatmap scale: {scale}")
 
 
+#: Rows or columns a heatmap clusters; the distances between them are all held at once.
+HEATMAP_CLUSTER_LIMIT = 4000
+
+
+def _heatmap_distances(vectors: list[tuple[float | None, ...]]) -> list[array]:
+    """Euclidean distances; a pair with gaps is compared on the values both have, scaled to all."""
+    count = len(vectors)
+    distances = [array("d", [math.inf]) * count for _ in range(count)]
+    gaps = any(value is None for vector in vectors for value in vector)
+    # Without a gap no value is None, so the vectors are distances in full.
+    exact = cast("list[tuple[float, ...]]", vectors)
+    largest = 0.0
+    unrelated: list[tuple[int, int]] = []
+    for first in range(count):
+        for second in range(first + 1, count):
+            if gaps:
+                shared = [
+                    (x, y) for x, y in zip(vectors[first], vectors[second]) if x is not None and y is not None
+                ]
+                if not shared:
+                    unrelated.append((first, second))
+                    continue
+                squares = sum((x - y) ** 2 for x, y in shared)
+                distance = math.sqrt(squares * len(vectors[first]) / len(shared))
+            else:
+                distance = math.dist(exact[first], exact[second])
+            distances[first][second] = distances[second][first] = distance
+            largest = max(largest, distance)
+    for first, second in unrelated:
+        distances[first][second] = distances[second][first] = largest + 1.0
+    return distances
+
+
+def _cluster_order(vectors: list[tuple[float | None, ...]], labels: tuple[str, ...]) -> list[int]:
+    """Leaf order of an average-linkage clustering, the branch with the lower mean first."""
+    count = len(vectors)
+    if count < 3:
+        return sorted(range(count), key=lambda index: (_mean(vectors[index]), labels[index]))
+    distances = _heatmap_distances(vectors)
+    leaves = [[index] for index in range(count)]
+    keys = [(_mean(vectors[index]), labels[index]) for index in range(count)]
+    alive = set(range(count))
+    chain: list[int] = []
+    while len(alive) > 1:
+        if not chain:
+            chain.append(min(alive))
+        # Follow nearest neighbours until two clusters are each other's nearest.
+        while True:
+            row = distances[chain[-1]]
+            nearest = min(row)
+            if len(chain) > 1 and row[chain[-2]] <= nearest:
+                break
+            chain.append(row.index(nearest))
+        first, second = chain.pop(), chain.pop()
+        size_first, size_second = len(leaves[first]), len(leaves[second])
+        total = size_first + size_second
+        alive.remove(second)
+        for other in alive:
+            if other != first:
+                distance = (size_first * distances[first][other] + size_second * distances[second][other]) / total
+                distances[first][other] = distances[other][first] = distance
+            distances[other][second] = math.inf
+        low, high = sorted((first, second), key=lambda index: keys[index])
+        merged = leaves[low] + leaves[high]
+        keys[first] = (
+            (keys[first][0] * size_first + keys[second][0] * size_second) / total,
+            keys[low][1],
+        )
+        leaves[first] = merged
+    return leaves[alive.pop()]
+
+
+def _mean(values: tuple[float | None, ...]) -> float:
+    present = [value for value in values if value is not None]
+    return sum(present) / max(1, len(present))
+
+
 def _heatmap_order(matrix: HeatmapMatrix, *, cluster_rows: bool, cluster_cols: bool) -> tuple[list[int], list[int]]:
     row_order = list(range(len(matrix.row_labels)))
     col_order = list(range(len(matrix.column_labels)))
+    for wanted, name, count in (
+        (cluster_rows, "cluster_rows", len(row_order)),
+        (cluster_cols, "cluster_cols", len(col_order)),
+    ):
+        if wanted and count > HEATMAP_CLUSTER_LIMIT:
+            raise ValueError(
+                f"Heatmap clusters at most {HEATMAP_CLUSTER_LIMIT} rows or columns and this matrix has {count}: "
+                f"switch {name} off"
+            )
     if cluster_rows:
-        row_order.sort(
-            key=lambda index: (
-                sum(value for value in matrix.values[index] if value is not None)
-                / max(1, sum(1 for value in matrix.values[index] if value is not None)),
-                matrix.row_labels[index],
-            )
-        )
+        row_order = _cluster_order(list(matrix.values), matrix.row_labels)
     if cluster_cols:
-        col_order.sort(
-            key=lambda index: (
-                sum(row[index] for row in matrix.values if row[index] is not None)
-                / max(1, sum(1 for row in matrix.values if row[index] is not None)),
-                matrix.column_labels[index],
-            )
-        )
+        col_order = _cluster_order(list(zip(*matrix.values)), matrix.column_labels)
     return row_order, col_order
 
 
@@ -1498,19 +1627,48 @@ def _rgb_to_hex(colour: tuple[int, int, int]) -> str:
     return f"#{colour[0]:02X}{colour[1]:02X}{colour[2]:02X}"
 
 
+#: Colour stops from the lowest value to the highest; a name with ``_r`` more or
+#: less than these runs the other way.
+HEATMAP_COLOUR_STOPS: dict[str, list[tuple[int, int, int]]] = {
+    "viridis": [(68, 1, 84), (59, 82, 139), (33, 145, 140), (94, 201, 98), (253, 231, 37)],
+    "magma": [(0, 0, 4), (81, 18, 124), (183, 55, 121), (252, 137, 97), (252, 253, 191)],
+    "blues": [(239, 246, 255), (147, 197, 253), (37, 99, 235), (30, 64, 175)],
+    "rdylbu_r": [(49, 54, 149), (116, 173, 209), (255, 255, 191), (244, 109, 67), (165, 0, 38)],
+    "rdbu": [
+        (103, 0, 31),
+        (178, 24, 43),
+        (214, 96, 77),
+        (244, 165, 130),
+        (253, 219, 199),
+        (247, 247, 247),
+        (209, 229, 240),
+        (146, 197, 222),
+        (67, 147, 195),
+        (33, 102, 172),
+        (5, 48, 97),
+    ],
+}
+HEATMAP_COLOUR_ALIASES = {"blue": "blues", "redblue": "rdbu_r"}
+
+
+def _heatmap_stops(colormap: str) -> list[tuple[int, int, int]] | None:
+    name = str(colormap or "RdYlBu_r").strip().lower()
+    name = HEATMAP_COLOUR_ALIASES.get(name, name)
+    if name in HEATMAP_COLOUR_STOPS:
+        return HEATMAP_COLOUR_STOPS[name]
+    other_way = name[:-2] if name.endswith("_r") else f"{name}_r"
+    if other_way in HEATMAP_COLOUR_STOPS:
+        return HEATMAP_COLOUR_STOPS[other_way][::-1]
+    return None
+
+
 def _heatmap_cell_colour(value: float | None, *, low: float, high: float, colormap: str) -> str:
     if value is None:
         return "#E5E7EB"
     ratio = 0.5 if math.isclose(low, high) else (value - low) / (high - low)
-    palette = str(colormap or "RdYlBu_r").strip().lower()
-    if palette in {"viridis", "magma"}:
-        stops = [(68, 1, 84), (59, 82, 139), (33, 145, 140), (94, 201, 98), (253, 231, 37)]
-    elif palette in {"blues", "blue"}:
-        stops = [(239, 246, 255), (147, 197, 253), (37, 99, 235), (30, 64, 175)]
-    elif palette in {"redblue", "rdbu", "rdylbu_r", "rdbu_r"}:
-        stops = [(49, 54, 149), (116, 173, 209), (255, 255, 191), (244, 109, 67), (165, 0, 38)]
-    else:
-        stops = [(49, 54, 149), (116, 173, 209), (255, 255, 191), (244, 109, 67), (165, 0, 38)]
+    stops = _heatmap_stops(colormap)
+    if stops is None:
+        raise ValueError(f"Unsupported heatmap colormap: {colormap}")
     scaled = _clamp(ratio, 0.0, 1.0) * (len(stops) - 1)
     start_index = min(int(math.floor(scaled)), len(stops) - 2)
     local_ratio = scaled - start_index
@@ -1728,9 +1886,11 @@ def _read_bam_coverage(
     with pysam.AlignmentFile(str(path), "rb", **alignment_kwargs) as alignment:
         for start in range(region_start, region_end, window):
             end = min(start + window, region_end)
-            total = 0
-            for pileup in alignment.pileup(chromosome, start, end, truncate=True):
-                total += pileup.nsegments
+            # count_coverage counts the bases a read really carries, so an
+            # intron or a deletion is not counted as covered and deep data is
+            # not capped, as a pileup column count would be.
+            counts = alignment.count_coverage(chromosome, start, end, quality_threshold=0)
+            total = sum(sum(per_base) for per_base in counts)
             bins.append(
                 CoverageBin(
                     chromosome=chromosome,
@@ -1755,7 +1915,9 @@ def _read_bigwig_coverage(path: Path, *, region: tuple[str, int, int], window_si
     try:
         for start in range(region_start, region_end, window):
             end = min(start + window, region_end)
-            value = handle.stats(chromosome, start, end, type="mean")[0]
+            # Without exact the answer comes from the zoom levels, which pyBigWig
+            # documents as approximate.
+            value = handle.stats(chromosome, start, end, type="mean", exact=True)[0]
             bins.append(
                 CoverageBin(
                     chromosome=chromosome,
@@ -2059,6 +2221,22 @@ def _bootstrap_value(name: str) -> float | None:
     return values[-1]
 
 
+def _bootstrap_scale(root: TreeNode) -> float:
+    """100 when the tree writes its supports as fractions, 1 otherwise.
+
+    FastTree and Bayesian programs write supports between 0 and 1, and the
+    threshold of this node is a percentage.
+    """
+    supports = [
+        value
+        for node in _tree_internal_nodes(root)
+        if (value := _bootstrap_value(node.name)) is not None
+    ]
+    if supports and all(value <= 1.0 for value in supports) and any(value > 0.0 for value in supports):
+        return 100.0
+    return 1.0
+
+
 def _polar_tree_positions(
     root: TreeNode,
     *,
@@ -2131,6 +2309,7 @@ def _read_vcf_records(path: Path) -> list[VCFRecord]:
                     quality=quality,
                     depth=depth,
                     svtype=_vcf_info_value(fields[7], "SVTYPE"),
+                    identifier=fields[2],
                 )
             )
 
@@ -2348,21 +2527,14 @@ def _read_circos_variants(path_value: Any) -> list[CircosVariant]:
     path_text = str(path_value or "").strip()
     if not path_text:
         return []
-    path = Path(path_text)
-    records = _read_vcf_records(path)
-    variants: list[CircosVariant] = []
-    with path.open("r", encoding="utf-8-sig") as handle:
-        record_index = 0
-        for raw_line in handle:
-            line = raw_line.strip()
-            if not line or line.startswith("#"):
-                continue
-            fields = line.split("\t")
-            record = records[record_index]
-            record_index += 1
-            identifier = fields[2] if len(fields) > 2 and fields[2] != "." else f"{record.chromosome}:{record.position}"
-            variants.append(CircosVariant(record.chromosome, record.position, identifier))
-    return variants
+    return [
+        CircosVariant(
+            record.chromosome,
+            record.position,
+            record.identifier if record.identifier != "." else f"{record.chromosome}:{record.position}",
+        )
+        for record in _read_vcf_records(Path(path_text))
+    ]
 
 
 def _circos_sector_angles(
@@ -2414,13 +2586,19 @@ def _require_track_file(path_value: Any) -> Path:
     return path
 
 
+def _open_igv_track(path: Path) -> io.TextIOBase:
+    if path.suffix.lower() in {".gz", ".bgz"}:
+        return gzip.open(path, "rt", encoding="utf-8-sig")
+    return path.open("r", encoding="utf-8-sig")
+
+
 def _read_igv_variants(path_value: Any, *, region: tuple[str, int, int]) -> list[IGVVariant]:
     if not str(path_value or "").strip():
         return []
     path = _require_track_file(path_value)
     chromosome, start, end = region
     variants: list[IGVVariant] = []
-    with path.open("r", encoding="utf-8-sig") as handle:
+    with _open_igv_track(path) as handle:
         for raw_line in handle:
             line = raw_line.strip()
             if not line or line.startswith("#"):
@@ -2454,13 +2632,16 @@ def _read_igv_annotations(path_value: Any, *, region: tuple[str, int, int]) -> l
     path = _require_track_file(path_value)
     chromosome, region_start, region_end = region
     annotations: list[IGVAnnotation] = []
-    with path.open("r", encoding="utf-8-sig") as handle:
+    with _open_igv_track(path) as handle:
         for line_number, raw_line in enumerate(handle, start=1):
             line = raw_line.strip()
             if not line or line.startswith("#"):
                 continue
             fields = line.split("\t")
-            if len(fields) >= 9:
+            # A BED9 or BED12 line has as many columns as GTF and GFF, but holds
+            # its start in column 2.
+            is_gff = len(fields) >= 9 and fields[3].isdigit() and fields[4].isdigit() and not fields[1].isdigit()
+            if is_gff:
                 chrom = fields[0]
                 feature_type = fields[2]
                 start_text = fields[3]
@@ -2481,9 +2662,10 @@ def _read_igv_annotations(path_value: Any, *, region: tuple[str, int, int]) -> l
             end_value = _parse_float(end_text)
             if start_value is None or end_value is None:
                 continue
-            feature_start = int(start_value)
+            # BED counts from 0; positions here count from 1 with both ends included.
+            feature_start = int(start_value) + (0 if is_gff else 1)
             feature_end = int(end_value)
-            if feature_end < region_start or feature_start > region_end:
+            if max(feature_start, feature_end) < region_start or feature_start > region_end:
                 continue
             annotations.append(
                 IGVAnnotation(
@@ -2495,6 +2677,38 @@ def _read_igv_annotations(path_value: Any, *, region: tuple[str, int, int]) -> l
                 )
             )
     return annotations
+
+
+async def _coverage_bins_of_step(
+    path: Path,
+    *,
+    region: tuple[str, int, int],
+    window_size: int,
+    context: Any,
+    alignment_index: Path | None = None,
+    reference_path: Path | None = None,
+) -> list[CoverageBin]:
+    """Read a coverage track, a BAM, CRAM or BigWig one with the step's environment when it has one.
+
+    The app's own Python has neither pysam nor pyBigWig.
+    """
+    binary_suffixes = {".bam", ".cram", ".bw", ".bigwig"}
+    if getattr(context, "env_prefix", None) and {suffix.lower() for suffix in path.suffixes} & binary_suffixes:
+        return await _read_coverage_bins_in_environment(
+            path,
+            region=region,
+            window_size=window_size,
+            alignment_index=alignment_index,
+            reference_path=reference_path,
+            context=context,
+        )
+    return _read_coverage_bins(
+        path,
+        region=region,
+        window_size=window_size,
+        alignment_index=alignment_index,
+        reference_path=reference_path,
+    )
 
 
 def _gtf_attribute(attributes: str, key: str) -> str:
@@ -2509,11 +2723,17 @@ def _gtf_attribute(attributes: str, key: str) -> str:
     return ""
 
 
-def _read_igv_coverage(path_value: Any, *, region: tuple[str, int, int], window: int) -> list[CoverageBin]:
-    if not str(path_value or "").strip():
+async def _read_igv_coverage(
+    path_value: str,
+    *,
+    region: tuple[str, int, int],
+    window: int,
+    context: Any,
+) -> list[CoverageBin]:
+    if not path_value:
         return []
     path = _require_track_file(path_value)
-    return _read_coverage_bins(path, region=region, window_size=max(window, 1))
+    return await _coverage_bins_of_step(path, region=region, window_size=window, context=context)
 
 
 def _line_dasharray(line_style: str) -> str:
@@ -2725,8 +2945,13 @@ def _render_png(
     layout: PlotLayout,
     logfc_threshold: float,
     colours: dict[str, str],
+    title: str = "",
+    label_top_n: int = 0,
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
+    text = PictureText(pixels, layout.width, layout.height)
+    names = [label for label in ("Up", "Down", "NS") if label in colours]
+    layout = _room_for_key(text, _room_for_value_axis(text, layout, 0.0, bounds.y_max), names)
     background = (248, 250, 252)
     axis = (17, 24, 39)
     threshold = (100, 116, 139)
@@ -2761,7 +2986,67 @@ def _render_png(
         y = int(round(_project_y(point.neg_log_p, bounds, layout)))
         _draw_circle(pixels, layout.width, layout.height, x, y, 4, rgb_colours[point.regulation])
 
+    _draw_xy_labels(
+        text,
+        layout=layout,
+        x_min=bounds.x_min,
+        x_max=bounds.x_max,
+        y_min=0.0,
+        y_max=bounds.y_max,
+        title=title,
+        x_label="log2 fold change",
+        y_label="-log10(p-value)",
+    )
+    _draw_colour_key(text, layout, [(name, colours[name]) for name in names])
+    labels = sorted(points, key=lambda point: point.neg_log_p, reverse=True)[: max(label_top_n, 0)]
+    _draw_point_labels(
+        text,
+        layout=layout,
+        labels=[
+            (
+                int(round(_project_x(point.logfc, bounds, layout))),
+                int(round(_project_y(point.neg_log_p, bounds, layout))),
+                point.gene,
+            )
+            for point in labels
+            if point.gene
+        ],
+    )
+
     _write_png(path, layout.width, layout.height, pixels)
+
+
+def _room_for_value_axis(text: PictureText, layout: PlotLayout, low: float, high: float) -> PlotLayout:
+    """``layout`` with room for the title, both axes and, at the left, the numbers from ``low`` to ``high``."""
+    return replace(
+        layout,
+        left=max(layout.left, text.left_room([_format_tick(value) for value in _tick_values(low, high)])),
+        top=max(layout.top, text.top_room),
+        bottom=max(layout.bottom, text.bottom_room),
+    )
+
+
+def _room_for_key(text: PictureText, layout: PlotLayout, names: list[str], sample: int | None = None) -> PlotLayout:
+    """``layout`` with room for the key at the right of the plot."""
+    return replace(layout, right=max(layout.right, text.key_room(names, sample)))
+
+
+def _draw_colour_key(text: PictureText, layout: PlotLayout, entries: list[tuple[str, str]]) -> None:
+    """Name the colours of a plot beside it."""
+
+    def swatch(index: int, left: int, middle: int) -> None:
+        colour = _hex_to_rgb(entries[index][1])
+        for y in range(middle - text.size // 2, middle - text.size // 2 + text.size):
+            for x in range(left, left + text.size):
+                _set_pixel(text.pixels, text.width, text.height, x, y, colour)
+
+    text.key(
+        [name for name, _ in entries],
+        layout.width - layout.right,
+        layout.top,
+        layout.height - layout.bottom,
+        swatch,
+    )
 
 
 def _render_volcano_html(
@@ -3020,8 +3305,12 @@ def _render_ma_png(
     logfc_threshold: float,
     significant_color: str,
     ns_color: str,
+    title: str = "",
+    label_top_n: int = 0,
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
+    text = PictureText(pixels, layout.width, layout.height)
+    layout = _room_for_value_axis(text, layout, bounds.y_min, bounds.y_max)
     background = (248, 250, 252)
     axis = (17, 24, 39)
     threshold = (100, 116, 139)
@@ -3055,7 +3344,78 @@ def _render_ma_png(
         y = int(round(_project_ma_y(point.logfc, bounds, layout)))
         _draw_circle(pixels, layout.width, layout.height, x, y, 4, significant_rgb if point.significant else ns_rgb)
 
+    _draw_xy_labels(
+        text,
+        layout=layout,
+        x_min=bounds.x_min,
+        x_max=bounds.x_max,
+        y_min=bounds.y_min,
+        y_max=bounds.y_max,
+        title=title,
+        x_label="mean expression (log10)",
+        y_label="log2 fold change",
+    )
+    labels = [
+        point
+        for point in sorted(points, key=lambda item: abs(item.logfc), reverse=True)
+        if point.significant and point.gene
+    ][: max(label_top_n, 0)]
+    _draw_point_labels(
+        text,
+        layout=layout,
+        labels=[
+            (
+                int(round(_project_ma_x(point.log_mean, bounds, layout))),
+                int(round(_project_ma_y(point.logfc, bounds, layout))),
+                point.gene,
+            )
+            for point in labels
+        ],
+    )
+
     _write_png(path, layout.width, layout.height, pixels)
+
+
+def _draw_point_labels(
+    text: PictureText,
+    *,
+    layout: PlotLayout,
+    labels: list[tuple[int, int, str]],
+    radius: int = 4,
+) -> None:
+    """Write a name beside each given point of a scatter-like PNG.
+
+    It goes where it covers nothing, else where it covers no other name. A name that has to move away from its
+    point gets a line to it, and one that finds no place in the neighbourhood is left out.
+    """
+    x0, x1 = layout.left, layout.width - layout.right
+    y0, y1 = layout.top, layout.height - layout.bottom
+    for x, y, _ in labels:
+        text.keep_free((x - radius, y - radius, x + radius + 1, y + radius + 1))
+    room = layout.plot_width * 0.3
+    beside = radius + text.gap
+    tries = [(distance, True) for distance in range(3)] + [(distance, False) for distance in range(5)]
+    for x, y, name in labels:
+        width = min(text.wide([name]), room)
+
+        def written(distance: int, blank: bool) -> bool:
+            up = distance * text.line
+            places = [(beside, -up, "start"), (-beside, -up, "end"), (beside, up, "start"), (-beside, up, "end")]
+            if distance:
+                places += [(0, -up, "middle"), (0, up, "middle")]
+            for dx, dy, anchor in places:
+                left = x + dx - {"start": 0, "middle": width / 2, "end": width}[anchor]
+                inside = x0 <= left and left + width <= x1 and y0 + text.line / 2 <= y + dy <= y1 - text.line / 2
+                if inside and text.write(
+                    x + dx, y + dy, name, anchor=anchor, room=room, if_free=True, if_blank=blank
+                ):
+                    if distance > 1 or (distance and dx):
+                        end = y + dy + (text.line // 2 if dy < 0 else -(text.line // 2))
+                        _draw_line(text.pixels, layout.width, layout.height, x, y, x + dx, int(end), (148, 163, 184))
+                    return True
+            return False
+
+        any(written(distance, blank) for distance, blank in tries)
 
 
 def _render_ma_html(
@@ -3219,6 +3579,7 @@ def _render_scatter_svg(
     point_size: int,
     alpha: float,
     regression: bool,
+    palette: str = "",
 ) -> None:
     x0 = layout.left
     x1 = layout.width - layout.right
@@ -3227,6 +3588,7 @@ def _render_scatter_svg(
     color_mode, category_colours, numeric_range = _scatter_color_data(
         points,
         color_column=color_column,
+        palette=palette,
     )
     size_range = _scatter_size_range(points)
     opacity = _clamp(alpha, 0.1, 1.0)
@@ -3332,8 +3694,25 @@ def _render_scatter_png(
     color_column: str,
     point_size: int,
     regression: bool,
+    title: str = "",
+    xlabel: str = "",
+    ylabel: str = "",
+    alpha: float = 1.0,
+    palette: str = "",
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
+    text = PictureText(pixels, layout.width, layout.height)
+    color_mode, category_colours, numeric_range = _scatter_color_data(
+        points,
+        color_column=color_column,
+        palette=palette,
+    )
+    key = list(category_colours.items()) if color_mode == "categorical" and category_colours else []
+    if len(key) < 2:
+        key = []
+    layout = _room_for_value_axis(text, layout, bounds.y_min, bounds.y_max)
+    if key:
+        layout = _room_for_key(text, layout, [name for name, _ in key])
     background = (248, 250, 252)
     axis = (17, 24, 39)
     frame = (203, 213, 225)
@@ -3369,10 +3748,6 @@ def _render_scatter_png(
                 regression_rgb,
             )
 
-    color_mode, category_colours, numeric_range = _scatter_color_data(
-        points,
-        color_column=color_column,
-    )
     size_range = _scatter_size_range(points)
     for point in points:
         x = int(round(_project_xy_x(point.x, bounds, layout)))
@@ -3386,9 +3761,31 @@ def _render_scatter_png(
             )
         )
         radius = int(round(_scatter_radius(point, point_size=point_size, size_range=size_range)))
-        _draw_circle(pixels, layout.width, layout.height, x, y, radius, colour)
+        _draw_circle(pixels, layout.width, layout.height, x, y, radius, _over(colour, background, alpha))
+
+    _draw_xy_labels(
+        text,
+        layout=layout,
+        x_min=bounds.x_min,
+        x_max=bounds.x_max,
+        y_min=bounds.y_min,
+        y_max=bounds.y_max,
+        title=title,
+        x_label=xlabel,
+        y_label=ylabel,
+    )
+    if key:
+        _draw_colour_key(text, layout, key)
 
     _write_png(path, layout.width, layout.height, pixels)
+
+
+def _over(colour: tuple[int, int, int], background: tuple[int, int, int], alpha: float) -> tuple[int, int, int]:
+    """A colour drawn with the given transparency over the plot background."""
+    ratio = _clamp(alpha, 0.1, 1.0)
+    return tuple(  # type: ignore[return-value]
+        int(round(value * ratio + base * (1.0 - ratio))) for value, base in zip(colour, background, strict=True)
+    )
 
 
 def _json_for_script(value: Any) -> str:
@@ -3449,10 +3846,12 @@ def _scatter_html_traces(
     point_size: int,
     alpha: float,
     regression: bool,
+    palette: str = "",
 ) -> list[dict[str, Any]]:
     color_mode, category_colours, numeric_range = _scatter_color_data(
         points,
         color_column=color_column,
+        palette=palette,
     )
     size_range = _scatter_size_range(points)
     traces: list[dict[str, Any]] = []
@@ -3544,6 +3943,7 @@ def _render_scatter_html(
     point_size: int,
     alpha: float,
     regression: bool,
+    palette: str = "",
 ) -> None:
     traces = _scatter_html_traces(
         points=points,
@@ -3553,6 +3953,7 @@ def _render_scatter_html(
         point_size=point_size,
         alpha=alpha,
         regression=regression,
+        palette=palette,
     )
     plot_layout = {
         "title": {"text": title},
@@ -3600,6 +4001,31 @@ if (window.Plotly) {{
 </html>
 """
     path.write_text(document, encoding="utf-8")
+
+
+#: Lengths in pixels of the dashes and gaps of a line, as the SVG draws them.
+LINE_DASHES: dict[str, tuple[int, ...]] = {
+    "dashed": (8, 5),
+    "dotted": (2, 5),
+    "dashdot": (8, 4, 2, 4),
+}
+
+
+def _marker_outline(marker: str, x: float, y: float) -> list[tuple[float, float]]:
+    """The corners of a square, triangle, diamond or five-point star around (x, y)."""
+    if marker == "s":
+        return [(x - 3.5, y - 3.5), (x + 3.5, y - 3.5), (x + 3.5, y + 3.5), (x - 3.5, y + 3.5)]
+    if marker == "^":
+        return [(x, y - 4.5), (x - 4.5, y + 4.0), (x + 4.5, y + 4.0)]
+    if marker == "D":
+        return [(x, y - 5.0), (x + 5.0, y), (x, y + 5.0), (x - 5.0, y)]
+    return [
+        (
+            x + math.cos(-math.pi / 2 + index * math.pi / 5) * (6.0 if index % 2 == 0 else 2.5),
+            y + math.sin(-math.pi / 2 + index * math.pi / 5) * (6.0 if index % 2 == 0 else 2.5),
+        )
+        for index in range(10)
+    ]
 
 
 def _render_line_svg(
@@ -3670,7 +4096,7 @@ def _render_line_svg(
         ]
     )
 
-    marker_name = str(marker or "none").strip().lower()
+    marker_name = str(marker or "none").strip()
     for series_index, item in enumerate(series):
         colour = _line_colour(palette, series_index)
         ordered_points = sorted(item.points, key=lambda point: point[0])
@@ -3688,7 +4114,13 @@ def _render_line_svg(
             for x, y in ordered_points:
                 px = _project_xy_x(x, bounds, layout)
                 py = _project_xy_y(y, bounds, layout)
-                if marker_name == "s":
+                if marker_name in {"D", "*"}:
+                    corners = " ".join(f"{cx:.2f},{cy:.2f}" for cx, cy in _marker_outline(marker_name, px, py))
+                    parts.append(
+                        f'<polygon class="line-marker" data-series="{series_attr}" points="{corners}" '
+                        f'fill="{colour}" stroke="#ffffff" stroke-width="0.8"/>'
+                    )
+                elif marker_name == "s":
                     parts.append(
                         f'<rect class="line-marker" data-series="{series_attr}" x="{px - 3.5:.2f}" '
                         f'y="{py - 3.5:.2f}" width="7" height="7" fill="{colour}" '
@@ -3722,6 +4154,10 @@ def _render_line_svg(
     path.write_text("\n".join(parts) + "\n", encoding="utf-8")
 
 
+#: The length of the piece of line that stands before a name in the key of a line chart.
+LINE_SAMPLE = 28
+
+
 def _render_line_png(
     path: Path,
     *,
@@ -3734,12 +4170,17 @@ def _render_line_png(
     title: str = "",
     x_label: str = "",
     y_label: str = "",
+    line_style: str = "solid",
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
+    text = PictureText(pixels, layout.width, layout.height)
+    layout = _room_for_value_axis(text, layout, bounds.y_min, bounds.y_max)
+    layout = _room_for_key(text, layout, [item.name for item in series], sample=LINE_SAMPLE)
     background = (248, 250, 252)
     axis = (17, 24, 39)
     frame = (203, 213, 225)
     grid = (226, 232, 240)
+    dashes = LINE_DASHES.get(line_style, ())
 
     x0 = layout.left
     x1 = layout.width - layout.right
@@ -3761,7 +4202,7 @@ def _render_line_png(
             _draw_line(pixels, layout.width, layout.height, x, y0, x, y1, grid)
             _draw_line(pixels, layout.width, layout.height, x0, y, x1, y, grid)
 
-    marker_name = str(marker or "none").strip().lower()
+    marker_name = str(marker or "none").strip()
     for series_index, item in enumerate(series):
         colour = _hex_to_rgb(_line_colour(palette, series_index))
         ordered_points = sorted(item.points, key=lambda point: point[0])
@@ -3772,16 +4213,13 @@ def _render_line_png(
             )
             for x, y in ordered_points
         ]
-        for point_index in range(1, len(projected)):
-            x_start, y_start = projected[point_index - 1]
-            x_end, y_end = projected[point_index]
-            _draw_line(pixels, layout.width, layout.height, x_start, y_start, x_end, y_end, colour)
+        _draw_dashed_path(pixels, layout, projected, dashes, colour)
         if marker_name != "none":
             for x, y in projected:
-                _draw_circle(pixels, layout.width, layout.height, x, y, 4, colour)
+                _draw_marker(pixels, layout, marker_name, x, y, colour)
 
     _draw_xy_labels(
-        pixels,
+        text,
         layout=layout,
         x_min=bounds.x_min,
         x_max=bounds.x_max,
@@ -3791,12 +4229,88 @@ def _render_line_png(
         x_label=x_label,
         y_label=y_label,
     )
+    _draw_line_key(text, layout, series, palette, dashes, marker_name)
 
     _write_png(path, layout.width, layout.height, pixels)
 
 
-def _draw_xy_labels(
+def _draw_dashed_path(
     pixels: bytearray,
+    layout: PlotLayout,
+    points: list[tuple[int, int]],
+    dashes: tuple[int, ...],
+    colour: tuple[int, int, int],
+) -> None:
+    """Join the points, leaving the gaps of ``dashes``; the pattern runs on from one piece to the next."""
+    if not dashes:
+        for (x0, y0), (x1, y1) in zip(points, points[1:]):
+            _draw_line(pixels, layout.width, layout.height, x0, y0, x1, y1, colour)
+        return
+    ends = [sum(dashes[: index + 1]) for index in range(len(dashes))]
+    travelled = 0.0
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        length = math.hypot(x1 - x0, y1 - y0)
+        steps = max(1, int(math.ceil(length)))
+        for step in range(steps + 1):
+            along = (travelled + length * step / steps) % ends[-1]
+            piece = next(index for index, end in enumerate(ends) if along < end)
+            if piece % 2 == 0:
+                x = int(round(x0 + (x1 - x0) * step / steps))
+                y = int(round(y0 + (y1 - y0) * step / steps))
+                _set_pixel(pixels, layout.width, layout.height, x, y, colour)
+        travelled += length
+
+
+def _draw_marker(
+    pixels: bytearray,
+    layout: PlotLayout,
+    marker: str,
+    x: int,
+    y: int,
+    colour: tuple[int, int, int],
+) -> None:
+    if marker == "o":
+        _draw_circle(pixels, layout.width, layout.height, x, y, 4, colour)
+        return
+    corners = _marker_outline(marker, x, y)
+    edges = list(zip(corners, corners[1:] + corners[:1]))
+    for row in range(y - 6, y + 7):
+        crossings = sorted(
+            ax + (row - ay) * (bx - ax) / (by - ay) for (ax, ay), (bx, by) in edges if (ay <= row) != (by <= row)
+        )
+        for left, right in zip(crossings[::2], crossings[1::2]):
+            for column in range(int(math.ceil(left)), int(math.floor(right)) + 1):
+                _set_pixel(pixels, layout.width, layout.height, column, row, colour)
+
+
+def _draw_line_key(
+    text: PictureText,
+    layout: PlotLayout,
+    series: list[LineSeries],
+    palette: str,
+    dashes: tuple[int, ...],
+    marker: str,
+) -> None:
+    """Name each series beside a piece of its line, at the right of the plot."""
+
+    def piece(index: int, left: int, middle: int) -> None:
+        colour = _hex_to_rgb(_line_colour(palette, index))
+        _draw_dashed_path(text.pixels, layout, [(left, middle), (left + LINE_SAMPLE, middle)], dashes, colour)
+        if marker != "none":
+            _draw_marker(text.pixels, layout, marker, left + LINE_SAMPLE // 2, middle, colour)
+
+    names = [item.name for item in series]
+    text.key(
+        names, layout.width - layout.right, layout.top, layout.height - layout.bottom, piece, sample=LINE_SAMPLE
+    )
+
+
+def _tick_values(low: float, high: float) -> list[float]:
+    return [low + (high - low) * step / 4 for step in range(5)]
+
+
+def _draw_xy_labels(
+    text: PictureText,
     *,
     layout: PlotLayout,
     x_min: float,
@@ -3807,41 +4321,21 @@ def _draw_xy_labels(
     x_label: str,
     y_label: str,
 ) -> None:
-    """Draw title, numeric axis ticks, and axis titles on an XY (line) PNG."""
-    from bionodulo.nodes.builtin import _bitmap_font as font
-
-    width, height = layout.width, layout.height
+    """Draw the title, and the numbers and the name of each axis."""
     x0, y0 = layout.left, layout.top
-    x1, y1 = width - layout.right, height - layout.bottom
-    label_color = (51, 65, 85)
-
-    if title:
-        scale = font.fit_scale(title, max(40, x1 - x0), preferred=2)
-        font.draw_text_centered(
-            pixels,
-            width,
-            height,
-            (x0 + x1) // 2,
-            max(2, (y0 - font.GLYPH_H * scale) // 2),
-            title,
-            (17, 24, 39),
-            scale,
-        )
-
-    n = 4
-    for i in range(n + 1):
-        xv = x_min + (x_max - x_min) * i / n
-        px = int(round(layout.left + layout.plot_width * i / n))
-        font.draw_text_centered(pixels, width, height, px, y1 + 6, _format_tick(xv), label_color, 1)
-        yv = y_min + (y_max - y_min) * i / n
-        py = int(round(y1 - layout.plot_height * i / n)) - font.GLYPH_H // 2
-        lbl = _format_tick(yv)
-        font.draw_text(pixels, width, height, max(2, x0 - font.text_width(lbl, 1) - 4), py, lbl, label_color, 1)
-
-    if x_label:
-        font.draw_text_centered(pixels, width, height, (x0 + x1) // 2, y1 + 22, x_label, label_color, 1)
-    if y_label:
-        font.draw_text(pixels, width, height, 2, max(2, y0 - font.GLYPH_H - 2), y_label, label_color, 1)
+    x1, y1 = layout.width - layout.right, layout.height - layout.bottom
+    text.title(title, y0 / 2)
+    x_ticks, y_ticks = _tick_values(x_min, x_max), _tick_values(y_min, y_max)
+    # The ends first: in a small picture the numbers between them have no room.
+    for step in (0, 4, 2, 1, 3):
+        x = layout.left + layout.plot_width * step / 4
+        # The outer numbers end with the plot, so that the first does not run into the lowest one of the other axis.
+        anchor = {0: "start", 4: "end"}.get(step, "middle")
+        text.write(x, text.below(y1), _format_tick(x_ticks[step]), anchor=anchor, if_free=True)
+        y = y1 - layout.plot_height * step / 4
+        text.write(x0 - text.gap, y, _format_tick(y_ticks[step]), anchor="end")
+    text.write((x0 + x1) / 2, text.below(y1, 1), x_label, anchor="middle", room=layout.plot_width)
+    text.left_name(y_label, y0, y1)
 
 
 def _plotly_dash(line_style: str) -> str:
@@ -4084,8 +4578,12 @@ def _render_heatmap_png(
     vmax: float | None,
     cluster_rows: bool,
     cluster_cols: bool,
+    title: str = "",
+    show_rownames: bool = False,
+    show_colnames: bool = False,
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
+    text = PictureText(pixels, layout.width, layout.height)
     background = (248, 250, 252)
     frame = (203, 213, 225)
     row_order, col_order = _heatmap_order(
@@ -4093,6 +4591,19 @@ def _render_heatmap_png(
         cluster_rows=cluster_rows,
         cluster_cols=cluster_cols,
     )
+    # Make room for the names, up to three tenths of the picture.
+    row_size = max(text.small, min(text.size, int(layout.plot_height / max(1, len(row_order)) / 1.1)))
+    if show_rownames:
+        wide = text.wide(matrix.row_labels, row_size) + 2 * text.gap
+        layout = replace(layout, left=max(layout.left, min(int(layout.width * 0.3), wide)))
+    layout = replace(layout, top=max(layout.top, 4 * text.line))
+    columns = text.names_below(
+        [matrix.column_labels[index] for index in col_order],
+        layout.plot_width / max(1, len(col_order)),
+        layout.height * 0.3 - 2 * text.gap,
+    )
+    if show_colnames:
+        layout = replace(layout, bottom=max(layout.bottom, columns.depth))
     numeric = _heatmap_numeric_values(matrix)
     low = vmin if vmin is not None else min(numeric)
     high = vmax if vmax is not None else max(numeric)
@@ -4123,22 +4634,49 @@ def _render_heatmap_png(
     _draw_line(pixels, layout.width, layout.height, x1, y0, x1, y1, frame)
     _draw_line(pixels, layout.width, layout.height, x1, y1, x0, y1, frame)
     _draw_line(pixels, layout.width, layout.height, x0, y1, x0, y0, frame)
+
+    text.title(title, y0 * 0.25)
+
+    # The colour key, above the top right corner.
+    low_text, high_text = f"{low:.3g}", f"{high:.3g}"
+    key_width = max(120, text.size * 8, text.wide([low_text]) + text.wide([high_text]) + 2 * text.gap)
+    key_height = max(8, text.size // 2)
+    key_x = max(x0, x1 - key_width)
+    key_y = y0 - text.gap - text.line - key_height
+    for step in range(key_width):
+        value = low + (high - low) * step / (key_width - 1)
+        colour = _hex_to_rgb(_heatmap_cell_colour(value, low=low, high=high, colormap=colormap))
+        for y in range(key_y, key_y + key_height):
+            _set_pixel(pixels, layout.width, layout.height, key_x + step, y, colour)
+    text.write(key_x, text.below(key_y + key_height), low_text)
+    text.write(key_x + key_width, text.below(key_y + key_height), high_text, anchor="end")
+
+    if show_rownames:
+        for display_row in range(0, len(row_order), max(1, math.ceil(row_size * 1.05 / cell_height))):
+            text.write(
+                x0 - text.gap,
+                y0 + (display_row + 0.5) * cell_height,
+                matrix.row_labels[row_order[display_row]],
+                size=row_size,
+                anchor="end",
+                room=x0 - 2 * text.gap,
+            )
+    if show_colnames:
+        text.write_names(columns, [x0 + (index + 0.5) * cell_width for index in range(len(col_order))], y1)
+
     _write_png(path, layout.width, layout.height, pixels)
 
 
-def _plotly_heatmap_colorscale(colormap: str) -> str:
-    palette = str(colormap or "RdYlBu_r").strip().lower()
-    if palette in {"viridis"}:
+def _plotly_heatmap_colorscale(colormap: str) -> str | list[list[Any]]:
+    """The colours of the drawn formats.
+
+    Of these names Plotly has only Viridis as they draw it: it has no RdYlBu and
+    no Magma, and its Blues and RdBu run the other way.
+    """
+    if str(colormap or "").strip().lower() == "viridis":
         return "Viridis"
-    if palette in {"magma"}:
-        return "Magma"
-    if palette in {"blues", "blue"}:
-        return "Blues"
-    if palette in {"redblue", "rdbu", "rdbu_r"}:
-        return "RdBu"
-    if palette in {"rdylbu_r"}:
-        return "RdYlBu"
-    return "RdYlBu"
+    stops = _heatmap_stops(colormap) or HEATMAP_COLOUR_STOPS["rdylbu_r"]
+    return [[index / (len(stops) - 1), _rgb_to_hex(stop)] for index, stop in enumerate(stops)]
 
 
 def _render_heatmap_html(
@@ -4604,8 +5142,11 @@ def _render_coverage_png(
     bounds: PlotBounds,
     layout: PlotLayout,
     fill_color: str,
+    title: str = "",
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
+    text = PictureText(pixels, layout.width, layout.height)
+    layout = _room_for_value_axis(text, layout, 0.0, bounds.y_max)
     background = (248, 250, 252)
     axis = (17, 24, 39)
     frame = (203, 213, 225)
@@ -4630,6 +5171,18 @@ def _render_coverage_png(
         for y in range(max(y0, y_value), y1 + 1):
             for x in range(max(x0, x_start), min(x1, max(x_start, x_end)) + 1):
                 _set_pixel(pixels, layout.width, layout.height, x, y, colour)
+
+    _draw_xy_labels(
+        text,
+        layout=layout,
+        x_min=bounds.x_min,
+        x_max=bounds.x_max,
+        y_min=0.0,
+        y_max=bounds.y_max,
+        title=title,
+        x_label=f"{bins[0].chromosome} position",
+        y_label="Coverage",
+    )
 
     _write_png(path, layout.width, layout.height, pixels)
 
@@ -4758,10 +5311,13 @@ def _render_tree_svg(
         'fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>',
     ]
 
+    branch_scale = _bootstrap_scale(root)
     for parent, child in _tree_edges(root):
         parent_x, parent_y = positions[id(parent)]
         child_x, child_y = positions[id(child)]
         support = _bootstrap_value(child.name)
+        if support is not None:
+            support *= branch_scale
         colour = "#111827"
         if color_branches and support is not None:
             colour = "#16A34A" if support >= bootstrap_threshold else "#DC2626"
@@ -4778,8 +5334,11 @@ def _render_tree_svg(
                 f'stroke-width="{max(branch_width, 0.5):.2f}"/>'
             )
 
+    support_scale = _bootstrap_scale(root)
     for node in _tree_internal_nodes(root):
         support = _bootstrap_value(node.name)
+        if support is not None:
+            support *= support_scale
         if not show_bootstrap or support is None or support < bootstrap_threshold:
             continue
         x, y = positions[id(node)]
@@ -4845,10 +5404,13 @@ def _render_tree_html(
     max_depth = _tree_max_depth(root, 0.0)
 
     branch_traces: list[dict[str, Any]] = []
+    branch_scale = _bootstrap_scale(root)
     for parent, child in _tree_edges(root):
         parent_x, parent_y = positions[id(parent)]
         child_x, child_y = positions[id(child)]
         support = _bootstrap_value(child.name)
+        if support is not None:
+            support *= branch_scale
         colour = "#111827"
         if color_branches and support is not None:
             colour = "#16A34A" if support >= bootstrap_threshold else "#DC2626"
@@ -4893,10 +5455,13 @@ def _render_tree_html(
     }
     traces = [*branch_traces, tip_trace]
 
+    support_scale = _bootstrap_scale(root)
     bootstrap_nodes = [
         node
         for node in _tree_internal_nodes(root)
-        if (support := _bootstrap_value(node.name)) is not None and show_bootstrap and support >= bootstrap_threshold
+        if (support := _bootstrap_value(node.name)) is not None
+        and show_bootstrap
+        and support * support_scale >= bootstrap_threshold
     ]
     if bootstrap_nodes:
         traces.append(
@@ -4980,15 +5545,20 @@ def _render_tree_png(
     color_branches: bool,
     bootstrap_threshold: float,
     layout: PlotLayout,
+    title: str = "",
+    show_bootstrap: bool = False,
+    tip_label_size: int = 10,
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
+    text = PictureText(pixels, layout.width, layout.height)
     background = (248, 250, 252)
     axis = (17, 24, 39)
     frame = (203, 213, 225)
+    tip_size, tree_area = _room_for_tips(text, root, layout, tree_layout, tip_label_size)
     positions, _ = (
-        _polar_tree_positions(root, layout=layout)
+        _polar_tree_positions(root, layout=tree_area)
         if tree_layout in {"circular", "radial"}
-        else _assign_tree_coordinates(root, layout=layout)
+        else _assign_tree_coordinates(root, layout=tree_area)
     )
     x0 = layout.left
     x1 = layout.width - layout.right
@@ -5035,7 +5605,139 @@ def _render_tree_png(
         x, y = positions[id(leaf)]
         _draw_circle(pixels, layout.width, layout.height, int(round(x)), int(round(y)), 3, (37, 99, 235))
 
+    _draw_tree_text(
+        text,
+        root=root,
+        positions=positions,
+        tree_layout=tree_layout,
+        layout=layout,
+        title=title,
+        show_bootstrap=show_bootstrap,
+        bootstrap_threshold=bootstrap_threshold,
+        tip_size=tip_size,
+    )
+
     _write_png(path, layout.width, layout.height, pixels)
+
+
+def _room_for_tips(
+    text: PictureText, root: TreeNode, layout: PlotLayout, tree_layout: str, tip_label_size: int
+) -> tuple[int, PlotLayout]:
+    """The size of the tip names, and the part of the plot that is left for the tree beside them."""
+    leaves = _tree_leaves(root)
+    names = [leaf.name.strip() for leaf in leaves]
+    size = max(text.small, round(text.size * tip_label_size / 10))
+    if tree_layout == "rectangular":
+        size = max(text.smallest, min(size, int(layout.plot_height / (len(leaves) + 1) / 1.05)))
+        inset = min(text.wide(names, size) + 3 * text.gap, int(layout.plot_width * 0.4))
+        return size, replace(layout, right=layout.right + inset)
+    shorter = min(layout.plot_width, layout.plot_height)
+    # The names stand around a circle of 0.42 of the area, so 0.08 of it is free already.
+    size = max(text.smallest, min(size, int(2 * math.pi * 0.3 * shorter / max(1, len(leaves)) * 0.65)))
+    inset = min(text.wide(names, size) + 3 * text.gap, int(shorter * 0.3))
+    inset = max(0, int((inset - 0.08 * shorter) / 0.84))
+    return size, replace(
+        layout,
+        left=layout.left + inset,
+        right=layout.right + inset,
+        top=layout.top + inset,
+        bottom=layout.bottom + inset,
+    )
+
+
+def _draw_tree_text(
+    text: PictureText,
+    *,
+    root: TreeNode,
+    positions: dict[int, tuple[float, float]],
+    tree_layout: str,
+    layout: PlotLayout,
+    title: str,
+    show_bootstrap: bool,
+    bootstrap_threshold: float,
+    tip_size: int,
+) -> None:
+    """Write the title, the tip names and the support values on a tree PNG."""
+    x0, x1 = layout.left, layout.width - layout.right
+    y0, y1 = layout.top, layout.height - layout.bottom
+    text.title(title, y0 / 2)
+    away = 3 + text.gap
+    leaves = _tree_leaves(root)
+    if tree_layout == "rectangular":
+        for leaf in leaves:
+            tip_x, tip_y = positions[id(leaf)]
+            text.write(tip_x + away, tip_y, leaf.name.strip(), INK, size=tip_size, room=x1 - tip_x - away - 2, if_free=True)
+    else:
+        _draw_names_around(text, leaves, positions, positions[id(root)], (x0, y0, x1, y1), away, tip_size)
+
+    if not show_bootstrap:
+        return
+    support_scale = _bootstrap_scale(root)
+    for node in _tree_internal_nodes(root):
+        support = _bootstrap_value(node.name)
+        if support is None or support * support_scale < bootstrap_threshold:
+            continue
+        x, y = positions[id(node)]
+        # Where no branch runs: between those that leave the node, or around it. Without such a place it is left out.
+        near, far = text.gap, text.small * 0.8
+        for dx, dy, anchor in (
+            (near, 0, "start"),
+            (-near, -far, "end"),
+            (-near, far, "end"),
+            (near, -far, "start"),
+            (near, far, "start"),
+            (-near, 0, "end"),
+            (0, -1.5 * far, "middle"),
+            (0, 1.5 * far, "middle"),
+        ):
+            value = node.name.strip()
+            if text.write(x + dx, y + dy, value, size=text.small, anchor=anchor, if_free=True, if_blank=True):
+                break
+
+
+def _draw_names_around(
+    text: PictureText,
+    leaves: list[TreeNode],
+    positions: dict[int, tuple[float, float]],
+    centre: tuple[float, float],
+    area: tuple[int, int, int, int],
+    away: int,
+    size: int,
+) -> None:
+    """Write the names around a circular tree, all at the distance of its farthest tip.
+
+    A pale line leads from a shorter branch to its name, so that no name covers another branch.
+    """
+    centre_x, centre_y = centre
+    x0, y0, x1, y1 = area
+    farthest = max((math.dist(positions[id(leaf)], centre) for leaf in leaves), default=0.0)
+    if farthest == 0:  # a tree without branch lengths has all its tips in the middle
+        farthest = min(x1 - x0, y1 - y0) * 0.2
+    for index, leaf in enumerate(leaves):
+        name = leaf.name.strip()
+        angle = -math.pi / 2 + 2 * math.pi * index / len(leaves)
+        across, down = math.cos(angle), math.sin(angle)
+        tip_x, tip_y = positions[id(leaf)]
+        x, y = centre_x + across * farthest, centre_y + down * farthest
+        if name and math.dist((x, y), (tip_x, tip_y)) > away:
+            _draw_line(
+                text.pixels,
+                text.width,
+                text.height,
+                round(tip_x + across * away),
+                round(tip_y + down * away),
+                round(x),
+                round(y),
+                (203, 213, 225),
+            )
+        x, y = x + across * away, y + down * away
+        # Above and below the tree the names stand side by side, where only upright ones have room.
+        upwards = abs(down) > abs(across)
+        if upwards:
+            anchor, room = ("start", y - y0) if down < 0 else ("end", y1 - y)
+        else:
+            anchor, room = ("start", x1 - x) if across > 0 else ("end", x - x0)
+        text.write(x, y, name, INK, size=size, anchor=anchor, upwards=upwards, room=room - 2, if_free=True)
 
 
 def _panel_grid(layout: PlotLayout) -> list[tuple[float, float, float, float]]:
@@ -5213,32 +5915,40 @@ def _render_vcf_stats_png(
     min_quality: float,
     max_quality: float | None,
     layout: PlotLayout,
+    title: str = "",
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
+    text = PictureText(pixels, layout.width, layout.height)
     panels = _panel_grid(layout)
+    text.title(title, layout.top / 2)
     _draw_panel_bars_png(
-        pixels,
+        text,
         layout,
         panels[0],
         [(key, value) for key, value in stats.variant_types.items() if value > 0],
         (37, 99, 235),
+        panel_title="Variant Types",
     )
     _draw_panel_histogram_png(
-        pixels,
+        text,
         layout,
         panels[1],
         _histogram(stats.qualities, quality_bins, min_quality if min_quality > 0 else None, max_quality),
         (8, 145, 178),
+        panel_title="Quality Distribution",
     )
     _draw_panel_bars_png(
-        pixels,
+        text,
         layout,
         panels[2],
         [("Transitions", stats.transitions), ("Transversions", stats.transversions)],
         (22, 163, 74),
+        panel_title=(
+            f"Ti/Tv Ratio: {stats.titv_ratio:g}" if stats.titv_ratio is not None else "Ti/Tv Ratio: N/A"
+        ),
     )
     _draw_panel_bars_png(
-        pixels,
+        text,
         layout,
         panels[3],
         sorted(
@@ -5246,6 +5956,7 @@ def _render_vcf_stats_png(
             key=lambda item: _chromosome_sort_key(item[0].removeprefix("chr").removeprefix("CHR")),
         ),
         (147, 51, 234),
+        panel_title="Variants per Chromosome",
     )
     _write_png(path, layout.width, layout.height, pixels)
 
@@ -5429,22 +6140,32 @@ def _draw_panel_frame(
     return x0, y0, x1, y1
 
 
+def _draw_panel_title(text: PictureText, x0: int, y0: int, x1: int, title: str) -> None:
+    text.write((x0 + x1) / 2, text.below(y0), title, INK, anchor="middle", room=x1 - x0 - 2 * text.gap)
+
+
 def _draw_panel_bars_png(
-    pixels: bytearray,
+    text: PictureText,
     layout: PlotLayout,
     panel: tuple[float, float, float, float],
     items: list[tuple[str, int]],
     colour: tuple[int, int, int],
+    panel_title: str = "",
 ) -> None:
-    x0, y0, x1, y1 = _draw_panel_frame(pixels, layout, panel)
+    x0, y0, x1, y1 = _draw_panel_frame(text.pixels, layout, panel)
+    _draw_panel_title(text, x0, y0, x1, panel_title)
     if not items:
+        text.write((x0 + x1) / 2, (y0 + y1) / 2, "No data", anchor="middle")
         return
     chart_x0 = x0 + 34
-    chart_y0 = y0 + 36
+    chart_y0 = y0 + max(36, text.gap + 2 * text.line)
     chart_x1 = x1 - 14
-    chart_y1 = y1 - 30
-    max_value = max([value for _, value in items] + [1])
     band = (chart_x1 - chart_x0) / max(1, len(items))
+    names = text.names_below([name for name, _ in items], band, (y1 - y0) * 0.35)
+    chart_y1 = y1 - max(30, names.depth)
+    max_value = max([value for _, value in items] + [1])
+    centres: list[float] = []
+    counts: list[tuple[float, float, str, bool]] = []
     for index, (_, value) in enumerate(items):
         bar_height = 0 if max_value == 0 else int(round((value / max_value) * (chart_y1 - chart_y0)))
         bar_width = max(2, int(round(band * 0.62)))
@@ -5453,24 +6174,31 @@ def _draw_panel_bars_png(
         rect_y0 = chart_y1 - bar_height
         for py in range(rect_y0, chart_y1 + 1):
             for px in range(rect_x0, rect_x1 + 1):
-                _set_pixel(pixels, layout.width, layout.height, px, py, colour)
+                _set_pixel(text.pixels, layout.width, layout.height, px, py, colour)
+        centres.append((rect_x0 + rect_x1) / 2)
+        counts.append((centres[-1], rect_y0, str(value), False))
+    text.write_names(names, centres, chart_y1)
+    _draw_values_beyond(text, counts, band, chart_y0 - text.line, chart_y1, chart_y1)
 
 
 def _draw_panel_histogram_png(
-    pixels: bytearray,
+    text: PictureText,
     layout: PlotLayout,
     panel: tuple[float, float, float, float],
     histogram: list[tuple[float, float, int]],
     colour: tuple[int, int, int],
+    panel_title: str = "",
 ) -> None:
-    x0, y0, x1, y1 = _draw_panel_frame(pixels, layout, panel)
+    x0, y0, x1, y1 = _draw_panel_frame(text.pixels, layout, panel)
+    _draw_panel_title(text, x0, y0, x1, panel_title)
     if not histogram:
+        text.write((x0 + x1) / 2, (y0 + y1) / 2, "No data", anchor="middle")
         return
-    chart_x0 = x0 + 34
-    chart_y0 = y0 + 36
-    chart_x1 = x1 - 14
-    chart_y1 = y1 - 30
     max_count = max([count for _, _, count in histogram] + [1])
+    chart_x0 = x0 + max(34, text.wide([str(max_count)]) + 2 * text.gap)
+    chart_y0 = y0 + max(36, text.gap + 2 * text.line)
+    chart_x1 = x1 - 14
+    chart_y1 = y1 - max(30, text.gap + text.line)
     band = (chart_x1 - chart_x0) / max(1, len(histogram))
     for index, (_, _, count) in enumerate(histogram):
         bar_height = 0 if max_count == 0 else int(round((count / max_count) * (chart_y1 - chart_y0)))
@@ -5479,7 +6207,19 @@ def _draw_panel_histogram_png(
         rect_y0 = chart_y1 - bar_height
         for py in range(rect_y0, chart_y1 + 1):
             for px in range(rect_x0, rect_x1 + 1):
-                _set_pixel(pixels, layout.width, layout.height, px, py, colour)
+                _set_pixel(text.pixels, layout.width, layout.height, px, py, colour)
+    text.write(chart_x0, text.below(chart_y1), _format_tick(histogram[0][0]))
+    text.write(chart_x1, text.below(chart_y1), _format_tick(histogram[-1][1]), anchor="end")
+    text.write(chart_x0 - text.gap, chart_y0, str(max_count), anchor="end")
+
+
+#: The tracks of the circos plot and their colours.
+CIRCOS_PLOT_LEGEND = (
+    ("Genes", "#16A34A"),
+    ("Variants", "#DC2626"),
+    ("CNV gain", "#DC2626"),
+    ("CNV loss", "#2563EB"),
+)
 
 
 def _render_circos_svg(
@@ -5578,9 +6318,7 @@ def _render_circos_svg(
 
     legend_x = layout.left
     legend_y = layout.height - layout.bottom + 24
-    for index, (label, colour) in enumerate(
-        [("Genes", "#16A34A"), ("Variants", "#DC2626"), ("CNV gain/loss", "#9333EA")]
-    ):
+    for index, (label, colour) in enumerate(CIRCOS_PLOT_LEGEND):
         x = legend_x + index * 120
         parts.append(
             f'<line x1="{x}" y1="{legend_y}" x2="{x + 20}" y2="{legend_y}" '
@@ -5833,8 +6571,10 @@ def _render_circos_png(
     cnvs: list[CircosInterval],
     outer_gap: float,
     layout: PlotLayout,
+    title: str = "",
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
+    text = PictureText(pixels, layout.width, layout.height)
     cx = layout.width / 2
     cy = layout.height / 2 + 12
     outer_radius = min(layout.plot_width, layout.plot_height) * 0.44
@@ -5910,6 +6650,27 @@ def _render_circos_png(
             colour,
         )
 
+    text.title(title, layout.top * 0.25)
+    legend_x = layout.left
+    legend_y = layout.height - layout.bottom + 24
+    for label, hex_colour in CIRCOS_PLOT_LEGEND:
+        if legend_x + 18 + text.wide([label]) + 2 * text.gap > layout.width:
+            legend_x, legend_y = layout.left, legend_y + text.line
+        for row in range(legend_y - 2, legend_y + 3):
+            _draw_line(
+                pixels, layout.width, layout.height, legend_x, row, legend_x + 18, row, _hex_to_rgb(hex_colour)
+            )
+        text.write(legend_x + 18 + text.gap, legend_y, label)
+        legend_x += 18 + text.wide([label]) + 4 * text.gap
+    for chromosome in chromosomes:
+        start_angle, end_angle = sectors[chromosome.name]
+        x, y = _circos_point(cx, cy, outer_radius + 9 + text.size, (start_angle + end_angle) / 2)
+        # Beside the circle a name starts at it, above and below it the name is centred.
+        anchor = "middle" if abs(x - cx) < outer_radius * 0.2 else "start" if x > cx else "end"
+        room = {"middle": outer_radius, "start": layout.width - x, "end": x}[anchor] - text.gap
+        # The name of a piece too short for it would run into the one before and is left out.
+        text.write(x, y, chromosome.name, anchor=anchor, room=room, if_free=True)
+
     _write_png(path, layout.width, layout.height, pixels)
 
 
@@ -5931,9 +6692,20 @@ def _draw_arc_pixels(
         _draw_circle(pixels, layout.width, layout.height, int(round(x)), int(round(y)), thickness, colour)
 
 
-def _igv_project_x(position: int, region: tuple[str, int, int], layout: PlotLayout) -> float:
+def _igv_project_x(position: float, region: tuple[str, int, int], layout: PlotLayout) -> float:
+    """The left edge of a base; the region includes both of its ends."""
     _, start, end = region
-    return layout.left + ((position - start) / max(1, end - start)) * layout.plot_width
+    return layout.left + ((position - start) / max(1, end + 1 - start)) * layout.plot_width
+
+
+def _igv_depth_tracks(
+    coverage: list[CoverageBin], signal: list[CoverageBin]
+) -> list[tuple[str, str, str, list[CoverageBin]]]:
+    """Key, name, colour and bins of each depth track: the BAM and the BigWig input each get their own."""
+    if coverage and signal:
+        return [("coverage", "BAM coverage", "#475569", coverage), ("signal", "Signal", "#0891B2", signal)]
+    bins = coverage or signal
+    return [("coverage", "Coverage", "#475569", bins)] if bins else []
 
 
 def _igv_track_layout(layout: PlotLayout, track_count: int) -> list[tuple[float, float, float, float]]:
@@ -5955,10 +6727,10 @@ def _render_igv_svg(
     annotations: list[IGVAnnotation],
     title: str,
     layout: PlotLayout,
+    signal: list[CoverageBin] | None = None,
 ) -> None:
-    tracks: list[tuple[str, str]] = []
-    if coverage:
-        tracks.append(("coverage", "Coverage"))
+    depth = {key: (colour, bins) for key, _, colour, bins in _igv_depth_tracks(coverage, signal or [])}
+    tracks = [(key, label) for key, label, _, _ in _igv_depth_tracks(coverage, signal or [])]
     if variants:
         tracks.append(("variants", "Variants"))
     if annotations:
@@ -5989,8 +6761,9 @@ def _render_igv_svg(
             'font-family="Arial, sans-serif" font-size="11" fill="#334155">'
             f"{html.escape(track_label)}</text>"
         )
-        if track_key == "coverage":
-            _append_igv_coverage_svg(parts, coverage, region, layout, y, height)
+        if track_key in depth:
+            colour, bins = depth[track_key]
+            _append_igv_coverage_svg(parts, bins, region, layout, y, height, colour)
         elif track_key == "variants":
             _append_igv_variants_svg(parts, variants, region, layout, y, height)
         elif track_key == "annotations":
@@ -6016,6 +6789,7 @@ def _append_igv_coverage_svg(
     layout: PlotLayout,
     y: float,
     height: float,
+    colour: str,
 ) -> None:
     max_cov = max([item.coverage for item in coverage] + [1.0])
     baseline = y + height - 8
@@ -6025,7 +6799,7 @@ def _append_igv_coverage_svg(
         bar_height = (item.coverage / max_cov) * max(1.0, height - 18)
         parts.append(
             f'<rect class="igv-coverage-bin" x="{x0:.2f}" y="{baseline - bar_height:.2f}" '
-            f'width="{max(1.0, x1 - x0):.2f}" height="{bar_height:.2f}" fill="#475569" '
+            f'width="{max(1.0, x1 - x0):.2f}" height="{bar_height:.2f}" fill="{colour}" '
             f'data-coverage="{item.coverage:.6g}"/>'
         )
 
@@ -6039,7 +6813,7 @@ def _append_igv_variants_svg(
     height: float,
 ) -> None:
     for variant in variants:
-        x = _igv_project_x(variant.position, region, layout)
+        x = _igv_project_x(variant.position + 0.5, region, layout)
         parts.append(
             f'<line class="igv-variant" x1="{x:.2f}" y1="{y + 8:.2f}" x2="{x:.2f}" y2="{y + height - 8:.2f}" '
             'stroke="#DC2626" stroke-width="2" stroke-linecap="round" '
@@ -6060,7 +6834,7 @@ def _append_igv_annotations_svg(
     baseline = y + height / 2
     for annotation in annotations:
         x0 = _igv_project_x(annotation.start, region, layout)
-        x1 = _igv_project_x(annotation.end, region, layout)
+        x1 = _igv_project_x(annotation.end + 1, region, layout)
         colour = "#2563EB" if annotation.strand != "-" else "#16A34A"
         parts.append(
             f'<rect class="igv-gene" x="{x0:.2f}" y="{baseline - 8:.2f}" '
@@ -6091,10 +6865,10 @@ def _render_igv_html(
     annotations: list[IGVAnnotation],
     title: str,
     layout: PlotLayout,
+    signal: list[CoverageBin] | None = None,
 ) -> None:
-    tracks: list[tuple[str, str]] = []
-    if coverage:
-        tracks.append(("coverage", "Coverage"))
+    depth = {key: (colour, bins) for key, _, colour, bins in _igv_depth_tracks(coverage, signal or [])}
+    tracks = [(key, label) for key, label, _, _ in _igv_depth_tracks(coverage, signal or [])]
     if variants:
         tracks.append(("variants", "Variants"))
     if annotations:
@@ -6130,7 +6904,7 @@ def _render_igv_html(
         yaxis_layout_name = "yaxis" if index == 1 else f"yaxis{index}"
         plot_layout[xaxis_layout_name] = {
             "title": "Position" if index == len(tracks) else "",
-            "range": [start, end],
+            "range": [start, end + 1],
             "domain": [0, 1],
             "anchor": yaxis_name,
             "showgrid": True,
@@ -6145,21 +6919,22 @@ def _render_igv_html(
             "zeroline": False,
         }
 
-        if track_key == "coverage":
-            max_cov = max([item.coverage for item in coverage] + [1.0])
+        if track_key in depth:
+            colour, bins = depth[track_key]
+            max_cov = max([item.coverage for item in bins] + [1.0])
             traces.append(
                 {
                     "type": "bar",
-                    "name": "Coverage",
-                    "x": [(item.start + item.end) / 2 for item in coverage],
-                    "y": [item.coverage for item in coverage],
-                    "width": [max(1, item.end - item.start) for item in coverage],
-                    "customdata": [[item.chromosome, item.start, item.end, item.coverage] for item in coverage],
+                    "name": track_label,
+                    "x": [(item.start + item.end) / 2 for item in bins],
+                    "y": [item.coverage for item in bins],
+                    "width": [max(1, item.end - item.start) for item in bins],
+                    "customdata": [[item.chromosome, item.start, item.end - 1, item.coverage] for item in bins],
                     "hovertemplate": (
                         "%{customdata[0]}:%{customdata[1]}-%{customdata[2]}<br>"
-                        "coverage: %{customdata[3]}<extra>Coverage</extra>"
+                        f"coverage: %{{customdata[3]}}<extra>{track_label}</extra>"
                     ),
-                    "marker": {"color": "#475569", "opacity": 0.82},
+                    "marker": {"color": colour, "opacity": 0.82},
                     "xaxis": xaxis_name,
                     "yaxis": yaxis_name,
                 }
@@ -6171,7 +6946,11 @@ def _render_igv_html(
                     "type": "scatter",
                     "mode": "lines+markers",
                     "name": "Variants",
-                    "x": [position for variant in variants for position in (variant.position, variant.position, None)],
+                    "x": [
+                        position
+                        for variant in variants
+                        for position in (variant.position + 0.5, variant.position + 0.5, None)
+                    ],
                     "y": [value for _ in variants for value in (0, 1, None)],
                     "customdata": [
                         data
@@ -6203,7 +6982,7 @@ def _render_igv_html(
                         "type": "scatter",
                         "mode": "lines+markers",
                         "name": "Annotations",
-                        "x": [annotation.start, annotation.end],
+                        "x": [annotation.start, annotation.end + 1],
                         "y": [y_value, y_value],
                         "text": [annotation.name, annotation.name],
                         "customdata": [
@@ -6288,19 +7067,27 @@ def _render_igv_png(
     variants: list[IGVVariant],
     annotations: list[IGVAnnotation],
     layout: PlotLayout,
+    signal: list[CoverageBin] | None = None,
+    title: str = "",
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
-    tracks: list[str] = []
-    if coverage:
-        tracks.append("coverage")
+    text = PictureText(pixels, layout.width, layout.height)
+    depth = {key: (colour, bins) for key, _, colour, bins in _igv_depth_tracks(coverage, signal or [])}
+    tracks = [(key, label) for key, label, _, _ in _igv_depth_tracks(coverage, signal or [])]
     if variants:
-        tracks.append("variants")
+        tracks.append(("variants", "Variants"))
     if annotations:
-        tracks.append("annotations")
+        tracks.append(("annotations", "Annotations"))
+    layout = replace(
+        layout,
+        left=max(layout.left, text.wide([label for _, label in tracks]) + 2 * text.gap),
+        top=max(layout.top, 3 * text.line),
+        bottom=max(layout.bottom, 18 + 2 * text.gap + text.line),
+    )
     track_boxes = _igv_track_layout(layout, len(tracks))
     frame = (203, 213, 225)
     background = (248, 250, 252)
-    for track_key, (x, y, width, height) in zip(tracks, track_boxes):
+    for (track_key, track_label), (x, y, width, height) in zip(tracks, track_boxes):
         x0 = int(round(x))
         y0 = int(round(y))
         x1 = int(round(x + width))
@@ -6312,12 +7099,23 @@ def _render_igv_png(
         _draw_line(pixels, layout.width, layout.height, x1, y0, x1, y1, frame)
         _draw_line(pixels, layout.width, layout.height, x1, y1, x0, y1, frame)
         _draw_line(pixels, layout.width, layout.height, x0, y1, x0, y0, frame)
-        if track_key == "coverage":
-            _draw_igv_coverage_png(pixels, layout, coverage, region, y, height)
+        if track_key in depth:
+            colour, bins = depth[track_key]
+            _draw_igv_coverage_png(pixels, layout, bins, region, y, height, _hex_to_rgb(colour))
         elif track_key == "variants":
-            _draw_igv_variants_png(pixels, layout, variants, region, y, height)
+            _draw_igv_variants_png(text, layout, variants, region, y, height)
         elif track_key == "annotations":
-            _draw_igv_annotations_png(pixels, layout, annotations, region, y, height)
+            _draw_igv_annotations_png(text, layout, annotations, region, y, height)
+        text.write(x0 - text.gap, (y0 + y1) / 2, track_label, INK, anchor="end")
+
+    chromosome, start, end = region
+    left, right = layout.left, layout.width - layout.right
+    text.title(title, layout.top * 0.3)
+    text.write(layout.width / 2, layout.top - text.line / 2, f"{chromosome}:{start}-{end}", anchor="middle")
+    axis_y = layout.height - layout.bottom + 18
+    _draw_line(pixels, layout.width, layout.height, left, axis_y, right, axis_y, INK)
+    text.write(left, text.below(axis_y), str(start))
+    text.write(right, text.below(axis_y), str(end), anchor="end")
     _write_png(path, layout.width, layout.height, pixels)
 
 
@@ -6328,6 +7126,7 @@ def _draw_igv_coverage_png(
     region: tuple[str, int, int],
     y: float,
     height: float,
+    colour: tuple[int, int, int],
 ) -> None:
     max_cov = max([item.coverage for item in coverage] + [1.0])
     baseline = int(round(y + height - 8))
@@ -6337,26 +7136,30 @@ def _draw_igv_coverage_png(
         bar_height = int(round((item.coverage / max_cov) * max(1.0, height - 18)))
         for py in range(baseline - bar_height, baseline + 1):
             for px in range(x0, max(x0, x1) + 1):
-                _set_pixel(pixels, layout.width, layout.height, px, py, (71, 85, 105))
+                _set_pixel(pixels, layout.width, layout.height, px, py, colour)
 
 
 def _draw_igv_variants_png(
-    pixels: bytearray,
+    text: PictureText,
     layout: PlotLayout,
     variants: list[IGVVariant],
     region: tuple[str, int, int],
     y: float,
     height: float,
 ) -> None:
-    for variant in variants:
-        x = int(round(_igv_project_x(variant.position, region, layout)))
-        _draw_line(
-            pixels, layout.width, layout.height, x, int(round(y + 8)), x, int(round(y + height - 8)), (220, 38, 38)
-        )
+    # The names have a line of their own below the marks, so that no mark runs through one.
+    lowest = int(round(y + height - max(8, min(height / 2, text.gap + text.line))))
+    for variant in sorted(variants, key=lambda item: item.position):
+        x = int(round(_igv_project_x(variant.position + 0.5, region, layout)))
+        _draw_line(text.pixels, layout.width, layout.height, x, int(round(y + 8)), x, lowest, (220, 38, 38))
+        # A name that would run into the one before it moves to the right or is left out.
+        for anchor in ("middle", "start"):
+            if text.write(x, lowest + text.line / 2, variant.identifier, anchor=anchor, if_free=True):
+                break
 
 
 def _draw_igv_annotations_png(
-    pixels: bytearray,
+    text: PictureText,
     layout: PlotLayout,
     annotations: list[IGVAnnotation],
     region: tuple[str, int, int],
@@ -6364,13 +7167,17 @@ def _draw_igv_annotations_png(
     height: float,
 ) -> None:
     baseline = int(round(y + height / 2))
-    for annotation in annotations:
+    for annotation in sorted(annotations, key=lambda item: item.start):
         x0 = int(round(_igv_project_x(annotation.start, region, layout)))
-        x1 = int(round(_igv_project_x(annotation.end, region, layout)))
+        x1 = int(round(_igv_project_x(annotation.end + 1, region, layout)))
         colour = (37, 99, 235) if annotation.strand != "-" else (22, 163, 74)
         for py in range(baseline - 8, baseline + 9):
             for px in range(x0, max(x0, x1) + 1):
-                _set_pixel(pixels, layout.width, layout.height, px, py, colour)
+                _set_pixel(text.pixels, layout.width, layout.height, px, py, colour)
+        # Above the gene, or below it where the name before it stands.
+        above = baseline - 8 - text.line * 0.6
+        if not text.write(x0, above, annotation.name, if_free=True):
+            text.write(x0, baseline + 9 + text.line * 0.6, annotation.name, if_free=True)
 
 
 def _render_manhattan_png(
@@ -6384,13 +7191,17 @@ def _render_manhattan_png(
     chr_colors: str,
     sig_color: str,
     point_size: int,
+    title: str = "",
+    label_top_n: int = 0,
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
+    text = PictureText(pixels, layout.width, layout.height)
+    layout = _room_for_value_axis(text, layout, 0.0, bounds.y_max)
     background = (248, 250, 252)
     axis = (17, 24, 39)
     frame = (203, 213, 225)
     sig_rgb = _hex_to_rgb(_normalise_hex_color(sig_color, DEFAULT_UP_COLOR))
-    plot_points, _, _ = _manhattan_plot_points(points)
+    plot_points, chromosome_centres, _ = _manhattan_plot_points(points)
     chromosomes = _manhattan_chromosomes(points)
     chromosome_index = {chromosome: index for index, chromosome in enumerate(chromosomes)}
     radius = max(2, int(round(_clamp(float(point_size), 1.0, 50.0) ** 0.5)))
@@ -6421,6 +7232,34 @@ def _render_manhattan_png(
             else _hex_to_rgb(_manhattan_colour(chr_colors, chromosome_index[point.chromosome]))
         )
         _draw_circle(pixels, layout.width, layout.height, x, y, radius, colour)
+
+    text.title(title, y0 / 2)
+    for value in _tick_values(0.0, bounds.y_max):
+        text.write(x0 - text.gap, _project_y(value, bounds, layout), _format_tick(value), anchor="end")
+    text.left_name("-log10(p-value)", y0, y1)
+    for chromosome, centre in chromosome_centres.items():
+        # A name that would run into the one before it is left out.
+        text.write(_project_x(centre, bounds, layout), text.below(y1), chromosome, anchor="middle", if_free=True)
+    text.write((x0 + x1) / 2, text.below(y1, 1), "Chromosome", anchor="middle")
+
+    labelled = {
+        id(point)
+        for point in sorted(points, key=lambda point: point.neg_log_p, reverse=True)[: max(label_top_n, 0)]
+    }
+    _draw_point_labels(
+        text,
+        layout=layout,
+        labels=[
+            (
+                int(round(_project_x(plot_x, bounds, layout))),
+                int(round(_project_y(point.neg_log_p, bounds, layout))),
+                point.snp,
+            )
+            for point, plot_x in plot_points
+            if id(point) in labelled
+        ],
+        radius=radius,
+    )
 
     _write_png(path, layout.width, layout.height, pixels)
 
@@ -6476,21 +7315,33 @@ def _render_bar_svg(
     orientation: str,
     color: str,
     show_values: bool,
+    x_label: str = "",
+    y_label: str = "",
 ) -> None:
     categories = _bar_categories(rows)
     groups = _bar_groups(rows)
     value_min, value_max = _bar_value_range(rows)
     grouped = {(row.category, row.group or "Value"): row.value for row in rows}
     label_font = 12
+    name_room = 22 if x_label and orientation == "horizontal" else 0
+    upright_names = False
     if orientation == "horizontal":
         # Bound the gutter to 34%/360px, preserving useful plotting space even
         # for pathological names; complete names remain in titles/data-category.
         gutter_cap = min(360, int(layout.width * 0.34))
-        desired = math.ceil(max((_bar_label_width(category, label_font) for category in categories), default=0)) + 24
+        desired = math.ceil(max((_bar_label_width(category, label_font) for category in categories), default=0)) + 24 + name_room
         left = min(max(layout.left, desired), gutter_cap)
         value_margin = math.ceil(max((_bar_label_width(f"{row.value:g}", 10) for row in rows), default=0)) + 16 if show_values else layout.right
         right = min(max(layout.right, value_margin), int(layout.width * 0.24))
         layout = replace(layout, left=left, right=right)
+    else:
+        # Names wider than their bars stand upright, on up to three tenths of the height.
+        widest = max((_bar_label_width(category, 11) for category in categories), default=0)
+        room_beside = layout.plot_width / max(1, len(categories)) - 6
+        upright_room = min(widest + 2, layout.height * 0.3)
+        upright_names = widest > room_beside and upright_room > room_beside
+        if upright_names:
+            layout = replace(layout, bottom=max(layout.bottom, math.ceil(upright_room) + 50))
     x0 = layout.left
     x1 = layout.width - layout.right
     y0 = layout.top
@@ -6510,6 +7361,18 @@ def _render_bar_svg(
         f'<rect x="{x0}" y="{y0}" width="{layout.plot_width}" height="{layout.plot_height}" '
         'fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>',
     ]
+    below, beside = (y_label, x_label) if orientation == "horizontal" else (x_label, y_label)
+    if below:
+        parts.append(
+            f'<text class="axis-name" x="{(x0 + x1) / 2:.1f}" y="{layout.height - 16}" text-anchor="middle" '
+            f'font-family="Arial, sans-serif" font-size="14" fill="#111827">{html.escape(below)}</text>'
+        )
+    if beside:
+        parts.append(
+            f'<text class="axis-name" x="22" y="{(y0 + y1) / 2:.1f}" text-anchor="middle" '
+            'font-family="Arial, sans-serif" font-size="14" fill="#111827" '
+            f'transform="rotate(-90 22 {(y0 + y1) / 2:.1f})">{html.escape(beside)}</text>'
+        )
 
     if orientation == "horizontal":
         category_band = layout.plot_height / max(1, len(categories))
@@ -6521,7 +7384,7 @@ def _render_bar_svg(
         parts.append(f'<line x1="{x0}" y1="{y1}" x2="{x1}" y2="{y1}" stroke="#111827" stroke-width="1.5"/>')
         for cat_index, category in enumerate(categories):
             base_y = y0 + cat_index * category_band
-            label_width = max(1, x0 - 24)
+            label_width = max(1, x0 - 24 - name_room)
             max_lines = 2 if category_band >= 32 else 1
             lines = _bar_label_lines(category, label_width, label_font, max_lines)
             line_height = label_font + 3
@@ -6572,17 +7435,26 @@ def _render_bar_svg(
         category_band = layout.plot_width / max(1, len(categories))
         group_band = category_band / max(1, len(groups))
         bar_width = max(2.0, group_band * 0.72)
+        names_apart = max(1, math.ceil(12 / category_band))
+        upright_values = any(_bar_label_width(f"{row.value:g}", 10) > group_band - 2 for row in rows)
         parts.append(
             f'<line x1="{x0}" y1="{zero_y:.2f}" x2="{x1}" y2="{zero_y:.2f}" stroke="#111827" stroke-width="1.4"/>'
         )
         parts.append(f'<line x1="{x0}" y1="{y0}" x2="{x0}" y2="{y1}" stroke="#111827" stroke-width="1.5"/>')
         for cat_index, category in enumerate(categories):
             base_x = x0 + cat_index * category_band
-            parts.append(
-                f'<text x="{base_x + category_band / 2:.2f}" y="{layout.height - 40}" '
-                'text-anchor="middle" font-family="Arial, sans-serif" font-size="11" '
-                f'fill="#475569">{html.escape(category)}</text>'
+            middle = base_x + category_band / 2
+            place = (
+                f'x="{middle + 4:.2f}" y="{y1 + 8}" text-anchor="end" transform="rotate(-90 {middle + 4:.2f} {y1 + 8})"'
+                if upright_names
+                else f'x="{middle:.2f}" y="{y1 + 20}" text-anchor="middle"'
             )
+            name = _bar_label_lines(category, upright_room if upright_names else max(20, room_beside), 11, 1)[0]
+            if cat_index % names_apart == 0:
+                parts.append(
+                    f'<text class="bar-category-label" {place} font-family="Arial, sans-serif" font-size="11" '
+                    f'fill="#475569">{html.escape(name)}<title>{html.escape(category)}</title></text>'
+                )
             for group_index, group in enumerate(groups):
                 value = grouped.get((category, group))
                 if value is None:
@@ -6599,10 +7471,18 @@ def _render_bar_svg(
                     f'data-group="{html.escape(group, quote=True)}" data-value="{value:.6g}"/>'
                 )
                 if show_values:
+                    middle = rect_x + bar_width / 2
                     label_y = y_value - 5 if value >= 0 else y_value + 13
+                    place = f'x="{middle:.2f}" y="{label_y:.2f}" text-anchor="middle"'
+                    if upright_values:
+                        # Always above: a bar that hangs down leaves the other side of the zero line free.
+                        label_y = rect_y - 4
+                        place = (
+                            f'x="{middle + 3.5:.2f}" y="{label_y:.2f}" text-anchor="start" '
+                            f'transform="rotate(-90 {middle + 3.5:.2f} {label_y:.2f})"'
+                        )
                     parts.append(
-                        f'<text x="{rect_x + bar_width / 2:.2f}" y="{label_y:.2f}" '
-                        'text-anchor="middle" font-family="Arial, sans-serif" '
+                        f'<text class="bar-value-label" {place} font-family="Arial, sans-serif" '
                         f'font-size="10" fill="#334155">{value:g}</text>'
                     )
 
@@ -6632,17 +7512,34 @@ def _render_bar_png(
     title: str = "",
     x_label: str = "",
     y_label: str = "",
+    show_values: bool = False,
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
+    text = PictureText(pixels, layout.width, layout.height)
     background = (248, 250, 252)
     axis = (17, 24, 39)
     frame = (203, 213, 225)
-    label_color = (51, 65, 85)
 
     categories = _bar_categories(rows)
     groups = _bar_groups(rows)
     grouped = {(row.category, row.group or "Value"): row.value for row in rows}
     value_min, value_max = _bar_value_range(rows)
+    value_labels: list[tuple[float, float, str, bool]] = []
+    if len(groups) > 1:
+        layout = _room_for_key(text, layout, groups)
+    if orientation == "horizontal":
+        row_size = max(text.small, min(text.size, int(layout.plot_height / len(categories) / 1.1)))
+        names = text.line + text.wide(categories, row_size) + 3 * text.gap
+        layout = replace(
+            layout,
+            left=max(layout.left, min(names, int(layout.width * 0.34))),
+            top=max(layout.top, text.top_room),
+            bottom=max(layout.bottom, text.bottom_room),
+        )
+    else:
+        layout = _room_for_value_axis(text, layout, value_min, value_max)
+        columns = text.names_below(categories, layout.plot_width / len(categories), layout.height * 0.3 - text.line)
+        layout = replace(layout, bottom=max(layout.bottom, columns.depth + text.line + text.gap))
     x0 = layout.left
     x1 = layout.width - layout.right
     y0 = layout.top
@@ -6677,6 +7574,9 @@ def _render_bar_png(
                 for y in range(rect_y0, rect_y1 + 1):
                     for x in range(rect_x0, rect_x1 + 1):
                         _set_pixel(pixels, layout.width, layout.height, x, y, colour)
+                if show_values:
+                    end_x = rect_x1 if value >= 0 else rect_x0
+                    value_labels.append((end_x, (rect_y0 + rect_y1) / 2, f"{value:g}", value < 0))
     else:
         zero_y = _bar_project_y(0.0, value_min, value_max, layout)
         category_band = layout.plot_width / max(1, len(categories))
@@ -6698,21 +7598,91 @@ def _render_bar_png(
                 for y in range(rect_y0, rect_y1 + 1):
                     for x in range(rect_x0, rect_x1 + 1):
                         _set_pixel(pixels, layout.width, layout.height, x, y, colour)
+                if show_values:
+                    end_y = rect_y0 if value >= 0 else rect_y1
+                    value_labels.append(((rect_x0 + rect_x1) / 2, end_y, f"{value:g}", value < 0))
 
-    _draw_bar_labels(
-        pixels,
-        layout=layout,
-        orientation=orientation,
-        categories=categories,
-        value_min=value_min,
-        value_max=value_max,
-        title=title,
-        x_label=x_label,
-        y_label=y_label,
-        label_color=label_color,
-    )
+    if len(groups) > 1:
+        _draw_colour_key(
+            text, layout, [(group, _bar_colour(color, index)) for index, group in enumerate(groups)]
+        )
+    text.title(title, y0 / 2)
+    ticks = _tick_values(value_min, value_max)
+    if orientation == "horizontal":
+        for step in (0, 4, 2, 1, 3):
+            tick_x = _bar_project_x(ticks[step], value_min, value_max, layout)
+            text.write(tick_x, text.below(y1), _format_tick(ticks[step]), anchor="middle", if_free=True)
+        for index in range(0, len(categories), max(1, math.ceil(row_size * 1.05 / category_band))):
+            text.write(
+                x0 - text.gap,
+                y0 + category_band * (index + 0.5),
+                categories[index],
+                size=row_size,
+                anchor="end",
+                room=x0 - text.line - 3 * text.gap,
+            )
+        numbers = [number for _, _, number, _ in value_labels]
+        # The value range is wider than the bars at both ends, which leaves room for the numbers there.
+        beyond = layout.plot_width * 0.08 / 1.16
+        size = max(text.smallest, min(text.size, int(group_band / 1.05)))
+        size = text.size_for(numbers, beyond - text.gap, size)
+        for bar_end, middle, number, negative in value_labels:
+            side = -text.gap if negative else text.gap
+            text.write(bar_end + side, middle, number, size=size, anchor="end" if negative else "start", if_free=True)
+        text.left_name(x_label, y0, y1)
+        text.write((x0 + x1) / 2, text.below(y1, 1), y_label, anchor="middle", room=layout.plot_width)
+    else:
+        for value in ticks:
+            tick_y = _bar_project_y(value, value_min, value_max, layout)
+            text.write(x0 - text.gap, tick_y, _format_tick(value), anchor="end")
+        _draw_values_beyond(text, value_labels, group_band, y0 / 2 + text.size, zero_y, y1)
+        text.write_names(columns, [x0 + category_band * (index + 0.5) for index in range(len(categories))], y1)
+        name_y = y1 + columns.depth + text.line * 0.6
+        text.write((x0 + x1) / 2, name_y, x_label, anchor="middle", room=layout.plot_width)
+        text.left_name(y_label, y0, y1)
 
     _write_png(path, layout.width, layout.height, pixels)
+
+
+def _draw_values_beyond(
+    text: PictureText,
+    values: list[tuple[float, float, str, bool]],
+    band: float,
+    top: float,
+    zero: float,
+    bottom: float,
+) -> None:
+    """Write each number beyond the end of its upright bar: middle, end, number, and whether the bar hangs down.
+
+    There is room for them from ``top`` to ``bottom``. Numbers wider than the ``band`` of a bar are written
+    smaller, then upright. Where a hanging bar leaves too little room below it, the numbers of the hanging bars
+    stand on the other side of the ``zero`` line. A number that would still run into the one before it is left out.
+    """
+    if not values:
+        return
+    numbers = [number for _, _, number, _ in values]
+    gap = text.gap / 2
+    size = text.size_for(numbers, band - 2)
+    if size >= text.small and text.wide(numbers, size) <= band - 2:
+        for x, end, number, hangs in values:
+            room = (bottom - end if hangs else end - top) - gap
+            own = max(text.smallest, min(size, int(room / 0.8)))
+            y = end + (1 if hangs else -1) * (gap + own * 0.37)
+            text.write(x, y, number, size=own, anchor="middle", if_free=True)
+        return
+
+    def room_for(end: float, hangs: bool) -> float:
+        return (bottom - end if hangs else end - top) - 2 * gap
+
+    turned = any(
+        hangs and text.wide([number], text.small) > room_for(end, True) for _, end, number, hangs in values
+    )
+    values = [(x, zero, number, False) if hangs and turned else (x, end, number, hangs) for x, end, number, hangs in values]
+    size = max(text.smallest, min(text.size, int(band / 1.05)))
+    size = min(text.size_for([number], room_for(end, hangs), size) for _, end, number, hangs in values)
+    for x, end, number, hangs in values:
+        y = end + (gap if hangs else -gap)
+        text.write(x, y, number, size=size, anchor="end" if hangs else "start", upwards=True, if_free=True)
 
 
 def _format_tick(value: float) -> str:
@@ -6722,79 +7692,6 @@ def _format_tick(value: float) -> str:
     if abs(value) >= 1000 or (value != 0 and abs(value) < 0.01):
         return f"{value:.3g}"
     return f"{value:.2f}".rstrip("0").rstrip(".")
-
-
-def _draw_bar_labels(
-    pixels: bytearray,
-    *,
-    layout: PlotLayout,
-    orientation: str,
-    categories: list[str],
-    value_min: float,
-    value_max: float,
-    title: str,
-    x_label: str,
-    y_label: str,
-    label_color: tuple[int, int, int],
-) -> None:
-    """Draw title, axis titles, value ticks, and category labels on a bar PNG."""
-    from bionodulo.nodes.builtin import _bitmap_font as font
-
-    width, height = layout.width, layout.height
-    x0, y0 = layout.left, layout.top
-    x1, y1 = width - layout.right, height - layout.bottom
-
-    # Title — centred in the top margin.
-    if title:
-        scale = font.fit_scale(title, max(40, x1 - x0), preferred=2)
-        font.draw_text_centered(
-            pixels,
-            width,
-            height,
-            (x0 + x1) // 2,
-            max(2, (y0 - font.GLYPH_H * scale) // 2),
-            title,
-            (17, 24, 39),
-            scale,
-        )
-
-    n_ticks = 4
-    tick_values = [value_min + (value_max - value_min) * i / n_ticks for i in range(n_ticks + 1)]
-
-    if orientation == "horizontal":
-        # Value ticks along the bottom (x) axis.
-        for tv in tick_values:
-            tx = int(round(_bar_project_x(tv, value_min, value_max, layout)))
-            font.draw_text_centered(pixels, width, height, tx, y1 + 6, _format_tick(tv), label_color, 1)
-        # Category labels in the left margin, one per band.
-        band = layout.plot_height / max(1, len(categories))
-        for idx, cat in enumerate(categories):
-            cy = int(y0 + band * (idx + 0.5) - font.GLYPH_H // 2)
-            text = cat if len(cat) <= 12 else cat[:11] + "…"
-            text = text.replace("…", ".")
-            w = font.text_width(text, 1)
-            font.draw_text(pixels, width, height, max(2, x0 - w - 4), cy, text, label_color, 1)
-        if x_label:  # value axis title
-            font.draw_text_centered(pixels, width, height, (x0 + x1) // 2, y1 + 22, y_label or "", label_color, 1)
-    else:
-        # Value ticks along the left (y) axis.
-        for tv in tick_values:
-            ty = int(round(_bar_project_y(tv, value_min, value_max, layout))) - font.GLYPH_H // 2
-            label = _format_tick(tv)
-            w = font.text_width(label, 1)
-            font.draw_text(pixels, width, height, max(2, x0 - w - 4), ty, label, label_color, 1)
-        # Category labels along the bottom, thinned to avoid overlap.
-        band = layout.plot_width / max(1, len(categories))
-        max_chars = max(3, int(band // font.char_width(1)))
-        step = max(1, int(len(categories) * font.char_width(1) // max(1, layout.plot_width)) + 1) if categories else 1
-        for idx, cat in enumerate(categories):
-            if idx % step:
-                continue
-            cx = int(x0 + band * (idx + 0.5))
-            text = cat if len(cat) <= max_chars else cat[: max_chars - 1] + "."
-            font.draw_text_centered(pixels, width, height, cx, y1 + 6, text, label_color, 1)
-        if y_label:  # value axis title under the chart
-            font.draw_text_centered(pixels, width, height, (x0 + x1) // 2, y1 + 22, y_label, label_color, 1)
 
 
 def _render_bar_html(
@@ -6807,6 +7704,8 @@ def _render_bar_html(
     orientation: str,
     color: str,
     show_values: bool,
+    x_label: str,
+    y_label: str,
 ) -> None:
     categories = _bar_categories(rows)
     groups = _bar_groups(rows)
@@ -6855,11 +7754,11 @@ def _render_bar_html(
         "showlegend": len(groups) > 1,
     }
     if orientation == "horizontal":
-        plot_layout["xaxis"] = {"title": "Value", "range": axis_range, "zeroline": True}
-        plot_layout["yaxis"] = {"title": ""}
+        plot_layout["xaxis"] = {"title": html.escape(y_label), "range": axis_range, "zeroline": True}
+        plot_layout["yaxis"] = {"title": html.escape(x_label), "automargin": True}
     else:
-        plot_layout["xaxis"] = {"title": ""}
-        plot_layout["yaxis"] = {"title": "Value", "range": axis_range, "zeroline": True}
+        plot_layout["xaxis"] = {"title": html.escape(x_label), "automargin": True}
+        plot_layout["yaxis"] = {"title": html.escape(y_label), "range": axis_range, "zeroline": True}
     config = {
         "displaylogo": False,
         "responsive": True,
@@ -7200,14 +8099,28 @@ def _render_forest_png(
     bounds: tuple[float, float],
     layout: PlotLayout,
     reference: float,
+    title: str = "",
+    x_label: str = "",
+    show_weights: bool = False,
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
+    text = PictureText(pixels, layout.width, layout.height)
     background = (248, 250, 252)
     axis = (17, 24, 39)
     frame = (203, 213, 225)
     interval = (51, 65, 85)
     marker = (37, 99, 235)
     pooled_marker = (15, 23, 42)
+    # Make room for the study names, up to two fifths of the picture.
+    name_size = max(text.small, min(text.size, int(layout.plot_height / max(1, len(rows)) / 1.1)))
+    weights = [f"{row.weight:g}%" if show_weights and row.weight is not None else "" for row in rows]
+    layout = replace(
+        layout,
+        left=max(layout.left, min(int(layout.width * 0.4), text.wide([row.label for row in rows], name_size) + 3 * text.gap)),
+        right=max(layout.right, text.wide(weights, name_size) + 2 * text.gap),
+        top=max(layout.top, text.top_room),
+        bottom=max(layout.bottom, text.bottom_room),
+    )
 
     x0 = layout.left
     x1 = layout.width - layout.right
@@ -7261,6 +8174,29 @@ def _render_forest_png(
                 colour,
             )
 
+    # Rows closer than a line of text name every second or third study.
+    for index in range(0, len(rows), max(1, math.ceil(name_size * 1.05 / row_step))):
+        middle = y0 + row_step * (index + 0.5)
+        text.write(
+            x0 - text.gap,
+            middle,
+            rows[index].label,
+            INK,
+            size=name_size,
+            anchor="end",
+            room=x0 - 2 * text.gap,
+        )
+        text.write(x1 + text.gap, middle, weights[index], size=name_size)
+    text.title(title, y0 / 2)
+    for value, number in (
+        (reference, f"{reference:g}"),
+        (bounds[0], f"{bounds[0]:.3g}"),
+        (bounds[1], f"{bounds[1]:.3g}"),
+    ):
+        tick_x = _project_forest_x(value, bounds, layout)
+        text.write(tick_x, text.below(y1), number, anchor="middle", if_free=True)
+    text.write((x0 + x1) / 2, text.below(y1, 1), x_label, INK, anchor="middle", room=layout.plot_width)
+
     _write_png(path, layout.width, layout.height, pixels)
 
 
@@ -7268,6 +8204,7 @@ class _ForestPlotContract(VisualizationNode):
     """Create a forest plot from meta-analysis effect estimates."""
 
     LEGACY_NODE_ID = "forest_plot"
+    CACHE_VERSION = "1.0.0-names"
     OUTPUT_PATTERNS = ("forest_plot.{format}",)
     DISPLAY_NAME = "Forest Plot"
     CATEGORY = "visualization"
@@ -7291,7 +8228,10 @@ class _ForestPlotContract(VisualizationNode):
                 "lower_column": ("STRING", {"default": "ci_lower"}),
                 "upper_column": ("STRING", {"default": "ci_upper"}),
                 "se_column": ("STRING", {"default": "SE"}),
-                "weight_column": ("STRING", {"default": ""}),
+                "weight_column": (
+                    "STRING",
+                    {"default": "", "description": "Column with each study's weight in percent; printed with a % sign"},
+                ),
                 "pooled_column": ("STRING", {"default": ""}),
                 "title": ("STRING", {"default": "Forest Plot"}),
                 "x_label": ("STRING", {"default": "Effect size"}),
@@ -7384,6 +8324,9 @@ class _ForestPlotContract(VisualizationNode):
                 bounds=bounds,
                 layout=layout,
                 reference=reference,
+                title=str(kwargs.get("title", "Forest Plot") or "Forest Plot"),
+                x_label=str(kwargs.get("x_label", "Effect size") or "Effect size"),
+                show_weights=bool(kwargs.get("show_weights", True)),
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -7396,6 +8339,7 @@ class _LineChartContract(VisualizationNode):
     """Create a multi-series line chart from a CSV/TSV table."""
 
     LEGACY_NODE_ID = "line_chart"
+    CACHE_VERSION = "1.0.0-names"
     OUTPUT_PATTERNS = ("line_chart.{format}",)
     DISPLAY_NAME = "Line Chart"
     CATEGORY = "visualization"
@@ -7511,6 +8455,7 @@ class _LineChartContract(VisualizationNode):
                 title=title,
                 x_label=xlabel,
                 y_label=ylabel,
+                line_style=line_style,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -7523,6 +8468,7 @@ class _HeatmapContract(VisualizationNode):
     """Create a heatmap from a row-labelled numeric matrix."""
 
     LEGACY_NODE_ID = "heatmap"
+    CACHE_VERSION = "1.0.0-names"
     OUTPUT_PATTERNS = ("heatmap.{format}",)
     DISPLAY_NAME = "Heatmap"
     CATEGORY = "visualization"
@@ -7547,15 +8493,33 @@ class _HeatmapContract(VisualizationNode):
                 "matrix": ("FILE", {"description": "CSV/TSV matrix with row labels in the first column"}),
             },
             "optional": {
-                "colormap": ("STRING", {"default": "RdYlBu_r"}),
-                "cluster_rows": ("BOOLEAN", {"default": True}),
-                "cluster_cols": ("BOOLEAN", {"default": True}),
+                "colormap": (
+                    "STRING",
+                    {
+                        "default": "RdYlBu_r",
+                        "description": "viridis, magma, Blues, RdYlBu or RdBu, each also with _r for the reverse order",
+                    },
+                ),
+                "cluster_rows": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "description": "Order the rows by average-linkage clustering on Euclidean distance",
+                    },
+                ),
+                "cluster_cols": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "description": "Order the columns by average-linkage clustering on Euclidean distance",
+                    },
+                ),
                 "scale": ("STRING", {"default": "none", "options": ["none", "row", "column"]}),
                 "title": ("STRING", {"default": "Heatmap"}),
                 "show_rownames": ("BOOLEAN", {"default": True}),
                 "show_colnames": ("BOOLEAN", {"default": True}),
-                "vmin": ("FLOAT", {"default": 0.0}),
-                "vmax": ("FLOAT", {"default": 0.0}),
+                "vmin": ("FLOAT", {"default": "", "description": "Value of the lowest colour; empty: the minimum"}),
+                "vmax": ("FLOAT", {"default": "", "description": "Value of the highest colour; empty: the maximum"}),
                 "format": (list(HEATMAP_OUTPUT_FORMATS), {"default": "png"}),
                 "width": ("FLOAT", {"default": 10.0, "min": 1.0}),
                 "height": ("FLOAT", {"default": 8.0, "min": 1.0}),
@@ -7564,6 +8528,22 @@ class _HeatmapContract(VisualizationNode):
             },
             "hidden": {},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        colormap = inputs.get("colormap")
+        if isinstance(colormap, str) and colormap and _heatmap_stops(colormap) is None:
+            return (
+                f"colormap '{colormap}' is not one the heatmap draws: use viridis, magma, Blues, RdYlBu or RdBu, "
+                "each also with _r"
+            )
+        # An empty limit is one that was not given.
+        given = {
+            name: value
+            for name, value in inputs.items()
+            if not (name in {"vmin", "vmax"} and str(value if value is not None else "").strip() == "")
+        }
+        return super().VALIDATE_INPUTS(given)
 
     async def run(self, **kwargs: Any) -> dict[str, Any]:
         self.require_valid_inputs(kwargs)
@@ -7590,10 +8570,14 @@ class _HeatmapContract(VisualizationNode):
         title = str(kwargs.get("title", "Heatmap") or "Heatmap")
         show_rownames = bool(kwargs.get("show_rownames", True))
         show_colnames = bool(kwargs.get("show_colnames", True))
-        vmin_value = _coerce_float(kwargs.get("vmin", 0.0), 0.0)
-        vmax_value = _coerce_float(kwargs.get("vmax", 0.0), 0.0)
-        vmin = vmin_value if not math.isclose(vmin_value, 0.0) else None
-        vmax = vmax_value if not math.isclose(vmax_value, 0.0) else None
+        vmin, vmax = (
+            None if value is None or str(value).strip() == "" else float(value)
+            for value in (kwargs.get("vmin"), kwargs.get("vmax"))
+        )
+        # Nodes saved earlier hold 0 for a limit that was never set. Where that 0
+        # would leave no range between the limits, it still counts as not set.
+        if vmin is not None and vmax is not None and vmin >= vmax:
+            vmin, vmax = (None if value == 0 else value for value in (vmin, vmax))
         if vmin is not None and vmax is not None and vmin >= vmax:
             raise ValueError("Heatmap vmin must be less than vmax")
         cluster_rows = bool(kwargs.get("cluster_rows", True))
@@ -7639,6 +8623,9 @@ class _HeatmapContract(VisualizationNode):
                 vmax=vmax,
                 cluster_rows=cluster_rows,
                 cluster_cols=cluster_cols,
+                title=title,
+                show_rownames=show_rownames,
+                show_colnames=show_colnames,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -7651,6 +8638,7 @@ class _ManhattanPlotContract(VisualizationNode):
     """Create a GWAS Manhattan plot from association results."""
 
     LEGACY_NODE_ID = "manhattan_plot"
+    CACHE_VERSION = "1.0.0-names"
     OUTPUT_PATTERNS = ("manhattan_plot.{format}",)
     DISPLAY_NAME = "Manhattan Plot"
     CATEGORY = "visualization"
@@ -7773,6 +8761,8 @@ class _ManhattanPlotContract(VisualizationNode):
                 chr_colors=chr_colors,
                 sig_color=sig_color,
                 point_size=point_size,
+                title=title,
+                label_top_n=label_top_n,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -7822,7 +8812,15 @@ class _CoveragePlotContract(VisualizationNode):
         return {
             "required": {
                 "alignment": ("FILE", {"description": "BAM/CRAM, BigWig, bedGraph, or coverage table"}),
-                "region": ("STRING", {"default": "chr1:1-1000"}),
+                "region": (
+                    "STRING",
+                    {
+                        "default": "chr1:1-1000",
+                        "description": (
+                            "chrom:start-end, counting from 1 and including both ends, as samtools and IGV write it"
+                        ),
+                    },
+                ),
             },
             "optional": {
                 "alignment_index": (
@@ -7837,7 +8835,18 @@ class _CoveragePlotContract(VisualizationNode):
                     "FASTA_INDEX",
                     {"default": "", "description": "Exact <reference>.fai required for CRAM"},
                 ),
-                "window_size": ("INT", {"default": 50, "min": 1, "max": 1000000}),
+                "window_size": (
+                    "INT",
+                    {
+                        "default": 50,
+                        "min": 1,
+                        "max": 1000000,
+                        "description": (
+                            "Width of each window in bases. BAM and CRAM depth is averaged over the whole window; "
+                            "bedGraph, table and BigWig values only over the bases that have data"
+                        ),
+                    },
+                ),
                 "title": ("STRING", {"default": "Coverage Plot"}),
                 "fill_color": ("STRING", {"default": "#2563EB"}),
                 "format": (list(COVERAGE_OUTPUT_FORMATS), {"default": "png"}),
@@ -7855,7 +8864,10 @@ class _CoveragePlotContract(VisualizationNode):
         if output_format not in COVERAGE_OUTPUT_FORMATS:
             raise ValueError(f"Unsupported coverage plot format: {output_format}")
 
-        region = _parse_region(str(kwargs.get("region", "") or ""))
+        chromosome, region_start, region_end = _parse_region(str(kwargs.get("region", "") or ""))
+        # chrom:start-end counts from one and includes both ends, as samtools
+        # and IGV write it; everything below counts from zero.
+        region = (chromosome, max(0, region_start - 1), region_end)
         window_size = max(_coerce_int(kwargs.get("window_size", 50), 50), 1)
         alignment_path = Path(str(kwargs["alignment"]))
         alignment_suffix = alignment_path.suffix.lower()
@@ -7887,26 +8899,14 @@ class _CoveragePlotContract(VisualizationNode):
             stage_reference_bundle(kwargs, out_dir / "inputs")
             reference_path = Path(str(kwargs["reference"]))
 
-        binary_suffixes = {".bam", ".cram", ".bw", ".bigwig"}
-        if context is not None and getattr(context, "env_prefix", None) and (
-            {suffix.lower() for suffix in alignment_path.suffixes} & binary_suffixes
-        ):
-            bins = await _read_coverage_bins_in_environment(
-                alignment_path,
-                region=region,
-                window_size=window_size,
-                alignment_index=alignment_index,
-                reference_path=reference_path,
-                context=context,
-            )
-        else:
-            bins = _read_coverage_bins(
-                alignment_path,
-                region=region,
-                window_size=window_size,
-                alignment_index=alignment_index,
-                reference_path=reference_path,
-            )
+        bins = await _coverage_bins_of_step(
+            alignment_path,
+            region=region,
+            window_size=window_size,
+            alignment_index=alignment_index,
+            reference_path=reference_path,
+            context=context,
+        )
         bounds = _coverage_bounds(bins, region)
         width_px, height_px = _pixel_dimensions(
             kwargs.get("width", 12.0),
@@ -7943,6 +8943,7 @@ class _CoveragePlotContract(VisualizationNode):
                 bounds=bounds,
                 layout=layout,
                 fill_color=fill_color,
+                title=title,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -7973,7 +8974,14 @@ class _PhylogeneticTreeViewerContract(VisualizationNode):
                 "tree_file": ("FILE", {"description": "Phylogenetic tree in Newick format"}),
             },
             "optional": {
-                "layout": ("STRING", {"default": "rectangular", "options": ["rectangular", "circular", "radial"]}),
+                "layout": (
+                    "STRING",
+                    {
+                        "default": "rectangular",
+                        "options": ["rectangular", "circular", "radial"],
+                        "description": "radial draws the same picture as circular",
+                    },
+                ),
                 "show_bootstrap": ("BOOLEAN", {"default": True}),
                 "bootstrap_threshold": ("FLOAT", {"default": 70.0, "min": 0.0, "max": 100.0}),
                 "branch_width": ("FLOAT", {"default": 2.0, "min": 0.5, "max": 10.0}),
@@ -8050,6 +9058,9 @@ class _PhylogeneticTreeViewerContract(VisualizationNode):
                 color_branches=color_branches,
                 bootstrap_threshold=bootstrap_threshold,
                 layout=layout,
+                title=title,
+                show_bootstrap=show_bootstrap,
+                tip_label_size=tip_label_size,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8155,6 +9166,7 @@ class _VCFStatsChartContract(VisualizationNode):
                 min_quality=min_quality,
                 max_quality=max_quality,
                 layout=layout,
+                title=title,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8167,6 +9179,7 @@ class _CircosPlotContract(VisualizationNode):
     """Create a static Circos-style circular genome plot."""
 
     LEGACY_NODE_ID = "circos_plot"
+    CACHE_VERSION = "1.0.0-names"
     OUTPUT_PATTERNS = ("circos_plot.{format}",)
     BACKEND_SEMANTICS = "Product-native Circos-style renderer; the Circos executable is not invoked."
     DISPLAY_NAME = "Circos Plot"
@@ -8251,6 +9264,7 @@ class _CircosPlotContract(VisualizationNode):
                 cnvs=cnvs,
                 outer_gap=outer_gap,
                 layout=layout,
+                title=title,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8264,6 +9278,16 @@ class _IGVSnapshotContract(VisualizationNode):
 
     LEGACY_NODE_ID = "igv_snapshot"
     OUTPUT_PATTERNS = ("igv_snapshot.{format}",)
+    REQUIRED_CONDA_PACKAGES = ["pysam", "pybigwig"]
+    CONDA_PACKAGE_CONSTRAINTS = {
+        "pysam": PYSAM_AUDIT_VERSION,
+        "pybigwig": PYBIGWIG_AUDIT_VERSION,
+    }
+    PACKAGE_CONSTRAINTS = (
+        f"pysam=={PYSAM_AUDIT_VERSION}",
+        f"pybigwig=={PYBIGWIG_AUDIT_VERSION}",
+    )
+    PACKAGE_CONSTRAINT = "; ".join(PACKAGE_CONSTRAINTS)
     OPTIONAL_PYSAM_AUDIT_VERSION = PYSAM_AUDIT_VERSION
     OPTIONAL_PYSAM_GIT_COMMIT = PYSAM_GIT_COMMIT
     OPTIONAL_PYSAM_SOURCE_URL = PYSAM_SOURCE_URL
@@ -8284,7 +9308,13 @@ class _IGVSnapshotContract(VisualizationNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "region": ("STRING", {"default": "chr1:1-1000"}),
+                "region": (
+                    "STRING",
+                    {
+                        "default": "chr1:1-1000",
+                        "description": "chrom:start-end, counting from 1 and including both ends, as IGV writes it",
+                    },
+                ),
             },
             "optional": {
                 "bam_track": ("FILE", {"default": "", "description": "BAM/CRAM track; requires pysam when used"}),
@@ -8308,21 +9338,25 @@ class _IGVSnapshotContract(VisualizationNode):
         if output_format not in IGV_OUTPUT_FORMATS:
             raise ValueError(f"Unsupported IGV snapshot format: {output_format}")
 
-        region = _parse_region(str(kwargs.get("region", "") or ""))
+        chromosome, region_start, region_end = _parse_region(str(kwargs.get("region", "") or ""))
+        # Positions in the picture count from 1 and include both ends, as VCF and
+        # GTF do; the depth readers count from 0.
+        region = (chromosome, max(1, region_start), region_end)
         window = max(_coerce_int(kwargs.get("window", 50), 50), 1)
-        coverage: list[CoverageBin] = []
-        bam_track = str(kwargs.get("bam_track", "") or "").strip()
-        bigwig_track = str(kwargs.get("bigwig_track", "") or "").strip()
-        if bam_track:
-            coverage.extend(_read_igv_coverage(bam_track, region=region, window=window))
-        if bigwig_track:
-            coverage.extend(_read_igv_coverage(bigwig_track, region=region, window=window))
+        depth: dict[str, list[CoverageBin]] = {}
+        for name in ("bam_track", "bigwig_track"):
+            track = str(kwargs.get(name, "") or "").strip()
+            bins = await _read_igv_coverage(
+                track, region=(chromosome, region[1] - 1, region_end), window=window, context=context
+            )
+            depth[name] = [replace(item, start=item.start + 1, end=item.end + 1) for item in bins]
+        coverage, signal = depth["bam_track"], depth["bigwig_track"]
         variants = _read_igv_variants(kwargs.get("variant_track", ""), region=region)
         annotations = _read_igv_annotations(kwargs.get("annotation_track", ""), region=region)
-        if not coverage and not variants and not annotations:
+        if not coverage and not signal and not variants and not annotations:
             raise ValueError("At least one IGV snapshot track must be provided")
 
-        track_count = sum(1 for items in (coverage, variants, annotations) if items)
+        track_count = sum(1 for items in (coverage, signal, variants, annotations) if items)
         track_height = max(_coerce_int(kwargs.get("track_height", 2), 2), 1)
         height_inches = max(3.0, 1.2 + track_count * track_height)
         width_px, height_px = _pixel_dimensions(
@@ -8339,6 +9373,7 @@ class _IGVSnapshotContract(VisualizationNode):
             _render_igv_svg(
                 output_path,
                 region=region,
+                signal=signal,
                 coverage=coverage,
                 variants=variants,
                 annotations=annotations,
@@ -8349,6 +9384,7 @@ class _IGVSnapshotContract(VisualizationNode):
             _render_igv_html(
                 output_path,
                 region=region,
+                signal=signal,
                 coverage=coverage,
                 variants=variants,
                 annotations=annotations,
@@ -8359,6 +9395,8 @@ class _IGVSnapshotContract(VisualizationNode):
             _render_igv_png(
                 output_path,
                 region=region,
+                signal=signal,
+                title=title,
                 coverage=coverage,
                 variants=variants,
                 annotations=annotations,
@@ -8384,6 +9422,19 @@ class _BarChartContract(VisualizationNode):
     RETURN_NAMES = ("chart_image",)
     OUTPUT_NODE = True
     REQUIRES_EXTERNAL_TOOLS = False
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        colour = str(inputs.get("color", "steelblue") or "steelblue").strip()
+        if colour.lower() not in BAR_PALETTE_NAMES and not _bar_colour_name(colour):
+            return (
+                f"color '{colour}' is not a colour this chart can draw; use a hex value such as "
+                "#2563EB or a basic colour name such as red"
+            )
+        return True
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -8431,6 +9482,18 @@ class _BarChartContract(VisualizationNode):
             y_column=y_column,
             group_column=group_column,
         )
+        # Every renderer keys the values by category and group, so a repeated
+        # key would quietly leave only the last row of it in the chart.
+        seen: set[tuple[str, str]] = set()
+        for row in rows:
+            key = (row.category, row.group or "Value")
+            if key in seen:
+                where = f"'{key[0]}' in group '{key[1]}'" if group_column else f"'{key[0]}'"
+                raise ValueError(
+                    f"Bar chart needs one value per category: {where} occurs more than once in "
+                    f"{x_column}; add up or average the table before charting it"
+                )
+            seen.add(key)
         width_px, height_px = _pixel_dimensions(
             kwargs.get("width", 10.0),
             kwargs.get("height", 6.0),
@@ -8452,6 +9515,8 @@ class _BarChartContract(VisualizationNode):
                 orientation=orientation,
                 color=color,
                 show_values=show_values,
+                x_label=x_column,
+                y_label=y_column,
             )
         elif output_format == "html":
             _render_bar_html(
@@ -8463,6 +9528,8 @@ class _BarChartContract(VisualizationNode):
                 orientation=orientation,
                 color=color,
                 show_values=show_values,
+                x_label=x_column,
+                y_label=y_column,
             )
         else:
             _render_bar_png(
@@ -8474,6 +9541,7 @@ class _BarChartContract(VisualizationNode):
                 title=title,
                 x_label=x_column,
                 y_label=y_column,
+                show_values=show_values,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8507,7 +9575,10 @@ class _VolcanoPlotContract(VisualizationNode):
             "optional": {
                 "gene_column": ("STRING", {"default": ""}),
                 "logfc_threshold": ("FLOAT", {"default": 1.0, "min": 0.0}),
-                "pvalue_threshold": ("FLOAT", {"default": 0.05, "min": 0.0, "max": 1.0}),
+                "pvalue_threshold": (
+                    "FLOAT",
+                    {"default": 0.05, "min": 0.0, "max": 1.0, "description": "Significance cut-off, above 0"},
+                ),
                 "title": ("STRING", {"default": "Volcano Plot"}),
                 "label_top_n": ("INT", {"default": 10, "min": 0, "max": 100}),
                 "up_color": ("STRING", {"default": DEFAULT_UP_COLOR}),
@@ -8605,6 +9676,8 @@ class _VolcanoPlotContract(VisualizationNode):
                 layout=layout,
                 logfc_threshold=logfc_threshold,
                 colours=colours,
+                title=title,
+                label_top_n=label_top_n,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8639,7 +9712,10 @@ class _MAPlotContract(VisualizationNode):
             "optional": {
                 "gene_column": ("STRING", {"default": ""}),
                 "logfc_threshold": ("FLOAT", {"default": 1.0, "min": 0.0}),
-                "pvalue_threshold": ("FLOAT", {"default": 0.05, "min": 0.0, "max": 1.0}),
+                "pvalue_threshold": (
+                    "FLOAT",
+                    {"default": 0.05, "min": 0.0, "max": 1.0, "description": "Significance cut-off, above 0"},
+                ),
                 "title": ("STRING", {"default": "MA Plot"}),
                 "sig_color": ("STRING", {"default": DEFAULT_UP_COLOR}),
                 "ns_color": ("STRING", {"default": DEFAULT_NS_COLOR}),
@@ -8734,6 +9810,8 @@ class _MAPlotContract(VisualizationNode):
                 logfc_threshold=logfc_threshold,
                 significant_color=significant_color,
                 ns_color=ns_color,
+                title=title,
+                label_top_n=label_top_n,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8818,6 +9896,7 @@ class _ScatterPlotContract(VisualizationNode):
         title = str(kwargs.get("title", "Scatter Plot") or "Scatter Plot")
         xlabel = str(kwargs.get("xlabel", "") or x_column)
         ylabel = str(kwargs.get("ylabel", "") or y_column)
+        palette = str(kwargs.get("palette", "default") or "default")
 
         out_dir = _node_output_dir(self, context)
         output_path = out_dir / f"scatter_plot.{output_format}"
@@ -8834,6 +9913,7 @@ class _ScatterPlotContract(VisualizationNode):
                 point_size=point_size,
                 alpha=alpha,
                 regression=regression,
+                palette=palette,
             )
         elif output_format == "html":
             _render_scatter_html(
@@ -8849,6 +9929,7 @@ class _ScatterPlotContract(VisualizationNode):
                 point_size=point_size,
                 alpha=alpha,
                 regression=regression,
+                palette=palette,
             )
         else:
             _render_scatter_png(
@@ -8859,6 +9940,11 @@ class _ScatterPlotContract(VisualizationNode):
                 color_column=color_column,
                 point_size=point_size,
                 regression=regression,
+                title=title,
+                xlabel=xlabel,
+                ylabel=ylabel,
+                alpha=alpha,
+                palette=palette,
             )
 
         if context is not None and hasattr(context, "register_preview"):

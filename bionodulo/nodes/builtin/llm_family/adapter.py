@@ -8,6 +8,7 @@ remain caller supplied because the upstream model catalog changes independently.
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,8 @@ LITELLM_DOCUMENTATION_URL = "https://docs.litellm.ai/docs/completion/input"
 LITELLM_MAIN_SOURCE = "litellm/main.py"
 LITELLM_MAIN_SOURCE_SHA256 = "41836055172c66154795feb7637d05cd5a1669590a12a60ecb4f5e1a95b2ed06"
 SUPPORTED_PROVIDERS = frozenset({"openai", "anthropic", "openrouter", "litellm", "custom"})
+# Used when provider is anthropic and no model is given. Anthropic retired claude-3-5-sonnet-20241022 on 2025-10-28.
+ANTHROPIC_DEFAULT_MODEL = "claude-sonnet-5-6"
 
 
 class LiteLLMNode(BaseNode):
@@ -68,9 +71,13 @@ def _parse_json_object(value: Any, field_name: str) -> dict[str, Any]:
 
 
 def _llm_config_from_kwargs(kwargs: dict[str, Any]) -> LLMConfig:
+    provider = str(kwargs.get("provider") or os.environ.get("BIONODULO_LLM_PROVIDER") or "openai").strip().lower()
+    model = kwargs.get("model")
+    if provider == "anthropic" and not str(model or "").strip():
+        model = ANTHROPIC_DEFAULT_MODEL
     config = resolve_llm_config(
         provider=kwargs.get("provider"),
-        model=kwargs.get("model"),
+        model=model,
         api_key=kwargs.get("api_key"),
         api_base=kwargs.get("api_base"),
         temperature=kwargs.get("temperature"),
@@ -166,6 +173,7 @@ def require_artifacts(*paths: Path) -> None:
 
 
 __all__ = [
+    "ANTHROPIC_DEFAULT_MODEL",
     "LITELLM_DOCUMENTATION_URL",
     "LITELLM_MAIN_SOURCE",
     "LITELLM_MAIN_SOURCE_SHA256",
