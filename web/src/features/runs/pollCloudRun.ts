@@ -21,6 +21,7 @@ import { CLOUD_RUN_POLL_HIDDEN_MS, CLOUD_RUN_POLL_VISIBLE_MS, startVisibilityAwa
 import { createRunLedger, settleOpenSteps } from '../cloudRuns/cloudRunEvents';
 import { runFeedback } from '../runFeedback/runFeedback';
 import { handleRunEvent } from './bindRunEvents';
+import { takeExecutedWorkflow } from './previewRecords';
 import { isOwnRunId } from './runOwnership';
 import '../../i18n/locales/en-surfaces/console';
 
@@ -458,8 +459,12 @@ export function createCloudRunPoller({
           if (graphOutput && teamId) {
             try {
               const graphBytes = await getCloudOutputPreview(runId, graphOutput.key, new AbortController().signal, teamId);
-              const graph = parseCloudPreviewGraph(JSON.parse(await graphBytes.text()));
-              if (generation === cloudRunPollGeneration.current && graph) updateRun(runId, { cloud_preview_graph: graph });
+              const executed: unknown = JSON.parse(await graphBytes.text());
+              const graph = parseCloudPreviewGraph(executed);
+              if (generation === cloudRunPollGeneration.current && graph) {
+                updateRun(runId, { cloud_preview_graph: graph });
+                void takeExecutedWorkflow(runId, executed);
+              }
             } catch { /* producer outputs remain available without a sink map */ }
           }
         } catch (error) {

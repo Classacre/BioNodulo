@@ -28,6 +28,8 @@ export interface NodePreviewRef {
   runId: string;
   nodeId: string;
   path: string;
+  /** Every picture the step left, where it left several; `path` is one of them. */
+  pictures?: readonly string[];
   /** How often the step took its preview back in this run, once it did. */
   retry?: number;
 }
@@ -44,7 +46,8 @@ export function previewUrl({ runId, nodeId, path, retry }: NodePreviewRef): stri
 /** Whether two previews are the same file of the same attempt. */
 export function samePreview(a: NodePreviewRef | undefined, b: NodePreviewRef | undefined): boolean {
   return a === b || (!!a && !!b
-    && a.runId === b.runId && a.nodeId === b.nodeId && a.path === b.path && a.retry === b.retry);
+    && a.runId === b.runId && a.nodeId === b.nodeId && a.path === b.path && a.retry === b.retry
+    && String(a.pictures) === String(b.pictures));
 }
 
 function runTime(run: RunRecord): number {
@@ -57,7 +60,8 @@ function runTime(run: RunRecord): number {
  * The preview to show for each node comes only from that node's latest run (by
  * end/start time). A newer running or failed attempt suppresses an older
  * preview: showing prior output as though the current attempt produced it is
- * misleading, especially for validation/evidence nodes.
+ * misleading, especially for validation/evidence nodes. A picture comes before
+ * anything else the step made, a table or a report, and of several the first.
  */
 export function deriveLatestPreviews(runs: RunRecord[]): Record<string, NodePreviewRef> {
   const sorted = [...runs].sort((a, b) => runTime(b) - runTime(a));
@@ -73,9 +77,10 @@ export function deriveLatestPreviews(runs: RunRecord[]): Record<string, NodePrev
     for (const nodeId of participatingNodes) {
       if (seen.has(nodeId)) continue;
       seen.add(nodeId);
-      const path = previews[nodeId];
+      const pictures = run.pictures?.[nodeId] ?? [];
+      const path = pictures[0] ?? previews[nodeId];
       const retry = run.preview_retries?.[nodeId];
-      if (path) out[nodeId] = { runId: run.run_id, nodeId, path, ...(retry && { retry }) };
+      if (path) out[nodeId] = { runId: run.run_id, nodeId, path, ...(pictures.length > 1 && { pictures }), ...(retry && { retry }) };
     }
   }
   return out;

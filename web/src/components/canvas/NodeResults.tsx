@@ -1,7 +1,8 @@
 // What the last run left on a step: values and files, and a preview of one (a
-// picture, the first rows or lines, a chip). Both read the runs themselves, so
-// the memoized node does not re-render when run history changes; the node
-// auto-sizes to fit, and the steps below make room (hooks/useResultRoom).
+// picture, the first rows or lines, a chip), and the eye in its header that
+// lists them. All read the runs themselves, so the memoized node does not
+// re-render when run history changes; the node auto-sizes to fit, and the steps
+// below make room (hooks/useResultRoom).
 // Not needed before a workflow has run, so BioNode loads it with the first run.
 import { useLayoutEffect, useRef } from 'react';
 import { useAtomValue } from 'jotai';
@@ -9,6 +10,8 @@ import NodeRunResult from '../../features/runFeedback/NodeRunResult';
 import { resultsWorkflowIdAtom, watchResultSize } from '../../features/runFeedback/measureResults';
 import { resultSizeKey } from '../../features/runFeedback/resultSizes';
 import NodePreview from './NodePreview';
+
+export { default as NodeResultMenu } from './NodeResultMenu';
 
 export default function NodeResults({ viewId, nodeId }: { viewId: string; nodeId: string }) {
   const ref = useRef<HTMLDivElement>(null);

@@ -57,7 +57,11 @@ const alone: Row = { run_id: 'r2', plan: ['other'], at: 200, sent: workflow('blu
 let records: Answers;
 const recordOf = (row: Row) => ({
   ...listed(row), workflow: row.sent,
-  result: { node_results: Object.fromEntries(row.plan.map(node => [node, { status: 'completed', outputs: { value: row.run_id } }])) },
+  result: {
+    node_results: Object.fromEntries(row.plan.map(node => [node, { status: 'completed', outputs: { value: row.run_id } }])),
+    // The list of runs names one file for each step, the record all of them.
+    previews: row.plan.flatMap(node_id => ['first', node_id].map(name => ({ node_id, path: `/runs/${row.run_id}/${name}.png` }))),
+  },
 });
 type Answers = Record<string, () => Promise<unknown>>;
 const show = (shown: Workflow | null) => store.set(canvasRunScopeAtom, { workflow: shown, editorMode: false, cloudSources: new Map() });
@@ -200,11 +204,12 @@ describe('the records the previews need', () => {
     expect(outdated()).toEqual(['plot']);
   });
 
-  it('give the fingerprints and nothing else, until the canvas shows the run itself', async () => {
+  it('give the fingerprints and the pictures and nothing else, until the canvas shows the run itself', async () => {
     load([all, alone], workflow('blue'));
     const before = run('r1');
     await settle();
-    expect(run('r1')).toEqual({ ...before, ...made });
+    const pictures = Object.fromEntries(all.plan.map(node => [node, ['/runs/r1/first.png', `/runs/r1/${node}.png`]]));
+    expect(run('r1')).toEqual({ ...before, ...made, pictures });
     expect(run('r2').node_outputs).toEqual({ other: { value: 'r2' } });
     // The newer run is deleted from the list.
     setRuns(runs => runs.filter(item => item.run_id !== 'r2'));

@@ -24,6 +24,7 @@ import { nodeDownloadKey, nodeDownloadProgressAtom } from '../../state/runAtoms'
 import { runFeedback } from '../runFeedback/runFeedback';
 import { failureReason, subgraphPathOf } from '../runFeedback/runResults';
 import type { LogEntry, NodeStatus } from '../../types';
+import { previewKindForPath } from '../../utils/nodePreview';
 import { applySnapshot, isInSnapshot } from './runSnapshot';
 import { loadHistory } from './useRunQueueBootstrap';
 
@@ -245,7 +246,14 @@ export function handleRunEvent(message: unknown, { t, quiet = false }: RunEventD
       const path = String(payload.path || '');
       if (runId && nodeId && path) {
         const key = stepKey(payload);
-        updateRun(runId, { previews: { [key]: path }, preview_places: { [key]: String(payload.scoped_id || nodeId) } });
+        const place = String(payload.scoped_id || nodeId);
+        // The next pass of a loop shows its own pictures, not one more.
+        const run = getRuns().find(item => item.run_id === runId);
+        const pictures = run?.preview_places?.[key] === place ? run.pictures?.[key] ?? [] : [];
+        updateRun(runId, {
+          previews: { [key]: path }, preview_places: { [key]: place },
+          pictures: { [key]: previewKindForPath(path) === 'image' ? [...new Set([...pictures, path])] : pictures },
+        });
       }
       return;
     }

@@ -12,6 +12,7 @@ import { nodePreviewsAtom } from '../../state/nodePreviews';
 import { canvasRunAtom, getRuns, runsAtom, updateRun } from '../../state/runs';
 import type { RunRecord, Workflow } from '../../types';
 import { withReadableLinks } from '../../utils/workflowEdges';
+import { previewKindForPath } from '../../utils/nodePreview';
 import { workflowLinksHashes, workflowParamsHashes } from '../runFeedback/runResults';
 import { olderInputsKnown, withTodaysNames } from '../workflow/olderInputs';
 
@@ -54,8 +55,25 @@ export function fingerprints(
 }
 
 /**
+ * Every picture each step left, out of the previews a record lists. The list of
+ * runs names one file for each step, whichever came last. A step in a loop
+ * shows its latest pass, as while the run goes on.
+ */
+export function picturesByNode(entries: unknown): Record<string, string[]> {
+  const pictures: Record<string, string[]> = {};
+  const list = (entries as Array<{ node_id?: string; path?: string; scoped_id?: string }> | undefined) ?? [];
+  const latest = new Map(list.map(entry => [entry.node_id, entry.scoped_id]));
+  for (const { node_id: nodeId, path, scoped_id: place } of list) {
+    if (!nodeId || !path || place !== latest.get(nodeId) || previewKindForPath(path) !== 'image') continue;
+    const known = pictures[nodeId] ??= [];
+    if (!known.includes(path)) known.push(path);
+  }
+  return pictures;
+}
+
+/**
  * Runs whose record was asked for, once each: what the engine stored of a run
- * does not change. For its previews only the fingerprints are taken; the run
+ * does not change. For its previews only the fingerprints and the pictures are taken; the run
  * on the canvas is read as a whole, also when its fingerprints are here.
  */
 export const askedRecords = new Map<string, 'fingerprints' | 'whole'>();
@@ -63,10 +81,10 @@ export const askedRecords = new Map<string, 'fingerprints' | 'whole'>();
 /** Those of them whose record did not come, or came too late to be taken as a whole. */
 export const missingRecords = new Set<string>();
 
-/** Runs of which only the fingerprints were taken: what else their record holds is still to be read when the canvas shows them. */
+/** Runs of which only the fingerprints and pictures were taken: what else their record holds is still to be read when the canvas shows them. */
 export const onlyFingerprints = new Set<string>();
 
-/** Takes from a run's record what it was made with, and nothing else. */
+/** Takes from a run's record what it was made with and the pictures it left, and nothing else. */
 export async function takeFingerprints(runId: string, data: Stored): Promise<void> {
   // An open tab holds a value under the name its input has today, once the catalogue is there.
   await olderInputsKnown;
@@ -75,7 +93,20 @@ export async function takeFingerprints(runId: string, data: Stored): Promise<voi
   const run = getRuns().find(item => item.run_id === runId);
   if (!run || run.node_params_hash || !found.node_params_hash) return;
   onlyFingerprints.add(runId);
-  updateRun(runId, found);
+  updateRun(runId, { ...found, pictures: picturesByNode((data.result as Stored | null | undefined)?.previews) });
+}
+
+/**
+ * The same for a cloud run of before this page was loaded: `executed` is the
+ * workflow as it stands among the run's results. The website's list of runs
+ * does not say what they were made with.
+ */
+export async function takeExecutedWorkflow(runId: string, executed: unknown): Promise<void> {
+  await olderInputsKnown;
+  const found = fingerprints({ workflow: executed }, withTodaysNames);
+  const run = getRuns().find(item => item.run_id === runId);
+  if (!run || run.node_params_hash || !found.node_params_hash) return;
+  updateRun(runId, { ...found, hashes_from_results: true });
 }
 
 async function readFingerprints(runId: string): Promise<void> {
