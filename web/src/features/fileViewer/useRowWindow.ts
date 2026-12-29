@@ -2,6 +2,7 @@
 // height of its rows until it was drawn once and measured: with wrapped lines
 // nobody knows how high a row is before the browser has laid it out.
 import { useCallback, useLayoutEffect, useMemo, useReducer, useRef, useState, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 
 const BLOCK_ROWS = 32;
 /** Pixels drawn above and below what is in sight. */
@@ -50,7 +51,7 @@ export function useRowWindow(count: number, rowHeight: number, wrapped: boolean,
   const latest = useRef({ offsets: offsets.at, known });
   useLayoutEffect(() => { latest.current = { offsets: offsets.at, known }; }, [offsets, known]);
 
-  const onScroll = useCallback(() => {
+  const look = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
     const next = {
@@ -60,14 +61,18 @@ export function useRowWindow(count: number, rowHeight: number, wrapped: boolean,
     setPlace(old => (old.top === next.top && old.left === next.left && old.height === next.height && old.width === next.width ? old : next));
   }, []);
 
+  // Drawn before the browser paints: after a jump, as when the bar is dragged,
+  // the area would else be empty for a moment.
+  const onScroll = useCallback(() => flushSync(look), [look]);
+
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return undefined;
-    onScroll();
-    const observer = new ResizeObserver(onScroll);
+    look();
+    const observer = new ResizeObserver(look);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [onScroll]);
+  }, [look]);
 
   const sizes = useRef<ResizeObserver | null>(null);
   useLayoutEffect(() => () => { sizes.current?.disconnect(); sizes.current = null; }, []);
@@ -102,9 +107,9 @@ export function useRowWindow(count: number, rowHeight: number, wrapped: boolean,
     const top = (latest.current.offsets[block] ?? 0) + (row - block * BLOCK_ROWS) * rowHeight;
     const inSight = top >= element.scrollTop && top + rowHeight * 3 <= element.scrollTop + element.clientHeight;
     if (!inSight) element.scrollTop = Math.max(0, top - element.clientHeight / 2);
-    onScroll();
+    look();
     setWanted({ row });
-  }, [rowHeight, onScroll]);
+  }, [rowHeight, look]);
   // Once the row is drawn its real place is known, and that of the hit in it.
   useLayoutEffect(() => {
     if (!wanted) return;

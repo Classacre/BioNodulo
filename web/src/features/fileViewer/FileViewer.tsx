@@ -94,8 +94,15 @@ export default function FileViewer({ name, text, cut = false }: FileViewerProps)
     area?.addEventListener('keydown', onKey);
     return () => area?.removeEventListener('keydown', onKey);
   }, []);
-  // The keys scroll at once: the view has the focus, not the first button of the window.
-  useEffect(() => { rootRef.current?.querySelector<HTMLElement>('[data-view] > [tabindex="0"]')?.focus({ preventScroll: true }); }, []);
+  // The keys scroll at once: the view has the focus, not the first button of
+  // the window. Nobody went there with the keyboard, so it has no ring yet.
+  useEffect(() => {
+    const view = rootRef.current?.querySelector<HTMLElement>('[data-view] > [tabindex="0"]');
+    if (!view) return;
+    view.dataset.quiet = '';
+    view.addEventListener('blur', () => { delete view.dataset.quiet; }, { once: true });
+    view.focus({ preventScroll: true });
+  }, []);
 
   const onSearchKey = (event: KeyboardEvent) => {
     if (event.key !== 'Enter') return;

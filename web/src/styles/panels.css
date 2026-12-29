@@ -609,7 +609,9 @@
 .ai-markdown .md-list .md-list { margin: 2px 0 2px 14px; }
 
 /* What a Markdown text has the same in an answer of the assistant and in the file viewer. */
-.md-task { list-style: none; }
+ul.md-list { list-style: disc; }
+ol.md-list { list-style: decimal; }
+.md-list > .md-task { list-style: none; }
 .md-task > input { margin: 0 4px 0 -18px; vertical-align: -2px; }
 .md-quote { margin: 6px 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid var(--border-2); color: var(--text-2); }
 .md-rule { margin: 12px 0; border: 0; border-top: 1px solid var(--border-2); }

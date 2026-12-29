@@ -40,11 +40,11 @@ export default function TableView({ name, table, wrap, finding }: TableViewProps
   const lefts = useMemo(() => {
     const next = [0];
     looks.forEach(({ letters }, column) => {
-      const usual = Math.min(WIDTH.most, Math.max(WIDTH.first, Math.ceil(letters * LETTER_WIDTH) + 34));
+      const usual = Math.min(WIDTH.most, Math.max(WIDTH.first, Math.ceil(Math.max(letters, table.header[column]?.trim() ? 0 : 9) * LETTER_WIDTH) + 34));
       next.push(next[column] + (wider.get(column) ?? usual));
     });
     return next;
-  }, [looks, wider]);
+  }, [looks, wider, table]);
   const widthOf = (column: number) => lefts[column + 1] - lefts[column];
 
   const { scroller, onScroll, total, blocks, blockRef, reveal, left, width } = useRowWindow(rows, ROW_HEIGHT, wrap, `${changedWidths(wider)} ${sorting?.column} ${sorting?.descending}`);

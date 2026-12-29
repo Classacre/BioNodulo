@@ -170,12 +170,20 @@ The order of the links into one input counts, because a gathering input takes it
 run uses counts, at every level, not where its steps stand, their size, name or colour (`usedParams`).
 
 **Results open** through `useOpenResult` (`features/runFeedback/openResult.ts`), on a step, in the inspector and in a run's list of files: a picture
-in the lightbox, anything else in one window (`HtmlPreviewModal`). It shows a report as the page it is, a table as a table and other text as
-text, from the first 512 KB, and says in a sentence what it cannot show. On a step the editor draws the first rows or lines itself. For Table Preview,
+in the lightbox, anything else in one window (`HtmlPreviewModal`). It shows a report as the page it is and any other text in the file viewer,
+from the first 32 MB, and says in a sentence what it cannot show. A file of the workspace opens there too, from the Files panel. On a step the editor draws the first rows or lines itself. For Table Preview,
 Text Preview and the page the engine makes of any other file it takes them out of that page (`readHeadPage` in `utils/fileHead.ts`);
 `tests/fixtures/head_pages.json` holds both sides together.
 What a step shows of a run (`components/canvas/NodeResults.tsx`) loads with the first run of a workflow on screen, not at the start.
 The eye in the header of a step (`components/canvas/NodeResultMenu.tsx`) lists what its last run left, a picture first, on this computer and in the cloud alike.
+
+**The file viewer** (`features/fileViewer`) gets a name and a text and knows nothing of where they come from. It stands in the two windows for files,
+`HtmlPreviewModal` and, for the cloud, `CloudOutputPreviewModal`, which read the file and keep the rules for rights and size; do not add a third window.
+The ending of the name decides the form (`viewerKind.ts`): a table, JSON, a Markdown page or text, each also as raw text. A table and JSON are kept as places in the text
+(`table.ts`, `json.ts`), never as parsed values, so a number keeps its digits and a row its quotes, and `useRowWindow.ts` draws only what is in sight.
+`utils/markdown.ts` renders Markdown for the viewer and for the assistant: it escapes the whole text first and loads no picture.
+A result of a cloud run is read through the website's checked preview. An upload has no such way: the hosted editor reads it from the address in the list
+of files, and in the desktop app the backend does (`POST /api/workspace/cloud-read`), because the storage lets only the website's own pages read.
 
 **Pictures on a step** come before a table or a report it made, in one frame of a fixed height (`components/canvas/NodePreview.tsx`), so that nothing
 moves when one arrives. A run names one file for each step in `previews` and every picture in `pictures`; a step in a loop has those of its latest
