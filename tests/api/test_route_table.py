@@ -134,6 +134,7 @@ POST /api/workspace/cloud-upload-directory cloud_upload_directory
 POST /api/workspace/upload upload_file
 PUT /api/collab/versions/{version_id} rename_version HTTPBearer,get_token_from_header_or_query
 PUT /api/workflow_versions/{version_id} rename_workflow_version _require_execute
+PUT /api/workspace/file write_file
 WEBSOCKET /ws websocket_endpoint
 WEBSOCKET /ws/collab/{workflow_id} yjs_websocket
 """

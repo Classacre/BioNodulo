@@ -1,4 +1,4 @@
-"""The workspace on this computer: listing it, reading and downloading its files, and uploading into it."""
+"""The workspace on this computer: listing it, reading, downloading and saving its files, and uploading into it."""
 
 from __future__ import annotations
 
@@ -15,7 +15,9 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 from bionodulo.api.deps import State
+from bionodulo.api.services.workspace_write import saving_in, write_edited_file
 from bionodulo.core.config import Settings
+from bionodulo.core.editable_files import MAX_EDITED_BYTES
 from bionodulo.core.paths import TEMPLATES_DIR, app_file_check, ensure_within, is_sensitive_workspace_path
 
 router = APIRouter()
@@ -76,12 +78,15 @@ async def list_workspace_files(state: State, path: str = "") -> dict[str, Any]:
 
     try:
         entries = await asyncio.to_thread(_list_directory, target, settings.project_root, settings)
+        saving = await asyncio.to_thread(saving_in, target, settings)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=f"Permission denied: '{path}'") from exc
 
     return {
         "path": str(target.relative_to(settings.project_root)),
         "absolute": str(target),
+        # How a file of this folder can be saved once it was edited: "here", "copy" or "no".
+        "saving": saving,
         "entries": entries,
     }
 
@@ -170,6 +175,27 @@ async def read_file(state: State, path: str) -> Any:
         except json.JSONDecodeError:
             return PlainTextResponse(content)
     return PlainTextResponse(content)
+
+
+@router.put("/workspace/file")
+async def write_file(
+    state: State,
+    path: str = Form(...),
+    file: UploadFile = File(...),
+    opened: UploadFile | None = File(None),
+) -> dict[str, Any]:
+    """Save a text file that was edited in the app, at most 5 MB.
+
+    With ``opened``, the content the person began with, the file at ``path`` is
+    replaced: 409 when it holds anything else by now, 404 when it is gone.
+    Without it a new file is made, under another name where this one is taken;
+    the answer says where. See ``services/workspace_write.py`` for what is refused.
+    """
+    # One byte more than allowed tells that there is more, and no more of it is held.
+    data = await file.read(MAX_EDITED_BYTES + 1)
+    before = None if opened is None else await opened.read(MAX_EDITED_BYTES + 1)
+    written = await asyncio.to_thread(write_edited_file, path, data, before, state.settings)
+    return {"path": written.relative_to(state.settings.project_root.resolve()).as_posix(), "size": len(data)}
 
 
 @router.head("/workspace/download", include_in_schema=False)

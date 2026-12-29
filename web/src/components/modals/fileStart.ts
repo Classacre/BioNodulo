@@ -2,6 +2,7 @@
 // the browser's memory, so only a part of it is asked for.
 
 import { ApiError, apiRequest } from '../../api/client';
+import { MAX_EDITED_BYTES } from '../../features/fileEditor/editable';
 import { logError } from '../../state/logging';
 
 /** How much of a file is read: a table of some hundred thousand rows. The engine sends no more of a cloud file (CLOUD_READ_MAX_BYTES). */
@@ -10,24 +11,27 @@ export const FILE_START_BYTES = 32 * 1024 * 1024;
 const SNIFFED_BYTES = 8192;
 
 export type FileStart =
-  /** `cut`: the file goes on after `text`. */
-  | { kind: 'text'; text: string; cut: boolean }
+  /** `cut`: the file goes on after `text`. `bytes`: the file itself, where it is small enough to be edited. */
+  | { kind: 'text'; text: string; cut: boolean; bytes?: Uint8Array<ArrayBuffer> }
   | { kind: 'empty' | 'binary' | 'folder' | 'gone' | 'refused' | 'failed' };
 
 /** What Excel saves as "Unicode text". */
 const isUtf16 = (bytes: Uint8Array) => bytes[0] === 0xff && bytes[1] === 0xfe;
 
-/** The bytes as text, null when they are none. `cut`: they can break off inside a character. */
-export function decodeText(bytes: Uint8Array, cut: boolean): string | null {
-  if (isUtf16(bytes)) return new TextDecoder('utf-16le').decode(bytes);
+export type Charset = 'utf-8' | 'utf-16le' | 'windows-1252';
+
+/** The bytes as text without a byte order mark, null when they are none. `cut`: they can break off inside a character. */
+export function decodeText(bytes: Uint8Array, cut: boolean): { text: string; charset: Charset } | null {
+  const read = (charset: Charset, options?: TextDecoderOptions) => ({ charset, text: new TextDecoder(charset, options).decode(bytes, { stream: cut && charset === 'utf-8' }) });
+  if (isUtf16(bytes)) return read('utf-16le');
   if (bytes.includes(0)) return null;
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: cut });
+    return read('utf-8', { fatal: true });
   } catch {
     // Spreadsheets on Windows still write tables in its older code page. A
     // packed or binary file has control characters that no text has.
     const controls = bytes.some(byte => byte < 32 && (byte < 9 || byte > 13));
-    return controls ? null : new TextDecoder('windows-1252').decode(bytes);
+    return controls ? null : read('windows-1252');
   }
 }
 
@@ -62,15 +66,17 @@ export async function firstBytes(response: Response, whole = false): Promise<{ b
   return { bytes, cut };
 }
 
-export function startOf({ bytes, cut }: { bytes: Uint8Array; cut: boolean }): FileStart {
+export function startOf({ bytes, cut }: { bytes: Uint8Array<ArrayBuffer>; cut: boolean }): FileStart {
   if (bytes.length === 0) return { kind: 'empty' };
-  const text = decodeText(bytes, cut);
-  return text === null ? { kind: 'binary' } : { kind: 'text', text, cut };
+  const read = decodeText(bytes, cut);
+  return read ? { kind: 'text', text: read.text, cut, ...(!cut && bytes.length <= MAX_EDITED_BYTES && { bytes }) } : { kind: 'binary' };
 }
 
 export async function readFileStart(src: string, signal: AbortSignal): Promise<FileStart> {
   try {
-    return startOf(await firstBytes(await apiRequest(src, { headers: { Range: `bytes=0-${FILE_START_BYTES - 1}` }, signal })));
+    // Not through the browser's store: of a file that became longer since, it
+    // hands out only as much as the older one had.
+    return startOf(await firstBytes(await apiRequest(src, { headers: { Range: `bytes=0-${FILE_START_BYTES - 1}` }, signal, cache: 'no-store' })));
   } catch (error) {
     const status = error instanceof ApiError ? error.status : 0;
     // An empty file has no byte to give a part of.

@@ -110,10 +110,10 @@ describe('the window that shows a result', () => {
   });
 
   it('reads the texts that spreadsheets on Windows write', () => {
-    expect(decodeText(new Uint8Array([74, 111, 115, 0xe9]), false)).toBe('José');
-    expect(decodeText(new Uint8Array([0xff, 0xfe, 65, 0, 9, 0]), false)).toBe('A\t');
+    expect(decodeText(new Uint8Array([74, 111, 115, 0xe9]), false)?.text).toBe('José');
+    expect(decodeText(new Uint8Array([0xff, 0xfe, 65, 0, 9, 0]), false)?.text).toBe('A\t');
     // A part can break off inside a character; a whole file cannot.
-    expect(decodeText(new Uint8Array([65, 0xc3]), true)).toBe('A');
+    expect(decodeText(new Uint8Array([65, 0xc3]), true)?.text).toBe('A');
     expect(decodeText(new Uint8Array([31, 139, 8, 7]), false)).toBeNull();
   });
 });

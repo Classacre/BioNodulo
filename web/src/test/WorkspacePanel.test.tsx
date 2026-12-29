@@ -8,6 +8,7 @@ import { cloudInviteSessionAtom } from '../auth/inviteSession';
 import HtmlPreviewModal from '../components/modals/HtmlPreviewModal';
 import { cloudPreviewSelectionAtom } from '../state/cloudPreview';
 import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
+import { fileSaved } from '../features/fileEditor/savedFiles';
 import { htmlPreviewStateAtom, lightboxImagesAtom, lightboxOpenAtom } from '../state/lightboxAtoms';
 
 const runtimeMock = vi.hoisted(() => ({ current: undefined as unknown }));
@@ -332,6 +333,28 @@ describe('WorkspacePanel', () => {
     expect(within(dialog).queryByRole('button', { name: 'Open' })).toBeNull();
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('hands on how the engine lets a file of the folder be saved, and lists a file that was saved', async () => {
+    const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+    const usual = fetchSpy.getMockImplementation()!;
+    let answer: Record<string, unknown> = {};
+    const names = ['notes.txt'];
+    fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => (String(input).includes('/api/workspace/files')
+      ? Response.json({ path: 'runs', entries: names.map(name => ({ name, path: `runs/${name}`, type: 'file', size: 1 })), ...answer }) : usual(input, init)));
+    render(<WorkspacePanel onClose={() => undefined} />);
+    // An engine that says nothing, or no, gets no Edit.
+    for (const saving of [undefined, 'no', 'here', 'copy']) {
+      answer = { saving };
+      fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }));
+      await waitFor(() => {
+        fireEvent.doubleClick(screen.getByText('notes.txt'));
+        expect(getDefaultStore().get(htmlPreviewStateAtom)?.own).toEqual(saving === 'here' || saving === 'copy' ? { saving } : {});
+      });
+    }
+    names.push('notes-edited.txt');
+    act(() => fileSaved('workspace'));
+    expect(await screen.findByText('notes-edited.txt')).toBeInTheDocument();
   });
 
   it('takes a workflow from the window to the canvas, and says so when the file is none', async () => {

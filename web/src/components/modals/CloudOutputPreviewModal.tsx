@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { call } from '../../api/website';
@@ -8,7 +8,9 @@ import { cloudPreviewSelectionAtom, type CloudPreviewSelection } from '../../sta
 import { useCloudFilesOwner } from '../../features/cloudRuns/cloudFilesOwner';
 import { downloadCloudFile, readCloudFile } from '../../features/cloudRuns/readCloudFile';
 import { cloudPreviewScopeAtom, readCloudOutput } from '../../features/cloudRuns/readCloudOutput';
-import FileViewer from '../../features/fileViewer/FileViewer';
+import EditableFile from '../../features/fileEditor/EditableFile';
+import { cloudTarget } from '../../features/fileEditor/targets';
+import { useLeave } from '../../features/fileEditor/useLeave';
 import { CLOUD_PREVIEW_MAX_BYTES, cloudHtmlPreviewFallback, cloudPreviewKind, sandboxedCloudHtml } from '../../utils/cloudPreview';
 import { openVerifiedCloudDownload } from '../../utils/cloudOutputDownload';
 import { useOwnershipEpoch } from '../../state/ownership';
@@ -19,7 +21,10 @@ import type { RunOutputs } from '@bionodulo/contract';
 import '../../i18n/locales/en-surfaces/cloudPreview';
 import '../../styles/ux/file-preview.css';
 
-interface Loaded { selection: CloudPreviewSelection; url?: string; page?: string; text?: string; cut?: boolean; error?: string }
+interface Loaded { selection: CloudPreviewSelection; url?: string; page?: string; text?: string; cut?: boolean; bytes?: Uint8Array<ArrayBuffer>; error?: string }
+
+/** A file of the cloud is never changed, so what the window shows stays true. */
+const ignored = () => undefined;
 
 /**
  * The window that shows a file of the cloud: a result of a run, read through
@@ -89,11 +94,13 @@ export default function CloudOutputPreviewModal() {
         show(fallback ? { error: fallback } : { page });
       } else {
         const start = startOf({ bytes: new Uint8Array(await blob.arrayBuffer()), cut });
-        show(start.kind === 'text' ? { text: start.text, cut } : { error: t(start.kind === 'empty' ? 'cloudPreview.empty' : 'cloudPreview.notText') });
+        show(start.kind === 'text' ? { text: start.text, cut, bytes: start.bytes } : { error: t(start.kind === 'empty' ? 'cloudPreview.empty' : 'cloudPreview.notText') });
       }
     }).catch(error => show({ error: error instanceof Error ? error.message : t('cloudPreview.previewFailed') }));
     return () => { cancelled = true; controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [active, selection, setSelection, t, teamId, hosted]);
+
+  const { leave, close } = useLeave(useCallback(() => setSelection(null), [setSelection]));
 
   if (!active || !selection || !shown) return null;
   const content = loaded?.selection === selection ? loaded : null;
@@ -122,16 +129,23 @@ export default function CloudOutputPreviewModal() {
         <iframe className="file-preview-page" title={shown.name} sandbox="" referrerPolicy="no-referrer" srcDoc={sandboxedCloudHtml(content.page)} />
       </>
     );
-  } else contents = <FileViewer key={shown.key} name={shown.name} text={content.text ?? ''} cut={content.cut} />;
+  } else {
+    contents = (
+      <EditableFile
+        key={shown.key} name={shown.name} text={content.text ?? ''} cut={content.cut} bytes={content.bytes} target={allowed ? cloudTarget : null} leave={leave}
+        onSaved={ignored}
+      />
+    );
+  }
   return (
-    <FullscreenOverlay label={selection.file ? t('cloudPreview.fileLabel', { name: shown.name }) : t('cloudPreview.dialogLabel')} onClose={() => setSelection(null)}>
+    <FullscreenOverlay label={selection.file ? t('cloudPreview.fileLabel', { name: shown.name }) : t('cloudPreview.dialogLabel')} onClose={close}>
       <section className="file-preview">
         <header className="file-preview-bar">
           <Icon name="file" size={14} />
           <strong title={shown.name}>{shown.name}</strong>
           {runId && <span className="file-preview-run">{t('cloudPreview.runLabel', { id: runId.slice(0, 8) })}</span>}
           <button className="btn btn-sm btn-ghost" onClick={() => { void download(); }}><Icon name="download" size={14} /> {t('cloudPreview.download')}</button>
-          <button className="btn btn-icon btn-sm" title={t('cloudPreview.close')} aria-label={t('cloudPreview.closeLabel')} onClick={() => setSelection(null)}><Icon name="close" size={14} /></button>
+          <button className="btn btn-icon btn-sm" title={t('cloudPreview.close')} aria-label={t('cloudPreview.closeLabel')} onClick={close}><Icon name="close" size={14} /></button>
         </header>
         {downloadError?.selection === selection && <p role="alert" className="file-preview-notice">{downloadError.message}</p>}
         {contents}

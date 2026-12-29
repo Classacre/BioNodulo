@@ -490,21 +490,24 @@ above, and never touched.
 
 ### Leaving the app
 
-Every way out runs the same steps (`leaving.rs`): ask when a workflow runs on
-this computer, let the editor save (at most about 1.3 s), close the windows,
-stop the backend and its tools, end.
+Every way out runs the same steps (`leaving.rs`): ask when changes of a file are
+not saved or a workflow runs on this computer, let the editor save (at most about
+1.3 s), close the windows, stop the backend and its tools, end.
 
 - **Asked** are the close button and, on macOS, Quit in the menu and the Dock and
   Cmd+Q. The shell asks the backend for its queue (`GET /api/queue`, at most 3 s).
   When a run is running or waiting, a native dialog says what is lost and what is
   kept, in the words of the question before an update; "Keep open" changes
   nothing. When nothing runs, or the backend does not answer, there is no
-  question. Runs on the cloud are not in that queue and go on.
+  question. Runs on the cloud are not in that queue and go on. Before that the shell
+  asks the page whether a file is edited and not saved, and if so the person: "Keep
+  editing" changes nothing.
 - **Not asked** is the end of the session (log out, restart, shut down) or a
   SIGTERM or SIGINT: the system does not wait for a person, and a question that
   is open at that moment is passed over. On Windows the app hears of it only when
   the session is ending, and gives the editor 0.3 s to send what it holds.
-- An update asks its own question and stops the backend itself.
+- An update asks its own question and stops the backend itself. After the download it
+  asks about a file that is not saved too, and installs nothing while that is kept.
 
 Windows opened beside the main one (a report, a picture) close with it. A start
 of the app, or a link, that arrives while the app is on its way out opens it

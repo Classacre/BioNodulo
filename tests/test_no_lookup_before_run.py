@@ -166,6 +166,11 @@ def _gets(path: str) -> Door:
     return lambda client, form: client.get(path, params={"path": form})
 
 
+def _saves(opened: bytes | None) -> Door:
+    files = {"file": ("file", b"x"), **({"opened": ("opened", opened)} if opened is not None else {})}
+    return lambda client, form: client.put("/api/workspace/file", data={"path": form + ".csv"}, files=files)
+
+
 def _exports(kind: str, workflow: Callable[[str], dict[str, Any]]) -> Door:
     return _posts("/api/workflow/export", lambda form: {"workflow": workflow(form), "format": kind, "name": "x"})
 
@@ -197,6 +202,8 @@ DOORS: dict[str, Door] = {
     "workspace files": _gets("/api/workspace/files"),
     "workspace file": _gets("/api/workspace/file"),
     "workspace download": _gets("/api/workspace/download"),
+    "save a new file": _saves(opened=None),
+    "save a file": _saves(opened=b"x"),
     "cloud folder": _posts("/api/workspace/cloud-directory-info", lambda form: {"path": form}),
     "template": lambda client, form: client.get("/api/workflow_templates/" + quote(form, safe="/")),
     "preview": _gets("/api/previews/r/n"),

@@ -1,12 +1,18 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import FileViewer from '../../features/fileViewer/FileViewer';
+import { isTunnelGuest } from '../../auth/identity';
+import EditableFile from '../../features/fileEditor/EditableFile';
+import { workspaceTarget } from '../../features/fileEditor/targets';
+import { useLeave } from '../../features/fileEditor/useLeave';
 import { copyText } from '../../features/runs/runDetail';
+import { getMcpRuntime } from '../../mcp/runtime';
+import { cloudConfigAtom } from '../../state/appAtoms';
 import { alertDialog } from '../../state/dialogs';
 import ShowInFolderButton from '../layout/runs/ShowInFolderButton';
 import Icon from '../ui/Icon';
 import { FullscreenOverlay } from '../ui/FullscreenOverlay';
-import { readFileStart, type FileStart } from './fileStart';
+import { readFileStart, startOf, type FileStart } from './fileStart';
 import type { HtmlPreviewState } from '../../state/lightboxAtoms';
 import '../../i18n/locales/en-surfaces/htmlPreview';
 import '../../i18n/locales/en-surfaces/workspace';
@@ -47,6 +53,13 @@ export default function HtmlPreviewModal({ src, filename, title = filename, path
   const asPage = isPage(filename) && !own;
   const asPdf = isPdf(filename) && !own;
   const [start, setStart] = useState<FileStart | null>(null);
+  const [editing, setEditing] = useState(false);
+  const { leave, close } = useLeave(onClose);
+  // The workspace belongs to whoever sits at this computer, not to a guest of a shared session.
+  const config = useAtomValue(cloudConfigAtom);
+  const writes = Boolean(path) && !config?.editorMode && !isTunnelGuest(config) && !getMcpRuntime();
+  const saving = own ? own.saving : 'copy';
+  const target = useMemo(() => (writes && saving ? workspaceTarget(path!, saving === 'copy' ? 'run' : undefined) : null), [writes, saving, path]);
 
   useEffect(() => {
     if (asPage || asPdf) return undefined;
@@ -90,7 +103,14 @@ export default function HtmlPreviewModal({ src, filename, title = filename, path
   else if (!start) contents = sentence(t('common.loading'));
   else {
     switch (start.kind) {
-      case 'text': contents = <FileViewer key={src} name={filename} text={start.text} cut={start.cut} />; break;
+      case 'text':
+        contents = (
+          <EditableFile
+            key={src} name={filename} text={start.text} cut={start.cut} bytes={start.bytes} target={target} leave={leave}
+            onSaved={bytes => setStart(startOf({ bytes, cut: false }))} onEditing={setEditing}
+          />
+        );
+        break;
       case 'empty': contents = sentence(t('htmlPreview.empty')); break;
       case 'folder': contents = sentence(t('htmlPreview.folder'), true); break;
       case 'binary': contents = sentence(t('htmlPreview.notText')); break;
@@ -102,12 +122,12 @@ export default function HtmlPreviewModal({ src, filename, title = filename, path
   }
 
   return (
-    <FullscreenOverlay label={title} onClose={onClose}>
+    <FullscreenOverlay label={title} onClose={close}>
       <div className="file-preview">
         <div className="file-preview-bar">
           <Icon name={start?.kind === 'folder' ? 'folder' : 'file'} size={14} />
           <strong title={path}>{title}</strong>
-          {own?.onImport && start?.kind === 'text' && !start.cut && (
+          {own?.onImport && !editing && start?.kind === 'text' && !start.cut && (
             <button className="btn btn-sm" onClick={() => { if (own.onImport!(start.text)) onClose(); else void alertDialog(t('workspace.invalidWorkflowJson')); }}>
               {t('workspace.loadAsWorkflow')}
             </button>
@@ -122,7 +142,7 @@ export default function HtmlPreviewModal({ src, filename, title = filename, path
               <Icon name="link" size={14} /> {t('common.open')}
             </button>
           )}
-          <button className="btn btn-icon btn-sm" onClick={onClose} title={t('htmlPreview.closeEsc')} aria-label={t('htmlPreview.closeEsc')}>
+          <button className="btn btn-icon btn-sm" onClick={close} title={t('htmlPreview.closeEsc')} aria-label={t('htmlPreview.closeEsc')}>
             <Icon name="close" size={14} />
           </button>
         </div>

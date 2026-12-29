@@ -150,3 +150,16 @@ def test_an_upload_is_written_off_the_loop(app_client: SimpleNamespace) -> None:
     assert body["size"] == len(payload)
     assert (app_client.workspace / body["path"]).read_bytes() == payload
     assert app_client.calls == {"_save_upload": [False]}
+
+
+def test_an_edited_file_is_written_off_the_loop(app_client: SimpleNamespace) -> None:
+    app_client.watch(workspace, "write_edited_file")
+    (app_client.workspace / "notes.txt").write_bytes(b"before\n")
+
+    response = app_client.http.put(
+        "/api/workspace/file", data={"path": "notes.txt"}, files={"file": ("f", b"after\n"), "opened": ("o", b"before\n")},
+    )
+
+    assert response.status_code == 200, response.text
+    assert (app_client.workspace / "notes.txt").read_bytes() == b"after\n"
+    assert app_client.calls == {"write_edited_file": [False]}

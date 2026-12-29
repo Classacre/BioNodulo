@@ -1,0 +1,5 @@
+{
+  "about": "The text files that can be edited in the file window, by the ending of their name, and the most bytes of one. tests/api/test_workspace_write.py and web/src/test/fileEditor.test.tsx hold both sides to it.",
+  "endings": ["bed", "csv", "fa", "faa", "fasta", "fna", "geojson", "gff", "gff3", "gtf", "json", "jsonl", "log", "markdown", "md", "ndjson", "py", "r", "tab", "tsv", "txt", "vcf", "yaml", "yml"],
+  "maxBytes": 5242880
+}

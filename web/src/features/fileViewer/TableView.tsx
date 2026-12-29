@@ -1,7 +1,7 @@
 // A table of a file: its header stays in sight, a click on a name sorts, the
 // edge of a name makes the column wider. Only the rows and columns in sight are
 // drawn. How it reads the file is in table.ts.
-import { useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { Fragment, useEffect, useId, useMemo, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../../components/ui/Icon';
 import { MAX_HITS, Marked, finder, type Finding } from './search';
@@ -19,18 +19,42 @@ const WIDTH = { least: 48, first: 70, most: 380, widest: 2000 };
 const COMMENTS_OPEN = 4;
 const COMMENTS_SHOWN = 500;
 
+/** A cell by its row in the file, from 0 below the header. */
+export interface Cell { row: number; column: number }
+
+/** What an editor adds. The table then keeps the order of the file, and the keys go to the table, not to a cell. */
+export interface CellEditing {
+  active: Cell | null;
+  /** Stands in the place of the active cell while it is edited. */
+  field: ReactNode;
+  onChoose: (cell: Cell) => void;
+  onOpen: (cell: Cell) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
+  gridRef: RefObject<HTMLDivElement | null>;
+}
+
 export interface TableViewProps {
   name: string;
   table: Table;
   wrap: boolean;
   finding: Finding;
+  editing?: CellEditing;
 }
 
-export default function TableView({ name, table, wrap, finding }: TableViewProps) {
+export default function TableView({ name, table, wrap, finding, editing }: TableViewProps) {
   const { t, i18n } = useTranslation();
   const { query, current, onHits } = finding;
   const [sorting, setSorting] = useState<Sorting | null>(null);
-  const looks = useMemo(() => lookAtColumns(table), [table]);
+  const [seen, setSeen] = useState(() => ({ table, looks: lookAtColumns(table) }));
+  let { looks } = seen;
+  if (seen.table !== table) {
+    const next = lookAtColumns(table);
+    // While a table is edited a column only becomes wider, or every edit moved the others about.
+    looks = editing && seen.table.columns === table.columns ? looks.map((look, column) => ({ ...look, letters: Math.max(look.letters, next[column].letters) })) : next;
+    setSeen({ table, looks });
+  }
+  const activeId = useId();
+  const active = editing?.active ?? null;
   const [wider, setWider] = useState<ReadonlyMap<number, number>>(new Map());
   const rows = Math.min(table.rows, MAX_TABLE_ROWS);
   const order = useMemo(() => (sorting ? sortRows(table, sorting) : null), [table, sorting]);
@@ -47,12 +71,14 @@ export default function TableView({ name, table, wrap, finding }: TableViewProps
   }, [looks, wider, table]);
   const widthOf = (column: number) => lefts[column + 1] - lefts[column];
 
-  const { scroller, onScroll, total, blocks, blockRef, reveal, left, width } = useRowWindow(rows, ROW_HEIGHT, wrap, `${changedWidths(wider)} ${sorting?.column} ${sorting?.descending}`);
+  const { scroller, onScroll, total, blocks, blockRef, reveal, left, width } = useRowWindow(rows, ROW_HEIGHT, wrap, `${changedWidths(wider)} ${sorting?.column} ${sorting?.descending}`, editing?.field ? active?.row : undefined);
   let first = 0;
   while (first < table.columns - 1 && lefts[first + 1] < left) first += 1;
   let last = first;
   while (last < table.columns && lefts[last] < left + width) last += 1;
   const columns = Array.from({ length: last - first }, (_, index) => first + index);
+  // The cell somebody types in stays there when it is scrolled out of sight.
+  const kept = editing?.field && active && (active.column < first || active.column >= last) ? active.column : -1;
   const numberWidth = `${String(table.rows).length + 3}ch`;
 
   const hits = useMemo(() => {
@@ -69,16 +95,19 @@ export default function TableView({ name, table, wrap, finding }: TableViewProps
   }, [query, table, order, rows]);
   useEffect(() => onHits(hits.length), [hits, onHits]);
   const hit = hits[current];
-  useEffect(() => {
-    if (!hit) return;
+  const bring = (row: number, column: number) => {
     const area = scroller.current;
-    if (area && (lefts[hit.column] < area.scrollLeft || lefts[hit.column + 1] > area.scrollLeft + area.clientWidth - 60)) {
-      area.scrollLeft = Math.max(0, lefts[hit.column] - 80);
+    if (area && (lefts[column] < area.scrollLeft || lefts[column + 1] > area.scrollLeft + area.clientWidth - 60)) {
+      area.scrollLeft = Math.max(0, lefts[column] - 80);
     }
-    reveal(hit.row);
-    // Only another hit moves the table, not a column that becomes wider.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hit, reveal]);
+    reveal(row);
+  };
+  // Only another hit moves the table, not a column that becomes wider, nor an
+  // edit after which the same cell is the hit.
+  /* eslint-disable react-hooks/exhaustive-deps */
+  useEffect(() => { if (hit) bring(hit.row, hit.column); }, [editing ? `${hit?.row} ${hit?.column} ${query}` : hit, reveal]);
+  useEffect(() => { if (active) bring(active.row, active.column); }, [active?.row, active?.column, reveal]);
+  /* eslint-enable react-hooks/exhaustive-deps */
 
   const resize = (column: number, to: number) => setWider(old => new Map(old).set(column, Math.min(WIDTH.widest, Math.max(WIDTH.least, Math.round(to)))));
   const startResize = (event: PointerEvent<HTMLElement>, column: number) => {
@@ -116,8 +145,9 @@ export default function TableView({ name, table, wrap, finding }: TableViewProps
         </details>
       )}
       <div
-        ref={scroller} className="file-table" data-wrap={wrap || undefined} role="table" aria-label={name} tabIndex={0} onScroll={onScroll}
-        aria-rowcount={table.rows + 1} aria-colcount={table.columns}
+        ref={element => { scroller.current = element; if (editing) editing.gridRef.current = element; }}
+        className="file-table" data-wrap={wrap || undefined} data-editing={editing ? '' : undefined} role={editing ? 'grid' : 'table'} aria-label={name} tabIndex={0} onScroll={onScroll}
+        aria-rowcount={table.rows + 1} aria-colcount={table.columns} aria-activedescendant={active ? activeId : undefined} onKeyDown={editing?.onKeyDown}
       >
         <div className="file-table-head" role="row" aria-rowindex={1} style={{ width: `calc(${numberWidth} + ${lefts[table.columns]}px)` }}>
           <span className="file-table-number" style={{ width: numberWidth }} aria-hidden="true" />
@@ -129,10 +159,12 @@ export default function TableView({ name, table, wrap, finding }: TableViewProps
                 key={column} className="file-table-name" role="columnheader" aria-sort={sorted} aria-colindex={column + 1}
                 data-numeric={looks[column].numeric || undefined} data-unnamed={!table.header[column]?.trim() || undefined} style={{ width: widthOf(column) }}
               >
-                <button type="button" title={t('fileViewer.sortTitle', { column: titleOf(column) })} onClick={() => setSorting(nextSorting(sorting, column))}>
-                  <span>{titleOf(column)}</span>
-                  {sorted !== 'none' && <Icon name={sorted === 'ascending' ? 'chevronUp' : 'chevronDown'} size={11} />}
-                </button>
+                {editing ? <span className="file-table-title">{titleOf(column)}</span> : (
+                  <button type="button" title={t('fileViewer.sortTitle', { column: titleOf(column) })} onClick={() => setSorting(nextSorting(sorting, column))}>
+                    <span>{titleOf(column)}</span>
+                    {sorted !== 'none' && <Icon name={sorted === 'ascending' ? 'chevronUp' : 'chevronDown'} size={11} />}
+                  </button>
+                )}
                 <span
                   className="file-table-edge" role="separator" aria-orientation="vertical" aria-label={t('fileViewer.width', { column: titleOf(column) })}
                   aria-valuenow={widthOf(column)} aria-valuemin={WIDTH.least} aria-valuemax={WIDTH.widest} tabIndex={0}
@@ -149,19 +181,31 @@ export default function TableView({ name, table, wrap, finding }: TableViewProps
                 const index = block.from + at;
                 const row = rowAt(index);
                 const cells = cellsOf(table, row);
+                const drawn = kept >= 0 && active?.row === row ? (kept < first ? [kept, ...columns] : [...columns, kept]) : columns;
+                let drawnTo = 0;
                 return (
                   <div key={row} className="file-table-row" role="row" aria-rowindex={index + 2} data-row={index}>
                     <span className="file-table-number" data-number={(row + 1).toLocaleString(i18n.language)} style={{ width: numberWidth }} aria-hidden="true" />
-                    {first > 0 && <span style={{ width: lefts[first] }} aria-hidden="true" />}
-                    {columns.map(column => {
+                    {drawn.map(column => {
                       const cell = cells[column] ?? '';
+                      const gap = lefts[column] - drawnTo;
+                      drawnTo = lefts[column + 1];
+                      const chosen = active?.row === row && active.column === column;
                       return (
-                        <div
-                          key={column} role="cell" aria-colindex={column + 1} className="file-table-cell" data-numeric={looks[column].numeric || undefined}
-                          style={{ width: widthOf(column) }} title={!wrap && cell.length * LETTER_WIDTH > widthOf(column) - 20 ? cell.slice(0, 1000) : undefined}
-                        >
-                          <Marked text={cell.length > letters ? `${cell.slice(0, letters)}…` : cell} query={query} current={hit?.row === index && hit.column === column} />
-                        </div>
+                        <Fragment key={column}>
+                          {gap > 0 && <span style={{ width: gap }} aria-hidden="true" />}
+                          <div
+                            role={editing ? 'gridcell' : 'cell'} aria-colindex={column + 1} className="file-table-cell" data-numeric={looks[column].numeric || undefined}
+                            style={{ width: widthOf(column) }} title={!wrap && cell.length * LETTER_WIDTH > widthOf(column) - 20 ? cell.slice(0, 1000) : undefined}
+                            {...(editing && {
+                              id: chosen ? activeId : undefined, 'aria-selected': chosen,
+                              onMouseDown: () => editing.onChoose({ row, column }), onDoubleClick: () => editing.onOpen({ row, column }),
+                            })}
+                          >
+                            {chosen && editing?.field ? editing.field
+                              : <Marked text={cell.length > letters ? `${cell.slice(0, letters)}…` : cell} query={query} current={hit?.row === index && hit.column === column} />}
+                          </div>
+                        </Fragment>
                       );
                     })}
                   </div>

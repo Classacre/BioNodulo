@@ -29,10 +29,11 @@ holds where a file is or when it was written, so a cloud run that downloads its
 inputs again keeps its keys.
 
 - **A file** is hashed whole up to 64 MiB (`WHOLE_FILE_LIMIT`), and up to 1 GiB for
-  all files of one step (`WHOLE_FILES_LIMIT`). A larger one is known by its size and
-  a hash of its first, middle and last MiB. Every step that reads a file pays for
-  this on every run, a stored one too: 64 MiB take 0.08 s on a fast disk and 0.5 s
-  over a network. `content_hashing: strong` hashes everything, `off` looks at the
+  all files of one step (`WHOLE_FILES_LIMIT`). A text file that can be edited in the
+  app (`bionodulo/core/editable_files.py`, up to 5 MiB) is hashed whole beyond that too.
+  Any other is known by its size and a hash of its first, middle and last MiB. Every
+  step that reads a file pays for this on every run, a stored one too: 64 MiB take
+  0.08 s on a fast disk and 0.5 s over a network. `content_hashing: strong` hashes everything, `off` looks at the
   path only.
 - **A folder** is known by a sorted list of names and sizes: the first 20,000
   files are listed and the number of files is counted, up to 200,000 entries. The

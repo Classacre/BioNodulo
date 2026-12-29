@@ -31,8 +31,11 @@ export interface RowWindow {
 
 const stepped = (value: number) => Math.floor(value / STEP) * STEP;
 
-/** `layout`: heights that were measured are forgotten when it changes. */
-export function useRowWindow(count: number, rowHeight: number, wrapped: boolean, layout: unknown): RowWindow {
+/**
+ * `layout`: heights that were measured are forgotten when it changes. `kept`: a
+ * row that stays drawn out of sight too, because something is typed in it.
+ */
+export function useRowWindow(count: number, rowHeight: number, wrapped: boolean, layout: unknown, kept?: number): RowWindow {
   const scroller = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState({ top: 0, left: 0, ...UNMEASURED });
   const [measuredAt, measured] = useReducer((times: number) => times + 1, 0);
@@ -129,8 +132,10 @@ export function useRowWindow(count: number, rowHeight: number, wrapped: boolean,
   // The place can lie behind the end of a list that just became shorter.
   first = Math.max(0, Math.min(first, at.length - 2));
   const blocks: RowBlock[] = [];
-  for (let block = first; block < at.length - 1 && (at[block] < to || block === first); block += 1) {
-    blocks.push({ index: block, top: at[block], from: block * BLOCK_ROWS, to: Math.min(count, (block + 1) * BLOCK_ROWS) });
-  }
+  const draw = (block: number) => blocks.push({ index: block, top: at[block], from: block * BLOCK_ROWS, to: Math.min(count, (block + 1) * BLOCK_ROWS) });
+  let block = first;
+  for (; block < at.length - 1 && (at[block] < to || block === first); block += 1) draw(block);
+  const keptBlock = kept === undefined || kept >= count ? first : Math.floor(kept / BLOCK_ROWS);
+  if (keptBlock < first || keptBlock >= block) draw(keptBlock);
   return { scroller, onScroll, total: at[at.length - 1], blocks, blockRef, reveal, left: place.left, width: place.width + STEP };
 }

@@ -2,16 +2,16 @@
 // is, anything else as text, and each of them also as the raw text. It knows
 // nothing of where the file comes from: the windows that show it read it, keep
 // the rules for rights and size, and have the button for the whole file.
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { copyText } from '../runs/runDetail';
 import Icon from '../../components/ui/Icon';
 import JsonView from './JsonView';
-import MarkdownView from './MarkdownView';
+import MarkdownView, { MAX_PAGE_LETTERS } from './MarkdownView';
 import RawView, { MAX_TEXT_LINES } from './RawView';
 import TableView, { MAX_TABLE_ROWS } from './TableView';
 import { foldableLines, formattedJson, readJson, type JsonFault, type JsonLines } from './json';
-import { MAX_HITS, type Finding } from './search';
+import { useFinding } from './search';
 import { readTable, type Table } from './table';
 import { viewerKind, type ViewerKind } from './viewerKind';
 import '../../i18n/locales/en-surfaces/fileViewer';
@@ -23,10 +23,9 @@ export interface FileViewerProps {
   text: string;
   /** `text` is only the start of the file. */
   cut?: boolean;
+  /** One more tool: the way to edit the file. */
+  children?: ReactNode;
 }
-
-/** Letters of a Markdown file that are laid out as a page: a page is drawn whole. */
-const MAX_PAGE_LETTERS = 1_000_000;
 
 interface Form {
   kind: ViewerKind;
@@ -60,7 +59,7 @@ const NO_LINES: ReadonlySet<number> = new Set();
 /** The entries of a JSON Lines file fold to a line each, a JSON file to the entries at its top. */
 const foldAll = (lines: JsonLines) => foldableLines(lines, lines.roots > 1 ? 0 : 1);
 
-export default function FileViewer({ name, text, cut = false }: FileViewerProps) {
+export default function FileViewer({ name, text, cut = false, children }: FileViewerProps) {
   const { t, i18n } = useTranslation();
   const form = useMemo(() => formOf(name, text, cut), [name, text, cut]);
   const [raw, setRaw] = useState(false);
@@ -71,29 +70,10 @@ export default function FileViewer({ name, text, cut = false }: FileViewerProps)
   // A JSON Lines file begins with one line for each of its entries.
   const [folded, setFolded] = useState<ReadonlySet<number>>(() => (form.lines && form.lines.roots > 1 ? foldAll(form.lines) : NO_LINES));
 
-  const [typed, setTyped] = useState('');
-  const query = useDeferredValue(typed);
-  const [hits, setHits] = useState(0);
-  const [current, setCurrent] = useState(0);
-  const onHits = useCallback((count: number) => { setHits(count); setCurrent(0); }, []);
-  const finding: Finding = { query, current, onHits };
-  const go = (by: number) => { if (hits) setCurrent(at => (at + by + hits) % hits); };
-  const searchRef = useRef<HTMLInputElement>(null);
-  const searches = !(formatted && form.kind === 'markdown');
   const rootRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    // The browser finds only what is drawn, which is what is in sight.
-    const area = rootRef.current?.closest<HTMLElement>('[role="dialog"]') ?? rootRef.current;
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key.toLowerCase() !== 'f' || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || !searchRef.current) return;
-      event.preventDefault();
-      event.stopPropagation();
-      searchRef.current.select();
-      searchRef.current.focus();
-    };
-    area?.addEventListener('keydown', onKey);
-    return () => area?.removeEventListener('keydown', onKey);
-  }, []);
+  const search = useFinding(rootRef);
+  const { finding } = search;
+  const searches = !(formatted && form.kind === 'markdown');
   // The keys scroll at once: the view has the focus, not the first button of
   // the window. Nobody went there with the keyboard, so it has no ring yet.
   useEffect(() => {
@@ -104,11 +84,6 @@ export default function FileViewer({ name, text, cut = false }: FileViewerProps)
     view.focus({ preventScroll: true });
   }, []);
 
-  const onSearchKey = (event: KeyboardEvent) => {
-    if (event.key !== 'Enter') return;
-    event.preventDefault();
-    go(event.shiftKey ? -1 : 1);
-  };
   const copy = () => { void copyText(formatted && form.lines ? formattedJson(form.lines, form.kind === 'jsonLines') : text); };
   const number = (value: number) => value.toLocaleString(i18n.language);
 
@@ -144,21 +119,8 @@ export default function FileViewer({ name, text, cut = false }: FileViewerProps)
           </>
         )}
         <button type="button" className="btn btn-sm" onClick={copy}><Icon name="copy" size={12} /> {t('common.copy')}</button>
-        {searches && (
-          <div className="file-viewer-search">
-            <input
-              ref={searchRef} type="search" value={typed} placeholder={t('fileViewer.search')} aria-label={t('fileViewer.search')}
-              onChange={event => setTyped(event.target.value)} onKeyDown={onSearchKey}
-            />
-            {query && (
-              <span className="file-viewer-hits" role="status">
-                {hits === 0 ? t('fileViewer.noHits') : t('fileViewer.hit', { current: number(current + 1), total: hits >= MAX_HITS ? `${number(MAX_HITS)}+` : number(hits) })}
-              </span>
-            )}
-            <button type="button" className="btn btn-icon btn-sm" disabled={!hits} title={t('fileViewer.previousHit')} aria-label={t('fileViewer.previousHit')} onClick={() => go(-1)}><Icon name="chevronUp" size={12} /></button>
-            <button type="button" className="btn btn-icon btn-sm" disabled={!hits} title={t('fileViewer.nextHit')} aria-label={t('fileViewer.nextHit')} onClick={() => go(1)}><Icon name="chevronDown" size={12} /></button>
-          </div>
-        )}
+        {children}
+        {searches && search.field}
       </div>
       {fault && (
         <p className="file-viewer-fault" role="alert">
