@@ -63,19 +63,26 @@ function renderInline(text: string): string {
     .replace(/(^|[^\w])__([^_\s](?:[^\n]{0,500}?[^_\s])?)__(?!\w)/g, '$1<strong>$2</strong>')
     .replace(/(^|[^\w])_([^_\s](?:[^_\n]*[^_\s])?)_(?!\w)/g, '$1<em>$2</em>')
     .replace(/~~([^~\s](?:[^~\n]*[^~\s])?)~~/g, '<del>$1</del>');
+  // A piece can hold an earlier one: a picture in a link, code in its text.
+  const restore = (part: string): string => part.replace(new RegExp(`${OPEN}(\\d+)${CLOSE}`, 'g'), (_m, index) => restore(done[Number(index)]));
   const out = emphasis(text
     // Code first, so `` *foo* `` inside backticks is not made italic.
     .replace(/(^|[^`])``([^\n]{1,500}?)``(?!`)/g, (_m, before, code) => `${before}${aside(`<code class="md-inline-code">${code.trim()}</code>`)}`)
     .replace(/`([^`\n]+)`/g, (_m, code) => aside(`<code class="md-inline-code">${code}</code>`))
     .replace(/\\([!#$%()*+,\-./:;=?@[\\\]^_`{|}~]|&(?:amp|lt|gt|quot|#39);)/g, (_m, character) => aside(character))
-    .replace(IMAGES, (_m, label, url) => aside(`<span class="md-image">${label ? `${label} ` : ''}(${shortAddress(url)})</span>`))
-    .replace(LINKS, (_m, label, url) => {
+    .replace(IMAGES, (whole, label, target) => {
+      const url = restore(target);
+      // Code or a picture in an address: its tags must not get into an attribute, so this is no link.
+      if (url.includes('<')) return whole;
+      return aside(`<span class="md-image">${label ? `${label} ` : ''}(${shortAddress(url)})</span>`);
+    })
+    .replace(LINKS, (whole, label, target) => {
+      const url = restore(target);
+      if (url.includes('<')) return whole;
       const words = emphasis(label);
       return aside(/^https?:\/\//i.test(url)
         ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${words || url}</a>` : `${words} (${shortAddress(url)})`);
     }));
-  // A piece can hold an earlier one: a picture in a link, code in its text.
-  const restore = (part: string): string => part.replace(new RegExp(`${OPEN}(\\d+)${CLOSE}`, 'g'), (_m, index) => restore(done[Number(index)]));
   return restore(out);
 }
 

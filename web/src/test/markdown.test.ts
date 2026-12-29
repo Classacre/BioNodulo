@@ -38,6 +38,11 @@ describe('what gets through', () => {
     '\uE0000\uE001 \uE0005\uE001 `a` \uE0000\uE001',
     '\\<script>alert(1)\\</script>',
     '<a href="javascript:alert(1)">x</a>',
+    // Code or a picture inside an address.
+    '[x](https://a.b/`c`)',
+    '[x](https://a.b/``onmouseover=alert(1)``z)',
+    '[x](https://a.b/![y](z))',
+    '![x](https://a.b/`c`)',
   ];
   // Everything the renderer may write, and the attributes with their only values.
   const ALLOWED: Record<string, RegExp> = {
@@ -115,6 +120,7 @@ describe('a Markdown file', () => {
     expect(root.textContent).toBe('my_gene_name and this data a<b && c');
     expect(root.querySelectorAll('em')).toHaveLength(1);
     expect(root.querySelector('a')?.getAttribute('href')).toBe('https://a.example/a_b_c?x=1&y=2');
+    expect(page('[x](https://a.b/c\\_d)').querySelector('a')?.getAttribute('href')).toBe('https://a.b/c_d');
   });
 });
 
