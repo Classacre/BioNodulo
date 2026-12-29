@@ -617,8 +617,7 @@
                       "params": {
                         "no_lp": true,
                         "temperature": 37.0,
-                        "fasta": "",
-                        "jobs": 8
+                        "fasta": ""
                       },
                       "outputs": {
                         "structure": {},
@@ -1842,8 +1841,7 @@
                       "params": {
                         "no_lp": true,
                         "temperature": 37.0,
-                        "fasta": "",
-                        "jobs": 8
+                        "fasta": ""
                       },
                       "outputs": {
                         "structure": {},
@@ -2958,8 +2956,7 @@
                       "params": {
                         "no_lp": true,
                         "temperature": 37.0,
-                        "fasta": "",
-                        "jobs": 8
+                        "fasta": ""
                       },
                       "outputs": {
                         "structure": {},
@@ -3541,8 +3538,7 @@
                       "params": {
                         "no_lp": true,
                         "temperature": 37.0,
-                        "fasta": "",
-                        "jobs": 8
+                        "fasta": ""
                       },
                       "outputs": {
                         "structure": {},
@@ -4126,8 +4122,7 @@
                       "params": {
                         "no_lp": true,
                         "temperature": 37.0,
-                        "fasta": "",
-                        "jobs": 8
+                        "fasta": ""
                       },
                       "outputs": {
                         "structure": {},
@@ -4876,8 +4871,7 @@
                       "params": {
                         "no_lp": true,
                         "temperature": 37.0,
-                        "fasta": "",
-                        "jobs": 8
+                        "fasta": ""
                       },
                       "outputs": {
                         "structure": {},
@@ -7495,8 +7489,7 @@
                       "params": {
                         "no_lp": true,
                         "temperature": 37.0,
-                        "fasta": "",
-                        "jobs": 8
+                        "fasta": ""
                       },
                       "outputs": {
                         "structure": {},
@@ -8918,8 +8911,7 @@
                 540
               ],
               "params": {
-                "reference": "https://ftp.ensembl.org/pub/release-110/fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.primary_assembly.fa.gz",
-                "source": "url"
+                "reference": "https://ftp.ensembl.org/pub/release-110/fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.primary_assembly.fa.gz"
               },
               "outputs": {
                 "reference": {}
@@ -8955,8 +8947,7 @@
                 780
               ],
               "params": {
-                "directory": "https://cdn.oxfordnanoportal.com/software/analysis/dorado/rna004_130bps_hac@v5.1.0.zip",
-                "source": "url"
+                "directory": "https://cdn.oxfordnanoportal.com/software/analysis/dorado/rna004_130bps_hac@v5.1.0.zip"
               },
               "outputs": {
                 "directory": {}
@@ -8973,8 +8964,7 @@
                 1020
               ],
               "params": {
-                "directory": "https://cdn.oxfordnanoportal.com/software/analysis/dorado/rna004_130bps_hac@v5.1.0_m6A_DRACH@v1.zip",
-                "source": "url"
+                "directory": "https://cdn.oxfordnanoportal.com/software/analysis/dorado/rna004_130bps_hac@v5.1.0_m6A_DRACH@v1.zip"
               },
               "outputs": {
                 "directory": {}
@@ -9119,8 +9109,7 @@
                 1300
               ],
               "params": {
-                "directory": "https://raw.githubusercontent.com/BioinfoSZU/Coral/c9be6ecd09117a2555c41fd4eb2af97981500bfa/example/rna004/pod5/example.pod5",
-                "source": "url"
+                "directory": "https://raw.githubusercontent.com/BioinfoSZU/Coral/c9be6ecd09117a2555c41fd4eb2af97981500bfa/example/rna004/pod5/example.pod5"
               },
               "outputs": {
                 "directory": {}
@@ -9140,8 +9129,7 @@
                 1300
               ],
               "params": {
-                "directory": "https://cdn.oxfordnanoportal.com/software/analysis/dorado/rna004_130bps_hac@v5.1.0.zip",
-                "source": "url"
+                "directory": "https://cdn.oxfordnanoportal.com/software/analysis/dorado/rna004_130bps_hac@v5.1.0.zip"
               },
               "outputs": {
                 "directory": {}
@@ -9161,8 +9149,7 @@
                 1540
               ],
               "params": {
-                "reference": "https://raw.githubusercontent.com/BioinfoSZU/Coral/c9be6ecd09117a2555c41fd4eb2af97981500bfa/example/rna004/ref/ref.fa",
-                "source": "url"
+                "reference": "https://raw.githubusercontent.com/BioinfoSZU/Coral/c9be6ecd09117a2555c41fd4eb2af97981500bfa/example/rna004/ref/ref.fa"
               },
               "outputs": {
                 "reference": {}

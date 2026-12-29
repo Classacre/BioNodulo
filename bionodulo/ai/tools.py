@@ -2256,7 +2256,11 @@ def _type_kind(node_type: str, params: dict[str, Any]) -> str | None:
         return "store"
     if node_type in _DOWNLOADS_ITS_VALUE and (
         params.get("source") == "url"
-        or any(isinstance(value, str) and _WEB_ADDRESS_RE.match(value) for value in params.values())
+        or any(
+            isinstance(text, str) and _WEB_ADDRESS_RE.match(text)
+            for value in params.values()
+            for text in (value if isinstance(value, list) else [value])
+        )
     ):
         return "downloads"
     return None

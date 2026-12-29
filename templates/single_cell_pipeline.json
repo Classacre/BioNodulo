@@ -27,8 +27,7 @@
         -17
       ],
       "params": {
-        "reference": "https://raw.githubusercontent.com/minoda-lab/universc/7cbd039613b45c64f4b6d8219906aafda28dd5f9/test/cellranger_reference/cellranger-tiny-ref/1.2.0/fasta/genome.fa",
-        "source": "url"
+        "reference": "https://raw.githubusercontent.com/minoda-lab/universc/7cbd039613b45c64f4b6d8219906aafda28dd5f9/test/cellranger_reference/cellranger-tiny-ref/1.2.0/fasta/genome.fa"
       },
       "ui": {
         "title": "Tiny Genome FASTA"
@@ -42,8 +41,7 @@
         196
       ],
       "params": {
-        "annotation": "https://raw.githubusercontent.com/minoda-lab/universc/7cbd039613b45c64f4b6d8219906aafda28dd5f9/test/cellranger_reference/cellranger-tiny-ref/1.2.0/genes/genes.gtf",
-        "source": "url"
+        "annotation": "https://raw.githubusercontent.com/minoda-lab/universc/7cbd039613b45c64f4b6d8219906aafda28dd5f9/test/cellranger_reference/cellranger-tiny-ref/1.2.0/genes/genes.gtf"
       },
       "ui": {
         "title": "Tiny Gene GTF"
@@ -75,8 +73,7 @@
       "params": {
         "reads": [
           "https://media.githubusercontent.com/media/minoda-lab/universc/7cbd039613b45c64f4b6d8219906aafda28dd5f9/test/shared/cellranger-tiny-fastq/3.0.0/tinygex_S1_L001_R1_001.fastq.gz"
-        ],
-        "source": "url"
+        ]
       },
       "ui": {
         "title": "Barcode Read (R1)"
@@ -92,8 +89,7 @@
       "params": {
         "reads": [
           "https://media.githubusercontent.com/media/minoda-lab/universc/7cbd039613b45c64f4b6d8219906aafda28dd5f9/test/shared/cellranger-tiny-fastq/3.0.0/tinygex_S1_L001_R2_001.fastq.gz"
-        ],
-        "source": "url"
+        ]
       },
       "ui": {
         "title": "cDNA Read (R2)"
