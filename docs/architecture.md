@@ -91,7 +91,7 @@ A cloud run takes the same steps from 5 on, inside the worker, and its events re
 | --- | --- |
 | `runs/runs.db`, `runs/<run id>/` | History and events; the folders of the steps, `run_metadata.json` |
 | `cache/` | Stored results (`settings.cache_dir`) |
-| `envs/<id>/` | Installed tools; in `~/.bionodulo/envs` when the path of the workspace has a space, as on every Mac |
+| `envs/<id>/` | Installed tools; in `~/.bionodulo/envs` when the path of the workspace has a space, as on a Mac that had the app before 0.2.0 |
 | `checkpoints/`, `workflow_triggers/` | Lists of checkpoints; triggers that wait to be confirmed or due |
 | `.bionodulo/url_cache/` | Downloads |
 | `bionodulo.yaml`, `bionodulo.settings.json` | Configuration of the operator; settings of the person |

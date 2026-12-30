@@ -42,12 +42,13 @@ def envs_root(workspace_dir: str | Path) -> Path:
     """The folder that holds the environments of a workspace: ``envs`` inside it, unless its path has a space.
 
     An installed program knows its own path, and the start script of R holds it
-    without quotes: below a path with a space every step that uses R stops. The
-    desktop app keeps its workspace in ``~/Library/Application Support`` on a
-    Mac, so the environments go to ``~/.bionodulo/envs`` there. A link would
-    not do, because pixi writes the path behind it. An environment is named
-    after its packages, so workspaces can share one. Windows is left out:
-    nothing is installed natively there.
+    without quotes: below a path with a space every step that uses R stops. On
+    a Mac the desktop app kept its workspace in ``~/Library/Application
+    Support`` until 0.1.1-alpha.10, and one that is there stays, so its
+    environments go to ``~/.bionodulo/envs``. A link would not do, because pixi
+    writes the path behind it. An environment is named after its packages, so
+    workspaces can share one. Windows is left out: nothing is installed
+    natively there.
     """
     inside = Path(workspace_dir) / "envs"
     if sys.platform == "win32" or " " not in str(inside.absolute()):
