@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .star_adapter import STAR_INDEX_MARKERS, STARCommandNode, path_value
+from .star_adapter import STAR_INDEX_MARKERS, STARCommandNode, path_value, unpacking_options
 
 
 class STARsoloCountNode(STARCommandNode):
@@ -218,9 +218,7 @@ class STARsoloCountNode(STARCommandNode):
             "--outFileNamePrefix",
             f"{root}/",
         ]
-        if cdna.endswith(".gz") or barcode.endswith(".gz"):
-            # Not zcat: the one of macOS opens .Z files only.
-            command.extend(["--readFilesCommand", "gunzip", "-c"])
+        command.extend(unpacking_options(cdna) or unpacking_options(barcode))
 
         feature = str(inputs.get("solo_features") or "Gene")
         solo = root / "Solo.out" / feature

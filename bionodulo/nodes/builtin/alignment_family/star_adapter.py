@@ -110,6 +110,18 @@ def read_paths(value: Any) -> list[str]:
     return paths
 
 
+def unpacking_options(read: str) -> list[str]:
+    """How STAR reads a packed file; empty for one that is not packed.
+
+    ``gunzip -c`` and not ``zcat``: the ``zcat`` of macOS opens .Z files only.
+    """
+    if read.endswith(".gz"):
+        return ["--readFilesCommand", "gunzip", "-c"]
+    if read.endswith(".bz2"):
+        return ["--readFilesCommand", "bzcat"]
+    return []
+
+
 class STARCommandNode(CommandNode):
     CATEGORY = "alignment"
     REQUIRED_CONDA_PACKAGES = ["star"]

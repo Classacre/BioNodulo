@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -522,6 +523,16 @@ def test_nothing_is_uncertain_on_linux_with_a_lock_or_without_tools(
     report = app.resolve(_workflow(*types))
 
     assert (report["own_platform"], report["refused_tools"], report["installable"]) == ("", [], True)
+
+
+def test_no_committed_lock_gives_a_mac_a_star_that_reads_nothing() -> None:
+    """Build 8 of STAR 2.7.11b for macOS and those before it take no reads and may end well all the same (bioconda-recipes 70025)."""
+    builds = [
+        int(build)
+        for lock in lockfiles._COMMITTED_LOCKS_ROOT.glob("*/pixi.lock")
+        for build in re.findall(r"/osx-(?:64|arm64)/star-2\.7\.11b-\w+_(\d+)\.", lock.read_text(encoding="utf-8"))
+    ]
+    assert builds and min(builds) >= 9
 
 
 # Where the tools are ------------------------------------------------------------------------------------------------
