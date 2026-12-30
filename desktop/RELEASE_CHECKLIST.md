@@ -345,7 +345,7 @@ warn, and this check must pass before the draft is promoted:
    release, turn on local execution and finish one local workflow run.
 2. Run the new installer by hand and choose "Do not uninstall". After it:
    `wsl -l -q` still lists `BioNodulo`, the app starts with local execution
-   on, and the run and its results are still in the Runs panel and the
+   on, and the run and its results are still in the History panel and the
    workspace.
 3. Back up the distribution (`wsl --export BioNodulo bionodulo-backup.tar`),
    reinstall 0.1.1-alpha.10 over it, run the new installer again and choose

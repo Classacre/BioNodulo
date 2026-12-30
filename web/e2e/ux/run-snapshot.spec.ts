@@ -1,5 +1,6 @@
 import type { Page, Request } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
+import { expectHistoryLine } from '../history';
 import { openedNodeIds } from '../templateNodeIds';
 
 const nodes = [
@@ -55,7 +56,7 @@ test('a page loaded again during a run has the Stop button, the state of every n
   await expect(runButton(page)).toHaveAccessibleName(/^Running 2 of 2/);
   await expect(status(page, ids.str)).toHaveAttribute('data-status', 'completed');
   await expect(status(page, ids.dbg)).toHaveAttribute('data-status', 'running');
-  await expect(page.locator('.topbar .runs-button .runs-button-badge')).toHaveAttribute('data-count', '2');
+  await expectHistoryLine(page, 'History (2 active)');
 });
 
 test('what only the engine finds is listed in Issues and marked on its node before Run is pressed', async ({ editorHost, page }) => {

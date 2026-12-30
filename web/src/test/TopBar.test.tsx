@@ -81,7 +81,6 @@ describe('TopBar', () => {
     setRuns(queued(3));
     await renderTopBar({ queueMode: 'change' }, 'es');
 
-    expect(screen.getByRole('button', { name: 'Ejecuciones, 3 activas' })).toHaveAttribute('title', 'Mostrar ejecuciones (Ctrl+Shift+`)');
     expect(screen.getByRole('button', { name: /Ejecutar flujo de trabajo/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Ejecutar workflow/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Exportar flujo de trabajo/ })).toBeInTheDocument();
@@ -97,6 +96,7 @@ describe('TopBar', () => {
     expect(screen.getByText('Cantidad de lotes')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Disminuir cantidad de lotes' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Aumentar cantidad de lotes' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Historial (3 activas)' })).toHaveTextContent('Ctrl+Shift+`');
     fireEvent.click(screen.getByRole('menuitem', { name: /Más/ }));
     const more = screen.getByRole('menu', { name: 'Más' });
     expect(within(more).getByText(/Modo de cola/)).toBeInTheDocument();
@@ -111,7 +111,7 @@ describe('TopBar', () => {
     expect(within(more).getByRole('menuitem', { name: /Lote desde hoja/ })).toBeInTheDocument();
   });
 
-  it('runs the workflow and toggles the Runs panel through their commands', async () => {
+  it('runs the workflow and opens History from the run menu through their commands', async () => {
     const { setKeybinding } = await import('../state/keybindings');
     setRuns(queued(2));
     await renderTopBar();
@@ -120,13 +120,12 @@ describe('TopBar', () => {
     fireEvent.click(run);
     expect(commands.services.runWorkflow).toHaveBeenCalledOnce();
 
-    const runs = screen.getByRole('button', { name: 'Runs, 2 active' });
-    expect(runs).toHaveAttribute('aria-pressed', 'false');
-    fireEvent.click(runs);
-    expect(commands.services.toggleRunsDrawer).toHaveBeenCalledOnce();
-    expect(commands.services.toggleConsole).not.toHaveBeenCalled();
-    act(() => store.set(rightDockAtom, 'runs'));
-    expect(runs).toHaveAttribute('aria-pressed', 'true');
+    // History is the last line of the menu beside Run, not a button of its own.
+    expect(screen.queryByRole('button', { name: /^(Runs|History)/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Run options' }));
+    const history = within(screen.getByRole('menu', { name: 'Run options' })).getAllByRole('menuitem').at(-1)!;
+    expect(history).toHaveAccessibleName('History (2 active)');
+    expect(history).toHaveAttribute('aria-keyshortcuts', 'Control+Shift+`');
 
     // The label follows the binding table, not a constant.
     act(() => setKeybinding('workflow.run', 'Alt+R'));
@@ -134,9 +133,13 @@ describe('TopBar', () => {
 
     // The count is the run list's own: a run ending changes it without the app.
     act(() => setRuns(queued(1)));
-    expect(screen.getByRole('button', { name: 'Runs, 1 active' })).toBeInTheDocument();
+    expect(history).toHaveAccessibleName('History (1 active)');
     act(() => setRuns([]));
-    expect(screen.getByRole('button', { name: 'Runs' })).toHaveTextContent(/^Runs$/);
+    expect(history).toHaveAccessibleName('History');
+    fireEvent.click(history);
+    expect(commands.services.toggleRunsDrawer).toHaveBeenCalledOnce();
+    expect(commands.services.toggleConsole).not.toHaveBeenCalled();
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
   it('says neither "Queue" nor "Local"', async () => {
@@ -185,7 +188,7 @@ describe('TopBar', () => {
     expect(commands.services.runOnCloud).toHaveBeenCalledOnce();
   });
 
-  it('shows the cloud account and its credits only inside an MCP host with a signed-in user', async () => {
+  it('names the cloud user only inside an MCP host, and leaves the credits to the Cloud button', async () => {
     const config = {
       editorMode: true, user: { id: 'u1', name: 'Ada', email: 'ada@example.org' },
       team: { id: 't1', name: 'Lab' }, accountUrl: 'https://cloud.example.org',
@@ -199,12 +202,10 @@ describe('TopBar', () => {
     installMcpRuntime({} as McpCloudRuntime);
     try {
       act(() => store.set(cloudConfigAtom, { ...config }));
-      expect(screen.getByText('Ada')).toBeInTheDocument();
-      expect(container.querySelector('.cloud-account-credits')).toBeNull();
+      expect(container.querySelector('.cloud-account')).toHaveTextContent(/^\s*Ada$/);
 
-      // The credits are the billing poller's.
       act(() => store.set(cloudAccountAtom, { plan: 'pro', credits: { remaining: 12, total: 500 } }));
-      expect(screen.getByRole('link', { name: /12 credits/ })).toHaveAttribute('href', 'https://cloud.example.org/dashboard/billing');
+      expect(container.querySelector('.cloud-account')).toHaveTextContent(/^\s*Ada$/);
 
       act(() => store.set(cloudConfigAtom, { ...config, user: null } as unknown as CloudConfig));
       expect(container.querySelector('.cloud-account')).toBeNull();
@@ -348,7 +349,7 @@ describe('TopBar', () => {
 
     const firstControl = screen.getByRole('menuitem', { name: /Run selected nodes/ });
     const increase = screen.getByRole('button', { name: 'Increase batch count' });
-    const lastControl = screen.getByRole('menuitem', { name: /More/ });
+    const lastControl = screen.getByRole('menuitem', { name: /History/ });
 
     const cloud = screen.getByRole('menuitem', { name: /Run on cloud/ });
 

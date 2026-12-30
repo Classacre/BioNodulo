@@ -6,12 +6,12 @@ import { addSurfaceStrings } from '../../surfaceStrings';
 
 export default addSurfaceStrings({
   runsDrawer: {
-    closeTitle: 'Close runs',
+    closeTitle: 'Close history',
     filterPlaceholder: 'Filter by name or run ID',
     filterLabel: 'Filter runs',
     statusFilterLabel: 'Filter runs by status',
     activeSection: 'Active',
-    historySection: 'History',
+    historySection: 'Earlier',
     empty: 'Runs you start appear here.',
     filters: {
       all: 'All',
@@ -55,8 +55,8 @@ export default addSurfaceStrings({
       failed: 'Older runs could not be read. Try again.',
       filterNote: 'Filter and search cover only the runs listed so far.',
       gone: 'This run is no longer stored.',
-      goneCloud: 'This run was started in the cloud. Open the cloud editor from the website: its Runs panel lists the latest ones.',
-      goneUnknown: 'This run is not in the list on this computer. If it was started in the cloud, open the cloud editor from the website: its Runs panel lists the latest ones.',
+      goneCloud: 'This run was started in the cloud. Open the cloud editor from the website: its History panel lists the latest ones.',
+      goneUnknown: 'This run is not in the list on this computer. If it was started in the cloud, open the cloud editor from the website: its History panel lists the latest ones.',
     },
   },
 });

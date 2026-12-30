@@ -1,5 +1,6 @@
 import type { Page, Request } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { expectHistoryLine, toggleHistory } from './history';
 
 async function waitForEditor(page: Page) {
   // Cold Vite imports can outlast a business assertion's normal five seconds.
@@ -39,8 +40,6 @@ const signedIn = {
   '/object_info': objectInfo,
 };
 
-const runsButton = (page: Page) => page.getByRole('button', { name: /^Runs/ });
-
 test('reload restores an active cloud run without resubmitting or borrowing the focused graph', async ({ editorHost, page }) => {
   test.setTimeout(60_000); // Three full editor reloads, including cold Vite imports.
   let submissions = 0;
@@ -78,16 +77,16 @@ test('reload restores an active cloud run without resubmitting or borrowing the 
   await waitForEditor(page);
   // The restored run belongs to another workflow: it is counted on the Runs
   // button, and the open tab's Run button stays Run.
-  await expect(page.getByRole('button', { name: 'Runs, 1 active', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Runs, 1 active', exact: true }).click();
+  await expectHistoryLine(page, 'History (1 active)');
+  await toggleHistory(page);
   await expect(page.locator('.runs-drawer .queue-run-name').first()).toHaveText('Submitted workflow');
   await expect(page.locator('.runs-drawer .queue-run-meta').first()).toContainText(/1\s*\/\s*2/);
   await expect(page.locator('.bio-node[data-node-id="run-second"]')).toBeVisible();
   await expect(page.locator('.bio-node[data-node-id="run-second"]')).not.toHaveAttribute('data-status', 'running');
   await page.reload();
   await waitForEditor(page);
-  await expect(page.getByRole('button', { name: 'Runs, 1 active', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Runs, 1 active', exact: true }).click();
+  await expectHistoryLine(page, 'History (1 active)');
+  await toggleHistory(page);
   await expect(page.locator('.runs-drawer .queue-run-card')).toHaveCount(2);
   await expect(page.locator('.runs-drawer .queue-run-meta').first()).toContainText(/1\s*\/\s*2/);
   expect(snapshotRequests).toBeGreaterThanOrEqual(2);
@@ -98,8 +97,8 @@ test('reload restores an active cloud run without resubmitting or borrowing the 
   runStatus = 'failed';
   await page.reload();
   await waitForEditor(page);
-  await expect(page.getByRole('button', { name: 'Runs', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Runs', exact: true }).click();
+  await expectHistoryLine(page, 'History');
+  await toggleHistory(page);
   await expect(page.locator('.runs-drawer .history-run-card .queue-run-name')).toHaveText([
     'Submitted workflow', 'Older completed workflow',
   ]);
@@ -134,8 +133,8 @@ test('legacy cloud progress uses observed IDs without loading the current saved 
   });
   await editorHost.open();
   await waitForEditor(page);
-  await expect(page.getByRole('button', { name: 'Runs, 1 active', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Runs, 1 active', exact: true }).click();
+  await expectHistoryLine(page, 'History (1 active)');
+  await toggleHistory(page);
   await expect(page.locator('.runs-drawer .queue-run-meta')).toContainText('0/1 observed nodes');
   await expect(page.locator('.runs-drawer .queue-run-name')).toHaveText('Cloud run legacy-run');
   expect(savedGraphFetches).toBe(0);
@@ -203,7 +202,7 @@ test('does not request team run summaries before a signed-in team identity exist
   await editorHost.open();
   await waitForEditor(page);
   await expect(page.getByRole('button', { name: /^Run workflow/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Runs', exact: true })).toBeVisible();
+  await expectHistoryLine(page, 'History');
   expect(summaryRequests).toBe(0);
   await page.locator('nav.left-rail').getByRole('button', { name: /^Console/ }).click();
   await expect(page.locator('.bottom-console')).not.toContainText('PREVIOUS_TEAM_PRIVATE_LOG');
@@ -289,8 +288,8 @@ test('timed-out admission reconciles the server run and never submits twice when
   await expect(page.locator('button.run-split-main')).toBeEnabled();
   await expect(page.locator('.island-peek-title')).toContainText('Run submission outcome unknown');
   await expect(page.locator('.island-peek-line')).toContainText('Check run history before submitting again.');
-  await expect(runsButton(page)).toHaveAccessibleName('Runs, 1 active');
-  await runsButton(page).click();
+  await expectHistoryLine(page, 'History (1 active)');
+  await toggleHistory(page);
   await expect(page.locator('.runs-drawer .queue-run-name')).toHaveText('Actual submitted name');
   expect(summaryRequests).toBeGreaterThanOrEqual(2);
   finishResponse?.(); // Original request settles after the client has timed out.
@@ -325,7 +324,7 @@ test('a cloud run that fails before its first node ends with one failure toast t
   await expect(page.locator('.island-peek-title')).toContainText('Focused workflow failed: Worker refused the release attestation');
   // Nothing opened by itself: the toast is the way to the reason.
   await expect(page.locator('.bottom-console')).toHaveCount(0);
-  await expect(page.getByRole('complementary', { name: 'Runs' })).toHaveCount(0);
+  await expect(page.getByRole('complementary', { name: 'History' })).toHaveCount(0);
   await expect(page.locator('button.run-split-main')).toHaveText('Run');
   await page.locator('.island-notification-actions').getByRole('button', { name: 'Show log', exact: true }).click();
   // The console opens under the canvas with the run's log; the message has done its part and closes,

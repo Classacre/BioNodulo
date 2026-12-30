@@ -7,7 +7,6 @@ import type { MenuItem } from '../ui/Menu';
 import AppMenu from './AppMenu';
 import RunButton from './RunButton';
 import CollabBadge from '../../collab/CollabBadge';
-import { CommandButton } from '../../commands/CommandButton';
 import { useCommandContext } from '../../commands/context';
 import { useCommand } from '../../commands/useCommand';
 import { blockerCountAtom } from '../../features/issues/issuesStore';
@@ -15,8 +14,8 @@ import { useQueuePause, type QueuePause } from '../../features/runs/foreignConte
 import { openPanel } from '../../features/layout/layoutActions';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { queueModeAtom } from '../../hooks/workflow/useQueueMode';
-import { cloudAccountAtom, cloudConfigAtom } from '../../state/appAtoms';
-import { aiDrawerOpenAtom, runsDrawerOpenAtom } from '../../features/layout/dockLayout';
+import { cloudConfigAtom } from '../../state/appAtoms';
+import { aiDrawerOpenAtom } from '../../features/layout/dockLayout';
 import { assistantMarkAtom, rightDockWaiting, shellLayoutAtom } from '../../features/layout/shellLayout';
 import { openWorkflowIdAtom, openWorkflowNamesAtom } from '../../state/openTab';
 import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointAtom } from '../../state/runAtoms';
@@ -33,20 +32,13 @@ export interface TopBarProps {
 }
 
 /**
- * The signed-in cloud user and their credits, linking to billing. Shown inside
- * an MCP host, which acts for the account and team it connected; the hosted
- * editor and the desktop app name the account in the Account panel instead.
+ * The signed-in cloud user. Shown inside an MCP host, which acts for the
+ * account and team it connected; the hosted editor and the desktop app name the
+ * account in the Account panel instead. The credits stand on the Cloud button.
  */
-function useCloudAccount() {
-  const config = useAtomValue(cloudConfigAtom);
-  const account = useAtomValue(cloudAccountAtom);
-  if (!getMcpRuntime() || !config?.user?.id) return null;
-  return {
-    userName: config.user.name ?? '',
-    userEmail: config.user.email ?? '',
-    creditsRemaining: account?.credits.remaining ?? null,
-    accountUrl: config.accountUrl,
-  };
+function useCloudUser() {
+  const user = useAtomValue(cloudConfigAtom)?.user;
+  return getMcpRuntime() && user?.id ? user : null;
 }
 
 const QUEUE_MODE_KEYS: Record<QueueMode, string> = {
@@ -107,35 +99,6 @@ function ConnectionChip() {
   );
 }
 
-/** Opens and closes the Runs panel; the badge counts the pending and running runs. */
-function RunsButton() {
-  const { t } = useTranslation();
-  const activeRuns = useAtomValue(queuedRunCountAtom);
-  const open = useAtomValue(runsDrawerOpenAtom);
-  // Open for want of nothing but room: not pressed, and pressing it brings it back.
-  const layout = useAtomValue(shellLayoutAtom);
-  const waiting = open && rightDockWaiting(layout, 'runs');
-  const label = activeRuns > 0 ? t('topbar.runsActive', { count: activeRuns }) : t('topbar.runs');
-  return (
-    <CommandButton
-      commandId="runs.toggle"
-      className={`btn btn-sm runs-button${waiting ? ' is-waiting' : ''}`}
-      label={waiting ? `${t('topbar.showRuns')}. ${t('panels.waitingHint')}` : t('topbar.showRuns')}
-      aria-label={waiting ? `${label}. ${t('panels.waitingHint')}` : label}
-      aria-pressed={open && !waiting}
-    >
-      {t('topbar.runs')}
-      {/* On the button's corner, out of its layout, its number drawn by CSS: no count moves the controls beside this button. */}
-      <span
-        className="runs-button-badge"
-        data-count={activeRuns > 99 ? '99+' : activeRuns}
-        data-idle={activeRuns === 0 ? '' : undefined}
-        aria-hidden
-      />
-    </CommandButton>
-  );
-}
-
 const AI_BUTTON_LABEL_KEYS = {
   replying: 'topbar.aiAssistantReplying',
   replied: 'topbar.aiAssistantReplied',
@@ -182,7 +145,7 @@ function TopBar({ onHostFullscreen }: TopBarProps) {
   // someone else's host runs nothing of theirs by a mode either.
   const editorMode = Boolean(useAtomValue(cloudConfigAtom)?.editorMode);
   const hostGuest = Boolean(useCommandContext()?.hostGuest);
-  const cloudAccount = useCloudAccount();
+  const cloudUser = useCloudUser();
   const [batchCount, setBatchCount] = useAtom(batchCountAtom);
   const [chosenQueueMode, setQueueMode] = useAtom(queueModeAtom);
   const queueMode: QueueMode = editorMode || hostGuest ? 'manual' : chosenQueueMode;
@@ -200,6 +163,7 @@ function TopBar({ onHostFullscreen }: TopBarProps) {
   const exportCommand = useCommand('workflow.export');
   // What would stop a run is listed in Issues; the Run button carries its count.
   const blockedCount = useAtomValue(blockerCountAtom);
+  const activeRuns = useAtomValue(queuedRunCountAtom);
   const queueModeLabel = t(QUEUE_MODE_KEYS[queueMode]);
   // A queue mode that is on but leaves the open tab alone says so, and why.
   const pauseNote = !editorMode && queueMode !== 'manual' && queuePause ? t(QUEUE_PAUSE_KEYS[queuePause]) : null;
@@ -320,6 +284,12 @@ function TopBar({ onHostFullscreen }: TopBarProps) {
     },
     { key: 'more-sep', kind: 'separator' },
     { key: 'more', icon: 'menu', label: t('topbar.more'), children: moreItems },
+    { key: 'history-sep', kind: 'separator' },
+    // The panel of all runs, with how many are waiting or running now.
+    {
+      key: 'history', commandId: 'runs.toggle', icon: 'clock',
+      label: activeRuns > 0 ? t('topbar.historyActive', { count: activeRuns }) : undefined,
+    },
   ];
 
   return (
@@ -332,28 +302,11 @@ function TopBar({ onHostFullscreen }: TopBarProps) {
       <div className="topbar-spacer" />
       {onHostFullscreen && <button className="btn btn-icon" title={t('topbar.openFullScreen')} aria-label={t('topbar.openFullScreen')} onClick={onHostFullscreen}><Icon name="maximize" size={16} /></button>}
 
-      {cloudAccount && (
-        <div className="cloud-account" title={cloudAccount.userEmail || cloudAccount.userName}>
+      {cloudUser && (
+        <div className="cloud-account" title={cloudUser.email || cloudUser.name || undefined}>
           <span className="cloud-account-user">
-            <Icon name="users" size={14} /> {cloudAccount.userName || cloudAccount.userEmail}
+            <Icon name="users" size={14} /> {cloudUser.name || cloudUser.email}
           </span>
-          {cloudAccount.creditsRemaining != null && (
-            cloudAccount.accountUrl ? (
-              <a
-                className="cloud-account-credits"
-                href={`${cloudAccount.accountUrl}/dashboard/billing`}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={t('topbar.cloudCredits', { count: cloudAccount.creditsRemaining })}
-              >
-                <Icon name="star" size={12} /> {t('topbar.cloudCredits', { count: cloudAccount.creditsRemaining })}
-              </a>
-            ) : (
-              <span className="cloud-account-credits">
-                <Icon name="star" size={12} /> {t('topbar.cloudCredits', { count: cloudAccount.creditsRemaining })}
-              </span>
-            )
-          )}
         </div>
       )}
 
@@ -365,7 +318,6 @@ function TopBar({ onHostFullscreen }: TopBarProps) {
 
       <div className="run-cluster">
         <ConnectionChip />
-        <RunsButton />
 
         {/* Split button: Run (Stop while a run is going), the mode chip when
             a mode changes what Run does, and the chevron with the run menu. */}

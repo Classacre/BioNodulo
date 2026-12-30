@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Locator, Page, Request, WebSocketRoute } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
+import { expectHistoryLine } from '../history';
 import { expectContrast, expectInside, expectNoOverlap, expectTextNotClipped, resizeTo, VIEWPORTS } from './look';
 import { openedNodeIds } from '../templateNodeIds';
 
@@ -109,7 +110,7 @@ const frames = {
 };
 
 const runButton = (page: Page) => page.locator('button.run-split-main');
-const runsPanel = (page: Page) => page.getByRole('complementary', { name: 'Runs' });
+const runsPanel = (page: Page) => page.getByRole('complementary', { name: 'History' });
 const consolePanel = (page: Page) => page.locator('.bottom-console');
 
 async function run(page: Page) {
@@ -129,12 +130,11 @@ async function atEachSize(page: Page, state: string, check: () => Promise<void>)
   }
 }
 
-/** The top bar is one row: nothing wrapped, Runs, Run and AI side by side and on screen. */
+/** The top bar is one row: nothing wrapped, Run and AI side by side and on screen. */
 async function expectTopBarInOneRow(page: Page) {
   const bar = await page.locator('.topbar').boundingBox();
   expect(bar?.height, 'the top bar wrapped').toBeLessThanOrEqual(45);
   const parts: Locator[] = [
-    page.getByRole('button', { name: /^Runs/ }),
     page.locator('.run-split-button'),
     page.getByRole('button', { name: /^AI Assistant/ }),
   ];
@@ -175,7 +175,7 @@ test.describe('Run and Stop', () => {
     await expect(runButton(page)).toHaveText('Stop');
     await expect(runButton(page)).toBeEnabled();
     await expect(runButton(page)).toHaveAccessibleName('Running 2 of 3 · String Operations. Click to stop. (Ctrl+Alt+Enter)');
-    await expect(page.getByRole('button', { name: 'Runs, 1 active' })).toBeVisible();
+    await expectHistoryLine(page, 'History (1 active)');
     await expect.poll(() => page.title()).toMatch(/^\[33%\] (• )?Run controls — BioNodulo$/);
     await expect(runsPanel(page)).toHaveCount(0);
     await expect(consolePanel(page)).toHaveCount(0);
@@ -206,7 +206,6 @@ test.describe('Run and Stop', () => {
     const ids = await openWorkflow(editorHost, page);
     const parts: Array<[string, Locator]> = [
       ['connection badge', page.locator('.collab-badge')],
-      ['Runs', page.locator('.topbar .runs-button')],
       ['Run or Stop', runButton(page)],
       ['run options', page.locator('.run-split-toggle')],
       ['export', page.getByRole('button', { name: /^Export workflow/ })],
@@ -225,7 +224,7 @@ test.describe('Run and Stop', () => {
     await run(page);
     socket.send(frames.start('r-still', ids));
     await expect(runButton(page)).toHaveText('Stop');
-    await expect(page.getByRole('button', { name: 'Runs, 1 active' })).toBeVisible();
+    await expectHistoryLine(page, 'History (1 active)');
     for (const size of VIEWPORTS) {
       await resizeTo(page, size);
       expect(await measure(), `the top bar moved when the run started at ${size.width}`).toEqual(idle[size.width]);
@@ -249,7 +248,7 @@ test.describe('Run and Stop', () => {
 
     await expect(runButton(page)).toHaveText('Run');
     await expect.poll(() => page.title()).toMatch(/^(• )?Run controls — BioNodulo$/);
-    await expect(page.getByRole('button', { name: 'Runs', exact: true })).toBeVisible();
+    await expectHistoryLine(page, 'History');
     await expect(runsPanel(page)).toHaveCount(0);
     await atEachSize(page, 'finished', async () => {
       await expectTopBarInOneRow(page);
@@ -444,7 +443,6 @@ test.describe('collaboration label', () => {
       const label = page.locator('.collab-badge .collab-badge-label');
       await expect(label).toHaveText('Offline');
       await expectContrast(label, 4.5);
-      await expectContrast(page.locator('.runs-button'), 4.5);
       if (palette === 'dark') {
         await atEachSize(page, 'collab-label-dark', async () => {
           await expectTextNotClipped(label);

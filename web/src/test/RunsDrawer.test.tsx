@@ -75,7 +75,7 @@ describe('RunsDrawer', () => {
       </Provider>,
     );
 
-    const drawer = screen.getByRole('complementary', { name: 'Ejecuciones' });
+    const drawer = screen.getByRole('complementary', { name: 'Historial' });
     expect(drawer).toHaveClass('runs-drawer');
     expect(within(drawer).getByText('Queued workflow')).toBeInTheDocument();
     expect(within(drawer).getByText('Completed workflow')).toBeInTheDocument();
@@ -92,7 +92,7 @@ describe('RunsDrawer', () => {
     expect(within(drawer).queryByText('Queued workflow')).not.toBeInTheDocument();
     expect(within(drawer).getByText('Completed workflow')).toBeInTheDocument();
 
-    fireEvent.click(within(drawer).getByTitle('Cerrar ejecuciones'));
+    fireEvent.click(within(drawer).getByTitle('Cerrar historial'));
     expect(onClose).toHaveBeenCalled();
   });
 
@@ -245,7 +245,7 @@ describe('RunsDrawer', () => {
       </Provider>,
     );
 
-    const drawer = screen.getByRole('complementary', { name: 'Ejecuciones' });
+    const drawer = screen.getByRole('complementary', { name: 'Historial' });
     expect(within(drawer).getByText('Flujo de trabajo sin título')).toBeInTheDocument();
     expect(within(drawer).queryByText('Workflow sin titulo')).not.toBeInTheDocument();
     expect(within(drawer).getByText('0/2 nodos')).toBeInTheDocument();

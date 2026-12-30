@@ -143,7 +143,7 @@ const en = {
         installHostTool: 'Install a program this computer lacks',
       },
       runs: {
-        toggle: 'Runs',
+        toggle: 'History',
         showNode: 'Show node on the canvas',
         viewLog: 'View node log',
         stop: 'Stop run',
@@ -359,10 +359,8 @@ const en = {
     modeResume: 'Resume from checkpoint',
     modeChipTitle: '{{mode}} is on. Click to change it.',
     more: 'More',
-    runs: 'Runs',
-    runsActive_one: 'Runs, {{count}} active',
-    runsActive_other: 'Runs, {{count}} active',
-    showRuns: 'Show runs',
+    historyActive_one: 'History ({{count}} active)',
+    historyActive_other: 'History ({{count}} active)',
     connectionReconnecting: 'Reconnecting...',
     connectionReconnectingTitle: 'The connection to the BioNodulo engine dropped. Run progress shows again once it is back.',
     connectionClosed: 'Live updates paused',
@@ -392,8 +390,6 @@ const en = {
     aiAssistant: 'AI Assistant',
     aiAssistantReplying: 'AI Assistant, reply on its way',
     aiAssistantReplied: 'AI Assistant, new reply',
-    cloudCredits_one: '{{count}} credit',
-    cloudCredits_other: '{{count}} credits',
     openFullScreen: 'Open full screen',
   },
   workflowTabs: {
@@ -682,7 +678,7 @@ const en = {
       runFailedTitle: 'Run failed',
       workflowFallback: 'Workflow',
       runFailedLog: 'Run failed: {{message}}',
-      runSubmittedButFollowUpFailed: 'Run submitted, but a follow-up call failed: {{message}}. The run is queued and will continue — check the Runs drawer.',
+      runSubmittedButFollowUpFailed: 'Run submitted, but a follow-up call failed: {{message}}. The run is queued and will continue — check History in the Run menu.',
       runErrorLog: 'Run error: {{message}}',
       selectedRunFailedLog: 'Selected run failed: {{message}}',
       sampleSheetRunsQueued: '{{count}} runs queued from sample sheet',
@@ -710,7 +706,7 @@ const en = {
     cloudRunFallbackName: 'Cloud run {{id}}',
   },
   runsDrawer: {
-    title: 'Runs',
+    title: 'History',
   },
   runDetail: {
     copied: 'Copied to the clipboard',

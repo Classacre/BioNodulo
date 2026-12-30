@@ -1,5 +1,6 @@
 import type { BrowserContext, Page } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
+import { toggleHistory } from '../history';
 import { look, resizeTo, VIEWPORTS } from './look';
 
 // Dialogs show their edge in every palette, every control shows one focus
@@ -184,7 +185,7 @@ test.describe('the keyboard focus', () => {
         expect(rgbOf(ring.color), name).toEqual(accent);
       };
 
-      accentRing(await ringOf(page, '.topbar .runs-button'), 'Runs');
+      accentRing(await ringOf(page, '.topbar .btn-ai'), 'AI assistant');
       for (const part of ['button.run-split-main', '.run-split-toggle']) {
         const ring = await ringOf(page, part);
         expect(ring.style, part).toBe('none');
@@ -196,11 +197,11 @@ test.describe('the keyboard focus', () => {
       expect(rgbOf(nodeRing.color)).toEqual(text);
 
       // A .text-input marks its focus by its border, as before.
-      await page.locator('.topbar .runs-button').click();
+      await toggleHistory(page);
       const search = await ringOf(page, '.runs-drawer-search');
       expect(search.style).toBe('none');
       expect(rgbOf(search.border)).toEqual(accent);
-      await page.locator('.topbar .runs-button').click();
+      await toggleHistory(page);
 
       await page.locator('.react-flow__pane').click({ position: { x: 40, y: 40 } });
       await page.keyboard.press('Control+,');
@@ -215,7 +216,7 @@ test.describe('the keyboard focus', () => {
   }
 });
 
-/** The Run count and the Runs count with their rings, the label boxes and the window distance. */
+/** The Run count with its ring, the label box and the window distance. */
 async function badges(page: Page) {
   return page.evaluate(() => {
     const read = (buttonSelector: string, badgeSelector: string, labelSelector: string | null) => {
@@ -235,14 +236,13 @@ async function badges(page: Page) {
     };
     return {
       run: read('button.run-split-main', '.run-blocked-mark', '.run-split-label'),
-      runs: read('.topbar .runs-button', '.runs-button-badge', null),
     };
   });
 }
 
-test.describe('the counts on Run and Runs', () => {
+test.describe('the count on Run', () => {
   for (const language of ['en', 'es'] as const) {
-    test(`keep clear of the window's top and of the label, and Run keeps one width (${language})`, async ({ editorHost, page, context }) => {
+    test(`keeps clear of the window's top and of the label, and Run keeps one width (${language})`, async ({ editorHost, page, context }) => {
       if (language === 'es') await context.addInitScript(() => localStorage.setItem('bionodulo.language', 'es'));
       const widths: Record<string, number[]> = {};
       for (const count of [0, 1, 100]) {
@@ -263,8 +263,6 @@ test.describe('the counts on Run and Runs', () => {
           expect(seen.run.badge!.icon, where).toBe(false);
           expect(seen.run.badge!.top, `Run count ${where}: ${seen.run.badge!.top}`).toBeGreaterThanOrEqual(3);
           expect(seen.run.badge!.gap, `Run count to label ${where}: ${seen.run.badge!.gap}`).toBeGreaterThanOrEqual(2);
-          expect(seen.runs.badge!.top, `Runs count ${where}: ${seen.runs.badge!.top}`).toBeGreaterThanOrEqual(3);
-          expect(seen.runs.badge!.gap, `Runs count to label ${where}: ${seen.runs.badge!.gap}`).toBeGreaterThanOrEqual(2);
         }
         if (count === 100) await look(page, PKG, `3-counts-100-${language}`);
       }
@@ -300,7 +298,7 @@ test.describe('the Runs status filters', () => {
       for (const set of sets) {
         editorHost.api({ '/object_info': smallCatalog, ...feed(set) });
         await editorHost.open('/');
-        await page.locator('.topbar .runs-button').click();
+        await toggleHistory(page);
         const group = page.locator('.run-filters');
         await expect(group.locator('.run-filter.is-all .run-filter-count'))
           .toHaveText(String(set.running + set.finished + set.failed + (set.interrupted ?? 0)));

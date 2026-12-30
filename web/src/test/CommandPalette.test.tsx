@@ -378,8 +378,8 @@ describe('CommandPalette', () => {
     open();
 
     search('runs drawer');
-    expect(optionNames()).toEqual(['Runs']);
-    fireEvent.click(option('Runs'));
+    expect(optionNames()).toEqual(['History']);
+    fireEvent.click(option('History'));
 
     expect(commands.services.toggleRunsDrawer).toHaveBeenCalledOnce();
     expect(commands.services.toggleConsole).not.toHaveBeenCalled();

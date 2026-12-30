@@ -145,7 +145,7 @@ standard library only.
   any workflow, and answer `{"status": "awaiting_user", "proposal": ...,
   "message": ...}`. The chat shows the proposal as a card with Run and Not now;
   Run is the person's own Run (the Run command, with its checks and messages,
-  or the Runs panel's re-run), starts at most one press, and the run is listed
+  or the History panel's re-run), starts at most one press, and the run is listed
   as theirs. A card works only in the page it arrived in, and only on the
   workflow it was proposed for (it says so when that workflow changed since).
   A workflow (its tab, not its name) has at most one card that can start a

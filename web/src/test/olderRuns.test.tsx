@@ -106,8 +106,8 @@ const press = async () => { expect(showButton()).toHaveTextContent('Show older r
  */
 const RUN_NOTICES = [
   'This run is no longer stored.',
-  'This run was started in the cloud. Open the cloud editor from the website: its Runs panel lists the latest ones.',
-  'This run is not in the list on this computer. If it was started in the cloud, open the cloud editor from the website: its Runs panel lists the latest ones.',
+  'This run was started in the cloud. Open the cloud editor from the website: its History panel lists the latest ones.',
+  'This run is not in the list on this computer. If it was started in the cloud, open the cloud editor from the website: its History panel lists the latest ones.',
   'That run is no longer stored; it has been taken off the list',
   'That run was already gone; it has been taken off the list',
 ];
@@ -443,7 +443,7 @@ describe('an older run', () => {
   });
 });
 
-describe('Show in Runs for a run that is not listed', () => {
+describe('Show in History for a run that is not listed', () => {
   const opened = (runId: string) => document.querySelector(`[aria-expanded="true"][aria-controls="run-detail-${runId}"]`);
 
   it('lists the stored run at its place and opens it, and the paging still finds the others', async () => {
@@ -513,7 +513,7 @@ describe('Show in Runs for a run that is not listed', () => {
     act(() => showRunInPanel('cloud-run', 'cloud'));
     await settle();
 
-    expect(said()).toEqual(['This run was started in the cloud. Open the cloud editor from the website: its Runs panel lists the latest ones.']);
+    expect(said()).toEqual(['This run was started in the cloud. Open the cloud editor from the website: its History panel lists the latest ones.']);
     expect(recordRequests('cloud-run')).toEqual([]);
   });
 
@@ -523,7 +523,7 @@ describe('Show in Runs for a run that is not listed', () => {
     await settle();
 
     expect(said()).toEqual([
-      'This run is not in the list on this computer. If it was started in the cloud, open the cloud editor from the website: its Runs panel lists the latest ones.',
+      'This run is not in the list on this computer. If it was started in the cloud, open the cloud editor from the website: its History panel lists the latest ones.',
     ]);
     expect(recordRequests('from-an-older-chat')).toHaveLength(1);
   });

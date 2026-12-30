@@ -48,7 +48,7 @@ export const PANEL_COMMANDS: Command[] = [
     id: 'runs.toggle',
     titleKey: 'commandPalette.commands.runs.toggle',
     group: COMMAND_GROUPS.Panels,
-    keywords: ['toggle runs drawer'],
+    keywords: ['runs', 'toggle runs drawer', 'run history'],
     // Beside the console's key; Ctrl+1 to 7 belong to the browser's tabs.
     defaultBinding: 'Mod+Shift+`',
     run: ctx => ctx.services.toggleRunsDrawer(),

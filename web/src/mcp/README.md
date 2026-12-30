@@ -73,7 +73,7 @@ rate. Cancellation or a changed team/revision sends no run. One confirmation
 allows one attempt; an uncertain response is never automatically retried.
 Automatic execution queues are disabled in cloud editor mode.
 
-The existing canvas, console and Runs drawer render cloud status and durable
+The existing canvas, console and History panel render cloud status and durable
 logs. Completed output manifests must be server-verified. Downloads request a
 fresh verified URL and open it through the host. The drawer also shows reported
 credits and duration. Local environments remain desktop-only.

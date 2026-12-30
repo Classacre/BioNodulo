@@ -166,8 +166,8 @@ for (const palette of ['light', 'dark'] as const) {
     await expect(page.locator('button.run-split-main')).toHaveClass(/is-stop/);
     await expect(rowState(page)).toHaveText('Started by you');
     await shootEach(page, `started-${palette}`);
-    await settledCard.getByRole('button', { name: 'Show in Runs' }).click();
-    const runs = page.getByRole('complementary', { name: 'Runs' });
+    await settledCard.getByRole('button', { name: 'Show in History' }).click();
+    const runs = page.getByRole('complementary', { name: 'History' });
     await expect(runs.locator('.run-row').filter({ hasText: 'Proposal' })).toHaveCount(1);
     expect(posted).toHaveLength(1);
   });
