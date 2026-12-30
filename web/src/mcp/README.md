@@ -19,9 +19,11 @@ The existing typed editor and website API clients use `cloud_editor_request`:
 `{surface, path, method, body?, team_id?}` returns `{status, body, content_type}`.
 The server allowlists cloud operations and enforces OAuth scopes and existing
 team/role checks. Browser tokens, cookies and arbitrary URL proxies are absent;
-`fetch` is not patched. The resource URI is `ui://bionodulo/cloud-app/v2` and its
-assets are pinned to the published editor release. Links and fullscreen use the
-host SDK when supported.
+`fetch` is not patched. The resource is the `index.html` of the published build
+without its files and version: a chat keeps the page over releases, so the website's
+`/build/chat-loader.js` brings in the current build (`apps/web/config/chat-page.cjs`
+there, which reads the tags of the built page and `.bn-boot-title small`). Links and
+fullscreen use the host SDK when supported.
 
 ## Height in a chat
 
