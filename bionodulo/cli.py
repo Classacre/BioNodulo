@@ -21,6 +21,20 @@ from bionodulo.core.workspace import default_workspace_root, project_root
 _REQUESTS_END_WITHIN_SECONDS = 3
 
 
+def _trust_the_servers_of_today() -> None:
+    """On a Mac, take the list of certificate authorities from certifi.
+
+    Python finds ``/etc/ssl/cert.pem`` there, and that list lacks newer
+    authorities: every download from the UCSC genome server failed. The tools
+    of the steps inherit the setting. One that is set already stays.
+    """
+    if sys.platform != "darwin" or os.environ.get("SSL_CERT_FILE") or os.environ.get("SSL_CERT_DIR"):
+        return
+    import certifi
+
+    os.environ["SSL_CERT_FILE"] = certifi.where()
+
+
 def dump_effective_config() -> None:
     """Print the resolved settings as redacted JSON; server never starts."""
     from bionodulo.core.config import Settings
@@ -105,6 +119,7 @@ def main() -> None:
     if args.dump_config:
         dump_effective_config()
         return
+    _trust_the_servers_of_today()
 
     print(f"""
     =========================================

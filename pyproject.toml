@@ -32,6 +32,8 @@ dependencies = [
     "websockets>=12.0",
     "pyyaml>=6.0.1",
     "httpx>=0.27.0",
+    # The list of certificate authorities for a Mac (cli.py).
+    "certifi>=2024.7.4",
     "psutil>=5.9.0",
     "biopython>=1.83",
     "uvloop>=0.19.0; sys_platform != 'win32'",
