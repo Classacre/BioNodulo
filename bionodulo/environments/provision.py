@@ -50,6 +50,7 @@ StepCallback = Callable[[str], None]
 # The editor translates these progress messages by their exact text.
 GENERATING_MANIFEST = "Generating pixi.toml manifest..."
 LOCKING_DEPENDENCIES = "Locking dependencies with pixi (this may take a moment)..."
+FETCHING_PIXI = "Fetching pixi, the program that installs the tools..."
 FINDING_REFUSED_TOOLS = "Finding out which tools are not available for this Mac..."
 INSTALLING_PACKAGES = "Installing packages into environment..."
 INSTALLATION_CANCELLED = "Installation cancelled"
@@ -264,6 +265,33 @@ def _step(on_step: StepCallback | None, message: str) -> None:
         on_step(message)
 
 
+async def _fetch_missing_pixi(
+    plan: WorkflowEnvironmentPlan, emit: EmitCallback | None, job_id: str, step: StepCallback,
+) -> tuple[bool, str]:
+    """Install the pinned pixi when this computer lacks it, as every new one does.
+
+    Returns whether there is a pixi to go on with, and what kept the pinned one
+    away. One of another version is only used when that one cannot be fetched.
+    """
+    if not plan.environment_names or await asyncio.to_thread(pixi.has_pinned_pixi):
+        return True, ""
+    platform, host = platform_to_install(), pixi.host_conda_subdir()
+    if host != platform:
+        # Nothing is installed natively on Windows: no download for that answer.
+        return pixi.is_pixi_installed(), pixi.explain_unsupported_platform([platform], host)
+    step(FETCHING_PIXI)
+    said: list[str] = []
+
+    def log(level: str, data: dict[str, Any]) -> None:
+        said.append(str(data.get("message", "")))
+        if emit:
+            emit("install.log", {**data, "job_id": job_id, "level": level})
+
+    if await asyncio.to_thread(pixi.install_managed_pixi, emit=log):
+        return True, ""
+    return pixi.is_pixi_installed(), said[-1] if said else "pixi could not be installed."
+
+
 @dataclass
 class InstallProgress:
     """Progress of an install job, as /manager/status reports it."""
@@ -372,9 +400,13 @@ class DependencyInstaller:
             if wf_name and not get_env_name(env_dir):
                 set_env_meta(env_dir, name=wf_name)
             step(f"Resolved {len(packages)} packages for env {env_id[:8]}")
+            go_on, problem = await _fetch_missing_pixi(plan, emit, job.job_id, step)
             result = await provision(
                 plan, env_dir, allow_solve=True, emit=emit, job_id=job.job_id, on_step=step,
-            )
+            ) if go_on else ProvisionResult(False, problem)
+            if go_on and problem and not result.ok and problem not in result.message:
+                # A pixi of another version was tried and failed: the missing pinned one is the thing to solve.
+                result = replace(result, message=f"{problem}\n{result.message}")
             if result.ok:
                 job.progress.status = "completed"
                 job.progress.message = f"Environment {env_id[:8]} ready with {len(packages)} packages"

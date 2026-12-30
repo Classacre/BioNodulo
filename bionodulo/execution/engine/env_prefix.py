@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bionodulo.environments.custom_steps import NamedVersion
-from bionodulo.environments.lockfiles import is_env_ready
+from bionodulo.environments.lockfiles import accept_lock_of_newer_pixi, is_env_ready
 from bionodulo.environments.plan import (
     get_environment_plan_id,
     node_environment_identity,
@@ -91,6 +91,7 @@ def resolve_workflow_env(executor: WorkflowExecutor, workflow: dict[str, Any]) -
         return WorkflowEnv(isolation=isolation, env_id=env_id, named_versions=environment_plan.named_versions)
     from bionodulo.environments.pixi import get_pixi_path
 
+    accept_lock_of_newer_pixi(env_dir)
     pixi_path = get_pixi_path()
     return WorkflowEnv(
         isolation=isolation,

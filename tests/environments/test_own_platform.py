@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -231,6 +232,7 @@ class _Pixi:
         self.solved: list[dict[str, Any]] = []
         self.installed: list[tuple[list[str], bool]] = []
         monkeypatch.setattr(pixi, "host_conda_subdir", lambda: host)
+        monkeypatch.setattr(pixi, "has_pinned_pixi", lambda: True)
         monkeypatch.setattr(pixi, "run_pixi_lock", self.lock)
         monkeypatch.setattr(pixi, "run_pixi_install", self.install)
 
@@ -523,6 +525,45 @@ def test_nothing_is_uncertain_on_linux_with_a_lock_or_without_tools(
     assert (report["own_platform"], report["refused_tools"], report["installable"]) == ("", [], True)
 
 
+def test_no_committed_lock_gives_a_mac_a_star_that_reads_nothing() -> None:
+    """Build 8 of STAR 2.7.11b for macOS and those before it take no reads and may end well all the same (bioconda-recipes 70025)."""
+    builds = [
+        int(build)
+        for lock in lockfiles._COMMITTED_LOCKS_ROOT.glob("*/pixi.lock")
+        for build in re.findall(r"/osx-(?:64|arm64)/star-2\.7\.11b-\w+_(\d+)\.", lock.read_text(encoding="utf-8"))
+    ]
+    assert builds and min(builds) >= 9
+
+
+# Where the tools are ------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("workspace, home, expected", [
+    ("Library/Application Support/com.bionodulo.desktop/workspace", "", ".bionodulo/envs"),
+    (".local/share/com.bionodulo.desktop/workspace", "", ".local/share/com.bionodulo.desktop/workspace/envs"),
+    # A home folder with a space of its own: no place is better than the workspace.
+    ("My Files/workspace", "Jo Smith", "My Files/workspace/envs"),
+])
+def test_the_tools_are_installed_below_a_path_without_a_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workspace: str, home: str, expected: str,
+) -> None:
+    """The start script of R holds its own path without quotes. The app's folder on every Mac has a space in it."""
+    home_folder = tmp_path / home
+    monkeypatch.setattr(store, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(Path, "home", lambda: home_folder)
+    env_id = "0123456789abcdef"
+
+    env_dir = store.get_env_dir(env_id, home_folder / workspace)
+
+    assert env_dir == home_folder / expected / env_id
+    env_dir.mkdir(parents=True)
+    (env_dir / "pixi.toml").write_text("[dependencies]\nr-base = \"4.5.3\"\n", encoding="utf-8")
+    assert [env["id"] for env in store.list_all_envs(home_folder / workspace)] == [env_id]
+    copied, _message, new_id = store.duplicate_env_dir(env_dir, home_folder / workspace)
+    assert copied and new_id is not None
+    assert (home_folder / expected / new_id / "pixi.toml").is_file()
+
+
 # On a Mac -----------------------------------------------------------------------------------------------------------
 
 
@@ -537,7 +578,7 @@ def test_this_mac_installs_a_workflow_that_is_no_template_and_runs_it(
     monkeypatch.setenv("BIONODULO_PIXI_ROOT", str(tmp_path / "pixi"))
     # Only the installed environment can have them.
     assert [shutil.which(program) for program in ("seqtk", "seqkit")] == [None, None]
-    if not pixi.is_pixi_installed():
+    if not pixi.has_pinned_pixi():
         assert app.http.post("/api/host_status/install-pixi").json()["success"] is True
     reads = app.workspace / "reads.fastq"
     reads.write_text("@one\nACGTACGT\n+\nIIIIIIII\n@two\nACGT\n+\nIIII\n", encoding="utf-8")

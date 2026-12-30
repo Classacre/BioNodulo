@@ -11,6 +11,7 @@ import pytest
 
 from bionodulo.execution.subprocess_runner import CommandExecutionError
 from bionodulo.nodes.builtin import python_code
+from bionodulo.nodes.builtin.python_code_family import python_code as python_code_step
 from tests.support.builtin_registry import builtin_node_class
 
 
@@ -25,37 +26,54 @@ def _require_bwrap() -> None:
         pytest.skip("bubblewrap is required for Python Code node sandbox tests")
 
 
-@pytest.mark.asyncio
-async def test_python_code_appends_missing_uidmap_prerequisites_to_sandbox_failures(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    paths = {
-        "bwrap": "/usr/bin/bwrap",
-        "newuidmap": None,
-        "newgidmap": None,
-    }
+async def _failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stderr: str, limit: str | None) -> str:
+    """What the step says when its sandbox ends with *stderr* on a Linux whose limit on user namespaces is *limit*."""
     node = builtin_node_class("python_code")()
 
     async def fail_sandbox(_context, _command, out_dir: Path, _timeout_seconds: int) -> dict[str, object]:
         stderr_path = out_dir / "stderr.log"
-        stderr_path.write_text("bwrap: setup failed\n", encoding="utf-8")
+        stderr_path.write_text(f"{stderr}\n", encoding="utf-8")
         raise CommandExecutionError("bwrap", 1, out_dir / "stdout.log", stderr_path)
 
-    monkeypatch.setattr(python_code.shutil, "which", lambda executable: paths[executable])
+    setting = tmp_path / "apparmor_restrict_unprivileged_userns"
+    if limit is not None:
+        setting.write_text(f"{limit}\n", encoding="ascii")
+    monkeypatch.setattr(python_code_step, "_NAMESPACE_LIMIT", setting)
     monkeypatch.setattr(node, "_run_sandbox_command", fail_sandbox)
-
     with pytest.raises(RuntimeError) as exc_info:
         await node.run(
-            code='output = {"ok": True}',
-            inputs_json="{}",
-            timeout_seconds=5,
-            context=_context(tmp_path, "uidmap-missing"),
+            code='output = inputs["colum"]', inputs_json="{}", timeout_seconds=5, context=_context(tmp_path, "failed"),
         )
+    return str(exc_info.value)
 
-    message = str(exc_info.value)
-    assert "Python Code failed: bwrap: setup failed" in message
-    assert "missing sandbox prerequisites on PATH: newuidmap, newgidmap" in message
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", ["1", "0", None])
+async def test_a_mistake_in_the_code_is_not_blamed_on_the_computer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, limit: str | None,
+) -> None:
+    """It named two missing programs, newuidmap and newgidmap, that the sandbox never calls."""
+    assert await _failure(monkeypatch, tmp_path, "KeyError: 'colum'", limit) == "Python Code failed: KeyError: 'colum'"
+
+
+@pytest.mark.asyncio
+async def test_a_linux_that_blocks_the_sandbox_is_named_as_the_reason(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    refused = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted"
+
+    message = await _failure(monkeypatch, tmp_path, refused, "1")
+
+    assert "this Linux blocks the sandbox" in message and "Run the workflow on the cloud" in message
+    assert refused in message
+
+
+@pytest.mark.asyncio
+async def test_a_sandbox_that_fails_for_another_reason_says_only_that(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    refused = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted"
+    assert await _failure(monkeypatch, tmp_path, refused, None) == f"Python Code failed: {refused}"
 
 
 @pytest.mark.asyncio

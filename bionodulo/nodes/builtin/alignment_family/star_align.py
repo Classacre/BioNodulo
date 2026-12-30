@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .star_adapter import STAR_INDEX_MARKERS, STARCommandNode, path_value, read_paths
+from .star_adapter import STAR_INDEX_MARKERS, STARCommandNode, path_value, read_paths, unpacking_options
 
 
 class STARAlignNode(STARCommandNode):
@@ -93,10 +93,8 @@ class STARAlignNode(STARCommandNode):
             "--readFilesIn",
             *reads,
         ]
-        if reads and reads[0].endswith(".gz"):
-            command.extend(["--readFilesCommand", "zcat"])
-        elif reads and reads[0].endswith(".bz2"):
-            command.extend(["--readFilesCommand", "bzcat"])
+        if reads:
+            command.extend(unpacking_options(reads[0]))
         output_prefix = f"{cls.output_dir(inputs)}/"
         command.extend(
             [

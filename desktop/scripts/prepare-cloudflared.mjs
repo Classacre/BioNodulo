@@ -12,6 +12,7 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { downloadVerified, pinnedSha256 } from "./verified-download.mjs";
 import { tarCommand } from "./tar-command.mjs";
+import { assertTargetArch, targetArch } from "./target-arch.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -55,12 +56,8 @@ function osKey() {
   return "linux";
 }
 
-function arch() {
-  return process.arch === "arm64" ? "arm64" : "x64";
-}
-
 function cloudflaredAsset() {
-  const a = arch();
+  const a = targetArch();
   switch (process.platform) {
     case "win32":
       return {
@@ -118,6 +115,7 @@ async function prepareCloudflared() {
   const destBin = path.join(destDir, bin);
 
   if (existsSync(destBin)) {
+    await assertTargetArch(destBin);
     console.log(`[prepare-cloudflared] cloudflared already present for ${osKey()}`);
     return;
   }
@@ -142,6 +140,7 @@ async function prepareCloudflared() {
   }
 
   if (process.platform !== "win32") await chmod(destBin, 0o755);
+  await assertTargetArch(destBin);
   await rm(tmp, { force: true });
   console.log(`[prepare-cloudflared] staged cloudflared -> ${destBin}`);
 }

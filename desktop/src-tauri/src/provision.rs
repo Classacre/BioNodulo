@@ -375,6 +375,15 @@ async fn rebuild_venv(app: &AppHandle) -> Result<(), String> {
     .await
 }
 
+/// Which packages uv may take: the newest that come ready-made.
+///
+/// Without the second pair uv takes the newest version there is, and where that
+/// one has no file for this computer it compiles it, which needs a compiler and
+/// Rust. That is what the newest cryptography, bcrypt, biopython and argon2 are
+/// for an Intel Mac; their last versions with a file for it work as well. The
+/// backend itself is a folder and is still built.
+const PACKAGE_CHOICE: [&str; 4] = ["--index-strategy", "unsafe-best-match", "--only-binary", ":all:"];
+
 async fn install_requirements(app: &AppHandle, upgrade: bool) -> Result<(), String> {
     phase(
         app,
@@ -391,12 +400,8 @@ async fn install_requirements(app: &AppHandle, upgrade: bool) -> Result<(), Stri
     if upgrade {
         args.push("--upgrade".into());
     }
-    args.extend([
-        "-e".into(),
-        backend.to_string_lossy().into_owned(),
-        "--index-strategy".into(),
-        "unsafe-best-match".into(),
-    ]);
+    args.extend(["-e".into(), backend.to_string_lossy().into_owned()]);
+    args.extend(PACKAGE_CHOICE.map(String::from));
     run_uv(app, &args).await
 }
 
@@ -464,23 +469,14 @@ const BUILD_REQUIREMENTS: [&str; 2] = ["hatchling", "editables"];
 async fn install_without_build_isolation(app: &AppHandle) -> Result<(), String> {
     let mut seed: Vec<String> = vec!["pip".into(), "install".into()];
     seed.extend(BUILD_REQUIREMENTS.iter().map(|s| (*s).to_string()));
-    seed.extend(["--index-strategy".into(), "unsafe-best-match".into()]);
+    seed.extend(PACKAGE_CHOICE.map(String::from));
     run_uv(app, &seed).await?;
 
-    let backend = paths::backend_path(app);
-    run_uv(
-        app,
-        &[
-            "pip".into(),
-            "install".into(),
-            "-e".into(),
-            backend.to_string_lossy().into_owned(),
-            "--no-build-isolation".into(),
-            "--index-strategy".into(),
-            "unsafe-best-match".into(),
-        ],
-    )
-    .await
+    let backend = paths::backend_path(app).to_string_lossy().into_owned();
+    let mut args: Vec<String> =
+        vec!["pip".into(), "install".into(), "-e".into(), backend, "--no-build-isolation".into()];
+    args.extend(PACKAGE_CHOICE.map(String::from));
+    run_uv(app, &args).await
 }
 
 /// Whether a failure means the environment's interpreter is gone.

@@ -34,16 +34,16 @@ async def api_install_pixi(state: State) -> dict[str, Any]:
     """Trigger automatic installation of pixi.
 
     Downloads and installs pixi to the managed location
-    (~/.pixi by default).
+    (~/.bionodulo/pixi by default), also beside a pixi of another version.
     Emits progress events via the WebSocket event hub so the
     frontend can stream logs in real-time.
     """
     from bionodulo.environments.pixi import (
+        has_pinned_pixi,
         install_managed_pixi,
-        is_pixi_installed,
     )
 
-    if is_pixi_installed():
+    if await asyncio.to_thread(has_pinned_pixi):
         # A cached diagnosis may predate a pixi installed outside the app.
         invalidate_host_diagnostics()
         return {"success": True, "message": "pixi is already installed", "already_installed": True}

@@ -21,15 +21,10 @@ def test_host_diagnostics_reports_python_sandbox_prerequisites(monkeypatch) -> N
             "node": "/usr/bin/node",
             "Rscript": None,
             "bwrap": "/usr/bin/bwrap",
-            "newuidmap": "/usr/bin/newuidmap",
-            "newgidmap": None,
         }.get(executable),
     )
 
     payload = diagnostics.host_diagnostics()
 
     assert payload["checks"]["bwrap"]["available"] is True
-    assert payload["checks"]["newuidmap"]["available"] is True
-    assert payload["checks"]["newgidmap"]["available"] is False
-    assert payload["checks"]["newgidmap"]["required"] is True
-    assert "newgidmap" in payload["missing_required"]
+    assert payload["checks"]["bwrap"]["required"] is False

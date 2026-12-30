@@ -265,8 +265,30 @@ pub fn venv_path(app: &AppHandle) -> PathBuf {
     data_root(app).join("venv")
 }
 
+/// The workspace of the native backend.
+///
+/// R, STAR, Qualimap and other tools of this field stop at a space in a path,
+/// and macOS keeps an app's data in "Library/Application Support". A workspace
+/// there gets the place the engine takes itself when its own has a space.
 pub fn workspace_path(app: &AppHandle) -> PathBuf {
-    data_root(app).join("workspace")
+    let inside = data_root(app).join("workspace");
+    match app.path().home_dir() {
+        // Nothing is installed natively on Windows, so no such tool meets the path.
+        Ok(home) if !cfg!(windows) => workspace_without_space(inside, &home),
+        _ => inside,
+    }
+}
+
+/// A workspace that is there stays: the runs in it name their files by full
+/// path. Nothing else makes the folder `inside`, or the next start would pick it.
+fn workspace_without_space(inside: PathBuf, home: &Path) -> PathBuf {
+    let has_space = |path: &Path| path.to_string_lossy().contains(' ');
+    let outside = home.join(".bionodulo").join("workspace");
+    if !has_space(&inside) || inside.is_dir() || has_space(&outside) {
+        inside
+    } else {
+        outside
+    }
 }
 
 /// Where the backend's Python writes compiled modules. The sources are in the
@@ -308,6 +330,24 @@ pub fn logs_path(app: &AppHandle) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_workspace_has_no_space_in_its_path_and_an_old_one_stays() {
+        let scratch = std::env::temp_dir().join(format!("bn-workspace-{}", std::process::id()));
+        let home = scratch.join("ada");
+        let mac = home.join("Library/Application Support/com.bionodulo.desktop/workspace");
+        let linux = home.join(".local/share/com.bionodulo.desktop/workspace");
+
+        assert_eq!(workspace_without_space(mac.clone(), &home), home.join(".bionodulo/workspace"));
+        assert_eq!(workspace_without_space(linux.clone(), &home), linux);
+        // A home folder with a space of its own: no place is better.
+        let spaced = scratch.join("Ada L").join("data/workspace");
+        assert_eq!(workspace_without_space(spaced.clone(), &scratch.join("Ada L")), spaced);
+
+        std::fs::create_dir_all(&mac).unwrap();
+        assert_eq!(workspace_without_space(mac.clone(), &home), mac);
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
 
     #[test]
     fn os_key_is_known() {

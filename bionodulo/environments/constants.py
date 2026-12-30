@@ -237,7 +237,8 @@ EXECUTABLE_TO_CONDA_PACKAGE: dict[str, str] = {
 # Programs every machine that runs a step has outside the workflow's
 # environment. They are no packages: ``cat`` in bioconda is the Contig
 # Annotation Tool. A node that needs a certain version of one names its
-# package.
+# package. The ``zcat`` of macOS does not open .gz files, so a builtin node
+# says ``gunzip -c``.
 SYSTEM_PROGRAMS: frozenset[str] = frozenset({
     "awk", "bash", "cat", "chmod", "cut", "echo", "env", "find", "grep", "gunzip", "gzip", "head", "join",
     "mktemp", "mv", "paste", "rm", "sed", "sh", "sort", "split", "tail", "touch", "tr", "uniq", "wc", "xargs",

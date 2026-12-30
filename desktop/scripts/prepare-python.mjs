@@ -16,6 +16,7 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { downloadVerified, pinnedSha256 } from "./verified-download.mjs";
 import { tarCommand } from "./tar-command.mjs";
+import { assertTargetArch, targetArch } from "./target-arch.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -64,13 +65,9 @@ function osKey() {
   return "linux";
 }
 
-function arch() {
-  return process.arch === "arm64" ? "arm64" : "x64";
-}
-
 // --- uv ---------------------------------------------------------------------
 function uvAsset() {
-  const a = arch();
+  const a = targetArch();
   switch (process.platform) {
     case "win32":
       return { url: `uv-${a === "arm64" ? "aarch64" : "x86_64"}-pc-windows-msvc.zip`, bin: "uv.exe" };
@@ -83,7 +80,7 @@ function uvAsset() {
 
 // --- python-build-standalone -------------------------------------------------
 function pythonAsset() {
-  const a = arch();
+  const a = targetArch();
   const base = `cpython-${PY_VERSION}+${PBS_TAG}`;
   switch (process.platform) {
     case "win32":
@@ -115,6 +112,7 @@ async function prepareUv() {
   const { url, bin } = uvAsset();
   const destDir = path.join(root, "assets", "uv", osKey());
   if (existsSync(path.join(destDir, bin))) {
+    await assertTargetArch(path.join(destDir, bin));
     console.log(`[prepare-python] uv already present for ${osKey()}`);
     return;
   }
@@ -136,6 +134,7 @@ async function prepareUv() {
   // D:, so a cross-device rename throws EXDEV.
   await copyFile(found, path.join(destDir, bin));
   if (process.platform !== "win32") await chmod(path.join(destDir, bin), 0o755);
+  await assertTargetArch(path.join(destDir, bin));
   await rm(tmp, { force: true });
   await rm(extractDir, { recursive: true, force: true });
   console.log(`[prepare-python] staged uv -> ${path.join(destDir, bin)}`);
@@ -145,6 +144,7 @@ async function preparePython() {
   const asset = pythonAsset();
   const destDir = path.join(root, "assets", "python-embedded", osKey());
   if (existsSync(destDir) && (await readdir(destDir).catch(() => [])).length > 0) {
+    await assertTargetArch(path.join(destDir, "bin", "python3.12"));
     console.log(`[prepare-python] python-embedded already present for ${osKey()}`);
     return;
   }
@@ -165,6 +165,7 @@ async function preparePython() {
   await rm(extractDir, { recursive: true, force: true });
   await pruneUnused(destDir);
   await slimNativeLibs(destDir);
+  await assertTargetArch(path.join(destDir, "bin", "python3.12"));
   console.log(`[prepare-python] staged python-embedded -> ${destDir}`);
 }
 

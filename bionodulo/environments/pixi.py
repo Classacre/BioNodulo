@@ -18,7 +18,7 @@ import shutil
 import subprocess
 import threading
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -53,8 +53,11 @@ PIXI_SHA256 = {
     "pixi-aarch64-unknown-linux-musl.tar.gz": "6476588859faa7232def49ff590f199390bd93fae3826617596befc52382724f",
 }
 
-# Default paths for managed pixi installation
-_DEFAULT_ROOT = Path.home() / ".pixi"
+# The app's own copy has a folder of its own. pixi's installer uses the other
+# one, and so did BioNodulo until 0.1.1-alpha.10, which took the newest pixi of
+# the day: what is there has any version, and may be somebody's own.
+_DEFAULT_ROOT = Path.home() / ".bionodulo" / "pixi"
+_SHARED_ROOT = Path.home() / ".pixi"
 _PIXI_BIN = Path("bin") / "pixi" if platform.system() != "Windows" else Path("bin") / "pixi.exe"
 # Written beside the managed binary: the version it was installed as.
 _VERSION_MARKER = "pixi.version"
@@ -124,7 +127,7 @@ def _extract_pixi(archive: Path, wanted: str, destination: Path) -> None:
 
 
 def managed_pixi_root() -> Path:
-    """Root of the managed pixi installation (``BIONODULO_PIXI_ROOT`` or ~/.pixi)."""
+    """Root of the managed pixi installation (``BIONODULO_PIXI_ROOT`` or ~/.bionodulo/pixi)."""
     env_root = os.environ.get("BIONODULO_PIXI_ROOT", "")
     if env_root:
         return Path(env_root)
@@ -136,18 +139,41 @@ def managed_pixi_path() -> Path:
     return managed_pixi_root() / _PIXI_BIN
 
 
-def get_pixi_path() -> Path | None:
-    """The pixi to run: the one on PATH first, then the managed copy, else None."""
-    sys_path = shutil.which("pixi")
-    if sys_path:
-        return Path(sys_path)
+def _pixis_here() -> Iterator[Path]:
+    """Every pixi of this computer that works: the one on PATH, the managed copy, the one in pixi's own folder."""
+    on_path = shutil.which("pixi")
+    if on_path:
+        yield Path(on_path)
     managed = managed_pixi_path()
-    return managed if _is_whole(managed) else None
+    places = [managed]
+    if not os.environ.get("BIONODULO_PIXI_ROOT"):
+        places.append(_SHARED_ROOT / _PIXI_BIN)
+    yield from (place for place in places if _is_whole(place))
+
+
+def get_pixi_path() -> Path | None:
+    """The pixi to run: one of :data:`PIXI_VERSION` wherever it is, else the first there is, else None.
+
+    An older pixi cannot read the committed locks, and a newer one may refuse
+    them, so the version counts before the place.
+    """
+    first = None
+    for candidate in _pixis_here():
+        if pixi_version(candidate) == PIXI_VERSION:
+            return candidate
+        first = first or candidate
+    return first
 
 
 def is_pixi_installed() -> bool:
-    """Whether pixi is available on PATH or in the managed location."""
+    """Whether there is a pixi to run, of whatever version."""
     return get_pixi_path() is not None
+
+
+def has_pinned_pixi() -> bool:
+    """Whether the pixi to run is the one the locks are made with. If not, an installation fetches it."""
+    found = get_pixi_path()
+    return found is not None and pixi_version(found) == PIXI_VERSION
 
 
 def _binary_key(pixi: Path) -> _BinaryKey | None:
@@ -159,12 +185,12 @@ def _binary_key(pixi: Path) -> _BinaryKey | None:
 
 
 def _is_whole(managed: Path) -> bool:
-    """Whether the program in the managed location is there and works.
+    """Whether the program at *managed* is there and works.
 
-    An installation writes its version marker last, so a copy with a marker was
-    written to its end. One without is somebody's own pixi (its installer uses
-    the same folder), or half a file that an earlier release of BioNodulo left
-    when it was cut off: it is asked, once.
+    An installation writes its version marker last, so a managed copy with a
+    marker was written to its end. Any other is somebody's own pixi, or half a
+    file that an earlier release of BioNodulo left when it was cut off: it is
+    asked, once.
     """
     key = _binary_key(managed)
     if key is None:
@@ -300,14 +326,17 @@ def install_managed_pixi(
 
 
 def _install_managed_pixi(bin_path: Path, force: bool, emit: EmitCallback | None) -> bool:
-    if bin_path.exists() and not force and _start_problem(bin_path, _FIRST_START_SECONDS) is None:
+    if (
+        bin_path.exists() and not force
+        and _start_problem(bin_path, _FIRST_START_SECONDS) is None
+        and pixi_version(bin_path) == PIXI_VERSION
+    ):
         logger.info("pixi already installed at %s", bin_path)
         _emit_log(emit, "info", f"pixi already installed at {bin_path}")
         return True
 
     logger.info("Installing pixi to %s", bin_path.parent)
     _emit_log(emit, "info", "Starting pixi installation...")
-    bin_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Fetch the release BINARY, not the install script.
     #
@@ -336,14 +365,20 @@ def _install_managed_pixi(bin_path: Path, force: bool, emit: EmitCallback | None
     partial = bin_path.with_name(f"{bin_path.stem}.partial{bin_path.suffix}")
     marker = bin_path.parent / _VERSION_MARKER
     try:
+        import http.client
+        import urllib.error
         import urllib.request
 
+        bin_path.parent.mkdir(parents=True, exist_ok=True)
         logger.info("Downloading pixi from %s", url)
         _emit_log(emit, "info", f"Downloading pixi {PIXI_VERSION} ({asset}) ...")
         # An explicit User-Agent is required: the default one is 403'd.
         request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
-        with urllib.request.urlopen(request, timeout=300) as response:
-            payload = response.read()
+        try:
+            with urllib.request.urlopen(request, timeout=300) as response:
+                payload = response.read()
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError) as exc:
+            raise RuntimeError(f"it could not be downloaded ({exc}). Check the internet connection and try again.") from exc
 
         digest = hashlib.sha256(payload).hexdigest()
         if digest != PIXI_SHA256[asset]:
@@ -529,12 +564,20 @@ async def _stop_process(proc: asyncio.subprocess.Process | None) -> None:
     await asyncio.gather(proc.wait(), _drain(proc.stdout), _drain(proc.stderr))
 
 
+_PIXI_ERROR_RE = re.compile(r"^\s*Error:", re.MULTILINE)
+# Tools that exclude each other: the one at fault can stand 800 characters into pixi's tree.
+_PIXI_ERROR_CHARS = 2000
+
+
 def _pixi_failure_excerpt(stderr_lines: Iterable[str], stdout_lines: Iterable[str]) -> str:
-    """Prefer Pixi errors, but keep stdout when Pixi reports there instead."""
+    """What Pixi gives as its error: from stderr, or from stdout when it reports there instead."""
     lines = list(stderr_lines) or list(stdout_lines)
     if not lines:
         return "pixi exited without output"
-    return "\n".join(lines)[-500:]
+    # Its warnings come first and can fill the excerpt; the cause begins at "Error:".
+    said = "\n".join(lines)
+    start = _PIXI_ERROR_RE.search(said)
+    return said[start.start():][:_PIXI_ERROR_CHARS] if start else said[-500:]
 
 
 def refused_tools(lines: Sequence[str]) -> list[str]:
@@ -627,8 +670,7 @@ async def _run_pixi(
     worker holds its run token and storage keys in its environment.
 
     *explain* reads the kept lines of a failure and may return one sentence to
-    put in front of pixi's own text; the excerpt quotes the end of the output
-    only, so a cause stated near the top of the tree would be lost to it.
+    put in front of pixi's own text, which begins with a tree of packages.
 
     Returns (success, message).
     """
@@ -697,7 +739,7 @@ async def run_pixi_lock(
     if not (env_dir / "pixi.toml").exists():
         return False, "Manifest not found"
 
-    pixi = get_pixi_path()
+    pixi = await asyncio.to_thread(get_pixi_path)
     if pixi is None:
         return False, "pixi executable not found"
     return await _run_pixi(
@@ -727,7 +769,7 @@ async def run_pixi_install(
     if not manifest.exists():
         return False, "Manifest not found"
 
-    pixi = get_pixi_path()
+    pixi = await asyncio.to_thread(get_pixi_path)
     if pixi is None:
         return False, "pixi executable not found"
 

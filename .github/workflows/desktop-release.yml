@@ -95,8 +95,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, args: "--target aarch64-apple-darwin" }
-          - { os: macos-latest, args: "--target x86_64-apple-darwin" }
+          - { os: macos-latest, args: "--target aarch64-apple-darwin", arch: arm64 }
+          - { os: macos-latest, args: "--target x86_64-apple-darwin", arch: x64 }
           - { os: ubuntu-22.04, args: "" }
           - { os: windows-latest, args: "" }
     runs-on: ${{ matrix.os }}
@@ -139,6 +139,9 @@ jobs:
         working-directory: desktop
         env:
           BIONODULO_BACKEND_SRC: ${{ github.workspace }}
+          # Both macOS installers are built on Apple silicon: without this
+          # name the one for Intel gets the programs of the build machine.
+          BIONODULO_TARGET_ARCH: ${{ matrix.arch }}
         run: npm run prepare:assets
 
       # Apple requires EVERY nested Mach-O in the bundle to carry a Developer ID

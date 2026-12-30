@@ -40,7 +40,7 @@ export const LIST_NAME = "APPIMAGE_CONTENTS.md";
  * tree carries the texts of Python and of the tools it installs, and the
  * program's own code is in the Rust list.
  */
-const OURS = [/(^|\/)bionodulo-backend(\/|$)/, /(^|\/)bionodulo-python(\/|$)/];
+const OURS = [/(^|\/)bionodulo-backend(\/|$)/, /(^|\/)python-embedded(\/|$)/];
 const SHARED_OBJECT = /\.so(\.\d+)*$/;
 
 /** The library files of an AppDir listing, as names without their folder, sorted and without repeats. */
@@ -177,6 +177,17 @@ export function contentsList(libraries, { source }) {
   ].join("\n\n").trimEnd() + "\n";
 }
 
+/**
+ * The package that an answer of `dpkg-query --search` names first. A package
+ * that can be installed for several architectures carries one behind its name
+ * ("libx11-6:amd64: /usr/lib/..."), several owners stand in a row with commas,
+ * and a diversion is a line about who moved the file, not about who owns it.
+ */
+export function packageOf(answer) {
+  const line = answer.split("\n").find((entry) => entry.includes(": /") && !entry.startsWith("diversion by "));
+  return line ? line.slice(0, line.indexOf(": /")).split(",")[0].split(":")[0].trim() || null : null;
+}
+
 /** Answers of the build machine's package manager, each package asked once. */
 export function dpkgAnswers() {
   const run = (args) => spawnSync("dpkg-query", args, { encoding: "utf8", maxBuffer: 2 ** 26 });
@@ -187,9 +198,7 @@ export function dpkgAnswers() {
     owner(file) {
       if (!owners.has(file)) {
         const { status, stdout } = run(["--search", `*/${file}`]);
-        // "package: /path" lines; a diverted file names the package first too.
-        const named = status === 0 ? /^([^\s:,]+)(?:[^:]*)?:\s/m.exec(stdout)?.[1] : null;
-        owners.set(file, named ?? null);
+        owners.set(file, status === 0 ? packageOf(stdout) : null);
       }
       return owners.get(file);
     },
