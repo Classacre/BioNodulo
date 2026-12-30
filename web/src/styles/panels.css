@@ -2059,16 +2059,6 @@ button.ai-run-proposal-step:hover { background: color-mix(in srgb, var(--accent)
   .template-grid {
     grid-template-columns: 1fr;
   }
-
-  .queue-run-card {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .queue-run-actions {
-    width: 100%;
-    justify-content: flex-end;
-  }
 }
 
 /* --- Account (user) panel --- */

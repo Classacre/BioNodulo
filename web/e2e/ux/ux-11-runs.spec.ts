@@ -190,6 +190,14 @@ test.describe('runs read after the fact', () => {
         await expect(row.locator('.run-row-more')).toHaveCount(1);
       }
     });
+
+    // As narrow as the window inside a chat: each row still reads its name, beside its buttons.
+    await resizeTo(page, { width: 700, height: 760 });
+    for (const row of await panel.locator('.run-row').all()) {
+      const name = (await row.locator('.queue-run-name').boundingBox())!;
+      expect(name.width, await row.innerText()).toBeGreaterThan(120);
+      expect(name.x + name.width).toBeLessThanOrEqual((await row.locator('.queue-run-actions').boundingBox())!.x);
+    }
   });
 
   test('a failed run opens in place: nodes in order, the reason, Show node selects the node', async ({ editorHost, page }) => {
