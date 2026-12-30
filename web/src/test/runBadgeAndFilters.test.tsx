@@ -35,8 +35,8 @@ const px = (text: string) => Number(/^(-?[\d.]+)px$/.exec(text)?.[1] ?? Number.N
 /** The spread of a ring drawn as `box-shadow: 0 0 0 <spread> <colour>`. */
 const ringSpread = (shadow: string) => px(/^0 0 0 (-?[\d.]+px)\b/.exec(shadow)?.[1] ?? '');
 
-// The Run and Runs buttons are 28 px tall and start 8 px below the window's
-// top edge; a ring 3 px clear of that edge goes at most 5 px above the button.
+// The Run button is 28 px tall and starts 8 px below the window's top edge;
+// a ring 3 px clear of that edge goes at most 5 px above the button.
 const ABOVE_THE_BUTTON = 5;
 
 describe('the count on a blocked Run', () => {
@@ -113,21 +113,6 @@ describe('the colours of the Run count', () => {
       expect(contrastRatio(hex(resolveColor(text)), hex(resolveColor(fill))), `${text} on ${fill}`).toBeGreaterThanOrEqual(4.5);
     },
   );
-});
-
-describe('the count on Runs', () => {
-  it('keeps its ring 3 px below the window\'s top edge', () => {
-    const badge = rule(runButtonCss, '.runs-button-badge');
-    const spread = ringSpread(value(badge, 'box-shadow'));
-    expect(spread).toBe(1.5);
-    expect(-px(value(badge, 'top')) + spread).toBeLessThanOrEqual(ABOVE_THE_BUTTON);
-    // The side padding of the Runs button keeps "99+" clear of its label at this offset.
-    expect(value(badge, 'right')).toBe('-6px');
-    // As much room on the other side, so that the label stays in the middle.
-    const button = rule(runButtonCss, '.topbar .runs-button');
-    expect(value(button, 'padding-left')).toBe('22px');
-    expect(value(button, 'padding-right')).toBe('22px');
-  });
 });
 
 describe('the Run button with problems', () => {

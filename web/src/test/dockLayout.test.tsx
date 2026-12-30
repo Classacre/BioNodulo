@@ -963,14 +963,14 @@ describe('the right dock', () => {
   });
 
   it('closes on Escape from inside it and gives the focus back to the button that opened it', async () => {
-    render(<><header className="topbar"><button type="button" className="runs-button">Runs</button></header><Dock /></>);
+    render(<><header className="topbar"><button type="button" className="run-split-toggle">Run options</button></header><Dock /></>);
     act(() => openRightDock('runs'));
     const filter = await screen.findByRole('textbox', { name: 'Filter runs' });
     filter.focus();
 
     fireEvent.keyDown(filter, { key: 'Escape' });
     expect(store.get(rightDockAtom)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Runs' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Run options' })).toHaveFocus();
   });
 });
 

@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Locator, Page, Request, WebSocketRoute } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
+import { toggleHistory } from '../history';
 import { expectContrast, expectInside, expectNoOverlap, look, resizeTo, VIEWPORTS } from './look';
 import { openedNodeIds } from '../templateNodeIds';
 
@@ -162,7 +163,7 @@ async function lookAtEachSize(page: Page, state: string, gesture: () => Promise<
   }
 }
 
-const drawer = (page: Page) => page.getByRole('complementary', { name: 'Runs' });
+const drawer = (page: Page) => page.getByRole('complementary', { name: 'History' });
 
 /** The one toast surface: what the peek card shows. */
 const toastTitle = (page: Page) => page.locator('.island-peek-title');
@@ -250,7 +251,7 @@ test.describe('run feedback on the node', () => {
 
     // "Show node" selects the failed node and frames it clear of the toast,
     // which stays, and of the Runs panel, which no longer opens by itself.
-    await page.getByRole('button', { name: /^Runs/ }).click();
+    await toggleHistory(page);
     await expect(drawer(page)).toBeVisible();
     await lookAtEachSize(page, 'failed-node-shown', async () => {
       await page.locator('.island > .island-peek').getByRole('button', { name: 'Show node' }).click();
@@ -306,7 +307,7 @@ test.describe('run feedback on the node', () => {
 
       const popover = page.getByRole('dialog', { name: 'Node logs' });
       // The log must also clear the Runs panel when that is open.
-      await page.getByRole('button', { name: /^Runs/ }).click();
+      await toggleHistory(page);
       await expect(drawer(page)).toBeVisible();
       // From the failure toast to the node, then to its log.
       await lookAtEachSize(page, `log-popover-${palette}`, async () => {

@@ -200,8 +200,8 @@ export default addSurfaceStrings({
       timeoutSecondsDescription: 'How many seconds a tool imported from a CWL description may run. Other steps do not use this limit.',
       installOnRun: 'Install missing tools when you press Run',
       installOnRunDescription: 'On: Run installs the tools a workflow lacks on this computer, then starts. Off: Run asks first (Install and run, Run anyway, Cancel).',
-      openRunsOnRun: 'Open the Runs panel when a run starts',
-      openRunsOnRunDescription: 'When this is off, follow a run on the Run button and open the Runs panel from the top bar.',
+      openRunsOnRun: 'Open the History panel when a run starts',
+      openRunsOnRunDescription: 'When this is off, follow a run on the Run button and open History from the menu beside it.',
     },
     files: {
       showHiddenFiles: 'Show hidden files',

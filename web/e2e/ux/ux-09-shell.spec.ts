@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Locator, Page } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
+import { toggleHistory } from '../history';
 import { expectInside, expectNoOverlap, resizeTo, settled, VIEWPORTS } from './look';
 
 const PKG = 'UX-09b';
@@ -83,7 +84,8 @@ const rail = (page: Page) => page.locator('nav.left-rail');
 const railButton = (page: Page, name: RegExp) => rail(page).getByRole('button', { name });
 const menuButton = (page: Page) => page.getByRole('button', { name: 'Menu', exact: true });
 const appMenu = (page: Page) => page.getByRole('menu', { name: 'Menu', exact: true });
-const runsButton = (page: Page) => page.locator('.topbar .runs-button');
+/** Its menu holds History. */
+const runMenuButton = (page: Page) => page.locator('.topbar .run-split-toggle');
 const aiButton = (page: Page) => page.locator('.topbar .btn-ai');
 
 async function boxOf(locator: Locator) {
@@ -322,8 +324,8 @@ test.describe('docking', () => {
     await expectInside(controls(page), canvas(page));
     await shoot(page, '2-left-panel');
 
-    await runsButton(page).click();
-    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
+    await toggleHistory(page);
+    await expect(page.getByRole('complementary', { name: 'History' })).toBeVisible();
     const between = await boxOf(canvas(page));
     expect(Math.round(between.width)).toBe(Math.round(beside.width - (await boxOf(rightDock(page))).width));
     await expectNoOverlap(rightDock(page), canvas(page));
@@ -377,8 +379,8 @@ test.describe('docking', () => {
     await expectNoOverlap(island(page), minimap(page));
     await shoot(page, '2-left-panel');
 
-    await runsButton(page).click();
-    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
+    await toggleHistory(page);
+    await expect(page.getByRole('complementary', { name: 'History' })).toBeVisible();
     await settle(page);
     // Beside Nodes, Runs would leave the canvas 240 px: Nodes waits out of sight, and the
     // canvas keeps 480 px or more, with the island clear of Runs.
@@ -417,7 +419,7 @@ test.describe('docking', () => {
     // Nodes' rail button brings it back, and Runs waits out of sight in its turn.
     await railButton(page, /^Nodes/).click();
     await expect(leftPanel(page).getByRole('combobox', { name: 'Search nodes' })).toBeVisible();
-    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeHidden();
+    await expect(page.getByRole('complementary', { name: 'History' })).toBeHidden();
 
     await railButton(page, /^Console/).click();
     await expect(consolePanel(page)).toBeVisible();
@@ -438,18 +440,16 @@ test.describe('docking', () => {
     await expect(aiButton(page)).toHaveAttribute('aria-pressed', 'true');
     await expect(rightDock(page)).toHaveAttribute('data-dock', 'ai');
 
-    await runsButton(page).click();
-    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
+    await toggleHistory(page);
+    await expect(page.getByRole('complementary', { name: 'History' })).toBeVisible();
     // The assistant is kept out of sight, not shown beside Runs.
     await expect(page.locator('.ai-drawer')).toBeHidden();
     await expect(rightDock(page)).toHaveAttribute('data-dock', 'runs');
     await expect(aiButton(page)).toHaveAttribute('aria-pressed', 'false');
-    await expect(runsButton(page)).toHaveAttribute('aria-pressed', 'true');
 
     await aiButton(page).click();
     await expect(page.locator('.ai-drawer')).toBeVisible();
-    await expect(page.getByRole('complementary', { name: 'Runs' })).toHaveCount(0);
-    await expect(runsButton(page)).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('complementary', { name: 'History' })).toHaveCount(0);
     await shoot(page, '2-assistant-docked');
 
     await aiButton(page).click();
@@ -476,8 +476,8 @@ test.describe('docking', () => {
 
     await aiButton(page).click();
     await box.fill('half a question');
-    await runsButton(page).click();
-    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
+    await toggleHistory(page);
+    await expect(page.getByRole('complementary', { name: 'History' })).toBeVisible();
     await expect(page.locator('.ai-drawer')).toBeHidden();
     await expect(mark).toHaveCount(0);
     await aiButton(page).click();
@@ -489,8 +489,8 @@ test.describe('docking', () => {
     await box.press('Enter');
     await asked;
     await expect(page.locator('.ai-drawer .ai-activity-summary')).toBeVisible();
-    await runsButton(page).click();
-    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
+    await toggleHistory(page);
+    await expect(page.getByRole('complementary', { name: 'History' })).toBeVisible();
     await expect(mark).toHaveAttribute('data-mark', 'replying');
     await expect(aiButton(page)).toHaveAttribute('aria-label', 'AI Assistant, reply on its way (Ctrl+Shift+A)');
     // Out of sight it holds no focus and takes no room: the canvas ends where Runs begins.
@@ -578,11 +578,11 @@ test.describe('docking', () => {
     await expect(leftPanel(page)).toHaveCount(0);
     await expect(railButton(page, /^Files/)).toBeFocused();
 
-    await runsButton(page).click();
-    await page.getByRole('complementary', { name: 'Runs' }).locator('input').first().focus();
+    await toggleHistory(page);
+    await page.getByRole('complementary', { name: 'History' }).locator('input').first().focus();
     await page.keyboard.press('Escape');
     await expect(rightDock(page)).toHaveCount(0);
-    await expect(runsButton(page)).toBeFocused();
+    await expect(runMenuButton(page)).toBeFocused();
 
     // With the focus on the canvas, Escape leaves the panels alone.
     await railButton(page, /^Files/).click();
@@ -612,8 +612,8 @@ test.describe('docking', () => {
   test('a menu that drops from the top bar is drawn over the right dock', async ({ editorHost, page }) => {
     await resizeTo(page, WIDE);
     await openWorkflow(editorHost, page);
-    await runsButton(page).click();
-    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
+    await toggleHistory(page);
+    await expect(page.getByRole('complementary', { name: 'History' })).toBeVisible();
     await page.locator('.collab-badge').click();
     const dock = await boxOf(rightDock(page));
     // The collaboration menu opens under its button, over the dock's top edge.
@@ -668,8 +668,8 @@ test.describe('the camera when a panel opens', () => {
 
     // Runs leaves less canvas than the graph is wide: a node stays cut, and no pan could bring it back.
     const beforeRuns = await nodeBoxes(page);
-    await runsButton(page).click();
-    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
+    await toggleHistory(page);
+    await expect(page.getByRole('complementary', { name: 'History' })).toBeVisible();
     await settled(page, { quietFrames: 3 });
     expect(await zoom(page)).toBe(zoomed);
     const area = await boxOf(canvas(page));
@@ -679,8 +679,8 @@ test.describe('the camera when a panel opens', () => {
     await expectZoomButtonsClear(page, 'Runs opened');
 
     const beforeClose = await nodeBoxes(page);
-    await runsButton(page).click();
-    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeHidden();
+    await toggleHistory(page);
+    await expect(page.getByRole('complementary', { name: 'History' })).toBeHidden();
     await settled(page, { quietFrames: 3 });
     expect(await zoom(page)).toBe(zoomed);
     await expectSameBoxes(page, beforeClose, 'Runs closed');
@@ -699,8 +699,8 @@ test.describe('the camera when a panel opens', () => {
     await settled(page, { quietFrames: 3 });
     const view = page.locator('.react-flow__viewport');
     const before = await view.getAttribute('style');
-    await runsButton(page).click();
-    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
+    await toggleHistory(page);
+    await expect(page.getByRole('complementary', { name: 'History' })).toBeVisible();
     await settled(page, { quietFrames: 3 });
     await settle(page);
     expect(await view.getAttribute('style')).toBe(before);
@@ -789,7 +789,7 @@ test.describe('focus mode, tabs and small windows', () => {
   test('focus mode shows only the canvas and the exit pill', async ({ editorHost, page }) => {
     await openWorkflow(editorHost, page);
     await railButton(page, /^Nodes/).click();
-    await runsButton(page).click();
+    await toggleHistory(page);
     await railButton(page, /^Console/).click();
     await expect(consolePanel(page)).toBeVisible();
     await page.locator('.react-flow__pane').click({ position: { x: 40, y: 40 } });
@@ -839,7 +839,7 @@ test.describe('focus mode, tabs and small windows', () => {
   test('at 800 x 600 the top bar, a side panel and the import dialog are all inside the window', async ({ editorHost, page }) => {
     await resizeTo(page, SMALLEST);
     await openWorkflow(editorHost, page);
-    for (const part of [menuButton(page), runsButton(page), page.locator('button.run-split-main'), aiButton(page)]) {
+    for (const part of [menuButton(page), page.locator('button.run-split-main'), runMenuButton(page), aiButton(page)]) {
       const box = await boxOf(part);
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(SMALLEST.width);
@@ -848,15 +848,15 @@ test.describe('focus mode, tabs and small windows', () => {
 
     await railButton(page, /^Nodes/).click();
     await expect(leftPanel(page).getByRole('combobox', { name: 'Search nodes' })).toBeVisible();
-    await runsButton(page).click();
-    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
+    await toggleHistory(page);
+    await expect(page.getByRole('complementary', { name: 'History' })).toBeVisible();
     // No room for both: the one opened last shows, the other waits out of sight.
     await expect(leftPanel(page)).toBeHidden();
     await expect(page.locator('.rail-panel-wrap.is-collapsed')).toHaveCount(1);
     const dock = await boxOf(rightDock(page));
     expect(dock.x + dock.width).toBeLessThanOrEqual(SMALLEST.width);
     await shoot(page, '6-runs-over-nodes');
-    await runsButton(page).click();
+    await toggleHistory(page);
     await expect(leftPanel(page).getByRole('combobox', { name: 'Search nodes' })).toBeVisible();
 
     await page.keyboard.press('Control+i');
@@ -881,14 +881,14 @@ test.describe('focus mode, tabs and small windows', () => {
     await openWorkflow(editorHost, page);
     const bar = await boxOf(page.locator('.topbar'));
     expect(bar.height).toBeLessThanOrEqual(45);
-    const parts = [menuButton(page).or(page.getByRole('button', { name: 'Menú', exact: true })), runsButton(page), page.locator('.run-split-button'), aiButton(page)];
+    const parts = [menuButton(page).or(page.getByRole('button', { name: 'Menú', exact: true })), page.locator('.run-split-button'), aiButton(page)];
     const boxes = await Promise.all(parts.map(part => boxOf(part)));
     for (const box of boxes) {
       expect(box.x + box.width).toBeLessThanOrEqual(NARROW.width);
       expect(Math.abs(box.y + box.height / 2 - (boxes[0].y + boxes[0].height / 2))).toBeLessThanOrEqual(1);
     }
     for (let index = 1; index < parts.length; index += 1) await expectNoOverlap(parts[index - 1], parts[index]);
-    await expect(runsButton(page)).toHaveText(/Ejecuciones/);
+    await expect(page.locator('button.run-split-main')).toHaveText(/Ejecutar/);
     await shoot(page, '6-top-bar-es');
   });
 });

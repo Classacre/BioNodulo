@@ -334,7 +334,7 @@ test.describe('the first open of a panel', () => {
     await expect(page.locator('.modal-content')).toHaveCount(0);
   });
 
-  for (const [name, keys] of [['the Inspector', 'F4'], ['Runs', 'Control+Shift+`']] as const) {
+  for (const [name, keys] of [['the Inspector', 'F4'], ['History', 'Control+Shift+`']] as const) {
     test(`draws the dock frame in the frame the start card moves aside for ${name}`, async ({ editorHost, page }) => {
       editorHost.api({ '/object_info': smallCatalog });
       await editorHost.open('/');

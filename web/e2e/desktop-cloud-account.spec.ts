@@ -1,5 +1,6 @@
 import type { Page, Request } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { toggleHistory } from './history';
 
 // The desktop app with a cloud account: what the real App asks the website and
 // what it shows. Nothing real is contacted. The website is an address that
@@ -166,7 +167,7 @@ test('a run in the cloud goes from the question to its results in the workspace'
     workflowId: 'row-1', inputs: { artifacts: { 'data/reads.fastq.gz': { uploadKey: 'uploads/t1/9f__reads.fastq.gz', kind: 'file' } } },
   });
 
-  await page.getByRole('button', { name: /^Runs/ }).click();
+  await toggleHistory(page);
   await page.getByRole('button', { name: /Download report\.html/ }).click();
   await expect(page.getByText('Saved in cloud-downloads/Trim and QC f3c1d6a0/report.html')).toBeVisible();
   expect(saved).toEqual([{ url: REPORT.url, name: 'report.html', folder: 'Trim and QC f3c1d6a0' }]);

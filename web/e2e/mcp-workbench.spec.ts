@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import type { RunSubmitted } from '../../contract/index';
 import type { CloudConfig } from '../src/state/appAtoms';
+import { toggleHistory } from './history';
 
 // The MCP iframe uses the production host protocol. Only this in-memory
 // fixture handles account/editor traffic; a direct browser API request fails.
@@ -228,6 +229,21 @@ test('MCP loads the full App shell through the host bridge without direct APIs o
   await page.screenshot({ path: testInfo.outputPath('desktop-full-app.png') });
 });
 
+test('the top bar names the credits once and keeps the runs under History in the run menu', async ({ page }) => {
+  const f = await fixture(page);
+  const bar = f.app.locator('.topbar');
+  await expect(bar.getByText(/194 credits/)).toHaveCount(1);
+  await expect(f.app.locator('.collab-badge')).toContainText('194 credits');
+  await expect(bar.getByRole('button', { name: /^(Runs|History)/ })).toHaveCount(0);
+
+  await f.app.locator('.run-split-toggle').click();
+  const menu = f.app.getByRole('menu', { name: 'Run options' });
+  // Rows the cloud editor hides leave no line at the menu's top.
+  expect(await menu.evaluate(el => [...el.children].find(row => row.getClientRects().length)?.getAttribute('role'))).not.toBe('separator');
+  await menu.getByRole('menuitem').last().click();
+  await expect(f.app.getByRole('complementary', { name: 'History' })).toBeVisible();
+});
+
 test('full App remains usable in a narrow host panel', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 430, height: 844 });
   const f = await fixture(page);
@@ -365,7 +381,7 @@ test('initial host run context resumes the saved run without a new submission', 
   const f = await fixture(page, { initialRunId: runId });
   await expect.poll(() => f.requests.filter(request => request.path === `/api/runs/${runId}?logs=none`).length).toBeGreaterThan(0);
   // The host asked to see this run, so the Runs panel opens with it.
-  await expect(f.app.getByRole('complementary', { name: 'Runs' })).toBeVisible();
+  await expect(f.app.getByRole('complementary', { name: 'History' })).toBeVisible();
   // This legacy run has no immutable name or tagged node observations. Today's
   // saved Counts workflow must not silently become its historical source.
   await expect(f.app.locator('.queue-run-name')).toHaveText('Cloud run 55555555...5555');
@@ -424,7 +440,7 @@ test('run review requires explicit paid confirmation before submitting through M
   await expect.poll(() => f.requests.filter(r => r.path.startsWith('/api/runs/55555555-5555-4555-8555-555555555555?logsFrom=')).length, { timeout: 16_000 }).toBeGreaterThanOrEqual(2);
   // Neither the Runs panel nor the console opens by itself on a run.
   await expect(f.app.locator('.bottom-console')).toHaveCount(0);
-  await f.app.locator('.topbar').getByRole('button', { name: /^Runs/ }).click();
+  await toggleHistory(f.app);
   const download = f.app.getByRole('button', { name: 'Download result.tsv' });
   await expect(download).toBeVisible();
   await download.click();

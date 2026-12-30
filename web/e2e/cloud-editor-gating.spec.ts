@@ -1,4 +1,5 @@
 import { expect, test } from './fixtures';
+import { expectHistoryLine } from './history';
 
 // Cloud-editor gating: editorMode keeps the cloud files available while
 // hiding machine-local panels and suppressing host-only boot polls.
@@ -194,9 +195,9 @@ test('runs a workflow in the cloud editor while the local cache setting is off',
   await expect.poll(() => submissions.length).toBe(1);
   expect(submissions[0]).toMatchObject({ workflowId: 'wf-cache-off' });
   await expect(page.getByText(/do not yet support/)).toHaveCount(0);
-  // The run is followed on the Runs button; neither the Runs panel nor the
-  // console opens by itself.
-  await expect(page.getByRole('button', { name: /^Runs/ })).toBeVisible();
-  await expect(page.getByRole('complementary', { name: 'Runs' })).toHaveCount(0);
+  // The run is counted on the History line of the run menu; neither that panel
+  // nor the console opens by itself.
+  await expectHistoryLine(page, 'History (1 active)');
+  await expect(page.getByRole('complementary', { name: 'History' })).toHaveCount(0);
   await expect(page.locator('.bottom-console')).toHaveCount(0);
 });

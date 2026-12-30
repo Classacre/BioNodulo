@@ -55,7 +55,7 @@ interface RunsDrawerProps {
   olderRuns?: boolean;
 }
 
-/** What the Runs panel does to runs and shows about them; the shell opens and closes it. */
+/** What the Runs panel ("History" on screen) does to runs and shows about them; the shell opens and closes it. */
 export type RunsDrawerHandlers = Omit<RunsDrawerProps, 'open' | 'onClose'>;
 
 function historyBucketLabel(t: TFunction, id: HistoryBucketId, locale?: string): string {

@@ -91,10 +91,11 @@ function FocusModeExit() {
 /**
  * The control each right-side panel is usually opened from: where focus
  * returns when Escape closes it and the element it was opened from is gone
- * (the collaboration menu that holds Comments closes as it opens them).
+ * (the collaboration menu that holds Comments and the Run menu that holds
+ * History close as they open them).
  */
 const RIGHT_DOCK_OPENER: Partial<Record<RightDockId, string>> = {
-  runs: '.topbar .runs-button',
+  runs: '.topbar .run-split-toggle',
   ai: '.topbar .btn-ai',
   comments: '.topbar .collab-badge',
 };

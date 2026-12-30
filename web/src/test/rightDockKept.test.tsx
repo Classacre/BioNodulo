@@ -303,7 +303,8 @@ describe('the AI button', () => {
     // Shown: no mark while the reply streams in view.
     expect(mark()).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /^Runs/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run options' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /^History/ }));
     expect(store.get(rightDockAtom)).toBe('runs');
     expect(mark()).toHaveAttribute('data-mark', 'replying');
     expect(mark()).toHaveAttribute('aria-hidden', 'true');

@@ -186,7 +186,7 @@ describe('one focus mark for every control', () => {
   });
 
   it('is not taken away from the controls that showed the browser\'s ring', () => {
-    const classes = ['settings-search-input', 'runs-button', 'run-split-main', 'file-picker-filter', 'modal-close', 'run-split-toggle'];
+    const classes = ['settings-search-input', 'run-split-main', 'file-picker-filter', 'modal-close', 'run-split-toggle'];
     const allowed = squash('.run-split-button > .btn:focus-visible');
     const offenders: string[] = [];
     for (const file of cssFiles(resolve(__dirname, '..'))) {

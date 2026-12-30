@@ -1,5 +1,6 @@
 import type { Page, Request } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
+import { toggleHistory } from '../history';
 import { expectContrast, expectInside, expectTextNotClipped, look, resizeTo, VIEWPORTS } from './look';
 
 const PKG = 'CP-127';
@@ -41,8 +42,8 @@ function runStore(request: Request) {
 }
 
 const words = {
-  en: { runs: 'Runs', show: 'Show older runs', first: '100 older runs added.', all: 'Every stored run is listed.', note: 'Filter and search cover only the runs listed so far.', viewLog: /View log|Show the log/ },
-  es: { runs: 'Ejecuciones', show: 'Mostrar ejecuciones anteriores', first: 'Se añadieron 100 ejecuciones anteriores.', all: 'Se muestran todas las ejecuciones guardadas.', note: 'El filtro y la búsqueda solo abarcan las ejecuciones mostradas hasta ahora.', viewLog: /Ver registro|Mostrar el registro/ },
+  en: { runs: 'History', show: 'Show older runs', first: '100 older runs added.', all: 'Every stored run is listed.', note: 'Filter and search cover only the runs listed so far.', viewLog: /View log|Show the log/ },
+  es: { runs: 'Historial', show: 'Mostrar ejecuciones anteriores', first: 'Se añadieron 100 ejecuciones anteriores.', all: 'Se muestran todas las ejecuciones guardadas.', note: 'El filtro y la búsqueda solo abarcan las ejecuciones mostradas hasta ahora.', viewLog: /Ver registro|Mostrar el registro/ },
 };
 
 async function openRuns(editorHost: EditorHost, page: Page, language: 'en' | 'es') {
@@ -57,7 +58,7 @@ async function openRuns(editorHost: EditorHost, page: Page, language: 'en' | 'es
   });
   if (language === 'es') await page.context().addInitScript(() => localStorage.setItem('bionodulo.language', 'es'));
   await editorHost.open();
-  await page.locator('.topbar .runs-button').click();
+  await toggleHistory(page);
   const panel = page.getByRole('complementary', { name: words[language].runs });
   await expect(panel.locator('.run-row')).toHaveCount(IN_MEMORY);
   return panel;

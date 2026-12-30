@@ -563,13 +563,6 @@
   color: var(--text-muted, #6b7280);
   max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.cloud-account-credits {
-  display: inline-flex; align-items: center; gap: 5px;
-  padding: 3px 9px; border-radius: 999px;
-  background: var(--info-soft); color: var(--text); border: 1px solid var(--info-border);
-  text-decoration: none; cursor: pointer;
-}
-.cloud-account-credits:hover { background: color-mix(in srgb, var(--info) 24%, transparent); }
 
 /* Tabs */
 .wf-tab {

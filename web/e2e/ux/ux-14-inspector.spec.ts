@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Locator, Page, WebSocketRoute } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
+import { toggleHistory } from '../history';
 import { expectContrast, look, resizeTo, VIEWPORTS } from './look';
 import { openedNodeIds } from '../templateNodeIds';
 
@@ -82,7 +83,7 @@ const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspe
 const search = (page: Page) => inspector(page).getByRole('searchbox', { name: 'Search parameters by name or description' });
 const row = (page: Page, key: string) => inspector(page).locator(`.inspector-param[data-param="${key}"]`);
 const tab = (page: Page, name: string) => inspector(page).getByRole('tab', { name });
-const runsPanel = (page: Page) => page.getByRole('complementary', { name: 'Runs' });
+const runsPanel = (page: Page) => page.getByRole('complementary', { name: 'History' });
 
 /** Selects a node with a press on its header. */
 async function select(page: Page, id: string) {
@@ -169,7 +170,7 @@ test.describe('opening and closing', () => {
     await expect(inspector(page).locator('.inspector-title')).toHaveText('String Operations');
 
     // One thing on the right at a time.
-    await page.locator('.topbar .runs-button').click();
+    await toggleHistory(page);
     await expect(runsPanel(page)).toBeVisible();
     await expect(inspector(page)).toHaveCount(0);
     await page.keyboard.press('F4');

@@ -1,5 +1,6 @@
 import type { Page, Request, WebSocketRoute } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
+import { toggleHistory } from '../history';
 import { expectInside, expectNoOverlap, look, resizeTo, VIEWPORTS } from './look';
 import { openedNodeIds } from '../templateNodeIds';
 
@@ -142,7 +143,7 @@ async function failedRun(editorHost: EditorHost, page: Page): Promise<Ids> {
   return ids;
 }
 
-const runsPanel = (page: Page) => page.getByRole('complementary', { name: 'Runs' });
+const runsPanel = (page: Page) => page.getByRole('complementary', { name: 'History' });
 const consolePanel = (page: Page) => page.locator('.bottom-console');
 const liveRow = (page: Page) => runsPanel(page).locator('.run-row').filter({ hasText: 'Run controls' });
 
@@ -158,7 +159,7 @@ async function atEachSize(page: Page, state: string, check: () => Promise<void>)
 test.describe('runs read after the fact', () => {
   test('the Runs panel: one filter row with counts, equal rows, the failed node and reason on its row', async ({ editorHost, page }) => {
     await failedRun(editorHost, page);
-    await page.locator('.topbar .runs-button').click();
+    await toggleHistory(page);
     const panel = runsPanel(page);
     await expect(panel.locator('.run-row')).toHaveCount(5);
     const filters = panel.getByRole('radiogroup', { name: 'Filter runs by status' });
@@ -193,7 +194,7 @@ test.describe('runs read after the fact', () => {
 
   test('a failed run opens in place: nodes in order, the reason, Show node selects the node', async ({ editorHost, page }) => {
     const ids = await failedRun(editorHost, page);
-    await page.locator('.topbar .runs-button').click();
+    await toggleHistory(page);
     const toggle = liveRow(page).locator('.run-row-toggle');
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -221,7 +222,7 @@ test.describe('runs read after the fact', () => {
 
   test('the console opens on the newest run, named and in local time, with its outputs folder', async ({ editorHost, page }) => {
     await failedRun(editorHost, page);
-    await page.locator('.topbar .runs-button').click();
+    await toggleHistory(page);
     await liveRow(page).locator('.run-row-toggle').click();
     await liveRow(page).getByRole('button', { name: /View log/ }).click();
     const console_ = consolePanel(page);
@@ -263,7 +264,7 @@ test.describe('runs read after the fact', () => {
 
   test('the console, the Runs panel and a left panel open together without overlapping', async ({ editorHost, page }) => {
     await failedRun(editorHost, page);
-    await page.locator('.topbar .runs-button').click();
+    await toggleHistory(page);
     await liveRow(page).locator('.run-row-toggle').click();
     await liveRow(page).getByRole('button', { name: /View log/ }).click();
     await page.locator('.left-rail').getByRole('button', { name: /^Nodes/ }).click();

@@ -318,7 +318,8 @@ describe('the window with a file of the workspace', () => {
     expect(asked).toHaveTextContent('Line 2, character 7');
     fireEvent.click(within(asked).getByRole('button', { name: 'Keep editing' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Line 2, character 7');
-    expect((field as HTMLTextAreaElement).selectionStart).toBe(35);
+    // The caret follows the message, a moment later on a busy computer.
+    await waitFor(() => expect((field as HTMLTextAreaElement).selectionStart).toBe(35));
     expect(disk.saves).toBe(0);
     press('Save');
     fireEvent.click(within(await question()).getByRole('button', { name: 'Save anyway' }));

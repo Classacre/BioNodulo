@@ -282,14 +282,14 @@ describe('the right dock gives the focus back to where it was opened from', () =
     expect(canvas).toHaveFocus();
   });
 
-  it('to the panel\'s own button when the focus was nowhere in particular', async () => {
-    render(<><header className="topbar"><button type="button" className="runs-button">Runs</button></header><Dock /></>);
+  it('to the menu button that holds the panel\'s line when the focus was nowhere in particular', async () => {
+    render(<><header className="topbar"><button type="button" className="run-split-toggle">Run options</button></header><Dock /></>);
     (document.activeElement as HTMLElement | null)?.blur();
     act(() => openRightDock('runs'));
     const filter = await screen.findByRole('textbox', { name: 'Filter runs' });
     filter.focus();
     fireEvent.keyDown(filter, { key: 'Escape' });
-    expect(screen.getByRole('button', { name: 'Runs' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Run options' })).toHaveFocus();
   });
 });
 

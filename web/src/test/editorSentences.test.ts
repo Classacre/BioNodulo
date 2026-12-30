@@ -23,10 +23,10 @@ const SENTENCES: Record<string, Said> = {
     // Memoize, Cache Control: a plain name inside the app's cache folder.
     'aiWorkflow.runProposal.kind.store': { says: [/cache folder of the app/], never: /workflow names/ },
     // The website's dashboard lists no runs; the cloud editor does.
-    'runsDrawer.older.goneCloud': { says: [/cloud editor/, /Runs panel/], never: /on the website, under/ },
-    'runsDrawer.older.goneUnknown': { says: [/cloud editor/, /Runs panel/], never: /on the website, under/ },
+    'runsDrawer.older.goneCloud': { says: [/cloud editor/, /History panel/], never: /on the website, under/ },
+    'runsDrawer.older.goneUnknown': { says: [/cloud editor/, /History panel/], never: /on the website, under/ },
     // Its button opens the dashboard, which has the way to the cloud editor.
-    'cloudRunQuestion.whereFound': { says: [/cloud editor/, /from your cloud account/, /Runs panel/], never: /run in your cloud account/ },
+    'cloudRunQuestion.whereFound': { says: [/cloud editor/, /from your cloud account/, /History panel/], never: /run in your cloud account/ },
     // downloadExport puts the workflow into the picture as withoutPasswords gives it.
     'exportModal.formatHelp.image': { says: [/whole workflow/, /Passwords and keys are left out/, /asked for them again/], never: /are in the file/ },
   },
@@ -37,9 +37,9 @@ const SENTENCES: Record<string, Said> = {
     'settings.execution.timeoutSecondsDescription': { says: [/CWL/, /Los demás pasos no/] },
     'aiWorkflow.runProposal.kind.writes_file': { says: [/carpeta del paso/], never: /donde indica/ },
     'aiWorkflow.runProposal.kind.store': { says: [/carpeta de caché de la aplicación/], never: /indica el flujo/ },
-    'runsDrawer.older.goneCloud': { says: [/editor en la nube/, /panel Ejecuciones/], never: /en el sitio web, en/ },
-    'runsDrawer.older.goneUnknown': { says: [/editor en la nube/, /panel Ejecuciones/], never: /en el sitio web, en/ },
-    'cloudRunQuestion.whereFound': { says: [/editor en la nube/, /desde tu cuenta en la nube/, /panel Ejecuciones/], never: /ejecución en tu cuenta/ },
+    'runsDrawer.older.goneCloud': { says: [/editor en la nube/, /panel Historial/], never: /en el sitio web, en/ },
+    'runsDrawer.older.goneUnknown': { says: [/editor en la nube/, /panel Historial/], never: /en el sitio web, en/ },
+    'cloudRunQuestion.whereFound': { says: [/editor en la nube/, /desde tu cuenta en la nube/, /panel Historial/], never: /ejecución en tu cuenta/ },
     'exportModal.formatHelp.image': { says: [/flujo completo/, /contraseñas y claves se omiten/, /se piden otra vez/], never: /están en el archivo/ },
   },
 };

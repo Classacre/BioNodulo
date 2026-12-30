@@ -224,7 +224,7 @@ describe('a run the assistant proposed', () => {
     expect(settled).toHaveTextContent('You started this run.');
     expect(within(settled).queryByRole('button', { name: 'Run' })).toBeNull();
     // A later press of anything on the card starts nothing more.
-    fireEvent.click(within(settled).getByRole('button', { name: 'Show in Runs' }));
+    fireEvent.click(within(settled).getByRole('button', { name: 'Show in History' }));
     expect(started.runWorkflow).toHaveBeenCalledOnce();
   });
 
@@ -242,7 +242,7 @@ describe('a run the assistant proposed', () => {
     await act(async () => { started.release(); await Promise.resolve(); });
 
     const settled = screen.getByRole('group', { name: 'Proposed run: Shared analysis' });
-    fireEvent.click(within(settled).getByRole('button', { name: 'Show in Runs' }));
+    fireEvent.click(within(settled).getByRole('button', { name: 'Show in History' }));
     const { revealRunAtom } = await import('../features/runs/runDetail');
     expect(getDefaultStore().get(revealRunAtom)).toMatchObject({ runId: `r-${where}`, where });
   });
